@@ -56,6 +56,15 @@ export function writesShared(rights: Rights): boolean {
   return rights.invariant.includes("content.write");
 }
 
+/**
+ * Whether the actor may change an entry's items in a matched list: adding, moving or removing an item changes every
+ * language the entry has, which needs the right to write the part shared by every language as well as this variant.
+ * A grant limited to some languages writes this language's texts only, and sys.rights leaves the invariant right out.
+ */
+export function writesEveryLanguage(rights: Rights): boolean {
+  return writes(rights) && writesShared(rights);
+}
+
 /** The top fields of an entry that the actor lacks the permission for. */
 export function readOnlyFieldsOf(access: Access | undefined, type: TypeDef, site: string | null, given: Rights | null | undefined): Set<string> {
   return new Set([

@@ -6,13 +6,14 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
-import { Button } from "../components/ui.js";
+import { Button, ConfirmDialog } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { ItemCard, type ItemKind } from "./ItemCard.js";
 export type { ItemKind };
 import { isObject, type JsonObject } from "../model/diff.js";
 import { emptyValue, ordered, typeLabel, type FieldDef, type FieldOwner } from "../model/form.js";
-import { childPath, itemPath } from "../model/patch.js";
+import { languagesWithItemTexts } from "../model/matched.js";
+import { childPath, getAt, itemPath, topOf } from "../model/patch.js";
 import { FormContext, sameFieldOwner, sameFormShared, useForm, type FormContextValue } from "./context.js";
 import type { Appearance, FieldEditorProps } from "./registry.js";
 import { ListLine } from "./write/ListLine.js";
@@ -123,6 +124,8 @@ interface ListItemProps {
   fields: readonly FieldDef[];
   owner: FieldOwner;
   actions: { readonly current: RowActions };
+  itemsLocked: boolean;
+  lockedReasonId: string;
 }
 
 function sameKinds(a: readonly ItemKind[] | null, b: readonly ItemKind[] | null): boolean {
@@ -136,7 +139,7 @@ function sameKinds(a: readonly ItemKind[] | null, b: readonly ItemKind[] | null)
  * another item leaves it untouched (its provider keeps the context it rendered with, which is equivalent because the
  * shared state compared equal). The fields inside a folded item stay mounted, hidden: they may hold text that isn't a value yet.
  */
-const ListItem = memo(function ListItem({ ctx, item, p, index, count, open, depth, title, subtitle, kinds, fields, owner, actions }: ListItemProps) {
+const ListItem = memo(function ListItem({ ctx, item, p, index, count, open, depth, title, subtitle, kinds, fields, owner, actions, itemsLocked, lockedReasonId }: ListItemProps) {
   const path = itemPath(p.path, item.key);
   return (
     <FormContext.Provider value={ctx}>
@@ -154,6 +157,8 @@ const ListItem = memo(function ListItem({ ctx, item, p, index, count, open, dept
         kinds={kinds}
         onInsert={(where, kind) => actions.current.insert(kind, where === "before" ? { before: item.key } : { after: item.key })}
         onRemove={() => actions.current.remove(index)}
+        itemsLocked={itemsLocked}
+        lockedReasonId={lockedReasonId}
       >
         <ItemFields fields={fields} owner={owner} path={path} depth={depth} {...(p.appearance === "place" ? { appearance: "block" as const } : {})} />
       </ItemCard>
@@ -179,6 +184,8 @@ const ListItem = memo(function ListItem({ ctx, item, p, index, count, open, dept
     a.p.readOnly === b.p.readOnly &&
     a.p.appearance === b.p.appearance &&
     a.p.field === b.p.field &&
+    a.itemsLocked === b.itemsLocked &&
+    a.lockedReasonId === b.lockedReasonId &&
     sameFormShared(a.ctx, b.ctx)
   );
 });
@@ -206,13 +213,19 @@ function KeyedList({
   /** Inserts a new item of a kind (null: the one kind) at an anchor. */
   insert: (kind: string | null, anchor: Anchor) => void;
 }) {
-  const { t, lang } = useI18n();
+  const i18n = useI18n();
+  const { t, lang } = i18n;
   const ctx = useForm();
   const list = useRef<HTMLOListElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const depth = (p.path.match(/\[k:/g)?.length ?? 0) + 1;
+  const matched = ctx.isMatchedList(p.path);
+  const itemsLocked = matched && !ctx.mayChangeItems;
+  const limitId = matchedLimitId(p.id);
   // Items start open; the keys collapsed here (a new item is open). One control collapses or expands them all.
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  // A removal that other languages' texts in the item make worth asking about first.
+  const [removing, setRemoving] = useState<{ key: string; name: string; languages: readonly string[] } | null>(null);
   const anyOpen = items.some((item) => !collapsed.has(item.key));
   // A field inside a collapsed item that the preview or the Problems tab goes to: its item opens.
   useEffect(() => {
@@ -244,6 +257,38 @@ function KeyedList({
     ctx.announce(t("editor.list.moved", { name: nameOf(item), position: to + 1, count: items.length }));
     refocus(list.current, `${p.id}-${item.key}`, button);
   };
+  // Focus goes to the next item (or the one before, or Add), not to the page.
+  const removeItem = (key: string) => {
+    const at = items.findIndex((item) => item.key === key);
+    if (at < 0) return;
+    const item = items[at]!;
+    const next = items[at + 1] ?? items[at - 1];
+    ctx.op({ op: "remove", path: p.path, key: item.key });
+    ctx.announce(t("editor.list.removed", { name: nameOf(item) }));
+    refocusAfterRemove(root.current, next ? `${p.id}-${next.key}` : null);
+  };
+  const askRemove = (index: number) => {
+    if (itemsLocked) return;
+    const item = items[index]!;
+    if (!matched) {
+      removeItem(item.key);
+      return;
+    }
+    void (async () => {
+      const others = await ctx.readOtherValues();
+      const languages = languagesWithItemTexts(
+        ctx.model,
+        p.field.kind === "objects" ? "objects" : "components",
+        p.field.object,
+        itemPath(p.path, item.key),
+        others,
+        ctx.otherLanguages,
+        (fields, path) => getAt(fields, path, ctx.session.buffer.shape),
+      );
+      if (languages.length > 0) setRemoving({ key: item.key, name: nameOf(item), languages });
+      else removeItem(item.key);
+    })();
+  };
   // The item's controls always see the list as it is now, even from an item that wasn't rendered again.
   const actions = useRef<RowActions>(null!);
   actions.current = {
@@ -255,17 +300,11 @@ function KeyedList({
         if (!next.delete(item.key)) next.add(item.key);
         return next;
       }),
-    remove: (i) => {
-      // Focus goes to the next item (or the one before, or Add), not to the page.
-      const item = items[i]!;
-      const next = items[i + 1] ?? items[i - 1];
-      ctx.op({ op: "remove", path: p.path, key: item.key });
-      ctx.announce(t("editor.list.removed", { name: nameOf(item) }));
-      refocusAfterRemove(root.current, next ? `${p.id}-${next.key}` : null);
-    },
+    remove: (i) => askRemove(i),
   };
   return (
     <div className={`keyed-list${p.appearance === "place" ? " keyed-list-place" : ""}`} id={p.id} ref={root}>
+      {lockedHint(itemsLocked, limitId, t("matched.limited"), p.path === topOf(p.path))}
       {items.length === 0 && emptyText ? <p className="muted">{emptyText}</p> : null}
       {items.length > 1 ? (
         <div className="keyed-list-tools">
@@ -295,13 +334,51 @@ function KeyedList({
                 fields={fieldsOf(item)}
                 owner={ownerOf(item)}
                 actions={actions}
+                itemsLocked={itemsLocked}
+                lockedReasonId={limitId}
               />
             );
           })}
         </ol>
       ) : null}
       {p.readOnly ? null : <div className="keyed-list-add">{addControl}</div>}
+      <ConfirmDialog
+        isOpen={removing !== null}
+        onOpenChange={(open) => (open ? undefined : setRemoving(null))}
+        title={removing === null ? "" : t("matched.removeTitle", { name: removing.name })}
+        confirmLabel={t("matched.removeConfirm")}
+        onConfirm={() => {
+          if (removing === null) return;
+          ctx.session.noteRemovedTexts(itemPath(p.path, removing.key), removing.languages);
+          removeItem(removing.key);
+          setRemoving(null);
+        }}
+      >
+        {removing === null ? null : (
+          <p data-testid="matched-remove-question">
+            {t("matched.removeQuestion", { languages: i18n.list(removing.languages.map((locale) => i18n.languageName(locale))) })}
+          </p>
+        )}
+      </ConfirmDialog>
     </div>
+  );
+}
+
+/** The id of a matched list's line that says why its item controls are disabled. */
+export function matchedLimitId(id: string): string {
+  return `${id}-matched-limit`;
+}
+
+function lockedHint(locked: boolean, id: string, words: string, visible: boolean): ReactNode {
+  if (!locked) return null;
+  return visible ? (
+    <p className="field-hint matched-limit" id={id} data-testid="matched-limit">
+      {words}
+    </p>
+  ) : (
+    <p className="visually-hidden" id={id}>
+      {words}
+    </p>
   );
 }
 
@@ -330,7 +407,10 @@ export function ComponentsEditor(p: FieldEditorProps) {
   const ctx = useForm();
   const items = itemsOf(p.value);
   const allowed = allowedComponents(ctx.model, p.field);
+  const locked = ctx.isMatchedList(p.path) && !ctx.mayChangeItems;
+  const limitId = matchedLimitId(p.id);
   const insert = (type: string, anchor: Anchor) => {
+    if (locked) return;
     const def = ctx.model.types.get(type);
     const key = newItemKey();
     ctx.op({ op: "insert", path: p.path, value: { key, type, fields: defaultsOf(def?.fields ?? []) }, ...anchor });
@@ -348,6 +428,8 @@ export function ComponentsEditor(p: FieldEditorProps) {
         path={p.path}
         label={p.label}
         allowed={allowed}
+        disabled={locked}
+        describedBy={locked ? limitId : undefined}
         onInsert={(type, text) => {
           const def = ctx.model.types.get(type);
           const key = newItemKey();
@@ -368,12 +450,12 @@ export function ComponentsEditor(p: FieldEditorProps) {
         }}
       />
     ) : allowed.length === 1 ? (
-      <Button size="sm" icon="plus" onPress={() => add(allowed[0]!)}>
+      <Button size="sm" icon="plus" isDisabled={locked} {...(locked ? { "aria-describedby": limitId } : {})} onPress={() => add(allowed[0]!)}>
         {t("editor.components.add", { type: typeLabel(ctx.model, allowed[0]!) })}
       </Button>
     ) : (
       <MenuTrigger>
-        <Button size="sm" icon="plus">
+        <Button size="sm" icon="plus" isDisabled={locked} {...(locked ? { "aria-describedby": limitId } : {})}>
           {t("editor.components.addMenu")}
         </Button>
         <Popover className="popover" placement="bottom start" offset={6}>
@@ -412,7 +494,10 @@ export function ObjectsEditor(p: FieldEditorProps) {
   const items = itemsOf(p.value);
   const fields = ctx.model.objects.get(p.field.object ?? "")?.fields ?? [];
   const owner = objectOwner(p.owner, p.field);
+  const locked = ctx.isMatchedList(p.path) && !ctx.mayChangeItems;
+  const limitId = matchedLimitId(p.id);
   const insert = (anchor: Anchor) => {
+    if (locked) return;
     const key = newItemKey();
     ctx.op({ op: "insert", path: p.path, value: { key, fields: defaultsOf(fields) }, ...anchor });
     ctx.announce(t("editor.objects.added"));
@@ -435,6 +520,8 @@ export function ObjectsEditor(p: FieldEditorProps) {
         <Button
           size="sm"
           icon="plus"
+          isDisabled={locked}
+          {...(locked ? { "aria-describedby": limitId } : {})}
           onPress={() => {
             const last = items[items.length - 1];
             insert(last ? { after: last.key } : {});

@@ -29,7 +29,7 @@ import { asNoun } from "../pages/content/parts.js";
 import { ProblemList, PublishProblems, useEntryTitles } from "../pages/changeset/PublishProblems.js";
 import { LapseNotice, ScheduleFields, useScheduleTime } from "../pages/changeset/ScheduleFields.js";
 import { formatInZone } from "../pages/changeset/zones.js";
-import { changedSince, revisionNow, stopped, useChecks, wentLive, type Answer, type Change, type Lack, type Need, type Part, type Until, type Way } from "./publish/checks.js";
+import { changedSince, revisionNow, stopped, useChecks, wentLive, type Answer, type Change, type Lack, type LanguageCheck, type Need, type Part, type Until, type Way } from "./publish/checks.js";
 import { useEdits, type Edit, type EditsList } from "./publish/edits.js";
 import { CallKeys, mayPass, savedSince, SharedMove, type Goal, type Lapse, type LeaseWarning } from "./publish/sharedMove.js";
 import type { EditorSession, EditorTarget } from "./session.js";
@@ -86,6 +86,7 @@ export function PublishEntryDialog({
   model,
   type,
   title,
+  locales = [],
   onReleased,
   onFollow,
 }: {
@@ -101,6 +102,8 @@ export function PublishEntryDialog({
   model: FormModel;
   type: TypeDef;
   title: string;
+  /** The entry's languages, in the site's order: a matched list's publish chooses among them. */
+  locales?: readonly string[];
   /** Told what was done, before the pages that show it are read again. */
   onReleased: (released: Released) => void | Promise<void>;
   /** A link in the dialog was followed, which closed it: where to. */
@@ -119,6 +122,8 @@ export function PublishEntryDialog({
   /** The media that would go along, which they unticked. */
   const [leftOut, setLeftOut] = useState<ReadonlySet<string>>(new Set());
   const [view, setView] = useState<View>("pick");
+  /** For a matched list with several languages: the languages the person has chosen (null: the ones the dry runs found ready). */
+  const [localePicks, setLocalePicks] = useState<ReadonlySet<string> | null>(null);
   const [name, setName] = useState<string | null>(null);
   const [comment, setComment] = useState("");
   const [error, setError] = useState<unknown>(null);
@@ -140,6 +145,7 @@ export function PublishEntryDialog({
   const saved = async () => session === undefined || (await session.saved());
   const isMedia = (key: string) => (model.types.get(key)?.assetKind ?? null) !== null;
   const checks = useChecks(api, access, saved, isMedia, { entry: opened, pictures });
+  const choosesLanguages = type.localized && type.fields.some((f) => f.matched) && locales.length > 1;
 
   const mayMove = mayRun(access, "changesets.create") && mayRun(access, "changesets.addEntry");
   const mayAsk = mayMove && mayRun(access, "changesets.requestReview");
@@ -161,6 +167,7 @@ export function PublishEntryDialog({
     working.current = false;
     setPicked(new Set([opened]));
     setLeftOut(new Set());
+    setLocalePicks(null);
     setView("pick");
     setName(null);
     setComment("");
@@ -170,7 +177,7 @@ export function PublishEntryDialog({
     setChanged(null);
     setBrought([]);
     when.start();
-    checks.ask({ entries: [opened], leftOut: new Set() });
+    checks.ask({ entries: [opened], leftOut: new Set(), ...(choosesLanguages ? { languages: locales } : {}) });
     return checks.clear;
     // Checked again each time the dialog opens.
   }, [isOpen, opened]);
@@ -260,15 +267,25 @@ export function PublishEntryDialog({
   const underway = move.current.moved.size > 0;
   const changesetName = made?.title ?? (name ?? defaultName).trim();
 
-  const question = { entries: [...picked], leftOut };
-  const choose = (entries: ReadonlySet<string>, without: ReadonlySet<string> = leftOut) => {
+  const asksLanguages = (entries: ReadonlySet<string>) => choosesLanguages && [...entries][0] === opened;
+  const question = { entries: [...picked], leftOut, ...(asksLanguages(picked) ? { languages: locales, ...(localePicks !== null ? { locales: [...localePicks] } : {}) } : {}) };
+  const choose = (entries: ReadonlySet<string>, without: ReadonlySet<string> = leftOut, picks: ReadonlySet<string> | null = localePicks) => {
     setError(null);
     setFailed(null);
     setChanged(null);
     setPicked(entries);
     setLeftOut(without);
-    checks.ask({ entries: [...entries], leftOut: without });
+    setLocalePicks(picks);
+    checks.ask({ entries: [...entries], leftOut: without, ...(asksLanguages(entries) ? { languages: locales, ...(picks !== null ? { locales: [...picks] } : {}) } : {}) });
   };
+  const chooseLanguage = (locale: string, on: boolean) => {
+    if (answered === null) return;
+    const now = new Set(localePicks ?? answered.input.locales ?? []);
+    if (on) now.add(locale);
+    else now.delete(locale);
+    choose(picked, leftOut, now);
+  };
+  const chosenLanguages = localePicks ?? new Set(answered?.input.locales ?? []);
   const tick = (entry: string, on: boolean) => {
     const others = [...leftOut].filter((e) => e !== entry);
     // Unticked once, it is never ticked for the person again.
@@ -384,8 +401,9 @@ export function PublishEntryDialog({
 
   const review = (): Goal => ({ kind: "review", comment: comment.trim() });
   const asking = view === "ask" || (view === "pick" && needsApproval);
+  const noLanguageChosen = choosesLanguages && answered !== null && (answered.input.locales ?? []).length === 0;
   const mainDisabled =
-    busy !== null || count === 0 || !clear || (asking && (!mayAsk || changesetName.length === 0)) || (view === "schedule" && (when.iso === null || when.passed()));
+    busy !== null || count === 0 || !clear || noLanguageChosen || (asking && (!mayAsk || changesetName.length === 0)) || (view === "schedule" && (when.iso === null || when.passed()));
   /** The button on the right, which Ctrl/Cmd+Enter presses too. */
   const main = () => {
     if (mainDisabled) return;
@@ -506,6 +524,17 @@ export function PublishEntryDialog({
       lacks={(partOf(entry)?.lacks ?? []).filter((lack) => !lack.follows && !ticked.has(lack.target)).map((lack) => ({ ...lack, title: (lack.way.kind === "changeset" ? lack.way.entryTitle : null) ?? titleOf(lack.target) }))}
       place={under.has(entry) ? placeOf(entry, under.get(entry)!) : null}
       onBring={bring}
+      extra={
+        entry === opened && choosesLanguages && answered?.languages !== undefined ? (
+          <PublishLanguages
+            locales={locales}
+            checks={answered.languages}
+            chosen={chosenLanguages}
+            onChange={chooseLanguage}
+            disabled={busy !== null}
+          />
+        ) : null
+      }
     >
       {[...under].filter(([, by]) => by === entry).map(([target]) => rowOf(target, editOf(target)))}
     </PublishRow>
@@ -681,6 +710,7 @@ function PublishRow({
   place,
   showsLanguage,
   onBring,
+  extra = null,
   children,
 }: {
   entry: string;
@@ -704,6 +734,8 @@ function PublishRow({
   /** Whether a language says something: the site has several. */
   showsLanguage: boolean;
   onBring: (entries: readonly string[]) => void;
+  /** A matched list's language choice, under this entry's facts. */
+  extra?: ReactNode;
   /** The media that goes with it. */
   children: ReactNode[];
 }) {
@@ -736,6 +768,7 @@ function PublishRow({
         </p>
         {part?.nothing ? <p data-testid="publish-nothing">{t("publish.entry.nothing", { title })}</p> : null}
         {part?.publishes ? <Facts publishes={part.publishes} until={part.publishes.until ?? edit} model={model} type={type} /> : null}
+        {extra}
       </div>
       {isTicked && part === undefined && isChecking ? <Loading label={t("publish.checking")} /> : null}
       {isStopped ? (
@@ -814,6 +847,41 @@ function stateOf(part: Part | undefined): string {
   if (part.nothing) return "nothing";
   if (stopped(part)) return "stopped";
   return part.approval ? "approval" : part.publishes ? "ready" : "clear";
+}
+
+/**
+ * The languages of a matched-list entry, each by its own dry run: the ready ones are ticked to publish, the others
+ * named as left out. Only what the person ticks is sent (`locales`).
+ */
+function PublishLanguages({ locales, checks, chosen, onChange, disabled }: { locales: readonly string[]; checks: ReadonlyMap<string, LanguageCheck>; chosen: ReadonlySet<string>; onChange: (locale: string, on: boolean) => void; disabled: boolean }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const baseId = useId();
+  return (
+    <fieldset className="publish-languages" data-testid="publish-languages">
+      <legend className="field-label">{t("publish.languages")}</legend>
+      <p className="field-hint">{t("publish.languages.text")}</p>
+      <ul className="publish-language-list">
+        {locales.map((locale) => {
+          const ready = checks.get(locale)?.ready === true;
+          const whyId = `${baseId}-${locale}-why`;
+          const language = i18n.languageName(locale);
+          return (
+            <li key={locale} className="publish-language" data-locale={locale} data-ready={ready ? "true" : "false"} data-testid={`publish-language-${locale}`}>
+              <CheckboxField isSelected={ready && chosen.has(locale)} onChange={(on) => onChange(locale, on)} isDisabled={!ready || disabled} {...(ready ? {} : { describedBy: whyId })}>
+                {language}
+              </CheckboxField>
+              {ready ? null : (
+                <p className="field-hint publish-language-why" id={whyId} data-testid={`publish-language-left-out-${locale}`}>
+                  {t("publish.languages.leftOut", { language })}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </fieldset>
+  );
 }
 
 /** An entry named by its type, linked where its edits are. */

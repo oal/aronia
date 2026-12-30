@@ -879,6 +879,14 @@ export const en = {
   "form.hint.email": "An email address",
   "form.hint.url": "A web address",
   "form.hint.color": "A color, such as #1a6b54",
+
+  // Matched lists: one list in every language, each with its own texts
+  "matched.from": "In {language}:",
+  "matched.limited": "You can change the text in this language, but adding, moving or removing items changes every language. Your permissions don't cover that.",
+  "matched.removeTitle": "Remove {name} from every language?",
+  "matched.removeQuestion": "This item has its own text in {languages}. Removing it removes that text too. A version is kept in History, so the text can be brought back.",
+  "matched.removeConfirm": "Remove from every language",
+  "matched.undoLostTexts": "The item is back with empty text in {languages}. The text is in History and can be brought back.",
   "conflict.changedBy": "{name} changed this while you were editing.",
   "conflict.elsewhere": "The shared draft has something else here.",
   "conflict.changed": "Someone else changed this while you were editing.",
@@ -1077,6 +1085,8 @@ export const en = {
 
   // The editor's locales and translation mode
   "locales.switcher": "Language: {language}",
+  "locales.switcherMissing": { one: "Language: {language}, {count} missing text", other: "Language: {language}, {count} missing texts" },
+  "locales.missingTexts": { one: "{count} missing text", other: "{count} missing texts" },
   "locales.menu": "Languages",
   "locales.languages": "Languages",
   "locales.missing": "Not translated yet",
@@ -1680,6 +1690,9 @@ export const en = {
   "publish.entry.locales": "Languages",
   "publish.entry.fields": "Changes",
   "publish.entry.noFields": "No field changes",
+  "publish.languages": "Languages",
+  "publish.languages.text": "Only the languages you tick are published. The others stay as drafts.",
+  "publish.languages.leftOut": "{language} is left out: it isn't ready to publish yet.",
   "publish.entry.address": "Address",
   "publish.entry.nothing": "“{title}” is the same as on the site, so there is nothing to publish.",
   "publish.request.open": "Ask for approval…",
@@ -1746,6 +1759,9 @@ export const en = {
   "publish.gone": "It isn't there any more. Someone may have deleted it.",
   "publish.unsaved": "Something you typed here isn't saved, so nothing has gone out. Try again. If that doesn't help, close this and look at the form.",
   "publish.checkFailed": "This couldn't be checked just now.",
+  "changeset.fix.takeOutOne": "Take {language} out of the request",
+  "changeset.fix.takeOutMany": "Take {languages} out of the request",
+  "changeset.fix.working": "Taking it out…",
   "publish.others.none": "None among the latest edits.",
   "publish.schedule.passed": "That time has passed. Pick a later one.",
   "publish.madeUnsure": "What you ticked is in the changeset {changeset}. No answer came to the last step, so it may have gone through. Try again, or open it to see.",

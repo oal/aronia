@@ -746,7 +746,7 @@ export class EditBuffer {
    * on their way that `was` doesn't hold are taken back too: should they not land, nothing is asked about them. `before`:
    * the places with something unsaved from before what is undone, which stays where `was` still holds it.
    */
-  undo(paths: readonly string[], was: JsonObject, before: ReadonlySet<string>, writes: () => readonly Write[]): void {
+  undo(paths: readonly string[], was: JsonObject, before: ReadonlySet<string>, writes: () => readonly Write[]): readonly Write[] {
     const at = (path: string) => paths.some((p) => isWithin(path, p));
     const earlier = (c: Change): boolean => {
       if (!before.has(pathOf(c))) return false;
@@ -765,8 +765,10 @@ export class EditBuffer {
       const taken = this.inflight.changes.filter((c) => at(pathOf(c)) && !earlier(c));
       this.undone = { sent: new Set([...(this.undone?.sent ?? []), ...taken]), paths: [...(this.undone?.paths ?? []), ...paths], shown: {} };
     }
-    for (const write of writes()) this.write(write, true);
+    const written = writes();
+    for (const write of written) this.write(write, true);
     if (this.undone) this.undone = { ...this.undone, shown: this.withoutRefused() };
+    return written;
   }
 
   private write(write: Write, back: boolean): void {

@@ -16,6 +16,8 @@ import {
   getAt,
   isInside,
   isWithin,
+  itemPath,
+  opKey,
   pathOf,
   same,
   setAt,
@@ -179,6 +181,8 @@ export interface SessionOptions {
   opened?: boolean;
   /** Item keys and idempotency keys (tests make them predictable). */
   newKey?: () => string;
+  /** A write also changed these other languages (a matched list's items); the page reads them again. */
+  onOtherLocales?: (locales: readonly string[]) => void;
 }
 
 function fieldsOf(value: JsonValue | undefined): JsonObject {
@@ -286,6 +290,12 @@ export class EditorSession {
   readonly me: string | null;
   readonly lostNote: string | undefined;
   readonly takenNote: string | undefined;
+  private readonly onOtherLocales: SessionOptions["onOtherLocales"];
+  /** Texts a matched-list item held in other languages when it was removed, by the item's path: what Undo must tell about. */
+  private readonly removedTexts = new Map<string, readonly string[]>();
+  /** Languages whose texts Undo puts back empty in the draft, said once its write is saved. */
+  private undoLostPending: readonly string[] | null = null;
+  undoLostIn: readonly string[] = [];
   /** Texts a choice has put in the history already, by path: where the next one couldn't be kept, choosing again keeps only that. */
   private readonly kept = new Map<string, JsonValue[]>();
   private readonly choosing = new Set<string>();
@@ -317,6 +327,7 @@ export class EditorSession {
     this.me = options.me ?? null;
     this.lostNote = options.lostNote;
     this.takenNote = options.takenNote;
+    this.onOtherLocales = options.onOtherLocales;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -429,6 +440,9 @@ export class EditorSession {
   trackUndo(paths: readonly string[] | null): void {
     if (paths === null) {
       this.undoing = null;
+      this.removedTexts.clear();
+      this.undoLostIn = [];
+      this.undoLostPending = null;
       return;
     }
     this.undoing = {
@@ -523,6 +537,12 @@ export class EditorSession {
     return this.undoable.can;
   }
 
+  /** Remembers that an item being removed holds another language's own texts, for what Undo says after it. */
+  noteRemovedTexts(path: string, locales: readonly string[]): void {
+    if (locales.length === 0) this.removedTexts.delete(path);
+    else this.removedTexts.set(path, [...locales]);
+  }
+
   /**
    * Takes back what the person changed since the field opened, and nothing else: what isn't saved goes, and what is
    * saved is written back. Returns what changed in the form.
@@ -530,9 +550,11 @@ export class EditorSession {
   undo(): Write[] {
     if (this.undoing === null || this.readOnly) return [];
     const { paths, fields } = this.undoing;
-    const back = this.undoWrites();
     if (this.place?.closed) this.place = null;
-    this.buffer.undo(paths, Object.fromEntries([...fields].map(([top, f]) => [top, f.was ?? null])), this.undoing.unsaved, () => this.undoWrites());
+    this.undoLostIn = [];
+    const back = [...this.buffer.undo(paths, Object.fromEntries([...fields].map(([top, f]) => [top, f.was ?? null])), this.undoing.unsaved, () => this.undoWrites())];
+    const lost = [...new Set(back.flatMap((w) => (w.kind === "op" && w.op.op === "insert" ? (this.removedTexts.get(itemPath(w.op.path, opKey(w.op))) ?? []) : [])))];
+    this.undoLostPending = lost.length > 0 ? lost : null;
     for (const [top, f] of fields) f.was = f.last = this.values[top];
     if (this.buffer.pending.length > 0) this.schedule();
     else this.updateState();
@@ -1096,6 +1118,11 @@ export class EditorSession {
       try {
         const result = await this.write(batch);
         this.taken = changeset;
+        if ((result.otherLocales ?? []).length > 0) this.onOtherLocales?.((result.otherLocales ?? []).map((o) => o.locale));
+        if (this.undoLostPending !== null) {
+          this.undoLostIn = this.undoLostPending;
+          this.undoLostPending = null;
+        }
         const answer = fieldsOf(result.entry.fields);
         const conflicts = this.take(answer, true, () => this.buffer.succeeded(answer, result.entry.sys.revision));
         this.ownAnswered(batch.changes, answer);

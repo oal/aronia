@@ -9,7 +9,8 @@ import { useI18n, type I18n } from "../i18n/i18n.js";
 import { canonical, isObject, isRichText } from "../model/diff.js";
 import { emptyValue, fieldDescription, fieldLabel, fieldPlaceholder, groupLabel, sections, type FieldDef, type FieldOwner } from "../model/form.js";
 import { fieldVisibilityLabel } from "../model/visibility.js";
-import { bothOf, isWithin, same as alike, sidesOf, type Held } from "../model/patch.js";
+import { bothOf, getAt, isWithin, same as alike, sidesOf, topOf, type Held } from "../model/patch.js";
+import { otherValueFor } from "../model/matched.js";
 import { FormContext, RowIds, sameFieldOwner, sameFormShared, useForm, useFormValueAt, type FormContextValue } from "./context.js";
 import { ConflictReferences, JsonReadOnly, ValuePreview } from "./fields.js";
 import { rightsFor, writes } from "../model/rights.js";
@@ -125,6 +126,9 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   const isTop = depth === 0 && path === field.key;
   const why = whyReadOnly(field, isTop, ctx.readOnlyFields, t) ?? (registered === undefined ? t("form.noEditor") : null);
   const readOnly = (ctx.readOnly && !(ctx.goesOn !== null && isWithin(path, ctx.goesOn))) || why !== null;
+  // A new item of a matched list is empty in this language: what another language wrote stands beside it as a hint.
+  const matched = ctx.isMatchedList(path) && path !== topOf(path) && !field.matchedInvariant && !CONTAINERS.has(field.kind);
+  const other = matched && ctx.translation === null && isBlank(value) ? otherValueFor(ctx.otherValues, ctx.otherLanguages, path, (fields, at) => getAt(fields, at, ctx.session.buffer.shape)) : null;
   const warnings = ctx.warningsAt(path);
   const conflict = ctx.conflictAt(path);
   const held = ctx.heldAt(path);
@@ -146,7 +150,8 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   // Who reads the field on the site (M20-D): only an entry type's own fields have a visibility.
   const visibility = isTop && field.visibility ? fieldVisibilityLabel(field.visibility, ctx.model, i18n) : null;
   const visibilityId = visibility ? `${id}-visibility` : null;
-  const describedBy = [reqId, sharedId, visibilityId, descId, hintId, warnId, heldId].filter(Boolean).join(" ") || undefined;
+  const otherId = other !== null ? `${id}-from` : null;
+  const describedBy = [reqId, sharedId, visibilityId, otherId, descId, hintId, warnId, heldId].filter(Boolean).join(" ") || undefined;
   const group = (registered?.labelling ?? "input") === "group";
   const Editor = registered?.component ?? JsonReadOnly;
   // The page follows the form back too: a value from elsewhere (a held change discarded) patches the page only where an
@@ -264,6 +269,14 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
       ) : (
         editor
       )}
+      {other !== null && otherId ? (
+        <p className="field-hint matched-hint" id={otherId} data-testid="matched-hint" data-from={other.locale}>
+          <span className="matched-hint-label">{t("matched.from", { language: i18n.languageName(other.locale) })}</span>{" "}
+          <span className="matched-hint-value" lang={other.locale}>
+            <ValuePreview field={field} value={other.value} />
+          </span>
+        </p>
+      ) : null}
       {hints.length > 0 ? (
         <p className={`field-hint${unlabelled ? " visually-hidden" : ""}`} id={hintId ?? undefined}>
           {hints.join(" · ")}

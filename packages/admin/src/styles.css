@@ -3712,6 +3712,38 @@ table.list tbody tr:hover td {
   color: var(--text-3);
   font-size: var(--text-sm);
 }
+/* A matched list: the text another language has beside an empty field, the reason its item controls are off, and
+   what Undo says about texts now empty in another language. */
+.matched-hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.matched-hint-label {
+  color: var(--text-3);
+  font-weight: var(--weight-semibold);
+}
+.matched-hint-value {
+  min-width: 0;
+  white-space: pre-wrap;
+}
+.matched-limit {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--attn);
+  border-radius: var(--radius-sm);
+  background: var(--attn-soft);
+  color: var(--text-2);
+}
+.matched-undo-texts {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--attn);
+  border-radius: var(--radius-sm);
+  background: var(--attn-soft);
+  color: var(--text-2);
+}
 .field-group {
   display: grid;
   gap: var(--space-2);
@@ -4508,6 +4540,68 @@ select.input {
 }
 .locale-menu .badge {
   margin-left: auto;
+}
+.locale-marks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+.locale-marks .badge {
+  margin-left: 0;
+}
+.locale-missing-mark {
+  display: inline-flex;
+  align-items: center;
+  color: var(--attn);
+}
+.locale-missing-mark .icon {
+  width: 15px;
+  height: 15px;
+}
+/* The languages of a matched list in the publish dialog: ready ones ticked, the others named as left out. */
+.publish-languages {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.publish-languages legend {
+  padding: 0;
+}
+.publish-language-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.publish-language {
+  display: grid;
+  gap: var(--space-1);
+}
+.publish-language-why {
+  padding-left: calc(22px + var(--space-2));
+  color: var(--attn);
+}
+.problem-fix {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  min-width: 0;
+}
+.problem-fix .button {
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
+  white-space: normal;
+  text-align: left;
 }
 .toggle-button[data-selected] {
   border-color: var(--accent);

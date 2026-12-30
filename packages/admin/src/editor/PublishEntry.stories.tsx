@@ -4,6 +4,7 @@ import { expect, userEvent, waitFor, within } from "storybook/test";
 import type { Answer, Handler, Json } from "../../testing/fakeHost.js";
 import { accessOf } from "../../testing/fakeHost.js";
 import { ago, ids, libraryHost, manifest, people } from "../../testing/fixtures.js";
+import { matchedHost, matchedIds, matchedManifest, matchedWorld } from "../../testing/matchedFixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { useI18n } from "../i18n/i18n.js";
 import { readForm } from "../model/form.js";
@@ -229,4 +230,30 @@ export const StoppedHalfway: Story = {
     await press("publish-ask");
     await press("publish-request-confirm");
   },
+};
+
+function MatchedPublishPage() {
+  const { lang } = useI18n();
+  const model = useMemo(() => readForm(matchedManifest as Parameters<typeof readForm>[0], lang), [lang]);
+  return (
+    <StoryRouter path={`/entries/${matchedIds.form}`}>
+      <PublishEntryDialog
+        isOpen
+        onOpenChange={() => undefined}
+        target={{ entry: matchedIds.form }}
+        site="main"
+        model={model}
+        type={model.types.get("form")!}
+        title="Contact form"
+        locales={["en", "nb"]}
+        onReleased={() => undefined}
+      />
+    </StoryRouter>
+  );
+}
+
+/** A matched list's publish: English is ready and ticked, Norwegian is left out and named. */
+export const MatchedLanguageLeftOut: Story = {
+  render: () => <MatchedPublishPage />,
+  parameters: { fakeHost: matchedHost(matchedWorld({ missing: ["nb"] })) },
 };

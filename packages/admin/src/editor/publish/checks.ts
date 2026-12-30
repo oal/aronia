@@ -19,6 +19,14 @@ export type PublishResult = AuthoringResult<"entries.publish">;
 export interface PublishInput {
   entry: string;
   with: string[];
+  /** The languages of the entry to publish; left out when all of its pending ones go. */
+  locales?: string[];
+}
+
+/** What a language's own dry run said: ready, or the core's refusal. */
+export interface LanguageCheck {
+  ready: boolean;
+  error: AroniaError | null;
 }
 
 /** How the person can bring about an entry that another needs. */
@@ -96,6 +104,8 @@ export type Answer =
       refused: unknown;
       /** The shared drafts' revisions, where they are known. */
       revisions: ReadonlyMap<string, number | null>;
+      /** Each language of the first entry, when languages were chosen: what its own dry run said. */
+      languages?: ReadonlyMap<string, LanguageCheck>;
     }
   /** No answer, or one that says to try later: it says nothing about the entries. */
   | { kind: "failed"; error: unknown }
@@ -155,6 +165,10 @@ interface Head {
 export interface Question {
   entries: readonly string[];
   leftOut: ReadonlySet<string>;
+  /** The first entry's languages, when each is asked about by itself (a matched list's publish). */
+  languages?: readonly string[];
+  /** The languages chosen to publish; left out: every one the dry runs find ready. */
+  locales?: readonly string[];
 }
 /** The pictures an open form has a session for, as its entry uses them now. */
 export interface Used {
@@ -170,8 +184,9 @@ class Asker {
   readonly #used: Used;
   readonly #heads = new Map<string, Promise<Head | null>>();
   /** The dry run that asked whether what is missing would do, which is the answer when all of it goes along. */
-  #probe: { entries: string; tried: Tried } | null = null;
+  #probe: { entries: string; locales: string; tried: Tried } | null = null;
   readonly #read = new Map<string, Promise<Drafts | null>>();
+  readonly #languageChecks = new Map<string, Promise<LanguageCheck>>();
 
   constructor(api: AuthoringClient, access: Access | undefined, isMedia: (type: string) => boolean, used: Used) {
     this.#used = used;
@@ -181,10 +196,10 @@ class Asker {
   }
 
   /** Asks about these entries and the media that goes along with them, which may need more of it. */
-  async ask({ entries, leftOut }: Question): Promise<Answer> {
+  async ask({ entries, leftOut, languages, locales }: Question): Promise<Answer> {
     const brought = new Map<string, { target: string; type: string | null; by: string[] }>();
     for (;;) {
-      const answer = await this.#askAbout([...entries, ...brought.keys()]);
+      const answer = await this.#askAbout([...entries, ...brought.keys()], { languages, locales });
       if (answer.kind !== "answered") return answer;
       const known = brought.size;
       for (const [entry, part] of answer.parts) {
@@ -199,13 +214,43 @@ class Asker {
     }
   }
 
-  async #askAbout(entries: readonly string[]): Promise<Answer> {
+  /** A language's own dry run: ready unless the core refuses it for its content or rights. Approval is the publish flow's to ask. */
+  #checkLanguage(entry: string, locale: string): Promise<LanguageCheck> {
+    const key = `${entry}|${locale}`;
+    const known = this.#languageChecks.get(key);
+    if (known !== undefined) return known;
+    const check = (async (): Promise<LanguageCheck> => {
+      try {
+        await captureDryRun((options) => this.#api.call("entries.publish", { entry, locales: [locale] }, options));
+        return { ready: true, error: null };
+      } catch (error) {
+        if (mayPass(error) || !isAroniaError(error)) throw error;
+        if (error.reason === "approvalRequired" || error.reason === "approvalStale") return { ready: true, error: null };
+        return { ready: false, error };
+      }
+    })();
+    this.#languageChecks.set(key, check);
+    return check;
+  }
+
+  async #askAbout(entries: readonly string[], asked: { languages?: readonly string[] | undefined; locales?: readonly string[] | undefined }): Promise<Answer> {
     try {
       // Before the dry run: an edit saved between them makes the revision too old, never too new.
       const drafts = new Map(await fewAtATime(entries, async (e) => [e, await this.#drafts(e)] as const));
       const revisions = new Map([...drafts].map(([e, items]) => [e, revisionOf(items)]));
-      const input: PublishInput = { entry: entries[0]!, with: entries.slice(1) };
-      const known = this.#probe?.entries === entries.join() ? this.#probe.tried : null;
+      let input: PublishInput = { entry: entries[0]!, with: entries.slice(1) };
+      let languages: Map<string, LanguageCheck> | undefined;
+      if (asked.languages !== undefined && asked.languages.length > 1) {
+        const first = entries[0]!;
+        const checked = await fewAtATime(asked.languages, async (locale) => [locale, await this.#checkLanguage(first, locale)] as const);
+        languages = new Map(checked);
+        const ready = asked.languages.filter((locale) => languages!.get(locale)?.ready === true);
+        const chosen = (asked.locales === undefined ? ready : asked.locales.filter((locale) => languages!.get(locale)?.ready === true));
+        input = { ...input, locales: [...chosen] };
+      }
+      const kept = languages === undefined ? {} : { languages };
+      const probeKey = (input.locales ?? []).join(",");
+      const known = this.#probe?.entries === entries.join() && this.#probe.locales === probeKey ? this.#probe.tried : null;
       this.#probe = null;
       const { result, token, error } = known ?? (await this.#try(input));
       const refs = notLiveIn(result === null ? error.extensions?.["warnings"] : result.warnings).items.filter((r) => entries.includes(r.entry));
@@ -213,12 +258,12 @@ class Asker {
       if (result !== null) {
         const { lacks } = await this.#missing(entries, [], refs, edited);
         const parts = new Map([...partsOf(input, result)].map(([entry, part]) => [entry, { ...part, lacks: lacks.get(entry) ?? [] }]));
-        return { kind: "answered", input, parts, brought: [], token, refused: null, revisions };
+        return { kind: "answered", input, parts, brought: [], token, refused: null, revisions, ...kept };
       }
       const only = entries.length === 1 ? { entry: entries[0]! } : {};
       const errors = error.fieldErrors.map((e) => ({ ...only, ...e })).filter((e) => e.entry !== undefined);
       const whole = errors.length === 0;
-      if (whole && !isRight({ pointer: "", code: error.reason ?? "", message: "" })) return { kind: "answered", input, parts: new Map(), brought: [], token: null, refused: error, revisions };
+      if (whole && !isRight({ pointer: "", code: error.reason ?? "", message: "" })) return { kind: "answered", input, parts: new Map(), brought: [], token: null, refused: error, revisions, ...kept };
       // Refused for the right to publish, before the core looked at the writing: that is asked about by itself, or it would only
       // stop the request once the entries have moved into its changeset.
       const isRefused = (entry: string) => (whole || errors.some((e) => e.entry === entry && isRight(e))) && !errors.some((e) => e.entry === entry && !isRight(e));
@@ -254,7 +299,7 @@ class Asker {
           ];
         }),
       );
-      return { kind: "answered", input, parts, brought: [], token: null, refused: null, revisions };
+      return { kind: "answered", input, parts, brought: [], token: null, refused: null, revisions, ...kept };
     } catch (error) {
       return { kind: "failed", error };
     }
@@ -355,7 +400,7 @@ class Asker {
     let absent = notLive;
     if (extra.length > 0) {
       const tried = await this.#try({ entry: entries[0]!, with: [...entries.slice(1), ...extra] });
-      this.#probe = { entries: [...entries, ...extra].join(), tried };
+      this.#probe = { entries: [...entries, ...extra].join(), locales: "", tried };
       probed = tried.error?.fieldErrors ?? [];
       absent = notLiveIn(tried.result === null ? tried.error.extensions?.["warnings"] : tried.result.warnings).items;
     }

@@ -867,6 +867,14 @@ export const nb: Catalog = {
   "form.hint.email": "En e-postadresse",
   "form.hint.url": "En nettadresse",
   "form.hint.color": "En farge, for eksempel #1a6b54",
+
+  // Matched lists: one list in every language, each with its own texts
+  "matched.from": "På {language}:",
+  "matched.limited": "Du kan endre teksten på dette språket, men å legge til, flytte eller fjerne elementer endrer alle språk. Tillatelsene dine dekker ikke det.",
+  "matched.removeTitle": "Fjerne {name} fra alle språk?",
+  "matched.removeQuestion": "Dette elementet har sin egen tekst på {languages}. Når du fjerner det, fjernes teksten også. En versjon blir lagret i Historikken, så teksten kan hentes fram igjen.",
+  "matched.removeConfirm": "Fjern fra alle språk",
+  "matched.undoLostTexts": "Elementet er tilbake med tom tekst på {languages}. Teksten ligger i Historikken og kan hentes fram igjen.",
   "conflict.changedBy": "{name} endret dette mens du redigerte.",
   "conflict.elsewhere": "Det felles utkastet har noe annet her.",
   "conflict.changed": "Noen andre endret dette mens du redigerte.",
@@ -1065,6 +1073,8 @@ export const nb: Catalog = {
 
   // The editor's locales and translation mode
   "locales.switcher": "Språk: {language}",
+  "locales.switcherMissing": { one: "Språk: {language}, {count} manglende tekst", other: "Språk: {language}, {count} manglende tekster" },
+  "locales.missingTexts": { one: "{count} manglende tekst", other: "{count} manglende tekster" },
   "locales.menu": "Språk",
   "locales.languages": "Språk",
   "locales.missing": "Ikke oversatt ennå",
@@ -1667,6 +1677,9 @@ export const nb: Catalog = {
   "publish.entry.locales": "Språk",
   "publish.entry.fields": "Endringer",
   "publish.entry.noFields": "Ingen feltendringer",
+  "publish.languages": "Språk",
+  "publish.languages.text": "Bare språkene du krysser av, blir publisert. De andre blir liggende som utkast.",
+  "publish.languages.leftOut": "{language} er utelatt: det er ikke klart for publisering ennå.",
   "publish.entry.address": "Adresse",
   "publish.entry.nothing": "«{title}» er likt det som ligger på nettstedet, så det er ingenting å publisere.",
   "publish.request.open": "Be om godkjenning …",
@@ -1733,6 +1746,9 @@ export const nb: Catalog = {
   "publish.gone": "Den finnes ikke lenger. Noen kan ha slettet den.",
   "publish.unsaved": "Noe du har skrevet her, er ikke lagret, så ingenting er sendt ut. Prøv igjen. Hvis det ikke hjelper, lukk dette og se på skjemaet.",
   "publish.checkFailed": "Dette kunne ikke sjekkes akkurat nå.",
+  "changeset.fix.takeOutOne": "Ta {language} ut av forespørselen",
+  "changeset.fix.takeOutMany": "Ta {languages} ut av forespørselen",
+  "changeset.fix.working": "Tar det ut…",
   "publish.others.none": "Ingen blant de siste endringene.",
   "publish.schedule.passed": "Det tidspunktet har passert. Velg et senere.",
   "publish.madeUnsure": "Det du krysset av, ligger i endringssettet {changeset}. Det siste steget fikk ikke svar, så det kan ha gått gjennom. Prøv igjen, eller åpne det for å se.",

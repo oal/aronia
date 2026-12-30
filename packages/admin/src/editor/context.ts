@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useSyncExternalStore, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import type { FieldDef, FieldOwner, FormModel } from "../model/form.js";
+import type { JsonObject } from "../model/diff.js";
 import type { Appearance, EditorRegistry } from "./registry.js";
 import type { Held, ListOp } from "../model/patch.js";
 import type { FormSaving } from "./saving.js";
@@ -57,6 +58,16 @@ export interface FormContextValue {
   sharedHint: boolean;
   /** Nothing can be written (someone else's lease, no permission). */
   readOnly: boolean;
+  /** Whether the actor may change the items of a matched list (adding, moving or removing one changes every language). */
+  mayChangeItems: boolean;
+  /** Whether a path is in a matched list: its top field is [Matched], and every list inside that field is matched too. */
+  isMatchedList: (path: string) => boolean;
+  /** The entry's other languages, in the site's order. */
+  otherLanguages: readonly string[];
+  /** What those languages hold, as last read: the key to a hint, a question before a removal or what Undo lost. */
+  otherValues: ReadonlyMap<string, JsonObject>;
+  /** Reads those languages again before a decision that depends on what they hold now. */
+  readOtherValues: () => Promise<ReadonlyMap<string, JsonObject>>;
   /** The field that still takes text though the form is read-only: someone else took over while the person was writing in it. */
   goesOn: string | null;
   /** Fields whose permission the actor lacks (access.mine's readOnlyFields), read-only. */
@@ -125,6 +136,8 @@ export interface FormReactive {
   markers: readonly Marker[];
   /** The entry's sys as last read (the slug's address and site, rights, visibility). */
   sys: unknown;
+  /** The other languages' values as last read. */
+  otherValues: ReadonlyMap<string, JsonObject>;
 }
 
 function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
@@ -157,6 +170,11 @@ export function sameFormShared(a: FormContextValue, b: FormContextValue): boolea
     a.localized === b.localized &&
     a.sharedHint === b.sharedHint &&
     a.readOnly === b.readOnly &&
+    a.mayChangeItems === b.mayChangeItems &&
+    a.otherValues === b.otherValues &&
+    a.otherLanguages === b.otherLanguages &&
+    a.isMatchedList === b.isMatchedList &&
+    a.readOtherValues === b.readOtherValues &&
     a.goesOn === b.goesOn &&
     sameSet(a.readOnlyFields, b.readOnlyFields) &&
     a.slugAuto === b.slugAuto &&
@@ -172,7 +190,8 @@ export function sameFormShared(a: FormContextValue, b: FormContextValue): boolea
     a.reactive.conflicts === b.reactive.conflicts &&
     a.reactive.held === b.reactive.held &&
     a.reactive.markers === b.reactive.markers &&
-    a.reactive.sys === b.reactive.sys
+    a.reactive.sys === b.reactive.sys &&
+    a.reactive.otherValues === b.reactive.otherValues
   );
 }
 

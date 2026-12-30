@@ -1,6 +1,7 @@
 // Covers: ReviewActions.tsx, ReviewBar.tsx, ReviewEntries.tsx, ReviewFrames.tsx, ReviewHistory.tsx, ReviewPanel.tsx, ReviewProblems.tsx, ReviewMessage.tsx, Review.tsx (the review's parts, in its views here)
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { changesets, compareHost, ids, publishedCompareHost } from "../../../testing/fixtures.js";
+import { changesetView, changesets, compareHost, ids, publishedCompareHost } from "../../../testing/fixtures.js";
+import type { Handler, Json } from "../../../testing/fakeHost.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { Frame } from "../../components/Shell.js";
 import { ChangesetReview } from "../ChangesetReview.js";
@@ -36,6 +37,32 @@ export const OnlyWhatChangedSince: Story = { parameters: { fakeHost: compareHost
 
 /** The same on a phone: what is left out is said first. */
 export const OnlyWhatChangedSinceOnPhone: Story = { ...OnlyWhatChangedSince, globals: { viewport: { value: "mobile2", isRotated: false } } };
+
+const incompleteProblem: Json = {
+  title: "The entry can't be published",
+  status: 422,
+  code: "validation",
+  reason: "requiredMissing",
+  detail: "Label is required to publish in 'nb'.",
+  hint: "Set the fields listed in 'errors' on the draft, then publish again.",
+  fix: { operation: "changesets.removeEntry", input: { changeset: changesets.newsletter, entry: ids.gardenTalk, parts: ["nb"] } },
+  errors: [{ pointer: "/fields/inputs/0/fields/label", code: "requiredMissing", message: "Label is required to publish in 'nb'.", entry: ids.gardenTalk, locale: "nb" }],
+};
+
+const incompleteLanguageHost: Handler = (call) => {
+  const url = new URL(call.path, "https://cms.example.com");
+  if (url.pathname.endsWith("/validate")) {
+    return { status: 200, body: { valid: false, contentHash: "c0ffee", problem: incompleteProblem, problems: [{ entry: ids.gardenTalk, problem: incompleteProblem }], problemCount: 1, warnings: [] } };
+  }
+  if (/\/entries\/[^/]+\/remove$/.test(url.pathname)) return { status: 200, body: changesetView(changesets.newsletter) };
+  return compareHost(changesets.newsletter)(call);
+};
+
+/** An incomplete language stops a matched list's request: the page offers the core's fix, taking that language out. */
+export const IncompleteLanguage: Story = {
+  args: { search: { entry: ids.gardenTalk } },
+  parameters: { fakeHost: incompleteLanguageHost },
+};
 
 /** The same with everything: what is new since is marked. */
 export const EverythingSinceMarked: Story = { args: { search: { show: "all", view: "both" } }, parameters: { fakeHost: compareHost(changesets.newsletter, { since: "mine" }) } };

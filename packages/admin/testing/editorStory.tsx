@@ -37,6 +37,9 @@ export interface Scratch {
   /** Problems a check found, by top field. */
   checked?: readonly { field: string; message: string }[];
   changeset?: string | null;
+  /** Other languages of the entry, in the site's order, and what they hold (for matched lists' hints and questions). */
+  otherLanguages?: string[];
+  otherValues?: { [locale: string]: JsonObject };
 }
 
 /** What a story inside the scratch form gets: the open form's parts. */
@@ -93,7 +96,20 @@ export function ScratchForm({ scratch, children }: { scratch: Scratch; children?
   const [saving] = useState(() => new FormSaving(api, { session, model, type }));
   useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
   const checked: PlacedProblem[] = (scratch.checked ?? []).map((c) => ({ path: c.field, warning: { code: "invalid", path: `/fields/${c.field}`, message: c.message } }));
-  const ctx = useFormValue({ session, saving, model, type, target, readOnly: false, announce: () => undefined, checked });
+  const otherValues = useMemo(() => new Map(Object.entries(scratch.otherValues ?? {})), [scratch]);
+  const ctx = useFormValue({
+    session,
+    saving,
+    model,
+    type,
+    target,
+    readOnly: false,
+    announce: () => undefined,
+    checked,
+    otherLanguages: scratch.otherLanguages ?? [],
+    otherValues,
+    readOtherValues: async () => otherValues,
+  });
   return (
     <FormContext.Provider value={ctx}>
       {children ? (

@@ -2,14 +2,18 @@
 // problem in the page's words, then each of its errors with the entry and field it is about (linked to the field in
 // the form, in its locale and layer), and for a required reference that isn't live, the entry that must publish first.
 // The errors are the core's; nothing here decides what is allowed.
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useMemo } from "react";
-import { isAroniaError, type ProblemError } from "@aronia-cms/client";
+import { useMemo, useState } from "react";
+import { isAroniaError, type ProblemError, type ProblemFix } from "@aronia-cms/client";
+import type { AuthoringInput } from "@aronia-cms/client/authoring";
 import { aboutFields, cyclePages, describeProblem, errorHint, errorText } from "../../api.js";
 import { useApp } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { ProblemNotice } from "../../components/Problem.js";
+import { Button } from "../../components/ui.js";
+import { captureDryRun, confirmed } from "../../confirmation.js";
+import { refreshAfterChange } from "../../components/refresh.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { humanizeKey } from "../../model/diff.js";
 import { fieldLabel, readForm, type FormModel } from "../../model/form.js";
@@ -62,7 +66,7 @@ export function fieldOf(model: FormModel, type: string | undefined, pointer: str
   return { key, label, own: pointer.split("/").length === 3 || /^\d+$/.test(inner) ? { key, label } : { key: inner, label: humanizeKey(inner) } };
 }
 
-export function PublishProblems({ error, changeset, entry }: { error: unknown; changeset: string | null; entry?: string | undefined }) {
+export function PublishProblems({ error, changeset, entry, onFixDone }: { error: unknown; changeset: string | null; entry?: string | undefined; onFixDone?: () => void }) {
   // The notice lists a loop's pages itself; its one error says no more.
   const errors: readonly ProblemError[] = isAroniaError(error) && cyclePages(error.reason, error.extensions).length === 0 ? error.fieldErrors : [];
   const i18n = useI18n();
@@ -71,7 +75,49 @@ export function PublishProblems({ error, changeset, entry }: { error: unknown; c
   return (
     <ProblemNotice {...(problem ? { problem } : { error })} changeset={changeset}>
       <ProblemList errors={errors} changeset={changeset} entry={entry} />
+      {isAroniaError(error) ? <ProblemFixButton fix={error.fix} changeset={changeset} onDone={onFixDone} /> : null}
     </ProblemNotice>
+  );
+}
+
+/**
+ * The next step the core itself gave for a problem (a problem's `fix`), when it is taking a language out of a
+ * changeset. The input is the core's, unchanged; the dry run before it is the operation's own.
+ */
+export function ProblemFixButton({ fix, changeset, onDone }: { fix: ProblemFix | null | undefined; changeset?: string | null; onDone?: (() => void) | undefined }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const { api } = useApp();
+  const client = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const parts = fix && fix.operation === "changesets.removeEntry" && Array.isArray(fix.input["parts"]) ? fix.input["parts"].filter((part): part is string => typeof part === "string") : [];
+  if (!fix || fix.operation !== "changesets.removeEntry" || parts.length === 0) return null;
+  const names = parts.map((part) => (part === "invariant" ? t("review.part.invariant") : i18n.languageName(part)));
+  const label = names.length === 1 ? t("changeset.fix.takeOutOne", { language: names[0]! }) : t("changeset.fix.takeOutMany", { languages: i18n.list(names) });
+  const takeOut = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const input = fix.input as unknown as AuthoringInput<"changesets.removeEntry">;
+      const { token } = await captureDryRun((options) => api.call("changesets.removeEntry", input, options));
+      await api.call("changesets.removeEntry", input, confirmed(token));
+      const id = changeset ?? (typeof fix.input["changeset"] === "string" ? fix.input["changeset"] : null);
+      await refreshAfterChange(client, id);
+      onDone?.();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="problem-fix" data-testid="problem-fix">
+      <Button size="sm" onPress={() => void takeOut()} isDisabled={busy} data-testid="problem-fix-button">
+        {busy ? t("changeset.fix.working") : label}
+      </Button>
+      {error ? <ProblemNotice error={error} /> : null}
+    </div>
   );
 }
 

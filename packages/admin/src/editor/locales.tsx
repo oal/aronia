@@ -10,7 +10,7 @@ import { useApp, useSite } from "../app.js";
 import { useLayerFor } from "../components/WorkingIn.js";
 import { Icon } from "../components/icons.js";
 import { ProblemNotice } from "../components/Problem.js";
-import { Button, EntryStatusBadge } from "../components/ui.js";
+import { Badge, Button, EntryStatusBadge } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { EditorSession, EditorTarget, Sys } from "./session.js";
 
@@ -60,12 +60,14 @@ export function useLocaleStatuses(target: EditorTarget, sys: Sys, locales: reado
 export interface LocaleSwitcherProps {
   target: EditorTarget;
   statuses: readonly LocaleStatus[];
+  /** Languages whose texts the core's validation says are missing, and how many in each. */
+  missing?: ReadonlyMap<string, number>;
   canAdd: boolean;
   onAdd: (locale: string) => void;
 }
 
 /** The switcher's items, also in a phone's "…" menu: go to another variant, or add a missing one. */
-export function LocaleItems({ target, statuses, canAdd, onAdd }: LocaleSwitcherProps) {
+export function LocaleItems({ target, statuses, missing: missingTexts, canAdd, onAdd }: LocaleSwitcherProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const navigate = useNavigate();
@@ -81,13 +83,23 @@ export function LocaleItems({ target, statuses, canAdd, onAdd }: LocaleSwitcherP
         <Header className="menu-header">
           <span className="menu-header-name">{t("locales.languages")}</span>
         </Header>
-        {present.map((s) => (
-          <MenuItem key={s.locale} id={`go:${s.locale}`} onAction={() => go(s.locale)} className="menu-item" textValue={i18n.languageName(s.locale)}>
-            <Icon name={s.locale === current ? "check" : "globe"} />
-            <span className="menu-item-text">{i18n.languageName(s.locale)}</span>
-            {s.status && s.status !== "unknown" ? <EntryStatusBadge status={s.status} /> : null}
-          </MenuItem>
-        ))}
+        {present.map((s) => {
+          const lacks = missingTexts?.get(s.locale) ?? 0;
+          return (
+            <MenuItem key={s.locale} id={`go:${s.locale}`} onAction={() => go(s.locale)} className="menu-item" textValue={i18n.languageName(s.locale)}>
+              <Icon name={s.locale === current ? "check" : "globe"} />
+              <span className="menu-item-text">{i18n.languageName(s.locale)}</span>
+              <span className="locale-marks">
+                {s.status && s.status !== "unknown" ? <EntryStatusBadge status={s.status} /> : null}
+                {lacks > 0 ? (
+                  <Badge tone="warning" className="locale-missing" testId={`locale-missing-${s.locale}`}>
+                    {t("locales.missingTexts", { count: lacks })}
+                  </Badge>
+                ) : null}
+              </span>
+            </MenuItem>
+          );
+        })}
       </MenuSection>
       {missing.length > 0 ? (
         <>
@@ -121,11 +133,17 @@ export function LocaleSwitcher(props: LocaleSwitcherProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const current = props.target.locale ?? "";
+  const lacks = props.missing?.get(current) ?? 0;
   return (
     <MenuTrigger>
-      <AriaButton className="locale-button" data-testid="locale-switcher" aria-label={t("locales.switcher", { language: i18n.languageName(current) })}>
+      <AriaButton className="locale-button" data-testid="locale-switcher" aria-label={lacks > 0 ? t("locales.switcherMissing", { language: i18n.languageName(current), count: lacks }) : t("locales.switcher", { language: i18n.languageName(current) })}>
         <Icon name="globe" />
         <span>{i18n.languageName(current)}</span>
+        {lacks > 0 ? (
+          <span className="locale-missing-mark" data-testid="locale-switcher-missing" aria-hidden="true">
+            <Icon name="alert" />
+          </span>
+        ) : null}
         <Icon name="chevronDown" className="locale-chevron" />
       </AriaButton>
       <Popover className="popover menu-popover" placement="bottom start" offset={6}>

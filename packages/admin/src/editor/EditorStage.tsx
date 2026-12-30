@@ -72,6 +72,8 @@ export interface PaneSpec {
   needs: readonly string[];
   onNeeds: (place: HTMLElement | null) => void;
   needsRead: boolean;
+  /** A write in another tab or preview changed this language: the frame loads again. */
+  reloadKey?: number;
 }
 
 function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
@@ -98,7 +100,8 @@ function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
     a.pointValues === b.pointValues &&
     a.needs === b.needs &&
     a.onNeeds === b.onNeeds &&
-    a.needsRead === b.needsRead
+    a.needsRead === b.needsRead &&
+    a.reloadKey === b.reloadKey
   );
 }
 
@@ -318,6 +321,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
                     needs={pane.needs}
                     onNeeds={pane.onNeeds}
                     needsRead={pane.needsRead}
+                    reloadKey={pane.reloadKey}
                   />
                 ) : null}
               </div>

@@ -97,6 +97,8 @@ export interface PreviewPaneProps {
   onNeeds?: ((place: HTMLElement | null) => void) | undefined;
   /** Those fields can only be read here. */
   needsRead?: boolean | undefined;
+  /** A write in another tab or preview changed this language: the frame loads again. */
+  reloadKey?: number | undefined;
 }
 
 /** Where the frame is when it shows no entry's page, and what goes back to the page it was opened at. */
@@ -142,7 +144,7 @@ export function usePreviewPages(target: EditorTarget, usesLocale: string | null,
   return { uses, pages };
 }
 
-export function PreviewPane({ channel, template, site, target, usesLocale = null, model, routed, url, title, onFocus, onFollow, onAway, onPage, fields = null, onEdit, onPageLoad, onRegion, onOffer, onShown, pointValues, visible = true, viewSlot = null, view = null, onFields, needs = [], onNeeds, needsRead = false }: PreviewPaneProps) {
+export function PreviewPane({ channel, template, site, target, usesLocale = null, model, routed, url, title, onFocus, onFollow, onAway, onPage, fields = null, onEdit, onPageLoad, onRegion, onOffer, onShown, pointValues, visible = true, viewSlot = null, view = null, onFields, needs = [], onNeeds, needsRead = false, reloadKey = 0 }: PreviewPaneProps) {
   const { t, list } = useI18n();
   const { api } = useApp();
   const { sites } = useSite();
@@ -231,6 +233,12 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
   });
   const { token, secret, src, showing, ready, home } = frame;
   homeRef.current = home;
+  const reloaded = useRef(reloadKey);
+  useEffect(() => {
+    if (reloaded.current === reloadKey) return;
+    reloaded.current = reloadKey;
+    frame.reload();
+  }, [reloadKey, frame]);
   useEffect(() => {
     if (away === null) return;
     onAway?.({

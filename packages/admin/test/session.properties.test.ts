@@ -37,6 +37,10 @@ import { describe, expect, it } from "vitest";
 import { canonical, isObject, type JsonObject } from "../src/model/diff.js";
 import { isWithin, parsePath, pathOf, topOf, type Change, type EditBuffer, type KeptChange, type ListOp, type Patch, type Segment, type Shape } from "../src/model/patch.js";
 import { EditorSession, type Choice, type Entry } from "../src/editor/session.js";
+import { sessionOptions } from "../src/editor/useFormValue.js";
+import { readForm } from "../src/model/form.js";
+import { matchedHost, matchedIds, matchedManifest, matchedWorld } from "../testing/matchedFixtures.js";
+import { fakeHost, servicesFor } from "../testing/fakeHost.js";
 
 // ---- The model: an article with text, a component list, an object and a single component holding a list and an object.
 
@@ -1911,6 +1915,33 @@ async function writeTogether(commands: readonly TextCommand[]): Promise<{ joined
   session.dispose();
   return said;
 }
+
+describe("a matched list and Undo (#827)", () => {
+  it("undoes a removed item in this language and carries it back empty to the other, without a refused write", async () => {
+    const world = matchedWorld();
+    const services = servicesFor(fakeHost(matchedHost(world)));
+    const model = readForm(matchedManifest as Parameters<typeof readForm>[0], "en");
+    const type = model.types.get("form")!;
+    const entry = await services.api.call("entries.get", { entry: matchedIds.form, locale: "en" });
+    const session = new EditorSession(services.api, { entry: matchedIds.form, locale: "en", changeset: null }, entry, { ...sessionOptions(model, type), delay: 1e9 });
+    const keys = (locale: string) => ((world.fields[locale]!["inputs"] as JsonObject[]) ?? []).map((item) => item["key"]);
+    session.trackUndo(["inputs"]);
+    session.noteRemovedTexts("inputs[k:a2]", ["nb"]);
+    session.op({ op: "remove", path: "inputs", key: "a2" });
+    await session.flush();
+    expect([session.unsaved, session.heldAt().length]).toEqual([false, 0]);
+    expect([keys("en"), keys("nb")]).toEqual([["a1"], ["a1"]]);
+    session.undo();
+    await session.flush();
+    expect([session.unsaved, session.heldAt().length]).toEqual([false, 0]);
+    expect(session.undoLostIn).toEqual(["nb"]);
+    expect([keys("en"), keys("nb")]).toEqual([["a1", "a2"], ["a1", "a2"]]);
+    // The item comes back in Norwegian with empty text, its text kept in the history.
+    const nb = (world.fields["nb"]!["inputs"] as JsonObject[]).find((item) => item["key"] === "a2")!;
+    expect((nb["fields"] as JsonObject)["label"]).toBeNull();
+    session.dispose();
+  });
+});
 
 describe("a formatted text two people write in at once", () => {
   it("loses no word of either that nobody took out or chose against", async () => {

@@ -24,6 +24,10 @@ export interface FieldDef {
   required: boolean;
   nullable: boolean;
   localized: boolean;
+  /** A localized components list whose items are the same in every language ([Matched]). */
+  matched: boolean;
+  /** A field of a matched item that is the same in every language ([Invariant]). */
+  matchedInvariant: boolean;
   default: JsonValue;
   constraints: Constraints;
   builtIn: boolean;
@@ -163,6 +167,8 @@ export function readField(f: JsonObject, index: number, computed = false): Field
     required: f["required"] === true,
     nullable: f["nullable"] === true,
     localized: f["localized"] === true,
+    matched: f["matched"] === true,
+    matchedInvariant: f["matchedInvariant"] === true,
     default: f["default"] ?? null,
     constraints: readConstraints(f["constraints"]),
     builtIn: f["builtIn"] === true,

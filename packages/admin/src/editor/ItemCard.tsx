@@ -29,6 +29,8 @@ export function ItemCard({
   onRemove,
   kinds,
   onInsert,
+  itemsLocked = false,
+  lockedReasonId,
   children,
 }: {
   id: string;
@@ -46,6 +48,10 @@ export function ItemCard({
   /** What can be inserted beside this item (null: one kind, inserted at once). */
   kinds: readonly ItemKind[] | null;
   onInsert: (where: "before" | "after", kind: string | null) => void;
+  /** The item's move, remove and insert controls can't be used (a grant limited to some languages); the fields still can. */
+  itemsLocked?: boolean;
+  /** What says why those controls are disabled. */
+  lockedReasonId?: string | undefined;
   children: ReactNode;
 }) {
   const { t } = useI18n();
@@ -56,7 +62,7 @@ export function ItemCard({
   const problemsId = problems.length > 0 ? `${id}-problems` : undefined;
   return (
     <li className={`item-card${problems.length > 0 ? " item-card-invalid" : ""}`} data-item={id} data-item-path={path}>
-      {readOnly ? null : <InsertPoint kinds={kinds} label={t("editor.list.addAbove", { name })} onInsert={(kind) => onInsert("before", kind)} />}
+      {readOnly || itemsLocked ? null : <InsertPoint kinds={kinds} label={t("editor.list.addAbove", { name })} onInsert={(kind) => onInsert("before", kind)} />}
       <div className="item-head">
         <button type="button" className="item-toggle" aria-expanded={open} aria-controls={bodyId} aria-describedby={problemsId} onClick={onToggle} aria-label={open ? t("editor.item.collapse", { name }) : t("editor.item.expand", { name })}>
           <Icon name={open ? "chevronDown" : "chevronRight"} />
@@ -70,16 +76,16 @@ export function ItemCard({
         </span>
         {readOnly ? null : (
           <span className="item-controls">
-            <Button size="sm" variant="quiet" isDisabled={position === 1} aria-label={t("editor.list.moveUp", { name })} onPress={() => onMove(position - 2, "up")} {...{ "data-move": "up" }}>
+            <Button size="sm" variant="quiet" isDisabled={itemsLocked || position === 1} {...(itemsLocked && lockedReasonId ? { "aria-describedby": lockedReasonId } : {})} aria-label={t("editor.list.moveUp", { name })} onPress={() => onMove(position - 2, "up")} {...{ "data-move": "up" }}>
               <Icon name="arrowUp" />
             </Button>
-            <Button size="sm" variant="quiet" isDisabled={position === count} aria-label={t("editor.list.moveDown", { name })} onPress={() => onMove(position, "down")} {...{ "data-move": "down" }}>
+            <Button size="sm" variant="quiet" isDisabled={itemsLocked || position === count} {...(itemsLocked && lockedReasonId ? { "aria-describedby": lockedReasonId } : {})} aria-label={t("editor.list.moveDown", { name })} onPress={() => onMove(position, "down")} {...{ "data-move": "down" }}>
               <Icon name="arrowDown" />
             </Button>
-            <Button size="sm" variant="quiet" aria-label={t("editor.list.remove", { name })} onPress={onRemove}>
+            <Button size="sm" variant="quiet" isDisabled={itemsLocked} {...(itemsLocked && lockedReasonId ? { "aria-describedby": lockedReasonId } : {})} aria-label={t("editor.list.remove", { name })} onPress={onRemove}>
               <Icon name="trash" />
             </Button>
-            <ItemMenu name={name} kinds={kinds} onInsert={onInsert} />
+            <ItemMenu name={name} kinds={kinds} onInsert={onInsert} isDisabled={itemsLocked} {...(itemsLocked && lockedReasonId ? { describedBy: lockedReasonId } : {})} />
           </span>
         )}
       </div>
@@ -94,14 +100,14 @@ export function ItemCard({
 }
 
 /** An item's menu: add another one above or below it (by type, for a component list of several). */
-function ItemMenu({ name, kinds, onInsert }: { name: string; kinds: readonly ItemKind[] | null; onInsert: (where: "before" | "after", kind: string | null) => void }) {
+function ItemMenu({ name, kinds, onInsert, isDisabled = false, describedBy }: { name: string; kinds: readonly ItemKind[] | null; onInsert: (where: "before" | "after", kind: string | null) => void; isDisabled?: boolean; describedBy?: string | undefined }) {
   const { t } = useI18n();
   const label = t("editor.list.itemMenu", { name });
   const many = kinds !== null && kinds.length > 1;
   const one = kinds && kinds.length === 1 ? kinds[0]!.id : null;
   return (
     <MenuTrigger>
-      <Button size="sm" variant="quiet" aria-label={label} {...{ "data-item-menu": "" }}>
+      <Button size="sm" variant="quiet" aria-label={label} {...(describedBy ? { "aria-describedby": describedBy } : {})} isDisabled={isDisabled} {...{ "data-item-menu": "" }}>
         <Icon name="more" />
       </Button>
       <Popover className="popover" placement="bottom end" offset={6}>

@@ -181,7 +181,7 @@ export function PublishChangesetDialog({
                     ) : null}
                   </Notice>
                 ) : null}
-                {step.kind === "refused" && !approval ? <PublishProblems error={step.error} changeset={changeset} /> : null}
+                {step.kind === "refused" && !approval ? <PublishProblems error={step.error} changeset={changeset} onFixDone={() => check(() => true)} /> : null}
                 {error ? <ProblemNotice error={error} /> : null}
               </div>
               {notLive.items.length > 0 ? (

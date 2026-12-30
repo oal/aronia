@@ -12,7 +12,7 @@ import { useI18n } from "../../i18n/i18n.js";
 import { isObject } from "../../model/diff.js";
 import { notLiveIn } from "../../model/notLive.js";
 import type { FormModel } from "../../model/form.js";
-import { fieldOf, useEntryTitles, useFormModel } from "../changeset/PublishProblems.js";
+import { fieldOf, ProblemFixButton, useEntryTitles, useFormModel } from "../changeset/PublishProblems.js";
 import type { HeldEntry, ReviewRow } from "./entries.js";
 
 type Validation = AuthoringResult<"changesets.validate">;
@@ -143,6 +143,7 @@ function ProblemText({ problem, changeset, model, type }: { problem: Problem; ch
         </ul>
       ) : null}
       {said.hint && message === said.message ? <p className="notice-hint">{said.hint}</p> : null}
+      <ProblemFixButton fix={problem.fix} changeset={changeset} />
     </>
   );
 }
