@@ -227,6 +227,12 @@ export class InPlaceEdit {
   private ended = false;
   private readonly nbsp: boolean;
   private readonly listeners: [string, EventListener][] = [];
+  /** The text node as the person's typing left it, and the caret in it. */
+  private typed = "";
+  private caret: { from: number; to: number } | null = null;
+  private watch: MutationObserver | null = null;
+  /** The person's own change is on its way: a page's own `input` listener may let the observer run before `onInput`. */
+  private typing = false;
   /** The hint a placeholder target showed, restored when the edit ends empty. */
   private readonly hintText: string | null = null;
 
@@ -296,10 +302,40 @@ export class InPlaceEdit {
     this.on("focusout", () => this.end("commit"));
     element.focus({ preventScroll: true });
     this.placeCaret(doc);
+    this.guard(doc);
     options.post("start", this.startValue);
     const startText = this.multiLine ? (messages.startMultiLine ?? messages.start) : messages.start;
     options.announce(fill(startText ?? (this.multiLine ? "Editing {label}. Ctrl+Enter saves, Escape cancels." : "Editing {label}. Enter saves, Escape cancels."), target.field.label));
   }
+
+  /**
+   * A refresh that was under way as the edit started still renders: it writes the text anew, which takes the caret to its
+   * start, so the next words would go there. What the person has typed, and their caret, are put back at once.
+   */
+  private guard(doc: Document): void {
+    const { node } = this;
+    const Observer = doc.defaultView?.MutationObserver;
+    if (!Observer) return;
+    this.typed = node.data;
+    const keepCaret = () => {
+      const selection = doc.getSelection?.();
+      if (node.data === this.typed && selection?.anchorNode === node && selection.focusNode === node) this.caret = { from: selection.anchorOffset, to: selection.focusOffset };
+    };
+    keepCaret();
+    this.watch = new Observer(() => {
+      if (this.ended || this.typing || !node.isConnected) return;
+      if (node.data !== this.typed) node.data = this.typed;
+      this.watch?.takeRecords();
+      const { caret } = this;
+      const { length } = node.data;
+      if (caret) doc.getSelection?.()?.setBaseAndExtent(node, Math.min(caret.from, length), node, Math.min(caret.to, length));
+    });
+    this.watch.observe(node, { characterData: true });
+    this.keepCaret = keepCaret;
+    doc.addEventListener("selectionchange", keepCaret);
+  }
+
+  private keepCaret: () => void = () => {};
 
   private on(type: string, listener: EventListener): void {
     this.element.addEventListener(type, listener);
@@ -334,7 +370,14 @@ export class InPlaceEdit {
     }
   }
 
+  /** Until `onInput`, or the end of this task when nothing is changed after all. */
+  private expectInput(): void {
+    this.typing = true;
+    setTimeout(() => (this.typing = false));
+  }
+
   private onBeforeInput(event: InputEvent): void {
+    this.expectInput();
     const type = event.inputType ?? "";
     // Plain text only (a browser editing richly offers bold and the like); a single line takes no line break.
     if (type.startsWith("format") || (!this.multiLine && (type === "insertParagraph" || type === "insertLineBreak"))) event.preventDefault();
@@ -342,6 +385,11 @@ export class InPlaceEdit {
 
   private onInput(): void {
     if (this.ended) return;
+    this.typing = false;
+    // The person's own change, not a render's.
+    this.watch?.takeRecords();
+    this.typed = this.node.data;
+    this.keepCaret();
     const value = readText(this.element, this.nbsp);
     if (value === this.last) return;
     this.last = value;
@@ -350,6 +398,7 @@ export class InPlaceEdit {
 
   private onPaste(event: ClipboardEvent): void {
     event.preventDefault();
+    this.expectInput();
     let text = cleanSelectedText(event.clipboardData?.getData("text/plain") ?? "");
     if (!this.multiLine) text = text.replace(/\s*[\r\n]+\s*/g, " ");
     else text = text.replace(/\r\n?/g, "\n");
@@ -389,6 +438,8 @@ export class InPlaceEdit {
     const value = phase === "cancel" ? this.startValue : readText(this.element, this.nbsp);
     this.last = value;
     this.ended = true;
+    this.watch?.disconnect();
+    this.element.ownerDocument.removeEventListener("selectionchange", this.keepCaret);
     for (const [type, listener] of this.listeners) this.element.removeEventListener(type, listener);
     const { element, node } = this;
     const focused = element.ownerDocument.activeElement === element;
