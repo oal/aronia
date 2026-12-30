@@ -5,9 +5,9 @@ using Aronia.Storage;
 namespace Aronia.Postgres;
 
 /// <summary>
-/// The forms package's submissions on Postgres. Its tables are made at startup by <see cref="EnsureAsync"/>; no system
-/// migration makes them. <c>SqliteFormsStore</c> answers the same: a change to one is a change to both. Every read
-/// leaves out rows past their time, also before the prune job removes them.
+/// The forms package's submissions and recipients on Postgres. Its tables are made at startup by
+/// <see cref="EnsureAsync"/>; no system migration makes them. <c>SqliteFormsStore</c> answers the same: a change to
+/// one is a change to both. Every read leaves out rows past their time, also before the prune job removes them.
 /// </summary>
 internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTransaction? transaction, PendingWrites writes)
     : PostgresStoreBase(connection, transaction, writes), IFormsStore
@@ -45,11 +45,22 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
             );
             CREATE INDEX IF NOT EXISTS forms_submissions_form ON forms_submissions (site_id, form_id, received_at DESC, id DESC);
             CREATE INDEX IF NOT EXISTS forms_submissions_delete ON forms_submissions (delete_at);
-            CREATE INDEX IF NOT EXISTS forms_submissions_handled_by ON forms_submissions (handled_by) WHERE handled_by IS NOT NULL
+            CREATE INDEX IF NOT EXISTS forms_submissions_handled_by ON forms_submissions (handled_by) WHERE handled_by IS NOT NULL;
+            CREATE TABLE IF NOT EXISTS forms_recipients (
+                form_id uuid NOT NULL,
+                site_id text NOT NULL,
+                position integer NOT NULL,
+                email text NOT NULL,
+                PRIMARY KEY (form_id, position)
+            )
             """, ct).ConfigureAwait(false);
 
     public ValueTask<FormSubmissionRow?> GetAsync(Guid id, DateTimeOffset now, CancellationToken ct) =>
         SingleAsync($"SELECT {Columns} FROM forms_submissions WHERE id = $1 AND delete_at > $2", Map, ct, Sql.Uuid(id), Sql.Time(now));
+
+    public async ValueTask<IReadOnlyList<FormSubmissionRow>> GetManyAsync(IReadOnlyCollection<Guid> ids, DateTimeOffset now, CancellationToken ct) =>
+        ids.Count == 0 ? [] : await ListAsync($"SELECT {Columns} FROM forms_submissions WHERE id = ANY($1::uuid[]) AND delete_at > $2 ORDER BY id",
+            Map, ct, Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
 
     public async ValueTask<FormSubmissionRow> StoreAsync(FormSubmissionRow submission, CancellationToken ct)
     {
@@ -89,7 +100,7 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
     }
 
     public async ValueTask<IReadOnlyList<FormSubmissionRow>> ListAsync(string site, IReadOnlyCollection<Guid> formIds, bool? spam, bool? handled,
-        DateTimeOffset now, (DateTimeOffset ReceivedAt, Guid Id)? after, int limit, CancellationToken ct)
+        DateTimeOffset now, FormSubmissionPosition? after, int limit, CancellationToken ct)
     {
         if (formIds.Count == 0 || limit <= 0)
         {
@@ -109,11 +120,40 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
         if (after is { } cursor)
         {
             parameters.Add(Sql.Time(cursor.ReceivedAt));
+            var at = parameters.Count;
             parameters.Add(Sql.Uuid(cursor.Id));
-            sql.Append($" AND (received_at, id) < (${parameters.Count - 1}, ${parameters.Count})");
+            var id = parameters.Count;
+            parameters.Add(Sql.Bool(cursor.Unhandled));
+            var unhandled = parameters.Count;
+            sql.Append($" AND (((handled_at IS NULL) = ${unhandled} AND (received_at, id) < (${at}, ${id})) OR (handled_at IS NOT NULL AND ${unhandled}))");
         }
         parameters.Add(Sql.Int(limit));
-        sql.Append($" ORDER BY received_at DESC, id DESC LIMIT ${parameters.Count}");
+        sql.Append($" ORDER BY (handled_at IS NULL) DESC, received_at DESC, id DESC LIMIT ${parameters.Count}");
+        return await ListAsync(sql.ToString(), Map, ct, [.. parameters]).ConfigureAwait(false);
+    }
+
+    public async ValueTask<IReadOnlyList<FormSubmissionRow>> ListChronologicalAsync(string site, IReadOnlyCollection<Guid> formIds, bool? spam,
+        DateTimeOffset now, (DateTimeOffset ReceivedAt, Guid Id)? after, int limit, CancellationToken ct)
+    {
+        if (formIds.Count == 0 || limit <= 0)
+        {
+            return [];
+        }
+        var sql = new StringBuilder($"SELECT {Columns} FROM forms_submissions WHERE site_id = $1 AND form_id = ANY($2::uuid[]) AND delete_at > $3");
+        var parameters = new List<NpgsqlParameter> { Sql.Text(site), Sql.UuidArray(formIds), Sql.Time(now) };
+        if (spam is { } onlySpam)
+        {
+            parameters.Add(Sql.Bool(onlySpam));
+            sql.Append($" AND spam = ${parameters.Count}");
+        }
+        if (after is { } cursor)
+        {
+            parameters.Add(Sql.Time(cursor.ReceivedAt));
+            parameters.Add(Sql.Uuid(cursor.Id));
+            sql.Append($" AND (received_at, id) > (${parameters.Count - 1}, ${parameters.Count})");
+        }
+        parameters.Add(Sql.Int(limit));
+        sql.Append($" ORDER BY received_at ASC, id ASC LIMIT ${parameters.Count}");
         return await ListAsync(sql.ToString(), Map, ct, [.. parameters]).ConfigureAwait(false);
     }
 
@@ -135,28 +175,104 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
         return rows[0];
     }
 
-    public async ValueTask<int> MarkHandledAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, string handledBy, DateTimeOffset at,
-        CancellationToken ct) =>
-        ids.Count == 0 || formIds.Count == 0 ? 0 : await ExecuteAsync(
+    public async ValueTask<IReadOnlyList<FormSubmissionFormCounts>> CountByFormAsync(IReadOnlyCollection<string>? sites, IReadOnlyCollection<Guid>? formIds,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        if (formIds is { Count: 0 })
+        {
+            return [];
+        }
+        return await ListAsync(
             """
-            UPDATE forms_submissions SET handled_by = $3, handled_at = $4
-            WHERE site_id = $1 AND form_id = ANY($2::uuid[]) AND id = ANY($5::uuid[]) AND delete_at > $4
+            SELECT site_id, form_id,
+                   (array_agg(form_title ORDER BY received_at DESC, id DESC))[1],
+                   count(*),
+                   coalesce(sum(CASE WHEN handled_at IS NULL THEN 1 ELSE 0 END), 0),
+                   coalesce(sum(CASE WHEN spam THEN 1 ELSE 0 END), 0)
+            FROM forms_submissions
+            WHERE delete_at > $1
+              AND ($2::text[] IS NULL OR site_id = ANY($2))
+              AND ($3::uuid[] IS NULL OR form_id = ANY($3))
+            GROUP BY site_id, form_id
+            ORDER BY site_id, form_id
             """,
-            ct, Sql.Text(site), Sql.UuidArray(formIds), Sql.Text(handledBy), Sql.Time(at), Sql.UuidArray(ids)).ConfigureAwait(false);
+            r => new FormSubmissionFormCounts(r.GetString(0), r.GetGuid(1), r.GetString(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5)), ct,
+            Sql.Time(now),
+            sites is null ? Sql.NullTextArray() : Sql.TextArray(sites),
+            formIds is null ? Sql.NullUuidArray() : Sql.UuidArray(formIds)).ConfigureAwait(false);
+    }
 
-    public async ValueTask<int> MarkSpamAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, bool spam, DateTimeOffset now,
-        CancellationToken ct) =>
-        ids.Count == 0 || formIds.Count == 0 ? 0 : await ExecuteAsync(
+    public async ValueTask<IReadOnlyList<Guid>> MarkHandledAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, bool handled,
+        string? handledBy, DateTimeOffset at, CancellationToken ct) =>
+        ids.Count == 0 || formIds.Count == 0 ? [] : await ListAsync(
             """
-            UPDATE forms_submissions SET spam = $3
-            WHERE site_id = $1 AND form_id = ANY($2::uuid[]) AND id = ANY($4::uuid[]) AND delete_at > $5
+            UPDATE forms_submissions SET handled_by = $4, handled_at = $3
+            WHERE site_id = $1 AND form_id = ANY($2::uuid[]) AND id = ANY($6::uuid[]) AND delete_at > $5
+              AND (handled_at IS NULL) = $7
+            RETURNING id
             """,
-            ct, Sql.Text(site), Sql.UuidArray(formIds), Sql.Bool(spam), Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
+            r => r.GetGuid(0), ct,
+            Sql.Text(site), Sql.UuidArray(formIds), Sql.Time(handled ? at : null), Sql.Text(handled ? handledBy : null), Sql.Time(at), Sql.UuidArray(ids), Sql.Bool(handled))
+            .ConfigureAwait(false);
 
-    public async ValueTask<int> DeleteAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
-        ids.Count == 0 || formIds.Count == 0 ? 0 : await ExecuteAsync(
-            "DELETE FROM forms_submissions WHERE site_id = $1 AND form_id = ANY($2::uuid[]) AND id = ANY($3::uuid[])",
-            ct, Sql.Text(site), Sql.UuidArray(formIds), Sql.UuidArray(ids)).ConfigureAwait(false);
+    public async ValueTask<FormSpamChanges> MarkSpamAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, bool spam,
+        int retentionDays, DateTimeOffset now, CancellationToken ct)
+    {
+        if (ids.Count == 0 || formIds.Count == 0)
+        {
+            return FormSpamChanges.None;
+        }
+        var rows = await ListAsync(
+            """
+            WITH old AS (
+                SELECT id, spam FROM forms_submissions
+                WHERE site_id = $1 AND form_id = ANY($2::uuid[]) AND id = ANY($3::uuid[]) AND delete_at > $4 AND spam <> $5
+                FOR UPDATE
+            ), updated AS (
+                UPDATE forms_submissions s
+                SET spam = $5, delete_at = s.received_at + make_interval(days => $6)
+                FROM old
+                WHERE s.id = old.id
+                RETURNING s.id, old.spam
+            )
+            SELECT id, spam FROM updated ORDER BY id
+            """,
+            r => (Id: r.GetGuid(0), WasSpam: r.GetBoolean(1)), ct,
+            Sql.Text(site), Sql.UuidArray(formIds), Sql.UuidArray(ids), Sql.Time(now), Sql.Bool(spam), Sql.Int(retentionDays)).ConfigureAwait(false);
+        return new FormSpamChanges(
+            [.. rows.Select(r => r.Id)],
+            spam ? [] : [.. rows.Where(r => r.WasSpam).Select(r => r.Id)]);
+    }
+
+    public async ValueTask<IReadOnlyList<Guid>> DeleteAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids,
+        DateTimeOffset now, CancellationToken ct) =>
+        ids.Count == 0 || formIds.Count == 0 ? [] : await ListAsync(
+            "DELETE FROM forms_submissions WHERE site_id = $1 AND form_id = ANY($2::uuid[]) AND id = ANY($3::uuid[]) AND delete_at > $4 RETURNING id",
+            r => r.GetGuid(0), ct, Sql.Text(site), Sql.UuidArray(formIds), Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
+
+    public async ValueTask<FormRecipientsRow?> GetRecipientsAsync(Guid formId, CancellationToken ct)
+    {
+        var rows = await ListAsync(
+            "SELECT site_id, email FROM forms_recipients WHERE form_id = $1 ORDER BY position",
+            r => (Site: r.GetString(0), Email: r.GetString(1)), ct, Sql.Uuid(formId)).ConfigureAwait(false);
+        return rows.Count == 0 ? null : new FormRecipientsRow(formId, rows[0].Site, [.. rows.Select(r => r.Email)]);
+    }
+
+    public async ValueTask ReplaceRecipientsAsync(string site, Guid formId, IReadOnlyList<string> recipients, CancellationToken ct)
+    {
+        await ExecuteAsync("DELETE FROM forms_recipients WHERE form_id = $1", ct, Sql.Uuid(formId)).ConfigureAwait(false);
+        for (var i = 0; i < recipients.Count; i++)
+        {
+            await ExecuteAsync(
+                "INSERT INTO forms_recipients (form_id, site_id, position, email) VALUES ($1, $2, $3, $4)",
+                ct, Sql.Uuid(formId), Sql.Text(site), Sql.Int(i), Sql.Text(recipients[i])).ConfigureAwait(false);
+        }
+    }
+
+    public async ValueTask<int> DeleteRecipientsWithoutFormAsync(CancellationToken ct) =>
+        await ExecuteAsync(
+            "DELETE FROM forms_recipients WHERE NOT EXISTS (SELECT 1 FROM entries e WHERE e.id = form_id)",
+            ct).ConfigureAwait(false);
 
     public async ValueTask<int> PruneAsync(DateTimeOffset now, int batch, CancellationToken ct) =>
         batch <= 0 ? 0 : await ExecuteAsync(

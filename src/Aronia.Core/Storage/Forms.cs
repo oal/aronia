@@ -60,9 +60,34 @@ public sealed record FormSubmissionRow(
 public sealed record FormSubmissionCounts(long All, long Unhandled, long Spam);
 
 /// <summary>
-/// The forms package's submissions and their own tables, on the operation's own session. Its tables are made by the
-/// package at startup (<see cref="EnsureAsync"/>), never by a system migration, so a host without the package has none
-/// and calls nothing here. Every read leaves out what is past its time, also before the job removes it.
+/// Counts of one form's submissions still within their time, with the title its latest submission kept.
+/// </summary>
+public sealed record FormSubmissionFormCounts(string Site, Guid FormId, string FormTitle, long All, long Unhandled, long Spam)
+{
+    public FormSubmissionCounts Counts => new(All, Unhandled, Spam);
+}
+
+/// <summary>
+/// Where a page of a form's submissions goes on: the last row's state (unhandled or handled), when it was received
+/// and its id. Paging by it stays right while new submissions arrive.
+/// </summary>
+public sealed record FormSubmissionPosition(bool Unhandled, DateTimeOffset ReceivedAt, Guid Id);
+
+/// <summary>
+/// What marking spam did: the ids changed, and those that left spam (they were spam before and aren't now).
+/// </summary>
+public sealed record FormSpamChanges(IReadOnlyList<Guid> Changed, IReadOnlyList<Guid> LeftSpam)
+{
+    public static FormSpamChanges None { get; } = new([], []);
+}
+
+/// <summary>A form's recipients as kept beside its submissions.</summary>
+public sealed record FormRecipientsRow(Guid FormId, string Site, IReadOnlyList<string> Recipients);
+
+/// <summary>
+/// The forms package's submissions, recipients and their own tables, on the operation's own session. Its tables are
+/// made by the package at startup (<see cref="EnsureAsync"/>), never by a system migration, so a host without the
+/// package has none and calls nothing here. Every read leaves out what is past its time, also before the job removes it.
 /// </summary>
 public interface IFormsStore
 {
@@ -72,6 +97,9 @@ public interface IFormsStore
     /// <summary>A submission that is still within its time, or null (also for one past its time).</summary>
     ValueTask<FormSubmissionRow?> GetAsync(Guid id, DateTimeOffset now, CancellationToken cancellationToken);
 
+    /// <summary>Submissions with these ids that are still within their time, in id order.</summary>
+    ValueTask<IReadOnlyList<FormSubmissionRow>> GetManyAsync(IReadOnlyCollection<Guid> ids, DateTimeOffset now, CancellationToken cancellationToken);
+
     /// <summary>
     /// Stores a submission once per id: a repeat of an id still within its time gets the row stored first, and an id
     /// whose earlier submission is past its time is stored anew.
@@ -79,25 +107,55 @@ public interface IFormsStore
     ValueTask<FormSubmissionRow> StoreAsync(FormSubmissionRow submission, CancellationToken cancellationToken);
 
     /// <summary>
-    /// A form's submissions still within their time, newest first, optionally by spam or handled state, after a
-    /// position for paging. Always narrowed by site and form ids.
+    /// A form's submissions still within their time, unhandled first and then newest first, optionally by spam or
+    /// handled state, after a position for paging. Always narrowed by site and form ids.
     /// </summary>
     ValueTask<IReadOnlyList<FormSubmissionRow>> ListAsync(string site, IReadOnlyCollection<Guid> formIds, bool? spam, bool? handled,
+        DateTimeOffset now, FormSubmissionPosition? after, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A form's submissions still within their time, oldest first, optionally only spam or not spam, after a position
+    /// for export. Always narrowed by site and form ids.
+    /// </summary>
+    ValueTask<IReadOnlyList<FormSubmissionRow>> ListChronologicalAsync(string site, IReadOnlyCollection<Guid> formIds, bool? spam,
         DateTimeOffset now, (DateTimeOffset ReceivedAt, Guid Id)? after, int limit, CancellationToken cancellationToken);
 
     /// <summary>The number of a form's submissions still within their time: all, unhandled and spam. Always narrowed by site and form ids.</summary>
     ValueTask<FormSubmissionCounts> CountAsync(string site, IReadOnlyCollection<Guid> formIds, DateTimeOffset now, CancellationToken cancellationToken);
 
-    /// <summary>Marks submissions of these forms on this site as handled by someone at a time. Returns how many changed.</summary>
-    ValueTask<int> MarkHandledAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, string handledBy, DateTimeOffset at,
+    /// <summary>
+    /// Counts of submissions still within their time, for each site and form, optionally narrowed by sites and form ids,
+    /// in one query. Also lists forms that have submissions but no active entry any more.
+    /// </summary>
+    ValueTask<IReadOnlyList<FormSubmissionFormCounts>> CountByFormAsync(IReadOnlyCollection<string>? sites, IReadOnlyCollection<Guid>? formIds,
+        DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Marks submissions of these forms on this site as handled or unhandled. Only rows not already in that state
+    /// change. Returns the ids changed.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid>> MarkHandledAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, bool handled,
+        string? handledBy, DateTimeOffset at, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Marks submissions of these forms on this site as spam or not, setting when each is deleted to what its new state
+    /// asks for, counted from when it was received. Returns the ids changed and those that left spam.
+    /// </summary>
+    ValueTask<FormSpamChanges> MarkSpamAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, bool spam,
+        int retentionDays, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>Deletes submissions of these forms on this site that are still within their time. Returns the ids removed.</summary>
+    ValueTask<IReadOnlyList<Guid>> DeleteAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, DateTimeOffset now,
         CancellationToken cancellationToken);
 
-    /// <summary>Marks submissions of these forms on this site as spam or not. Returns how many changed.</summary>
-    ValueTask<int> MarkSpamAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, bool spam, DateTimeOffset now,
-        CancellationToken cancellationToken);
+    /// <summary>A form's recipients, or null when it has none.</summary>
+    ValueTask<FormRecipientsRow?> GetRecipientsAsync(Guid formId, CancellationToken cancellationToken);
 
-    /// <summary>Deletes submissions of these forms on this site. Returns how many were removed.</summary>
-    ValueTask<int> DeleteAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+    /// <summary>Replaces a form's recipients: an empty list removes them all.</summary>
+    ValueTask ReplaceRecipientsAsync(string site, Guid formId, IReadOnlyList<string> recipients, CancellationToken cancellationToken);
+
+    /// <summary>Removes recipients whose form entry no longer exists. Returns how many rows were removed.</summary>
+    ValueTask<int> DeleteRecipientsWithoutFormAsync(CancellationToken cancellationToken);
 
     /// <summary>Removes at most <paramref name="batch"/> submissions that are past their time. Returns how many were removed.</summary>
     ValueTask<int> PruneAsync(DateTimeOffset now, int batch, CancellationToken cancellationToken);

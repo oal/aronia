@@ -148,6 +148,8 @@ public static class ReasonCatalog
         Info(NotFoundReason.Handler, "No event handler of the name is declared here, and none has a cursor.", "List the event handlers with handlers.list (aronia handlers ls)."),
         Info(NotFoundReason.Finding, "The site's statistics hold no finding with the id now.", "List the findings with statistics.findings: one goes away once what it asked for is done."),
         Info(NotFoundReason.HandlerFailure, "The event handler has no parked event (or failing one) with the id.", "List its parked events with handlers.failures (aronia handlers failures)."),
+        Info(NotFoundReason.Submission, "There is no form submission with the id, or it is past its time, or the actor's grant for forms.readSubmissions doesn't reach its site or form.",
+            "List a form's submissions with forms.listSubmissions; a submission outside the grant answers as one that doesn't exist."),
         Info(NotFoundReason.Delivery, "There is no webhook delivery with the id (deliveries are kept 30 days).", "List a webhook's deliveries with webhooks.deliveries."),
         Info(NotFoundReason.Blob, "No uploaded file has the SHA-256.", "Upload the file first (POST /uploads, aronia upload)."),
         Info(NotFoundReason.Asset, "The asset isn't published, has no file, or its file changed since the URL was made.", "Read the asset again for its current URL; publish it to serve it."),

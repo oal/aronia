@@ -60,6 +60,12 @@ internal sealed class FormsPruneJob : IJob
                 break;
             }
         }
+        // Recipients of a form whose entry is gone for good go too; a deleted form that can be restored keeps them.
+        await using (var session = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+        {
+            await session.Forms.DeleteRecipientsWithoutFormAsync(cancellationToken).ConfigureAwait(false);
+            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
         // Only a count: a job run's result is readable by anyone who may read job runs.
         return new JsonObject { ["submissions"] = removed };
     }
