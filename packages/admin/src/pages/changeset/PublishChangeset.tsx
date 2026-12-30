@@ -9,6 +9,7 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
+import { approversText } from "../../components/Approvers.js";
 import { NotLiveNotice } from "../../components/NotLiveList.js";
 import { confirmed, dryRun, dryRunOutdated } from "../../confirmation.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
@@ -179,6 +180,7 @@ export function PublishChangesetDialog({
                     ) : view?.state === "in_review" ? (
                       <p>{t("publish.approval.waiting")}</p>
                     ) : null}
+                    {view?.review?.approvers ? <p data-testid="approvers">{approversText(view.review.approvers, i18n)}</p> : null}
                   </Notice>
                 ) : null}
                 {step.kind === "refused" && !approval ? <PublishProblems error={step.error} changeset={changeset} /> : null}

@@ -406,12 +406,16 @@ internal static class ChangesetAccess
     /// may anyone who may change content in one of its sites. A changeset of shared entries alone takes a grant without a
     /// site limit, as those entries do. One without entries takes no more than the operation itself.
     /// </summary>
-    public static async ValueTask<bool> MayRenameAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct)
+    public static ValueTask<bool> MayRenameAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct) =>
+        MayWorkAsync(ctx, changeset, typeof(UpdateChangeset), ct);
+
+    /// <summary>Whether the actor may work with a changeset they see (<see cref="MayRenameAsync"/>'s rule), and may call <paramref name="input"/>'s operation.</summary>
+    public static async ValueTask<bool> MayWorkAsync(OperationContext ctx, ChangesetRow changeset, Type input, CancellationToken ct)
     {
         var actor = ctx.Actor;
         // Asking the executor's policy for the operation itself covers its scope and permission, and anything a host
         // policy adds: a person who can't call changesets.update isn't shown as able to rename.
-        var operation = OperationContext.DescriptorOf(typeof(UpdateChangeset));
+        var operation = OperationContext.DescriptorOf(input);
         if (OperationExecutor.AgentRefusal(actor, operation) is not null ||
             await ctx.Policy.AuthorizeAsync(actor, operation, IOperationPolicy.NoInput, ct).ConfigureAwait(false) is not null)
         {

@@ -4,6 +4,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { mayRun, useAccess, useAdminClient, useApp, useIsMe, useWorkingIn, type ChangesetRecord } from "../app.js";
+import { approversText, type Approvers } from "../components/Approvers.js";
 import { Icon } from "../components/icons.js";
 import { Button, RelativeTime } from "../components/ui.js";
 import { useWorkingChangeset } from "../components/WorkingIn.js";
@@ -20,6 +21,8 @@ export interface Approval {
   mine: boolean;
   /** What they said as they asked or sent it back. */
   comment: string | null;
+  /** Who can approve it, while it waits and the core says. */
+  approvers: Approvers | null;
 }
 
 /** The changeset's approval, for the entry open in it; null while nobody was asked, once it is scheduled or finished, or outside a changeset. */
@@ -31,11 +34,11 @@ export function useApproval(changeset: string | null): Approval | null {
   const asked = data.review?.requested ?? null;
   const mine = asked !== null && isMe(asked.by);
   const returned = returnedOf(data);
-  if (returned) return { state: "returned", by: returned.by, at: returned.at, mine, comment: returned.comment };
-  if (data.state === "in_review") return asked ? { state: "waiting", by: asked.by, at: asked.at, mine, comment: asked.comment ?? null } : null;
+  if (returned) return { state: "returned", by: returned.by, at: returned.at, mine, comment: returned.comment, approvers: null };
+  if (data.state === "in_review") return asked ? { state: "waiting", by: asked.by, at: asked.at, mine, comment: asked.comment ?? null, approvers: data.review.approvers ?? null } : null;
   if (data.state !== "approved") return null;
   const approved = data.review?.approvals?.filter((a) => a.current).at(-1);
-  return approved ? { state: "approved", by: approved.by, at: approved.at, mine, comment: null } : null;
+  return approved ? { state: "approved", by: approved.by, at: approved.at, mine, comment: null, approvers: null } : null;
 }
 
 /** Said by a screen reader when the approval changes. The note beside it has a time that is written anew each minute, so it isn't said. */
@@ -67,7 +70,7 @@ export function ApprovalNote({ changeset, canWrite, onTakeBack = null }: { chang
           <strong className="editor-note-title">
             {state === "waiting" && mine ? rich("approval.asked", { when }) : rich(state === "approved" ? "approval.approved" : state === "returned" ? "approval.returned" : "approval.askedBy", { who: actorWithClient(approval.by, i18n, adminClient), when })}
           </strong>{" "}
-          {state === "waiting" && mine && !reviews ? t(canWrite ? "approval.editorDecides.edit" : "approval.editorDecides") : canWrite && state !== "returned" ? t(state === "approved" ? "approval.editDrops" : "approval.editGoesOn") : null}
+          {state === "waiting" && mine && (approval.approvers ? !approval.approvers.you : !reviews) ? approval.approvers ? `${approversText(approval.approvers, i18n)}${canWrite ? ` ${t("approvers.goOn")}` : ""}` : t(canWrite ? "approval.editorDecides.edit" : "approval.editorDecides") : canWrite && state !== "returned" ? t(state === "approved" ? "approval.editDrops" : "approval.editGoesOn") : null}
         </span>
         {approval.comment ? (
           <q className="approval-comment" data-testid="approval-comment">
@@ -206,6 +209,7 @@ export function SentNotes({ work, target, title: name, canWrite }: { work: reado
                 {state === "in_review" && asked
                   ? rich(mine ? "sent.asked.mine" : "sent.asked", { who: actorWithClient(asked.by, i18n, adminClient), when: <RelativeTime value={asked.at} />, changeset: link })
                   : rich(takenDown ? "sent.takenDownIn" : "sent.in", { changeset: link })}{" "}
+                {state === "in_review" && mine && changeset?.review.approvers && !changeset.review.approvers.you ? `${approversText(changeset.review.approvers, i18n)} ` : null}
                 {takenDown || elsewhere.length > 0 ? null : t("sent.without", { title })}
               </span>
             </p>

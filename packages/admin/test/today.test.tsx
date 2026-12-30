@@ -23,7 +23,7 @@ const section = (name: string) => screen.findByRole("region", { name: new RegExp
 const titles = (el: HTMLElement) => [...el.querySelectorAll(".today-title")].map((t) => t.textContent);
 
 const item = (id: string, extra: Partial<Changeset> = {}): Changeset => ({ id, title: id, kind: "named", state: "open", owner: { ...people.ola }, publishAt: null, wantedPublishAt: null, version: 1, createdAt: "2026-12-01T09:00:00Z", updatedAt: "2026-12-01T09:00:00Z", publishedAt: null, ...extra });
-const detail = (extra: Partial<Detail> = {}): Detail => ({ requested: { by: people.nora, at: "2026-12-01T09:00:00Z" }, returned: null, first: null, entries: 1, ...extra });
+const detail = (extra: Partial<Detail> = {}): Detail => ({ requested: { by: people.nora, at: "2026-12-01T09:00:00Z" }, returned: null, first: null, entries: 1, approvers: null, ...extra });
 
 describe("sorting changesets", () => {
   const sort = (reviews: Changeset[], mine: Changeset[], details: { [id: string]: Detail | "unknown" | undefined }) => sortChangesets(reviews, mine, (id) => details[id], (actor) => isPerson(actor, people.ola.id, ADMIN_CLIENT));
@@ -91,7 +91,7 @@ describe("Today", () => {
     expect(within(waiting).getByText("3 entries")).toBeTruthy();
     const editor = await section("With an editor");
     expect(titles(editor)).toEqual(["Reading hour for families"]);
-    expect(editor.textContent).toContain("You asked for approval");
+    expect(editor.textContent).toContain("Waiting for Kari Nilsen or Nora Berg");
     const back = await section("Sent back to you");
     expect(titles(back)).toEqual(["The children's corner"]);
     expect(back.textContent).toContain("Nora Berg sent it back");

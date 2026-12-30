@@ -235,6 +235,9 @@ const withEditor: typeof changesetRecords = {
   [changesets.children]: changeset(changesets.children, "The children's corner", people.ola, "open", { reviewRequestedAt: ago(60 * 26) }),
 };
 
+/** Who can approve what Ola asks about, as changesets.get and entries.approvers answer: Nora and Kari, or Ola. */
+export const approvers = { names: ["Kari Nilsen", "Nora Berg"], count: 2, you: true };
+
 /** What changesets.get says beyond the list of one that was asked about: who asked, what came back, and how many entries. */
 function reviewed(record: { [key: string]: Json }): { [key: string]: Json } {
   if (!record["reviewRequestedAt"]) return record;
@@ -251,6 +254,7 @@ function reviewed(record: { [key: string]: Json }): { [key: string]: Json } {
       approvalPath: `/admin/changesets/${record["id"] as string}`,
       history: [],
       authors: [],
+      approvers,
     },
   };
 }
@@ -545,6 +549,7 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
         });
       return ok({ items: typeList(types[0] ?? "article"), next: null });
     }
+    if (path === `${BASE}/entries/approvers`) return ok({ approvers });
     if (path === `${BASE}/entries/search`) {
       const text = (q.get("q") ?? "").toLowerCase();
       const hits: { id: string; type: string; title: string; url: string | null; site: string | null }[] = [
@@ -707,6 +712,7 @@ const editorOperations = [
   "changesets.validate",
   "entries.validate",
   "changesets.requestReview",
+  "entries.approvers",
   "changesets.publish",
 ];
 
@@ -803,7 +809,7 @@ export function editorHost(options: EditorOptions = {}): Handler {
 const by = (who: { kind: string; id: string; client: string | null; name: string }): Json => ({ kind: who.kind, id: who.id, client: who.client, name: who.name });
 
 /** A changeset's review state; `requested` by Nora (or the owner) with a comment. */
-function reviewOf(id: string, state: string, owner: Json, options: { approved?: boolean; stale?: boolean; rejected?: boolean } = {}): { [key: string]: Json } {
+function reviewOf(id: string, state: string, owner: Json, options: { approved?: boolean; stale?: boolean; rejected?: boolean; approve?: boolean } = {}): { [key: string]: Json } {
   const requested = state === "in_review" || state === "approved" || state === "scheduled" || options.rejected;
   const requester = owner as { kind: string; id: string; client: string | null; name: string };
   const history: Json[] = [];
@@ -818,6 +824,7 @@ function reviewOf(id: string, state: string, owner: Json, options: { approved?: 
     approvalStale: options.stale ?? false,
     approvalPath: `/admin/changesets/${id}`,
     history,
+    ...(state === "open" || state === "in_review" ? { approvers: { ...approvers, you: options.approve ?? true } } : {}),
     authors: [{ ...(owner as { [key: string]: Json }), agent: requester.client !== null, firstAt: ago(60 * 24) }, ...(id === changesets.newsletter ? [{ ...people.kari, agent: false, firstAt: ago(60 * 5) }] : [])],
   };
 }
@@ -871,13 +878,15 @@ export interface ChangesetOptions {
   missing?: boolean;
   /** Publishing is refused for want of approval. */
   needsApproval?: boolean;
+  /** Whether the person may approve (default: they may). */
+  approve?: boolean;
   /** Its text changes hold lines of code far wider than a phone, and publishing lists this many entries. */
   long?: number;
 }
 
 /** A changeset as changesets.get answers, with its entries, review and conflicts. */
 export function changesetView(id: string, options: ChangesetOptions = {}): { [key: string]: Json } {
-  const record = changesetRecords[id] ?? changesetRecords[changesets.newsletter]!;
+  const record = changesetRecords[id] ?? withEditor[id] ?? changesetRecords[changesets.newsletter]!;
   const state = options.state ?? (record["state"] as string);
   const entries = changesetEntries(id);
   return {
@@ -1078,6 +1087,7 @@ const changesetOperations = [
   "changesets.update",
   "changesets.removeEntry",
   "changesets.requestReview",
+  "entries.approvers",
   "changesets.schedule",
   "changesets.unschedule",
   "changesets.publish",

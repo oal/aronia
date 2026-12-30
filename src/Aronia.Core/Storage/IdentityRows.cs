@@ -348,6 +348,12 @@ public interface IIdentityStore
     ValueTask<IReadOnlyList<UserGrantRow>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, CancellationToken ct);
 
     /// <summary>
+    /// The users who have signed in (as <see cref="GetStoredHoldersAsync"/> has it) and have a stored grant of one of <paramref name="roles"/>,
+    /// or are one of <paramref name="ids"/>, by id, each with all their stored grants, in one read. Whether a grant counts is the caller's to ask.
+    /// </summary>
+    ValueTask<IReadOnlyList<(UserRow User, IReadOnlyList<UserGrantRow> Grants)>> GetUsersWithRolesAsync(IReadOnlyCollection<string> roles, IReadOnlyCollection<string> ids, CancellationToken ct);
+
+    /// <summary>
     /// Locks the rows of the users <paramref name="inviterId"/> invited (whose <c>invited_by</c> names them), in id order:
     /// <c>users.delete</c> rewrites them, and takes them before the role managers' lock (ADR 0022, step 3).
     /// </summary>
