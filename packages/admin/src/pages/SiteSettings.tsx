@@ -1,4 +1,4 @@
-// Settings → Sites (docs/spec/13-admin.md#settings): each served site's name, locales, URL strategy, where it is public
+// System › Sites (docs/spec/13-admin.md#system): each served site's name, locales, URL strategy, where it is public
 // in this environment and where the admin previews it (sites.list's `preview`, per locale with a host per locale). Read only: origins, aliases and indexing come from the host's configuration per environment, never
 // from the database (docs/adr/0029-site-host-names-in-configuration.md), so the page says where to change them.
 import { useSite } from "../app.js";
@@ -7,6 +7,7 @@ import { Badge, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
 import { previewTemplateOf, siteLabel } from "../model/site.js";
+import { useSystemTrail } from "./system/System.js";
 
 const STRATEGIES: { readonly [strategy: string]: PlainKey } = {
   localePrefix: "settings.sites.strategy.localePrefix",
@@ -20,8 +21,9 @@ export function SiteSettings() {
   const i18n = useI18n();
   const { t, lang } = i18n;
   const { sites } = useSite();
+  const trail = useSystemTrail("sites");
   return (
-    <DocumentPage title={t("settings.tab.sites")} trail={[{ label: t("nav.settings"), to: "/settings" }]} lede={t("settings.sites.fromConfiguration")}>
+    <DocumentPage title={t("system.tab.sites")} trail={trail} lede={t("settings.sites.fromConfiguration")}>
       {sites.map((site) => {
         const strategy = STRATEGIES[site.urlStrategy];
         // Each locale on its own host: its origin and aliases are its own (Aronia:Sites:{site}:Locales:{locale}).

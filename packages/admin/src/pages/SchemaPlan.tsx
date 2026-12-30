@@ -2,12 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { useApp } from "../app.js";
-import { describeProblem, type ProblemView } from "../api.js";
-import { Loading, ProblemNotice } from "../components/Problem.js";
-import { useBreadcrumbs } from "../components/frame.js";
-import { Badge, Button, Notice, PageHeader, type Tone } from "../components/ui.js";
-import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
+import { showsSystem, useAccess, useApp } from "../app.js";
+import { describeProblem } from "../api.js";
+import { BarAction, DocumentPage, Read } from "../components/DocumentPage.js";
+import { Badge, Notice, type Tone } from "../components/ui.js";
+import { useI18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
 
 type Step = AuthoringResult<"schema.plan">["plan"]["steps"][number];
@@ -22,16 +21,15 @@ export function stepTags(step: Step): { key: PlainKey; tone: Tone; className: st
   return tags;
 }
 
-/** The approval page of a schema plan (/admin/schema/plans/{hash}): its steps, what they affect, approve with step-up. */
+/** The approval page of a schema plan (/admin/schema/plans/{hash}, a link the command line gives): its steps, what they affect, approve with step-up. */
 export function SchemaPlan({ hash }: { hash: string }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api, navigate: go } = useApp();
   const client = useQueryClient();
-  useDocumentTitle(t("plan.title"));
-  useBreadcrumbs([{ label: t("plan.title") }]);
+  const access = useAccess();
   const plan = useQuery({ queryKey: ["schema", "plan"], queryFn: () => api.call("schema.plan") });
-  const [problem, setProblem] = useState<ProblemView | null>(null);
+  const [problem, setProblem] = useState<unknown>(null);
   const [done, setDone] = useState(false);
   const approve = useMutation({
     mutationFn: () => api.call("schema.approve", { planHash: hash }),
@@ -46,32 +44,32 @@ export function SchemaPlan({ hash }: { hash: string }) {
         go(view.stepUp);
         return;
       }
-      setProblem(view);
+      setProblem(error);
     },
   });
 
-  if (plan.isPending) return <Loading label={t("common.loading")} />;
-  if (plan.isError) return <ProblemNotice error={plan.error} />;
-  const current = plan.data;
+  const waits = plan.data !== undefined && !plan.data.upToDate && plan.data.planHash === hash;
+  return (
+    <DocumentPage
+      title={t("plan.title")}
+      trail={[{ label: t("nav.system"), to: showsSystem(access.data) ? "/system" : undefined }]}
+      lede={t("plan.lede")}
+      action={waits ? <BarAction label={approve.isPending ? t("review.approving") : t("plan.approve")} short={t("plan.approveShort")} onPress={() => approve.mutate()} isDisabled={approve.isPending} /> : null}
+      said={done ? t("plan.done") : null}
+      problem={problem}
+    >
+      <Read query={plan}>{(current) => <Plan current={current} hash={hash} />}</Read>
+    </DocumentPage>
+  );
+}
+
+/** What the plan does, and whether it is still the one to approve. */
+function Plan({ current, hash }: { current: AuthoringResult<"schema.plan">; hash: string }) {
+  const i18n = useI18n();
+  const { t } = i18n;
   const stale = current.planHash !== hash;
   return (
-    <article className="schema-plan">
-      <PageHeader
-        title={t("plan.title")}
-        actions={
-          !current.upToDate && !stale ? (
-            <Button variant="primary" onPress={() => approve.mutate()} isDisabled={approve.isPending}>
-              {approve.isPending ? t("review.approving") : t("plan.approve")}
-            </Button>
-          ) : null
-        }
-      >
-        <p className="hash-line">
-          {current.plan.fromHash
-            ? i18n.rich("plan.hashesFrom", { hash: <code>{hash}</code>, from: <code>{current.plan.fromHash}</code>, to: <code>{current.plan.toHash}</code> })
-            : i18n.rich("plan.hashes", { hash: <code>{hash}</code>, to: <code>{current.plan.toHash}</code> })}
-        </p>
-      </PageHeader>
+    <>
       {current.upToDate ? (
         <Notice tone="success">
           <p>{t("plan.upToDate")}</p>
@@ -87,12 +85,6 @@ export function SchemaPlan({ hash }: { hash: string }) {
           <p>{t("plan.approved")}</p>
         </Notice>
       ) : null}
-      {done ? (
-        <Notice tone="success" role="status">
-          <p>{t("plan.done")}</p>
-        </Notice>
-      ) : null}
-      {problem ? <ProblemNotice problem={problem} /> : null}
       <ol className="steps">
         {current.plan.steps.map((step, i) => (
           <li key={i} className={`card step${step.destructive ? " step-destructive" : ""}`}>
@@ -113,6 +105,12 @@ export function SchemaPlan({ hash }: { hash: string }) {
           </li>
         ))}
       </ol>
-    </article>
+      {/* For whoever checks it against what the command line printed. */}
+      <p className="hash-line">
+        {current.plan.fromHash
+          ? i18n.rich("plan.hashesFrom", { hash: <code>{hash}</code>, from: <code>{current.plan.fromHash}</code>, to: <code>{current.plan.toHash}</code> })
+          : i18n.rich("plan.hashes", { hash: <code>{hash}</code>, to: <code>{current.plan.toHash}</code> })}
+      </p>
+    </>
   );
 }

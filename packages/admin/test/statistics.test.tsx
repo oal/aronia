@@ -276,7 +276,7 @@ describe("Pages", () => {
   it("filters and sorts by what is in the address, and keeps the period between tabs", async () => {
     const { host } = open("/statistics/pages?days=7");
     await screen.findByRole("table", { name: "Pages by how much they are read" });
-    fireEvent.click(screen.getByRole("button", { name: /Not updated in a year/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /Not updated in a year/ }));
     await waitFor(() => expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(3));
     fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "Fetched by AI" }));
     await waitFor(() => expect(calls(host, "/statistics/pages").some((c) => /days=7/.test(c.path) && /filter=notUpdated/.test(c.path) && /sort=fetches/.test(c.path))).toBe(true));
@@ -285,10 +285,31 @@ describe("Pages", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("keeps its filters in the panel, with how many are set, and clears them all but the sort", async () => {
+    const { router } = open("/statistics/pages?days=7&filter=notUpdated&sort=fetches");
+    const panel = within(await screen.findByTestId("list-panel"));
+    expect(panel.getByRole("heading", { name: "Pages" })).toBeTruthy();
+    await waitFor(() => expect(panel.getByTestId("list-count").textContent).toBe("2 in the list"));
+    expect(within(screen.getByRole("main")).queryByRole("radio")).toBeNull();
+    fireEvent.click(panel.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ sort: "fetches" }));
+  });
+
+  it("is a step under Statistics, which leads back to To do", async () => {
+    open("/statistics/pages");
+    expect(await screen.findByRole("heading", { level: 1, name: "Pages" })).toBeTruthy();
+    const bar = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
+    expect(bar.getByRole("link", { name: "Statistics" }).getAttribute("href")).toBe("/admin/statistics");
+    cleanup();
+    open("/statistics");
+    expect(await screen.findByRole("heading", { level: 1, name: "To do" })).toBeTruthy();
+    expect(within(screen.getByRole("navigation", { name: "Breadcrumb" })).queryByRole("link")).toBeNull();
+  });
+
   it("doesn't offer over 90 days what the core can't tell then", async () => {
     open("/statistics/pages?days=90");
     await screen.findByRole("table", { name: "Pages by how much they are read" });
-    expect(screen.queryByRole("button", { name: /Read less/ })).toBeNull();
+    expect(screen.queryByRole("radio", { name: /Fewer views/ })).toBeNull();
   });
 
   it("opens a page's numbers in a sheet where there is no room beside the list", async () => {
@@ -383,6 +404,9 @@ function slowly(slow: (call: Call) => boolean): { around: (inner: Handler) => Ha
 
 describe("another site or period, while its numbers are read", () => {
   const chooseSite = async (name: string) => {
+    // On a list its filters have the panel's tab: the site is among the site's pages, one press away.
+    const pages = document.querySelector<HTMLElement>(".list-panel-back");
+    if (pages) fireEvent.click(pages);
     fireEvent.click(within(screen.getByTestId("site-switcher")).getByRole("button"));
     fireEvent.click(await screen.findByRole("option", { name: new RegExp(name) }));
   };
@@ -427,7 +451,7 @@ describe("another site or period, while its numbers are read", () => {
     open("/statistics/searches");
     fireEvent.click(await screen.findByRole("button", { name: "meeting room" }));
     await screen.findByTestId("stats-opened");
-    fireEvent.click(screen.getByRole("button", { name: "Few open a result" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Few open a result" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "open sunday" })).toBeNull());
     expect(screen.getByTestId("stats-opened")).toBeTruthy();
     await choosePeriod("Last 7 days");
@@ -460,7 +484,7 @@ describe("a grant that doesn't reach the whole site", () => {
   it("offers more when a part of the list held nothing to see", async () => {
     open("/statistics/pages", { limited: true, reach: true });
     await screen.findByText(/Load more to keep looking/);
-    expect(screen.getByRole("button", { name: "All pages" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "All pages" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show more" }));
     await screen.findByRole("link", { name: "Opening hours" });
   });

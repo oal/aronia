@@ -7,7 +7,19 @@ import type { PanelTab } from "../model/panel.js";
 import type { SectionPath } from "./sections.js";
 
 /** The pages a step or a tab leads to: a section, or a section's own page. */
-export type PagePath = SectionPath | "/people/connections" | "/settings/passkeys" | "/settings/connections" | "/settings/sites";
+export type PagePath =
+  | SectionPath
+  | "/people/connections"
+  | "/settings/passkeys"
+  | "/settings/connections"
+  | "/statistics/pages"
+  | "/statistics/searches"
+  | "/statistics/missing"
+  | "/statistics/sources"
+  | "/system/webhooks"
+  | "/system/jobs"
+  | "/system/handlers"
+  | "/system/sites";
 
 /** A step of the bar's address: a page to go back to, or (the last) the page itself. */
 export interface Crumb {

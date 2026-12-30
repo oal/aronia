@@ -666,6 +666,14 @@ html:has(.bar) {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
+.panel-choice-count {
+  color: var(--text-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.panel-choice .nav-link[data-selected] .panel-choice-count {
+  color: inherit;
+}
 .panel-choice-mark {
   display: none;
   margin-left: auto;
@@ -3070,10 +3078,25 @@ table.list tbody tr:hover td {
 }
 .document-part {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 
   .notice {
     margin: 0;
+  }
+}
+.document-part-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+
+  .section-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .buttons {
+    margin-inline-start: auto;
   }
 }
 .tabs {
@@ -3628,6 +3651,16 @@ table.list tbody tr:hover td {
   }
   .card {
     padding: var(--space-4);
+  }
+  .document-part-head .buttons {
+    margin-inline-start: 0;
+  }
+  .table-caption {
+    display: block;
+  }
+  .handler-parked {
+    margin-inline: calc(-1 * var(--space-4));
+    margin-bottom: calc(-1 * var(--space-4));
   }
   /* A list's rows on a phone: one panel, each row a block of its labelled values, apart by hairlines. */
   .table-card {
@@ -10409,26 +10442,6 @@ table.list tbody tr:hover th {
 }
 
 /* ---------- System (webhooks, jobs, event handlers) ---------- */
-.system-page {
-  display: grid;
-  gap: var(--space-5);
-  margin-top: var(--space-5);
-}
-.system-tab,
-.system-detail {
-  display: grid;
-  gap: var(--space-4);
-  min-width: 0;
-}
-.system-tab > .section-title,
-.system-detail .section-title {
-  margin: 0;
-}
-.section-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
 .system-table .cell-url,
 .facts .cell-url {
   overflow-wrap: anywhere;
@@ -10477,7 +10490,6 @@ table.list tbody tr:hover th {
   gap: var(--space-4);
 }
 .system-form .textarea,
-.system-detail .textarea,
 .dialog .textarea {
   font-family: var(--font-mono);
 }
@@ -10547,22 +10559,11 @@ table.list tbody tr:hover th {
   padding: 0;
   list-style: none;
 }
-.handler-card article {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-}
-.handler-name {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  font-size: var(--text-md);
-  overflow-wrap: anywhere;
-}
+/* A handler's parked events, in its own card: to the card's edges, apart by a line. */
 .handler-parked {
-  margin-top: var(--space-2);
+  margin: var(--space-2) calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+  border-top: 1px solid var(--border);
+  overflow-x: auto;
 }
 .table-caption {
   padding: var(--space-3) var(--space-4);
@@ -10570,13 +10571,6 @@ table.list tbody tr:hover th {
   font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
   text-align: left;
-}
-.system-tab .section-head-row,
-.system-detail .section-head-row,
-.handler-card .section-head-row {
-  flex-wrap: wrap;
-  align-items: center;
-  margin-bottom: 0;
 }
 /* A System dialog taller than the window (the webhook form, a job's input and schema): its body scrolls between the
    title and the actions. */
@@ -11221,24 +11215,13 @@ table.list tbody tr:hover th {
   }
 }
 
-.stats-period {
-  min-width: 164px;
-}
-.stats .tabs {
-  margin-bottom: var(--space-5);
-}
-.stats-page {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
-}
 /* Strangers' text, however long: it breaks anywhere rather than widen the page. */
-.stats-page :is(code, .stats-term, .stats-bot, .cell-title),
-.stats-finding :is(code, .stats-term),
+.document :is(.stats-term, .stats-bot, .cell-title),
+.stats-finding .stats-term,
 .redirect-facts code {
   overflow-wrap: anywhere;
 }
-.stats-page code,
+.stats-table code,
 .stats-finding code,
 .redirect-facts code {
   font-family: var(--font-mono);
@@ -11271,17 +11254,6 @@ table.list tbody tr:hover th {
 }
 .stats-site-name {
   font-weight: var(--weight-medium);
-}
-.stats-lede {
-  margin: 0;
-  color: var(--text-2);
-}
-.stats-lead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3) var(--space-5);
 }
 .stats-note {
   margin: 0;
@@ -11396,52 +11368,13 @@ table.list .stats-num {
   overflow-wrap: anywhere;
 }
 
-/* Lists: chips to choose what is shown, and tables whose numbers line up. */
-.stats-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.stats-filter {
-  flex: none;
-  min-height: 32px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text-2);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-.stats-filter:hover {
-  background: var(--surface-2);
-  color: var(--text);
-}
-.stats-filter:focus-visible,
+/* Lists: tables whose numbers line up. */
 .stats-sort:focus-visible,
 .stats-open:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
-.stats-filter[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-soft-text);
-  font-weight: var(--weight-semibold);
-}
-.stats-filter-count {
-  margin-inline-start: 4px;
-  color: var(--text-3);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-.stats-filter[aria-pressed="true"] .stats-filter-count {
-  color: inherit;
-}
-.stats-sort-field,
 .stats-phone-unit {
   display: none;
 }
@@ -11452,7 +11385,11 @@ table.list .stats-num {
   align-items: start;
 }
 .stats-pages-beside {
-  grid-template-columns: minmax(0, 1fr) 368px;
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+/* The chosen page's own chart is beside it. */
+.stats-pages-beside .stats-spark-cell {
+  display: none;
 }
 .stats-pages-beside .stats-page-panel {
   position: sticky;
@@ -11608,34 +11545,6 @@ table.stats-pages-table :is(th, td):last-child {
   gap: var(--space-5);
   align-items: start;
 }
-.stats-switch {
-  display: inline-flex;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-3);
-}
-.stats-switch .react-aria-ToggleButton {
-  min-height: 30px;
-  padding: 0 var(--space-3);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--text-2);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-.stats-switch .react-aria-ToggleButton[data-selected] {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-sm);
-}
-.stats-switch .react-aria-ToggleButton[data-focus-visible] {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
 .stats-drawer {
   width: min(480px, 100vw);
 }
@@ -11695,15 +11604,6 @@ table.stats-pages-table :is(th, td):last-child {
   .stats-actions {
     flex-wrap: wrap;
     gap: 0;
-  }
-  .stats-filters {
-    flex-wrap: nowrap;
-    margin-inline: calc(-1 * var(--space-4));
-    padding: 3px var(--space-4);
-    overflow-x: auto;
-  }
-  .stats-sort-field {
-    display: block;
   }
   .stats-group-lede,
   .stats-pad,

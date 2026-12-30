@@ -127,7 +127,7 @@ describe("the sites page", () => {
           }
         : undefined,
     );
-    renderAt("/admin/settings/sites", fake);
+    renderAt("/admin/system/sites", fake);
     const main = (await screen.findByRole("heading", { name: "www.example.com" })).closest("section")!;
     expect(within(main).getByText("https://www.example.com")).toBeTruthy();
     expect(within(main).getByText("example.com, www.example.org:8443")).toBeTruthy();
@@ -160,7 +160,7 @@ describe("the sites page", () => {
           }
         : undefined,
     );
-    renderAt("/admin/settings/sites", fake);
+    renderAt("/admin/system/sites", fake);
     const site = (await screen.findByRole("heading", { name: "www.example.com" })).closest("section")!;
     expect(within(site).getByText(/Each locale on its own host/)).toBeTruthy();
     expect(within(site).getByText("Origin (en)")).toBeTruthy();

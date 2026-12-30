@@ -18,7 +18,6 @@ const TABS: readonly { to: PagePath; label: PlainKey }[] = [
   { to: "/settings", label: "settings.tab.general" },
   { to: "/settings/passkeys", label: "settings.tab.passkeys" },
   { to: "/settings/connections", label: "settings.tab.connections" },
-  { to: "/settings/sites", label: "settings.tab.sites" },
 ];
 
 /** The person's own settings, reached from their picture at the panel's foot: a page each for the language and who is signed in, passkeys and connections. */

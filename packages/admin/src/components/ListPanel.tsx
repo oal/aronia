@@ -127,14 +127,18 @@ function ActiveCount({ active }: { active: number }) {
   );
 }
 
-/** A list's main filter: its choices all in sight, one press each. */
-export function PanelChoice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly Option<T>[]; onChange: (value: T) => void }) {
+/** A list's main filter: its choices all in sight, one press each, with how many there are of each where that is known. */
+export function PanelChoice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly (Option<T> & { count?: number | undefined })[]; onChange: (value: T) => void }) {
+  const { number } = useI18n();
   return (
     <RadioGroup className="panel-choice" value={value} onChange={(next) => onChange(next as T)}>
       <Label className="field-label">{label}</Label>
       {options.map((o) => (
         <Radio key={o.id} value={o.id} className="nav-link">
-          <span>{o.label}</span>
+          <span>
+            {o.label}
+            {o.count === undefined ? null : <span className="panel-choice-count"> {number(o.count)}</span>}
+          </span>
           <Icon name="check" className="panel-choice-mark" />
         </Radio>
       ))}

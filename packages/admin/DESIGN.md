@@ -433,14 +433,14 @@ by the text, `spark` among them.
 ### A list's filters (`ListPanel`)
 In the Site tab under Find, in the place of the pages: the way back to them in `--accent`, the list's name (`--text-lg`), then its filters 16 px apart with their labels above.
 
-- **The main filter** (`PanelChoice`) has every choice in sight as 36 px rows (44 px under a finger). The chosen one is on `--accent-soft`, 600, with a check mark: the full
+- **The main filter** (`PanelChoice`) has every choice in sight as 36 px rows (44 px under a finger). A count, where it is known, is after the words in `--text-3`. The chosen one is on `--accent-soft`, 600, with a check mark: the full
   `--accent-solid` is for what is on the stage. The other filters are selects and check boxes as wide as the panel.
 - **Under them** is how many the list shows, a live region, and Clear filters while one is set.
 - **Over the page**, Show the list sticks to the panel's foot. On the stage, a secondary **Filters** button with the number set shows whenever the panel doesn't have them.
 
 ### A document (`DocumentPage`)
-- People and the person's settings: the section's tabs (`DocumentSection`), then one `h1` with its state as a badge beside it, a lede in
-  `--text-2`, and the parts as cards (`DocumentPart`, an `h2` in each) or a table card, `--space-5` apart. Tabs and page are at most `--document-width` (960 px).
+- People, Statistics, System, the person's settings and the schema plan: the section's tabs (`DocumentSection`), then one `h1` with its state as a badge beside it, a lede in
+  `--text-2`, and the parts as cards (`DocumentPart`, an `h2` in each, with its state and its own buttons on that row) or a table card, never a card in a card, `--space-5` apart. Tabs and page are at most `--document-width` (960 px).
 - The main action is a `BarAction` in the bar. Buttons on the page are secondary, and danger ones come last.
 - `Read` shows what loads, failed or is there; `EmptyDocument` and `NoAccess` say why there is nothing, in a card with an icon.
 

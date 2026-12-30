@@ -618,7 +618,7 @@ export async function sectionsTour({ browser, host, storageState, out, dev, open
   const shots = [
     { name: "cs-schedule", path: `/admin/changesets/${open}`, act: "manage-schedule", dialog: true },
     { name: "cs-publish", path: `/admin/changesets/${open}`, act: "manage-publish", dialog: true },
-    { name: "schema-plan", path: `/admin/schema/plans/${plan}`, ready: { en: "Schema plan", nb: "Skjemaplan" } },
+    { name: "schema-plan", path: `/admin/schema/plans/${plan}`, ready: { en: "Changes to the content model", nb: "Endringer i innholdsmodellen" } },
     { name: "assets", path: "/admin/assets", ready: { en: "Assets", nb: "Filer" } },
     { name: "uploads", path: "/admin/assets", ready: { en: "Assets", nb: "Filer" }, upload: true },
     { name: "asset", path: `/admin/entries/${image}`, slider: true },
@@ -5676,10 +5676,10 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     await a.page.goto(`${host}/admin/`);
     await a.page.getByRole("link", { name: "System" }).first().click();
     await a.page.waitForURL(/\/admin\/system\/webhooks$/, { timeout: 15_000 });
-    await a.page.getByRole("heading", { level: 1, name: "System" }).waitFor({ timeout: 15_000 });
+    await a.page.getByRole("heading", { level: 1, name: "Webhooks" }).waitFor({ timeout: 15_000 });
     const tabs = a.page.getByRole("navigation", { name: "System sections" });
-    if ((await tabs.getByRole("link").allInnerTexts()).map((t) => t.trim()).join("|") !== "Webhooks|Jobs|Event handlers") fail(`the System tabs: ${await tabs.innerText()}`);
-    ok("System opens from the panel on its first tab, with a tab for each permission");
+    if ((await tabs.getByRole("link").allInnerTexts()).map((t) => t.trim()).join("|") !== "Webhooks|Jobs|Event handlers|Sites") fail(`the System tabs: ${await tabs.innerText()}`);
+    ok("System opens from the panel on its first tab, with a tab for each permission, and Sites");
 
     // 2. A webhook made in the form: entry events only offer the document; the dry run refuses an unknown field.
     await a.page.getByTestId("webhook-new").click();
@@ -5730,7 +5730,7 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     await shoot(a.page, "webhook-deliveries-en-light-desktop", { fullPage: true });
     const before = received.length;
     await deliveries.locator('tr[data-state="succeeded"]').first().getByTestId("delivery-redeliver").click();
-    await a.page.getByTestId("webhook-done").waitFor({ timeout: 15_000 });
+    await a.page.getByTestId("document-said").waitFor({ timeout: 15_000 });
     await until("the redelivery didn't reach the receiver", async () => received.length > before, 160);
     if (received.at(-1).headers["webhook-id"] !== first.headers["webhook-id"]) fail(`the redelivery's message id changed: ${received.at(-1).headers["webhook-id"]} vs ${first.headers["webhook-id"]}`);
     ok("the article's publish reached the receiver with its narrowed document, and was redelivered from the list with the same message id");
@@ -5794,7 +5794,7 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     await shoot(a.page, "handlers-parked-en-light-desktop", { fullPage: true });
     rmSync(flag, { force: true });
     await card.getByTestId("handler-replay").first().click();
-    await a.page.getByTestId("handlers-done").waitFor({ timeout: 15_000 });
+    await a.page.getByTestId("document-said").waitFor({ timeout: 15_000 });
     await until("the replayed event stayed parked", async () => {
       const failures = await asDev("GET", "handlers/failures?handler=demo.published");
       return failures.items.length === 0;
@@ -5815,7 +5815,7 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     const nb = await open({ storageState, lang: "nb", theme: "dark" });
     for (const [tab, name] of [["webhooks", "webhooks"], [`webhooks/${hook.id}`, "webhook"], ["jobs", "jobs"], ["jobs/demo.report", "job"], ["handlers", "handlers"]]) {
       await nb.page.goto(`${host}/admin/system/${tab}`);
-      await nb.page.locator(".system-page :is(table, ul, .card)").first().waitFor({ timeout: 15_000 });
+      await nb.page.locator(".document :is(table, ul, .card)").first().waitFor({ timeout: 15_000 });
       await check(nb.page, nb.errors, `System ${tab} (nb, dark)`, { strict: true });
       await shoot(nb.page, `system-${name}-nb-dark-desktop`, { fullPage: true });
     }
@@ -5823,7 +5823,7 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     const phone = await open({ storageState, device: "phone" });
     for (const tab of ["webhooks", "jobs", "handlers"]) {
       await phone.page.goto(`${host}/admin/system/${tab}`);
-      await phone.page.locator(".system-page :is(table, ul, .card)").first().waitFor({ timeout: 15_000 });
+      await phone.page.locator(".document :is(table, ul, .card)").first().waitFor({ timeout: 15_000 });
       await check(phone.page, phone.errors, `System ${tab} (phone)`, { strict: true });
       await noSidewaysScroll(phone.page, `System ${tab} at phone width`);
       await shoot(phone.page, `system-${tab}-en-light-phone`, { fullPage: true });
@@ -5832,7 +5832,7 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     const narrow = await open({ storageState, viewport: { width: 320, height: 640 } });
     for (const tab of ["webhooks", `webhooks/${hook.id}`, "jobs", "handlers"]) {
       await narrow.page.goto(`${host}/admin/system/${tab}`);
-      await narrow.page.locator(".system-page :is(table, ul, .card)").first().waitFor({ timeout: 15_000 });
+      await narrow.page.locator(".document :is(table, ul, .card)").first().waitFor({ timeout: 15_000 });
       await noSidewaysScroll(narrow.page, `System ${tab} at 320 px`);
     }
     await narrow.context.close();
@@ -8911,7 +8911,7 @@ export async function statisticsFlow({ browser, host, storageState, out, dev }) 
   await chart.getByRole("table").waitFor({ timeout: 5_000 });
   await check(a.page, a.errors, "a chart as a table (en, light, desktop)", { strict: true });
   await shoot(a.page, "chart-table-en-light-desktop");
-  await a.page.getByRole("button", { name: "Never fetched by AI search" }).click();
+  await a.page.getByTestId("list-panel").getByText("Never fetched by AI search").click();
   await a.page.waitForURL(/filter=neverFetchedByAiSearch/, { timeout: 5_000 });
   ok("Pages shows a page's own numbers beside the list, its chart by keyboard and as a table, and filters in the address");
 

@@ -16,7 +16,7 @@ function Page() {
  * safe for readers, destructive, and how many entries it touches; Approve with a step-up.
  */
 const meta = {
-  title: "Changesets/Schema plan",
+  title: "System/Schema plan",
   component: Page,
   parameters: { fakeHost: schemaHost() },
 } satisfies Meta<typeof Page>;
