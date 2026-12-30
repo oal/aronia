@@ -23,8 +23,11 @@
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
-  <!-- How many threads a test run takes (tests/xunit.runner.json): several agents run tests on one machine at once. -->
-  <ItemGroup Condition="'$(IsTestProject)' == 'true'">
+  <!--
+    A test run takes eight threads (tests/xunit.runner.json), not every CPU: several agents run tests on one machine at once.
+    A generated starter under artifacts/ imports this file too, but not the props, so it has no RepoRoot.
+  -->
+  <ItemGroup Condition="'$(IsTestProject)' == 'true' and '$(RepoRoot)' != '' and $([System.Environment]::ProcessorCount) &gt; 8">
     <None Include="$(RepoRoot)tests/xunit.runner.json" Link="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 

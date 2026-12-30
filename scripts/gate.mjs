@@ -935,7 +935,8 @@ async function runCli(argv, options = {}) {
           return { exitCode: 0, lastLine: line };
         }
       }
-      const selection = selectSteps({ changedFiles, all: args.all, nightly: args.nightly, only: args.only });
+      const selection = selectSteps({ changedFiles, all: args.all, nightly: args.nightly, only: args.only,
+        readFile: (f) => { try { return fs.readFileSync(path.join(root, f), "utf8"); } catch { return ""; } } });
       if (!selection.selected.length) { write("No steps selected; nothing to run.\n"); return { exitCode: 0 }; }
       if (args.plan) {
         return await runGate({

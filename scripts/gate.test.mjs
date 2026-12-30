@@ -284,6 +284,8 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("src/Aronia.Testing/X.cs");
   expect("src/Aronia/X.cs");
   expect("tests/Aronia.Core.Tests/X.cs");
+  expect("tests/Aronia.PackageModel.Host/Program.cs", ["e2e-aot"]);
+  expect("tests/Aronia.PackageModel/X.cs", ["e2e-aot"]);
   expect("tests/Aronia.PropertyTests/X.cs", ["dotnet-test-Aronia.PropertyTests"]);
   for (const file of ["docs/openapi/authoring.v1.json", "docs/reference/cli.md", "docs/perf/actions.json", ".claude/skills/benchy/SKILL.md",
     ".github/workflows/ci.yml", "deploy/kitchensink/cms.Dockerfile", "scripts/perf/perf.sh", "scripts/stress/crash.sh"]) expect(file);
@@ -665,7 +667,21 @@ test("the batch's gate is the default, and leaves nightly's steps out unless the
     assert.deepEqual(selected.filter((i) => NIGHTLY_STEPS.has(i.step.name)).map((i) => i.step.name), [], file);
     for (const name of NIGHTLY_STEPS) assert.ok(excluded.some((e) => e.name === name && /left to nightly/.test(e.reason)), `${file}: ${name}`);
   }
-  // Every one but the timing tests, which have no path of their own, has a row that brings it in.
+  // A root or unknown path, before or after it, hides no other file's rows.
+  const names = (changedFiles, readFile) => selectSteps({ changedFiles, readFile }).selected.map((i) => i.step.name);
+  for (const root of ["Directory.Packages.props", "pnpm-lock.yaml", "unclassified/new.xyz"]) {
+    for (const files of [[root, "src/Aronia.EntityFrameworkCore/X.cs"], ["src/Aronia.EntityFrameworkCore/X.cs", root]]) {
+      const got = names(files);
+      for (const name of ["e2e-efcore", "e2e-efcore-sqlite", "e2e-pack", "e2e-razor"]) assert.ok(got.includes(name), `${files}: ${name}`);
+      assert.ok(!got.includes("e2e-aot"), files.join());
+    }
+  }
+  // A changed timing test runs, on each storage it has; another test of its project brings none in.
+  const timing = (file, text) => names([file], () => text).filter((n) => n.startsWith("timing-"));
+  assert.deepEqual(timing("tests/Aronia.IntegrationTests/X.cs", '[Trait("Timing", "true")]'), ["timing-Aronia.IntegrationTests", "timing-Aronia.IntegrationTests-sqlite"]);
+  assert.deepEqual(timing("packages/client/test/x.test.ts", 'it("[timing] x")'), ["timing-npm"]);
+  assert.deepEqual(timing("tests/Aronia.IntegrationTests/X.cs", "[Fact]"), []);
+  // Every other one has a row that brings it in.
   const named = new Set(SELECTION_ROWS.flatMap(([, steps]) => steps));
   for (const name of NIGHTLY_STEPS) assert.ok(named.has(name) || name === "e2e-pack" || STEPS.find((s) => s.name === name).timing, name);
 });
