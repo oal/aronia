@@ -1,13 +1,12 @@
 // Small pieces the tree and the lists share: each locale's status in a few letters, who has a form open, and New in the bar.
-import { useContext, type Ref } from "react";
+import type { Ref } from "react";
 import { throughAgent, useAdminClient, useIsMe } from "../../app.js";
 import { initials } from "../../components/PersonMenu.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
 import { actorName, actorWithClient } from "../../model/review.js";
-import { ShellContext } from "../../components/frame.js";
+import { BarAction } from "../../components/DocumentPage.js";
 import { Icon } from "../../components/icons.js";
-import { Button } from "../../components/ui.js";
 
 type Status = "unpublished" | "published" | "changed";
 
@@ -97,23 +96,5 @@ export function asNoun(label: string): string {
 /** A list's main action in the bar: New article; a phone's bar says New. */
 export function NewInBar({ ref, label, onPress, isDisabled }: { ref?: Ref<HTMLButtonElement>; label: string; onPress: () => void; isDisabled?: boolean }) {
   const { t } = useI18n();
-  const { panel } = useContext(ShellContext);
-  return (
-    <Button
-      ref={ref}
-      variant="primary"
-      icon="plus"
-      isDisabled={isDisabled ?? false}
-      onPress={() => {
-        panel.picked();
-        onPress();
-      }}
-      data-testid="bar-new"
-    >
-      <span className="bar-long">{label}</span>
-      <span className="bar-short" aria-hidden="true">
-        {t("content.list.new")}
-      </span>
-    </Button>
-  );
+  return <BarAction {...(ref ? { ref } : {})} icon="plus" label={label} short={t("content.list.new")} onPress={onPress} isDisabled={isDisabled ?? false} testId="bar-new" />;
 }

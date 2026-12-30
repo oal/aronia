@@ -445,6 +445,12 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 - **The picker** (`.asset-picker`) covers the window with the library, filters and a bar: what the asset is for over what is chosen, Upload, Cancel, and
   **Use picture**, the one filled button. While the field can't be written the bar says why, and it is off. A chosen card has a 2 px `--accent` line and its text on `--accent-soft`.
 
+### A document (`DocumentPage`)
+- People and the person's settings: the section's tabs (`DocumentSection`), then one `h1` with its state as a badge beside it, a lede in
+  `--text-2`, and the parts as cards (`DocumentPart`, an `h2` in each) or a table card, `--space-5` apart. A name that leads to its page is a link in `--accent`, underlined. Tabs and page are at most `--document-width` (960 px).
+- The main action is a `BarAction` in the bar. Buttons on the page are secondary, and danger ones come last.
+- `Read` shows what loads, failed or is there; `EmptyDocument` and `NoAccess` say why there is nothing, in a card with an icon.
+
 ### Inputs / Fields
 - **Style:** 40 px, 6 px, 1 px `--control-border`, white, 16 px text; label 15 px/600 above, description in `--text-2`,
   a red `*` after a required field's label and a 16 px grey globe after a shared (invariant) one's, explained by
@@ -454,24 +460,22 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   empty picture place, the globe is alone. The full sentence is the globe's title. No "Optional".
 - **Focus:** violet border, a 2 px violet outline and a 4 px `--accent-soft` halo. Focus never changes what takes room:
   a message or hint that shows on focus or on leaving a field has its room beforehand (the rich text's `.rt-hint` at
-  `opacity: 0`, the slug's `.field-local-error-held`), or something pressed below moves before it is released.
+  `opacity: 0`, the slug's `.field-local-error-held`).
 - **Reached field** (from the preview or Go to field, `.form-field[data-target]`): a 3 px `--accent` edge in the
   panel's gutter and a 7 % `--accent` wash across the field to the panel's edges (to a list item's edges inside one),
   until focus or a click leaves it. A group editor's group takes the focus, without a ring of its own. A list item reached
   for a problem of its own (`.item-card[data-target]`) has the edge on its card, and its toggle takes the focus.
 - **Edited on the page** (M17-C, `.form-field[data-on-page]`): the reached field's edge and wash while the preview's page
   edits the field in place, and `.field-on-page` beside the label (the preview icon and "Being edited on the page" in
-  `--accent`, `--text-xs`, medium); gone when the edit ends.
+  `--accent`, `--text-xs`, medium).
 - **A list item's own problem** (a component of a type its list doesn't take): the core's words under the card's head
   (`FieldProblems`, `.field-problems`), in sight while the card is collapsed, the card's border in `--danger`
-  (`.item-card-invalid`), and the toggle described by it. Over the page, where an item's fields have no card, it is above them.
+  (`.item-card-invalid`), and the toggle described by it.
 - **Error:** red border and halo, the message under it (`FieldError`). **Disabled:** `--surface-2`, `--text-3`.
 - **Rows render when their own value or shared state changes:** `FieldRow` and list items compare their value, place and
   `sameFormShared` before rendering, so a key press never repaints the whole form. An editor that reads another field's
   value subscribes with `useFormValueAt` (the slug reads its title, the blob editor reads its alt text). A folded list
-  item stays mounted, hidden, so half-typed text, uploads and nested folds survive; its memoised rows don't render while
-  typing elsewhere, and a reveal from the preview, Problems or the field path still opens it. An answered save replaces
-  the draft's values, so every row renders once then.
+  item stays mounted, hidden, so half-typed text, uploads and nested folds survive.
 
 ### Notices
 - A tinted box in its tone (success, warning, danger, info) with a 3 px edge; words stay in ink, the title takes the
@@ -491,7 +495,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 ### The working-in switch (signature)
 - "Edits go to **{layer}**" in the bar, 40 px, 6 px. Shared draft: a `--bar-line` edge. A changeset: `--bar-cs-soft` with a
   `--bar-cs` edge, an agent's changeset with the spark. Closed: `--bar-attn-soft` with the alert icon. Its menu opens upwards. Its words are its
-  accessible description.
+  accessible description. A document has no switch and no teal edge (`data-plain`): what is changed there is changed at once.
 
 ### Popovers, menus and dialogs
 - White, 10 px, `--shadow-lg`; items 36 px with 4 px corners, focused on `--hover`, a violet outline when focus is
@@ -519,10 +523,9 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 - **The System section's dialogs** (`SystemDialog` in `pages/system/Webhooks.tsx`): the People dialogs' frame; a
   destructive one (a job that removes data, Skip, Forget) is an alert dialog with a danger action. Wide (`.modal-wide`)
   for the webhook form and a job with input. A JSON editor is the plain textarea in `--font-mono`, its refusal under it
-  as any field's; a schema or a receiver's answer in `.json-block` (`--surface-2`, a hairline, at most 16 rem, scrolling).
+  as any field's; a schema or a receiver's answer in `.json-block`.
 - **The event picker** (`.event-picker`): one fieldset; each group (`.event-group`, a hairline box) titled in `--text-2`
-  600, its prefix's `*` pattern first, then the types in a grid of columns at least 16 rem, each label followed by its
-  name in `--font-mono` `--text-xs` `--text-3`.
+  600, its prefix's `*` pattern first, then the types in a grid of columns at least 16 rem, each with its name after it.
 - **A choice of how something reaches a person** (`DeliveryChoice`): compact radio cards (`.radio-card.radio-compact`)
   under a field label, each with its consequence as the description.
 
@@ -582,10 +585,7 @@ One document straight from the model (`editor/write/WriteDocument.tsx`): it read
   at most 380 px high, the popover's surface, shadow and radius; groups with a small heading ("In the text", "Elsewhere
   in this article"; for `@`, "Entries"), each item an icon in a 28 px tile, its name and, quieter, its shortcut or where
   it lands (for an entry, its type and address on the line under the title, wrapping anywhere); the active one on
-  `--accent-soft`. A shared-draft-only entry carries the "Shared draft only" chip and why it is added on choosing. The
-  menu also holds its own state lines: loading, including a pending link's waiting line (`.slash-none`,
-  `role="status"`), no match (`.slash-none`), and a failed search or refused add (`.slash-error` in `--danger`,
-  `role="alert"`). z-index 60, over a chip's popover.
+  `--accent-soft`. A shared-draft-only entry carries the "Shared draft only" chip and why it is added on choosing. A failed search or refused add is in `--danger`. z-index 60, over a chip's popover.
 - **The link picker** (`.link-picker-place`, every layout): the popover's surface, border, radius and shadow, 400 px, under the chosen
   words or over them where there is no room. Its heading (`--text-md`) names the words, or where the link leads in bold.
   Then one box, the pages found (rows of at least 44 px, the active one on `--accent-soft`) and **Options**, closed at first. Where the
@@ -650,8 +650,7 @@ the publish dialog is done: that it is live, or which changeset the work went to
   the newline, and an edited code block is one `<pre><code>` without inline-code chips on its lines. Laid-out tables and
   lists pair changed cells/items: tables use auto layout with a 9 rem minimum column width inside a keyboard-reachable
   `.diff-table-scroll` region (a 2 px `--focus` ring on focus), so words aren't broken and the box scrolls instead of the
-  page at 320 px; cells have symmetric inline padding aligned with the header, and paired lists are `.block-list` with
-  removed/added item rows in `--removed`/`--added` padded inline by the same inset. Kept words whose formatting changed get
+  page at 320 px. Kept words whose formatting changed get
   `.diff-mark-change` (dotted underline and 1 px amber box, in shape as well as colour) and a `.diff-change-note` label in
   `--text-2` ("Formatting changed").
 - **Where a link goes** (`.link-note`, `ReviewText`; after an internal link field's entry too): in parentheses after the link's text, `--text-sm` in `--text-2`, upright and

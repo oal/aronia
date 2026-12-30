@@ -13,7 +13,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FocusEve
 import { flushSync } from "react-dom";
 import { Button as AriaButton } from "react-aria-components";
 import { describeProblem } from "../api.js";
-import { mayRun, showsPeople, useAccess, useApp, useSessionInfo, useSite, useUiLanguage, useWorkingIn } from "../app.js";
+import { managesPeople, mayRun, useAccess, useApp, useSessionInfo, useSite, useUiLanguage, useWorkingIn } from "../app.js";
 import { placeOf, siteLabelOf } from "../model/site.js";
 import { tokenInput } from "../editor/preview/frame.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -419,10 +419,10 @@ function Results({
     staleTime: 30_000,
     queryFn: () => api.call("changesets.list", { limit: LATEST_CHANGESETS, ...(scope ? { site: scope } : {}) }),
   });
-  const managesPeople = showsPeople(access.data);
+  const mayFindPeople = managesPeople(access.data);
   const people = useQuery({
     queryKey: ["people", "find", q],
-    enabled: q.length > 0 && managesPeople,
+    enabled: q.length > 0 && mayFindPeople,
     queryFn: () => api.call("users.list", { q, limit: SHOWN_BESIDE }),
   });
   const newPage = useNewPage(model, allSites ? null : site, onCreated, true);
@@ -521,7 +521,7 @@ function Results({
           void navigate({ to: "/changesets/$id", params: { id: item.id }, search: {} });
         },
       });
-    for (const user of managesPeople ? (people.data?.items ?? []) : [])
+    for (const user of mayFindPeople ? (people.data?.items ?? []) : [])
       options.push({
         id: `u:${user.id}`,
         group: "people",
@@ -530,7 +530,7 @@ function Results({
         ...(user.name && user.email ? { description: user.email, detail: <span>{user.email}</span> } : {}),
         run: () => {
           onClose();
-          void navigate({ to: "/people" });
+          void navigate({ to: "/people/$id", params: { id: user.id } });
         },
       });
   }

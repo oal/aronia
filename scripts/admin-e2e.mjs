@@ -3,7 +3,7 @@
 // with its virtual WebAuthn authenticator. A person registers a passkey from an invitation; the host gets realistic
 // work (scripts/admin-shots.mjs seed); she opens the approval URL an assistant got from request_review, sees the
 // rendered diff, is asked to step up, approves; publishing then works; an edit after the approval shows it dropped;
-// Settings lists and revokes connections and adds and removes passkeys; the screenshot tour checks every page with
+// People lists and revokes connections, and Settings adds and removes passkeys; the screenshot tour checks every page with
 // axe and for CSP violations in both languages and themes; the host's sign-in, invitation and step-up pages and the
 // invitation email in their languages; the entry editor (M12-A: autosave, components, an upload, conflicts between two
 // browsers and with another person, leases taken over, the problems panel; M12-B: Add locale, translation mode, history
@@ -308,14 +308,13 @@ try {
     ok("approved again, the changeset published; the Query API serves it");
 
     // 7. Connections: everyone's (Ola is an admin), and revoking Claude's.
-    await page.goto(`${host}/admin/settings/connections`);
-    await page.getByText("Everyone's connections").click();
+    await page.goto(`${host}/admin/people/connections`);
     await expectText("table.list", "Claude");
     await page.screenshot({ path: join(shots, "connections.png"), fullPage: true });
     await page.getByRole("button", { name: "Revoke Claude" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
     await expectText("main", "No live connections.");
-    ok("the connections page listed Claude's connection and revoked it");
+    ok("People's connected apps listed Claude's connection and revoked it");
 
     // 8. Passkeys: add one (a second authenticator, as on a phone) within a fresh step-up, then remove it.
     await page.goto(`${host}/auth/step-up?return=${encodeURIComponent("/admin/settings/passkeys")}`);
@@ -327,8 +326,9 @@ try {
     olaPasskeys = (await cdp.send("WebAuthn.getCredentials", { authenticatorId: first })).credentials;
     await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: first });
     second = await authenticator();
+    await page.getByTestId("passkey-add").click();
     await page.getByLabel(/^Name/).fill("Phone");
-    await page.getByRole("button", { name: "Add a passkey" }).click();
+    await page.getByTestId("passkey-add-confirm").click();
     await expectText("main", "Added Phone.");
     await page.waitForFunction(() => document.querySelectorAll(".passkey").length === 2, null, { timeout: 15_000 });
     await page.screenshot({ path: join(shots, "passkeys.png"), fullPage: true });

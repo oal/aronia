@@ -157,6 +157,7 @@
   --bar-height: var(--bar-row);
   --panel-width: 340px;
   --content-width: 1160px;
+  --document-width: 960px;
 
   font-family: var(--font);
   font-size: 100%;
@@ -3070,8 +3071,44 @@ table.list tbody tr:hover td {
   border-color: var(--danger-line);
 }
 
-/* ---------- Settings ---------- */
+/* ---------- Documents (People, Statistics, System, your settings, the schema plan) ---------- */
+/* One width for the tabs and the page under them, and one distance between the page's parts. */
+.document {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  max-width: var(--document-width);
+
+  .page-header,
+  > .notice {
+    margin: 0;
+  }
+  /* An email address or an address on the web is one long word. */
+  h1,
+  .page-lede {
+    overflow-wrap: anywhere;
+  }
+  h1 .badge {
+    vertical-align: middle;
+  }
+  a.cell-title {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  [role="status"] > .notice {
+    margin: var(--space-5) 0 0;
+  }
+}
+.document-part {
+  display: grid;
+  gap: var(--space-3);
+
+  .notice {
+    margin: 0;
+  }
+}
 .tabs {
+  max-width: var(--document-width);
   display: flex;
   gap: var(--space-1);
   margin-bottom: var(--space-6);
@@ -3101,25 +3138,6 @@ table.list tbody tr:hover td {
 .tab .icon {
   width: 18px;
   height: 18px;
-}
-.settings-page {
-  display: grid;
-  gap: var(--space-5);
-  max-width: 960px;
-}
-.settings-section {
-  display: grid;
-  gap: var(--space-3);
-}
-.settings-section .notice {
-  margin: 0;
-}
-.settings-section-stack {
-  display: grid;
-  gap: var(--space-4);
-}
-.settings-section-stack > .notice {
-  margin: 0;
 }
 .radio-group {
   display: grid;
@@ -3260,22 +3278,6 @@ table.list tbody tr:hover td {
   color: var(--text-3);
   font-size: var(--text-sm);
 }
-.add-passkey {
-  display: grid;
-  gap: var(--space-3);
-}
-.add-passkey .notice {
-  margin: 0;
-}
-.add-passkey-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--space-3);
-}
-.add-passkey-row .field {
-  flex: 1 1 260px;
-}
 .not-found {
   display: grid;
   gap: var(--space-3);
@@ -3337,6 +3339,21 @@ table.list tbody tr:hover td {
     grid-area: layer;
     align-self: start;
     gap: 4px;
+  }
+  /* A page where nothing goes to a draft: its name alone, in the middle. */
+  &[data-plain] .bar-layer {
+    display: none;
+  }
+  &[data-plain] .crumbs {
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+  &[data-plain] .crumb-link {
+    min-height: 44px;
+    translate: 0;
+  }
+  &[data-plain] .crumb-link::after {
+    inset: 0 -8px;
   }
   .bar-save:has(.review-open) {
     min-width: 0;
@@ -3419,6 +3436,11 @@ table.list tbody tr:hover td {
     white-space: nowrap;
   }
   .crumb-sep {
+    display: none;
+  }
+  /* The one step back is the last before the page. */
+  .crumb:nth-last-child(n + 3),
+  .crumb:not(:last-child):not(:has(.crumb-link)) {
     display: none;
   }
   .crumbs-list {
@@ -10318,22 +10340,6 @@ select.input.native-select {
 }
 
 /* ---------- M15-B: People ---------- */
-.people-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
-}
-.people-search {
-  flex: 1 1 260px;
-  max-width: 420px;
-  margin: 0;
-}
-.people-toolbar .select-field {
-  margin: 0;
-  min-width: 180px;
-}
 /* The person is each row's header: it reads like a cell. */
 table.list tbody th {
   padding: var(--space-3) var(--space-5);
@@ -10360,13 +10366,6 @@ table.list tbody tr:hover th {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-/* A row's menu: a visible control (its border at 3:1), at least 24 px. */
-.people-table .icon-button {
-  width: 32px;
-  height: 32px;
-  border-color: var(--control-border);
-  color: var(--text);
 }
 .role-chip {
   display: inline-flex;

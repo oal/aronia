@@ -1,13 +1,16 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { settingsHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
-import { SettingsLayout } from "./Settings.js";
+import { Frame } from "../components/Shell.js";
+import { SettingsSection } from "./Settings.js";
 import { SiteSettings } from "./SiteSettings.js";
 
 function Sites() {
   return (
     <StoryRouter path="/settings/sites" outlet={<SiteSettings />}>
-      <SettingsLayout />
+      <Frame>
+        <SettingsSection />
+      </Frame>
     </StoryRouter>
   );
 }
@@ -19,7 +22,7 @@ function Sites() {
 const meta = {
   title: "Settings/Sites",
   component: Sites,
-  parameters: { fakeHost: settingsHost({ twoSites: true }) },
+  parameters: { layout: "fullscreen", fakeHost: settingsHost({ twoSites: true }) },
 } satisfies Meta<typeof Sites>;
 
 export default meta;
