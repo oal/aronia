@@ -289,11 +289,12 @@ internal static class PlanExecutor
         var assetTypes = await ResolveAssetTypesAsync(ctx, names, assets, changesetId, ct).ConfigureAwait(false);
         try
         {
-            var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
-            // Markdown's key links (aronia:$routes) name the plan's entries as $key does.
+            // Markdown's key links (aronia:$routes) name the plan's entries as $key does; the first key-link scan
+            // and the steps share what each value's parse made.
             ctx.MarkdownKeys = key => IdOf(key);
             ctx.ParsedMarkdown = new Dictionary<string, Aronia.Content.MarkdownResult>(StringComparer.Ordinal);
             names.ParsedMarkdown = ctx.ParsedMarkdown;
+            var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
             for (var index = 0; index < plan.Steps.Count; index++)
             {
                 var step = plan.Steps[index];
@@ -492,10 +493,10 @@ internal static class PlanExecutor
         var tracking = plan.Publish ? null : new PlanWarnings();
         try
         {
-            var created = await CreateFirstAsync(ctx, plan, offset, chunk.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
             ctx.MarkdownKeys = key => IdOf(key);
             ctx.ParsedMarkdown = new Dictionary<string, Aronia.Content.MarkdownResult>(StringComparer.Ordinal);
             names.ParsedMarkdown = ctx.ParsedMarkdown;
+            var created = await CreateFirstAsync(ctx, plan, offset, chunk.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
             for (var i = 0; i < chunk.Steps.Count; i++)
             {
                 var step = chunk.Steps[i];
