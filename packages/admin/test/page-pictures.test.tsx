@@ -1,5 +1,6 @@
 // Pictures of pages on the changeset's page (M24-C, docs/spec/13-admin.md#comparing-on-the-pages-m24): static frames (no
 // stream, no overlay), loaded only on screen and at most three pairs at once, each pair a link to the compare route.
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeAdmin, fakeHost, servicesFor, testQueryClient, type Handler } from "../testing/fakeHost.js";
@@ -171,7 +172,7 @@ describe("the pictures", () => {
     function say(frame: HTMLIFrameElement, features: string[]) {
       const site = { postMessage: vi.fn() };
       Object.defineProperty(frame, "contentWindow", { configurable: true, get: () => site });
-      act(() => void window.dispatchEvent(new MessageEvent("message", { data: { type: "aronia:ready", version: 2, path: "/", features }, origin: "https://www.example.com", source: site as unknown as Window })));
+      act(() => void window.dispatchEvent(new MessageEvent("message", { data: { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/", features }, origin: "https://www.example.com", source: site as unknown as Window })));
     }
 
     it("loads one frame of the site until its overlay says it keeps frames apart, then the rest", async () => {
