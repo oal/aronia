@@ -922,6 +922,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     when it goes to review (and each step it is found waiting), the target records the hash each of its entries will
     have once it publishes, computed as publishing would (`sync_pending_bases`; M10-C1), and the next
     step of that source takes those as the bases, so an edit made here after that publish is a conflict, not the base.
+    For an entry that won't be live, the state is recorded with the hash when the changeset goes to review, so a change made here since is a conflict.
     An entry without a recorded hash (its changeset was published before it went to review, or waited in review from
     before the hashes were recorded) gets the hash of what the changeset published (its versions, `changeset_id`, and its other
     parts as they were published then; M10-C2), so an edit made since is still a conflict and nothing else is. The
