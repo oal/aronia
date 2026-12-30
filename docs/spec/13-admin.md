@@ -515,7 +515,7 @@ An **edit lease** on the parts a person edits tells others who is editing
   `draft_leases` ([05](05-storage.md)).
 - **Holding:** `drafts.lease` takes it when editing starts ([Modes](#modes)) and renews it every 30 seconds while the tab is visible. It
   lapses 2 minutes after the last renewal, and `drafts.releaseLease` gives it up. Closing one of several tabs with the same form doesn't release it.
-- **Seeing:** `entries.get`, `entries.find` and the tree carry an entry's live leases, so the lists, the tree and the bar show who is editing.
+- **Seeing:** `entries.get`, `entries.find` and the tree carry an entry's live leases, so all of them show who is editing.
 - **An editor doesn't type under someone else's lease without saying so.** The form is read-only, with **Take over**. A takeover is an event
   (`draft.leaseTakenOver`), and the previous holder's form says so and turns read-only until they take it back. After either, the form reads
   the draft again.
@@ -530,7 +530,7 @@ Leases are advisory. Real-time co-editing comes later ([Later](#later)).
 - **Writes that meet leases** are draft saves, discards and forks into a changeset. A write to a variant meets the leases on that
   variant. A write to the invariant part meets every lease on the entry in the layer. Plans and content migrations count, since they are an actor's edits.
 - **Not counted:** publishing, unpublishing, deleting, restoring and moving, checkpoints, schema actions, an entry made in the same
-  operation, Aronia itself, and environment sync, which a person's open form must not make fail.
+  operation, Aronia itself, and environment sync.
 - **An agent's lease** defaults to the layer its writes go to ([06](06-api.md#concurrency-and-idempotency)). `drafts.releaseLease` never makes that changeset.
 - Taking, renewing and releasing write no events.
 
@@ -567,7 +567,7 @@ editor session, so autosave, leases, conflicts, history and permissions are the 
   or Enter keeps the text, and Escape takes it back.
 - **One edit on the page at a time**, begun by the person's own press. A value typed in the form since then wins over the page's. When someone else changes the
   field after the edit began, what is typed on the page is a conflict, never a write over a change the person hasn't seen.
-- **The accepted risk:** a script on the site can type into the field a person is editing there. It writes drafts only, visibly, and the history can undo it.
+- **The accepted risk:** a script on the site can type into the field a person is editing there. It writes drafts only, visibly, and History can undo it.
 - **A single press on any other region opens its field over the page**, with the caret where it was pressed. On plain text it waits for a second press, which edits in place. A double press selects the word.
 - **A link's region**: a plain click follows the link, and Alt-click or Alt+Enter opens its field.
 - **Another entry's region** (an author's card, a menu) first says whose it is and that it shows on every page that uses it. **Edit** opens that entry at

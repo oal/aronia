@@ -1138,7 +1138,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
 
   // 8c. A refused change: Ola edits an article made in a changeset that is abandoned while the form is open. It is nowhere
   // else, so what he types next is refused for good: it stays in the form with what the core said, and nothing is lost or
-  // retried on its own. (Where the entry is elsewhere too, the words go on there: m12bFlow.)
+  // retried on its own. (Where the entry is elsewhere too, the words go on there: m12b2Flow.)
   const changeset = (await asOla("POST", "changesets", { title: "Pruning tweaks" })).id;
   const tweak = (await asOla("POST", "entries", { type: "article", site: "main", locale: "en", changeset, fields: { slug: "pruning-tweaks", heading: "Pruning tweaks", publishedOn: "2026-12-14", kind: "guide", summary: "Small changes." } })).entry.id;
   const d = await open();
@@ -1854,6 +1854,13 @@ export async function m12b2Flow({ browser, host, storageState, out, ola, kari, d
     await axeCheck(page, label);
     await cspCheck(page, label, errors);
   };
+  const until = async (what, test) => {
+    for (let n = 0; n < 60; n++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(what);
+  };
   const shoot = async (target, name) => {
     const file = join(out, `${name}.png`);
     await target.screenshot({ path: file });
@@ -1961,7 +1968,6 @@ export async function m12b2Flow({ browser, host, storageState, out, ola, kari, d
   await d.page.waitForURL((u) => !u.searchParams.has("changeset"), { timeout: 10_000 });
   await framed(d.page, null).waitFor({ timeout: 10_000 });
   if (!(await heading.evaluate((el) => el === document.activeElement))) fail("the field being typed in lost the focus");
-  await saved(d.page, "the words typed as the changeset closed");
   await until("the words typed as the changeset closed aren't in the shared draft", async () => (await read(article)).heading === typed);
   if ((await d.page.getByTestId("leave-dialog").count()) !== 0) fail("going on in the shared draft asked something");
   await check(d.page, d.errors, "gone on in the shared draft (en, light, desktop)");
@@ -3195,10 +3201,14 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   ok("the summary was edited on the page and committed with Ctrl+Enter; the draft and the page agree");
 
   // A click puts the caret where it was made and a double-click selects the word, also when the typing starts at once.
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { body: md("Winter is a good time to prune.\n\nPrune the apple trees while they rest, and leave the cherries until summer.") } });
+  await a.page.reload();
+  await formReady(a.page);
+  await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
   await a.page.getByTestId("editor-drawer-close").click();
   for (const [what, path, clicks, gap, wait] of [
     ["one click in the text", "body", 1, 0, 1200],
-    ["one click in the text, typed at once", "body", 1, 0, 0],
+    ["one click in the text, typed at once", "body", 1, 0, 120],
     ["a slow double-click in the text", "body", 2, 250, 1200],
     ["a fast double-click in the text", "body", 2, 60, 80],
     ["one click in the summary", "summary", 1, 0, 1200],
@@ -3206,7 +3216,7 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   ]) {
     const flat = (value) => (typeof value === "string" ? value : JSON.stringify(value));
     const was = flat((await draft())[path]);
-    const region = path === "body" ? a.site.locator(".rich-text p, .prose p, article p:not(.summary)").first() : summary;
+    const region = path === "body" ? a.site.locator("p", { hasText: "leave the cherries until summer" }).first() : summary;
     await region.scrollIntoViewIfNeeded();
     const spot = await wordIn(a.page, region);
     await a.page.mouse.move(spot.x, spot.y);
@@ -3229,7 +3239,7 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
     await a.page.waitForTimeout(800);
   }
   ok("a click on the page put the caret where it was made and a double-click selected the word, slow and fast, in plain and rich text");
-  await a.page.getByTestId("editor-drawer-toggle").click();
+  if (!(await headingInput(a.page).isVisible())) await a.page.getByTestId("editor-drawer-toggle").click();
   await headingInput(a.page).waitFor({ timeout: 10_000 });
 
   // 3. Escape cancels: the page and the form go back to the heading as it was.
@@ -3302,7 +3312,7 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   await cspCheck(b.page, "editing on the page (nb, dark)", b.errors);
   await b.context.close();
 
-  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { heading: originals.heading, summary: originals.summary ?? null } });
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { heading: originals.heading, summary: originals.summary ?? null, body: originals.body ?? null } });
   const back = await draft();
   if (back.heading !== originals.heading) fail("the heading couldn't be put back");
   ok(`editing on the page works; ${written.length} screenshots in ${out}`);

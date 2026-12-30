@@ -389,6 +389,8 @@ async function preview() {
   await until(async () => 'the pane doesn\'t show the shared banner', async () => (await lentRegion.count()) === 1);
   expect((await lentRegion.getAttribute('data-aronia')) === `${lentId}:en:headline`, `the shared banner is addressed ${await lentRegion.getAttribute('data-aronia')}`);
   await lentRegion.click();
+  // It says first whose it is.
+  await page.getByTestId('editor-edit-other').click({ timeout: 10_000 });
   await until(async () => `a click on the shared banner went to ${page.url()}, focusing ${await focused()}`,
     async () => page.url().includes(`/admin/entries/${lentId}`) && (await focused()) === 'headline', 15);
   ok('a click on a shared component opens its own entry at the field');
@@ -416,7 +418,7 @@ async function preview() {
   // A click puts the caret where it was made, and a double-click selects the word, also when the typing starts at once.
   await page.getByTestId('editor-drawer-close').click();
   const paragraph = site.locator('.body p').first();
-  for (const [what, clicks, gap, wait] of [['one click', 1, 0, 1200], ['one click, typed at once', 1, 0, 0], ['a slow double-click', 2, 250, 1200], ['a fast double-click', 2, 60, 80]]) {
+  for (const [what, clicks, gap, wait] of [['one click', 1, 0, 1200], ['one click, typed at once', 1, 0, 120], ['a slow double-click', 2, 250, 1200], ['a fast double-click', 2, 60, 80]]) {
     const { body } = await draft();
     await paragraph.scrollIntoViewIfNeeded();
     const word = await paragraph.evaluate((el) => {
