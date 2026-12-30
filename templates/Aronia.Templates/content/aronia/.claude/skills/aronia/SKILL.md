@@ -3,13 +3,13 @@ name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
 <!--#if (tanstack) -->
-aronia-skill-hash: sha256:60edecf357e88021f1d7d1df71ddb8b8
+aronia-skill-hash: sha256:80cdc63ee28fe10e715b2cbfbd330b5b
 <!--#elseif (astro) -->
-aronia-skill-hash: sha256:ec25a17d28f64c6ccc8aad457cc32460
+aronia-skill-hash: sha256:fe31cac5c22c33419a7075c0203bd86d
 <!--#elseif (razor) -->
-aronia-skill-hash: sha256:c048a0c2ce530c3156c119dd0d63a87e
+aronia-skill-hash: sha256:42b3626a588f2f7dbf1280bfa902b1e4
 <!--#else -->
-aronia-skill-hash: sha256:d9995305c40c4a76ef0152cc5f5e5070
+aronia-skill-hash: sha256:a06e2c18875a2057741055ec575066fa
 <!--#endif -->
 ---
 # Aronia
@@ -191,7 +191,7 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia env adopt`: Make a database restored from another environment this one's (environment.adopt): a new identity and outbound work on; outside production the restored API webhooks are disabled, unsent deliveries dropped, queued job runs failed, recovery requests cleared and the copy's credentials revoked (but the token making the call), confirmed with the token from a dry run.
 - `aronia env status`: The database's environment identity beside the host's, and whether it runs in restored mode (system.status).
 - `aronia export`: Export entries as a plan folder (plan.yaml, and published assets' files in files/): name entries by id, path or URL; each becomes a step that creates it by id with its visibility and its fields per locale, ready for aronia apply in any environment (a plan with a visibility needs the permission content.visibility there).
-- `aronia find`: Find entries (entries.find): by type, site, title text, status, locale, editor and media type, newest first or sorted, a page at a time (meta.next).
+- `aronia find`: Find entries (entries.find): by type, site, parent page, title text, status, locale, editor and media type, newest first or sorted, a page at a time (meta.next).
 - `aronia get`: Read an entry as the Authoring API sees it (entries.get): the shared draft over what is published, or the view of a changeset that changes the entry (--changeset, else the current target, else an agent's own changeset).
 - `aronia graphql ls`: List the trusted documents, newest first, each checked against the schema the host serves now (graphql.listDocuments): one a schema change broke shows invalid.
 - `aronia graphql register`: Register trusted documents with the host (graphql.registerDocuments): each is checked against its schema and stored by the SHA-256 of its text; registering one again changes nothing.
