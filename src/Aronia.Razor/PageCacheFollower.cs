@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Aronia.Events;
@@ -27,42 +26,14 @@ internal sealed class PageCacheFollower(PageCache cache, SchemaRegistry registry
     /// <summary>The events purged already that the cursor can't pass yet, by position.</summary>
     private readonly HashSet<long> _ahead = [];
 
-    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "The loop goes on; the cache stops answering while it fails.")]
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        if (!cache.Enabled)
+    /// <summary>Follows the log on each pass, but not while <see cref="SchemaView.IsWaiting"/>: a site-only host may start before its database has any tables.</summary>
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        new WorkerLoop("The page cache's look for published content", storage, clock, logger)
         {
-            return;
-        }
-        var said = new LoopLog("The page cache's look for published content", logger, storage, clock);
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            using var wait = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-            // Asked for before reading, so an event that commits meanwhile isn't missed until the next look.
-            var signal = signals.WaitAsync(WakeChannels.Events, wait.Token);
-            try
-            {
-                if (!registry.View.IsWaiting)
-                {
-                    // A site-only host may start before its database has any tables.
-                    await FollowAsync(stoppingToken).ConfigureAwait(false);
-                }
-                said.Succeeded();
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception exception)
-            {
-                said.Failed(exception);
-                // Not on the signal: a database that answers with errors and keeps signalling would be asked in a tight loop.
-                signal = Task.Delay(Timeout.Infinite, wait.Token);
-            }
-            await Task.WhenAny(signal, Task.Delay(Interval, clock, wait.Token)).ConfigureAwait(false);
-            await wait.CancelAsync().ConfigureAwait(false);
-        }
-    }
+            Enabled = cache.Enabled,
+            Interval = () => Interval,
+            Wake = (signals, WakeChannels.Events),
+        }.RunAsync(ct => registry.View.IsWaiting ? Task.CompletedTask : FollowAsync(ct), stoppingToken);
 
     /// <summary>Drops the pages that everything committed until now changed.</summary>
     public async Task FollowAsync(CancellationToken cancellationToken)
