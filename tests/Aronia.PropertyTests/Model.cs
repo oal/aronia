@@ -902,7 +902,7 @@ public sealed class NoteModel
     /// entry id order, or null. With <paramref name="timeline"/> the validation is the scheduled simulation at its
     /// <paramref name="at"/>: end times at or before it have ended their content there, so they aren't live for the checks.
     /// </summary>
-    public string? ValidateChangeset(int slot, int? at = null, bool timeline = false)
+    public string? ValidateChangeset(int slot, int? at = null, bool timeline = false, NoteModel? beforeDue = null)
     {
         var publishAt = at ?? Now;
         var trial = Clone();
@@ -927,7 +927,10 @@ public sealed class NoteModel
             {
                 return problem;
             }
-            var wasLive = Enumerable.Range(1, 2).Any(part => LiveIn(entry, part));
+            // At a due moment the state may already have lost the entry's last variant to an end time that a live
+            // referrer refuses; a changeset that takes the entry down on the stored state still can't.
+            var wasLive = Enumerable.Range(1, 2).Any(part => LiveIn(entry, part))
+                || (beforeDue is not null && Enumerable.Range(1, 2).Any(part => beforeDue.LiveIn(entry, part)));
             if (wasLive && !Enumerable.Range(1, 2).Any(part => trial.LiveIn(entry, part)) && trial.ReferrerProblem(trial, entry) is { } lost)
             {
                 return lost;
@@ -1402,7 +1405,7 @@ public sealed class NoteModel
                     continue;
                 }
                 var touched = Enumerable.Range(0, Entries.Length).Where(e => work.ChangesetTouches(e, slot)).ToList();
-                if (work.ValidateChangeset(slot, moment) is null)
+                if (work.ValidateChangeset(slot, moment, beforeDue: original) is null)
                 {
                     work.ApplyChangeset(slot);
                     succeeded.Add(slot);

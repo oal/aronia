@@ -925,6 +925,36 @@ public sealed class PublishUntilTests
         Assert.Null((await host.Authoring.GetJson($"entries/{author}?locale=en")).Expect(HttpStatusCode.OK).Json["sys"]!["publishUntilFailed"]);
     }
 
+    [Fact]
+    public async Task An_end_time_refused_beside_a_changeset_unpublishing_its_entry_waits_for_the_referrer_and_retries()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await DocsAsync(host);
+        var until = At(host, TimeSpan.FromHours(1));
+        // Stored directly, as a later deploy can: the author's en variant ends while the root article requires it.
+        await Database.ExecuteAsync(host, "UPDATE aronia.parts SET publish_until = $1 WHERE entry_id = $2 AND locale = 'en'", Parse(until), Guid.Parse(author));
+        var cs = await Cs.CreateAsync(host, "Unpublish referenced author");
+        (await host.Authoring.PostJson($"entries/{author}/unpublish", new JsonObject { ["changeset"] = cs })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = until })).Expect(HttpStatusCode.OK);
+
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        // The changeset fails for the reference and the end time records its refusal.
+        Assert.Equal(2, await RunDueAsync(host));
+        Assert.True(await LiveAsync(host, author, "docs", "en"));
+        Assert.Equal(Parse(until), await StoredUntilAsync(host, author, "en"));
+        Assert.Equal("failed", (string?)(await Cs.GetAsync(host, cs))["state"]);
+        var view = (await host.Authoring.GetJson($"entries/{author}?locale=en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("referenced", (string?)view["sys"]!["publishUntilFailed"]!["reason"]);
+
+        // Once the article no longer requires the author, the retry takes the author's en variant down.
+        (await host.Authoring.PostJson($"entries/{root}/unpublish")).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(1, await RunDueAsync(host));
+        Assert.False(await LiveAsync(host, author, "docs", "en"));
+        Assert.Null(await StoredUntilAsync(host, author, "en"));
+        Assert.Null((await host.Authoring.GetJson($"entries/{author}?locale=en")).Expect(HttpStatusCode.OK).Json["sys"]!["publishUntilFailed"]);
+    }
+
     // Rule 11.
     [Fact]
     public async Task Rule11_a_page_is_not_taken_down_with_its_children_and_each_needs_a_time_of_its_own()
