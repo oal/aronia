@@ -338,7 +338,7 @@ function Editor({
   const working = useWorkingIn();
   const frame = useEditorFrame();
   const { channel, announce, setChrome, drawer, away } = frame;
-  const [session] = useState(() => new EditorSession(api, target, initial, sessionOptions(model, type)));
+  const [session] = useState(() => new EditorSession(api, target, initial, { ...sessionOptions(model, type), me: auth.info?.user.id ?? null, lostNote: t("conflict.lostNote") }));
   const [saving] = useState(() => new FormSaving(api, { session, model, type }));
   useSyncExternalStore(saving.subscribe, saving.getVersion, saving.getVersion);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
@@ -855,8 +855,24 @@ function Editor({
     const marked = chose && session.markers.some((m) => m.field === path);
     const wasLed = led.current === path && chose;
     led.current = null;
-    for (const c of typed) session.keepTyped(c.path);
-    for (const p of pictures) if (isWithin(p.path, path)) for (const c of p.session.conflictList()) if (c.typed && !c.gone) p.session.keepTyped(c.path);
+    const third = [
+      ...typed.map((c) => ({ session, path: c.path })),
+      ...pictures.filter((p) => isWithin(p.path, path)).flatMap((p) => p.session.conflictList().flatMap((c) => (c.typed && !c.gone ? [{ session: p.session, path: c.path }] : []))),
+    ];
+    if (third.length > 0) {
+      finishing.current = true;
+      setDoneProblem(null);
+      try {
+        const chosen = await Promise.all(third.map((c) => c.session.choose(c.path, "typed")));
+        // Changed again in the meantime: the field stays open with the texts as they are now.
+        if (chosen.includes(false)) return;
+      } catch (err) {
+        setDoneProblem(err);
+        return;
+      } finally {
+        finishing.current = false;
+      }
+    }
     if (marked) {
       finishing.current = true;
       setDoneProblem(null);

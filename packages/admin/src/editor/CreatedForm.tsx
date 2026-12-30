@@ -28,7 +28,7 @@ export function CreatedForm({ entry, type, onDone }: { entry: Entry; type: TypeD
   const parent = useForm();
   const model = parent.model;
   const target: EditorTarget = useMemo(() => ({ entry: entry.id, locale: type.localized ? entry.locale : null, changeset: parent.changeset }), [entry, type, parent.changeset]);
-  const [session] = useState(() => new EditorSession(api, target, entry, sessionOptions(model, type)));
+  const [session] = useState(() => new EditorSession(api, target, entry, { ...sessionOptions(model, type), me: auth.info?.user.id ?? null, lostNote: t("conflict.lostNote") }));
   const [saving] = useState(() => new FormSaving(api, { session, model, type }));
   useSyncExternalStore(saving.subscribe, saving.getVersion, saving.getVersion);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);

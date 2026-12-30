@@ -18,6 +18,7 @@ import {
   pathOf,
   same,
   setAt,
+  sidesOf,
   toPatch,
   topOf,
   type Batch,
@@ -76,6 +77,17 @@ export function readMarkers(value: readonly JsonValue[] | null | undefined): Mar
   return out;
 }
 
+/** What the person chooses where someone else saved over what they typed: a side, both, or what the field holds since. */
+export type Choice = "mine" | "theirs" | "both" | "typed";
+
+/** Whether a value holds nothing anyone would miss. */
+function isEmpty(value: JsonValue | undefined): boolean {
+  if (value === null || value === undefined) return true;
+  if (typeof value === "string") return value.trim() === "";
+  if (Array.isArray(value)) return value.length === 0;
+  return isObject(value) && value["type"] === "doc" && !/"type":"(text|component)"/.test(JSON.stringify(value));
+}
+
 /** Where the form reads and writes: the entry, its locale (null for a type without variants) and the layer. */
 export interface EditorTarget {
   entry: string;
@@ -125,6 +137,10 @@ export interface SessionOptions {
   locate?: (pointer: string, values: JsonObject) => string | null;
   /** The first write makes the entry's variant in the target's locale where it has none (a picture described in a new language). */
   addsLocale?: boolean;
+  /** Who writes here: text of their own saved elsewhere is told from someone else's by it. */
+  me?: string | null;
+  /** The note in the history on a text that wasn't chosen, in the person's language. */
+  lostNote?: string;
   /** Item keys and idempotency keys (tests make them predictable). */
   newKey?: () => string;
 }
@@ -183,6 +199,11 @@ export class EditorSession {
   private readonly delay: number;
   private readonly locate: SessionOptions["locate"];
   private readonly addsLocale: boolean;
+  readonly me: string | null;
+  readonly lostNote: string | undefined;
+  /** Choices whose other text couldn't be kept in the history, by path: chosen again, they go on without it. */
+  private readonly unkept = new Map<string, Choice>();
+  private readonly choosing = new Set<string>();
   /** Who last changed a conflicting path's field, by path. */
   private readonly changedBy = new Map<string, ActorLike>();
   private place: PlaceEdit | null = null;
@@ -201,6 +222,8 @@ export class EditorSession {
     this.delay = options.delay ?? AUTOSAVE_DELAY_MS;
     this.locate = options.locate;
     this.addsLocale = options.addsLocale === true;
+    this.me = options.me ?? null;
+    this.lostNote = options.lostNote;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -446,6 +469,68 @@ export class EditorSession {
     this.changed(op.path);
   }
 
+  /**
+   * Decides a conflict. What isn't chosen is in the history first, in the name of who wrote it: theirs is, as the core writes
+   * over someone else's draft; yours, and what you saved elsewhere, is put there here. False when the texts changed meanwhile,
+   * so the person sees them before they choose. Throws when a text couldn't be kept: choosing the same again goes on without it.
+   */
+  async choose(path: string, choice: Choice): Promise<boolean> {
+    const c = this.buffer.conflicts.get(path);
+    if (!c || this.choosing.has(path) || (this.readOnly && choice !== "theirs")) return false;
+    if (this.unkept.get(path) !== choice) {
+      this.choosing.add(path);
+      try {
+        await this.keepLost(c, choice);
+      } catch (error) {
+        this.unkept.set(path, choice);
+        throw error;
+      } finally {
+        this.choosing.delete(path);
+      }
+      if (this.disposed || this.buffer.conflicts.get(path) !== c) return false;
+    }
+    this.unkept.delete(path);
+    if (choice === "mine") this.keepMine(path);
+    else if (choice === "both") this.keepBoth(path);
+    else if (choice === "typed") this.keepTyped(path);
+    else this.takeTheirs(path);
+    return true;
+  }
+
+  /** Puts in the history what a choice leaves out and the core doesn't keep by itself. */
+  private async keepLost(c: FieldConflict, choice: Choice): Promise<void> {
+    const { entry, locale, changeset } = this.target;
+    const layer = changeset ? { changeset } : { target: "shared" };
+    const keep = (more: { set?: JsonObject }) => this.api.call("drafts.checkpoint", { entry, ...(locale === null ? {} : { locale }), ...layer, ...more, ...(this.lostNote ? { note: this.lostNote } : {}) });
+    // An item taken out holds no text of yours, and what is gone from the draft has no place in a version of it.
+    const lost: JsonValue[] = [];
+    if (!c.op && !c.gone) {
+      if ((choice === "theirs" || choice === "typed") && !c.unset) lost.push(sidesOf(c)?.pick("mine") ?? c.mine);
+      if (choice !== "typed" && c.typed && !c.typed.unset) lost.push(c.typed.value);
+    }
+    for (const value of lost) if (!isEmpty(value) && !same(value, c.theirs)) await keep({ set: { [c.path]: value } });
+    if (choice !== "mine" && choice !== "typed") return;
+    // Saved by the person in another window: to the core that is their own draft written on.
+    const by = this.changedBy.get(c.path) ?? (await this.whoChanged([topOf(c.path)])).get(topOf(c.path));
+    if (by && by.id !== this.me) return;
+    try {
+      await keep({});
+    } catch (error) {
+      // No draft: theirs was published, and is in the history.
+      if (!(isAroniaError(error) && error.code === "not_found" && error.reason === "draft")) throw error;
+    }
+  }
+
+  /** Keeps both after a conflict in a text: what is saved, then yours. */
+  keepBoth(path: string): void {
+    if (this.readOnly) return;
+    this.own(() => this.buffer.keepBoth(path));
+    this.decided.add(path);
+    this.changedBy.delete(path);
+    if (this.buffer.pending.length > 0) this.schedule();
+    this.changed(path);
+  }
+
   /** Keeps yours after a conflict: set again (or removed again) on the draft as it is now. */
   keepMine(path: string): void {
     if (this.readOnly) return;
@@ -468,10 +553,11 @@ export class EditorSession {
 
   /** Takes theirs after a conflict: your value goes, the form shows what is saved. */
   takeTheirs(path: string): void {
-    this.buffer.takeTheirs(path);
+    this.own(() => this.buffer.takeTheirs(path));
     this.decided.add(path);
     this.changedBy.delete(path);
-    this.updateState();
+    if (this.buffer.pending.length > 0) this.schedule();
+    else this.updateState();
     this.changed(path);
   }
 

@@ -10,6 +10,7 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import type { JsonValue } from "@aronia-cms/client";
 import { toMarkdown, toPlainText, type RichText } from "@aronia-cms/richtext";
 import { useWorkingIn } from "../app.js";
+import { ProblemNotice } from "../components/Problem.js";
 import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { isObject, type JsonObject } from "../model/diff.js";
@@ -19,6 +20,7 @@ import { ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
 import type { EditorMode, EditorSearch } from "./search.js";
 import type { FormSaving } from "./saving.js";
+import { useChoice } from "./useChoice.js";
 import type { ConflictView, EditorSession, EditorTarget } from "./session.js";
 
 /** An open form, as the leave check names what isn't saved in it. */
@@ -410,6 +412,7 @@ function looseConflict(c: ConflictView): boolean {
  */
 export function UnsavedNotice({ session, model, type }: { session: EditorSession; model: FormModel; type: TypeDef }) {
   const { t } = useI18n();
+  const { busy, error, choose } = useChoice(session);
   const held = session.heldAt();
   const loose = session.conflictList().filter(looseConflict);
   if (held.length === 0 && loose.length === 0) return null;
@@ -462,17 +465,18 @@ export function UnsavedNotice({ session, model, type }: { session: EditorSession
           {session.readOnly ? null : (
             <div className="buttons">
               {c.op ? (
-                <Button size="sm" variant="primary" onPress={() => session.keepMine(c.path)}>
+                <Button size="sm" variant="primary" isDisabled={busy} onPress={() => choose(c.path, "mine")}>
                   {t("conflict.removeAnyway")}
                 </Button>
               ) : null}
-              <Button size="sm" onPress={() => session.takeTheirs(c.path)}>
+              <Button size="sm" isDisabled={busy} onPress={() => choose(c.path, "theirs")}>
                 {c.op ? t("conflict.keepIt") : t("conflict.dismiss")}
               </Button>
             </div>
           )}
         </div>
       ))}
+      {error ? <ProblemNotice error={error} /> : null}
     </Notice>
   );
 }

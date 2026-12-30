@@ -2482,6 +2482,7 @@ export interface DraftsCheckpointInput {
   locale?: string | null;
   changeset?: string | null;
   target?: string | null;
+  set?: { [key: string]: JsonValue } | null;
   note?: string | null;
 }
 
@@ -8710,7 +8711,7 @@ export interface AuthoringOperations {
   "connections.list": { input: ConnectionsListInput; result: ConnectionsListResult };
   /** Revoke a connection: its access and refresh tokens, and the tokens made with them (the CLI sign-in's agent token, preview tokens), stop working within seconds, and its remembered consent is forgotten. Your own, or anyone's with tokens.manage (another user's only when you have every permission they have). */
   "connections.revoke": { input: ConnectionsRevokeInput; result: ConnectionsRevokeResult };
-  /** Save a checkpoint of an entry's draft (the shared draft, or a changeset's): an immutable copy in its history, with an optional note, that entries.restoreVersion can bring back. Checkpoints are kept for the retention period (90 days by default). */
+  /** Save a checkpoint of an entry's draft (the shared draft, or a changeset's): an immutable copy in its history, with an optional note, that entries.restoreVersion can bring back. With set, the copy has these values in place of the draft's, and the draft itself stays as it is: a text that gave way to someone else's is kept this way. Checkpoints are kept for the retention period (90 days by default). */
   "drafts.checkpoint": { input: DraftsCheckpointInput; result: DraftsCheckpointResult };
   /** Throw away an entry's draft in a layer (the shared draft, or a changeset's), every part or one locale's: each part's draft is saved as a checkpoint first (reason discard), so entries.restoreVersion can bring it back. The dry run shows what would be lost. An entry a changeset created is removed with changesets.removeEntry instead. */
   "drafts.discard": { input: DraftsDiscardInput; result: DraftsDiscardResult };
