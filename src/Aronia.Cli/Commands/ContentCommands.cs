@@ -413,7 +413,7 @@ internal static class ContentCommands
         var reference = Verb.Ref();
         var changeset = Common.Changeset();
         var shared = new Option<bool>("--shared") { Description = "Read the shared draft's view, even when the current target is a changeset or an agent runs the CLI." };
-        var command = new Command("refs", "Where an entry is used (entries.whereUsed): the entries that reference it, as the current write target sees them (published, the shared drafts, and the target changeset's drafts).")
+        var command = new Command("refs", "Where an entry is used (entries.whereUsed): the entries that reference it, as the current write target sees them (published, the shared drafts, the target changeset's drafts, and an unpublished part's last published version where its draft doesn't change the field).")
         {
             reference, changeset, shared,
         };

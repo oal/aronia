@@ -72,10 +72,7 @@ internal static class VariantCreation
                 PublishedRevision = revision,
                 PublishedFieldRevisions = (System.Text.Json.Nodes.JsonObject)revisions.DeepClone(),
             }, ct).ConfigureAwait(false);
-            if (published)
-            {
-                await ctx.Content.SetPublishedReferencesAsync(id, locale, version.Id, ct).ConfigureAwait(false);
-            }
+            await ctx.Content.SetPublishedReferencesAsync(id, locale, published ? version.Id : null, version.Id, null, ct).ConfigureAwait(false);
         }
 
         // Drafts, layer by layer: the variants take the invariant draft's changes to localized fields.

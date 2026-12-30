@@ -402,6 +402,12 @@ public sealed record ReferenceRow(
 {
     /// <summary>The stored type of the referring entry, where a read of the references to an entry, or of a where-used page, says it.</summary>
     public string? FromType { get; init; }
+
+    /// <summary>
+    /// Whether the row belongs to the part's last published version: its current published version, or for an unpublished
+    /// part the one it was last published as. Older versions keep their rows as history, unmarked.
+    /// </summary>
+    public bool Latest { get; init; }
 }
 
 /// <summary>

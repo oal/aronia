@@ -492,12 +492,21 @@ internal sealed partial class SqliteContentStore
             $"""
             SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, (SELECT t.type FROM entries t WHERE t.id = ri.from_entry_id), ri.id
             FROM reference_index ri CROSS JOIN entries e ON e.id = ri.{other} AND e.lifecycle = 'active'
-            WHERE ri.{self} = $1 AND (ri.published OR ri.draft) AND (ri.published OR (NOT $2 AND (ri.from_changeset_id IS NULL OR ri.from_changeset_id = $3)))
+            WHERE ri.{self} = $1
+              AND (ri.published OR ri.draft OR ri.latest)
+              AND (ri.published OR (NOT $2 AND (ri.draft OR (ri.latest AND NOT EXISTS (
+                  SELECT 1 FROM drafts d
+                  WHERE d.entry_id = ri.from_entry_id AND d.locale = ri.from_locale
+                    AND (d.changeset_id IS NULL OR d.changeset_id = $3)
+                    AND EXISTS (SELECT 1 FROM json_each(d.changed_fields) f
+                                WHERE ri.field_path = f.value
+                                   OR substr(ri.field_path, 1, length(f.value) + 1) IN (f.value || '.', f.value || '[')))))))
+              AND (ri.published OR (NOT $2 AND (ri.from_changeset_id IS NULL OR ri.from_changeset_id = $3)))
               {(after is null ? "" : $"AND ({key}) > ($4, $5, $6, $7, $8, $10)")}
             ORDER BY {key}
             LIMIT $9
             """,
-            r => new ReferencePageRow(MapTypedReference(r), r.GetInt64(11)), ct, Sql.Uuid(query.EntryId), Sql.Bool(query.PublishedOnly), Sql.Uuid(query.Changeset),
+            r => new ReferencePageRow(MapTypedReference(r), r.GetInt64(12)), ct, Sql.Uuid(query.EntryId), Sql.Bool(query.PublishedOnly), Sql.Uuid(query.Changeset),
             Sql.Uuid(after?.Other), Sql.Text(after?.Locale ?? ""), Sql.Bool(after?.Draft ?? false), Sql.Uuid(after?.Changeset ?? Guid.Empty),
             Sql.Text(after?.Path ?? ""), Sql.Int(query.Limit), Sql.Long(after?.Id ?? 0)).ConfigureAwait(false);
     }
