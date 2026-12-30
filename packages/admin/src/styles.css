@@ -5852,18 +5852,18 @@ img.ProseMirror-separator {
 }
 /* The changeset's name is a finger's height to press, under the button beside it. */
 @media (pointer: coarse) {
-  .sent-notes .text-link {
+  :is(.sent-notes, .working-closed) .text-link {
     position: relative;
     display: inline-block;
   }
-  .sent-notes .text-link::after {
+  :is(.sent-notes, .working-closed) .text-link::after {
     position: absolute;
     inset: 50% 0 auto;
     height: 44px;
     transform: translateY(-50%);
     content: "";
   }
-  .sent-notes .button {
+  :is(.sent-notes, .working-closed) .button {
     position: relative;
     z-index: 1;
   }
