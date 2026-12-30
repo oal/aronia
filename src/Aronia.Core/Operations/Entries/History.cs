@@ -205,13 +205,13 @@ internal static class Checkpoints
     }
 }
 
-[Operation("drafts.checkpoint", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+[Operation("drafts.checkpoint", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
     Summary = "Save a checkpoint of an entry's draft (the shared draft, or a changeset's): an immutable copy in its history, with an optional note, that entries.restoreVersion can bring back. With set, the copy has these values in place of the draft's, and the draft itself stays as it is: a text that gave way to someone else's is kept this way. Checkpoints are kept for the retention period (90 days by default).")]
 [HttpEndpoint("POST", "entries/{entry}/checkpoints", SuccessStatus = 201)]
 [OperationExample("Save the shared draft before a rewrite", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "target": "shared", "note": "Before the rewrite" }""")]
 [OperationExample("Save a changeset's draft", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("Keep a text that wasn't chosen", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "target": "shared", "set": { "summary": "My version of the summary." }, "note": "Not chosen" }""")]
-[OperationReasons(NotFoundReason.Entry, NotFoundReason.Draft, NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen, UsageReason.BadInput)]
+[OperationReasons(NotFoundReason.Entry, NotFoundReason.Draft, NotFoundReason.Component, NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen, UsageReason.BadInput, UsageReason.UnknownField, UsageReason.BadPath, UsageReason.ReadOnlyField, UsageReason.BadRef, ValidationReason.FieldInvalid, RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CheckpointDraft : IOperation<CheckpointResult>, IValidatableOperation
 {
@@ -232,6 +232,7 @@ public sealed record CheckpointDraft : IOperation<CheckpointResult>, IValidatabl
     /// Values the checkpoint has in place of the draft's, by path as in <c>entries.update</c>. Nothing is written to the draft,
     /// and only the parts they change are saved.
     /// </summary>
+    [MaxItems(UpdateEntry.MaxPaths)]
     public JsonObject? Set { get; init; }
 
     /// <summary>A note for the history ("Before the rewrite"), up to 500 characters.</summary>
@@ -246,6 +247,10 @@ public sealed record CheckpointDraft : IOperation<CheckpointResult>, IValidatabl
         if (Note is { Length: > MaxNote })
         {
             yield return new ProblemError("/note", "badInput", $"at most {MaxNote} characters");
+        }
+        if (Set?.Count is > UpdateEntry.MaxPaths and var paths)
+        {
+            yield return new ProblemError("/set", "badInput", $"set and unset name {paths} paths, and at most {UpdateEntry.MaxPaths} are allowed");
         }
         if (Entry.Version is not null)
         {
@@ -331,6 +336,7 @@ internal sealed class CheckpointDraftHandler : IOperationHandler<CheckpointDraft
             var current = loaded.CurrentFields(locale);
             var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
             var outcome = await EntryWrites.PatchAsync(ctx, loaded, current, FieldOps.Apply(loaded.Type, current, set, null, null), null, rights, ct).ConfigureAwait(false);
+            await UpdateEntryHandler.CheckValuesAsync(ctx, loaded, locale, outcome, ct).ConfigureAwait(false);
             if (outcome.Changes.Count > 0)
             {
                 instead = outcome.Snapshot;
@@ -344,7 +350,12 @@ internal sealed class CheckpointDraftHandler : IOperationHandler<CheckpointDraft
                 "Change the entry first, or name the changeset (or target \"shared\") that holds its draft.");
         }
         // Grant limits: a version of the parts it keeps, where the entry is in that layer (ADR 0033).
-        await EntryLimits.RequireAsync(ctx, loaded, [.. parts.SelectMany(EntryLimits.Of)], ct).ConfigureAwait(false);
+        IReadOnlyList<string?> locales = [.. parts.SelectMany(EntryLimits.Of)];
+        await EntryLimits.RequireAsync(ctx, loaded, locales, ct, EntryLimits.Take(ctx)).ConfigureAwait(false);
+        if (instead is not null)
+        {
+            await EntryLimits.RequireAnchorAsync(ctx, loaded, loaded.CurrentFields(locale), instead, locales, ct).ConfigureAwait(false);
+        }
         var versions = new List<VersionSummary>();
         var names = await ActorNames.LoadAsync(ctx, [ctx.Actor.Id], ct).ConfigureAwait(false);
         foreach (var part in parts)

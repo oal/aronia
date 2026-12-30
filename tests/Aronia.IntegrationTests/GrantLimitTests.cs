@@ -924,6 +924,13 @@ public sealed class GrantLimitTests
         RefusedFor(await seo.PatchJson($"entries/{outside}", Patch("Not here")), outside);
         (await seo.PatchJson($"entries/{outside}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Other fields are fine" } }))
             .Expect(HttpStatusCode.OK);
+        // Nor in a version of the draft with that value.
+        JsonObject Checkpoint(string title) => new() { ["locale"] = "en", ["target"] = "shared", ["set"] = new JsonObject { ["seo.title"] = title } };
+        RefusedFor(await seo.PostJson($"entries/{outside}/checkpoints?dryRun=true", Checkpoint("Not here")), outside);
+        RefusedFor(await seo.PostJson($"entries/{outside}/checkpoints", Checkpoint("Not here")), outside);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE kind = 'checkpoint' AND reason = 'save' AND entry_id = $1", Guid.Parse(outside)));
+        (await seo.PostJson($"entries/{outside}/checkpoints", new JsonObject { ["locale"] = "en", ["target"] = "shared", ["set"] = new JsonObject { ["heading"] = "Fine" } })).Expect(HttpStatusCode.Created);
+        (await seo.PostJson($"entries/{inside}/checkpoints", Checkpoint("Kept here"))).Expect(HttpStatusCode.Created);
         // Nor at birth outside it.
         RefusedFor(await seo.PostJson("entries", Entries.Article("born", "Born", author, parent: root,
             extra: new JsonObject { ["seo"] = new JsonObject { ["title"] = "At birth" } })));

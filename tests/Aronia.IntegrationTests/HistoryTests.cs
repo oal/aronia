@@ -176,6 +176,32 @@ public sealed class HistoryTests
         Assert.Equal([(Kari, "autosave"), (Ola, "save")], kept.Select(v => ((string)v!["actor"]!["id"]!, (string)v["reason"]!)));
     }
 
+    [Fact]
+    public async Task A_checkpoints_own_values_are_checked_as_a_write_of_them_is()
+    {
+        await using var host = await Hosts.StartAsync();
+        var panel = await Entries.CreateAsync(host, new JsonObject { ["type"] = "panel", ["site"] = "main", ["fields"] = new JsonObject { ["key"] = "one", ["heading"] = "Panel" } });
+        var topic = await Entries.CreateAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "Bread" } });
+        var many = new JsonObject();
+        for (var i = 0; i <= Operations.Entries.UpdateEntry.MaxPaths; i++)
+        {
+            many[$"field{i}"] = "x";
+        }
+        foreach (var (id, set) in new[]
+        {
+            (panel, new JsonObject { ["key"] = "two" }),
+            (panel, many),
+            (topic, new JsonObject { ["parent"] = new JsonObject { ["id"] = topic } }),
+        })
+        {
+            var write = await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["target"] = "shared", ["set"] = set.DeepClone() });
+            var version = await host.Authoring.PostJson($"entries/{id}/checkpoints", new JsonObject { ["target"] = "shared", ["set"] = set.DeepClone() });
+            Assert.InRange((int)write.Status, 400, 499);
+            Assert.Equal((write.Status, (string?)write.Json["reason"], ((string?)write.Json["detail"])?.Replace("entries.update", "drafts.checkpoint", StringComparison.Ordinal)),
+                (version.Status, (string?)version.Json["reason"], (string?)version.Json["detail"]));
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
