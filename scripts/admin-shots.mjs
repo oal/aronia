@@ -9906,7 +9906,9 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
       const box = (el) => el?.getBoundingClientRect();
       const tools = box(document.querySelector('[data-testid="text-tools"]'));
       const selection = getSelection();
-      const line = selection.rangeCount > 0 ? selection.getRangeAt(0).getClientRects()[0] : undefined;
+      // (A caret in an empty paragraph has no box of its own.)
+      const at = selection.anchorNode;
+      const line = selection.rangeCount > 0 ? (selection.getRangeAt(0).getClientRects()[0] ?? box(at?.nodeType === 1 ? at : at?.parentElement)) : undefined;
       return { tools: tools && tools.height > 0 ? { top: Math.round(tools.top), bottom: Math.round(tools.bottom) } : null, bar: Math.round(box(document.querySelector(".bar")).top), line: line && Math.round(line.bottom), lineTop: line && Math.round(line.top), first: Math.round(box(document.querySelector('.rt[data-path="body"] .ProseMirror > *')).top) };
     });
   for (const touch of [false, true]) {
