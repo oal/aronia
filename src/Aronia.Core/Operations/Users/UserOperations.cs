@@ -644,7 +644,7 @@ internal static class UserViews
 
     public static async ValueTask CheckManageableAsync(OperationContext ctx, AccessOptions access, UserRow user, string action, CancellationToken ct)
     {
-        var stored = await ctx.Session.Identity.GetGrantsAsync(user.Id, ct).ConfigureAwait(false);
+        var stored = Effective(access, await ctx.Session.Identity.GetGrantsAsync(user.Id, ct).ConfigureAwait(false));
         var grants = access.GrantsOf(user.Id).Concat(stored.Select(g => new GrantedRole(g.Role, g.Limits))).Distinct().ToList();
         string? beyond = null;
         foreach (var grant in grants)

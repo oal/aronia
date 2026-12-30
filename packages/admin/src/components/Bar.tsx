@@ -13,6 +13,8 @@ import { WorkingInSwitch } from "./WorkingIn.js";
 export interface BarProps {
   ref?: Ref<HTMLElement>;
   crumbs: readonly Crumb[];
+  /** Nothing on the page goes to a draft: no switch for where edits go. */
+  plain?: boolean;
   panelOpen: boolean;
   onTogglePanel: () => void;
   toggleRef?: Ref<HTMLButtonElement>;
@@ -25,7 +27,7 @@ export interface BarProps {
   slotRef: (place: BarPlace) => Ref<HTMLDivElement>;
 }
 
-export function Bar({ ref, crumbs, panelOpen, onTogglePanel, toggleRef, waits = null, waiting = null, onSize, slotRef }: BarProps) {
+export function Bar({ ref, crumbs, plain = false, panelOpen, onTogglePanel, toggleRef, waits = null, waiting = null, onSize, slotRef }: BarProps) {
   const { t } = useI18n();
   const words = useWaitsWords(waits);
   const marked = waits !== null && !panelOpen;
@@ -34,7 +36,7 @@ export function Bar({ ref, crumbs, panelOpen, onTogglePanel, toggleRef, waits = 
   useBarHeight(bar, onSize);
   const name = [t("panel.label"), ...(waiting === null ? [] : [t("today.tab", { count: waiting })]), ...(marked && words !== null ? [words] : [])].join(". ");
   return (
-    <section ref={bar} className="bar" aria-label={t("bar.label")} data-testid="bar">
+    <section ref={bar} className="bar" data-plain={plain ? "" : undefined} aria-label={t("bar.label")} data-testid="bar">
       {/* The name stays and the state is aria-expanded's; the tooltip says what a press does. */}
       <button
         ref={toggleRef}
@@ -61,7 +63,7 @@ export function Bar({ ref, crumbs, panelOpen, onTogglePanel, toggleRef, waits = 
       <div className="bar-end">
         <div className="bar-layer">
           <div className="bar-slot bar-save" ref={slotRef("state")} />
-          <WorkingInSwitch />
+          {plain ? null : <WorkingInSwitch />}
         </div>
         <div className="bar-slot bar-action" ref={slotRef("action")} />
       </div>
@@ -132,7 +134,7 @@ function Steps({ crumbs }: { crumbs: readonly Crumb[] }) {
           return (
             <li key={i} className="crumb">
               {crumb.to && !last ? (
-                <Link to={crumb.to} className="crumb-link">
+                <Link to={crumb.to} search={crumb.search ?? {}} className="crumb-link">
                   <Icon name="arrowLeft" className="crumb-back" />
                   <span className="crumb-label">{crumb.label}</span>
                 </Link>

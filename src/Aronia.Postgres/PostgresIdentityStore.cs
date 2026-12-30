@@ -471,9 +471,9 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
             """, ct, Sql.Text(id), Sql.Text(pseudonym)).ConfigureAwait(false);
         await PseudonymizePayloadActorsAsync(id, pseudonym, ct).ConfigureAwait(false);
         await ExecuteAsync(DeleteUserTokensSql, ct, Sql.Text(id)).ConfigureAwait(false);
-        // Identity rows that name them as who did something (invited a user, made a link or a token) name the pseudonym.
-        foreach (var (table, column) in new[] { ("users", "invited_by"), ("user_links", "created_by"), ("api_tokens", "created_by"), ("grants", "granted_by"),
-                     ("recovery_requests", "created_by") })
+        // Identity rows that name them as who did something (invited a user, made a link, a token or a client) name the pseudonym.
+        foreach (var (table, column) in new[] { ("users", "invited_by"), ("user_links", "created_by"), ("api_tokens", "created_by"), ("clients", "created_by"),
+                     ("grants", "granted_by"), ("recovery_requests", "created_by") })
         {
             await ExecuteAsync($"UPDATE {table} SET {column} = {Pseudonymized(column)} WHERE {column} ->> 'id' = $1", ct, Sql.Text(id), Sql.Text(pseudonym)).ConfigureAwait(false);
         }

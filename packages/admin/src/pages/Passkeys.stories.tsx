@@ -1,13 +1,16 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { settingsHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
+import { Frame } from "../components/Shell.js";
 import { Passkeys } from "./Passkeys.js";
-import { SettingsLayout } from "./Settings.js";
+import { SettingsSection } from "./Settings.js";
 
 function Page() {
   return (
     <StoryRouter path="/settings/passkeys" outlet={<Passkeys />}>
-      <SettingsLayout />
+      <Frame>
+        <SettingsSection />
+      </Frame>
     </StoryRouter>
   );
 }
@@ -19,7 +22,7 @@ function Page() {
 const meta = {
   title: "Settings/Passkeys",
   component: Page,
-  parameters: { fakeHost: settingsHost() },
+  parameters: { layout: "fullscreen", fakeHost: settingsHost() },
 } satisfies Meta<typeof Page>;
 
 export default meta;

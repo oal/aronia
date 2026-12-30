@@ -150,7 +150,7 @@ describe("Today", () => {
         if (!published || url(call).pathname !== `${BASE}/changesets` || !answer?.body.items) return answer as never;
         return { ...answer, body: { ...answer.body, items: answer.body.items.filter((c) => c.id !== changesets.readingHour) } } as never;
       });
-      renderAt("/admin/people", fake);
+      renderAt("/admin/settings", fake);
       fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
       const others = await section("With an editor");
       await waitFor(() => expect(titles(others)).toContain("Reading hour for families"));
@@ -168,7 +168,7 @@ describe("Today", () => {
 
   it("reads nothing for someone who can't approve, nor while it can't be seen", async () => {
     const fake = fakeHost(libraryHost({ approve: false }));
-    renderAt("/admin/people", fake);
+    renderAt("/admin/settings", fake);
     await screen.findByTestId("panel-tree");
     expect(of(fake.calls, "/changesets").some((q) => q["awaitingMyReview"] === "true")).toBe(false);
     fireEvent.click(screen.getByRole("tab", { name: "Today" }));

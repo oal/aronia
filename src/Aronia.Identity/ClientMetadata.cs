@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Aronia.Content;
 using Aronia.Json;
 using Aronia.Localization;
@@ -56,9 +58,11 @@ public sealed class OAuthClientException : Exception
 /// redirect URIs, and it is a public client) and cached in <c>client_metadata_cache</c> as its Cache-Control allows
 /// (five minutes to a day).
 /// </summary>
-public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock, Microsoft.Extensions.Options.IOptions<AroniaIdentityOptions> identity,
-    Aronia.RateLimits.RateLimiter? limiter = null)
+public sealed partial class ClientMetadataResolver(IStorage storage, TimeProvider clock, Microsoft.Extensions.Options.IOptions<AroniaIdentityOptions> identity,
+    Aronia.RateLimits.RateLimiter? limiter = null, ILogger<ClientMetadataResolver>? logger = null)
 {
+    private readonly ILogger _logger = logger ?? NullLogger<ClientMetadataResolver>.Instance;
+
     public const int MaxDocumentBytes = 16 * 1024;
 
     private static readonly TimeSpan DefaultLifetime = TimeSpan.FromHours(1);
@@ -137,10 +141,7 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
         {
             row = clientId.Length <= 64 ? await session.Identity.GetClientAsync(clientId, cancellationToken).ConfigureAwait(false) : null;
         }
-        if (row is not { Kind: Aronia.Operations.Tokens.OAuthClients.Dynamic } || row.ExpiresAt is not { } expires || expires <= clock.GetUtcNow())
-        {
-            throw new OAuthClientException("invalid_client", "This client isn't registered here (or its registration expired): register it again.");
-        }
+        row = RequireLiveRegistration(row, clock.GetUtcNow());
         var redirects = (row.Metadata["redirect_uris"] as JsonArray ?? []).Select(u => (string?)u).OfType<string>().ToList();
         // Allowed when it registered; checked again, so a host taken off the allow-list stops working for clients registered before.
         if (redirects.FirstOrDefault(r => !RedirectAllowed(r, identity.Value.Registration.RedirectHosts)) is { } refused)
@@ -153,6 +154,12 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
             RegisteredScopes = scope is null ? null : scope.Split(' ', StringSplitOptions.RemoveEmptyEntries),
         };
     }
+
+    /// <summary>A dynamic client's row that is still live at <paramref name="now"/>; throws <c>invalid_client</c> when it is gone or expired.</summary>
+    internal static ClientRow RequireLiveRegistration(ClientRow? row, DateTimeOffset now) =>
+        row is { Kind: Aronia.Operations.Tokens.OAuthClients.Dynamic, ExpiresAt: { } expires } && expires > now
+            ? row
+            : throw new OAuthClientException("invalid_client", "This client isn't registered here (or its registration expired): register it again.");
 
     /// <summary>A redirect URI's host as people see it (punycode), or its scheme for an app's own (<c>com.example.app:</c>).</summary>
     private static string HostOf(string redirect)
@@ -361,13 +368,17 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
-            throw new OAuthClientException("invalid_client", $"The client's metadata document couldn't be fetched: {ex.Message}");
+            LogFetchFailed(_logger, uri.OriginalString, ex);
+            throw new OAuthClientException("invalid_client", "The client's metadata document couldn't be fetched.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             throw new OAuthClientException("invalid_client", "Fetching the client's metadata document timed out.");
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Fetching the client metadata document for {ClientId} failed")]
+    private static partial void LogFetchFailed(ILogger logger, string clientId, Exception exception);
 
     private static OAuthClient Validate(Uri uri, JsonObject document)
     {

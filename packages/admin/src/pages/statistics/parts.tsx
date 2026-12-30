@@ -152,21 +152,6 @@ export function PartOff({ collecting, part }: { collecting: Collecting | undefin
   );
 }
 
-/** What a list shows, of a few kinds: one chosen at a time, with how many there are of each. */
-export function Filters<T extends string>({ label, value, onChange, options }: { label: string; value: T; onChange: (value: T) => void; options: readonly { id: T; label: string; count?: number | undefined }[] }) {
-  const { number } = useI18n();
-  return (
-    <div className="stats-filters" role="group" aria-label={label}>
-      {options.map((o) => (
-        <button key={o.id} type="button" className="stats-filter" aria-pressed={o.id === value} onClick={() => onChange(o.id)}>
-          {o.label}
-          {o.count === undefined ? null : <span className="stats-filter-count"> {number(o.count)}</span>}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 /** Whether a bot has fetched a page since it was last published. */
 export function SinceBadge({ since }: { since: string | null }) {
   const { t } = useI18n();

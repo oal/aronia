@@ -3,7 +3,7 @@
 A site's **origin** (`https://www.example.com`: where it is public) and its **aliases** (other host names it answers
 on, which redirect to the origin) are read from the environment's configuration, `Aronia:Sites:{site}:Origin` and
 `Aronia:Sites:{site}:Aliases`, and from nowhere else. They are not content, not part of the model's code, and never
-stored in the database. The admin shows them (Settings → Sites) but can't change them; the Query API publishes the
+stored in the database. The admin shows them (System → Sites) but can't change them; the Query API publishes the
 origin (`GET /sites`) so front ends build canonical links, sitemaps and `robots.txt` from it instead of hard-coding a
 domain. Whether a site may be indexed (`Indexable`) is configuration too, and defaults to true only in a production
 environment.

@@ -109,21 +109,21 @@ export function ListPanel({ name, active, onClear, count, alone = false, childre
   );
 }
 
-/** On the stage, while the panel doesn't show the filters: opens them there, with the focus in the search, and says how many are set. */
-export function ListFiltersButton({ active }: { active: number }) {
+/** On the stage, while the panel doesn't show the filters: opens them there, with the focus in the search where the list has one, and says how many are set. */
+export function ListFiltersButton({ active, search = true }: { active: number; search?: boolean }) {
   const { t } = useI18n();
   const { panel } = useContext(ShellContext);
   if (panel.taken && panel.shown === "site") return null;
   return (
     <Button
-      icon="search"
+      icon={search ? "search" : "filter"}
       onPress={() => {
         panel.take(true);
-        panel.show("site", SEARCH);
+        panel.show("site", search ? SEARCH : TITLE);
       }}
       data-testid="list-filters"
     >
-      {t("list.searchAndFilter")}
+      {t(search ? "list.searchAndFilter" : "changesets.filters")}
       <ActiveCount active={active} />
     </Button>
   );
@@ -176,14 +176,18 @@ export function NothingMatches({ icon, title, onClear, text }: { icon: IconName;
   );
 }
 
-/** A list's main filter: its choices all in sight, one press each. */
-export function PanelChoice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly Option<T>[]; onChange: (value: T) => void }) {
+/** A list's main filter: its choices all in sight, one press each, with how many there are of each where that is known. */
+export function PanelChoice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly (Option<T> & { count?: number | undefined })[]; onChange: (value: T) => void }) {
+  const { number } = useI18n();
   return (
     <RadioGroup className="panel-choice" value={value} onChange={(next) => onChange(next as T)}>
       <Label className="field-label">{label}</Label>
       {options.map((o) => (
         <Radio key={o.id} value={o.id} className="nav-link">
-          <span>{o.label}</span>
+          <span>
+            {o.label}
+            {o.count === undefined ? null : <span className="panel-choice-count"> {number(o.count)}</span>}
+          </span>
           <Icon name="check" className="panel-choice-mark" />
         </Radio>
       ))}

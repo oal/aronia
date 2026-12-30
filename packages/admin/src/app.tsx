@@ -93,12 +93,19 @@ export function mayRun(access: Access | undefined, operation: string): boolean {
   return access === undefined || access.operations.includes(operation);
 }
 
-/**
- * Whether the People section is for the actor: administrators of users, since the list is users.list, which needs
- * users.manage (roles.manage alone sets roles through the API and CLI). A hint; the core decides.
- */
-export function showsPeople(access: Access | undefined): boolean {
+/** Whether the list of people is for the actor: users.list needs users.manage (roles.manage alone sets roles through the API and CLI). A hint; the core decides. */
+export function managesPeople(access: Access | undefined): boolean {
   return access !== undefined && access.permissions.includes("users.manage");
+}
+
+/** Whether everyone's connected apps are for the actor: connections.list with `all` needs tokens.manage. */
+export function managesConnections(access: Access | undefined): boolean {
+  return access !== undefined && access.permissions.includes("tokens.manage");
+}
+
+/** Whether the People section is for the actor: for its list of people, or for everyone's connected apps. */
+export function showsPeople(access: Access | undefined): boolean {
+  return managesPeople(access) || managesConnections(access);
 }
 
 /**
