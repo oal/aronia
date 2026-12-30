@@ -51,6 +51,9 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
     private const string Columns =
         "id, site_id, locale, form_id, form_title, answers, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
+    private const string LightColumns =
+        "id, site_id, locale, form_id, form_title, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
+
     private const string InsertColumns =
         "id, site_id, locale, form_id, form_title, answers, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
@@ -58,6 +61,11 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4),
         FormSubmissionJson.Deserialize(r.GetString(5)), r.GetTime(6), r.GetTime(7), r.GetTime(8), r.GetInt64(9) != 0,
         r.GetText(10), r.GetTimeOrNull(11), r.GetString(12), r.GetText(13));
+
+    private static FormSubmissionRow MapLight(SqliteDataReader r) => new(
+        r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4),
+        [], r.GetTime(5), r.GetTime(6), r.GetTime(7), r.GetInt64(8) != 0,
+        r.GetText(9), r.GetTimeOrNull(10), r.GetString(11), r.GetText(12));
 
     public async ValueTask EnsureAsync(CancellationToken ct)
     {
@@ -85,8 +93,8 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
         SingleAsync($"SELECT {Columns} FROM forms_submissions WHERE id = $1 AND delete_at > $2", Map, ct, Sql.Uuid(id), Sql.Time(now));
 
     public async ValueTask<IReadOnlyList<FormSubmissionRow>> GetManyAsync(IReadOnlyCollection<Guid> ids, DateTimeOffset now, CancellationToken ct) =>
-        ids.Count == 0 ? [] : await ListAsync($"SELECT {Columns} FROM forms_submissions WHERE id IN (SELECT value FROM json_each($1)) AND delete_at > $2 ORDER BY id",
-            Map, ct, Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
+        ids.Count == 0 ? [] : await ListAsync($"SELECT {LightColumns} FROM forms_submissions WHERE id IN (SELECT value FROM json_each($1)) AND delete_at > $2 ORDER BY id",
+            MapLight, ct, Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
 
     public async ValueTask<FormSubmissionRow> StoreAsync(FormSubmissionRow submission, CancellationToken ct)
     {
@@ -126,7 +134,8 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
     }
 
     public async ValueTask<IReadOnlyList<FormSubmissionRow>> ListAsync(string site, Guid formId, bool? spam, bool? handled,
-        DateTimeOffset now, FormSubmissionPosition? after, int limit, CancellationToken ct)
+        DateTimeOffset now, FormSubmissionPosition? after, FormSubmissionPosition? until, int limit, FormSubmissionOrder order,
+        bool includeAnswers, CancellationToken ct)
     {
         if (limit <= 0)
         {
@@ -148,57 +157,23 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
             parameters.Add(Sql.Time(cursor.ReceivedAt));
             var at = parameters.Count;
             parameters.Add(Sql.Uuid(cursor.Id));
-            conditions += $" AND (received_at < ${at} OR (received_at = ${at} AND id < ${parameters.Count}))";
+            conditions += order == FormSubmissionOrder.OldestFirst
+                ? $" AND (received_at > ${at} OR (received_at = ${at} AND id > ${parameters.Count}))"
+                : $" AND (received_at < ${at} OR (received_at = ${at} AND id < ${parameters.Count}))";
         }
-        parameters.Add(Sql.Int(limit));
-        return await ListAsync(
-            $"SELECT {Columns} FROM forms_submissions WHERE {conditions} ORDER BY received_at DESC, id DESC LIMIT ${parameters.Count}",
-            Map, ct, [.. parameters]).ConfigureAwait(false);
-    }
-
-    public async ValueTask<IReadOnlyList<FormSubmissionRow>> ListChronologicalAsync(string site, Guid formId, bool? spam,
-        DateTimeOffset now, (DateTimeOffset ReceivedAt, Guid Id)? after, int limit, CancellationToken ct)
-    {
-        if (limit <= 0)
+        if (until is { } upper)
         {
-            return [];
-        }
-        var conditions = "site_id = $1 AND form_id = $2 AND delete_at > $3";
-        var parameters = new List<SqliteParameter> { Sql.Text(site), Sql.Uuid(formId), Sql.Time(now) };
-        if (spam is { } onlySpam)
-        {
-            parameters.Add(Sql.Bool(onlySpam));
-            conditions += $" AND spam = ${parameters.Count}";
-        }
-        if (after is { } cursor)
-        {
-            parameters.Add(Sql.Time(cursor.ReceivedAt));
+            parameters.Add(Sql.Time(upper.ReceivedAt));
             var at = parameters.Count;
-            parameters.Add(Sql.Uuid(cursor.Id));
-            conditions += $" AND (received_at > ${at} OR (received_at = ${at} AND id > ${parameters.Count}))";
+            parameters.Add(Sql.Uuid(upper.Id));
+            conditions += $" AND (received_at < ${at} OR (received_at = ${at} AND id <= ${parameters.Count}))";
         }
         parameters.Add(Sql.Int(limit));
+        var direction = order == FormSubmissionOrder.OldestFirst ? "ASC" : "DESC";
+        Func<SqliteDataReader, FormSubmissionRow> map = includeAnswers ? Map : MapLight;
         return await ListAsync(
-            $"SELECT {Columns} FROM forms_submissions WHERE {conditions} ORDER BY received_at ASC, id ASC LIMIT ${parameters.Count}",
-            Map, ct, [.. parameters]).ConfigureAwait(false);
-    }
-
-    public async ValueTask<FormSubmissionCounts> CountAsync(string site, IReadOnlyCollection<Guid> formIds, DateTimeOffset now, CancellationToken ct)
-    {
-        if (formIds.Count == 0)
-        {
-            return new FormSubmissionCounts(0, 0, 0);
-        }
-        var rows = await ListAsync(
-            """
-            SELECT coalesce(sum(CASE WHEN spam = 0 THEN 1 ELSE 0 END), 0),
-                   coalesce(sum(CASE WHEN spam = 0 AND handled_at IS NULL THEN 1 ELSE 0 END), 0),
-                   coalesce(sum(CASE WHEN spam = 1 THEN 1 ELSE 0 END), 0)
-            FROM forms_submissions
-            WHERE site_id = $1 AND form_id IN (SELECT value FROM json_each($2)) AND delete_at > $3
-            """,
-            r => new FormSubmissionCounts(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2)), ct, Sql.Text(site), Sql.UuidArray(formIds), Sql.Time(now)).ConfigureAwait(false);
-        return rows[0];
+            $"SELECT {(includeAnswers ? Columns : LightColumns)} FROM forms_submissions WHERE {conditions} ORDER BY received_at {direction}, id {direction} LIMIT ${parameters.Count}",
+            map, ct, [.. parameters]).ConfigureAwait(false);
     }
 
     public async ValueTask<IReadOnlyList<FormSubmissionFormCounts>> CountByFormAsync(IReadOnlyCollection<string>? sites, IReadOnlyCollection<Guid>? formIds,
@@ -230,23 +205,23 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
             formIds is null ? Sql.NullTextArray() : Sql.UuidArray(formIds)).ConfigureAwait(false);
     }
 
-    public async ValueTask<IReadOnlyList<Guid>> MarkHandledAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, bool handled,
+    public async ValueTask<IReadOnlyList<Guid>> MarkHandledAsync(string site, Guid formId, IReadOnlyCollection<Guid> ids, bool handled,
         string? handledBy, DateTimeOffset at, CancellationToken ct) =>
-        ids.Count == 0 || formIds.Count == 0 ? [] : await WriteListAsync(
+        ids.Count == 0 ? [] : await WriteListAsync(
             """
             UPDATE forms_submissions SET handled_by = $4, handled_at = $3
-            WHERE site_id = $1 AND form_id IN (SELECT value FROM json_each($2)) AND id IN (SELECT value FROM json_each($6)) AND delete_at > $5
+            WHERE site_id = $1 AND form_id = $2 AND id IN (SELECT value FROM json_each($6)) AND delete_at > $5
               AND (handled_at IS NULL) = $7
             RETURNING id
             """,
             r => r.GetGuid(0), ct,
-            Sql.Text(site), Sql.UuidArray(formIds), Sql.Time(handled ? at : null), Sql.Text(handled ? handledBy : null), Sql.Time(at), Sql.UuidArray(ids), Sql.Bool(handled))
+            Sql.Text(site), Sql.Uuid(formId), Sql.Time(handled ? at : null), Sql.Text(handled ? handledBy : null), Sql.Time(at), Sql.UuidArray(ids), Sql.Bool(handled))
             .ConfigureAwait(false);
 
-    public async ValueTask<FormSpamChanges> MarkSpamAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, bool spam,
+    public async ValueTask<FormSpamChanges> MarkSpamAsync(string site, Guid formId, IReadOnlyCollection<Guid> ids, bool spam,
         DateTimeOffset now, CancellationToken ct)
     {
-        if (ids.Count == 0 || formIds.Count == 0)
+        if (ids.Count == 0)
         {
             return FormSpamChanges.None;
         }
@@ -254,39 +229,47 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
         return Session.Write(db =>
         {
             var old = db.List(
-                $"""
-                SELECT id, delete_at, normal_delete_at FROM forms_submissions
-                WHERE site_id = $1 AND form_id IN (SELECT value FROM json_each($2)) AND id IN (SELECT value FROM json_each($3))
-                  AND delete_at > $4 AND spam = {(spam ? 0 : 1)}
-                ORDER BY id
-                """,
-                r => (Id: r.GetGuid(0), DeleteAt: r.GetTime(1), NormalDeleteAt: r.GetTime(2)),
-                Sql.Text(site), Sql.UuidArray(formIds), Sql.UuidArray(ids), Sql.Time(now));
+                spam
+                    ? """
+                      SELECT id, normal_delete_at FROM forms_submissions
+                      WHERE site_id = $1 AND form_id = $2 AND id IN (SELECT value FROM json_each($3))
+                        AND delete_at > $4 AND spam = 0
+                      ORDER BY id
+                      """
+                    : """
+                      SELECT id, normal_delete_at FROM forms_submissions
+                      WHERE site_id = $1 AND form_id = $2 AND id IN (SELECT value FROM json_each($3))
+                        AND delete_at > $4 AND spam = 1
+                      ORDER BY id
+                      """,
+                r => (Id: r.GetGuid(0), NormalDeleteAt: r.GetTime(1)),
+                Sql.Text(site), Sql.Uuid(formId), Sql.UuidArray(ids), Sql.Time(now));
             var spamLimit = now.AddDays(FormSubmissionRetention.SpamDays);
+            var changed = new List<Guid>(old.Count);
             foreach (var row in old)
             {
                 var deleteAt = spam ? (row.NormalDeleteAt < spamLimit ? row.NormalDeleteAt : spamLimit) : row.NormalDeleteAt;
                 db.Execute("UPDATE forms_submissions SET spam = $1, delete_at = $2 WHERE id = $3",
                     Sql.Bool(spam), Sql.Time(deleteAt), Sql.Uuid(row.Id));
+                changed.Add(row.Id);
             }
             if (old.Count > 0)
             {
                 Session.Wrote = true;
             }
-            var changed = old.Select(r => r.Id).ToList();
             return new FormSpamChanges(changed, spam ? [] : changed);
         });
     }
 
-    public async ValueTask<IReadOnlyList<Guid>> DeleteAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids,
+    public async ValueTask<IReadOnlyList<Guid>> DeleteAsync(string site, Guid formId, IReadOnlyCollection<Guid> ids,
         DateTimeOffset now, CancellationToken ct) =>
-        ids.Count == 0 || formIds.Count == 0 ? [] : await WriteListAsync(
+        ids.Count == 0 ? [] : await WriteListAsync(
             """
             DELETE FROM forms_submissions
-            WHERE site_id = $1 AND form_id IN (SELECT value FROM json_each($2)) AND id IN (SELECT value FROM json_each($3)) AND delete_at > $4
+            WHERE site_id = $1 AND form_id = $2 AND id IN (SELECT value FROM json_each($3)) AND delete_at > $4
             RETURNING id
             """,
-            r => r.GetGuid(0), ct, Sql.Text(site), Sql.UuidArray(formIds), Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
+            r => r.GetGuid(0), ct, Sql.Text(site), Sql.Uuid(formId), Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
 
     public async ValueTask<FormRecipientsRow?> GetRecipientsAsync(Guid formId, CancellationToken ct)
     {

@@ -6366,7 +6366,12 @@ export interface FormsGetSubmissionResult {
   deleteAt: string;
   spam: boolean;
   handled: boolean;
-  handledBy: string | null;
+  handledBy: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    name: string | null;
+  } | null;
   handledAt: string | null;
   successMessage: string;
   successPage: string | null;
@@ -6381,6 +6386,7 @@ export interface FormsListResult {
     title: string;
     live: boolean;
     deleted: boolean;
+    access: "none" | "locales" | "whole";
     submissions: number | null;
     unhandled: number | null;
     spam: number | null;
@@ -6406,7 +6412,12 @@ export interface FormsListSubmissionsResult {
     deleteAt: string;
     spam: boolean;
     handled: boolean;
-    handledBy: string | null;
+    handledBy: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    } | null;
     handledAt: string | null;
   })[];
   next: string | null;

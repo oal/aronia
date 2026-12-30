@@ -37,6 +37,13 @@ public sealed class FormsSubmissionTests
     private static Task<long> SubmissionCountAsync(AroniaTestHost host) =>
         Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_submissions");
 
+    private static async ValueTask<FormSubmissionCounts> CountsAsync(IStorageSession session, string site, string form, DateTimeOffset now)
+    {
+        var rows = await session.Forms.CountByFormAsync(null, [Guid.Parse(form)], now, Ct);
+        var row = rows.FirstOrDefault(r => r.Site == site);
+        return row is null ? new FormSubmissionCounts(0, 0, 0) : new FormSubmissionCounts(row.All, row.Unhandled, row.Spam);
+    }
+
     private static async Task<JsonObject> OkAsync(Reply reply)
     {
         reply.Expect(HttpStatusCode.OK);
@@ -774,7 +781,7 @@ public sealed class FormsSubmissionTests
         host.Clock.Advance(TimeSpan.FromDays(2));
         await using (var session = await storage.BeginAsync(Ct))
         {
-            Assert.Single((await session.Forms.MarkSpamAsync("main", formIds, [id], true, host.Clock.GetUtcNow(), Ct)).Changed);
+            Assert.Single((await session.Forms.MarkSpamAsync("main", Guid.Parse(form), [id], true, host.Clock.GetUtcNow(), Ct)).Changed);
             await session.CommitAsync(Ct);
         }
         var marked = (await StoredAsync(host, id))!;
@@ -786,7 +793,7 @@ public sealed class FormsSubmissionTests
         host.Clock.Advance(TimeSpan.FromDays(1));
         await using (var session = await storage.BeginAsync(Ct))
         {
-            Assert.Empty((await session.Forms.MarkSpamAsync("main", formIds, [id], true, host.Clock.GetUtcNow(), Ct)).Changed);
+            Assert.Empty((await session.Forms.MarkSpamAsync("main", Guid.Parse(form), [id], true, host.Clock.GetUtcNow(), Ct)).Changed);
             await session.CommitAsync(Ct);
         }
         Assert.Equal(t0.AddDays(2 + 7), (await StoredAsync(host, id))!.DeleteAt);
@@ -794,7 +801,7 @@ public sealed class FormsSubmissionTests
         // Marking it not spam restores the normal delete time.
         await using (var session = await storage.BeginAsync(Ct))
         {
-            Assert.Single((await session.Forms.MarkSpamAsync("main", formIds, [id], false, host.Clock.GetUtcNow(), Ct)).Changed);
+            Assert.Single((await session.Forms.MarkSpamAsync("main", Guid.Parse(form), [id], false, host.Clock.GetUtcNow(), Ct)).Changed);
             await session.CommitAsync(Ct);
         }
         var cleared = (await StoredAsync(host, id))!;
@@ -810,7 +817,7 @@ public sealed class FormsSubmissionTests
         host.Clock.Advance(TimeSpan.FromDays(1));
         await using (var session = await storage.BeginAsync(Ct))
         {
-            Assert.Single((await session.Forms.MarkSpamAsync("main", [Guid.Parse(shortForm)], [shortId], true, host.Clock.GetUtcNow(), Ct)).Changed);
+            Assert.Single((await session.Forms.MarkSpamAsync("main", Guid.Parse(shortForm), [shortId], true, host.Clock.GetUtcNow(), Ct)).Changed);
             await session.CommitAsync(Ct);
         }
         var shortRow = (await StoredAsync(host, shortId))!;
@@ -1042,15 +1049,15 @@ public sealed class FormsSubmissionTests
         await using (var session = await storage.BeginReadAsync(Ct))
         {
             Assert.NotNull(await session.Forms.GetAsync(id, host.Clock.GetUtcNow(), Ct));
-            Assert.Single(await session.Forms.ListAsync("main", Guid.Parse(form), null, null, host.Clock.GetUtcNow(), null, 10, Ct));
-            Assert.Equal(new FormSubmissionCounts(1, 1, 0), await session.Forms.CountAsync("main", [Guid.Parse(form)], host.Clock.GetUtcNow(), Ct));
+            Assert.Single(await session.Forms.ListAsync("main", Guid.Parse(form), null, null, host.Clock.GetUtcNow(), null, null, 10, FormSubmissionOrder.NewestFirst, includeAnswers: false, Ct));
+            Assert.Equal(new FormSubmissionCounts(1, 1, 0), await CountsAsync(session, "main", form, host.Clock.GetUtcNow()));
         }
         host.Clock.Advance(TimeSpan.FromDays(1));
         await using (var session = await storage.BeginReadAsync(Ct))
         {
             Assert.Null(await session.Forms.GetAsync(id, host.Clock.GetUtcNow(), Ct));
-            Assert.Empty(await session.Forms.ListAsync("main", Guid.Parse(form), null, null, host.Clock.GetUtcNow(), null, 10, Ct));
-            Assert.Equal(new FormSubmissionCounts(0, 0, 0), await session.Forms.CountAsync("main", [Guid.Parse(form)], host.Clock.GetUtcNow(), Ct));
+            Assert.Empty(await session.Forms.ListAsync("main", Guid.Parse(form), null, null, host.Clock.GetUtcNow(), null, null, 10, FormSubmissionOrder.NewestFirst, includeAnswers: false, Ct));
+            Assert.Equal(new FormSubmissionCounts(0, 0, 0), await CountsAsync(session, "main", form, host.Clock.GetUtcNow()));
         }
         // Still in the table, and the same id is stored anew.
         Assert.Equal(1, await SubmissionCountAsync(host));
@@ -1126,30 +1133,30 @@ public sealed class FormsSubmissionTests
         var now = host.Clock.GetUtcNow();
         await using (var session = await storage.BeginReadAsync(Ct))
         {
-            var all = await session.Forms.ListAsync("main", Guid.Parse(form), null, null, now, null, 10, Ct);
+            var all = await session.Forms.ListAsync("main", Guid.Parse(form), null, null, now, null, null, 10, FormSubmissionOrder.NewestFirst, includeAnswers: false, Ct);
             Assert.Equal([ids[2], ids[1], ids[0]], all.Select(s => s.Id));
-            var firstPage = await session.Forms.ListAsync("main", Guid.Parse(form), null, null, now, null, 2, Ct);
+            var firstPage = await session.Forms.ListAsync("main", Guid.Parse(form), null, null, now, null, null, 2, FormSubmissionOrder.NewestFirst, includeAnswers: false, Ct);
             Assert.Equal([ids[2], ids[1]], firstPage.Select(s => s.Id));
             var secondPage = await session.Forms.ListAsync("main", Guid.Parse(form), null, null, now,
-                new FormSubmissionPosition(firstPage[1].ReceivedAt, firstPage[1].Id), 2, Ct);
+                new FormSubmissionPosition(firstPage[1].ReceivedAt, firstPage[1].Id), null, 2, FormSubmissionOrder.NewestFirst, includeAnswers: false, Ct);
             Assert.Equal([ids[0]], secondPage.Select(s => s.Id));
-            Assert.Empty(await session.Forms.ListAsync("main", Guid.Parse(otherForm), null, null, now, null, 10, Ct));
-            Assert.Empty(await session.Forms.ListAsync("other", Guid.Parse(form), null, null, now, null, 10, Ct));
-            Assert.Equal(new FormSubmissionCounts(3, 3, 0), await session.Forms.CountAsync("main", [Guid.Parse(form)], now, Ct));
-            Assert.Equal(new FormSubmissionCounts(0, 0, 0), await session.Forms.CountAsync("other", [Guid.Parse(form)], now, Ct));
+            Assert.Empty(await session.Forms.ListAsync("main", Guid.Parse(otherForm), null, null, now, null, null, 10, FormSubmissionOrder.NewestFirst, includeAnswers: false, Ct));
+            Assert.Empty(await session.Forms.ListAsync("other", Guid.Parse(form), null, null, now, null, null, 10, FormSubmissionOrder.NewestFirst, includeAnswers: false, Ct));
+            Assert.Equal(new FormSubmissionCounts(3, 3, 0), await CountsAsync(session, "main", form, now));
+            Assert.Equal(new FormSubmissionCounts(0, 0, 0), await CountsAsync(session, "other", form, now));
         }
         await using (var session = await storage.BeginAsync(Ct))
         {
-            Assert.Equal([ids[1]], (await session.Forms.MarkSpamAsync("main", [Guid.Parse(form)], [ids[1]], true, now, Ct)).Changed);
-            Assert.Empty((await session.Forms.MarkSpamAsync("other", [Guid.Parse(form)], [ids[1]], true, now, Ct)).Changed);
-            Assert.Equal([ids[2]], await session.Forms.MarkHandledAsync("main", [Guid.Parse(form)], [ids[2]], true, "handler@example.com", now, Ct));
+            Assert.Equal([ids[1]], (await session.Forms.MarkSpamAsync("main", Guid.Parse(form), [ids[1]], true, now, Ct)).Changed);
+            Assert.Empty((await session.Forms.MarkSpamAsync("other", Guid.Parse(form), [ids[1]], true, now, Ct)).Changed);
+            Assert.Equal([ids[2]], await session.Forms.MarkHandledAsync("main", Guid.Parse(form), [ids[2]], true, "handler@example.com", now, Ct));
             await session.CommitAsync(Ct);
         }
         await using (var session = await storage.BeginReadAsync(Ct))
         {
-            Assert.Equal(new FormSubmissionCounts(2, 1, 1), await session.Forms.CountAsync("main", [Guid.Parse(form)], now, Ct));
-            Assert.Equal([ids[1]], (await session.Forms.ListAsync("main", Guid.Parse(form), spam: true, null, now, null, 10, Ct)).Select(s => s.Id));
-            Assert.Equal([ids[2]], (await session.Forms.ListAsync("main", Guid.Parse(form), null, handled: true, now, null, 10, Ct)).Select(s => s.Id));
+            Assert.Equal(new FormSubmissionCounts(2, 1, 1), await CountsAsync(session, "main", form, now));
+            Assert.Equal([ids[1]], (await session.Forms.ListAsync("main", Guid.Parse(form), spam: true, null, now, null, null, 10, FormSubmissionOrder.NewestFirst, includeAnswers: false, Ct)).Select(s => s.Id));
+            Assert.Equal([ids[2]], (await session.Forms.ListAsync("main", Guid.Parse(form), null, handled: true, now, null, null, 10, FormSubmissionOrder.NewestFirst, includeAnswers: false, Ct)).Select(s => s.Id));
             var handled = await session.Forms.GetAsync(ids[2], now, Ct);
             Assert.Equal(("handler@example.com", true, true), (handled!.HandledBy, handled.Handled, handled.HandledAt == now));
         }
@@ -1168,8 +1175,8 @@ public sealed class FormsSubmissionTests
 
         await using (var session = await storage.BeginAsync(Ct))
         {
-            Assert.Equal([ids[0]], await session.Forms.DeleteAsync("main", [Guid.Parse(form)], [ids[0]], now, Ct));
-            Assert.Empty(await session.Forms.DeleteAsync("other", [Guid.Parse(form)], [ids[1]], now, Ct));
+            Assert.Equal([ids[0]], await session.Forms.DeleteAsync("main", Guid.Parse(form), [ids[0]], now, Ct));
+            Assert.Empty(await session.Forms.DeleteAsync("other", Guid.Parse(form), [ids[1]], now, Ct));
             await session.CommitAsync(Ct);
         }
         Assert.Equal(2, await SubmissionCountAsync(host));

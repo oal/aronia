@@ -1,7 +1,6 @@
 using System.Buffers.Text;
 using System.Globalization;
 using System.Text;
-using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Operations;
 using Aronia.Operations.Access;
@@ -22,12 +21,26 @@ internal static class FormsOperationSupport
         documents.TryGetValue(form, out var rows) && rows.Any(r =>
             (r.InvariantUntil is null || r.InvariantUntil > now) && (r.LocaleUntil is null || r.LocaleUntil > now));
 
-    public static FormSubmissionSummary Summary(FormSubmissionRow row) =>
-        new(row.Id, row.FormId, row.Site, row.FormTitle, row.Locale, row.ReceivedAt, row.DeleteAt, row.Spam, row.Handled, row.HandledBy, row.HandledAt);
+    /// <summary>The actor who handled a submission as a view with its display name, from the one id the row keeps.</summary>
+    public static ActorView? ActorOf(string? id, ActorNames names)
+    {
+        if (id is null)
+        {
+            return null;
+        }
+        var kind = id.StartsWith(Actor.CodePrefix, StringComparison.Ordinal) ? ActorKind.System
+            : id.StartsWith("service:", StringComparison.Ordinal) ? ActorKind.Service
+            : ActorKind.User;
+        return names.View(new ActorRef(kind, id, null));
+    }
 
-    public static FormSubmissionView View(FormSubmissionRow row) =>
+    public static FormSubmissionSummary Summary(FormSubmissionRow row, ActorNames names) =>
+        new(row.Id, row.FormId, row.Site, row.FormTitle, row.Locale, row.ReceivedAt, row.DeleteAt, row.Spam, row.Handled,
+            ActorOf(row.HandledBy, names), row.HandledAt);
+
+    public static FormSubmissionView View(FormSubmissionRow row, ActorNames names) =>
         new(row.Id, row.FormId, row.Site, row.Locale, row.FormTitle, row.Answers, row.ReceivedAt, row.DeleteAt, row.Spam, row.Handled,
-            row.HandledBy, row.HandledAt, row.SuccessMessage, row.SuccessPage);
+            ActorOf(row.HandledBy, names), row.HandledAt, row.SuccessMessage, row.SuccessPage);
 
     /// <summary>The active forms of the sites the actor reads, read in pages from the content store.</summary>
     public static async ValueTask<List<EntryFindRow>> ActiveFormsAsync(OperationContext ctx, CancellationToken ct)
@@ -145,36 +158,40 @@ internal sealed class ListFormsHandler(FormAccess access) : IOperationHandler<Li
             ? new Dictionary<Guid, IReadOnlyList<LiveDocumentRow>>()
             : (await ctx.Content.GetLiveDocumentsAsync(activeIds, ct).ConfigureAwait(false));
         var counts = await ctx.Session.Forms.CountByFormAsync(ctx.Actor.ReadableSites, null, ctx.Now, ct).ConfigureAwait(false);
-        var byForm = counts.GroupBy(c => (c.Site, c.FormId)).ToDictionary(g => g.Key, g => g.First());
+        // The store groups by site and form, so each pair is already unique.
+        var byForm = counts.ToDictionary(c => (c.Site, c.FormId));
         var activeSet = activeIds.ToHashSet();
         var items = new List<FormSummary>();
         foreach (var row in active)
         {
-            var head = heads.GetValueOrDefault(row.Id);
-            var site = head?.SiteId;
+            var site = heads.GetValueOrDefault(row.Id)?.SiteId;
+            // A form without a site is shown only to someone without a site limit.
+            if (site is null && ctx.Actor.ReadableSites is not null)
+            {
+                continue;
+            }
             var title = inputs.TryGetValue(row.Id, out var input) ? FormLookup.Title(ctx, input) : null;
-            var found = byForm.GetValueOrDefault(((site ?? ""), row.Id));
+            var found = site is null ? null : byForm.GetValueOrDefault((site, row.Id));
             if (string.IsNullOrWhiteSpace(title))
             {
                 title = found?.FormTitle ?? "";
             }
-            var show = ShowCounts(ctx, access, site, row.Id);
-            items.Add(new FormSummary(row.Id, site, title ?? "", FormsOperationSupport.IsLive(liveDocuments, row.Id, ctx.Now), false,
-                show ? found?.All ?? 0 : null,
-                show ? found?.Unhandled ?? 0 : null,
-                show ? found?.Spam ?? 0 : null));
+            var open = AccessOf(ctx, access, site, row.Id);
+            var show = site is not null && ShowCounts(ctx, access, site, row.Id);
+            items.Add(new FormSummary(row.Id, site, title ?? "", FormsOperationSupport.IsLive(liveDocuments, row.Id, ctx.Now), false, open,
+                site is null ? 0 : show ? found?.All ?? 0 : null,
+                site is null ? 0 : show ? found?.Unhandled ?? 0 : null,
+                site is null ? 0 : show ? found?.Spam ?? 0 : null));
         }
-        foreach (var group in counts.GroupBy(c => (c.Site, c.FormId)))
+        foreach (var row in counts)
         {
-            var (site, formId) = group.Key;
-            if (activeSet.Contains(formId) || !ctx.Actor.ReadsSite(site))
+            if (activeSet.Contains(row.FormId) || !ctx.Actor.ReadsSite(row.Site))
             {
                 continue;
             }
-            var row = group.First();
-            var title = row.FormTitle;
-            var show = ShowCounts(ctx, access, site, formId);
-            items.Add(new FormSummary(formId, site, title ?? "", false, true,
+            var open = AccessOf(ctx, access, row.Site, row.FormId);
+            var show = ShowCounts(ctx, access, row.Site, row.FormId);
+            items.Add(new FormSummary(row.FormId, row.Site, row.FormTitle ?? "", false, true, open,
                 show ? row.All : null,
                 show ? row.Unhandled : null,
                 show ? row.Spam : null));
@@ -182,9 +199,23 @@ internal sealed class ListFormsHandler(FormAccess access) : IOperationHandler<Li
         return new FormList([.. items.OrderBy(i => i.Site ?? "", StringComparer.Ordinal).ThenBy(i => i.Title, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.Id)]);
     }
 
+    /// <summary>What the caller may open: nothing, some languages, or the whole form (which export and recipients need).</summary>
+    private static FormSummaryAccess AccessOf(OperationContext ctx, FormAccess access, string? site, Guid form)
+    {
+        if (site is null || !ctx.Actor.HasPermission(Permissions.FormsReadSubmissions))
+        {
+            return FormSummaryAccess.None;
+        }
+        if (access.Covers(ctx, site, form, locale: null))
+        {
+            return FormSummaryAccess.Whole;
+        }
+        return access.ReachesForm(ctx, site, form) ? FormSummaryAccess.Locales : FormSummaryAccess.None;
+    }
+
     /// <summary>
     /// Who may see a form's numbers: content.read alone when the actor has no forms.readSubmissions at all
-    /// (docs/spec/10-platform.md#forms); with that permission, only for forms its grant covers.
+    /// (docs/spec/10-platform.md#forms); with that permission, only for forms its grant covers whole.
     /// </summary>
     private static bool ShowCounts(OperationContext ctx, FormAccess access, string? site, Guid form) =>
         !ctx.Actor.HasPermission(Permissions.FormsReadSubmissions) || access.Covers(ctx, site, form, locale: null);
@@ -197,46 +228,89 @@ internal sealed class ListFormSubmissionsHandler(FormAccess access) : IOperation
     public async ValueTask<FormSubmissionList> Handle(ListFormSubmissions op, OperationContext ctx, CancellationToken ct)
     {
         var form = await FormLookup.FindAsync(ctx, op.Form, ct).ConfigureAwait(false);
-        if (form is null || form.Site is null || !access.ReachesForm(ctx, form.Site, form.Id))
+        if (form is null)
         {
             throw FormsOperationSupport.FormNotFound(op.Form);
         }
-        var limit = op.Limit ?? 20;
-        var scan = FormSubmissionCursor.Decode(op.Cursor, op.Form, op.Spam, op.Handled);
-        var allowed = new List<FormSubmissionRow>(limit + 1);
-        var exhausted = false;
-        while (allowed.Count <= limit && !exhausted)
+        List<string> sites;
+        if (form.Exists)
         {
-            var rows = await ctx.Session.Forms.ListAsync(form.Site, form.Id, op.Spam, op.Handled, ctx.Now, scan, Batch, ct).ConfigureAwait(false);
-            if (rows.Count == 0)
+            // A form without a site has no place to read its submissions from.
+            if (form.Site is null || !access.ReachesForm(ctx, form.Site, form.Id))
             {
-                break;
+                throw FormsOperationSupport.FormNotFound(op.Form);
             }
-            if (rows.Count < Batch)
+            sites = [form.Site];
+        }
+        else
+        {
+            sites = [.. form.Sites.Where(site => access.ReachesForm(ctx, site, form.Id))];
+            if (sites.Count == 0)
             {
-                exhausted = true;
+                throw FormsOperationSupport.FormNotFound(op.Form);
             }
-            foreach (var row in rows)
+        }
+        var limit = op.Limit ?? 20;
+        var after = FormSubmissionCursor.Decode(op.Cursor, op.Form, op.Spam, op.Handled);
+        var page = new List<FormSubmissionRow>();
+        string? next = null;
+        if (sites.Count == 1 && access.Covers(ctx, sites[0], form.Id, locale: null))
+        {
+            // No language limit: one read of limit + 1 rows says whether there is another page.
+            var rows = await ctx.Session.Forms.ListAsync(sites[0], form.Id, op.Spam, op.Handled, ctx.Now, after, null, limit + 1,
+                FormSubmissionOrder.NewestFirst, includeAnswers: false, ct).ConfigureAwait(false);
+            page.AddRange(rows.Take(limit));
+            if (rows.Count > limit && page.Count > 0)
             {
-                scan = new FormSubmissionPosition(row.ReceivedAt, row.Id);
-                if (access.Covers(ctx, row.Site, row.FormId, row.Locale))
+                next = FormSubmissionCursor.Encode(op.Form, op.Spam, op.Handled, new FormSubmissionPosition(page[^1].ReceivedAt, page[^1].Id));
+            }
+        }
+        else
+        {
+            // A language limit (or rows kept in several sites): filter each row by its own site and language.
+            var allowed = new List<FormSubmissionRow>(limit + 1);
+            foreach (var site in sites)
+            {
+                FormSubmissionPosition? scan = after;
+                var exhausted = false;
+                var taken = 0;
+                while (taken <= limit && !exhausted)
                 {
-                    allowed.Add(row);
-                    if (allowed.Count > limit)
+                    var rows = await ctx.Session.Forms.ListAsync(site, form.Id, op.Spam, op.Handled, ctx.Now, scan, null, Batch,
+                        FormSubmissionOrder.NewestFirst, includeAnswers: false, ct).ConfigureAwait(false);
+                    if (rows.Count == 0)
                     {
                         break;
                     }
+                    if (rows.Count < Batch)
+                    {
+                        exhausted = true;
+                    }
+                    foreach (var row in rows)
+                    {
+                        scan = new FormSubmissionPosition(row.ReceivedAt, row.Id);
+                        if (access.Covers(ctx, row.Site, row.FormId, row.Locale))
+                        {
+                            allowed.Add(row);
+                            taken++;
+                            if (taken > limit)
+                            {
+                                break;
+                            }
+                        }
+                    }
                 }
             }
+            var ordered = allowed.OrderByDescending(r => r.ReceivedAt)
+                .ThenByDescending(r => r.Id.ToString("N"), StringComparer.Ordinal).ToList();
+            page.AddRange(ordered.Take(limit));
+            if (ordered.Count > limit && page.Count > 0)
+            {
+                next = FormSubmissionCursor.Encode(op.Form, op.Spam, op.Handled, new FormSubmissionPosition(page[^1].ReceivedAt, page[^1].Id));
+            }
         }
-        var page = allowed.Take(limit).ToList();
-        string? next = null;
-        if (allowed.Count > limit && page.Count > 0)
-        {
-            var last = page[^1];
-            next = FormSubmissionCursor.Encode(op.Form, op.Spam, op.Handled, new FormSubmissionPosition(last.ReceivedAt, last.Id));
-        }
-        return new FormSubmissionList([.. page.Select(FormsOperationSupport.Summary)], next);
+        var names = await ActorNames.LoadAsync(ctx, page.Where(r => r.HandledBy is not null).Select(r => r.HandledBy!), ct).ConfigureAwait(false);
+        return new FormSubmissionList([.. page.Select(r => FormsOperationSupport.Summary(r, names))], next);
     }
 }
 
@@ -245,12 +319,23 @@ internal sealed class GetFormSubmissionHandler(FormAccess access) : IOperationHa
     public async ValueTask<FormSubmissionView> Handle(GetFormSubmission op, OperationContext ctx, CancellationToken ct)
     {
         var row = await ctx.Session.Forms.GetAsync(op.Submission, ctx.Now, ct).ConfigureAwait(false);
-        if (row is null || row.FormId != op.Form || !access.Covers(ctx, row.Site, row.FormId, row.Locale))
+        if (row is null || row.FormId != op.Form)
+        {
+            throw FormsOperationSupport.SubmissionNotFound(op.Submission);
+        }
+        var form = await FormLookup.FindAsync(ctx, op.Form, ct).ConfigureAwait(false);
+        if (form is not null && form.Exists && (form.Site is null || row.Site != form.Site))
+        {
+            // A form without a site is not placed by guessing, and a form belongs to one site.
+            throw FormsOperationSupport.SubmissionNotFound(op.Submission);
+        }
+        if (!access.Covers(ctx, row.Site, row.FormId, row.Locale))
         {
             // A submission outside the actor's grant answers as one that doesn't exist.
             throw FormsOperationSupport.SubmissionNotFound(op.Submission);
         }
-        return FormsOperationSupport.View(row);
+        var names = await ActorNames.LoadAsync(ctx, row.HandledBy is null ? [] : [row.HandledBy], ct).ConfigureAwait(false);
+        return FormsOperationSupport.View(row, names);
     }
 }
 
@@ -259,16 +344,38 @@ internal sealed class ExportFormSubmissionsHandler(FormAccess access, IStorage s
     public async ValueTask<FormSubmissionExport> Handle(ExportFormSubmissions op, OperationContext ctx, CancellationToken ct)
     {
         var form = await FormLookup.FindAsync(ctx, op.Form, ct).ConfigureAwait(false);
-        if (form is null || form.Site is null || !access.Covers(ctx, form.Site, form.Id, locale: null))
+        if (form is null)
         {
-            // A whole-form export needs a grant that covers the whole form, in every language.
             throw FormsOperationSupport.FormNotFound(op.Form);
         }
-        var site = form.Site;
-        var now = ctx.Now;
+        var sites = new List<string>();
+        if (form.Exists)
+        {
+            // A whole-form export needs the form's site and a grant that covers the whole form in every language.
+            if (form.Site is null || !access.Covers(ctx, form.Site, form.Id, locale: null))
+            {
+                throw FormsOperationSupport.FormNotFound(op.Form);
+            }
+            sites.Add(form.Site);
+        }
+        else
+        {
+            foreach (var site in form.Sites)
+            {
+                if (access.Covers(ctx, site, form.Id, locale: null))
+                {
+                    sites.Add(site);
+                }
+            }
+            if (sites.Count == 0)
+            {
+                throw FormsOperationSupport.FormNotFound(op.Form);
+            }
+        }
+        var clock = ctx.Clock;
         return new FormSubmissionExport(form.Id)
         {
-            Open = token => FormCsv.OpenAsync(storage, site, form.Id, op.Spam, now, token),
+            Open = token => FormCsv.OpenAsync(storage, clock, sites, form.Id, op.Spam, token),
         };
     }
 }
@@ -281,7 +388,7 @@ internal static class SubmissionChanges
     {
         var ids = requested.Distinct().ToList();
         var form = await FormLookup.FindAsync(ctx, formId, ct).ConfigureAwait(false);
-        if (form is null || form.Site is null || !access.ReachesForm(ctx, form.Site, form.Id))
+        if (form is null)
         {
             // A submission outside the actor's grant answers as one that doesn't exist.
             throw FormsOperationSupport.SubmissionNotFound(ids.Count > 0 ? ids[0] : formId);
@@ -290,14 +397,18 @@ internal static class SubmissionChanges
         {
             return (form, []);
         }
+        if (form.Exists && form.Site is null)
+        {
+            throw FormsOperationSupport.SubmissionNotFound(ids[0]);
+        }
         var rows = await ctx.Session.Forms.GetManyAsync(ids, ctx.Now, ct).ConfigureAwait(false);
-        var allowed = rows
-            .Where(r => r.FormId == formId && r.Site == form.Site && access.Covers(ctx, r.Site, r.FormId, r.Locale))
+        var allowed = (form.Exists
+            ? rows.Where(r => r.FormId == formId && r.Site == form.Site && access.Covers(ctx, r.Site, r.FormId, r.Locale))
+            : rows.Where(r => r.FormId == formId && form.Sites.Contains(r.Site, StringComparer.Ordinal) && access.Covers(ctx, r.Site, r.FormId, r.Locale)))
             .OrderBy(r => r.Id.ToString("N"), StringComparer.Ordinal)
             .ToList();
         if (allowed.Count == 0)
         {
-            // A submission outside the actor's grant answers as one that doesn't exist.
             throw FormsOperationSupport.SubmissionNotFound(ids[0]);
         }
         return (form, allowed);
@@ -310,13 +421,17 @@ internal sealed class SetFormSubmissionsHandledHandler(FormAccess access) : IOpe
 {
     public async ValueTask<FormSubmissionChanges> Handle(SetFormSubmissionsHandled op, OperationContext ctx, CancellationToken ct)
     {
-        var (form, rows) = await SubmissionChanges.AllowedAsync(ctx, access, op.Form, op.Submissions, ct).ConfigureAwait(false);
+        var (_, rows) = await SubmissionChanges.AllowedAsync(ctx, access, op.Form, op.Submissions, ct).ConfigureAwait(false);
         if (rows.Count == 0)
         {
             return new FormSubmissionChanges(op.Form, [], 0);
         }
         var handled = op.Handled ?? true;
-        var changed = await ctx.Session.Forms.MarkHandledAsync(form.Site!, [op.Form], [.. rows.Select(r => r.Id)], handled, ctx.Actor.Id, ctx.Now, ct).ConfigureAwait(false);
+        var changed = new List<Guid>();
+        foreach (var group in rows.GroupBy(r => r.Site))
+        {
+            changed.AddRange(await ctx.Session.Forms.MarkHandledAsync(group.Key, op.Form, [.. group.Select(r => r.Id)], handled, ctx.Actor.Id, ctx.Now, ct).ConfigureAwait(false));
+        }
         var sorted = SubmissionChanges.Sorted(changed);
         return new FormSubmissionChanges(op.Form, sorted, sorted.Count);
     }
@@ -326,17 +441,21 @@ internal sealed class SetFormSubmissionsSpamHandler(FormAccess access) : IOperat
 {
     public async ValueTask<FormSubmissionChanges> Handle(SetFormSubmissionsSpam op, OperationContext ctx, CancellationToken ct)
     {
-        var (form, rows) = await SubmissionChanges.AllowedAsync(ctx, access, op.Form, op.Submissions, ct).ConfigureAwait(false);
+        var (_, rows) = await SubmissionChanges.AllowedAsync(ctx, access, op.Form, op.Submissions, ct).ConfigureAwait(false);
         if (rows.Count == 0)
         {
             return new FormSubmissionChanges(op.Form, [], 0);
         }
-        var allowed = rows.Select(r => r.Id).ToList();
         var spam = op.Spam ?? true;
-        var changes = await ctx.Session.Forms.MarkSpamAsync(form.Site!, [op.Form], allowed, spam, ctx.Now, ct).ConfigureAwait(false);
+        var changed = new List<Guid>();
+        foreach (var group in rows.GroupBy(r => r.Site))
+        {
+            var changes = await ctx.Session.Forms.MarkSpamAsync(group.Key, op.Form, [.. group.Select(r => r.Id)], spam, ctx.Now, ct).ConfigureAwait(false);
+            changed.AddRange(changes.Changed);
+        }
         // The store returns the ids that actually left spam in this transaction, so a later feature can send
         // the email and the event once, in the same transaction.
-        var sorted = SubmissionChanges.Sorted(changes.Changed);
+        var sorted = SubmissionChanges.Sorted(changed);
         return new FormSubmissionChanges(op.Form, sorted, sorted.Count);
     }
 }
@@ -345,7 +464,7 @@ internal sealed class DeleteFormSubmissionsHandler(FormAccess access) : IOperati
 {
     public async ValueTask<FormSubmissionChanges> Handle(DeleteFormSubmissions op, OperationContext ctx, CancellationToken ct)
     {
-        var (form, rows) = await SubmissionChanges.AllowedAsync(ctx, access, op.Form, op.Submissions, ct).ConfigureAwait(false);
+        var (_, rows) = await SubmissionChanges.AllowedAsync(ctx, access, op.Form, op.Submissions, ct).ConfigureAwait(false);
         if (rows.Count == 0)
         {
             return new FormSubmissionChanges(op.Form, [], 0);
@@ -356,7 +475,11 @@ internal sealed class DeleteFormSubmissionsHandler(FormAccess access) : IOperati
         {
             ctx.Observe($"submission:{row.Id}", row.ReceivedAt.UtcTicks.ToString(CultureInfo.InvariantCulture));
         }
-        var removed = await ctx.Session.Forms.DeleteAsync(form.Site!, [op.Form], [.. rows.Select(r => r.Id)], ctx.Now, ct).ConfigureAwait(false);
+        var removed = new List<Guid>();
+        foreach (var group in rows.GroupBy(r => r.Site))
+        {
+            removed.AddRange(await ctx.Session.Forms.DeleteAsync(group.Key, op.Form, [.. group.Select(r => r.Id)], ctx.Now, ct).ConfigureAwait(false));
+        }
         var sorted = SubmissionChanges.Sorted(removed);
         return new FormSubmissionChanges(op.Form, sorted, sorted.Count);
     }
@@ -388,7 +511,7 @@ internal sealed class SetFormRecipientsHandler(FormAccess access) : IOperationHa
         var recipients = FormsRecipients.Normalize(op.Recipients);
         await ctx.Session.Forms.ReplaceRecipientsAsync(form.Site, form.Id, recipients, ct).ConfigureAwait(false);
         // Who changed them is the event's actor; the payload holds no address.
-        ctx.Emit(FormsEvents.RecipientsChanged, form.Id, new FormRecipientsChangedPayload(form.Id, recipients.Count),
+        ctx.Emit(FormsEvents.RecipientsChanged, form.Id, new FormRecipientsChangedPayload(form.Id, form.Site, recipients.Count),
             FormsJsonContext.Default.FormRecipientsChangedPayload);
         return new FormRecipientsChanged(form.Id, recipients.Count);
     }

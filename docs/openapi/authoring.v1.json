@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:148f5cc151c5cb55aefe80882c8ee8998f99898ae05a275ce08b8b1dffe75c12"
+    "x-aronia-catalog-hash": "sha256:2d4e03fa4553e2236ca555dccc261b8d17c25a21a52feb2b6089b3b63836accc"
   },
   "servers": [
     {
@@ -47137,8 +47137,38 @@
           },
           "handledBy": {
             "type": [
-              "string",
+              "object",
               "null"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "user",
+                  "service",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "client": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "client",
+              "name"
             ]
           },
           "handledAt": {
@@ -47205,6 +47235,13 @@
                 "deleted": {
                   "type": "boolean"
                 },
+                "access": {
+                  "enum": [
+                    "none",
+                    "locales",
+                    "whole"
+                  ]
+                },
                 "submissions": {
                   "type": [
                     "integer",
@@ -47230,6 +47267,7 @@
                 "title",
                 "live",
                 "deleted",
+                "access",
                 "submissions",
                 "unhandled",
                 "spam"
@@ -47319,8 +47357,38 @@
                 },
                 "handledBy": {
                   "type": [
-                    "string",
+                    "object",
                     "null"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "user",
+                        "service",
+                        "system"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "client": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "client",
+                    "name"
                   ]
                 },
                 "handledAt": {

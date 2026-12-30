@@ -6,8 +6,8 @@ namespace Aronia.Forms;
 public static class FormsEvents
 {
     /// <summary>
-    /// A form's recipients changed. The actor is who changed them and the payload holds only the form's id and the
-    /// number of recipients, never an address.
+    /// A form's recipients changed. The actor is who changed them and the payload holds only the form's id, its site
+    /// and the number of recipients, never an address.
     /// </summary>
     public static readonly EventType RecipientsChanged = new("form.recipientsChanged", EventRetention.Audit);
 
@@ -18,5 +18,5 @@ public static class FormsEvents
     ];
 }
 
-/// <summary><c>form.recipientsChanged</c>: the form and how many recipients it has now. Never an address.</summary>
-public sealed record FormRecipientsChangedPayload(Guid Form, int Count);
+/// <summary><c>form.recipientsChanged</c>: the form, its site and how many recipients it has now. Never an address.</summary>
+public sealed record FormRecipientsChangedPayload(Guid Form, string Site, int Count);

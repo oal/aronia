@@ -15,10 +15,19 @@ public sealed class FormEntryValidatorTests
         Inputs = [.. inputs.Select((input, i) => new Component<IFormInput>(input, $"i{i}"))],
     };
 
-    private static List<ValidationProblem> Check(FormEntry form, string locale = "en") =>
-        [.. Validator.Validate(form, new ValidationContext(Guid.NewGuid(), locale), CancellationToken.None)];
+    private static List<ValidationProblem> Check(FormEntry form, string locale = "en", string? site = "main") =>
+        [.. Validator.Validate(form, new ValidationContext(Guid.NewGuid(), locale, site), CancellationToken.None)];
 
     private sealed record UnlabelledInput : IFormInput;
+
+    [Fact]
+    public void A_form_without_a_site_is_refused_with_a_hint_to_create_it_in_a_site()
+    {
+        var problem = Assert.Single(Check(Form(new ShortTextInput { Label = "Name" }), site: null));
+        Assert.Equal("/site", problem.Pointer);
+        Assert.Equal(("The form must belong to a site", "Skjemaet må tilhøre et nettsted"), (problem.Title.En, problem.Title.Nb));
+        Assert.Contains("Create the form in a site", problem.Hint, StringComparison.Ordinal);
+    }
 
     [Fact]
     public void Each_check_reports_its_pointer_and_both_titles()

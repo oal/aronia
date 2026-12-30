@@ -15,6 +15,9 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
     private const string Columns =
         "id, site_id, locale, form_id, form_title, answers::text, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
+    private const string LightColumns =
+        "id, site_id, locale, form_id, form_title, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
+
     private const string InsertColumns =
         "id, site_id, locale, form_id, form_title, answers, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
@@ -22,6 +25,11 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4),
         FormSubmissionJson.Deserialize(r.GetString(5)), r.GetTime(6), r.GetTime(7), r.GetTime(8), r.GetBoolean(9),
         r.GetText(10), r.GetTimeOrNull(11), r.GetString(12), r.GetText(13));
+
+    private static FormSubmissionRow MapLight(NpgsqlDataReader r) => new(
+        r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4),
+        [], r.GetTime(5), r.GetTime(6), r.GetTime(7), r.GetBoolean(8),
+        r.GetText(9), r.GetTimeOrNull(10), r.GetString(11), r.GetText(12));
 
     public async ValueTask EnsureAsync(CancellationToken ct) =>
         // Hosts start together, and CREATE TABLE IF NOT EXISTS fails when two make the same table at once.
@@ -60,8 +68,8 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
         SingleAsync($"SELECT {Columns} FROM forms_submissions WHERE id = $1 AND delete_at > $2", Map, ct, Sql.Uuid(id), Sql.Time(now));
 
     public async ValueTask<IReadOnlyList<FormSubmissionRow>> GetManyAsync(IReadOnlyCollection<Guid> ids, DateTimeOffset now, CancellationToken ct) =>
-        ids.Count == 0 ? [] : await ListAsync($"SELECT {Columns} FROM forms_submissions WHERE id = ANY($1::uuid[]) AND delete_at > $2 ORDER BY id",
-            Map, ct, Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
+        ids.Count == 0 ? [] : await ListAsync($"SELECT {LightColumns} FROM forms_submissions WHERE id = ANY($1::uuid[]) AND delete_at > $2 ORDER BY id",
+            MapLight, ct, Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
 
     public async ValueTask<FormSubmissionRow> StoreAsync(FormSubmissionRow submission, CancellationToken ct)
     {
@@ -102,13 +110,14 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
     }
 
     public async ValueTask<IReadOnlyList<FormSubmissionRow>> ListAsync(string site, Guid formId, bool? spam, bool? handled,
-        DateTimeOffset now, FormSubmissionPosition? after, int limit, CancellationToken ct)
+        DateTimeOffset now, FormSubmissionPosition? after, FormSubmissionPosition? until, int limit, FormSubmissionOrder order,
+        bool includeAnswers, CancellationToken ct)
     {
         if (limit <= 0)
         {
             return [];
         }
-        var sql = new StringBuilder($"SELECT {Columns} FROM forms_submissions WHERE site_id = $1 AND form_id = $2 AND delete_at > $3");
+        var sql = new StringBuilder($"SELECT {(includeAnswers ? Columns : LightColumns)} FROM forms_submissions WHERE site_id = $1 AND form_id = $2 AND delete_at > $3");
         var parameters = new List<NpgsqlParameter> { Sql.Text(site), Sql.Uuid(formId), Sql.Time(now) };
         if (spam is { } onlySpam)
         {
@@ -124,54 +133,20 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
             parameters.Add(Sql.Time(cursor.ReceivedAt));
             var at = parameters.Count;
             parameters.Add(Sql.Uuid(cursor.Id));
-            sql.Append($" AND (received_at, id) < (${at}, ${parameters.Count})");
+            sql.Append($" AND (received_at, id) {(order == FormSubmissionOrder.OldestFirst ? ">" : "<")} (${at}, ${parameters.Count})");
+        }
+        if (until is { } upper)
+        {
+            parameters.Add(Sql.Time(upper.ReceivedAt));
+            var at = parameters.Count;
+            parameters.Add(Sql.Uuid(upper.Id));
+            sql.Append($" AND (received_at, id) <= (${at}, ${parameters.Count})");
         }
         parameters.Add(Sql.Int(limit));
-        sql.Append($" ORDER BY received_at DESC, id DESC LIMIT ${parameters.Count}");
-        return await ListAsync(sql.ToString(), Map, ct, [.. parameters]).ConfigureAwait(false);
-    }
-
-    public async ValueTask<IReadOnlyList<FormSubmissionRow>> ListChronologicalAsync(string site, Guid formId, bool? spam,
-        DateTimeOffset now, (DateTimeOffset ReceivedAt, Guid Id)? after, int limit, CancellationToken ct)
-    {
-        if (limit <= 0)
-        {
-            return [];
-        }
-        var sql = new StringBuilder($"SELECT {Columns} FROM forms_submissions WHERE site_id = $1 AND form_id = $2 AND delete_at > $3");
-        var parameters = new List<NpgsqlParameter> { Sql.Text(site), Sql.Uuid(formId), Sql.Time(now) };
-        if (spam is { } onlySpam)
-        {
-            parameters.Add(Sql.Bool(onlySpam));
-            sql.Append($" AND spam = ${parameters.Count}");
-        }
-        if (after is { } cursor)
-        {
-            parameters.Add(Sql.Time(cursor.ReceivedAt));
-            parameters.Add(Sql.Uuid(cursor.Id));
-            sql.Append($" AND (received_at, id) > (${parameters.Count - 1}, ${parameters.Count})");
-        }
-        parameters.Add(Sql.Int(limit));
-        sql.Append($" ORDER BY received_at ASC, id ASC LIMIT ${parameters.Count}");
-        return await ListAsync(sql.ToString(), Map, ct, [.. parameters]).ConfigureAwait(false);
-    }
-
-    public async ValueTask<FormSubmissionCounts> CountAsync(string site, IReadOnlyCollection<Guid> formIds, DateTimeOffset now, CancellationToken ct)
-    {
-        if (formIds.Count == 0)
-        {
-            return new FormSubmissionCounts(0, 0, 0);
-        }
-        var rows = await ListAsync(
-            """
-            SELECT coalesce(sum(CASE WHEN spam = false THEN 1 ELSE 0 END), 0),
-                   coalesce(sum(CASE WHEN spam = false AND handled_at IS NULL THEN 1 ELSE 0 END), 0),
-                   coalesce(sum(CASE WHEN spam = true THEN 1 ELSE 0 END), 0)
-            FROM forms_submissions
-            WHERE site_id = $1 AND form_id = ANY($2::uuid[]) AND delete_at > $3
-            """,
-            r => new FormSubmissionCounts(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2)), ct, Sql.Text(site), Sql.UuidArray(formIds), Sql.Time(now)).ConfigureAwait(false);
-        return rows[0];
+        var direction = order == FormSubmissionOrder.OldestFirst ? "ASC" : "DESC";
+        sql.Append($" ORDER BY received_at {direction}, id {direction} LIMIT ${parameters.Count}");
+        Func<NpgsqlDataReader, FormSubmissionRow> map = includeAnswers ? Map : MapLight;
+        return await ListAsync(sql.ToString(), map, ct, [.. parameters]).ConfigureAwait(false);
     }
 
     public async ValueTask<IReadOnlyList<FormSubmissionFormCounts>> CountByFormAsync(IReadOnlyCollection<string>? sites, IReadOnlyCollection<Guid>? formIds,
@@ -201,13 +176,13 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
             formIds is null ? Sql.NullUuidArray() : Sql.UuidArray(formIds)).ConfigureAwait(false);
     }
 
-    public async ValueTask<IReadOnlyList<Guid>> MarkHandledAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, bool handled,
+    public async ValueTask<IReadOnlyList<Guid>> MarkHandledAsync(string site, Guid formId, IReadOnlyCollection<Guid> ids, bool handled,
         string? handledBy, DateTimeOffset at, CancellationToken ct) =>
-        ids.Count == 0 || formIds.Count == 0 ? [] : await ListAsync(
+        ids.Count == 0 ? [] : await ListAsync(
             """
             WITH old AS (
                 SELECT id FROM forms_submissions
-                WHERE site_id = $1 AND form_id = ANY($2::uuid[]) AND id = ANY($6::uuid[]) AND delete_at > $5
+                WHERE site_id = $1 AND form_id = $2 AND id = ANY($6::uuid[]) AND delete_at > $5
                   AND (handled_at IS NULL) = $7
                 ORDER BY id
                 FOR UPDATE
@@ -217,13 +192,13 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
             RETURNING s.id
             """,
             r => r.GetGuid(0), ct,
-            Sql.Text(site), Sql.UuidArray(formIds), Sql.Time(handled ? at : null), Sql.Text(handled ? handledBy : null), Sql.Time(at), Sql.UuidArray(ids), Sql.Bool(handled))
+            Sql.Text(site), Sql.Uuid(formId), Sql.Time(handled ? at : null), Sql.Text(handled ? handledBy : null), Sql.Time(at), Sql.UuidArray(ids), Sql.Bool(handled))
             .ConfigureAwait(false);
 
-    public async ValueTask<FormSpamChanges> MarkSpamAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, bool spam,
+    public async ValueTask<FormSpamChanges> MarkSpamAsync(string site, Guid formId, IReadOnlyCollection<Guid> ids, bool spam,
         DateTimeOffset now, CancellationToken ct)
     {
-        if (ids.Count == 0 || formIds.Count == 0)
+        if (ids.Count == 0)
         {
             return FormSpamChanges.None;
         }
@@ -233,7 +208,7 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
                 """
                 WITH old AS (
                     SELECT id FROM forms_submissions
-                    WHERE site_id = $1 AND form_id = ANY($2::uuid[]) AND id = ANY($3::uuid[]) AND delete_at > $4 AND spam = false
+                    WHERE site_id = $1 AND form_id = $2 AND id = ANY($3::uuid[]) AND delete_at > $4 AND spam = false
                     ORDER BY id
                     FOR UPDATE
                 )
@@ -241,7 +216,7 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
                 FROM old WHERE s.id = old.id
                 RETURNING s.id
                 """,
-                r => r.GetGuid(0), ct, Sql.Text(site), Sql.UuidArray(formIds), Sql.UuidArray(ids), Sql.Time(now),
+                r => r.GetGuid(0), ct, Sql.Text(site), Sql.Uuid(formId), Sql.UuidArray(ids), Sql.Time(now),
                 Sql.Time(now.AddDays(FormSubmissionRetention.SpamDays))).ConfigureAwait(false);
             return new FormSpamChanges(marked, []);
         }
@@ -249,7 +224,7 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
             """
             WITH old AS (
                 SELECT id FROM forms_submissions
-                WHERE site_id = $1 AND form_id = ANY($2::uuid[]) AND id = ANY($3::uuid[]) AND delete_at > $4 AND spam = true
+                WHERE site_id = $1 AND form_id = $2 AND id = ANY($3::uuid[]) AND delete_at > $4 AND spam = true
                 ORDER BY id
                 FOR UPDATE
             )
@@ -257,23 +232,23 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
             FROM old WHERE s.id = old.id
             RETURNING s.id
             """,
-            r => r.GetGuid(0), ct, Sql.Text(site), Sql.UuidArray(formIds), Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
+            r => r.GetGuid(0), ct, Sql.Text(site), Sql.Uuid(formId), Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
         return new FormSpamChanges(cleared, cleared);
     }
 
-    public async ValueTask<IReadOnlyList<Guid>> DeleteAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids,
+    public async ValueTask<IReadOnlyList<Guid>> DeleteAsync(string site, Guid formId, IReadOnlyCollection<Guid> ids,
         DateTimeOffset now, CancellationToken ct) =>
-        ids.Count == 0 || formIds.Count == 0 ? [] : await ListAsync(
+        ids.Count == 0 ? [] : await ListAsync(
             """
             WITH old AS (
                 SELECT id FROM forms_submissions
-                WHERE site_id = $1 AND form_id = ANY($2::uuid[]) AND id = ANY($3::uuid[]) AND delete_at > $4
+                WHERE site_id = $1 AND form_id = $2 AND id = ANY($3::uuid[]) AND delete_at > $4
                 ORDER BY id
                 FOR UPDATE
             )
             DELETE FROM forms_submissions s USING old WHERE s.id = old.id RETURNING s.id
             """,
-            r => r.GetGuid(0), ct, Sql.Text(site), Sql.UuidArray(formIds), Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
+            r => r.GetGuid(0), ct, Sql.Text(site), Sql.Uuid(formId), Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
 
     public async ValueTask<FormRecipientsRow?> GetRecipientsAsync(Guid formId, CancellationToken ct)
     {

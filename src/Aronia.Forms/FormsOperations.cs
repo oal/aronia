@@ -28,8 +28,23 @@ public static class FormSubmissionLimits
 [OperationReasons(RefusedReason.MissingPermission)]
 public sealed record ListForms : IOperation<FormList>;
 
+/// <summary>What a caller may open of a form's submissions.</summary>
+[JsonConverter(typeof(CamelCaseEnumConverter<FormSummaryAccess>))]
+public enum FormSummaryAccess
+{
+    /// <summary>The caller may open no submissions of the form.</summary>
+    None,
+
+    /// <summary>The caller may open submissions in some languages only, so not the whole form, export or recipients.</summary>
+    Locales,
+
+    /// <summary>The caller may open the whole form: every submission, its export and its recipients.</summary>
+    Whole,
+}
+
 /// <summary>One form in the list. Counts are null where the reader's limits leave the form out.</summary>
-public sealed record FormSummary(Guid Id, string? Site, string Title, bool Live, bool Deleted, long? Submissions, long? Unhandled, long? Spam);
+public sealed record FormSummary(Guid Id, string? Site, string Title, bool Live, bool Deleted, FormSummaryAccess Access,
+    long? Submissions, long? Unhandled, long? Spam);
 
 public sealed record FormList(IReadOnlyList<FormSummary> Items);
 
@@ -79,7 +94,7 @@ public sealed record FormSubmissionSummary(
     DateTimeOffset DeleteAt,
     bool Spam,
     bool Handled,
-    string? HandledBy,
+    ActorView? HandledBy,
     DateTimeOffset? HandledAt);
 
 [Operation("forms.getSubmission", Effect = Effect.Read, Scope = Scopes.FormsRead, NoAgents = true,
@@ -109,7 +124,7 @@ public sealed record FormSubmissionView(
     DateTimeOffset DeleteAt,
     bool Spam,
     bool Handled,
-    string? HandledBy,
+    ActorView? HandledBy,
     DateTimeOffset? HandledAt,
     string SuccessMessage,
     string? SuccessPage);
@@ -257,4 +272,5 @@ public sealed record FormRecipientsChanged(Guid Form, int Count);
 [JsonSerializable(typeof(FormRecipientsChanged))]
 [JsonSerializable(typeof(FormRecipientsChangedPayload))]
 [JsonSerializable(typeof(FormSubmissionAnswer))]
+[JsonSerializable(typeof(FormSummaryAccess))]
 public sealed partial class FormsJsonContext : JsonSerializerContext;
