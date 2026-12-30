@@ -9,6 +9,10 @@ Each rule below has two or three implementations on purpose, held together by th
 - The slug rule exists twice, on purpose: `Routing.Slugify` (core) and `packages/admin/src/model/slug.ts` (the form's
   slug follows the title per keystroke). A change to one is a change to both and to `tests/fixtures/slugs/cases.json`,
   which both suites run (`SlugFixtureTests`, `slug.test.ts`).
+- The UI language rule exists twice, on purpose: `UiLanguages.Negotiate` (core, from the `Accept-Language` header)
+  and `pickLanguage` (`packages/admin/src/i18n/language.ts`, from `navigator.languages`). Both count `no` and `nn` as
+  `nb` in the browser's order. A change to one is a change to both and to `tests/fixtures/languages/cases.json`, which
+  both suites run (`LanguageFixtureTests`, `language.test.ts`).
 - What a visibility group can be called is written twice, on purpose: `CreateToken.Validate` and `visitorHeader` in `@aronia-cms/client`.
   A change to one is a change to both and to `tests/fixtures/visibility/groups.json`, which both suites run (`VisibilityGroupFixtureTests`,
   `visibility.test.ts`). What a model may declare is stricter (`ARN0036`).

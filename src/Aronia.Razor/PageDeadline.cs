@@ -77,9 +77,10 @@ internal sealed class PageDeadline : IDisposable
 
     /// <summary>
     /// The request's page deadline, starting it now if there isn't one yet: null when <paramref name="limit"/> is zero or
-    /// less (the limit is off). <c>Owned</c> says whether this call started it and so disposes it.
+    /// less (the limit is off). <c>Owned</c> says whether this call started it and so disposes it. <paramref name="clock"/>
+    /// is the host's time provider, so a test can decide when the limit runs out.
     /// </summary>
-    public static (PageDeadline? Deadline, bool Owned) Start(HttpContext context, TimeSpan limit)
+    public static (PageDeadline? Deadline, bool Owned) Start(HttpContext context, TimeSpan limit, TimeProvider clock)
     {
         if (Current(context) is { } existing)
         {
@@ -91,8 +92,7 @@ internal sealed class PageDeadline : IDisposable
         }
         // Timers take at most about 49.7 days (uint.MaxValue - 1 milliseconds); a longer limit is capped to that.
         var capped = limit > TimeSpan.FromMilliseconds(uint.MaxValue - 1) ? TimeSpan.FromMilliseconds(uint.MaxValue - 1) : limit;
-        var deadline = new CancellationTokenSource();
-        deadline.CancelAfter(capped);
+        var deadline = new CancellationTokenSource(capped, clock);
         var page = new PageDeadline(context, deadline, capped);
         context.Items[typeof(PageDeadline)] = page;
         return (page, true);

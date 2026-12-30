@@ -171,6 +171,19 @@ internal static class ChangesetRules
         changeset with { Version = changeset.Version + 1, UpdatedAt = ctx.Now };
 
     /// <summary>
+    /// The times a changeset shows by its state: a real publish time only while scheduled or failed, and a wished time
+    /// only while open, in review or approved; every other state shows neither.
+    /// </summary>
+    public static (DateTimeOffset? PublishAt, DateTimeOffset? WantedPublishAt) ShownTimes(ChangesetRow changeset) =>
+        ShownTimes(changeset.State, changeset.PublishAt);
+
+    /// <inheritdoc cref="ShownTimes(ChangesetRow)"/>
+    public static (DateTimeOffset? PublishAt, DateTimeOffset? WantedPublishAt) ShownTimes(string state, DateTimeOffset? publishAt) =>
+        state is ChangesetStates.Scheduled or ChangesetStates.Failed ? (publishAt, null)
+        : ChangesetStates.Writable.Contains(state) ? (null, publishAt)
+        : (null, null);
+
+    /// <summary>
     /// The hash of exactly what publishing the changeset would apply: each draft's changed fields with their values,
     /// each structural change, and the shared state publishing reads for each entry in its layer: its lifecycle and base
     /// published versions, own/effective visibility, placement or drafted/created place, its published routes and the
@@ -619,12 +632,21 @@ internal static class ChangesetRules
     }
 
     public static void EmitCreated(OperationContext ctx, ChangesetRow changeset) =>
-        ctx.Emit(EventTypes.ChangesetCreated, null, changeset.Id, new ChangesetPayload(changeset.Title, changeset.Kind, changeset.State, changeset.Version) { Owner = changeset.Owner },
-            AroniaJson.Context.ChangesetPayload);
+        ctx.Emit(EventTypes.ChangesetCreated, null, changeset.Id, Payload(changeset), AroniaJson.Context.ChangesetPayload);
 
     public static void EmitTransition(OperationContext ctx, EventType type, ChangesetRow changeset, IReadOnlyList<string>? cacheTags = null) =>
-        ctx.Emit(type, null, changeset.Id, new ChangesetPayload(changeset.Title, changeset.Kind, changeset.State, changeset.Version) { PublishAt = changeset.PublishAt, Owner = changeset.Owner },
-            AroniaJson.Context.ChangesetPayload, cacheTags);
+        ctx.Emit(type, null, changeset.Id, Payload(changeset), AroniaJson.Context.ChangesetPayload, cacheTags);
+
+    private static ChangesetPayload Payload(ChangesetRow changeset)
+    {
+        var (publishAt, wantedPublishAt) = ShownTimes(changeset);
+        return new ChangesetPayload(changeset.Title, changeset.Kind, changeset.State, changeset.Version)
+        {
+            PublishAt = publishAt,
+            WantedPublishAt = wantedPublishAt,
+            Owner = changeset.Owner,
+        };
+    }
 }
 
 /// <summary>Where a write goes: a changeset (locked for sharing, so it can't be scheduled or published meanwhile) or the shared drafts.</summary>

@@ -1172,7 +1172,7 @@ exit 1`);
       cwd: repoRoot, encoding: "utf8", timeout: 30000,
       env: {
         ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, EXISTING_KIND: kind, EXISTING_NAME: name,
-        ARONIA_E2E_TPL_ONLY: "razor", ...names, ...ports.env,
+        ARONIA_E2E_TPL_LOCK_DIR: path.join(aux, "locks"), ARONIA_E2E_TPL_ONLY: "razor", ...names, ...ports.env,
       },
     });
     const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
@@ -1209,7 +1209,7 @@ exit 1`);
   const prefix = templatePrefix(aux), freeBin = fakePodman(path.join(aux, "free"), "exit 1");
   const free = spawnSync("bash", ["-c", `set -euo pipefail\nsource "$PREFIX"\nCONTAINER_CLI="$FAKE"\nrequire_free_container "$DEV_CONTAINER"\nrequire_free_volume "$VOLUME"\necho free-ok\n`],
     { env: { ...process.env, PATH: `${freeBin.bin}:${process.env.PATH}`, PODMAN_LOG: freeBin.log, PREFIX: prefix.file, FAKE: freeBin.fake,
-      HOME: prefix.home }, encoding: "utf8", timeout: 10000 });
+      ARONIA_E2E_TPL_LOCK_DIR: path.join(aux, "locks"), HOME: prefix.home }, encoding: "utf8", timeout: 10000 });
   assert.equal(free.status, 0, free.stderr);
   assert.match(free.stdout, /free-ok/);
 });
@@ -1231,7 +1231,7 @@ exit 1`);
     cwd: repoRoot, encoding: "utf8", timeout: 30000,
     env: {
       ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log,
-      ARONIA_E2E_TPL_ONLY: "razor", ARONIA_E2E_TPL_ASTRO_PORT: String(prodPort), ...ports.env,
+      ARONIA_E2E_TPL_LOCK_DIR: path.join(aux, "locks"), ARONIA_E2E_TPL_ONLY: "razor", ARONIA_E2E_TPL_ASTRO_PORT: String(prodPort), ...ports.env,
     },
   });
   ports.release();
@@ -1239,6 +1239,130 @@ exit 1`);
   assert.match(r.stderr, new RegExp(`port ${prodPort} is in use`));
   const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
   assert.ok(!/volume rm|rm -f/.test(calls), `touched resources before the port check: ${calls}`);
+});
+
+test("e2e-template holds a machine lock per part: the same part waits, another part and the same one on SQLite run, and a killed holder releases it", async (t) => {
+  const aux = tempDir(t), prefix = templatePrefix(aux), lockDir = path.join(aux, "locks");
+  const env = (only) => ({ ...process.env, PREFIX: prefix.file, ARONIA_E2E_TPL_LOCK_DIR: lockDir, ARONIA_E2E_TPL_ONLY: only, HOME: prefix.home });
+  const waitFor = async (check, what) => {
+    const until = Date.now() + 10000;
+    while (!check()) {
+      if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+  const holderStarted = path.join(aux, "holder-started"), holderRelease = path.join(aux, "holder-release");
+  const waiterAcquired = path.join(aux, "waiter-acquired");
+  const holder = spawn("bash", ["-c", 'source "$PREFIX"; touch "$HOLDER_STARTED"; while [[ ! -e "$HOLDER_RELEASE" ]]; do sleep 0.05; done'], {
+    env: { ...env("razor"), HOLDER_STARTED: holderStarted, HOLDER_RELEASE: holderRelease }, stdio: "ignore",
+  });
+  t.after(() => holder.kill("SIGKILL"));
+  await waitFor(() => fs.existsSync(holderStarted), "the razor holder to take its lock");
+  const waiter = spawn("bash", ["-c", 'source "$PREFIX"; touch "$WAITER_ACQUIRED"'], {
+    env: { ...env("razor"), WAITER_ACQUIRED: waiterAcquired }, stdio: ["ignore", "pipe", "ignore"],
+  });
+  let waiting = "";
+  waiter.stdout.on("data", (data) => { waiting += data; });
+  t.after(() => waiter.kill("SIGKILL"));
+  await waitFor(() => waiting.includes("Waiting for another run of the razor part"), "the second razor run to wait");
+  assert.equal(fs.existsSync(waiterAcquired), false, "a second run of the same part took the lock while the first held it");
+  const other = spawnSync("bash", ["-c", 'source "$PREFIX"; echo other-ok'], {
+    env: env("astro"), encoding: "utf8", timeout: 10000,
+  });
+  assert.equal(other.status, 0, other.stderr);
+  assert.match(other.stdout, /other-ok/);
+  const sqlite = spawnSync("bash", ["-c", 'source "$PREFIX"; echo sqlite-ok'], {
+    env: { ...env("razor"), ARONIA_E2E_STORAGE: "sqlite" }, encoding: "utf8", timeout: 10000,
+  });
+  assert.equal(sqlite.status, 0, sqlite.stderr);
+  assert.match(sqlite.stdout, /sqlite-ok/);
+  holder.kill("SIGKILL");
+  await waitFor(() => fs.existsSync(waiterAcquired), "the waiting run to take the lock after the holder was killed");
+});
+
+test("e2e-template's lock is released when a run ends, fails or is killed and leaves a child behind", async (t) => {
+  const aux = tempDir(t), prefix = templatePrefix(aux), lockDir = path.join(aux, "locks");
+  const env = (part, extra) => ({ ...process.env, PREFIX: prefix.file, ARONIA_E2E_TPL_LOCK_DIR: lockDir, ARONIA_E2E_TPL_ONLY: part, HOME: prefix.home, ...extra });
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const waitUntil = async (check, what) => {
+    const until = Date.now() + 10000;
+    while (!check()) {
+      if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+      await sleep(20);
+    }
+  };
+  const checkReleased = async (part, how) => {
+    const childPidFile = path.join(aux, `child-${part}-${how}.pid`);
+    const started = path.join(aux, `started-${part}-${how}`);
+    const ending = how === "kill" ? "wait" : how === "fail" ? "exit 7" : "exit 0";
+    const holder = spawn("bash", ["-c", `source "$PREFIX"; sleep 300 </dev/null >/dev/null 2>&1 & echo $! > "$CHILD_PID"; touch "$STARTED"; ${ending}`], {
+      env: env(part, { CHILD_PID: childPidFile, STARTED: started }), stdio: "ignore",
+    });
+    const exited = new Promise((resolve) => holder.once("exit", resolve));
+    t.after(() => holder.kill("SIGKILL"));
+    await waitUntil(() => fs.existsSync(started) && fs.existsSync(childPidFile), `the ${how} holder of ${part} to start its child`);
+    const leftover = Number(fs.readFileSync(childPidFile, "utf8").trim());
+    t.after(() => { try { process.kill(leftover, "SIGKILL"); } catch { /* gone */ } });
+    if (how === "kill") {
+      holder.kill("SIGKILL");
+    }
+    await exited;
+    assert.doesNotThrow(() => process.kill(leftover, 0), `the child of the ${how} ${part} run should still be alive`);
+    const lockFile = path.join(lockDir, `${part}.lock`);
+    const until = Date.now() + 5000;
+    let free = false;
+    while (Date.now() < until && !free) {
+      free = spawnSync("flock", ["-n", lockFile, "true"]).status === 0;
+      if (!free) await sleep(50);
+    }
+    assert.equal(free, true, `the lock of ${part} stayed held after the ${how} run, with its child ${leftover} left behind`);
+  };
+  await checkReleased("razor", "normal");
+  await checkReleased("razor", "fail");
+  await checkReleased("razor", "kill");
+});
+
+test("e2e-template's lock lasts until cleanup is done when the whole process group is stopped", async (t) => {
+  const aux = tempDir(t), prefix = templatePrefix(aux), lockDir = path.join(aux, "locks");
+  const waitUntil = async (check, what) => {
+    const until = Date.now() + 15000;
+    while (!check()) {
+      if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+  await Promise.all(["SIGTERM", "SIGINT", "SIGHUP"].map(async (signal, i) => {
+    const part = ["razor", "astro", "tanstack"][i], file = (name) => path.join(aux, `${name}-${part}`);
+    const free = () => spawnSync("flock", ["-n", path.join(lockDir, `${part}.lock`), "true"]).status === 0;
+    const run = spawn("bash", ["-c", `source "$PREFIX"
+trap 'touch "$CLEANING"; while [[ ! -e "$FINISH" ]]; do sleep 0.05; done' EXIT
+trap 'exit 1' HUP INT TERM
+touch "$STARTED"; while :; do sleep 0.05; done`], {
+      env: { ...process.env, PREFIX: prefix.file, ARONIA_E2E_TPL_LOCK_DIR: lockDir, ARONIA_E2E_TPL_ONLY: part, HOME: prefix.home,
+        STARTED: file("started"), CLEANING: file("cleaning"), FINISH: file("finish") },
+      stdio: "ignore", detached: true,
+    });
+    t.after(() => { try { process.kill(-run.pid, "SIGKILL"); } catch { /* gone */ } });
+    await waitUntil(() => fs.existsSync(file("started")), `the ${part} run to start`);
+    process.kill(-run.pid, signal);
+    await waitUntil(() => fs.existsSync(file("cleaning")), `the ${part} run to clean up after ${signal}`);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(free(), false, `the lock of ${part} was free before cleanup was done after ${signal}`);
+    fs.writeFileSync(file("finish"), "");
+    await waitUntil(free, `the lock of ${part} after ${signal}`);
+  }));
+});
+
+test("e2e-template: a whole run on SQLite waits for a whole run on Postgres, which has the same ports", async (t) => {
+  const aux = tempDir(t), prefix = templatePrefix(aux), lockDir = path.join(aux, "locks");
+  const lock = path.join(lockDir, "tanstack.lock");
+  fs.mkdirSync(lockDir, { recursive: true });
+  const held = spawnSync("flock", [lock, "bash", "-c", 'timeout 3 bash -c \'source "$PREFIX"\'; echo "status $?"'], {
+    env: { ...process.env, PREFIX: prefix.file, ARONIA_E2E_TPL_LOCK_DIR: lockDir, ARONIA_E2E_TPL_ONLY: "", ARONIA_E2E_STORAGE: "sqlite", HOME: prefix.home },
+    encoding: "utf8", timeout: 20000,
+  });
+  assert.match(held.stdout, /Waiting for another run of the tanstack part/);
+  assert.match(held.stdout, /status 124/);
 });
 
 test("other E2E scripts refuse a busy port before setting their cleanup trap", async (t) => {
@@ -1292,7 +1416,7 @@ exit 0`);
   const prefix = templatePrefix(aux);
   const count = path.join(aux, "count.txt"), podmanLog = path.join(aux, "podman.log");
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, COUNT_FILE: count,
-    OWNED_VOLUME: "our-volume", OWNED_CONTAINER: "cms-postgres-own", HOME: prefix.home };
+    OWNED_VOLUME: "our-volume", OWNED_CONTAINER: "cms-postgres-own", HOME: prefix.home, ARONIA_E2E_TPL_LOCK_DIR: path.join(aux, "locks") };
   const cleanupScript = `set -euo pipefail
 source "$PREFIX"
 CONTAINER_CLI="$FAKE"
@@ -1337,7 +1461,7 @@ start_apphost
 test("e2e-template's stop helpers fail after killing a server that ignores SIGTERM, and cleanup still runs; free_after polls", (t) => {
   const aux = tempDir(t), { bin, fake, log } = fakePodman(aux, "exit 0");
   const prefix = templatePrefix(aux), podmanLog = path.join(aux, "podman.log");
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, HOME: prefix.home };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, HOME: prefix.home, ARONIA_E2E_TPL_LOCK_DIR: path.join(aux, "locks") };
   const spawnStubborn = (script) => {
     const pidFile = path.join(aux, `pid-${Math.random().toString(16).slice(2)}`), mark = path.join(aux, `mark-${Math.random().toString(16).slice(2)}`);
     const full = `set -euo pipefail

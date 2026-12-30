@@ -338,7 +338,7 @@ describe("autosave", () => {
     fireEvent.change(heading, { target: { value: "Blåbær på søndag" } });
     fireEvent.blur(heading);
     await waitFor(() => expect(updates(fake)).toHaveLength(1));
-    expect(updates(fake)[0]!.body).toMatchObject({ set: { heading: "Blåbær på søndag", slug: "blab-r-pa-s-ndag" } });
+    expect(updates(fake)[0]!.body).toMatchObject({ set: { heading: "Blåbær på søndag", slug: "blabaer-pa-sondag" } });
   });
 
   it("accepts underscores and repeated hyphens in a slug, and tells the author about a dot or upper case before saving it", async () => {

@@ -103,4 +103,66 @@ public sealed class LimitedWriterProperties
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
+
+    /// <summary>The program CsCheck found for seed fwuqDH7-_rDl: an end time refused beside a changeset that would take the entry down (issue #977).</summary>
+    [Fact]
+    public async Task A_writer_limited_to_their_own_entries_handles_seed_fwuqDH7_rDl()
+    {
+        await using var host = await ProgramRunner.StartHostAsync();
+        var runner = new ProgramRunner(host, limitedWriter: true);
+        Command[] program =
+        [
+            new Set(null, 0, 2, "heading", "Norsk"),
+            new PublishEntry(0),
+            new DirectUntil(0, 1, 600),
+            new DirectUntil(0, 2, 600),
+            new Tick(),
+            new DeleteIn(1, 0),
+            new Schedule(1),
+            new Restore(0),
+            new RestoreVersion(null, 0, 1, 1),
+            new Schedule(0),
+            new SetMany(1, 0, 1, "Welcome", "Alpha", "Ålesund"),
+            new ResolveAll(1, 1, 1, false),
+            new RequestReview(1),
+            new ResolveAll(1, 1, 2, true),
+            new Tick(),
+            new Checkpoint(1, 0, 2),
+            new MoveIn(0, 0),
+            new SetTarget(null, 0, 0),
+            new Set(0, 1, 0, "tagline", "Aasen"),
+            new UnpublishIn(0, 0),
+            new Set(null, 1, 1, "heading", ""),
+        ];
+        await runner.RunAsync(program);
+    }
+
+    /// <summary>The program CsCheck found for seed bqxobUjLoBt5: a due changeset that would take down a still-referenced entry.</summary>
+    [Fact]
+    public async Task A_writer_limited_to_their_own_entries_handles_seed_bqxobUjLoBt5()
+    {
+        await using var host = await ProgramRunner.StartHostAsync();
+        var runner = new ProgramRunner(host, limitedWriter: true);
+        Command[] program =
+        [
+            new DirectUntil(0, 1, 600),
+            new UnpublishIn(0, 1),
+            new ScheduleMoment(0, 600),
+            new Tick(),
+            new UnpublishIn(1, 0),
+            new RestoreIn(0, 0),
+            new SharedOnly(0, 1, 6),
+            new PublishChangeset(0),
+            new SetTarget(null, 0, 0),
+            new Unschedule(1),
+            new MoveIn(1, 1),
+            new RestoreIn(1, 0),
+            new Set(null, 1, 2, "heading", "Ålesund"),
+            new RequestReview(1),
+            new Schedule(1),
+            new BasedSet(new Set(0, 0, 1, "heading", "Äpple"), 13),
+            new Tick(),
+        ];
+        await runner.RunAsync(program);
+    }
 }
