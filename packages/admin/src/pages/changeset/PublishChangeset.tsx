@@ -8,9 +8,9 @@ import { useEffect, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { dryRunOutdated } from "../../api.js";
 import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
 import { NotLiveNotice } from "../../components/NotLiveList.js";
+import { confirmed, dryRun, dryRunOutdated } from "../../confirmation.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice } from "../../components/ui.js";
@@ -60,8 +60,7 @@ export function PublishChangesetDialog({
       let view: View | null = null;
       try {
         view = await api.call("changesets.get", { changeset });
-        let token: string | null = null;
-        const dry = await api.call("changesets.publish", { changeset, contentHash: view.contentHash }, { dryRun: true, onConfirmToken: (tk) => (token = tk) });
+        const { result: dry, token } = await dryRun(api, "changesets.publish", { changeset, contentHash: view.contentHash });
         if (live()) setStep({ kind: "ready", view, dry, token });
       } catch (err) {
         if (live()) setStep({ kind: "refused", view, error: err });
@@ -87,7 +86,7 @@ export function PublishChangesetDialog({
     setStep({ kind: "publishing", view, dry, token });
     setError(null);
     api
-      .call("changesets.publish", { changeset, contentHash: view.contentHash }, token ? { confirmToken: token } : {})
+      .call("changesets.publish", { changeset, contentHash: view.contentHash }, confirmed(token))
       .then(async (result) => {
         // Before the changeset is read again as published, or the page would say that what is typed isn't saved.
         await leave({ ...view, state: "published" });

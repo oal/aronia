@@ -19,11 +19,13 @@ internal static class DocumentCutSql
     private static string Build(string row, string type, DocumentFieldCut cut, Func<NpgsqlParameter, string> param, string unlisted)
     {
         var groups = new List<(IReadOnlyList<string>? Keys, List<string> Types)>();
+        var indexes = new Dictionary<KeysKey, int>();
         foreach (var (key, keys) in cut.Types.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
-            var index = groups.FindIndex(g => KeysEqual(g.Keys, keys));
-            if (index < 0)
+            var lookup = new KeysKey(keys);
+            if (!indexes.TryGetValue(lookup, out var index))
             {
+                indexes.Add(lookup, index = groups.Count);
                 groups.Add((keys, [key]));
             }
             else
@@ -50,6 +52,30 @@ internal static class DocumentCutSql
 
     private static bool KeysEqual(IReadOnlyList<string>? a, IReadOnlyList<string>? b) =>
         a is null ? b is null : b is not null && a.SequenceEqual(b, StringComparer.Ordinal);
+
+    private readonly struct KeysKey(IReadOnlyList<string>? keys) : IEquatable<KeysKey>
+    {
+        public IReadOnlyList<string>? Keys { get; } = keys;
+
+        public bool Equals(KeysKey other) => KeysEqual(Keys, other.Keys);
+
+        public override bool Equals(object? obj) => obj is KeysKey other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            if (Keys is null)
+            {
+                return -1;
+            }
+            var hash = new HashCode();
+            hash.Add(Keys.Count);
+            foreach (var key in Keys)
+            {
+                hash.Add(key, StringComparer.Ordinal);
+            }
+            return hash.ToHashCode();
+        }
+    }
 
     private static string Cut(string row, string keys) => $$"""
         CASE WHEN jsonb_typeof({{row}}.head -> 'fields') = 'object' THEN

@@ -68,8 +68,17 @@ public static class RestrictedAssets
         return expires > now && expires <= ExpiryFor(now + ClockSkew);
     }
 
-    private static string Mac(byte[] key, Guid assetId, string sha256, string seconds) =>
-        Convert.ToBase64String(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes($"{assetId:D}~{sha256}~{seconds}")).AsSpan(0, 16)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    private static string Mac(byte[] key, Guid assetId, string sha256, string seconds)
+    {
+        Span<byte> stack = stackalloc byte[256];
+        var input = new MediaMac(key, stack);
+        input.Append(assetId);
+        input.AppendAscii('~');
+        input.Append(sha256);
+        input.AppendAscii('~');
+        input.Append(seconds);
+        return input.Finish();
+    }
 }
 
 /// <summary>

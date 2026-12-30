@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -220,12 +221,12 @@ public static class QueryCursor
         {
             return null;
         }
-        var buffer = new MemoryStream();
+        var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))
         {
             Write(writer, where);
         }
-        return Encoding.UTF8.GetString(buffer.ToArray());
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
 
         static void Write(Utf8JsonWriter writer, JsonNode? node)
         {
@@ -259,8 +260,28 @@ public static class QueryCursor
     }
 
     /// <summary>A short hash of what a cursor is bound to.</summary>
-    public static string Fingerprint(params string?[] parts) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", parts)))[..12]);
+    public static string Fingerprint(params string?[] parts)
+    {
+        var buffer = new ArrayBufferWriter<byte>(64);
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (i > 0)
+            {
+                buffer.GetSpan(1)[0] = (byte)'\n';
+                buffer.Advance(1);
+            }
+            if (parts[i] is { Length: > 0 } part)
+            {
+                var count = Encoding.UTF8.GetByteCount(part);
+                var span = buffer.GetSpan(count);
+                Encoding.UTF8.GetBytes(part, span);
+                buffer.Advance(count);
+            }
+        }
+        Span<byte> hash = stackalloc byte[32];
+        SHA256.HashData(buffer.WrittenSpan, hash);
+        return Convert.ToHexStringLower(hash[..12]);
+    }
 
     private static ProblemException Bad(string why) =>
         Fail.Usage(UsageReason.BadCursor, $"The cursor can't be used: {why}.", "Send back the next value of the previous page unchanged, with the same query.",

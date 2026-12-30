@@ -110,6 +110,7 @@ public sealed class HardeningTests : IDisposable
     {
         ["version"] = CliOutput.Version, ["environment"] = "development", ["catalogHash"] = hash, ["schemaHash"] = "s",
         ["actor"] = new JsonObject { ["kind"] = "user", ["id"] = "dev", ["name"] = "Dev" },
+        ["permissions"] = new JsonArray(), ["scopes"] = new JsonArray(), ["features"] = new JsonArray(),
     };
 
     private static JsonObject Catalog(string path) => new()
@@ -120,6 +121,35 @@ public sealed class HardeningTests : IDisposable
             ["http"] = new JsonObject { ["method"] = "GET", ["path"] = path, ["successStatus"] = 200 },
             ["input"] = new JsonObject { ["type"] = "object" },
         }),
+    };
+
+    private static JsonObject SchemaCatalog() => new()
+    {
+        ["items"] = new JsonArray(
+            new JsonObject
+            {
+                ["name"] = "schema.get", ["effect"] = "read", ["scope"] = "content:read", ["summary"] = "Gets the schema.",
+                ["http"] = new JsonObject { ["method"] = "GET", ["path"] = "/api/authoring/v1/schema", ["successStatus"] = 200 },
+                ["input"] = new JsonObject { ["type"] = "object" },
+            },
+            new JsonObject
+            {
+                ["name"] = "schema.plan", ["effect"] = "read", ["scope"] = "content:read", ["summary"] = "Plans the schema.",
+                ["http"] = new JsonObject { ["method"] = "GET", ["path"] = "/api/authoring/v1/schema/plan", ["successStatus"] = 200 },
+                ["input"] = new JsonObject { ["type"] = "object" },
+            }),
+    };
+
+    private static JsonObject SchemaResult(string warning) => new()
+    {
+        ["hash"] = "sha256:abc",
+        ["applied"] = true,
+        ["appliedHash"] = "sha256:abc",
+        ["viewport"] = null,
+        ["manifest"] = new JsonObject { ["types"] = new JsonArray() },
+        ["upToDate"] = true,
+        ["plan"] = new JsonObject { ["steps"] = new JsonArray() },
+        ["warnings"] = new JsonArray(new JsonObject { ["code"] = "testWarning", ["message"] = warning }),
     };
 
     private async Task<(int Exit, JsonObject Out)> RunAsync(params string[] args)
@@ -413,6 +443,102 @@ public sealed class HardeningTests : IDisposable
         var result = JsonNode.Parse((string)responses.Single(r => (int?)r["id"] == 2)!["result"]!["content"]![0]!["text"]!)!;
         Assert.Equal("http://localhost:5999/admin/changesets/1", (string?)result["approvalUrl"]);
         Assert.False((bool?)result["approval"]!["elicited"]);
+    }
+
+    [Fact]
+    public async Task Many_mcp_tool_calls_at_once_each_keep_only_their_own_result()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _env["ARONIA_TOKEN"] = "aru_secret_token_value";
+        var catalog = SchemaCatalog();
+        _respond = async (request, token) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path is "/api/authoring/v1/schema" or "/api/authoring/v1/schema/plan")
+            {
+                await Task.Delay(5, token).ConfigureAwait(false);
+                return Json(SchemaResult("warning from schema"));
+            }
+            return path switch
+            {
+                "/api/authoring/v1/meta" => Json(Meta()),
+                "/api/authoring/v1/operations" => Json(catalog),
+                _ => Json(new JsonObject { ["code"] = "not_found", ["reason"] = "missing", ["detail"] = "Not here." }, HttpStatusCode.NotFound),
+            };
+        };
+        var lines = new List<string>
+        {
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{}}}""",
+        };
+        for (var i = 0; i < 40; i++)
+        {
+            lines.Add("""{"jsonrpc":"2.0","id":""" + (100 + i) + ""","method":"tools/call","params":{"name":"schema_status","arguments":{}}}""");
+        }
+        var (exit, responses) = await RunMcpAsync(string.Join('\n', lines) + "\n", ct);
+        Assert.Equal(0, exit);
+        var calls = responses.Where(r => (int?)r["id"] >= 100).ToList();
+        Assert.Equal(40, calls.Count);
+        foreach (var call in calls)
+        {
+            Assert.True(call["result"] is JsonObject, call.ToJsonString());
+            var result = (JsonObject)call["result"]!;
+            Assert.False((bool?)result["isError"] == true, result.ToJsonString());
+            var text = (string)result["content"]![0]!["text"]!;
+            var structured = JsonNode.Parse(text)!.AsObject();
+            Assert.False(structured.ContainsKey("warnings"), text);
+            Assert.Equal("sha256:abc", (string?)structured["hash"]);
+        }
+    }
+
+    [Fact]
+    public async Task A_repeated_initialize_does_not_pick_up_a_tool_calls_warnings()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _env["ARONIA_TOKEN"] = "aru_secret_token_value";
+        var catalog = SchemaCatalog();
+        _respond = (request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch
+        {
+            "/api/authoring/v1/meta" => Json(Meta()),
+            "/api/authoring/v1/operations" => Json(catalog),
+            "/api/authoring/v1/schema" => Json(SchemaResult("warning from schema")),
+            "/api/authoring/v1/schema/plan" => Json(SchemaResult("warning from plan")),
+            _ => Json(new JsonObject { ["code"] = "not_found", ["reason"] = "missing", ["detail"] = "Not here." }, HttpStatusCode.NotFound),
+        });
+        var input = Channel.CreateUnbounded<string?>();
+        using var output = new StringWriter();
+        var written = TextWriter.Synchronized(output);
+        var context = Context(TextWriter.Null, TextWriter.Null);
+        using var connection = Connection.Open(context, new CliOutput(context, OutputFormat.Json), "http://localhost:5999", agent: true);
+        var run = new McpServer(connection, new ChannelReader(input.Reader), written, context, () => new System.CommandLine.RootCommand()).RunAsync(ct);
+        string Written()
+        {
+            lock (written)
+            {
+                return output.ToString();
+            }
+        }
+        async Task SendAsync(string message, string until)
+        {
+            await input.Writer.WriteAsync(message, ct);
+            for (var i = 0; !Written().Contains(until, StringComparison.Ordinal); i++)
+            {
+                Assert.True(i < 500, $"no {until} in: {Written()}");
+                await Task.Delay(20, ct);
+            }
+        }
+        const string initialize = """{"jsonrpc":"2.0","id":%%,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{}}}""";
+        await SendAsync(initialize.Replace("%%", "1", StringComparison.Ordinal), "\"id\":1");
+        await SendAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"schema_status","arguments":{}}}""", "\"id\":2");
+        await SendAsync(initialize.Replace("%%", "3", StringComparison.Ordinal), "\"id\":3");
+        input.Writer.Complete();
+        Assert.Equal(0, await run.WaitAsync(TimeSpan.FromSeconds(10), ct));
+        var responses = Written().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => JsonNode.Parse(l)!.AsObject()).ToList();
+        string Instructions(int id) => responses.Single(r => (int?)r["id"] == id)!["result"]!["instructions"]!.GetValue<string>();
+        var first = Instructions(1);
+        var second = Instructions(3);
+        Assert.Equal(first, second);
+        Assert.DoesNotContain("warning from schema", second, StringComparison.Ordinal);
+        Assert.DoesNotContain("warning from plan", second, StringComparison.Ordinal);
     }
 
     [Fact]

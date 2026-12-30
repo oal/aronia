@@ -241,14 +241,6 @@ const REASON_TEXTS: { readonly [reason: string]: { message: PlainKey; hint: Plai
 };
 
 /**
- * Whether a confirmed call failed because what its dry run showed is out of date (the token expired, the state it
- * observed changed, the changeset's content moved on): the dialog runs the dry run again rather than show a refusal.
- */
-export function dryRunOutdated(error: unknown): boolean {
-  return isAroniaError(error) && (error.reason === "badConfirmToken" || error.reason === "approvalStale" || error.reason === "contentChanged");
-}
-
-/**
  * Turns a failure into what the page says about it, from the problem's reason and hint (never a guess). The title is
  * the page's, in the UI language; the detail and hint are the host's, except for the reasons the page explains itself
  * (REASON_TEXTS).

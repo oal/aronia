@@ -8,8 +8,8 @@ import { useEffect, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { dryRunOutdated } from "../../api.js";
 import { useApp, useWorkingIn } from "../../app.js";
+import { confirmed, dryRun, dryRunOutdated } from "../../confirmation.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice, TextAreaField, TextInputField } from "../../components/ui.js";
@@ -163,10 +163,8 @@ export function ScheduleDialog({ view, isOpen, onClose, onDone }: { view: View; 
     setError(null);
     setDry(null);
     const timer = setTimeout(() => {
-      let token: string | null = null;
-      api
-        .call("changesets.schedule", { changeset: view.id, publishAt: iso, contentHash: view.contentHash }, { dryRun: true, onConfirmToken: (tk) => (token = tk) })
-        .then((result) => {
+      dryRun(api, "changesets.schedule", { changeset: view.id, publishAt: iso, contentHash: view.contentHash })
+        .then(({ result, token }) => {
           if (live) setDry({ at: iso, token, rolesLapse: lapseOf(result.warnings ?? []) });
         })
         .catch((err: unknown) => {
@@ -186,7 +184,7 @@ export function ScheduleDialog({ view, isOpen, onClose, onDone }: { view: View; 
     setBusy(true);
     setError(null);
     api
-      .call("changesets.schedule", { changeset: view.id, publishAt: dry.at, contentHash: view.contentHash }, dry.token ? { confirmToken: dry.token } : {})
+      .call("changesets.schedule", { changeset: view.id, publishAt: dry.at, contentHash: view.contentHash }, confirmed(dry.token))
       .then(async () => {
         await leave({ ...view, state: "scheduled", publishAt: dry.at });
         await refreshAfterChange(client, view.id);
@@ -259,10 +257,8 @@ export function AbandonDialog({ view, isOpen, onClose }: { view: View; isOpen: b
     let live = true;
     setDry(null);
     setError(null);
-    let token: string | null = null;
-    api
-      .call("changesets.abandon", { changeset: view.id, version: view.version }, { dryRun: true, onConfirmToken: (tk) => (token = tk) })
-      .then(() => {
+    dryRun(api, "changesets.abandon", { changeset: view.id, version: view.version })
+      .then(({ token }) => {
         if (live) setDry({ token });
       })
       .catch((err: unknown) => {
@@ -276,7 +272,7 @@ export function AbandonDialog({ view, isOpen, onClose }: { view: View; isOpen: b
     setBusy(true);
     setError(null);
     api
-      .call("changesets.abandon", { changeset: view.id, version: view.version }, dry?.token ? { confirmToken: dry.token } : {})
+      .call("changesets.abandon", { changeset: view.id, version: view.version }, confirmed(dry?.token))
       .then(async () => {
         if (workingIn === view.id) await setChangeset(null);
         await refreshAfterChange(client, view.id);

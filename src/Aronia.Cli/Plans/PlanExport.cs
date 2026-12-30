@@ -44,6 +44,7 @@ internal static class PlanExport
         IReadOnlyDictionary<string, JsonObject> reads, Func<string, string>? idOfKey = null, Func<JsonNode, Task<IReadOnlyList<string>>>? assetIds = null,
         PlanValueMapper? mapper = null)
     {
+        var rules = new PlanRules(schema);
         var occurrences = new Dictionary<string, List<TranslationOccurrence>>(StringComparer.OrdinalIgnoreCase);
         void Add(string target, TranslationOccurrence occurrence)
         {
@@ -99,13 +100,13 @@ internal static class PlanExport
             {
                 continue;
             }
-            var type = schema.Types.FirstOrDefault(t => t.Key == Text(read["type"]));
+            var type = rules.Type(Text(read["type"]));
             if (type is null)
             {
                 continue;
             }
-            var computed = (type.Computed ?? []).Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
-            var localized = type.Fields.Where(f => f.Localized && !computed.Contains(f.Key)).ToList();
+            var computed = rules.ComputedKeys(type);
+            var localized = rules.LocalizedFields(type, computed);
             if (localized.Count == 0)
             {
                 continue;
@@ -119,46 +120,46 @@ internal static class PlanExport
             }
             var create = list.FirstOrDefault(o => o.Create);
             var site = create is not null && Text(create.Step["site"]) is { } createSite ? createSite : Text(read["sys"]?["site"]);
-            var defaultLocale = PlanWriters.DefaultLocale(schema, site);
-            var types = new PlanWriters(schema, type, defaultLocale);
+            var defaultLocale = PlanRules.DefaultLocale(schema, site);
+            var types = new PlanWriters(rules, type, defaultLocale);
             bool IsDefault(ManifestField field, JsonNode? value) =>
-                mapper is not null ? mapper.IsDefault(value, field) : PlainIsDefault(field, value);
+                mapper is not null ? mapper.IsDefault(value, field) : PlanRules.IsDefault(field, value);
             // Of a file's $asset values, only the last one that sets a field in a locale writes it to an image that exists.
             // The first one may make the image with all it says, but only in its own locale, which counts below anyway.
             var lastAsset = new Dictionary<(string Key, string? Locale), TranslationOccurrence>();
-            string Canonical(PlanWriters.Key key) => key.Field.Key + (key.Path ?? "");
             foreach (var occurrence in list.Where(o => o.Asset))
             {
-                foreach (var key in occurrence.Fields.Where(p => p.Key is not ("$asset" or "type")).Select(p => types.ReadKey(p.Key)).OfType<PlanWriters.Key>())
+                var assetWriter = new PlanRules.Writer(occurrence.Fields, occurrence.StepLocale, "asset", Directives: true);
+                foreach (var (key, _) in rules.Entries(type, assetWriter))
                 {
-                    lastAsset[(Canonical(key), types.Locale(key, occurrence.StepLocale))] = occurrence;
+                    lastAsset[(key.Canonical, rules.Locale(type, key.Field, occurrence.StepLocale, defaultLocale))] = occurrence;
                 }
             }
             bool WritesNonDefault(TranslationOccurrence occurrence, string locale)
             {
-                var writer = new PlanWriters.Writer(occurrence.Fields, occurrence.StepLocale,
+                var writer = new PlanRules.Writer(occurrence.Fields, occurrence.StepLocale,
                     occurrence.Asset ? "asset" : occurrence.Create ? "create" : "set", Directives: occurrence.Asset);
                 foreach (var field in localized)
                 {
-                    if (!string.Equals(types.Locale(field, occurrence.StepLocale), locale, StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(rules.Locale(type, field, occurrence.StepLocale, defaultLocale), locale, StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
                     if (types.WritesNonDefault(writer, field, value => IsDefault(field, value),
-                        key => !occurrence.Asset || ReferenceEquals(lastAsset[(Canonical(key), types.Locale(key, occurrence.StepLocale))], occurrence)))
+                        key => !occurrence.Asset || ReferenceEquals(lastAsset[(key.Canonical, rules.Locale(type, key.Field, occurrence.StepLocale, defaultLocale))], occurrence)))
                     {
                         return true;
                     }
                 }
                 return false;
             }
-            var createLocale = create is null ? null : types.LocaleOf(create.StepLocale);
-            var firstAssetLocale = list.FirstOrDefault(o => o.Asset) is { } firstAsset ? types.LocaleOf(firstAsset.StepLocale) : null;
+            var createLocale = create is null ? null : PlanRules.LocaleOf(create.StepLocale, defaultLocale);
+            var firstAssetLocale = list.FirstOrDefault(o => o.Asset) is { } firstAsset ? PlanRules.LocaleOf(firstAsset.StepLocale, defaultLocale) : null;
             foreach (var locale in hostLocales)
             {
                 var made = (createLocale is not null && string.Equals(createLocale, locale, StringComparison.OrdinalIgnoreCase))
                     || (create is null && firstAssetLocale is not null && string.Equals(firstAssetLocale, locale, StringComparison.OrdinalIgnoreCase))
-                    || list.Any(o => string.Equals(types.LocaleOf(o.StepLocale), locale, StringComparison.OrdinalIgnoreCase) && WritesNonDefault(o, locale));
+                    || list.Any(o => string.Equals(PlanRules.LocaleOf(o.StepLocale, defaultLocale), locale, StringComparison.OrdinalIgnoreCase) && WritesNonDefault(o, locale));
                 if (!made && warned.Add(id + "\0" + locale))
                 {
                     var kind = type.Kind == "asset" ? "asset" : "entry";
@@ -168,38 +169,6 @@ internal static class PlanExport
         }
 
         static string NormId(string id) => Guid.TryParse(id, out var guid) ? guid.ToString() : id.ToLowerInvariant();
-        static bool PlainIsDefault(ManifestField field, JsonNode? value) => (value is null && field.Kind == "richText") || PlainEqual(value, PlanValues.Fill(field));
-        static bool PlainEqual(JsonNode? a, JsonNode? b)
-        {
-            static bool IsNull(JsonNode? n) => n is null || n is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.Null;
-            if (IsNull(a) || IsNull(b))
-            {
-                return (IsNull(a) && (IsNull(b) || b is JsonArray { Count: 0 })) || (IsNull(b) && a is JsonArray { Count: 0 });
-            }
-            if (a is JsonObject ao && b is JsonObject bo)
-            {
-                foreach (var (name, value) in ao)
-                {
-                    if (!bo.TryGetPropertyValue(name, out var other) ? !IsNull(value) : !PlainEqual(value, other))
-                    {
-                        return false;
-                    }
-                }
-                foreach (var (name, value) in bo)
-                {
-                    if (!IsNull(value) && !ao.ContainsKey(name))
-                    {
-                        return false;
-                    }
-                }
-                return true;
-            }
-            if (a is JsonArray aa && b is JsonArray ba)
-            {
-                return aa.Count == ba.Count && Enumerable.Range(0, aa.Count).All(i => PlainEqual(aa[i], ba[i]));
-            }
-            return JsonNode.DeepEquals(a, b);
-        }
         static IEnumerable<JsonObject> AssetNodes(JsonNode? node)
         {
             var pending = new Stack<JsonNode?>([node]);
@@ -248,6 +217,7 @@ internal static class PlanExport
         IReadOnlySet<string>? skip, bool publishedAt, CancellationToken ct, FileBatch? files = null, IReadOnlyDictionary<string, JsonObject>? originals = null, string? display = null)
     {
         var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
+        var rules = new PlanRules(schema);
         var queue = new Queue<string>();
         var queued = new HashSet<string>(StringComparer.Ordinal);
         void Enqueue(string value)
@@ -298,7 +268,7 @@ internal static class PlanExport
             }
             var type = FieldValues.Type(schema, (string)first["type"]!);
             first = await ReadExistingLocaleAsync(connection, id, first, type, schema, ct).ConfigureAwait(false);
-            var computed = (type.Computed ?? []).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+            var computed = rules.ComputedKeys(type);
             var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var create = new JsonObject { ["create"] = type.Key, ["id"] = (string?)first["id"] };
             string? parentId = null;
@@ -336,7 +306,7 @@ internal static class PlanExport
                 FirstPublished(first);
                 create["publishedAt"] = null;
             }
-            create["fields"] = Fields(first["fields"] as JsonObject, schema, type, computed, null, references, referenceNodes);
+            create["fields"] = Fields(first["fields"] as JsonObject, rules, type, computed, null, references, referenceNodes);
             // A plain export saves the file; export --into leaves the stored blob for the merge, which downloads a file
             // only when it writes a new blob.
             if (originals is null && type.Kind == "asset" && create["fields"]?["blob"] is JsonObject blob && (string?)blob["sha256"] is { Length: 64 })
@@ -351,8 +321,8 @@ internal static class PlanExport
                 {
                     FirstPublished(read);
                 }
-                var localized = type.Fields.Where(f => f.Localized).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
-                var localeFields = Fields(read["fields"] as JsonObject, schema, type, computed, localized, references, referenceNodes);
+                var localized = rules.LocalizedKeys(type);
+                var localeFields = Fields(read["fields"] as JsonObject, rules, type, computed, localized, references, referenceNodes);
                 steps.Add(new JsonObject { ["set"] = (string?)first["id"], ["locale"] = other, ["fields"] = localeFields });
             }
             if (publishedAt && firstPublished.Count > 0)
@@ -661,7 +631,7 @@ internal static class PlanExport
     }
 
     /// <summary>Field values as a write takes them: reference stubs as ids (collected, and their nodes kept), computed fields left out, only <paramref name="only"/> when given. A JSON field is copied as it is.</summary>
-    internal static JsonObject Fields(JsonObject? fields, SchemaManifest schema, ManifestType type, HashSet<string> computed, HashSet<string>? only, HashSet<string> references, HashSet<JsonNode> nodes)
+    internal static JsonObject Fields(JsonObject? fields, PlanRules rules, ManifestType type, IReadOnlySet<string> computed, IReadOnlySet<string>? only, HashSet<string> references, HashSet<JsonNode> nodes)
     {
         var result = new JsonObject();
         foreach (var (key, value) in fields ?? [])
@@ -670,8 +640,8 @@ internal static class PlanExport
             {
                 continue;
             }
-            var field = type.Fields.FirstOrDefault(f => f.Key == key);
-            result[key] = Ids(value, references, nodes, schema, field);
+            var field = PlanRules.Current(type.Fields, key);
+            result[key] = Ids(value, references, nodes, rules, field);
         }
         return result;
     }
@@ -684,7 +654,7 @@ internal static class PlanExport
         _ => false,
     };
 
-    private static JsonNode? Ids(JsonNode? node, HashSet<string> references, HashSet<JsonNode> nodes, SchemaManifest schema, ManifestField? field)
+    private static JsonNode? Ids(JsonNode? node, HashSet<string> references, HashSet<JsonNode> nodes, PlanRules rules, ManifestField? field)
     {
         if (field?.Kind == "json")
         {
@@ -706,7 +676,7 @@ internal static class PlanExport
                 // A link as a write takes it: the url (and its locale) the host computes left out, and an internal link's empty
                 // anchor and query.
                 return new JsonObject(link.Where(p => p.Key is not ("url" or "locale") && !(p.Key is "anchor" or "query" && p.Value is null))
-                    .Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, schema, null))));
+                    .Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, rules, null))));
             case JsonObject obj:
                 if (obj["sys"] is JsonObject sys && sys.All(p => p.Key is "ref" or "locale") && sys["ref"] is JsonValue shared && shared.TryGetValue<string>(out var sharedId))
                 {
@@ -716,44 +686,39 @@ internal static class PlanExport
                     var sharedRef = JsonValue.Create(sharedId);
                     nodes.Add(sharedRef);
                     return new JsonObject(obj.Where(p => p.Key != "fields")
-                        .Select(p => KeyValuePair.Create(p.Key, p.Key == "sys" ? new JsonObject { ["ref"] = sharedRef } : Ids(p.Value, references, nodes, schema, null))));
+                        .Select(p => KeyValuePair.Create(p.Key, p.Key == "sys" ? new JsonObject { ["ref"] = sharedRef } : Ids(p.Value, references, nodes, rules, null))));
                 }
-                if (field?.Kind == "object" && ObjectFields(schema, field.Object) is { } objectFields)
+                if (field?.Kind == "object" && rules.ObjectFields(field.Object) is { } objectFields)
                 {
-                    return IdsFields(obj, objectFields, references, nodes, schema);
+                    return IdsFields(obj, objectFields, references, nodes, rules);
                 }
                 if (field?.Kind is "component" or "components" or "objects" && obj["fields"] is JsonObject componentFields)
                 {
-                    var componentFieldsDefs = field.Kind == "objects" ? ObjectFields(schema, field.Object) : TypeFields(schema, Text(obj["type"]));
+                    var componentFieldsDefs = field.Kind == "objects" ? rules.ObjectFields(field.Object) : rules.TypeFields(Text(obj["type"]));
                     return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key,
                         p.Key == "fields" && componentFieldsDefs is not null
-                            ? IdsFields(componentFields, componentFieldsDefs, references, nodes, schema)
-                            : Ids(p.Value, references, nodes, schema, null))));
+                            ? IdsFields(componentFields, componentFieldsDefs, references, nodes, rules)
+                            : Ids(p.Value, references, nodes, rules, null))));
                 }
                 if (obj["componentType"] is JsonValue componentTypeValue && componentTypeValue.TryGetValue<string>(out var richComponent)
                     && obj["fields"] is JsonObject richFields)
                 {
                     return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key,
-                        p.Key == "fields" ? IdsFields(richFields, TypeFields(schema, richComponent), references, nodes, schema) : Ids(p.Value, references, nodes, schema, null))));
+                        p.Key == "fields" ? IdsFields(richFields, rules.TypeFields(richComponent), references, nodes, rules) : Ids(p.Value, references, nodes, rules, null))));
                 }
-                return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, schema, null))));
+                return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, rules, null))));
             case JsonArray array when field?.Kind is "components" or "objects":
-                return new JsonArray([.. array.Select(i => i is JsonObject ? Ids(i, references, nodes, schema, field) : Ids(i, references, nodes, schema, null))]);
+                return new JsonArray([.. array.Select(i => i is JsonObject ? Ids(i, references, nodes, rules, field) : Ids(i, references, nodes, rules, null))]);
             case JsonArray array:
-                return new JsonArray([.. array.Select(i => Ids(i, references, nodes, schema, null))]);
+                return new JsonArray([.. array.Select(i => Ids(i, references, nodes, rules, null))]);
             default:
                 return node?.DeepClone();
         }
     }
 
-    private static JsonObject IdsFields(JsonObject fields, List<ManifestField>? definitions, HashSet<string> references, HashSet<JsonNode> nodes, SchemaManifest schema) =>
-        new(fields.Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, schema, definitions?.FirstOrDefault(f => f.Key == p.Key)))));
+    private static JsonObject IdsFields(JsonObject fields, List<ManifestField>? definitions, HashSet<string> references, HashSet<JsonNode> nodes, PlanRules rules) =>
+        new(fields.Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, rules,
+            definitions is null ? null : PlanRules.Current(definitions, p.Key)))));
 
     private static string? Text(JsonNode? node) => node is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String ? value.GetValue<string>() : null;
-
-    private static List<ManifestField>? TypeFields(SchemaManifest schema, string? key) =>
-        key is null ? null : schema.Types.FirstOrDefault(t => t.Key == key)?.Fields;
-
-    private static List<ManifestField>? ObjectFields(SchemaManifest schema, string? name) =>
-        name is null ? null : schema.Objects?.FirstOrDefault(o => o.Name == name)?.Fields;
 }

@@ -26,12 +26,14 @@ internal sealed class McpTools
     private readonly Catalog _catalog;
     private readonly Func<System.CommandLine.Command> _root;
     private readonly List<Tool> _tools = [];
+    private readonly Func<ConfirmationPrompt, ConfirmationQuestion?> _ask;
 
     public McpTools(McpServer server, Catalog catalog, Func<System.CommandLine.Command> root)
     {
         _server = server;
         _catalog = catalog;
         _root = root;
+        _ask = PrepareAsk;
         Build();
     }
 
@@ -320,19 +322,39 @@ internal sealed class McpTools
         {
             result = await OperationCaller.CallAsync(connection, operation, input, new CallOptions { DryRun = dryRun && !operation.IsRead, ConfirmToken = confirmToken }, ct).ConfigureAwait(false);
         }
-        else if (operation.NeedsConfirmation)
-        {
-            return await ConfirmAsync(toolName, operation, input, ct).ConfigureAwait(false);
-        }
         else
         {
-            try
+            async Task<CallResult> RunAsync(bool dry, string? token, CancellationToken tokenCancellation) =>
+                await OperationCaller.CallAsync(connection, operation, input, new CallOptions { DryRun = dry, ConfirmToken = token }, tokenCancellation).ConfigureAwait(false);
+            var outcome = await ConfirmationFlow.RunAsync(
+                operation,
+                operation.NeedsConfirmation,
+                RunAsync,
+                new ConfirmationOptions
+                {
+                    Ask = _ask,
+                    AskTimeout = _server.Context.ConfirmationTimeout,
+                },
+                ct).ConfigureAwait(false);
+            switch (outcome)
             {
-                result = await OperationCaller.CallAsync(connection, operation, input, new CallOptions(), ct).ConfigureAwait(false);
-            }
-            catch (CliProblemException e) when (e.Problem.Code == "needs_confirmation")
-            {
-                return await ConfirmAsync(toolName, operation, input, ct).ConfigureAwait(false);
+                case ConfirmationResult.Done done when done.ViaConfirmation:
+                    return done.Result.Data as JsonObject ?? new JsonObject { ["result"] = done.Result.Data?.DeepClone() };
+                case ConfirmationResult.Done done:
+                    result = done.Result;
+                    break;
+                case ConfirmationResult.Declined:
+                    return new JsonObject { ["declined"] = true, ["message"] = "The user didn't confirm, so nothing changed. Don't retry unless they ask." };
+                case ConfirmationResult.NeedsConfirmation needed:
+                    return new JsonObject
+                    {
+                        ["needsConfirmation"] = true,
+                        ["message"] = $"Nothing changed yet. Show the user this dry run and ask. Only if they agree, call {toolName} again with the same arguments and confirmToken.",
+                        ["confirmToken"] = needed.Prompt.ConfirmToken,
+                        ["dryRun"] = needed.Prompt.DryRun.Data?.DeepClone(),
+                    };
+                default:
+                    throw new InvalidOperationException("The confirmation flow ended without an outcome.");
             }
         }
         var data = result.Data is JsonObject obj ? obj : new JsonObject { ["result"] = result.Data?.DeepClone() };
@@ -367,41 +389,37 @@ internal sealed class McpTools
 
     /// <summary>
     /// A publishing or destructive call without a token: its dry run, then the user's answer through elicitation where the
-    /// host supports it, or the dry run and the token for the agent to show the user (08, human in the loop).
+    /// host supports it, or the ask the flow hands back for the agent to show the dry run and token (08, human in the loop).
     /// </summary>
-    private async Task<JsonObject> ConfirmAsync(string toolName, CatalogOperation operation, JsonObject input, CancellationToken ct)
+    private ConfirmationQuestion? PrepareAsk(ConfirmationPrompt prompt)
     {
+        if (!_server.CanElicit)
+        {
+            return null;
+        }
         var connection = _server.Connection;
-        var dry = await OperationCaller.CallAsync(connection, operation, input, new CallOptions { DryRun = true }, ct).ConfigureAwait(false);
-        if (dry.ConfirmToken is null)
+        var operation = prompt.Operation;
+        var summary = Render.Text(prompt.DryRun.Data, "  ");
+        var message = $"{operation.Name} on {connection.Name}: confirm?\n{(summary.Length > 1500 ? summary[..1500] + "…" : summary)}";
+        var schema = new JsonObject
         {
-            var done = await OperationCaller.CallAsync(connection, operation, input, new CallOptions(), ct).ConfigureAwait(false);
-            return done.Data as JsonObject ?? new JsonObject { ["result"] = done.Data?.DeepClone() };
-        }
-        var summary = Render.Text(dry.Data, "  ");
-        var answer = await _server.ElicitAsync($"{operation.Name} on {connection.Name}: confirm?\n{(summary.Length > 1500 ? summary[..1500] + "…" : summary)}",
-            new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = new JsonObject { ["confirm"] = new JsonObject { ["type"] = "boolean", ["title"] = "Yes, go ahead", ["description"] = $"Run {operation.Name} as shown." } },
-                ["required"] = new JsonArray("confirm"),
-            }, ct).ConfigureAwait(false);
-        if (answer is not null)
-        {
-            if ((string?)answer["action"] == "accept" && (bool?)answer["content"]?["confirm"] == true)
-            {
-                var done = await OperationCaller.CallAsync(connection, operation, input, new CallOptions { ConfirmToken = dry.ConfirmToken }, ct).ConfigureAwait(false);
-                return done.Data as JsonObject ?? new JsonObject { ["result"] = done.Data?.DeepClone() };
-            }
-            return new JsonObject { ["declined"] = true, ["message"] = "The user didn't confirm, so nothing changed. Don't retry unless they ask." };
-        }
-        return new JsonObject
-        {
-            ["needsConfirmation"] = true,
-            ["message"] = $"Nothing changed yet. Show the user this dry run and ask. Only if they agree, call {toolName} again with the same arguments and confirmToken.",
-            ["confirmToken"] = dry.ConfirmToken,
-            ["dryRun"] = dry.Data?.DeepClone(),
+            ["type"] = "object",
+            ["properties"] = new JsonObject { ["confirm"] = new JsonObject { ["type"] = "boolean", ["title"] = "Yes, go ahead", ["description"] = $"Run {operation.Name} as shown." } },
+            ["required"] = new JsonArray("confirm"),
         };
+        return ct => AskAsync(message, schema, ct);
+    }
+
+    private async Task<ConfirmationAnswer> AskAsync(string message, JsonObject schema, CancellationToken ct)
+    {
+        var answer = await _server.ElicitAsync(message, schema, ct).ConfigureAwait(false);
+        if (answer is null)
+        {
+            return ConfirmationAnswer.NotAsked;
+        }
+        return (string?)answer["action"] == "accept" && (bool?)answer["content"]?["confirm"] == true
+            ? ConfirmationAnswer.Accepted
+            : ConfirmationAnswer.Declined;
     }
 
     private async Task<JsonObject> CallOperationAsync(string operation, JsonObject input, CancellationToken ct)

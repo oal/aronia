@@ -24,17 +24,18 @@ internal sealed partial class PostgresContentStore
         var placementRows = new Dictionary<Guid, PlacementRow>();
         if (ids.Count > 0)
         {
-            var entries = Sql.UuidArray(ids);
+            var idValues = ids.ToArray();
+            NpgsqlParameter Ids() => Sql.UuidArray(idValues);
             await ReadBatchAsync(ct,
             [
-                ("SELECT id, revision FROM entries WHERE id = ANY($1)", [entries]),
-                ($"SELECT {DraftColumns} FROM drafts WHERE entry_id = ANY($1) ORDER BY entry_id, changeset_id NULLS FIRST, locale COLLATE \"C\"", [Sql.UuidArray(ids)]),
-                ("SELECT entry_id, site_id, locale, head -> 'sys'->>'title', head -> 'sys'->>'url' FROM published_documents WHERE entry_id = ANY($1)", [Sql.UuidArray(ids)]),
-                ($"{RouteSelect} WHERE r.entry_id = ANY($1) AND r.kind IN ('canonical', 'fallback') ORDER BY r.entry_id, r.site_id, r.locale, r.kind", [Sql.UuidArray(ids)]),
+                ("SELECT id, revision FROM entries WHERE id = ANY($1)", [Ids()]),
+                ($"SELECT {DraftColumns} FROM drafts WHERE entry_id = ANY($1) ORDER BY entry_id, changeset_id NULLS FIRST, locale COLLATE \"C\"", [Ids()]),
+                ("SELECT entry_id, site_id, locale, head -> 'sys'->>'title', head -> 'sys'->>'url' FROM published_documents WHERE entry_id = ANY($1)", [Ids()]),
+                ($"{RouteSelect} WHERE r.entry_id = ANY($1) AND r.kind IN ('canonical', 'fallback') ORDER BY r.entry_id, r.site_id, r.locale, r.kind", [Ids()]),
                 ($"SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, e.site_id FROM reference_index ri JOIN entries e ON e.id = ri.from_entry_id " +
                     "WHERE ri.to_entry_id = ANY($1) AND ri.published ORDER BY ri.to_entry_id, ri.from_entry_id, ri.from_locale COLLATE \"C\", ri.draft, ri.field_path",
-                    [Sql.UuidArray(ids)]),
-                ("SELECT entry_id, locale, max(number) FROM versions WHERE entry_id = ANY($1) GROUP BY entry_id, locale", [Sql.UuidArray(ids)]),
+                    [Ids()]),
+                ("SELECT entry_id, locale, max(number) FROM versions WHERE entry_id = ANY($1) GROUP BY entry_id, locale", [Ids()]),
                 // FOR KEY SHARE: versions.prune (FOR UPDATE SKIP LOCKED) can't remove a checkpoint this transaction is about to
                 // name as a parent; one it removed first is simply not found.
                 ($"""
@@ -43,10 +44,10 @@ internal sealed partial class PostgresContentStore
                       WHERE entry_id = ANY($1) AND kind = 'checkpoint' AND changeset_id IS NOT DISTINCT FROM $2
                       ORDER BY entry_id, locale, number DESC)
                   FOR KEY SHARE
-                  """, [Sql.UuidArray(ids), Sql.Uuid(layer)]),
+                  """, [Ids(), Sql.Uuid(layer)]),
                 ("SELECT entry_id, locale, max(number) FROM versions WHERE entry_id = ANY($1) AND kind = 'published' AND changeset_id IS NOT DISTINCT FROM $2 GROUP BY entry_id, locale",
-                    [Sql.UuidArray(ids), Sql.Uuid(layer)]),
-                ($"SELECT {PlacementColumns} FROM placements WHERE entry_id = ANY($1)", [Sql.UuidArray(ids.Concat(placements).Distinct())]),
+                    [Ids(), Sql.Uuid(layer)]),
+                ($"SELECT {PlacementColumns} FROM placements WHERE entry_id = ANY($1)", [Sql.UuidArray(ids.Concat(placements).Distinct().ToArray())]),
                 // The siblings outside the publish that placing its tree pages asks about (SiblingSql).
                 (probes.Count > 0 ? SiblingSql.Probes : "SELECT NULL::bigint, NULL::text[] WHERE false", probes.Count > 0 ? SiblingSql.Parameters(probes, ids) : []),
             ],

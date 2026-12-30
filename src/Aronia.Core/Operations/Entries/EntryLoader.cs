@@ -364,18 +364,36 @@ internal static partial class EntryLoader
     internal static DraftRow WithCurrentKeys(ContentTypeSchema type, DraftRow draft)
     {
         var part = type.Part(draft.Locale == PartRow.Invariant);
-        string Key(string key) => type.IsEarlierKey(key) && part.Fields.FirstOrDefault(f => f.ReadKeys.Contains(key)) is { } field ? field.Key : key;
+        string Key(string key)
+        {
+            if (part.FindField(key) is not null)
+            {
+                return key;
+            }
+            return type.FindByAlias(key) is { } field && part.FindField(field.Key) == field ? field.Key : key;
+        }
         if (draft.Data.Select(p => p.Key).Concat(draft.ChangedFields).All(k => Key(k) == k))
         {
             return draft;
         }
         JsonObject Renamed(JsonObject values)
         {
+            var entries = values.Select(p => (p.Key, Mapped: Key(p.Key), p.Value)).ToList();
             var result = new JsonObject();
             // Under its own key first: where both are there, that one counts, as it does when a field is read.
-            foreach (var (key, value) in values.OrderBy(p => Key(p.Key) == p.Key ? 0 : 1))
+            foreach (var (key, mapped, value) in entries)
             {
-                result.TryAdd(Key(key), value?.DeepClone());
+                if (mapped == key)
+                {
+                    result.TryAdd(mapped, value?.DeepClone());
+                }
+            }
+            foreach (var (key, mapped, value) in entries)
+            {
+                if (mapped != key)
+                {
+                    result.TryAdd(mapped, value?.DeepClone());
+                }
             }
             return result;
         }
