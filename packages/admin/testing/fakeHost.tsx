@@ -25,6 +25,8 @@ export interface Call {
   file: string | null;
   /** The Aronia-Confirm-Token header, when the call sent one. */
   confirmToken: string | null;
+  /** The request outlives the page that makes it. */
+  keepalive?: true;
 }
 
 /**
@@ -118,6 +120,7 @@ export function fakeHost(answers: Handler, { user = OLA, signedIn }: SignedIn = 
       idempotencyKey: new Headers(init?.headers).get("idempotency-key"),
       file: init?.body instanceof FormData ? ((init.body.get("file") as File | null)?.name ?? null) : null,
       confirmToken: new Headers(init?.headers).get("aronia-confirm-token"),
+      ...(init?.keepalive ? { keepalive: true as const } : {}),
     };
     calls.push(call);
     if (url.pathname === "/auth/session/token") {

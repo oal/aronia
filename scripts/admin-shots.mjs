@@ -9370,6 +9370,32 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await shoot(i, "moved-while-open-en-light-desktop");
   // Opened while the tab works in another changeset, such a page opens where it is: moved there, made there, or only in the shared draft.
   const other = (await asDev("POST", "changesets", { title: "Plans for the spring" })).id;
+  // She types in a new page and closes the tab at once, saying yes to the browser's question: the words are there when she opens it again.
+  const spring = (await asDev("POST", "changesets", { title: "New in the spring" })).id;
+  for (const [where, layer] of [["the shared draft", null], ["a changeset", spring]]) {
+    const id = await newPage(`boot-news-${layer === null ? "shared" : "changeset"}`, "News about boots", layer ? { changeset: layer } : {});
+    const address = `${host}/admin/entries/${id}?locale=en&mode=edit${layer ? `&changeset=${layer}` : ""}`;
+    for (const words of ["First words, and gone.", "More words, and gone again."]) {
+      const tab = await i.context().newPage();
+      await tab.goto(address);
+      await openDrawer(tab);
+      const field = tab.locator('[data-path="summary"] :is(input, textarea)').first();
+      await field.waitFor({ timeout: 15_000 });
+      await tab.waitForLoadState("networkidle").catch(() => {});
+      tab.on("dialog", (d) => void d.accept());
+      await field.fill(words);
+      await Promise.all([tab.waitForEvent("close", { timeout: 10_000 }), tab.close({ runBeforeUnload: true })]);
+      const again = await i.context().newPage();
+      await again.goto(address);
+      await openDrawer(again);
+      const shows = again.locator('[data-path="summary"] :is(input, textarea)').first();
+      await shows.waitFor({ timeout: 15_000 });
+      if ((await shows.inputValue()) !== words) fail(`what she typed in a new page in ${where} as she closed the tab is gone: ${JSON.stringify(await shows.inputValue())}`);
+      await again.close();
+    }
+  }
+  await asDev("POST", `changesets/${spring}/abandon`, {});
+  ok("what is typed in a new page as the tab is closed is there when it is opened again, in the shared draft and in a changeset");
   const workshop = await newPage("boot-workshop", "Learn to mend boots", { changeset: mending });
   const polish = await newPage("boot-polish", "Polish your boots");
   for (const [id, heading, layer, says] of [

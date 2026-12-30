@@ -44,7 +44,7 @@ interface Options {
 }
 
 function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, onlyShared = false, closed = false, change, drafts = change ? [] : [null] }: Options = {}) {
-  const now = { fails: false, state, returned, entries: onlyShared ? [] : [INSIDE], asked: state !== "open" || returned, moved, onlyShared, live };
+  const now = { fails: false, hangs: false, state, returned, entries: onlyShared ? [] : [INSIDE], asked: state !== "open" || returned, moved, onlyShared, live };
   const me: Json = { kind: "user", id: "ola@example.com", client: ADMIN_CLIENT, name: "Ola Nordmann" };
   const kari: Json = { kind: "user", id: "kari@example.com", client: ADMIN_CLIENT, name: "Kari Nordmann" };
   const view = (): Json => ({
@@ -77,6 +77,8 @@ function host({ state = "in_review", returned = false, live = true, may = operat
   const fake = fakeHost((call: Call) => {
     const url = new URL(call.path, "https://cms.example.com");
     const path = url.pathname.slice(BASE.length);
+    // Nothing that is only asked comes back any more: the tab is closing.
+    if (now.hangs && call.method === "GET") return new Promise<never>(() => {});
     if (path === "/access") return { status: 200, body: accessOf({ operations: may, approve: false, publishDirectly: false }) };
     if (path === "/schema") return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
     if (path === `/changesets/${OTHER}`) return { status: 200, body: other() };
@@ -580,4 +582,56 @@ it("says once, with its name, that a changeset that couldn't be read was sent me
   await waitFor(() => expect(saved).toEqual([{ entry: OUTSIDE, layer: null }]), { timeout: 5000 });
   await waitFor(() => expect(screen.getByTestId("editor-carried").textContent).toContain("“Summer news” was sent for approval before your last words were saved"));
   expect(screen.queryByTestId("working-left")).toBeNull();
+});
+
+describe("closing the tab right after typing in a page that was never on the site", () => {
+  const hide = () => {
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  afterEach(() => void Reflect.deleteProperty(document, "visibilityState"));
+  const type = async (layer: string | null, options: Options) => {
+    const all = host({ live: false, ...options });
+    renderAt(`/admin/entries/${INSIDE}?mode=edit${layer === null ? "" : `&changeset=${layer}`}`, all.fake);
+    const field = await heading();
+    // What the form reads as it opens has come.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return { ...all, change: (value: string) => fireEvent.change(field, { target: { value } }) };
+  };
+
+  it.each([
+    ["the shared draft", null, { onlyShared: true, state: "open" }],
+    ["an open changeset", SENT, { created: true, state: "open" }],
+    ["a request it is in", SENT, { created: true, state: "in_review" }],
+  ] as const)("writes at once in %s, before anything else answers", async (_, layer, options) => {
+    const { now, saved, change, fake } = await type(layer, options);
+    now.hangs = true;
+    change("Opening hours in May");
+    hide();
+    await waitFor(() => expect(saved).toEqual([{ entry: INSIDE, layer }]), { timeout: 500 });
+    // The browser cancels an ordinary request as its tab closes.
+    expect(fake.calls.filter((c) => c.method === "PATCH").map((c) => c.keepalive)).toEqual([true]);
+  });
+
+  it("writes what an autosave was still asking about", async () => {
+    const { now, saved, change, fake } = await type(null, { onlyShared: true, state: "open" });
+    now.hangs = true;
+    const asked = () => fake.calls.filter((c) => c.path.endsWith("/drafts")).length;
+    const before = asked();
+    change("Opening hours in May");
+    await waitFor(() => expect(asked()).toBe(before + 1), { timeout: 3000 });
+    expect(saved).toEqual([]);
+    hide();
+    await waitFor(() => expect(saved).toEqual([{ entry: INSIDE, layer: null }]), { timeout: 500 });
+  });
+
+  it("asks once for the saves that follow each other", async () => {
+    const { saved, change, fake } = await type(null, { onlyShared: true, state: "open" });
+    const before = fake.calls.filter((c) => c.path.endsWith("/drafts")).length;
+    for (const [i, value] of ["Opening hours in May", "Opening hours in June"].entries()) {
+      change(value);
+      await waitFor(() => expect(saved).toHaveLength(i + 1), { timeout: 3000 });
+    }
+    expect(fake.calls.filter((c) => c.path.endsWith("/drafts")).length).toBe(before + 1);
+  });
 });

@@ -113,6 +113,11 @@ export class FormSaving {
     await Promise.all(this.sessions.map((s) => s.flush()));
   }
 
+  /** As the page is hidden or going away (`EditorSession.flushLeaving`). */
+  async flushLeaving(): Promise<void> {
+    await Promise.all(this.sessions.map((s) => s.flushLeaving()));
+  }
+
   async saved(): Promise<boolean> {
     await this.flush();
     return !this.unsaved;

@@ -49,6 +49,19 @@ describe("createAuthoringClient", () => {
     expect(sent).toEqual([null, "ct_1"]);
   });
 
+  it("lets a call outlive its page where asked, unless the browser would refuse its size", async () => {
+    const sent: (boolean | undefined)[] = [];
+    const client = createAuthoringClient({
+      token: () => "t",
+      fetch: async (_url, init) => {
+        sent.push(init?.keepalive);
+        return new Response("{}", { status: 200 });
+      },
+    });
+    for (const [text, keepalive] of [["Short", false], ["Short", true], ["å".repeat(40_000), true]] as const) await client.call("changesets.reject", { changeset: "c1", comment: text }, { keepalive });
+    expect(sent).toEqual([undefined, true, undefined]);
+  });
+
   it("sends the bearer token, refreshes once on 401, and throws the problem with its extensions", async () => {
     const seen: { url: string; auth: string | null }[] = [];
     let token = "old";

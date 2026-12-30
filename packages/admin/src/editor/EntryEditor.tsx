@@ -483,7 +483,7 @@ function Editor({
   const readChangeset = useReadChangeset();
   const frame = useEditorFrame();
   const { channel, announce, setChrome, drawer, away } = frame;
-  const [session] = useState(() => new EditorSession(api, target, initial, { ...sessionOptions(model, type), takes: async (changeset, id) => takesEntry(await readChangeset(changeset), id, id === target.entry ? working.chosen.current : null), me: auth.info?.user.id ?? null, lostNote: t("conflict.lostNote") }));
+  const [session] = useState(() => new EditorSession(api, target, initial, { ...sessionOptions(model, type), opened: true, takes: async (changeset, id) => takesEntry(await readChangeset(changeset), id, id === target.entry ? working.chosen.current : null), me: auth.info?.user.id ?? null, lostNote: t("conflict.lostNote") }));
   const [saving] = useState(() => new FormSaving(api, { session, model, type }));
   useSyncExternalStore(saving.subscribe, saving.getVersion, saving.getVersion);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
@@ -545,7 +545,7 @@ function Editor({
   // Written at once when the tab is hidden (switching away, closing): the timer may not get its second.
   useEffect(() => {
     const onHide = () => {
-      if (document.visibilityState === "hidden") void saving.flush();
+      if (document.visibilityState === "hidden") void saving.flushLeaving();
     };
     document.addEventListener("visibilitychange", onHide);
     return () => document.removeEventListener("visibilitychange", onHide);
