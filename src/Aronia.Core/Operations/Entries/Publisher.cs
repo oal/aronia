@@ -1158,52 +1158,46 @@ internal static class Publisher
         /// Where a page sits in the tree after this publish, before its own placement is written: its future parent's path
         /// (the parent may still have a stored path from before a move of one of its ancestors in this publish).
         /// </summary>
-        public ValueTask<string?> FutureTreePathAsync(OperationContext ctx, Guid entryId, CancellationToken ct) =>
-            FutureTreePathAsync(ctx, entryId, [], ct);
-
-        private async ValueTask<string?> FutureTreePathAsync(OperationContext ctx, Guid entryId, HashSet<Guid> visiting, CancellationToken ct)
+        public async ValueTask<string?> FutureTreePathAsync(OperationContext ctx, Guid entryId, CancellationToken ct)
         {
-            if (_futureTreePaths.TryGetValue(entryId, out var known))
+            // Up to a page whose path is known, then down again: a page of this publish adds its own ID to the path of its
+            // future parent, any other page what its stored path has below its nearest ancestor in the publish.
+            var climbed = new List<(Guid Id, bool Moved, string Below)>();
+            var seen = new HashSet<Guid>();
+            string? path = null;
+            for (Guid? next = entryId; next is { } id;)
             {
-                return known;
-            }
-            if (!visiting.Add(entryId))
-            {
-                throw new InvalidOperationException($"The tree paths of entry '{entryId}' form a cycle while publishing.");
-            }
-            try
-            {
-                if (treeParents.TryGetValue(entryId, out var parent))
+                if (_futureTreePaths.TryGetValue(id, out path))
                 {
-                    var path = entryId.ToString();
-                    if (parent is { } above && await FutureTreePathAsync(ctx, above, visiting, ct).ConfigureAwait(false) is { } prefix)
-                    {
-                        path = prefix + "/" + path;
-                    }
-                    return _futureTreePaths[entryId] = path;
+                    break;
                 }
-                var placement = await PlacementAsync(ctx, entryId, ct).ConfigureAwait(false);
-                if (placement is null)
+                if (!seen.Add(id))
                 {
-                    return _futureTreePaths[entryId] = null;
+                    throw new InvalidOperationException($"The tree paths of entry '{id}' form a cycle while publishing.");
                 }
-                var segments = placement.TreePath.Split('/');
-                for (var i = segments.Length - 1; i >= 0; i--)
+                if (treeParents.TryGetValue(id, out next))
                 {
-                    if (!Guid.TryParse(segments[i], out var ancestor) || !treeParents.ContainsKey(ancestor))
-                    {
-                        continue;
-                    }
-                    var above = await FutureTreePathAsync(ctx, ancestor, visiting, ct).ConfigureAwait(false);
-                    var rest = string.Join('/', segments.Skip(i + 1));
-                    return _futureTreePaths[entryId] = above is null ? null : rest.Length == 0 ? above : above + "/" + rest;
+                    climbed.Add((id, true, id.ToString()));
+                    continue;
                 }
-                return _futureTreePaths[entryId] = placement.TreePath;
+                path = (await PlacementAsync(ctx, id, ct).ConfigureAwait(false))?.TreePath;
+                var segments = path?.Split('/') ?? [];
+                var nearest = Array.FindLastIndex(segments, s => Guid.TryParse(s, out var ancestor) && treeParents.ContainsKey(ancestor));
+                if (nearest < 0)
+                {
+                    _futureTreePaths[id] = path;
+                    break;
+                }
+                climbed.Add((id, false, string.Join('/', segments.Skip(nearest + 1))));
+                (next, path) = (Guid.Parse(segments[nearest]), null);
             }
-            finally
+            for (var i = climbed.Count - 1; i >= 0; i--)
             {
-                visiting.Remove(entryId);
+                var (id, moved, below) = climbed[i];
+                path = path is not null ? path + "/" + below : moved ? below : null;
+                _futureTreePaths[id] = path;
             }
+            return path;
         }
 
         public async ValueTask UpsertPlacementAsync(OperationContext ctx, PlacementRow placement, PlacementRow? stored, CancellationToken ct)
