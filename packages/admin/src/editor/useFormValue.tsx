@@ -11,7 +11,7 @@ import { errorText } from "../api.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { useI18n } from "../i18n/i18n.js";
 import { pointerLabel, pointerToPath } from "../model/problems.js";
-import { rightsFor, writesShared } from "../model/rights.js";
+import { readOnlyFieldsOf } from "../model/rights.js";
 import { slugify } from "../model/slug.js";
 import { builtInEditors } from "./builtins.js";
 import type { ChangedFields, EntryTitle, FormContextValue, TranslationView, UploadedBlob } from "./context.js";
@@ -154,12 +154,7 @@ export function useFormValue({
   // Fields whose permission the actor lacks: kept while the access and the entry are the same, so a row's memo compare
   // sees the same set.
   const readOnlyFields = useMemo(
-    () =>
-      new Set([
-        ...(access.data?.sites.find((s) => s.site === sys.site)?.types.find((ty) => ty.type === type.key)?.readOnlyFields ?? []),
-        // A grant limited to locales writes the variant, not the fields every locale shares.
-        ...(type.localized && !writesShared(rightsFor(access.data, sys.site, type.key, sys.rights)) ? type.fields.filter((f) => !f.localized).map((f) => f.key) : []),
-      ]),
+    () => readOnlyFieldsOf(access.data, type, sys.site, sys.rights),
     [access.data, type, sys.site, sys.rights],
   );
 

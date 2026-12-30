@@ -47,6 +47,7 @@ export function Bar({ ref, crumbs, panelOpen, onTogglePanel, toggleRef, waits = 
         onClick={onTogglePanel}
         data-testid="panel-toggle"
       >
+        <Icon name="menu" className="bar-panel-menu" />
         <Mark />
         {waiting !== null ? (
           <span className="bar-waiting" aria-hidden="true" data-testid="panel-waiting">

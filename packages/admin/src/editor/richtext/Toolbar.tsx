@@ -46,11 +46,13 @@ export interface ToolbarProps {
   toolbarRef: RefObject<HTMLDivElement | null>;
   onLink: () => void;
   onInsertComponent: (type: string) => void;
+  /** The field a picture goes in, as the text takes none, and the way there; null where the entry has none. Named in Insert, where the text has one. */
+  picture?: { label: string; go: () => void } | null;
   /** What stands between the tools and undo. */
   aside?: ReactNode;
 }
 
-export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, onLink, onInsertComponent, aside }: ToolbarProps) {
+export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, onLink, onInsertComponent, picture = null, aside }: ToolbarProps) {
   const { t } = useI18n();
   const [active, setActive] = useState<string | null>(null);
   const s = useEditorState({
@@ -214,6 +216,7 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
                 data-testid="rt-insert-menu"
                 onAction={(key) => {
                   const k = String(key);
+                  if (k === "picture") return void requestAnimationFrame(() => requestAnimationFrame(() => picture?.go()));
                   if (k === "table") editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
                   else if (k === "rule") editor.chain().focus().setHorizontalRule().run();
                   else return onInsertComponent(k.slice("component:".length));
@@ -235,6 +238,17 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
                   <MenuItem id="rule" className="menu-item">
                     {t("rt.horizontalRule")}
                   </MenuItem>
+                ) : null}
+                {picture !== null ? (
+                  <>
+                    <Separator className="menu-separator" />
+                    <MenuItem id="picture" className="menu-item" textValue={t("rt.insert.picture")}>
+                      <span className="menu-item-text">
+                        <span>{t("rt.insert.picture")}</span>
+                        <span className="menu-item-detail">{t("rt.insert.picture.field", { field: picture.label })}</span>
+                      </span>
+                    </MenuItem>
+                  </>
                 ) : null}
               </Menu>
             </Popover>

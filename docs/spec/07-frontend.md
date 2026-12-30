@@ -333,7 +333,8 @@ sent before, so packages and admins of different versions work together. Both si
 | `aronia:highlight` | admin | outline a field, or `entry: null` for none |
 | `aronia:fields` | admin | which of the form's fields can be edited in place, with labels and texts in the admin's language |
 | `aronia:patch` | admin | a plain text field changed from `previous` to `value` |
-| `aronia:browse` | admin | whether the person browses, again after each `aronia:ready` |
+| `aronia:browse` | admin | whether the person browses, again after each `aronia:ready`, and `offer` when the admin takes offers |
+| `aronia:offer` | page | text double-clicked while browsing, or null when it ends |
 | `aronia:point` | both | choose one region without following links or editing |
 | `aronia:opened` | admin | which field is open over the page |
 | `aronia:outline`, `aronia:scrollTo` | admin | what to outline and show, when comparing |
@@ -381,7 +382,7 @@ In the admin's pane, preview responses carry each field's address hidden in its 
 
 ### Editing on the page
 
-On the admin's stage the page follows the form as an editor types, and plain text can be edited on the page. Both go through the admin's editor session. **The site never writes, and its token stays read-only** ([13](13-admin.md#on-the-page)).
+On the admin's stage the page follows the form as an editor types, and plain text can be edited on the page. Both go through the admin's editor session. **The site never writes, and its token is read-only** ([13](13-admin.md#on-the-page)).
 
 **From the form to the page.** A patch replaces a marked text only where it holds the field's previous value and nothing else. A cut, formatted or combined text waits for the server's render after the autosave.
 
@@ -390,29 +391,31 @@ On the admin's stage the page follows the form as an editor types, and plain tex
 - A double-click, or Enter on a focused region, edits in place. A region can be edited when it holds exactly the field's text, the field is in the last `aronia:fields` and the entry is the form's. A press on another entry's field is a focus, and the admin says whose it is.
 - Enter or leaving commits, and Escape cancels. In a field with several lines Enter is a new line, and Ctrl or Cmd with Enter commits.
 - **One edit at a time, bound to its field.** `start` and `input` need the person's activation in the frame. `commit` and `cancel` don't, since none is left after leaving the frame, but they write only while the field holds what the page last set. Typing in the form since then wins.
-- **The accepted risk:** a script on the site can type into the field a person is editing there, while they edit it. It writes drafts only, visibly in the form, and the history can undo it.
+- **The accepted risk:** a script on the site can type into the field a person is editing there, visibly. It writes drafts only, and the history can undo it.
 - An edit ends, cancelled, when the page or the form goes to something else, when the field is no longer offered and when a render removes its element. Refreshes wait while a region is edited, and one follows.
 
 **Pointing.** While the admin asks for it (`aronia:point`), the next region chosen is sent as a focus, and no link is followed and no edit starts. Escape ends it on both sides.
 
-**Links.** A plain click follows a link, as on the site. Nearly every link sits in a region, so the page couldn't be browsed otherwise. Alt-click or Alt+Enter opens a region's field, and a hint over the link says so. A link's text isn't edited in place.
+**Links.** A plain click follows a link, as on the site. Alt-click or Alt+Enter opens a region's field, and a hint over the link says so. A link's text isn't edited in place.
 
-**A click's focus is sent at once, and the admin waits** 500 ms for a second click where the field can be edited in place. If the frame waited, the click might no longer count as the person's when the message arrives.
+**A click's focus is sent at once, and the admin waits** 500 ms for a second click where the field can be edited in place. If the frame waited, the click's activation could lapse.
 
 ### Fields opened over the page
 
-In the admin's Edit mode a field that isn't plain text opens beside its region ([13](13-admin.md#fields-over-the-page)). The overlay says what the person asked for and where the region is. The admin draws the field and writes. The feature is `open`.
+In the admin's Edit mode a field that isn't plain text opens beside its region ([13](13-admin.md#fields-over-the-page)). The overlay says where the region is, and the admin draws the field and writes. The feature is `open`.
 
 - The admin offers it in `aronia:fields`: with `"double"` a double-click or Enter opens it, with `"tap"` (a phone) a tap does, and nothing is edited in place.
-- The page keeps saying where the region is as it moves, with a null `rect` while it doesn't show. It also says when the person clicked outside every region or pressed Escape, and the admin decides what that means.
-- **On a phone** there is no Alt-click, so the first tap on a link that holds one of the page's own fields selects the field, and the next follows the link. Other links are followed at once, so menus work as on the site.
+- The page says where the region is as it moves, with a null `rect` while it doesn't show, and when the person clicked outside every region or pressed Escape. The admin decides what that means.
+- **On a phone** the first tap on a link that holds one of the page's own fields selects the field, and the next follows the link. Other links are followed at once.
 - An image, a link, a list or a whole formatted text opens only where an element is marked with `editable()`.
 
 ### Browsing the page
 
-In the admin's **Browse** mode ([13](13-admin.md#modes)) the previewed page works as it does on the site: no region is outlined under the pointer, a click does what the page does with it, and no focus is sent. The feature is `browse`. A region the admin highlights is still outlined, and pointing for the assistant works in every mode.
+In **Browse** ([13](13-admin.md#modes)) the page works as on the site: no region is outlined under the pointer, a click is the page's, and no focus is sent. The feature is `browse`. Highlights and pointing still work.
 
-With an older overlay the admin ignores its focus messages and sends no fields, so nothing is edited while browsing.
+**A double-click on a field's text is offered, not opened** (the feature `offer`). The page sends the field and the caret, and the admin draws **Edit this** beside the word if the person may edit the field. A link or a button offers nothing. A scroll, another press or Escape ends the offer.
+
+An older overlay's focus messages are ignored while browsing.
 
 ### Field hints
 
