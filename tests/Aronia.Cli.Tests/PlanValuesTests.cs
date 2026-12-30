@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Cli.Content;
+using Aronia.Cli.Host;
 using Aronia.Cli.Manifest;
+using Aronia.Cli.Output;
 using Aronia.Cli.Plans;
 
 namespace Aronia.Cli.Tests;
@@ -29,6 +31,8 @@ public sealed class PlanValuesTests
                     new ManifestField { Key = "price", Kind = "decimal" },
                     new ManifestField { Key = "label", Kind = "text", RenamedFrom = ["oldLabel"] },
                     new ManifestField { Key = "body", Kind = "richText" },
+                    new ManifestField { Key = "link", Kind = "link" },
+                    new ManifestField { Key = "links", Kind = "list", Item = new ManifestItem { Kind = "link" } },
                 ],
                 Computed = [new ManifestField { Key = "oldLabel", Kind = "text" }],
             },
@@ -60,15 +64,42 @@ public sealed class PlanValuesTests
         Assert.Null(shaped["fields"]!["oldLabel"]);
     }
 
-    private static PlanValueMapper Mapper(string folder = "/plan", string? homeId = null)
+    private const string EntryId = "11111111-1111-1111-1111-111111111111";
+    private const string AssetId = "22222222-2222-2222-2222-222222222222";
+
+    private static PlanValueMapper Mapper(string folder = "/plan", string? homeId = null, Aronia.Cli.Host.Connection? connection = null)
     {
         var references = new PlanImages.References(
             new Dictionary<string, IReadOnlyList<JsonObject>>(), new Dictionary<JsonObject, IReadOnlyList<string>>(),
             new Dictionary<JsonObject, string?>(), new Dictionary<string, IReadOnlyList<string>>());
         return new PlanValueMapper(new PlanValueMapper.Context(
             Schema, folder, "plan.yaml", new PlanLinks(_ => Guid.Empty, _ => null), references, new HashSet<JsonNode>(),
-            key => key == "home" && homeId is not null ? homeId : key,
-            homeId is null ? new Dictionary<string, string>() : new Dictionary<string, string> { [homeId] = "home" }, Connection: null!, new HashSet<string>()));
+            key => key switch
+            {
+                "home" when homeId is not null => homeId,
+                "asset:dot" => AssetId,
+                _ => key,
+            },
+            homeId is null ? new Dictionary<string, string> { [AssetId] = "asset:dot" } : new Dictionary<string, string> { [homeId] = "home", [AssetId] = "asset:dot" },
+            Connection: connection!, new HashSet<string>()));
+    }
+
+    private static ManifestField Field(string key) => PlanRules.Current(Schema.Types[0].Fields, key)!;
+
+    private static Connection StubConnection(string folder, out CliOutput output)
+    {
+        var context = new CliContext
+        {
+            Out = TextWriter.Null,
+            Error = TextWriter.Null,
+            IsTerminal = false,
+            WorkingDirectory = folder,
+            GetEnvironmentVariable = name => name == "ARONIA_CONFIG_DIR" ? Path.Combine(folder, ".config") : null,
+        };
+        output = new CliOutput(context, OutputFormat.Json);
+        var connection = Connection.Open(context, output, "http://localhost:5999");
+        connection.Client.Token = "test";
+        return connection;
     }
 
     /// <summary>What the export writes for a plan's value when the host has <paramref name="stored"/>.</summary>
@@ -153,6 +184,168 @@ public sealed class PlanValuesTests
         var price = written!["content"]![0]!["attrs"]!["fields"]!["price"]!.ToJsonString();
         Assert.Equal(JsonNode.Parse(stored)!.ToJsonString(), price);
         Assert.DoesNotContain(beforeValue, written.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // A link field takes url for both kinds and locale for an internal link; the host drops them.
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "kind": "external", "href": "https://example.com/a", "url": "https://example.com/a" }""", true)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "kind": "external", "href": "https://example.com/a", "locale": "nb" }""", false)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "kind": "external", "href": "https://example.com/a", "locale": null }""", false)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "kind": "external" }""", false)]
+    [InlineData("""{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111", "anchor": "intro", "query": "tab=2" }""",
+        """{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111", "anchor": "#intro", "query": "?tab=2", "url": "https://example.com/a#intro", "locale": "nb" }""", true)]
+    [InlineData("""{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111" }""",
+        """{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111", "title": "Refused" }""", false)]
+    [InlineData("""{ "kind": "external", "href": "mailto:kari@example.com" }""",
+        """{ "kind": "external", "href": "mailto:kari@example.com", "url": "mailto:kari@example.com" }""", true)]
+    [InlineData("""{ "kind": "external", "href": "#top" }""", """{ "kind": "external", "href": "#top" }""", true)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""",
+        """{ "kind": "external", "href": "javascript:alert(1)" }""", false)]
+    public void A_link_field_plan_value_stays_only_where_apply_takes_it(string stored, string before, bool stays)
+    {
+        var written = Exported(stored, before, Field("link"));
+
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(stays ? before : stored), written), written?.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("""[{ "kind": "external", "href": "https://example.com/a" }]""",
+        """[{ "kind": "external", "href": "https://example.com/a", "url": "https://example.com/a" }]""",
+        """[{ "kind": "external", "href": "https://example.com/a", "url": "https://example.com/a" }]""")]
+    [InlineData("""[{ "kind": "external", "href": "https://example.com/a" }]""",
+        """[{ "kind": "external", "href": "https://example.com/a", "locale": "nb" }]""",
+        """[{ "kind": "external", "href": "https://example.com/a" }]""")]
+    [InlineData("""[{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111" }]""",
+        """[{ "kind": "internal", "ref": { "$key": "home" }, "title": "Refused" }]""",
+        """[{ "kind": "internal", "ref": { "$key": "home" } }]""")]
+    [InlineData("""[{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111" }]""",
+        """[{ "kind": "internal", "ref": { "$key": "home" }, "url": "https://example.com/a", "locale": "nb" }]""",
+        """[{ "kind": "internal", "ref": { "$key": "home" }, "url": "https://example.com/a", "locale": "nb" }]""")]
+    public void A_list_of_links_stays_only_where_apply_takes_it(string stored, string before, string expected)
+    {
+        var written = Mapper(homeId: EntryId).MapField(JsonNode.Parse(stored), JsonNode.Parse(before), beforePresent: true, Field("links"), "/steps/0");
+
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(expected), written), written?.ToJsonString());
+    }
+
+    private static JsonObject LinkText(JsonObject attrs) => new()
+    {
+        ["type"] = "text",
+        ["text"] = "Hello",
+        ["marks"] = new JsonArray(
+            new JsonObject { ["type"] = "underline" },
+            new JsonObject { ["type"] = "link", ["attrs"] = attrs.DeepClone() }),
+    };
+
+    private static JsonObject LinkDocument(JsonObject attrs) => Paragraph(LinkText(attrs));
+
+    private static JsonObject ComponentLinkDocument(JsonObject attrs, JsonObject? bodyAttrs = null)
+    {
+        var fields = new JsonObject { ["link"] = attrs.DeepClone() };
+        if (bodyAttrs is not null)
+        {
+            fields["body"] = LinkDocument(bodyAttrs);
+        }
+        return new JsonObject
+        {
+            ["type"] = "doc",
+            ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+            ["content"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "component",
+                ["attrs"] = new JsonObject { ["key"] = "c1", ["componentType"] = "card", ["fields"] = fields },
+            }),
+        };
+    }
+
+    // Rich-text links allow url for an internal link only. A mark the host reads is kept as the plan wrote it.
+    public static IEnumerable<object[]> RichTextLinkCases()
+    {
+        yield return [new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/a" },
+            new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/a", ["url"] = "https://example.com/a" },
+            new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/a" }];
+        yield return [new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/a" },
+            new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/a", ["locale"] = "nb" },
+            new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/a" }];
+        yield return [new JsonObject { ["kind"] = "external", ["href"] = "mailto:kari@example.com" },
+            new JsonObject { ["kind"] = "external", ["href"] = "mailto:kari@example.com" },
+            new JsonObject { ["kind"] = "external", ["href"] = "mailto:kari@example.com" }];
+        yield return [new JsonObject { ["kind"] = "external", ["href"] = "#top" },
+            new JsonObject { ["kind"] = "external", ["href"] = "#top" },
+            new JsonObject { ["kind"] = "external", ["href"] = "#top" }];
+        yield return [new JsonObject { ["kind"] = "internal", ["ref"] = EntryId, ["anchor"] = "intro", ["query"] = "tab=2" },
+            new JsonObject { ["kind"] = "internal", ["ref"] = new JsonObject { ["$key"] = "home" }, ["anchor"] = "#intro", ["query"] = "?tab=2", ["url"] = "https://example.com/a#intro" },
+            new JsonObject { ["kind"] = "internal", ["ref"] = new JsonObject { ["$key"] = "home" }, ["anchor"] = "#intro", ["query"] = "?tab=2", ["url"] = "https://example.com/a#intro" }];
+        yield return [new JsonObject { ["kind"] = "internal", ["ref"] = AssetId },
+            new JsonObject { ["kind"] = "internal", ["ref"] = new JsonObject { ["$key"] = "asset:dot" }, ["url"] = "https://example.com/dot.png" },
+            new JsonObject { ["kind"] = "internal", ["ref"] = new JsonObject { ["$key"] = "asset:dot" }, ["url"] = "https://example.com/dot.png" }];
+        yield return [new JsonObject { ["kind"] = "internal", ["ref"] = EntryId },
+            new JsonObject { ["kind"] = "internal", ["ref"] = new JsonObject { ["$key"] = "home" }, ["locale"] = "nb" },
+            new JsonObject { ["kind"] = "internal", ["ref"] = new JsonObject { ["$key"] = "home" } }];
+        yield return [new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/a" },
+            new JsonObject { ["kind"] = "external", ["href"] = "javascript:alert(1)" },
+            new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/a" }];
+    }
+
+    [Theory]
+    [MemberData(nameof(RichTextLinkCases))]
+    public void A_rich_text_link_stays_only_where_apply_takes_it(JsonObject storedAttrs, JsonObject planAttrs, JsonObject expectedAttrs)
+    {
+        var mapper = Mapper(homeId: EntryId);
+        var written = mapper.MapField(LinkDocument(storedAttrs), LinkDocument(planAttrs), beforePresent: true, RichTextField(), "/steps/0");
+
+        Assert.True(JsonNode.DeepEquals(LinkDocument(expectedAttrs), written), written?.ToJsonString());
+    }
+
+    [Theory]
+    [MemberData(nameof(RichTextLinkCases))]
+    public void A_link_field_in_a_component_in_rich_text_follows_the_link_field_rule(JsonObject storedAttrs, JsonObject planAttrs, JsonObject expectedAttrs)
+    {
+        // A link field takes url for an external link too, and locale for an internal link, which the rich-text mark rule refuses.
+        var expected = (planAttrs["kind"]?.GetValue<string>() == "external" && planAttrs.ContainsKey("url") && !planAttrs.ContainsKey("locale"))
+            || (planAttrs["kind"]?.GetValue<string>() == "internal" && planAttrs.ContainsKey("locale") && !planAttrs.ContainsKey("title"))
+            ? planAttrs
+            : expectedAttrs;
+        var mapper = Mapper(homeId: EntryId);
+        var written = mapper.MapField(ComponentLinkDocument(storedAttrs), ComponentLinkDocument(planAttrs), beforePresent: true, RichTextField(), "/steps/0");
+
+        Assert.True(JsonNode.DeepEquals(ComponentLinkDocument(expected), written), written?.ToJsonString());
+    }
+
+    [Theory]
+    [MemberData(nameof(RichTextLinkCases))]
+    public void A_rich_text_inside_a_component_in_rich_text_follows_the_rich_text_link_rule(JsonObject storedAttrs, JsonObject planAttrs, JsonObject expectedAttrs)
+    {
+        var mapper = Mapper(homeId: EntryId);
+        var written = mapper.MapField(ComponentLinkDocument(new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/card" }, storedAttrs),
+            ComponentLinkDocument(new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/card" }, planAttrs), beforePresent: true, RichTextField(), "/steps/0");
+
+        Assert.True(JsonNode.DeepEquals(ComponentLinkDocument(new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/card" }, expectedAttrs),
+            written), written?.ToJsonString());
+    }
+
+    [Fact]
+    public void Replacing_a_link_apply_refuses_warns_what_was_left_out()
+    {
+        var folder = Directory.CreateTempSubdirectory("aronia-plan-values-").FullName;
+        try
+        {
+            using var connection = StubConnection(folder, out var output);
+            var mapper = Mapper(folder, connection: connection);
+            var stored = LinkDocument(new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/a" });
+            var plan = LinkDocument(new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/a", ["locale"] = "nb" });
+
+            var written = mapper.MapField(stored, plan, beforePresent: true, RichTextField(), "/steps/0");
+
+            Assert.True(JsonNode.DeepEquals(stored, written), written?.ToJsonString());
+            var warning = Assert.Single(output.Warnings);
+            Assert.Contains("/steps/0", warning.ToString(), StringComparison.Ordinal);
+            Assert.Contains("locale", warning.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     private static readonly string Mark = Stega.Encode("00000000-0000-0000-0000-000000000001:en:body");
