@@ -10,7 +10,10 @@ import { I18nProvider, isUiLanguage, type UiLanguage } from "./i18n/i18n.js";
 import { pickLanguage } from "./i18n/language.js";
 import type { Favicons } from "./model/favicons.js";
 import { FINISHED_STATES, readWorkingIn, writeWorkingIn } from "./model/workingIn.js";
-import { previewTemplateOf, previewsAnywhere } from "./model/site.js";
+import { isPerson, sameId, type ActorRef, type ChosenChangeset } from "./model/review.js";
+import { previewTemplateOf, previewsAnywhere, readLastSite, writeLastSite } from "./model/site.js";
+
+export { throughAgent } from "./model/review.js";
 import type { Session, SessionToken } from "./session.js";
 
 /** What every page uses: the session, the Authoring API client and the host's configuration. */
@@ -26,7 +29,7 @@ export interface AppServices {
   upload: Uploader;
   /** Resolves a path the preview shows to its entry (the Query API with the pane's preview token); a test passes a fake. */
   resolvePreview: PreviewResolver;
-  /** Whether a version overlay's preview token still reads (the compare route's, M24-B2); a test passes a fake. */
+  /** Whether a version overlay's preview token still reads (the review's, M24-B2); a test passes a fake. */
   checkPreview: PreviewChecker;
   /** The assistant's endpoints (M22); a test passes the fake host's. */
   assistant: AssistantClient;
@@ -75,9 +78,14 @@ export function useAdminClient(): string | null {
   return useAccess().data?.actor.client ?? null;
 }
 
-/** Whether an actor acted through an agent or another app, not this admin. */
-export function throughAgent(actor: { client: string | null }, adminClient: string | null): boolean {
-  return actor.client !== null && actor.client !== adminClient;
+/**
+ * Whether an actor is this person, in the admin: the one rule for "yours" and "you". An agent acting for them, with their
+ * name, isn't.
+ */
+export function useIsMe(): (actor: ActorRef) => boolean {
+  const person = useSessionInfo()?.user.id ?? null;
+  const adminClient = useAdminClient();
+  return useCallback((actor: ActorRef) => isPerson(actor, person, adminClient), [person, adminClient]);
 }
 
 /** Whether the actor may run an operation at all; true while access.mine is unknown (the core decides). */
@@ -149,13 +157,14 @@ export interface SiteChoice {
   sites: AuthoringResult<"sites.list">["items"];
   /**
    * The site pages that work in one site use (the Content section, creating, a bare path, an entry without a site's
-   * preview): the one chosen in this tab, else (with "All sites") the last one chosen, else the first the person reads,
-   * else the first. Null until the sites are read (or with none).
+   * preview): the one chosen in this tab, else the open page's, else the last this person used on this device, else (with
+   * "All sites") the last one chosen, else the first the person reads, else the first. Null until the sites are read (or with none).
    */
   site: string | null;
   /**
-   * What lists follow (Home's panels, the Changesets list, the palette's search): the chosen site, or null for "All
+   * What lists follow (the Today tab, the Changesets list, Find): the chosen site, or null for "All
    * sites" (and with one site, whose lists need no filter, unless the host serves others the person's grants don't reach).
+   * Null too while the site is only followed: what waits on another site isn't left out before the person chose one.
    */
   scope: string | null;
   /** Whether "All sites" is chosen (only for someone who reads more than one site). */
@@ -164,6 +173,8 @@ export interface SiteChoice {
   mayChooseAll: boolean;
   /** Chooses a site, or null for "All sites". */
   setSite: (site: string | null) => void;
+  /** The site of the page that was opened: the tab goes there, unless "All sites" was chosen in it. */
+  follow: (site: string) => void;
   /**
    * Whether the choice is known (the sites read, and the person's access unless the tab chose one site): lists wait for
    * it, and so does Content, which shows a site's tree or the sites to choose from.
@@ -171,12 +182,13 @@ export interface SiteChoice {
   ready: boolean;
 }
 
-const SiteContext = createContext<SiteChoice>({ sites: [], site: null, scope: null, allSites: false, mayChooseAll: false, setSite: () => {}, ready: true });
+const SiteContext = createContext<SiteChoice>({ sites: [], site: null, scope: null, allSites: false, mayChooseAll: false, setSite: () => {}, follow: () => {}, ready: true });
 
 /**
- * The site switcher's choice, remembered per tab (sessionStorage). Until the tab chooses, "All sites" for a person whose
- * access reaches more than one site (access.mine's `sites`), else the first site they read. "All sites" is only ever
- * chosen for such a person: a tab that kept it for someone who now reads one site shows that site.
+ * The site switcher's choice, remembered per tab (sessionStorage). Until the tab chooses, the site of the page opened last
+ * in it, else the last one the person used on this device, else "All sites" for a person whose access reaches more than one
+ * (access.mine's `sites`) and the first site they read for others. "All sites" is only ever chosen for someone who reads
+ * several: a tab that kept it for someone who now reads one site shows that site.
  */
 function SiteProvider({ children }: { children: ReactNode }) {
   const { api } = useApp();
@@ -185,10 +197,26 @@ function SiteProvider({ children }: { children: ReactNode }) {
   const [stored, setStored] = useState<string | null>(readStoredSite);
   // The last site chosen, kept while "All sites" is (for pages that need one site).
   const [last, setLast] = useState<string | null>(() => (stored !== ALL_SITES ? stored : null));
+  const user = useSessionInfo()?.user.id ?? null;
+  const [followed, setFollowed] = useState<string | null>(null);
+  // As it was when the tab opened: another tab's choice since is that tab's.
+  const used = useMemo(() => readLastSite(user), [user]);
+  const latest = useRef({ stored, user });
+  latest.current = { stored, user };
   const setSite = useCallback((site: string | null) => {
     setStored(site ?? ALL_SITES);
-    if (site !== null) setLast(site);
     storeSite(site ?? ALL_SITES);
+    if (site === null) return;
+    setLast(site);
+    writeLastSite(latest.current.user, site);
+  }, []);
+  const follow = useCallback((site: string) => {
+    writeLastSite(latest.current.user, site);
+    if (latest.current.stored === ALL_SITES) return;
+    setFollowed(site);
+    if (latest.current.stored === null) return;
+    setStored(site);
+    storeSite(site);
   }, []);
   const items = useMemo(() => sites.data?.items ?? [], [sites.data]);
   const readable = useMemo(() => (access.data?.sites ?? []).map((s) => s.site).filter((id) => items.some((s) => s.id === id)), [access.data, items]);
@@ -196,13 +224,14 @@ function SiteProvider({ children }: { children: ReactNode }) {
   // All sites only for someone whose access reaches several sites (decided once access.mine is in): the default when the
   // tab hasn't chosen, and kept when it chose it.
   const mayChooseAll = several && readable.length > 1;
-  const allSites = mayChooseAll && (stored === ALL_SITES || stored === null);
-  const chosen = stored !== ALL_SITES ? stored : last;
+  const guess = [followed, used].find((id) => id !== null && readable.includes(id)) ?? null;
+  const allSites = mayChooseAll && (stored === ALL_SITES || (stored === null && guess === null));
+  const chosen = stored === ALL_SITES ? (last ?? guess) : (stored ?? guess);
   const site = items.find((s) => s.id === chosen)?.id ?? readable[0] ?? items[0]?.id ?? null;
   // Someone whose grants reach only one of several sites has nothing to switch between, but their lists still follow it.
-  const scope = allSites || !(several || sites.data?.limited === true) ? null : site;
+  const scope = allSites || (mayChooseAll && stored === null) || !(several || sites.data?.limited === true) ? null : site;
   const ready = sites.isFetched && (!several || access.isFetched || (stored !== null && stored !== ALL_SITES));
-  const value = useMemo(() => ({ sites: items, site, scope, allSites, mayChooseAll, setSite, ready }), [items, site, scope, allSites, mayChooseAll, setSite, ready]);
+  const value = useMemo(() => ({ sites: items, site, scope, allSites, mayChooseAll, setSite, follow, ready }), [items, site, scope, allSites, mayChooseAll, setSite, follow, ready]);
   return <SiteContext.Provider value={value}>{children}</SiteContext.Provider>;
 }
 
@@ -248,9 +277,12 @@ export interface WorkingIn {
   changeset: string | null;
   /**
    * Switches where this tab's edits go. An open form is asked first (it writes what isn't written yet, and asks the
-   * person when something still isn't saved); resolves whether the tab switched.
+   * person when something still isn't saved); resolves whether the tab switched. `asked`: when approval of the changeset
+   * was asked for, where the person could see that as they chose it.
    */
-  setChangeset: (changeset: string | null) => Promise<boolean>;
+  setChangeset: (changeset: string | null, asked?: string | null) => Promise<boolean>;
+  /** The changeset the person chose last, and the page they had open then. */
+  chosen: { current: ChosenChangeset | null };
   /**
    * Follows the address without asking (a link that names a changeset, once the form there has let it go). The
    * changeset is read first, as one restored when the admin starts is (`checking`).
@@ -261,12 +293,24 @@ export interface WorkingIn {
   /** A changeset a write was refused for as no longer open (`changesetNotOpen`), until the tab switches. */
   closed: string | null;
   noteClosed: (changeset: string) => void;
+  /** A published changeset the open form is leaving by itself, so nothing else is said of it. The form tells with `settle`. */
+  settling: string | null;
+  settle: (changeset: string | null) => void;
   /**
    * Whether the tab's changeset is still being read before it is used: one restored when the admin starts or followed
    * from an address, which the tab leaves for the shared draft when it is finished (published or abandoned).
    */
   checking: boolean;
-  /** The finished changeset the tab left that way, for the notice that says so once (until dismissed or a switch). */
+  /**
+   * Back to the shared draft from a changeset this person just scheduled, published or asked for approval of here: what
+   * they write next is saved there. Nothing when the tab works elsewhere, or the open form keeps it.
+   */
+  leave: (finished: ChangesetRecord) => Promise<void>;
+  /** The same without asking a form, where the tab works in it or not: the person came to an entry that was sent without, or their work went into it just now. False: the tab works in another changeset, and stays there. */
+  stepOut: (sent: ChangesetRecord) => boolean;
+  /** The open form went on in the shared draft by itself, as its changeset closed: the tab follows, and nobody is asked. */
+  goShared: () => void;
+  /** The changeset the tab left either way, for the notice that says so once (until dismissed or a switch). */
   left: ChangesetRecord | null;
   dismissLeft: () => void;
 }
@@ -274,11 +318,17 @@ export interface WorkingIn {
 const WorkingInContext = createContext<WorkingIn>({
   changeset: null,
   setChangeset: () => Promise.resolve(true),
+  chosen: { current: null },
   follow: () => {},
   guard: () => () => {},
   closed: null,
   noteClosed: () => {},
+  settling: null,
+  settle: () => {},
   checking: false,
+  leave: () => Promise.resolve(),
+  stepOut: () => false,
+  goShared: () => {},
   left: null,
   dismissLeft: () => {},
 });
@@ -287,16 +337,20 @@ const WorkingInContext = createContext<WorkingIn>({
  * The working-in switch's choice, remembered per tab (sessionStorage; without storage, until the page reloads). A
  * changeset the tab didn't choose while the admin was open (restored when it starts, or named by an address it
  * follows) is read first: a finished one isn't taken up again; the tab goes back to the shared draft and says so once.
- * While the person works in a changeset, nothing switches by itself: one that closes under them gets the alert
- * (`WorkingInClosed`).
+ * One the person schedules, publishes or asks for approval of here is left too (`leave`), and so is one that was sent when
+ * they come to an entry it doesn't change (`stepOut`). While they work in a changeset, nothing else switches by itself: one
+ * that closes under them gets a note (`WorkingInClosed`), but for an open form with something unsaved, or whose changeset was
+ * published, which goes on in the shared draft (`goShared`).
  */
 function WorkingInProvider({ children }: { children: ReactNode }) {
   const { api } = useApp();
   const [changeset, setState] = useState<string | null>(readWorkingIn);
   const [closed, setClosed] = useState<string | null>(null);
+  const [settling, settle] = useState<string | null>(null);
   const [unchecked, setUnchecked] = useState<string | null>(changeset);
   const [left, setLeft] = useState<ChangesetRecord | null>(null);
   const current = useRef(changeset);
+  const chosen = useRef<ChosenChangeset | null>(null);
   const guards = useRef<SwitchGuard[]>([]);
   const apply = useCallback((next: string | null) => {
     current.current = next;
@@ -313,11 +367,12 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
     [apply],
   );
   const setChangeset = useCallback(
-    async (next: string | null) => {
+    async (next: string | null, asked: string | null = null) => {
       if (next === current.current) return true;
       for (const check of [...guards.current]) {
         if (!(await check(next))) return false;
       }
+      chosen.current = next === null ? null : { changeset: next, entry: null, asked };
       apply(next);
       setUnchecked(null);
       setLeft(null);
@@ -331,6 +386,28 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
       guards.current = guards.current.filter((g) => g !== check);
     };
   }, []);
+  const leave = useCallback(
+    async (finished: ChangesetRecord) => {
+      if (sameId(current.current, finished.id) && (await setChangeset(null))) setLeft(finished);
+    },
+    [setChangeset],
+  );
+  const stepOut = useCallback(
+    (sent: ChangesetRecord) => {
+      if (current.current !== null) {
+        if (!sameId(current.current, sent.id)) return false;
+        follow(null);
+      }
+      setLeft(sent);
+      return true;
+    },
+    [follow],
+  );
+  const goShared = useCallback(() => {
+    apply(null);
+    setUnchecked(null);
+    setLeft(null);
+  }, [apply]);
   const noteClosed = useCallback((id: string) => setClosed(id), []);
   const dismissLeft = useCallback(() => setLeft(null), []);
   const checking = unchecked !== null && unchecked === changeset;
@@ -361,8 +438,8 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
     }
   }, [checking, check.isFetching, check.data, check.isError, apply]);
   const value = useMemo(
-    () => ({ changeset, setChangeset, follow, guard, closed, noteClosed, checking, left, dismissLeft }),
-    [changeset, setChangeset, follow, guard, closed, noteClosed, checking, left, dismissLeft],
+    () => ({ changeset, setChangeset, chosen, follow, guard, closed, noteClosed, settling, settle, checking, leave, stepOut, goShared, left, dismissLeft }),
+    [changeset, setChangeset, follow, guard, closed, noteClosed, settling, checking, leave, stepOut, goShared, left, dismissLeft],
   );
   return <WorkingInContext.Provider value={value}>{children}</WorkingInContext.Provider>;
 }

@@ -1,16 +1,16 @@
-// The preview pane beside the entry editor (M13-B) against the fake host: the site in an iframe through a preview token
+// The page on the entry's stage (M13-B) against the fake host: the site in an iframe through a preview token
 // for the form's layer, opened at the entry's page with the admin's origin in the link; a region clicked there focuses
-// its field (another locale's form opened at it), a field focused here outlines its regions there, both only with the
-// preview route's origin and the protocol's version; an entry without a page offers the pages that use it; a page the
-// person navigates to inside the frame is resolved in the token's stack and the editor follows it, the frame kept. On a wide
-// screen it is the Canvas layout's main area beside the inspector; narrower, or translating, it is a sheet the header's
-// Preview opens. The site is drawn at a device's width and scaled to fit. The pane holds no rule: the token, the site
-// and the core decide.
+// its field in the drawer (another locale's form opened at it), a field focused there outlines its regions, both only with
+// the preview route's origin and the protocol's version; an entry without a page offers the pages that use it; a page the
+// person navigates to inside the frame is resolved in the token's stack and the editor follows it, the frame kept. The
+// site is drawn at a device's width and scaled to fit. The stage holds no rule: the token, the site and the core decide.
+import { setAt } from "../src/model/patch.js";
 import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { ADDRESS_WAIT_MS } from "../src/editor/preview/pageEdits.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { accessOf, axeViolations, fakeHost, renderAt, type Call, type Json } from "./harness.js";
-import { markTarget } from "../src/editor/EntryEditor.js";
+import { accessOf, axeViolations, fakeHost, fromMenu, keepDrawer, renderAt, type Call, type Json } from "./harness.js";
+import { markTarget } from "../src/editor/reveal.js";
 import { writeWorkingIn } from "../src/model/workingIn.js";
 import { focusTarget } from "../src/editor/focusTarget.js";
 import { PreviewChannel, previewLink, SLOT_CLAIM_MS, SLOT_SETTLE_MS, SLOT_STORAGE_KEY, TAB_SLOT, TabSlot, tabSlot, type SlotChannel, type SlotPage } from "../src/editor/preview/link.js";
@@ -113,12 +113,23 @@ function notice(locale: string): Json {
   };
 }
 
-function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boolean; operations?: string[]; closed?: string; hostPerLocale?: boolean } = {}) {
+function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boolean; operations?: string[]; draft?: { address: string | null; needs?: string[] }; closed?: string; closedAs?: string; hostPerLocale?: boolean } = {}) {
   let written: { [key: string]: Json } = {};
   let revision = 2;
   let closedReads = 0;
+  // Never published: no `url`, and the address the core gives it for its drafted slug.
+  const asDrafted = (page: Json, address: string | null): Json => {
+    const { sys, ...rest } = page as { sys: { [key: string]: Json } };
+    return { ...rest, sys: { ...sys, status: "unpublished", url: null, address, ...(address === null && options.draft?.needs ? { addressNeeds: options.draft.needs } : {}), publishedAt: null, firstPublishedAt: null } };
+  };
   return fakeHost(async (call) => {
     const path = pathOf(call);
+    if (options.draft && path === `${BASE}/entries/${ID}`) {
+      const page = article("en") as { [key: string]: Json };
+      if (call.method === "GET") return { status: 200, body: asDrafted(page, options.draft.address) };
+      revision++;
+      return { status: 200, body: { entry: asDrafted({ ...page, sys: { ...(page["sys"] as object), revision }, fields: { ...(page["fields"] as object), ...(written = { ...written, ...((call.body as { set?: { [key: string]: Json } }).set ?? {}) }) } }, typeof written["slug"] === "string" ? `/news/2026/${written["slug"]}` : options.draft.address), warnings: [] } };
+    }
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
       if (options.refuse?.()) {
         return { status: 409, body: { type: "about:blank", title: "Conflict", status: 409, code: "conflict", reason: "draftLeased", detail: "Someone else is editing this.", errors: [{ pointer: "/set/heading", code: "draftLeased", message: "Kari is editing this." }] } };
@@ -126,7 +137,7 @@ function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boo
       written = { ...written, ...((call.body as { set?: { [key: string]: Json } }).set ?? {}) };
       revision++;
       const page = article("en") as { [key: string]: Json };
-      return { status: 200, body: { entry: { ...page, sys: { ...(page["sys"] as object), revision }, fields: { ...(page["fields"] as object), ...written } }, warnings: [] } };
+      return { status: 200, body: { entry: { ...page, sys: { ...(page["sys"] as object), revision }, fields: Object.entries(written).reduce((fields, [at, value]) => setAt(fields, at, value), page["fields"] as { [key: string]: Json }) }, warnings: [] } };
     }
     // The Query API, resolving a path in the preview token's stack.
     if (path === "/api/query/v1/sites/main/resolve") {
@@ -162,7 +173,7 @@ function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boo
     // A changeset published while the person works in it: open when the tab takes it up, published when read again,
     // and no preview token for it.
     if (options.closed && path === `${BASE}/changesets/${options.closed}`) {
-      const state = closedReads++ === 0 ? "open" : "published";
+      const state = closedReads++ === 0 ? "open" : (options.closedAs ?? "published");
       return { status: 200, body: { id: options.closed, title: "Spring campaign", description: null, state, kind: "manual", owner: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, createdAt: "2026-11-29T08:00:00Z", updatedAt: "2026-11-29T08:00:00Z", entries: [], changes: 0 } };
     }
     if (options.closed && path === `${BASE}/preview-tokens` && JSON.stringify(call.body).includes(options.closed)) {
@@ -185,14 +196,18 @@ function viewport(width: number) {
   (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height: 900 });
 }
 
-beforeEach(() => viewport(1440));
+beforeEach(() => {
+  viewport(1440);
+  // The fields beside the page, as a person who works with both has them.
+  keepDrawer();
+});
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
   localStorage.clear();
 });
 
-async function open(fake: ReturnType<typeof fakeHost>, path = `/admin/entries/${ID}?locale=en`, languages?: string[]) {
+async function open(fake: ReturnType<typeof fakeHost>, path = `/admin/entries/${ID}?locale=en&mode=edit`, languages?: string[]) {
   const { router } = renderAt(path, fake, { previewUrl: PREVIEW, ...(languages ? { browserLanguages: languages } : {}) });
   await screen.findByTestId("entry-editor");
   return router;
@@ -217,6 +232,11 @@ async function frame(): Promise<HTMLIFrameElement> {
 
 const siteOf = (iframe: HTMLIFrameElement) => windows.get(iframe)!;
 
+/** A region of another entry was pressed: the strip says whose it is, and leads there. */
+async function editOther(title: string) {
+  fireEvent.click(within(await screen.findByTestId("editor-other-entry")).getByRole("button", { name: `Edit ${title}` }));
+}
+
 /** A message from the site in the frame; `aronia:focus` follows a click there (the frame has the focus) unless `gesture: false`. */
 function fromSite(iframe: HTMLIFrameElement, data: Json, origin = SITE_ORIGIN, source: unknown = siteOf(iframe), gesture = true) {
   act(() => {
@@ -229,7 +249,7 @@ describe("the preview pane", () => {
   it("shows the site beside the form through a shared-drafts token, at the entry's page, naming the admin's origin", async () => {
     const fake = host();
     await open(fake);
-    expect(screen.getByTestId("entry-editor").getAttribute("data-layout")).toBe("canvas");
+    expect(screen.getByTestId("entry-editor").getAttribute("data-stage")).toBe("page");
     const iframe = await frame();
     const src = new URL(iframe.src);
     expect(src.origin).toBe(SITE_ORIGIN);
@@ -245,16 +265,16 @@ describe("the preview pane", () => {
     expect(iframe.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox");
     const created = fake.calls.find((c) => pathOf(c) === `${BASE}/preview-tokens`);
     expect(created?.body).toEqual({ site: "main", shared: true, language: "en" });
-    // The inspector's tabs: the form, problems and the entry's details; the preview's controls are labelled.
-    const inspector = screen.getByRole("tablist", { name: "Fields, problems and details" });
-    expect(within(inspector).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Fields", "Problems", "Details"]);
-    const toolbar = screen.getByRole("toolbar", { name: "Preview controls" });
-    const widths = within(toolbar).getByRole("radiogroup", { name: "Width" });
-    expect(within(widths).getAllByRole("radio").map((r) => r.getAttribute("aria-label"))).toEqual(["Desktop", "Tablet", "Phone"]);
-    for (const name of ["Reload the preview", "Open the preview in a new tab"]) expect(within(toolbar).getByRole("button", { name })).toBeTruthy();
-    // The preview is the main area: no Preview button to open it, and not a dialog.
-    expect(screen.queryByTestId("editor-preview-open")).toBeNull();
-    expect(screen.getByTestId("editor-canvas").getAttribute("role")).toBeNull();
+    // The drawer's tabs beside it; the view menu has what can be done with the page.
+    const drawer = screen.getByRole("tablist", { name: "Fields, problems and details" });
+    expect(within(drawer).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Fields", "Problems", "Details"]);
+    expect(screen.getByTestId("editor-canvas").hidden).toBe(false);
+    fromSite(iframe, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/hello" });
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "How the page is shown: Desktop" }));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getAllByRole("menuitemradio").map((r) => r.textContent)).toEqual(["Desktop", "Tablet", "Phone"]);
+    expect(within(menu).getAllByRole("menuitem").map((r) => r.textContent)).toEqual(["Reload the preview", "Open the preview in a new tab"]);
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -334,6 +354,7 @@ describe("the preview pane", () => {
     const iframe = await frame();
     await screen.findByRole("textbox", { name: /Headline/ });
     fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: AUTHOR, locale: "en", path: "name" });
+    await editOther("Ingrid");
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Name/ })), { timeout: 3000 });
     // A new page: the shell's move to its main heading would take the focus from the field.
     await new Promise((r) => setTimeout(r, 700));
@@ -365,15 +386,15 @@ describe("the preview pane", () => {
     expect(url(resolves()[1]!).searchParams.get("path")).toBe("/news/elsewhere");
     await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ARTICLE2}`)).toBe(true));
     // While it is read: the last form's frame stays, loading shows where the form goes, and the preview is untouched.
-    expect(screen.getByTestId("entry-editor").getAttribute("data-layout")).toBe("canvas");
-    const inspector = screen.getByTestId("editor-inspector");
-    expect(inspector.getAttribute("aria-busy")).toBe("true");
-    expect(within(inspector).getByRole("status").textContent).toContain("Loading");
+    expect(screen.getByTestId("entry-editor").getAttribute("data-stage")).toBe("page");
+    const drawer = screen.getByTestId("editor-drawer");
+    expect(within(drawer).getByRole("status").textContent).toContain("Loading");
+    expect(screen.getByTestId("editor-stage").getAttribute("aria-busy")).toBe("true");
     expect(screen.getByTestId("preview-frame")).toBe(iframe);
     release();
     await waitFor(() => expect((screen.getByRole("textbox", { name: /^Heading/ }) as HTMLInputElement).value).toBe("Elsewhere"));
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Elsewhere");
-    expect(inspector.getAttribute("aria-busy")).toBeNull();
+    expect(screen.getByTestId("editor-stage").getAttribute("aria-busy")).toBeNull();
     // The same frame, the same link: nothing loaded again, and no new token.
     expect(screen.getByTestId("preview-frame")).toBe(iframe);
     expect(iframe.src).toBe(src);
@@ -405,7 +426,7 @@ describe("the preview pane", () => {
     // A token renewal (the same page again) neither.
     fromSite(iframe, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/hello" });
     // Nor another page chosen in the pane.
-    fireEvent.click(screen.getByRole("button", { name: /Other pages/ }));
+    await fromMenu("preview-view", "preview-other-pages");
     fireEvent.click(within(await screen.findByTestId("preview-uses")).getAllByRole("button")[1]!);
     iframe = await frame();
     fromSite(iframe, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/elsewhere" });
@@ -426,9 +447,10 @@ describe("the preview pane", () => {
     const src = iframe.src;
     fromSite(iframe, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/hello" });
     fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: AUTHOR, locale: "en", path: "name" });
+    await editOther("Ingrid");
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Name/ })), { timeout: 3000 });
     // The page it was clicked on uses it: the frame stays there, picked in the page picker.
-    await waitFor(() => expect(screen.getByRole("button", { name: /Other pages/ })).toBeTruthy());
+    await waitFor(() => expect(iframe.title).toBe("Preview of Ingrid"));
     expect(screen.getByTestId("preview-frame")).toBe(iframe);
     expect(iframe.src).toBe(src);
   });
@@ -466,6 +488,10 @@ describe("the preview pane", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(patches()).toEqual([]);
     fromSite(iframe, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/hello", features: ["stega", "patch"] });
+    // What isn't saved yet is drawn on the page that loaded: the site renders what is saved.
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(post).toHaveBeenLastCalledWith({ type: "aronia:patch", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading", previous: "Hello", value: "Hello t" }, SITE_ORIGIN);
+    post.mockClear();
     // Keystrokes in one frame are one patch, from the value the field showed before the first.
     fireEvent.change(heading, { target: { value: "Hello th" } });
     fireEvent.change(heading, { target: { value: "Hello the" } });
@@ -530,13 +556,15 @@ describe("the preview pane", () => {
     // happy-dom lays nothing out: the stage gets a size, and choosing a device fits the frame to it again.
     Object.defineProperty(stage, "clientWidth", { configurable: true, get: () => 900 });
     Object.defineProperty(stage, "clientHeight", { configurable: true, get: () => 630 });
-    fireEvent.click(screen.getByRole("radio", { name: "Tablet" }));
-    await waitFor(() => expect(screen.getByTestId("preview-scale").textContent).toBe("768 px"));
+    await fromMenu("preview-view", "preview-device-tablet");
+    fireEvent.click(screen.getByTestId("preview-view"));
+    expect((await screen.findByTestId("preview-scale")).textContent).toBe("768 px");
     expect(sizer.style.getPropertyValue("--preview-width")).toBe("768px");
     expect(sizer.style.getPropertyValue("--preview-scale")).toBe("1");
     expect(sizer.style.getPropertyValue("--preview-height")).toBe("630px");
-    fireEvent.click(screen.getByRole("radio", { name: "Desktop" }));
-    await waitFor(() => expect(screen.getByTestId("preview-scale").textContent).toBe("1,280 px · shown at 70%"));
+    await act(async () => fireEvent.click(screen.getByTestId("preview-device-desktop")));
+    fireEvent.click(screen.getByTestId("preview-view"));
+    expect((await screen.findByTestId("preview-scale")).textContent).toBe("1,280 px · shown at 70%");
     expect(sizer.style.getPropertyValue("--preview-width")).toBe("1280px");
     expect(Number(sizer.style.getPropertyValue("--preview-scale"))).toBeCloseTo(900 / 1280);
     // The frame is the canvas's height divided by the scale, so the site scrolls inside it; the box around it (which
@@ -547,7 +575,7 @@ describe("the preview pane", () => {
     expect(localStorage.getItem("aronia:preview-device")).toBe("desktop");
   });
 
-  it("puts Check for problems on the Problems tab, and the inspector's tabs move with the arrow keys", async () => {
+  it("puts Check for problems on the Problems tab, and the drawer's tabs move with the arrow keys", async () => {
     const fake = host();
     await open(fake);
     await frame();
@@ -563,7 +591,7 @@ describe("the preview pane", () => {
     expect(screen.getByTestId("preview-frame")).toBeTruthy();
   });
 
-  it("offers the pages that use an entry without a page of its own, and opens one", async () => {
+  it("opens the one page that uses an entry without a page of its own", async () => {
     const use = (from: string, title: string, path: string | null, changeset: string | null = null): Json => ({
       from: { id: from, type: "article", sys: { title, url: path } },
       to: { id: AUTHOR, type: "author", sys: { title: "Ingrid", url: null } },
@@ -577,13 +605,9 @@ describe("the preview pane", () => {
     });
     const fake = host({ uses: [use(ID, "Hello", "/news/hello"), use(ID, "Hello", "/news/hello"), use(ARTICLE2, "Elsewhere", "/news/elsewhere", "0195-other-changeset"), use(ARTICLE2, "Unpublished", null)] });
     await open(fake, `/admin/entries/${AUTHOR}`);
-    const list = await screen.findByTestId("preview-uses");
-    const pages = within(list).getAllByRole("button");
-    expect(pages.map((b) => b.textContent)).toEqual(["HelloArticle/news/hello"]);
-    expect(await axeViolations()).toEqual([]);
-    fireEvent.click(pages[0]!);
-    const iframe = await frame();
-    expect(new URL(iframe.src).searchParams.get("path")).toBe("/news/hello");
+    // One page uses it (another changeset's and an unpublished one don't count): it is opened without asking.
+    expect(new URL((await frame()).src).searchParams.get("path")).toBe("/news/hello");
+    expect(screen.queryByTestId("preview-uses")).toBeNull();
     expect(fake.calls.find((c) => pathOf(c) === `${BASE}/entries/${AUTHOR}/references`)).toBeTruthy();
   });
 
@@ -609,7 +633,7 @@ describe("the preview pane", () => {
       // Used only in `en`: the last resort, its `en` address.
       use(ARTICLE3, "Only here", "/news/only-here", "en"),
     ];
-    const pages = () => within(screen.getByTestId("preview-uses")).getAllByRole("button").map((b) => b.textContent);
+    const pages = () => within(screen.getByTestId("preview-uses")).getAllByRole("listitem").map((b) => b.textContent);
     await open(host({ uses }), `/admin/entries/${NOTICE}?locale=nb`);
     await screen.findByTestId("preview-uses");
     expect(pages()).toEqual(["HeiArticle/nb/news/hei", "ElsewhereArticle/news/elsewhere-shared", "Only hereArticle/news/only-here"]);
@@ -619,7 +643,7 @@ describe("the preview pane", () => {
     expect(pages()).toEqual(["HelloArticle/news/hello", "ElsewhereArticle/news/elsewhere", "Only hereArticle/news/only-here"]);
   });
 
-  it("offers the pages that use an entry without locales in the locale it was opened from, else the site's default", async () => {
+  it("opens the page that uses an entry without locales in the locale it was opened from, else the site's default", async () => {
     const use = (title: string, path: string, locale: string): Json => ({
       from: { id: ID, type: "article", sys: { title, url: path } },
       to: { id: AUTHOR, type: "author", sys: { title: "Ingrid", url: null } },
@@ -631,12 +655,11 @@ describe("the preview pane", () => {
       draft: false,
       changeset: null,
     });
-    const pages = () => within(screen.getByTestId("preview-uses")).getAllByRole("button").map((b) => b.textContent);
+    const shown = async () => new URL((await frame()).src).searchParams.get("path");
     // Opened from a region clicked on the Norwegian page: its address carries that page's locale, and the form has none.
     let fake = host({ uses: [use("Hello", "/news/hello", "en"), use("Hei", "/nb/news/hei", "nb")] });
     await open(fake, `/admin/entries/${AUTHOR}?locale=nb`);
-    await screen.findByTestId("preview-uses");
-    expect(pages()).toEqual(["HeiArticle/nb/news/hei"]);
+    expect(await shown()).toBe("/nb/news/hei");
     const references = fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${AUTHOR}/references`);
     expect(references.length).toBeGreaterThan(0);
     expect(references.every((c) => url(c).searchParams.get("locale") === "nb")).toBe(true);
@@ -644,8 +667,7 @@ describe("the preview pane", () => {
     // Opened on its own: the site's default locale (en), wherever its row comes.
     fake = host({ uses: [use("Hei", "/nb/news/hei", "nb"), use("Hello", "/news/hello", "en")] });
     await open(fake, `/admin/entries/${AUTHOR}`);
-    await screen.findByTestId("preview-uses");
-    expect(pages()).toEqual(["HelloArticle/news/hello"]);
+    expect(await shown()).toBe("/news/hello");
   });
 
   it("names the chosen page's locale in the link of a site with a host per locale, and none for an address it doesn't know the locale of", async () => {
@@ -667,92 +689,106 @@ describe("the preview pane", () => {
     fireEvent.click(within(await screen.findByTestId("preview-uses")).getAllByRole("button")[0]!);
     const query = async () => new URL((await frame()).src).searchParams;
     expect([(await query()).get("path"), (await query()).get("locale")]).toEqual(["/news/hei", "nb"]);
-    fireEvent.click(screen.getByRole("button", { name: /Other pages/ }));
+    await fromMenu("preview-view", "preview-other-pages");
     fireEvent.click(within(await screen.findByTestId("preview-uses")).getAllByRole("button")[1]!);
     await waitFor(async () => expect([(await query()).get("path"), (await query()).get("locale")]).toEqual(["/news/elsewhere", null]));
-
-    // Full screen opens the same page in the same locale.
-    fireEvent.click(screen.getByRole("button", { name: /Other pages/ }));
-    fireEvent.click(within(await screen.findByTestId("preview-uses")).getAllByRole("button")[0]!);
-    await waitFor(async () => expect((await query()).get("path")).toBe("/news/hei"));
-    fireEvent.click(screen.getByTestId("preview-full-screen"));
-    await waitFor(() => expect(screen.queryByTestId("entry-editor")).toBeNull());
-    expect([(await query()).get("path"), (await query()).get("locale")]).toEqual(["/news/hei", "nb"]);
   });
 
-  it("is a sheet in the narrow arrangement: a modal dialog Preview opens, closed by Escape, the frame kept while closed", async () => {
-    viewport(1000);
+  it("shows a page that was never published at the address the core gives it, and follows its slug", async () => {
+    const fake = host({ draft: { address: "/news/2026/hello" } });
+    await open(fake);
+    const shown = async () => new URL((await frame()).src).searchParams.get("path");
+    expect(await shown()).toBe("/news/2026/hello");
+    expect(fake.calls.some((c) => pathOf(c).endsWith("/tree"))).toBe(false);
+    fireEvent.change(screen.getByRole("textbox", { name: /^Address name/ }), { target: { value: "hello-again" } });
+    await waitFor(async () => expect(await shown()).toBe("/news/2026/hello-again"), { timeout: 5_000 });
+    cleanup();
+    await open(host({ draft: { address: null } }));
+    expect(await screen.findByTestId("preview-no-address")).toBeTruthy();
+  });
+
+  it("lets the person fill in what a page's address still needs, in the notice", async () => {
+    const fake = host({ draft: { address: null, needs: ["slug"] } });
+    await open(fake);
+    const needs = await screen.findByTestId("preview-needs");
+    expect(screen.getByTestId("preview-no-address").textContent).toContain("Its address is made with “Address name”.");
+    expect(await axeViolations()).toEqual([]);
+    const written = fake.calls.filter((c) => c.method === "PATCH").length;
+    expect(written).toBe(0);
+    const field = within(needs).getByRole("textbox", { name: /^Address name/ });
+    fireEvent.focus(field);
+    fireEvent.change(field, { target: { value: "hello-there" } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(fake.calls.find((c) => c.method === "PATCH")?.body).toMatchObject({ set: { slug: "hello-there" } }), { timeout: 4000 });
+  });
+
+  it("stays where it is while the heading its slug is made from is typed on the page, then goes to the new address, scrolled as it was", async () => {
+    const fake = host({ draft: { address: "/news/2026/hello" } });
+    await open(fake);
+    const first = await frame();
+    const shown = async () => new URL((await frame()).src).searchParams.get("path");
+    const features = ["stega", "patch", "edit", "compare"];
+    fromSite(first, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/2026/hello", features });
+    await waitFor(() => expect(siteOf(first).postMessage.mock.calls.some(([m]) => (m as { type: string }).type === "aronia:fields")).toBe(true));
+    const anchors = [{ entry: ID, path: "summary", occurrence: 0, text: null, offset: 12, height: 40 }];
+    fromSite(first, { type: "aronia:scroll", version: PREVIEW_PROTOCOL_VERSION, anchors, ratio: 0.5 });
+    const edit = (phase: string, value: string) => fromSite(first, { type: "aronia:edit", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading", value, phase });
+    const saved = (heading: string, slug: string) => waitFor(() => expect(fake.calls.filter((c) => c.method === "PATCH").at(-1)?.body).toMatchObject({ set: { heading, slug } }), { timeout: 5_000 });
+    edit("start", "Hello");
+    edit("input", "Hello one");
+    await saved("Hello one", "hello-one");
+    // Longer than a changed address waits once nothing is open.
+    await new Promise((r) => setTimeout(r, ADDRESS_WAIT_MS + 500));
+    expect(await shown()).toBe("/news/2026/hello");
+    edit("input", "Hello one two");
+    await saved("Hello one two", "hello-one-two");
+    edit("commit", "Hello one two");
+    await waitFor(async () => expect(await shown()).toBe("/news/2026/hello-one-two"), { timeout: 5_000 });
+    const next = await frame();
+    fromSite(next, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/2026/hello-one-two", features });
+    expect(siteOf(next).postMessage.mock.calls.map(([m]) => m)).toContainEqual({ type: "aronia:scrollTo", version: PREVIEW_PROTOCOL_VERSION, anchors, ratio: 0.5 });
+    expect(fake.calls.filter((c) => c.method === "PATCH").at(-1)?.body).toMatchObject({ set: { heading: "Hello one two" } });
+  }, 20_000);
+
+  it("lays the drawer over the page on a phone: closed each time, the page inert behind it, Escape back to the button", async () => {
+    viewport(390);
     const fake = host();
     await open(fake);
-    expect(screen.getByTestId("entry-editor").getAttribute("data-layout")).toBe("narrow");
-    // Nothing is made before the sheet first opens: no frame, no token.
-    expect(screen.queryByTestId("preview-frame")).toBeNull();
-    const tokens = () => fake.calls.filter((c) => pathOf(c) === `${BASE}/preview-tokens`).length;
-    expect(tokens()).toBe(0);
-    const button = screen.getByRole("button", { name: "Preview" });
-    expect(button.getAttribute("aria-haspopup")).toBe("dialog");
-    fireEvent.click(button);
-    const sheet = await screen.findByRole("dialog", { name: "Preview" });
-    expect(sheet.getAttribute("aria-modal")).toBe("true");
     const iframe = await frame();
-    await waitFor(() => expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Close the preview" })));
-    // Everything outside the sheet is inert while it is open.
-    expect(screen.getByTestId("editor-inspector").closest("[inert]")).not.toBeNull();
-    expect(screen.getByTestId("editor-header").closest("[inert]")).not.toBeNull();
-    expect(sheet.closest("[inert]")).toBeNull();
-    fromSite(iframe, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/elsewhere" });
+    const drawer = screen.getByTestId("editor-drawer");
+    const stage = screen.getByTestId("editor-stage");
+    // Left open on a wide window: it covers nothing here.
+    expect(drawer.hidden).toBe(true);
+    expect(stage.hasAttribute("inert")).toBe(false);
+    const button = screen.getByTestId("editor-drawer-toggle");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(button);
+    expect(drawer.hidden).toBe(false);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(stage.hasAttribute("inert")).toBe(true);
+    // The bar is still there, and the panel can be opened from it.
+    expect(screen.getByTestId("bar").closest("[inert]")).toBeNull();
+    expect(screen.getByTestId("panel-toggle").closest("[inert]")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Fields" })));
     expect(await axeViolations()).toEqual([]);
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    await waitFor(() => expect(document.activeElement).toBe(button));
-    expect(sheet.hidden).toBe(true);
-    expect(document.querySelector("[inert]")).toBeNull();
-    // Closed, the frame stays in the page (hidden): opened again, the same page, no new token.
+    expect(drawer.hidden).toBe(true);
+    expect(document.activeElement).toBe(button);
+    expect(stage.hasAttribute("inert")).toBe(false);
     expect(screen.getByTestId("preview-frame")).toBe(iframe);
-    fireEvent.click(button);
-    expect(sheet.hidden).toBe(false);
-    expect(screen.getByTestId("preview-frame")).toBe(iframe);
-    expect(iframe.getAttribute("data-showing")).toBe("/news/elsewhere");
-    expect(tokens()).toBe(1);
-    // Open in a new tab names neither the admin nor the slot: it never touches the pane's cookies.
+    expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/preview-tokens`)).toHaveLength(1);
+  });
+
+  it("opens the page in a new tab without naming the admin or the slot, so it never touches the frame's cookies", async () => {
+    await open(host());
+    const iframe = await frame();
+    fromSite(iframe, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/hello" });
     const opened = vi.spyOn(window, "open").mockReturnValue(null);
-    fireEvent.click(screen.getByRole("button", { name: "Open the preview in a new tab" }));
+    await fromMenu("preview-view", "preview-open-tab");
     const link = new URL(String(opened.mock.calls[0]?.[0]));
     expect(link.hash).toBe("#token=arp_abcdefghijklmnop");
-    expect(link.searchParams.get("path")).toBe("/news/elsewhere");
+    expect(link.searchParams.get("path")).toBe("/news/hello");
     opened.mockRestore();
-    fireEvent.click(screen.getByRole("button", { name: "Close the preview" }));
-    await waitFor(() => expect(document.activeElement).toBe(button));
-  });
-
-  it("follows a page navigated to in the sheet, keeping the sheet open on it while the form behind switches", async () => {
-    viewport(1000);
-    const fake = host();
-    await open(fake);
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    const sheet = await screen.findByRole("dialog", { name: "Preview" });
-    const iframe = await frame();
-    const src = iframe.src;
-    fromSite(iframe, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/hello" });
-    fromSite(iframe, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/elsewhere" });
-    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Elsewhere"));
-    expect(screen.getByRole("dialog", { name: "Preview" })).toBe(sheet);
-    expect(sheet.hidden).toBe(false);
-    expect(screen.getByTestId("editor-inspector").closest("[inert]")).not.toBeNull();
-    expect(screen.getByTestId("preview-frame")).toBe(iframe);
-    expect(iframe.src).toBe(src);
-    // Closed, focus goes back to the new form's Preview.
-    fireEvent.click(screen.getByRole("button", { name: "Close the preview" }));
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Preview" })));
-    expect(document.querySelector("[inert]")).toBeNull();
-  });
-
-  it("uses the narrow arrangement in translation mode at any width", async () => {
-    const fake = host();
-    await open(fake);
-    expect(screen.getByTestId("entry-editor").getAttribute("data-layout")).toBe("canvas");
-    fireEvent.click(screen.getByTestId("translation-toggle"));
-    await waitFor(() => expect(screen.getByTestId("entry-editor").getAttribute("data-layout")).toBe("narrow"));
-    expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
   });
 
   it("acts on a region clicked in the frame only after a person's gesture there: the frame has the focus, and an activation where the browser reports one", async () => {
@@ -768,7 +804,7 @@ describe("the preview pane", () => {
       expect(document.activeElement).not.toBe(heading);
       // An activation from a gesture elsewhere in the admin (the frame doesn't have the focus) doesn't count either.
       activation.isActive = true;
-      const elsewhere = screen.getByRole("button", { name: "Reload the preview" });
+      const elsewhere = screen.getByTestId("preview-view");
       act(() => elsewhere.focus());
       fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading" }, SITE_ORIGIN, siteOf(iframe), false);
       await new Promise((r) => setTimeout(r, 50));
@@ -780,48 +816,33 @@ describe("the preview pane", () => {
     }
   });
 
-  it("gives the form the page's width when no page uses an entry without a page of its own", async () => {
+  it("gives the form the stage when no page uses an entry without a page of its own", async () => {
     const fake = host();
     await open(fake, `/admin/entries/${AUTHOR}`);
-    await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${AUTHOR}/references`)).toBe(true));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(screen.getByTestId("entry-editor").getAttribute("data-layout")).toBe("plain");
-    expect(screen.queryByTestId("preview-pane")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("entry-editor").getAttribute("data-stage")).toBe("form"));
+    expect(screen.queryByTestId("preview-frame")).toBeNull();
+    expect(screen.queryByTestId("preview-view")).toBeNull();
+    expect(screen.getByTestId("editor-stage").contains(screen.getByRole("textbox", { name: /^Name/ }))).toBe(true);
   });
 
-  it("closes the sheet when a region is clicked in it and focuses the field, and offers the sheet on a phone too", async () => {
-    viewport(1000);
-    const fake = host();
-    await open(fake);
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    const iframe = await frame();
-    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading" });
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Heading/ })));
-    expect(screen.getByTestId("editor-canvas").hidden).toBe(true);
-    cleanup();
-
+  it("opens the drawer at the field a region names, on a phone too, and for another entry's region", async () => {
     viewport(390);
-    await open(host());
-    expect(screen.getByTestId("entry-editor").getAttribute("data-layout")).toBe("narrow");
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    expect(await screen.findByRole("dialog", { name: "Preview" })).toBeTruthy();
-    await frame();
-  });
-
-  it("closes the sheet too when the region belongs to another entry, whose form opens at the field", async () => {
-    viewport(1000);
+    localStorage.clear();
     const use: Json = { from: { id: ID, type: "article", sys: { title: "Hello", url: "/news/hello" } }, to: { id: AUTHOR, type: "author", sys: { title: "Ingrid", url: null } }, locale: "en", path: "author", kind: "ref", required: false, published: true, draft: false, changeset: null };
     await open(host({ uses: [use] }));
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     const iframe = await frame();
     fromSite(iframe, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/hello" });
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading" });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Heading/ })));
+    expect(screen.getByTestId("editor-drawer").hidden).toBe(false);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.getByTestId("editor-drawer").hidden).toBe(true);
     fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: AUTHOR, locale: "en", path: "name" });
+    await editOther("Ingrid");
     const name = await screen.findByRole("textbox", { name: /^Name/ });
     await waitFor(() => expect(document.activeElement).toBe(name), { timeout: 3000 });
-    expect(name.closest("[inert]")).toBeNull();
-    expect(screen.getByTestId("editor-canvas").hidden).toBe(true);
-    // The same page is in the sheet when it is opened again.
+    expect(name.closest("[inert], [hidden]")).toBeNull();
+    // The page is the same one behind it.
     expect(screen.getByTestId("preview-frame")).toBe(iframe);
   });
 
@@ -839,17 +860,18 @@ describe("the preview pane", () => {
     writeWorkingIn(changeset);
     const router = await open(host({ closed: changeset }), `/admin/entries/${ID}?locale=en&field=summary`);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Summary/ })), { timeout: 3000 });
-    expect(router.state.location.search).toEqual({ locale: "en", changeset, field: "summary" });
+    expect(router.state.location.search).toMatchObject({ locale: "en", changeset, field: "summary" });
   });
 
   it("speaks Norwegian", async () => {
     const fake = host();
-    await open(fake, `/admin/entries/${ID}?locale=en`, ["nb-NO"]);
+    await open(fake, `/admin/entries/${ID}?locale=en&mode=edit`, ["nb-NO"]);
     const iframe = await frame();
     expect(fake.calls.find((c) => pathOf(c) === `${BASE}/preview-tokens`)?.body).toMatchObject({ site: "main", shared: true, language: "nb" });
     expect(iframe.title).toBe("Forhåndsvisning av Hello");
-    expect(screen.getByRole("toolbar", { name: "Kontroller for forhåndsvisningen" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Last forhåndsvisningen på nytt" })).toBeTruthy();
+    expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual(["Bla", "Rediger", "Oversett"]);
+    fireEvent.click(screen.getByTestId("preview-view"));
+    expect(await screen.findByRole("menuitem", { name: "Last forhåndsvisningen på nytt" })).toBeTruthy();
   });
 
   it("names the form's locale beside the path for a site with a host per locale, whose paths name none", () => {
@@ -1020,7 +1042,7 @@ describe("the preview pane", () => {
 describe("a changeset that no longer takes edits", () => {
   const CS = "0195f3b0-0000-7000-8000-00000000c501";
   it("says so in the pane, with the way back to the shared draft, instead of the plain refusal", async () => {
-    const fake = host({ closed: CS });
+    const fake = host({ closed: CS, closedAs: "abandoned" });
     await open(fake, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
     const pane = await screen.findByTestId("preview-closed");
     expect(pane.textContent).toContain("Spring campaign is closed");
@@ -1028,7 +1050,7 @@ describe("a changeset that no longer takes edits", () => {
     expect(screen.queryByText("The changeset isn't open for this")).toBeNull();
     // The frame is told too: the switch's alert, with its own way back, naming the state read again.
     await waitFor(() => expect(screen.getByTestId("working-in").dataset["closed"]).toBe("true"));
-    await waitFor(() => expect(screen.getByTestId("working-closed").textContent).toContain("is published"));
+    await waitFor(() => expect(screen.getByTestId("working-closed").textContent).toContain("is abandoned"));
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(pane).getByRole("button", { name: "Back to the shared draft" }));
     await waitFor(() => expect(document.querySelector(".app")?.getAttribute("data-layer")).toBe("shared"));
@@ -1112,8 +1134,13 @@ describe("editing on the page (M17-C)", () => {
     const iframe = await frame();
     const post = siteOf(iframe).postMessage;
     fromSite(iframe, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/hello", features: ["stega", "patch", "edit"] });
-    await waitFor(() => expect(fieldsSent(post)).toHaveLength(1));
-    expect(fieldsSent(post)[0]!.editable).toEqual([]);
+    await new Promise((r) => setTimeout(r, 50));
+    // They only browse: there is nothing to choose between, and an edit from the page is not taken.
+    expect(screen.queryByTestId("editor-mode")).toBeNull();
+    expect(fieldsSent(post).flatMap((m) => m.editable)).toEqual([]);
+    fromSite(iframe, edit("start", "Hello"));
+    fromSite(iframe, edit("input", "Scripted"));
+    expect(screen.getByRole("textbox", { name: /^Heading/ })).toHaveProperty("value", "Hello");
   });
 
   it("sets the field through the form as an edit on the page goes, marks its row while the page has it, and saves on commit", async () => {
@@ -1150,7 +1177,7 @@ describe("editing on the page (M17-C)", () => {
     fromSite(iframe, edit("start", "Hello"));
     fromSite(iframe, edit("input", "Oops"));
     expect(heading).toHaveProperty("value", "Oops");
-    act(() => screen.getByRole("button", { name: "Reload the preview" }).focus());
+    act(() => screen.getByTestId("preview-view").focus());
     fromSite(iframe, edit("cancel", "Something else"), SITE_ORIGIN, siteOf(iframe), false);
     expect(heading).toHaveProperty("value", "Hello");
     expect(heading.closest(".form-field")!.hasAttribute("data-on-page")).toBe(false);
@@ -1178,7 +1205,7 @@ describe("editing on the page (M17-C)", () => {
     fromSite(iframe, edit("input", "Hello you"));
     expect(heading).toHaveProperty("value", "Hello you");
     // A start without an activation opens nothing.
-    act(() => screen.getByRole("button", { name: "Reload the preview" }).focus());
+    act(() => screen.getByTestId("preview-view").focus());
     fromSite(iframe, edit("start", summaryBefore, { path: "summary" }), SITE_ORIGIN, siteOf(iframe), false);
     expect(summary.closest(".form-field")!.hasAttribute("data-on-page")).toBe(false);
     expect(heading.closest(".form-field")!.hasAttribute("data-on-page")).toBe(true);
@@ -1199,7 +1226,7 @@ describe("editing on the page (M17-C)", () => {
     fromSite(iframe, edit("start", "Hello"));
     fromSite(iframe, edit("input", "Hello th"));
     // The person clicked into the admin: the page's blur commits, with the value the last input didn't carry.
-    act(() => screen.getByRole("button", { name: "Reload the preview" }).focus());
+    act(() => screen.getByTestId("preview-view").focus());
     fromSite(iframe, edit("commit", "Hello there"), SITE_ORIGIN, siteOf(iframe), false);
     expect(heading).toHaveProperty("value", "Hello there");
     await waitFor(() => expect(updates(fake).at(-1)?.body).toMatchObject({ set: { heading: "Hello there" } }));
@@ -1237,7 +1264,7 @@ describe("editing on the page (M17-C)", () => {
     // So does a reload of the frame.
     fromSite(iframe, edit("start", "Half typed"));
     expect(row.hasAttribute("data-on-page")).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Reload the preview" }));
+    await fromMenu("preview-view", "preview-reload");
     await waitFor(() => expect(row.hasAttribute("data-on-page")).toBe(false));
   });
 
@@ -1250,7 +1277,7 @@ describe("editing on the page (M17-C)", () => {
     fromSite(iframe, edit("input", "Too early"));
     expect(heading).toHaveProperty("value", "Hello");
     fromSite(iframe, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/hello", features: ["stega", "patch", "edit"] });
-    fromSite(iframe, edit("input", "Slug", { path: "slug" }));
+    fromSite(iframe, edit("input", "Address name", { path: "slug" }));
     fromSite(iframe, edit("input", "Mail", { path: "contact" }));
     fromSite(iframe, edit("input", "Author", { entry: AUTHOR, path: "name" }));
     fromSite(iframe, edit("input", "Hei", { locale: "nb" }));
@@ -1260,7 +1287,7 @@ describe("editing on the page (M17-C)", () => {
     expect(heading).toHaveProperty("value", "Hello");
     expect(screen.getByRole("textbox", { name: /^Contact/ })).toHaveProperty("value", "");
     // The frame doesn't have the focus (a gesture elsewhere in the admin).
-    act(() => screen.getByRole("button", { name: "Reload the preview" }).focus());
+    act(() => screen.getByTestId("preview-view").focus());
     fromSite(iframe, edit("input", "Scripted"), SITE_ORIGIN, siteOf(iframe), false);
     // No activation where the browser reports one.
     const activation = { isActive: false };

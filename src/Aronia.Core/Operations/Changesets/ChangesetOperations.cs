@@ -219,7 +219,7 @@ public sealed record UpdateChangeset : IOperation<ChangesetView>, IValidatableOp
 [HttpEndpoint("POST", "changesets/{changeset}/entries")]
 [OperationExample("Fork an entry from published into a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "from": "published" }""")]
 [OperationExample("Move the shared draft into a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "move": true }""")]
-[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, UsageReason.BadInput, RefusedReason.DraftLeased)]
+[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, ConflictReason.RevisionMismatch, UsageReason.BadInput, RefusedReason.DraftLeased)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AddChangesetEntry : IOperation<ChangesetView>, IValidatableOperation
 {
@@ -245,8 +245,19 @@ public sealed record AddChangesetEntry : IOperation<ChangesetView>, IValidatable
     /// </summary>
     public bool? Move { get; init; }
 
+    /// <summary>
+    /// With <c>from: "shared"</c> or <c>move</c>: the newest <c>revision</c> of the shared draft's parts as the caller last read them
+    /// (<c>drafts.list</c>, those without a changeset). When the shared draft was written or taken away since, nothing is forked and
+    /// the call is refused (<c>revisionMismatch</c>).
+    /// </summary>
+    public long? BaseRevision { get; init; }
+
     public IEnumerable<ProblemError> Validate()
     {
+        if (BaseRevision is not null && Move != true && From != Forking.FromShared)
+        {
+            yield return new ProblemError("/baseRevision", "badInput", "'baseRevision' is the shared draft's, so it needs move, or from: \"shared\"");
+        }
         if (Move == true && (From is Forking.FromPublished || DiscardShared == false))
         {
             yield return new ProblemError("/move", "badInput", "'move' forks from the shared draft and discards it: leave out 'from' and 'discardShared'");
@@ -263,12 +274,14 @@ public sealed record AddChangesetEntry : IOperation<ChangesetView>, IValidatable
 }
 
 [Operation("changesets.removeEntry", Effect = Effect.Write, Scope = Scopes.ContentWrite,
-    Summary = "Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. An entry created in the changeset is removed entirely; that is refused while other drafts in it refer to the entry (referenced) or pages created in it are drafted under it (draftedChildren).")]
+    Summary = "Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. With move, they are moved into the shared draft and nothing is lost; without it they are thrown away, and an entry created in the changeset is removed entirely, which is refused while other drafts in it refer to the entry (referenced) or pages created in it are drafted under it (draftedChildren).")]
 [HttpEndpoint("POST", "changesets/{changeset}/entries/{entry}/remove")]
-[OperationExample("Take an entry out of a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
-[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, RefusedReason.DraftLeased, ValidationReason.Referenced, ValidationReason.DraftedChildren)]
+[OperationExample("Move an entry's work back into the shared draft", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "move": true }""")]
+[OperationExample("Throw away what a changeset has of an entry", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, ConflictReason.RevisionMismatch, ConflictReason.FieldConflict, UsageReason.BadInput, RefusedReason.DraftLeased, RefusedReason.MissingPermission,
+    NeedsConfirmationReason.ConfirmTokenRequired, ValidationReason.Referenced, ValidationReason.DraftedChildren, ValidationReason.CreatedInChangeset, ValidationReason.VisibilityLeftOut, ValidationReason.EntryDeleted)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record RemoveChangesetEntry : IOperation<ChangesetView>
+public sealed record RemoveChangesetEntry : IOperation<ChangesetView>, IValidatableOperation
 {
     public required Guid Changeset { get; init; }
 
@@ -276,10 +289,35 @@ public sealed record RemoveChangesetEntry : IOperation<ChangesetView>
 
     /// <summary>The parts whose drafts to remove (<c>invariant</c>, locale codes). Null removes everything the changeset has for the entry.</summary>
     public IReadOnlyList<string>? Parts { get; init; }
+
+    /// <summary>
+    /// Move the drafts into the shared draft, as <c>changesets.addEntry</c>'s <c>move</c> moves a shared draft in, with a checkpoint of each
+    /// (reason <c>discard</c>). A field only one of them changed is merged. One that both changed keeps the shared draft's value, with a
+    /// conflict marker that holds the changeset's (a <c>fieldConflict</c> warning). An entry created in the changeset is then one in the shared
+    /// draft, and an unpublished page's move and visibility go with it. When more people may read it in the
+    /// shared draft than in the changeset (<c>widerReaders</c>), it needs <c>content.visibility</c> and the dry run's confirm token. A published entry's move, wider visibility, unpublish or delete would be on the site at once, and only a published entry has an end time, so those are dropped with a
+    /// <c>changeLeftOut</c> warning; a narrower visibility is never dropped, and refuses the move (<c>visibilityLeftOut</c>). With <c>parts</c>,
+    /// structural changes stay in the changeset.
+    /// </summary>
+    public bool? Move { get; init; }
+
+    /// <summary>
+    /// With <c>move</c>: the newest <c>revision</c> of the changeset's drafts of the entry as the caller last read them (<c>drafts.list</c>).
+    /// When they were written since, nothing is moved and the call is refused (<c>revisionMismatch</c>).
+    /// </summary>
+    public long? BaseRevision { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        if (BaseRevision is not null && Move != true)
+        {
+            yield return new ProblemError("/baseRevision", "badInput", "'baseRevision' needs move");
+        }
+    }
 }
 
 [Operation("changesets.diff", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "What publishing the changeset would change, compared with what is published now, a page of entries at a time in entry id order: each part's changes (before and after; a component list per component by key, and its order), conflicts, and structural changes. contentHash is the whole changeset's on every page.")]
+    Summary = "What publishing the changeset would change, compared with what is published now, a page of entries at a time in entry id order: each part's changes (before and after; a component list per component by key, and its order), conflicts, and structural changes. contentHash is the whole changeset's on every page. After a review, since says which one, and each entry's since what changed in it since the reviewer read it.")]
 [HttpEndpoint("GET", "changesets/{changeset}/diff")]
 [OperationExample("What publishing would change", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("The next page", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "limit": 200, "cursor": "AQGV87AaK3w9jk9aa3yNngEBlfOiWxx9Lo86S1xtfo-QXCF5DA" }""")]
@@ -531,7 +569,33 @@ public sealed record ChangesetDiff(Guid Changeset, string ContentHash, IReadOnly
     public string? State { get; init; }
 
     public ChangesetReview? Review { get; init; }
+
+    /// <summary>
+    /// The last approval or rejection whose reviewer is known to have read the changeset as it was, which each entry's
+    /// <see cref="ChangesetEntryDiff.Since"/> is compared with. Null when there is none: nothing in it is known to have been read.
+    /// </summary>
+    public ReviewedBefore? Since { get; init; }
 }
+
+/// <summary>
+/// The review a changeset is compared with: <c>approved</c> or <c>rejected</c>, by whom and when, and the content hash they read.
+/// <see cref="Removed"/> are the entries it had then and hasn't now, on the diff's first page.
+/// </summary>
+public sealed record ReviewedBefore(string Kind, ActorView By, DateTimeOffset At, string ContentHash, IReadOnlyList<RemovedEntry> Removed);
+
+/// <summary>An entry taken out of a changeset since a review; no title when it is gone, or not the reader's to see.</summary>
+public sealed record RemovedEntry(Guid Entry, string? Title);
+
+/// <summary>
+/// What changed in an entry since the last review (<see cref="ChangesetDiff.Since"/>). <see cref="Read"/>: the reviewer read it; an entry
+/// they didn't, or whose record is no longer kept, is new to them whole, and has no parts here. <see cref="Around"/>: what
+/// publishing it goes by apart from its fields changed (what is published of it, its address, its place, who can read it, or its
+/// structural changes). <see cref="Parts"/>: each part's field changes, from what the reviewer read to its draft now.
+/// </summary>
+public sealed record EntrySince(bool Read, bool Around, IReadOnlyList<EntryPartSince> Parts);
+
+/// <summary>A part's changes since the last review: <see cref="Read"/> is false for a part the reviewer didn't read, whose every change is new.</summary>
+public sealed record EntryPartSince(string? Locale, bool Read, IReadOnlyList<FieldChange> Changes);
 
 public sealed record ChangesetEntryDiff(Guid Entry, string Type, string? Title, bool Created, IReadOnlyList<ChangesetPartDiff> Parts, IReadOnlyList<ChangesetChange> Changes)
 {
@@ -541,6 +605,9 @@ public sealed record ChangesetEntryDiff(Guid Entry, string Type, string? Title, 
     /// <c>entries.setVisibility</c>'s dry run reports them, against what is published now). Null without one.
     /// </summary>
     public VisibilityInfo? Visibility { get; init; }
+
+    /// <summary>What changed in it since the last review; null when there is no such review, and for an entry whose changes aren't shown.</summary>
+    public EntrySince? Since { get; init; }
 
     /// <summary>The end-time changes the changeset records (<c>publishUntil</c>), by part, before and after. Null when it records none.</summary>
     public PublishUntilDiff? PublishUntil { get; init; }
@@ -575,7 +642,7 @@ public sealed record ChangesetValidation(bool Valid, Problem? Problem, string Co
     /// <summary>How many problems there are in all, even when <see cref="Problems"/> stops at 100.</summary>
     public int ProblemCount { get; init; }
 
-    /// <summary>Warnings the operation noted while validating this changeset only.</summary>
+    /// <summary>Warnings the operation noted while validating this changeset only: what publishing wouldn't refuse and is worth a look, such as <c>refNotLive</c>, a reference that would lead nowhere.</summary>
     public IReadOnlyList<WriteWarning> Warnings { get; init; } = [];
 }
 

@@ -147,16 +147,19 @@ internal static class Publisher
             var published = new List<(PartState, PartState)>();
             // Now, unless the entry was never published and came with its original publish time.
             var publishedAt = OriginalPublishTimes.For(ctx, before);
+            var versions = plan.Publish.ToDictionary(p => p.Locale, _ => ctx.NewId(), StringComparer.Ordinal);
+            var taken = plan.Unpublish.Select(p => p.Locale).ToHashSet(StringComparer.Ordinal);
             foreach (var part in plan.Publish)
             {
                 var raw = part.RawCurrent;
                 var data = part.Schema.UpgradeTaking(raw);
                 part.Schema.CarryInto(data, raw);
                 var version = new VersionRow(
-                    ctx.NewId(), entry.Id, part.Locale, 0, "published", data, part.IsInvariant ? after.CurrentParent : null, ctx.VersionHash,
+                    versions[part.Locale], entry.Id, part.Locale, 0, "published", data, part.IsInvariant ? after.CurrentParent : null, ctx.VersionHash,
                     part.Base is null ? [] : [part.Base.Id], changesetId, ctx.Actor.ToRef(), ctx.Now)
                 {
                     Visibility = part.IsInvariant ? entry.Visibility : null,
+                    Beside = Checkpoints.Beside(before, part, other => versions.TryGetValue(other.Locale, out var made) ? made : taken.Contains(other.Locale) ? null : other.Part.PublishedVersionId),
                 };
                 var row = part.Part with
                 {
@@ -216,8 +219,8 @@ internal static class Publisher
     /// Validates the publish as a whole against <paramref name="state"/> (the future published state before it), which
     /// it then holds the publish's after-states and planned routes. Without <paramref name="problems"/> it throws the first
     /// problem found; with one it works in phases (entries, then routes) and collects them, going on to the next phase
-    /// only when a phase found nothing. The route phase collects each page's and redirect's problems (a path that can't be
-    /// planned at all, or the move checks after the route checks, stop the phase at the first). Scheduled changesets are
+    /// only when a phase found nothing. The route phase collects each page's and redirect's problems (paths that can't be
+    /// planned at all stop it before the route checks, and the move checks after those stop at the first). Scheduled changesets are
     /// checked after this by <see cref="ChangesetPublishing.ValidateNowAsync"/>, which collects only the first one broken.
     /// </summary>
     public static async ValueTask ValidateAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, Guid? changesetId, CancellationToken ct,
@@ -702,24 +705,112 @@ internal static class Publisher
     /// </summary>
     /// <param name="rerouted">The types and sites a schema plan recomputes the routes of, when it is one (<see cref="ChangesetPublishing.GuardScheduledAsync"/>).</param>
     /// <param name="earlier">What the plan's own anchor moves found (<see cref="Routing.MoveAnchorAsync"/>).</param>
+    /// <param name="problems">
+    /// For entries published together (<c>entries.publish</c> with <c>with</c>): collects each entry's refusals and problems, instead of
+    /// throwing the first. With any in it, some of them from before the call perhaps, nothing is written and nothing returned. What isn't
+    /// about one of the entries (a scheduled changeset they would break) is thrown.
+    /// </param>
     public static async ValueTask<List<EntryPublication>> RunAsync(OperationContext ctx, IReadOnlyList<EntryPlan> plans, CancellationToken ct,
-        ChangesetPublishing.Rerouted? rerouted = null, IReadOnlyList<RouteRow>? earlier = null)
+        ChangesetPublishing.Rerouted? rerouted = null, IReadOnlyList<RouteRow>? earlier = null, ICollection<ChangesetProblem>? problems = null)
     {
-        // Where the environment policy needs a person's approval, a change made now has nothing to approve: it goes
-        // through a changeset (schema actions recomputing routes are Aronia's own and need none).
-        Changesets.ChangesetReviews.EnsureDirectAllowed(ctx, plans.Where(p => !p.Reroute).Select(p => p.Before.Entry));
         var outcomes = Prepare(ctx, plans, null);
-        // Grant limits: every entry where the publish leaves it, and a moved page where it was (ADR 0033).
-        await EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
         var baseline = new FutureState(ctx) { Reroutes = rerouted is not null };
         var state = baseline.Clone();
-        await ValidateAsync(ctx, state, outcomes, null, ct).ConfigureAwait(false);
-        await CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+        if (problems is null)
+        {
+            // Where the environment policy needs a person's approval, a change made now has nothing to approve: it goes
+            // through a changeset (schema actions recomputing routes are Aronia's own and need none).
+            ChangesetReviews.EnsureDirectAllowed(ctx, plans.Where(p => !p.Reroute).Select(p => p.Before.Entry));
+            // Grant limits: every entry where the publish leaves it, and a moved page where it was (ADR 0033).
+            await EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
+            await ValidateAsync(ctx, state, outcomes, null, ct).ConfigureAwait(false);
+            await CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+            await Publishing.WarnReferencesNotLiveAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+        }
+        else if (!await CheckTogetherAsync(ctx, state, outcomes, problems, ct).ConfigureAwait(false))
+        {
+            return [];
+        }
         var endTimesChanged = plans.Any(p => p.PublishUntilChanges.Any(c => c.Value is not null));
         await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct, rerouted,
             endTimesChanged).ConfigureAwait(false);
         await ObservePlacesAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         return await PublishFinalization.FinalizeDirectAsync(ctx, outcomes, ct, earlier: earlier).ConfigureAwait(false);
+    }
+
+    /// <summary>The entries the environment policy needs a person's approval for, each on its own, and then all of them (a policy of the host's may look at them together).</summary>
+    private static void CollectNeedingApproval(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, ICollection<ChangesetProblem> problems)
+    {
+        var before = problems.Count;
+        foreach (var entry in outcomes.Select(o => o.Before.Entry))
+        {
+            try
+            {
+                ChangesetReviews.EnsureDirectAllowed(ctx, [entry]);
+            }
+            catch (ProblemException ex) when (ex.Problem.Reason == "approvalRequired")
+            {
+                problems.Add(new ChangesetProblem(entry.Id, ex.Problem));
+            }
+        }
+        if (problems.Count == before)
+        {
+            ChangesetReviews.EnsureDirectAllowed(ctx, outcomes.Select(o => o.Before.Entry));
+        }
+    }
+
+    /// <summary>
+    /// The checks of entries published together, those one entry gets, against one future state: collects the problems of each. An entry
+    /// the actor may not publish has that refusal alone; one that needs an approval has its problems too, which an approval doesn't
+    /// solve. False when there are any.
+    /// </summary>
+    private static async ValueTask<bool> CheckTogetherAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes,
+        ICollection<ChangesetProblem> problems, CancellationToken ct)
+    {
+        CollectNeedingApproval(ctx, outcomes, problems);
+        var refused = await EntryLimits.RefusedPublishesAsync(ctx, outcomes, ct).ConfigureAwait(false);
+        foreach (var (entry, refusal) in refused)
+        {
+            problems.Add(new ChangesetProblem(entry, refusal));
+        }
+        var found = new List<ChangesetProblem>();
+        await ValidateAsync(ctx, state, outcomes, null, ct, found).ConfigureAwait(false);
+        // Noted before anything is refused: where an approval is needed, the refusal is the only answer that can carry them.
+        await Publishing.WarnReferencesNotLiveAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+        var denied = refused.Select(r => (Guid?)r.Entry).ToHashSet();
+        foreach (var problem in found.Where(p => !denied.Contains(p.Entry)))
+        {
+            problems.Add(problem);
+        }
+        if (problems.Count > 0)
+        {
+            return false;
+        }
+        try
+        {
+            await CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (!Fail.IsBusy(ex))
+        {
+            // Asked again of each, to say which entry it is about.
+            foreach (var outcome in outcomes)
+            {
+                try
+                {
+                    await CheckWideningAsync(ctx, state, [outcome], ct).ConfigureAwait(false);
+                }
+                catch (ProblemException own) when (!Fail.IsBusy(own))
+                {
+                    problems.Add(new ChangesetProblem(outcome.After.Entry.Id, own.Problem));
+                }
+            }
+            if (problems.Count == 0)
+            {
+                throw;
+            }
+            return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -847,8 +938,8 @@ internal static class Publisher
         }
         var names = conflicts.Select(c => $"'{(string?)c.Marker["field"]}'" + (c.Part.IsInvariant ? "" : $" ({c.Part.Locale})")).Distinct().ToList();
         throw Fail.Conflict(ConflictReason.FieldConflict,
-            $"{string.Join(", ", names)} of '{entryId}' changed in published content since the draft changed {(names.Count == 1 ? "it" : "them")}, to a different value.",
-            "Resolve each conflict (drafts.resolveConflicts: keep yours, take the published value, or set a new one), then publish again.",
+            $"{string.Join(", ", names)} of '{entryId}' changed in published content, or in a changeset the entry was moved out of, to a different value than the draft's.",
+            "Resolve each conflict (drafts.resolveConflicts: keep yours, take the other value, or set a new one), then publish again.",
             [.. conflicts.Select(c => new ProblemError("/fields/" + (string?)c.Marker["field"], "fieldConflict", "Changed on both sides")
             {
                 Entry = entryId,
@@ -1612,7 +1703,7 @@ internal static class Publisher
         var schema = part.Schema;
         draft = EntryLoader.WithCurrentKeys(schema.Type, draft);
         var outcome = Conflicts.Rebase(schema, schema.Upgrade(draft.Data), draft.ChangedFields, draft.Bases, draft.Conflicts, oldBase, newBase, versionId, ctx.Now);
-        if (outcome.Dropped.Count == 0 && outcome.Conflicted.Count == 0 && outcome.ViewChanged.Count == 0)
+        if (outcome.Dropped.Count == 0 && outcome.Conflicted.Count == 0 && outcome.ViewChanged.Count == 0 && JsonNode.DeepEquals(outcome.Conflicts, draft.Conflicts))
         {
             // Nothing to rebase, but a shared draft that changes nothing goes as it does after a rebase (an unpublish left
             // one so publishing again brings the part back; once a changeset published it again, it is spent). Its view is

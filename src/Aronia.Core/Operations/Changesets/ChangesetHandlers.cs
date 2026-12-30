@@ -247,6 +247,8 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
         var from = move ? Forking.FromShared : op.From;
         var discard = move || op.DiscardShared == true;
 
+        CheckBaseRevision(op, parts);
+
         // The shared drafts thrown away take a revision of their own, before the changeset's: a revision belongs to one layer,
         // and an entry's events are in the order of their revisions (IEventStore.IsRevisionOfAnotherLayerAsync).
         long? discarded = discard && parts.Any(p => p.Draft is null && p.SharedDraft is not null)
@@ -301,12 +303,36 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
         }
         return await ChangesetViews.BuildAsync(ctx, changeset, ct).ConfigureAwait(false);
     }
+
+    /// <summary>Refuses a shared draft that isn't the one the caller read. Parts the changeset has already aren't taken from it.</summary>
+    private static void CheckBaseRevision(AddChangesetEntry op, IReadOnlyCollection<PartState> parts)
+    {
+        var taken = parts.Where(p => p.Draft is null).ToList();
+        if (op.BaseRevision is not { } read || taken.Count == 0)
+        {
+            return;
+        }
+        long? now = taken.Max(p => p.SharedDraft?.Revision);
+        if (now != read)
+        {
+            throw Fail.Conflict(ConflictReason.RevisionMismatch,
+                now is null
+                    ? $"The entry '{op.Entry.Id}' has no shared draft any more; it was read at revision {read}."
+                    : $"The shared draft of '{op.Entry.Id}' is at revision {now}, not {read}.",
+                "Read the entry's drafts again (drafts.list), and send the newest revision of the shared draft's parts as baseRevision if they should still go into the changeset.",
+                fix: new ProblemFix("drafts.list", new JsonObject { ["entry"] = op.Entry.Id.ToString() }));
+        }
+    }
 }
 
 internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChangesetEntry, ChangesetView>
 {
     public async ValueTask<ChangesetView> Handle(RemoveChangesetEntry op, OperationContext ctx, CancellationToken ct)
     {
+        if (op.Move == true)
+        {
+            return await ViewAsync(ctx, await MoveOut.RunAsync(ctx, op, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        }
         var changeset = await ChangesetRules.LockAsync(ctx, op.Changeset, exclusive: false, ct).ConfigureAwait(false);
         ChangesetRules.EnsureWritable(changeset);
         changeset = await ChangesetRules.ForWriteAsync(ctx, changeset, ct).ConfigureAwait(false);
@@ -400,12 +426,14 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
         var entries = new List<ChangesetEntryDiff>();
         var total = 0;
         string? next = null;
+        ReviewSeen? seen = null;
         if (ChangesetStates.Writable.Contains(changeset.State) || changeset.State is ChangesetStates.Scheduled or ChangesetStates.Failed)
         {
             // One page of entries (and one more id, to know whether a next page exists): only their plans are loaded.
             var (ids, count) = await ctx.Content.ListChangesetEntriesAsync(changeset.Id, after, limit + 1, ct).ConfigureAwait(false);
             total = count;
             var page = ids.Take(limit).ToList();
+            seen = await ReviewSeen.LastAsync(ctx, changeset.Id, page, ct).ConfigureAwait(false);
             next = ids.Count > limit ? DiffCursor.Encode(changeset.Id, page[^1]) : null;
             var plans = (await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct, page).ConfigureAwait(false))
                 .ToDictionary(p => p.Before.Entry.Id);
@@ -451,17 +479,20 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
                     [.. plan.Changes.Where(c => c.Kind != ChangeKinds.Create).Select(c => new ChangesetChange(c.Kind, c.Locale))])
                 {
                     Visibility = visibility,
+                    Since = seen?.Since(ctx, loaded),
                     PublishUntil = untilChanges.Count == 0 ? null : new PublishUntilDiff(untilChanges),
                 });
             }
         }
-        var hash = changeset.State is ChangesetStates.Published or ChangesetStates.Abandoned && changeset.ContentHash is { } stored
-            ? stored
-            : await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
+        var content = changeset.State is ChangesetStates.Published or ChangesetStates.Abandoned && changeset.ContentHash is { } stored
+            ? new ChangesetRules.ChangesetContent(stored, new Dictionary<Guid, string>())
+            : await ChangesetRules.ContentAsync(ctx, changeset.Id, null, null, null, ct).ConfigureAwait(false);
+        var hash = content.Hash;
         var review = await ChangesetReviews.ViewAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
-        return new ChangesetDiff(changeset.Id, hash, entries)
+        return new ChangesetDiff(changeset.Id, hash, seen is null ? entries : [.. entries.Select(e => e with { Since = seen.Around(e.Entry, e.Since, content) })])
         {
             Total = total,
+            Since = seen is null ? null : await seen.ViewAsync(ctx, content, first: after is null, ct).ConfigureAwait(false),
             Next = next,
             State = ChangesetReviews.ShownState(changeset.State, review),
             Review = review,

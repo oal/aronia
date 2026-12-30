@@ -254,7 +254,7 @@ internal static class EditLeases
     /// <summary>
     /// Whether a lease is the writer's own, so it neither warns nor refuses the write: the same holder; and for the admin
     /// assistant (<see cref="Actor.AssistantClient"/>, docs/spec/08-agents.md#where-its-writes-go), any lease of the same
-    /// user, through any client (their open form, their full-screen preview): it is the person's own work. Another agent
+    /// user, through any client (their open form): it is the person's own work. Another agent
     /// acting for the person stays a holder of its own.
     /// </summary>
     public static bool Own(Actor writer, LeaseRow lease) =>

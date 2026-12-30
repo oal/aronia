@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { RouterProvider } from "@tanstack/react-router";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { JsonValue } from "@aronia-cms/client";
-import { accessOf, fakeHost, renderAt, type Answer, type Call, type Json, type RenderOptions } from "./harness.js";
+import { accessOf, fakeHost, invalidEntry, keepDrawer, openDrawer, renderAt, type Answer, type Call, type Json, type RenderOptions } from "./harness.js";
 import { FakeAdmin, servicesFor, testQueryClient } from "../testing/fakeHost.js";
 import { memoryRouter } from "../src/router.js";
 import { editorRegistry } from "../src/editor/useFormValue.js";
@@ -419,7 +419,8 @@ describe("typing in the entry editor renders what it changes", () => {
   it("reveals and focuses a field inside collapsed items from the preview, and marks a row when the page edits it", async () => {
     const ORIGIN = "https://www.example.com";
     const h = host();
-    renderAt(`/admin/entries/${ID}?locale=en`, h.fake, { previewUrl: `${ORIGIN}/__aronia/preview?path=/#token={token}` });
+    keepDrawer();
+    renderAt(`/admin/entries/${ID}?locale=en&mode=edit`, h.fake, { previewUrl: `${ORIGIN}/__aronia/preview?path=/#token={token}` });
     await screen.findByRole("textbox", { name: /^Heading/ });
     const iframe = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
     const site = { postMessage: vi.fn() };
@@ -450,16 +451,15 @@ describe("typing in the entry editor renders what it changes", () => {
     const h = host({
       operations: ["entries.publish"],
       more: (call) =>
-        pathOf(call) === `${BASE}/entries/${ID}/publish` && call.method === "POST"
-          ? { status: 422, body: { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "fieldInvalid", errors: [{ pointer: "/fields/sections/0/fields/links/1/fields/label", code: "fieldInvalid", message: "'label' is required to publish", entry: ID }] } }
+        pathOf(call) === `${BASE}/entries/${ID}/validate` && call.method === "POST"
+          ? invalidEntry(ID, { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "fieldInvalid", errors: [{ pointer: "/fields/sections/0/fields/links/1/fields/label", code: "fieldInvalid", message: "'label' is required to publish", entry: ID }] })
           : undefined,
     });
     await open(h);
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
     const panel = await screen.findByTestId("problems-panel");
-    await within(panel).findByText("'label' is required to publish");
-    fireEvent.click(screen.getByRole("tab", { name: "Fields" }));
+    await within(panel).findByText("“Label” is required to publish");
     fireEvent.click(screen.getAllByRole("button", { name: "Collapse all" })[0]!);
     expect(screen.queryAllByRole("textbox", { name: "Label" })).toHaveLength(0);
     fireEvent.click(screen.getByRole("tab", { name: /Problems/ }));
@@ -529,7 +529,8 @@ describe("folding keeps what is in an item", () => {
     const h = host({
       update: () => ({ status: 422, body: { type: "about:blank", title: "Not valid", status: 422, code: "validation", reason: "fieldInvalid", detail: "x", errors: [{ pointer: "/set/sections[k:s0].title", code: "fieldInvalid", message: "No." }] } }),
     });
-    renderAt(`/admin/entries/${ID}?locale=en`, h.fake, { previewUrl: `${ORIGIN}/__aronia/preview?path=/#token={token}` });
+    keepDrawer();
+    renderAt(`/admin/entries/${ID}?locale=en&mode=edit`, h.fake, { previewUrl: `${ORIGIN}/__aronia/preview?path=/#token={token}` });
     await screen.findByRole("textbox", { name: /^Heading/ });
     const iframe = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
     const site = { postMessage: vi.fn() };
@@ -674,7 +675,7 @@ describe("a row that wasn't rendered again still shows what comes from elsewhere
     resetRenders();
     fireEvent.change(screen.getByRole("textbox", { name: "Summary" }), { target: { value: "Mine" } });
     expect(renders.get("heading")).toBeUndefined();
-    fireEvent.click(screen.getByRole("button", { name: "Translation mode" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Translate" }));
     await waitFor(() => expect(screen.getAllByTestId("translation-aside").length).toBeGreaterThan(0));
     const aside = document.querySelector('[data-testid="translation-aside"][data-path="heading"]') as HTMLElement;
     expect(await within(aside).findByText("Katalog")).toBeTruthy();
@@ -702,7 +703,7 @@ describe("a row that wasn't rendered again still shows what comes from elsewhere
     h.state.sys = { firstPublishedAt: null };
     await open(h);
     const heading = screen.getByRole("textbox", { name: "Heading" });
-    const slug = screen.getByRole("textbox", { name: "Slug" }) as HTMLInputElement;
+    const slug = screen.getByRole("textbox", { name: "Address name" }) as HTMLInputElement;
     // The slug follows the title while it is generated, without rendering the slug's own row for nothing.
     fireEvent.change(heading, { target: { value: "New Directory" } });
     expect(slug).toHaveProperty("value", "new-directory");

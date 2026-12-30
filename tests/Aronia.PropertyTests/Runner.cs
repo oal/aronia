@@ -154,7 +154,9 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 var command = program[step];
                 try
                 {
+                    var before = model.Clone();
                     await ExecuteAsync(command, model, entries, changesets);
+                    CheckNothingLost(command, before, model);
                     await CompareAsync(model, entries, changesets);
                     await SettleRevisionsAsync(entries, worker: command is Tick);
                     await invariants.CheckAsync();
@@ -287,6 +289,23 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         if (answer is not null && (bool)answer["unchanged"]! == model.Saved)
         {
             throw new PropertyFailure($"{command} answered unchanged: {answer["unchanged"]}; the model says it {(model.Saved ? "saves" : "doesn't save")} a draft.");
+        }
+    }
+
+    /// <summary>
+    /// What nobody chose to give up is still there: a value kept in conflict goes only by deciding it or throwing its draft or changeset
+    /// away, and everything a changeset had of an entry moved out of it is a value of the shared draft, or kept in conflict there.
+    /// </summary>
+    private static void CheckNothingLost(Command command, NoteModel before, NoteModel after)
+    {
+        if (command is not (ResolveAll or Discard or AbandonChangeset) && before.KeptValues().Except(after.KeptValues()).ToList() is { Count: > 0 } gone)
+        {
+            throw new PropertyFailure($"{command} lost what was kept in conflict: {string.Join(", ", gone)}.");
+        }
+        if (command is MoveOut m && before.Written(m.Entry, m.Slot).Where(w => !after.Written(m.Entry, m.Slot).Contains(w) && !after.Written(m.Entry, null).Contains(w)
+            && after.View(m.Entry, w.Part, null)[w.Field] != w.Value).ToList() is { Count: > 0 } lost)
+        {
+            throw new PropertyFailure($"{command} lost what the changeset had: {string.Join(", ", lost)}.");
         }
     }
 
@@ -425,6 +444,16 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         return true;
     }
 
+    private JsonObject TogetherBody(PublishTogether p, Guid[] entries)
+    {
+        var body = new JsonObject { ["with"] = new JsonArray(entries[p.Second].ToString(), entries[p.Third].ToString()) };
+        if (p.Offset is { } offset)
+        {
+            body["publishUntil"] = host.Clock.GetUtcNow().AddSeconds(offset).ToString("O");
+        }
+        return body;
+    }
+
     private static int? SlotOf(Command command) => command switch
     {
         Set s => s.Slot,
@@ -443,6 +472,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         RestoreIn r => r.Slot,
         Discard d => d.Slot,
         MoveIn m => m.Slot,
+        MoveOut m => m.Slot,
         Checkpoint c => c.Slot,
         RenameChangeset r => r.Slot,
         CreateIn c => c.Slot,
@@ -509,6 +539,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 ? new JsonObject { ["set"] = new JsonObject { [s.Field] = s.Field == "sections" ? SectionsJson(s.Value!) : s.Value }, ["locale"] = NoteModel.PartLocales[s.Part] }
                 : new JsonObject { ["set"] = new JsonObject { [s.Field] = s.Field == "sections" ? SectionsJson(s.Value!) : s.Value } })),
             PublishEntry p => (HttpMethod.Post, $"entries/{entries[p.Entry]}/publish", null),
+            PublishTogether p => (HttpMethod.Post, $"entries/{entries[p.Entry]}/publish", TogetherBody(p, entries)),
             PublishChangeset p => (HttpMethod.Post, $"changesets/{changesets[p.Slot]}/publish", null),
             AbandonChangeset a => (HttpMethod.Post, $"changesets/{changesets[a.Slot]}/abandon", null),
             Unpublish u => (HttpMethod.Post, $"entries/{entries[u.Entry]}/unpublish", null),
@@ -524,6 +555,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             RequestReview r => (HttpMethod.Post, $"changesets/{changesets[r.Slot]}/request-review", null),
             Discard d => (HttpMethod.Post, $"entries/{entries[d.Entry]}/drafts/discard", Target(d.Slot, DiscardBody(d))),
             MoveIn m => (HttpMethod.Post, $"changesets/{changesets[m.Slot]}/entries", new JsonObject { ["entry"] = entries[m.Entry].ToString(), ["move"] = true }),
+            MoveOut m => (HttpMethod.Post, $"changesets/{changesets[m.Slot]}/entries/{entries[m.Entry]}/remove", new JsonObject { ["move"] = true }),
             Checkpoint c => (HttpMethod.Post, $"entries/{entries[c.Entry]}/checkpoints", Target(c.Slot, CheckpointBody(c))),
             RenameChangeset r => (HttpMethod.Patch, $"changesets/{changesets[r.Slot]}", RenameBody()),
             CreateIn c => (HttpMethod.Post, "entries", Scratch(changesets[c.Slot])),
@@ -549,9 +581,11 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             case SetPublishUntil u:
                 return model.SetPublishUntil(u.Slot, u.Entry, u.Part, u.Offset);
             case PublishEntryUntil u:
-                return model.PublishEntryWithUntil(u.Entry, u.Offset);
+                return model.PublishTogether(u.Entry, u.Offset);
             case PublishEntry p:
                 return model.PublishEntry(p.Entry);
+            case PublishTogether p:
+                return model.PublishTogether(p.Entry, p.Offset, p.Second, p.Third);
             case PublishChangeset p:
                 return model.PublishChangeset(p.Slot);
             case AbandonChangeset a:
@@ -582,6 +616,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 return model.Discard(d.Slot, d.Entry, d.Part);
             case MoveIn m:
                 return model.MoveIn(m.Slot, m.Entry);
+            case MoveOut m:
+                return model.MoveOut(m.Slot, m.Entry);
             case Checkpoint c:
                 return model.Checkpoint(c.Slot, c.Entry, c.Part);
             case RenameChangeset r:
@@ -652,6 +688,9 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             case PublishEntry p:
                 await ExpectAsync(HttpMethod.Post, $"entries/{entries[p.Entry]}/publish", null, model.PublishEntry(p.Entry));
                 break;
+            case PublishTogether p:
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[p.Entry]}/publish", TogetherBody(p, entries), model.PublishTogether(p.Entry, p.Offset, p.Second, p.Third));
+                break;
             case PublishChangeset p:
             {
                 var expected = model.PublishChangeset(p.Slot);
@@ -718,6 +757,12 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 var reason = model.Write(x => x.MoveIn(m.Slot, m.Entry), out var leased);
                 await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[m.Slot]}/entries", new JsonObject { ["entry"] = entries[m.Entry].ToString(), ["move"] = true },
                     reason, leased);
+                break;
+            }
+            case MoveOut m:
+            {
+                var reason = model.Write(x => x.MoveOut(m.Slot, m.Entry), out var leased);
+                await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[m.Slot]}/entries/{entries[m.Entry]}/remove", new JsonObject { ["move"] = true }, reason, leased);
                 break;
             }
             case Checkpoint c:
@@ -839,7 +884,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             case PublishEntryUntil p:
             {
                 var body = new JsonObject { ["publishUntil"] = host.Clock.GetUtcNow().AddSeconds(p.Offset).ToString("O") };
-                await ExpectAsync(HttpMethod.Post, $"entries/{entries[p.Entry]}/publish", body, model.PublishEntryWithUntil(p.Entry, p.Offset));
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[p.Entry]}/publish", body, model.PublishTogether(p.Entry, p.Offset));
                 break;
             }
             case DirectUntil d:
@@ -1319,8 +1364,9 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     {
         var row = await QueryAsync(
             "SELECT conflicts FROM aronia.drafts WHERE entry_id = $1 AND locale = $2 AND changeset_id IS NOT DISTINCT FROM $3", entry, locale, changeset);
-        var actual = row is null ? [] : JsonNode.Parse(row)!.AsArray().Select(m => (string)m!["field"]!).Order(StringComparer.Ordinal).ToList();
-        var wanted = expected?.Conflicts.Order(StringComparer.Ordinal).ToList() ?? [];
+        var actual = row is null ? [] : JsonNode.Parse(row)!.AsArray().Select(m => (string)m!["field"]! is var field && m["changeset"] is not null
+            ? $"{field}: {(field == "sections" ? SectionKeys(m["theirs"]) : (string?)m["theirs"]) ?? "null"}" : field).Order(StringComparer.Ordinal).ToList();
+        var wanted = expected is null ? [] : expected.FromPublish.Concat(expected.Theirs.Select(t => $"{t.Key}: {t.Value ?? "null"}")).Order(StringComparer.Ordinal).ToList();
         if (!actual.SequenceEqual(wanted))
         {
             throw new PropertyFailure($"The {what} has conflicts [{string.Join(", ", actual)}]; the model says [{string.Join(", ", wanted)}].");

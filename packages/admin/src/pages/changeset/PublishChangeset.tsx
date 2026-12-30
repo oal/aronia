@@ -8,15 +8,17 @@ import { useEffect, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { mayRun, useAccess, useApp } from "../../app.js";
+import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
+import { NotLiveNotice } from "../../components/NotLiveList.js";
 import { confirmed, dryRun, dryRunOutdated } from "../../confirmation.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel } from "../../model/form.js";
+import { notLiveIn } from "../../model/notLive.js";
 import { changesetTitle } from "../../model/review.js";
-import { PublishProblems, useFormModel } from "./PublishProblems.js";
+import { PublishProblems, useEntryTitles, useFormModel } from "./PublishProblems.js";
 
 type View = AuthoringResult<"changesets.get">;
 type Result = AuthoringResult<"changesets.publish">;
@@ -45,6 +47,7 @@ export function PublishChangesetDialog({
   const access = useAccess();
   const client = useQueryClient();
   const model = useFormModel();
+  const { leave } = useWorkingIn();
   const [step, setStep] = useState<Step>({ kind: "checking" });
   const [error, setError] = useState<unknown>(null);
   const [requested, setRequested] = useState(false);
@@ -85,6 +88,8 @@ export function PublishChangesetDialog({
     api
       .call("changesets.publish", { changeset, contentHash: view.contentHash }, confirmed(token))
       .then(async (result) => {
+        // Before the changeset is read again as published, or the page would say that what is typed isn't saved.
+        await leave({ ...view, state: "published" });
         await refreshAfterChange(client, changeset);
         onOpenChange(false);
         onPublished?.(result);
@@ -114,6 +119,8 @@ export function PublishChangesetDialog({
 
   const view = step.kind === "checking" ? null : step.view;
   const titles = new Map((view?.entries ?? []).map((e) => [e.id, e]));
+  const notLive = notLiveIn(step.kind === "ready" || step.kind === "publishing" ? step.dry.warnings : null);
+  const named = useEntryTitles(notLive.items.flatMap((item) => [item.entry, item.target]), changeset);
   const approval = step.kind === "refused" && isAroniaError(step.error) && (step.error.reason === "approvalRequired" || step.error.reason === "approvalStale");
   const nothing = (step.kind === "ready" || step.kind === "publishing") && step.dry.warnings.some((w) => w.code === "nothingToPublish");
   return (
@@ -177,6 +184,13 @@ export function PublishChangesetDialog({
                 {step.kind === "refused" && !approval ? <PublishProblems error={step.error} changeset={changeset} /> : null}
                 {error ? <ProblemNotice error={error} /> : null}
               </div>
+              {notLive.items.length > 0 ? (
+                <div className="publish-missing" role="status">
+                  <NotLiveNotice items={notLive.items} more={notLive.more} named={(entry) => ({ title: named.get(entry)?.title ?? t("entry.untitled"), type: named.get(entry)?.type ?? null })} model={model} changeset={changeset}>
+                    <p className="notice-hint">{t("notLive.addToChangeset")}</p>
+                  </NotLiveNotice>
+                </div>
+              ) : null}
               <div className="dialog-actions">
                 <Button onPress={close} isDisabled={step.kind === "publishing"}>
                   {step.kind === "refused" ? t("common.close") : t("common.cancel")}

@@ -14,9 +14,10 @@ export const PREVIEW_PROTOCOL_VERSION = 2;
  * What this overlay does beyond focus and highlight, said in `aronia:ready`: reads stega marks, applies `aronia:patch`,
  * edits plain text in place (`aronia:fields`, `aronia:edit`), points (`aronia:point`, M22-A), asks for fields to be
  * opened over the page (`open` in `aronia:fields`, `aronia:opened`, `aronia:region`, M23), compares two frames
- * (`aronia:outline`, `aronia:scroll`, `aronia:scrollTo`, M24).
+ * (`aronia:outline`, `aronia:scroll`, `aronia:scrollTo`, M24), leaves the page to itself (`aronia:browse`), and says while it
+ * does which text was double-clicked (`aronia:offer`).
  */
-export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch", "edit", "point", "open", "compare", "blocks"];
+export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch", "edit", "point", "open", "compare", "blocks", "browse", "offer"];
 
 /**
  * What a static frame (a picture of the page, M24) says in its one `aronia:ready`: that it is static, and that it keeps its
@@ -45,6 +46,20 @@ export interface RegionRect {
   height: number;
 }
 
+/** A place in a region's text. The numbers count characters of `text`. */
+export interface CaretPlace {
+  /** The text of the block that was clicked, as the page shows it. */
+  text: string;
+  /** How many blocks before it in the region have the same text. */
+  nth: number;
+  at: number;
+  /** The word at the place (both are `at` where there is none). */
+  from: number;
+  to: number;
+  /** A double-click: the word is selected. */
+  select?: true;
+}
+
 /** Preview to admin: a region was clicked; the admin focuses the field. */
 export interface FocusMessage {
   type: "aronia:focus";
@@ -56,6 +71,8 @@ export interface FocusMessage {
   rect?: RegionRect | null;
   /** With `open` in `aronia:fields` (M23): the person asked for the field (a double-click, Enter, Alt-click). */
   open?: true;
+  /** Where in the region's text the person clicked, for the caret in the field. */
+  caret?: CaretPlace;
 }
 
 /**
@@ -70,6 +87,16 @@ export interface RegionMessage {
   path: string;
   rect: RegionRect | null;
   ended?: "away" | "escape";
+}
+
+/**
+ * Preview to admin: while the person browses, text of a field was double-clicked (`offer`), so the admin may offer to edit
+ * it; or, with null, what was offered goes (a scroll, another press, Escape). Sent only after `offer` in `aronia:browse`.
+ */
+export interface OfferMessage {
+  type: "aronia:offer";
+  version: number;
+  offer: { entry: string; locale: string; path: string; rect: RegionRect | null; word: RegionRect; caret: CaretPlace } | null;
 }
 
 /** Preview to admin: the overlay is listening (after each load), on this page, and does these things (`features`). */
@@ -150,7 +177,7 @@ export interface EditMessages {
 }
 
 /**
- * How the admin opens a region's field over the page (the full-screen preview): `double`, a double-click, Enter or
+ * How the admin opens a region's field over the page: `double`, a double-click, Enter or
  * Alt-click on a region that isn't edited in place; `tap`, on a phone, where a tap selects the region (one inside a link
  * too) and the admin offers to edit it.
  */
@@ -191,6 +218,18 @@ export interface PointMessage {
   type: "aronia:point";
   version: number;
   on: boolean;
+}
+
+/**
+ * Admin to preview: the person browses (`on: true`), so no region is outlined under the pointer and a click on one is the
+ * page's; or the regions answer again (`on: false`, as they do until the admin says otherwise). What the admin highlights
+ * is outlined either way, and pointing works in both. With `offer` the page says which text is double-clicked meanwhile.
+ */
+export interface BrowseMessage {
+  type: "aronia:browse";
+  version: number;
+  on: boolean;
+  offer?: true;
 }
 
 /** Admin to preview (M23): the region whose field is open over the page (its place is sent as it moves), or null for none. */
@@ -255,7 +294,7 @@ export interface ScrollToMessage {
 }
 
 /** Every message the admin sends. */
-export type AdminMessage = FieldsMessage | HighlightMessage | OpenedMessage | OutlineMessage | PatchMessage | PointMessage | ScrollToMessage;
+export type AdminMessage = BrowseMessage | FieldsMessage | HighlightMessage | OpenedMessage | OutlineMessage | PatchMessage | PointMessage | ScrollToMessage;
 
 // ---- Shared by several readers ----
 
@@ -313,6 +352,14 @@ export function readPoint(data: unknown): PointMessage | null {
   const m = data as { type?: unknown; version?: unknown; on?: unknown };
   if (m.type !== "aronia:point" || m.version !== PREVIEW_PROTOCOL_VERSION || typeof m.on !== "boolean") return null;
   return { type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: m.on };
+}
+
+/** Reads a browse message: null for anything else, or another version of the protocol. */
+export function readBrowse(data: unknown): BrowseMessage | null {
+  if (typeof data !== "object" || data === null) return null;
+  const m = data as { type?: unknown; version?: unknown; on?: unknown; offer?: unknown };
+  if (m.type !== "aronia:browse" || m.version !== PREVIEW_PROTOCOL_VERSION || typeof m.on !== "boolean") return null;
+  return { type: "aronia:browse", version: PREVIEW_PROTOCOL_VERSION, on: m.on, ...(m.offer === true ? { offer: true as const } : {}) };
 }
 
 /** Reads an opened message: null for anything else, or another version of the protocol. */
@@ -430,6 +477,8 @@ export interface FocusRequest {
   rect?: RegionRect | null;
   /** The person asked for the field itself: a double-click, Enter or Alt-click (M23). */
   open?: boolean;
+  /** Where in the text they clicked; none from the keyboard and from an older overlay. */
+  caret?: CaretPlace;
 }
 
 /**
@@ -463,6 +512,9 @@ export interface ScrollPosition {
   ratio: number;
 }
 
+/** Text double-clicked while browsing (`aronia:offer`): its field, the region's place, the word's, and where in the text. */
+export type EditOffer = NonNullable<OfferMessage["offer"]>;
+
 /** A message from the preview, read. */
 export type PreviewMessage =
   | { kind: "ready"; path: string; features: string[] }
@@ -470,12 +522,24 @@ export type PreviewMessage =
   | { kind: "edit"; edit: PageEdit }
   | { kind: "point"; on: boolean }
   | { kind: "region"; region: RegionUpdate }
+  | { kind: "offer"; offer: EditOffer | null }
   | { kind: "scroll"; scroll: ScrollPosition };
+
+/** Reads the place in a focus message; undefined for anything else (an older overlay sends none). */
+export function readCaretPlace(data: unknown): CaretPlace | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const m = data as { [key in keyof CaretPlace]?: unknown };
+  const count = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0;
+  if (typeof m.text !== "string" || !count(m.nth) || !count(m.at) || !count(m.from) || !count(m.to)) return undefined;
+  const { length } = m.text;
+  if (m.at > length || m.from > m.at || m.to < m.at || m.to > length) return undefined;
+  return { text: m.text, nth: m.nth, at: m.at, from: m.from, to: m.to, ...(m.select === true ? { select: true as const } : {}) };
+}
 
 /**
  * Reads a message from the preview: `aronia:ready` (with the page's path and what the overlay does beyond focus and
- * highlight, its `features`), `aronia:focus`, `aronia:edit`, `aronia:point`, `aronia:region` or `aronia:scroll` (M24, the
- * person scrolled the page); null for anything else.
+ * highlight, its `features`), `aronia:focus`, `aronia:edit`, `aronia:point`, `aronia:region`, `aronia:offer` or `aronia:scroll`
+ * (M24, the person scrolled the page); null for anything else.
  */
 export function readPreviewMessage(data: unknown): PreviewMessage | null {
   if (typeof data !== "object" || data === null) return null;
@@ -490,12 +554,22 @@ export function readPreviewMessage(data: unknown): PreviewMessage | null {
     phase?: unknown;
     on?: unknown;
     rect?: unknown;
+    caret?: unknown;
     open?: unknown;
     ended?: unknown;
     anchors?: unknown;
     ratio?: unknown;
+    offer?: unknown;
   };
   if (m.version !== PREVIEW_PROTOCOL_VERSION) return null;
+  if (m.type === "aronia:offer") {
+    if (m.offer === null) return { kind: "offer", offer: null };
+    if (typeof m.offer !== "object") return null;
+    const o = m.offer as { [K in keyof EditOffer]?: unknown };
+    const [word, caret] = [readRect(o.word), readCaretPlace(o.caret)];
+    if (typeof o.entry !== "string" || typeof o.locale !== "string" || typeof o.path !== "string" || o.entry.length === 0 || o.path.length === 0 || word === null || !caret) return null;
+    return { kind: "offer", offer: { entry: o.entry, locale: o.locale, path: o.path, rect: readRect(o.rect), word, caret } };
+  }
   if (m.type === "aronia:scroll") {
     const scroll = readPosition(m);
     return scroll === null ? null : { kind: "scroll", scroll };
@@ -507,7 +581,8 @@ export function readPreviewMessage(data: unknown): PreviewMessage | null {
     return { kind: "ready", path: typeof m.path === "string" && m.path.startsWith("/") ? m.path : "/", features };
   }
   if (m.type === "aronia:focus" && typeof m.entry === "string" && typeof m.locale === "string" && typeof m.path === "string" && m.entry.length > 0 && m.path.length > 0) {
-    return { kind: "focus", focus: { entry: m.entry, locale: m.locale, path: m.path, ...(m.rect !== undefined ? { rect: readRect(m.rect) } : {}), ...(m.open === true ? { open: true } : {}) } };
+    const caret = readCaretPlace(m.caret);
+    return { kind: "focus", focus: { entry: m.entry, locale: m.locale, path: m.path, ...(m.rect !== undefined ? { rect: readRect(m.rect) } : {}), ...(m.open === true ? { open: true } : {}), ...(caret ? { caret } : {}) } };
   }
   if (m.type === "aronia:region" && typeof m.entry === "string" && typeof m.path === "string") {
     return { kind: "region", region: { entry: m.entry, path: m.path, rect: readRect(m.rect), ended: m.ended === "away" || m.ended === "escape" ? m.ended : null } };

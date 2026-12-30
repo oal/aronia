@@ -17,6 +17,30 @@ export function originOf(site: { readonly origin: string | null; readonly origin
   return (locale !== null ? site.origins?.[locale] : undefined) ?? site.origin;
 }
 
+/** The address of a published page on its site, or null where this environment doesn't say where the site is. */
+export function siteAddress(sites: readonly { readonly id: string; readonly origin: string | null; readonly origins?: { readonly [locale: string]: string } }[], page: { site: string | null; locale: string | null; path: string | null }): string | null {
+  const site = sites.find((s) => s.id === page.site);
+  const origin = site ? originOf(site, page.locale) : null;
+  if (origin === null || page.path === null) return null;
+  try {
+    return new URL(page.path, origin).href;
+  } catch {
+    return null;
+  }
+}
+
+/** The site a URL is on, by its origin, its path there and the locale whose own host it is; null where no site here has that origin. */
+export function placeOf<S extends Parameters<typeof originOf>[0]>(sites: readonly S[], url: string): { site: S; path: string; locale: string | null } | null {
+  if (!URL.canParse(url)) return null;
+  const { origin, pathname } = new URL(url);
+  const at = (known: string | null | undefined) => !!known && URL.canParse(known) && new URL(known).origin === origin;
+  for (const site of sites) {
+    const locale = Object.entries(site.origins ?? {}).find(([, own]) => at(own))?.[0] ?? null;
+    if (locale !== null || at(site.origin)) return { site, path: pathname, locale };
+  }
+  return null;
+}
+
 /** A site as sites.list gives it, as far as naming it goes. */
 export interface NamedSite {
   readonly id: string;
@@ -63,4 +87,23 @@ export function previewTemplateOf(
 /** Whether a site has a preview address here at all (any of its locales, with a host per locale). */
 export function previewsAnywhere(site: Parameters<typeof previewTemplateOf>[0]): boolean {
   return previewTemplateOf(site, null) !== null || Object.values(site?.previews ?? {}).some((t) => t.includes("{token}"));
+}
+
+// The site the person used last on this device, for a new tab. Kept per signed-in user in this browser; it names no content, so signing out keeps it.
+const lastSiteKey = (user: string | null) => `aronia:last-site:${user ?? "-"}`;
+
+export function readLastSite(user: string | null): string | null {
+  try {
+    return localStorage.getItem(lastSiteKey(user));
+  } catch {
+    return null;
+  }
+}
+
+export function writeLastSite(user: string | null, site: string): void {
+  try {
+    localStorage.setItem(lastSiteKey(user), site);
+  } catch {
+    // Without storage a new tab begins as if it were the first.
+  }
 }

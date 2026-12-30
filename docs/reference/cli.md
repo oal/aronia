@@ -597,11 +597,12 @@ List the host's operations (GET /operations) with their effect and summary, or d
 
 ## `aronia publish <ref>`
 
-Publish an entry's shared draft (entries.publish), or some locales of it. Confirmed first.
+Publish an entry's shared draft (entries.publish), or some locales of it, alone or with other entries. Confirmed first.
 
 | Option | Description |
 |---|---|
 | `--locale`, `-l` `<locale>` | Only these locales' variants (repeat it for several). |
+| `--with` `<entry>` | Another entry whose shared draft goes live in the same transaction (repeat it for several): all of them go live or none does. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
@@ -675,6 +676,7 @@ Write an earlier version's values into a draft in the current write target (entr
 
 | Option | Description |
 |---|---|
+| `--with` `<version>` | The version of the entry's other part (a language's beside the shared fields') to restore in the same write. |
 | `--field`, `-f` `<field>` | Only these fields (repeat it for several). |
 | `--changeset`, `-c` `<id>` | Write to (or read through) this changeset instead of the current target. |
 | `--shared` | Write to the shared draft, even when the current target is a changeset or an agent runs the CLI. |
@@ -723,7 +725,7 @@ Whether the host has applied the code's schema, and what a schema apply would do
 
 ## `aronia search <words>`
 
-Search entries' text (entries.search), drafts and unpublished entries included, best match first, with a snippet of each.
+Search entries' text (entries.search), drafts and unpublished entries included, those whose title matches first, with a snippet of each.
 
 | Option | Description |
 |---|---|

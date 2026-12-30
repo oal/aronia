@@ -55,6 +55,16 @@ export function rememberRecent(user: string | null, entry: RecentEntry): void {
   }
 }
 
+/** Drops an entry's row for one layer: it has nothing there any more. */
+export function dropRecent(user: string | null, id: string, changeset: string | null): void {
+  if (user === null) return;
+  try {
+    localStorage.setItem(keyOf(user), JSON.stringify(readRecent(user).filter((r) => r.id !== id || r.changeset !== changeset)));
+  } catch {
+    // Without storage there is nothing to drop.
+  }
+}
+
 /** Forgets every user's recent entries in this browser (on sign-out), and the list kept before it was per user. */
 export function forgetRecent(): void {
   try {

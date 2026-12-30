@@ -106,7 +106,8 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    it can't land between its check and its purge. A create with a parent takes that lock before it reads the parent, so
    one that waited finds it gone (not found); a recorded move under a page a changeset created is refused anyway
    (`notAllowedChild`, from its own check after the lock). Sync's set-aside, which removes several in one transaction, takes them all up
-   front after its entry locks.
+   front after its entry locks. With `move` it also writes the shared draft, so it takes the publish lock before the changeset's,
+   then the entry's lock with those of the pages drafted under it in one call, then the placement lock of its new place there.
    Then the draft-routes locks (advisory, #185), for derived routes ([03](../spec/03-content-model.md#routes)): they are made of
    a layer's routes and the published ones together, and a write into a changeset and a publish change the two at once without an
    entry in common. There is a global lock (`draftRoutes`) and one per layer (`draftRoutes:{layer}`); every holder takes the
@@ -206,7 +207,8 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    approved. Any operation that changes shared publishing state (including a create, duplicate or re-key of a tree page
    in the shared draft) takes the publish lock before its entry and placement locks, so it waits behind an in-progress
    publish as a move does, and a publish holding a changeset row and waiting for an entry can't deadlock with that
-   writer waiting for the changeset row. A transaction that holds a
+   writer waiting for the changeset row. A review's decision (`changesets.approve`, `changesets.reject`) keeps checkpoints and then
+   writes the row, so it locks all of the changeset's entries in one call right after the changeset's lock, before it writes anything. A transaction that holds a
    user's access lock exclusively (`users.delete`, `users.disable`, a replacing recovery) never takes one: it voids the approvals (a column of
    `changeset_reviews`) and leaves the changeset's state to the next sweep, since a publish holding the changeset may be
    waiting for that user's lock to count their approval.

@@ -130,7 +130,7 @@ so ETags and API answers don't change. Numbers, dates, enums, slugs and referenc
   and a sort can disagree about "Å".
 - **Other surfaces**: the admin's type lists and keyed menus use `entries.find`'s title order; the statistics page list's title
   tie-break reads the same `entry_find_keys` keys. The media library stays newest-edit first, references keep their reference
-  order, the palette uses search rank, and the tree's siblings keep their stored place keys.
+  order, Find uses search rank, and the tree's siblings keep their stored place keys.
 
 ## Cursors, upgrade and rebuild
 

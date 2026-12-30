@@ -3,16 +3,17 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { releaseLeaseOnExit } from "../api.js";
 import { useApp } from "../app.js";
-import { Button, Notice } from "../components/ui.js";
+import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { typeLabel, type TypeDef } from "../model/form.js";
 import { titleOf } from "../model/title.js";
-import { actorName } from "../model/review.js";
 import { FormContext, useForm } from "./context.js";
 import { FormSections } from "./Form.js";
 import { UnsavedNotice, useLeaveCheck } from "./leave.js";
 import { useLease } from "./lease.js";
+import { fieldPathAt, LeaseNotice, saysWhatWaits, useLastWords, useLeased } from "./TakenOver.js";
 import type { Picked } from "./Picker.js";
+import { FormSaving } from "./saving.js";
 import { EditorSession, type Entry, type EditorTarget } from "./session.js";
 import { sessionOptions, useFormValue } from "./useFormValue.js";
 
@@ -21,57 +22,44 @@ import { sessionOptions, useFormValue } from "./useFormValue.js";
  * message, and the same leave check before anything closes it (navigating away, switching where edits go). Done
  * writes what is left and picks it; while something isn't saved, Done stays and the notice says what.
  */
-export function CreatedForm({ entry, type, onDone }: { entry: Entry; type: TypeDef; onDone: (picked: Picked) => void }) {
+export function CreatedForm({ entry, type, changeset, onDone }: { entry: Entry; type: TypeDef; /** Where it was made. */ changeset: string | null; onDone: (picked: Picked) => void }) {
   const { t } = useI18n();
   const { api, session: auth } = useApp();
   const parent = useForm();
   const model = parent.model;
-  const target: EditorTarget = useMemo(() => ({ entry: entry.id, locale: type.localized ? entry.locale : null, changeset: parent.changeset }), [entry, type, parent.changeset]);
-  const [session] = useState(() => new EditorSession(api, target, entry, sessionOptions(model, type)));
-  useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
+  const target: EditorTarget = useMemo(() => ({ entry: entry.id, locale: type.localized ? entry.locale : null, changeset }), [entry, type, changeset]);
+  const [session] = useState(() => new EditorSession(api, target, entry, { ...sessionOptions(model, type), me: auth.info?.user.id ?? null, lostNote: t("conflict.lostNote"), takenNote: t("lease.words.note") }));
+  const [saving] = useState(() => new FormSaving(api, { session, model, type }));
+  useSyncExternalStore(saving.subscribe, saving.getVersion, saving.getVersion);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
-  const lease = useLease(api, target, release);
-  const readOnly = lease.status === "other" || lease.status === "takenOver";
+  const own = useLease(api, target, release);
+  const { readOnly, lease, takeOver } = useLeased(session, own, false, (at) => (at.closest(".create-form") === null ? null : fieldPathAt(at)));
+  useLastWords(saving);
   const [busy, setBusy] = useState(false);
-  useEffect(() => session.setReadOnly(readOnly), [session, readOnly]);
   // Closing writes what is left first (Done already has; anything else that closes the form waits for it).
-  useEffect(
-    () => () => {
-      void session.flush().finally(() => session.dispose());
-    },
-    [session],
-  );
-  const leaving = useLeaveCheck(session, target, model, type);
-  const ctx = useFormValue({ session, model, type, target, readOnly, announce: parent.announce });
+  useEffect(() => () => saving.close(), [saving]);
+  const leaving = useLeaveCheck(saving, target);
+  const ctx = useFormValue({ session, saving, model, type, target, readOnly, announce: parent.announce });
   const done = useCallback(async () => {
     setBusy(true);
-    await session.flush();
-    if (session.unsaved) {
+    if (!(await saving.saved())) {
       setBusy(false);
       return;
     }
-    onDone({ id: entry.id, type: type.key, title: titleOf(type, session.values) ?? session.sys.title, status: session.sys.status, url: session.sys.url });
-  }, [session, type, entry.id, onDone]);
+    onDone({ id: entry.id, type: type.key, title: titleOf(type, session.values) ?? session.sys.title, status: session.sys.status, url: session.sys.address ?? null });
+  }, [session, saving, type, entry.id, onDone]);
   return (
     <FormContext.Provider value={ctx}>
       <div className="create-form" data-testid="create-form">
         <p className="muted">{t("picker.create.created", { type: typeLabel(model, type.key) })}</p>
-        {readOnly ? (
-          <Notice tone="warning" role="alert" testId="create-lease" title={t(lease.status === "other" ? "lease.other.title" : "lease.taken.title", { name: lease.holder ? actorName({ ...lease.holder.actor, name: lease.holder.name ?? null }, { t }) : t("lease.someone") })}>
-            <div className="buttons">
-              <Button variant="primary" onPress={() => void lease.takeOver()}>
-                {t(lease.status === "other" ? "lease.takeOver" : "lease.takeBack")}
-              </Button>
-            </div>
-          </Notice>
-        ) : null}
-        <UnsavedNotice session={session} model={model} type={type} />
+        <LeaseNotice lease={lease} form={{ session, model, type }} onTakeOver={() => void takeOver().then(() => session.reread())} testId="create-lease" />
+        {saysWhatWaits(lease, session) ? null : <UnsavedNotice session={session} model={model} type={type} />}
         <div className="create-form-fields" tabIndex={0} role="region" aria-label={t("picker.create.fields", { type: typeLabel(model, type.key) })}>
           <FormSections fields={type.fields} owner={{ type: type.key }} />
         </div>
-        {session.state === "unsaved" || session.state === "attention" ? (
+        {saving.state === "unsaved" || saving.state === "attention" ? (
           <p className="field-local-error" role="alert">
-            {t(session.state === "unsaved" ? "editor.save.unsaved" : "editor.save.attention")}
+            {t(saving.state === "unsaved" ? "editor.save.unsaved" : "editor.save.attention")}
           </p>
         ) : null}
         <div className="dialog-actions">

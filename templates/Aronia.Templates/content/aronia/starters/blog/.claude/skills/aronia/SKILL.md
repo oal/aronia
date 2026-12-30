@@ -3,13 +3,13 @@ name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
 <!--#if (tanstack) -->
-aronia-skill-hash: sha256:80376a9cec14767737d0845eacf37c3b
+aronia-skill-hash: sha256:ca425c094b10cbce455509c2b4035a1d
 <!--#elseif (astro) -->
-aronia-skill-hash: sha256:e674b8ee13b9a5fbfbc443ff6373b2d3
+aronia-skill-hash: sha256:d95f1a286e71b8b675ef93bfc7b16505
 <!--#elseif (razor) -->
-aronia-skill-hash: sha256:ab5dc12949e13cfe363c3a7b0f18de28
+aronia-skill-hash: sha256:77280c241623e0aa1d842fad68317829
 <!--#else -->
-aronia-skill-hash: sha256:b5a8e79edd7dc527c8355c8a94cbc478
+aronia-skill-hash: sha256:885a5c1e80a103743b50aeddd2abf730
 <!--#endif -->
 ---
 # Aronia
@@ -211,7 +211,7 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia move`: Move a tree page (entries.move): to another parent, and/or among its siblings.
 - `aronia op`: Run any operation in the host's catalog by name, with its input as JSON or property=value arguments.
 - `aronia ops`: List the host's operations (GET /operations) with their effect and summary, or describe one.
-- `aronia publish`: Publish an entry's shared draft (entries.publish), or some locales of it.
+- `aronia publish`: Publish an entry's shared draft (entries.publish), or some locales of it, alone or with other entries.
 - `aronia redirects check`: Where an address leads on the published site (redirects.check): each redirect on the way, and whether it ends at a page, another site, a loop, something gone or nothing.
 - `aronia redirects ls`: List a site's redirects (redirects.list): those people made, by address, then those moved pages left, a page at a time (meta.next).
 - `aronia refs`: Where an entry is used (entries.whereUsed): the entries that reference it, as the current write target sees them (published, the shared drafts, the target changeset's drafts, and an unpublished part's last published version where its draft doesn't change the field).
@@ -223,7 +223,7 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia schema approve`: Open the schema plan's approval page in the browser, where a person approves it with their passkey (outside development, destructive steps apply only as an approved plan).
 - `aronia schema plan`: The schema plan (schema.plan): the steps from the applied manifest to the code's, each consumer-safe or breaking, destructive or not.
 - `aronia schema status`: Whether the host has applied the code's schema, and what a schema apply would do (schema.get, schema.plan).
-- `aronia search`: Search entries' text (entries.search), drafts and unpublished entries included, best match first, with a snippet of each.
+- `aronia search`: Search entries' text (entries.search), drafts and unpublished entries included, those whose title matches first, with a snippet of each.
 - `aronia seed`: Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml).
 - `aronia set`: Change an entry's fields (entries.update) in the current write target.
 - `aronia skill install`: Write the agent skill (SKILL.md and reference.md, from the host's catalog and this project's schema) into the project's .claude/skills/aronia, beside aronia.json (without one, into your user skills).

@@ -1,5 +1,6 @@
 import { AUTHORING_API_PATH, createAuthoringClient, type AuthoringClient, type AuthoringResult } from "@aronia-cms/client/authoring";
 import { isAroniaError, AroniaError, QUERY_API_PATH, toProblem } from "@aronia-cms/client";
+import type { FieldName } from "./model/problems.js";
 import type { I18n } from "./i18n/i18n.js";
 import type { PlainKey } from "./i18n/types.js";
 import type { Session } from "./session.js";
@@ -160,7 +161,7 @@ export function previewResolverFor(fetchImpl?: typeof fetch): PreviewResolver {
  */
 export type PreviewChecker = (site: string, token: string) => Promise<"ok" | "outdated">;
 
-/** The compare route's check of a version-overlay token: one read of the site's root through the Query API on this host. */
+/** The review's check of a version-overlay token: one read of the site's root through the Query API on this host. */
 export function previewCheckerFor(fetchImpl?: typeof fetch): PreviewChecker {
   const doFetch = fetchImpl ?? globalThis.fetch.bind(globalThis);
   return async (site, token) => {
@@ -220,6 +221,8 @@ const REASON_TITLES: { readonly [reason: string]: PlainKey } = {
   conversationTooLong: "reason.conversationTooLong",
   modelChanged: "reason.modelChanged",
   draftedChildren: "reason.draftedChildren",
+  createdInChangeset: "reason.createdInChangeset",
+  visibilityLeftOut: "reason.visibilityLeftOut",
   treeCycle: "reason.treeCycle",
 };
 
@@ -232,6 +235,8 @@ const REASON_TEXTS: { readonly [reason: string]: { message: PlainKey; hint: Plai
   lastRoleManager: { message: "reason.lastRoleManager.text", hint: "reason.lastRoleManager.hint" },
   emailUnavailable: { message: "reason.emailUnavailable.text", hint: "reason.emailUnavailable.hint" },
   turnRunning: { message: "reason.turnRunning.text", hint: "reason.turnRunning.hint" },
+  createdInChangeset: { message: "reason.createdInChangeset.text", hint: "reason.createdInChangeset.hint" },
+  visibilityLeftOut: { message: "reason.visibilityLeftOut.text", hint: "reason.visibilityLeftOut.hint" },
   draftedChildren: { message: "reason.draftedChildren.text", hint: "reason.draftedChildren.hint" },
 };
 
@@ -256,6 +261,11 @@ export function explainReserved(reason: string | null | undefined, facts: { read
       facts?.["reserved"] === "/__aronia" ? i18n.t("reason.addressReserved.site", { path }) : typeof host === "string" ? i18n.t("reason.addressReserved.host", { path, host }) : i18n.t("reason.addressReserved.cms", { path }),
     hint: i18n.t("reason.addressReserved.hint"),
   };
+}
+
+/** Whether a refusal is about fields' values, which its errors name one by one. */
+export function aboutFields(reason: string | null | undefined): boolean {
+  return reason === "requiredMissing" || reason === "fieldInvalid";
 }
 
 /** The pages a `treeCycle` refusal names (the problem's `pages`), or none for any other reason. */
@@ -299,13 +309,24 @@ function explainProvider(reason: string | null | undefined, facts: { readonly [k
   return { title: i18n.t("roles.signInAgain.title", { provider }), message: i18n.t("reason.providerSignInRequired.text", { provider }), hint: i18n.t("reason.providerSignInRequired.hint", { provider }) };
 }
 
-/** One error of a problem: the host's text in the UI language (a publish check's title), or the page's words, or the host's English message. */
+/**
+ * One error of a problem: a publish check's title in the UI language, or the page's words where it has some, or the host's
+ * English message.
+ */
 export function errorText(
-  error: { readonly code: string; readonly message: string; readonly title?: { readonly en?: string; readonly nb?: string } | null },
+  error: { readonly code: string; readonly reason?: string | null; readonly message: string; readonly title?: { readonly en?: string; readonly nb?: string } | null },
   i18n: Pick<I18n, "t" | "lang">,
+  field: FieldName | null = null,
 ): string {
   if (error.code === "addressReserved") return i18n.t("reason.addressReserved.error");
-  return error.title?.[i18n.lang] ?? error.message;
+  if (error.reason === "draftLeased") return i18n.t("refused.leased");
+  const title = error.title?.[i18n.lang];
+  if (title) return title;
+  if (field === null) return error.message;
+  // The core begins with the field's key in quotes. What says no more than that it is required is said in the page's words.
+  const key = `'${field.key}'`;
+  if (error.code === "requiredMissing" && error.message.replace(/\.$/, "") === `${key} is required to publish`) return i18n.t("problem.field.required", { field: field.label });
+  return error.message.startsWith(key) ? i18n.t("problem.field.name", { field: field.label }) + error.message.slice(key.length) : error.message;
 }
 
 /** A field error's hint for beside its text, when the hint is one or two lines; longer hints stay out of the list. */

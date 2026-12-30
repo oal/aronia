@@ -30,43 +30,22 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
             until = time;
         }
         await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
+        if (op.With is { } others)
+        {
+            return await TogetherAsync(op, until, [.. others.Select(e => e.Id).Where(id => id != op.Entry.Id).Distinct()], ctx, ct).ConfigureAwait(false);
+        }
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: true, ct).ConfigureAwait(false);
 
         var parts = ChooseParts(op, ctx, loaded, out var skipped);
-        var untilChanges = new Dictionary<string, DateTimeOffset?>(StringComparer.Ordinal);
-        if (until is { } at)
-        {
-            IReadOnlyList<string> targets = op.Locales is { Count: > 0 } locales
-                ? [.. locales.Distinct(StringComparer.Ordinal)]
-                : [PartRow.Invariant];
-            foreach (var locale in targets)
-            {
-                var part = locale == PartRow.Invariant ? loaded.Invariant : loaded.Variant(locale)
-                    ?? throw Fail.Usage(UsageReason.BadInput, $"The entry has no variant in '{locale}' to set an end time on.",
-                        "Add it first with entries.addLocale.");
-                if (part.PublishUntil != at)
-                {
-                    untilChanges[locale] = at;
-                }
-            }
-        }
+        var untilChanges = UntilChanges(until, op, loaded);
         if (parts.Count == 0 && untilChanges.Count == 0)
         {
             // Nothing to publish still answers only within the actor's grant limits (the pipeline checks the rest).
-            await EntryLimits.RequireAsync(ctx, loaded, op.Locales is { Count: > 0 } asked
-                ? [.. asked.Select(EntryLimits.LocaleOf), .. op.Invariant == true ? [(string?)null] : Array.Empty<string?>()]
-                : EntryLimits.All(loaded), ct).ConfigureAwait(false);
-            return new EntryWriteResult
+            await EntryLimits.RequireAsync(ctx, loaded, Asked(op, loaded), ct).ConfigureAwait(false);
+            var nothing = await NothingAsync(op, ctx, loaded, ct).ConfigureAwait(false);
+            return skipped.Count == 0 ? nothing : nothing with
             {
-                Entry = await EntryLoader.BuildViewAsync(ctx, loaded, ViewLocale(ctx, loaded, op), ct).ConfigureAwait(false),
-                Draft = null,
-                Changes = [],
-                Warnings = [new WriteWarning("nothingToPublish", null, "The chosen parts have no draft changes; they are already published."),
-                    .. skipped.Select(MatchedWrites.SkippedLanguageWarning)],
-                Links = new WriteLinks(null, null, await LiveUrlAsync(ctx, loaded, ct).ConfigureAwait(false)),
-                Undo = null,
-                Unchanged = true,
-                DryRun = ctx.DryRun,
+                Warnings = [.. nothing.Warnings, .. skipped.Select(MatchedWrites.SkippedLanguageWarning)],
             };
         }
 
@@ -78,11 +57,118 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
             PublishUntilChanges = untilChanges,
             SkippedCarried = skipped,
         }], ct).ConfigureAwait(false))[0];
+        return await PublishedAsync(op, ctx, publication, ct).ConfigureAwait(false);
+    }
 
+    /// <summary>
+    /// Publishes the entry and those <c>with</c> it, judged against one future state as a changeset's entries are: the pipeline writes
+    /// them all or none. The problems of every entry are collected, and each error names its entry (<see cref="PublishRefusal"/>).
+    /// </summary>
+    private static async ValueTask<EntryWriteResult> TogetherAsync(PublishEntry op, DateTimeOffset? until, IReadOnlyList<Guid> with, OperationContext ctx, CancellationToken ct)
+    {
+        EntryLoader.RefuseVersion(op.Entry);
+        List<Guid> ids = [op.Entry.Id, .. with];
+        var loaded = await EntryLoader.LoadSharedAsync(ctx, ids, ct).ConfigureAwait(false);
+        var problems = new List<ChangesetProblem>();
+        var plans = new List<EntryPlan>();
+        var nothing = new List<(LoadedEntry, IReadOnlyList<string?>)>();
+        var skippedWarnings = new List<WriteWarning>();
+        foreach (var id in ids)
+        {
+            if (!loaded.TryGetValue(id, out var entry))
+            {
+                problems.Add(new ChangesetProblem(id, EntryLoader.NoEntry(id).Problem));
+                continue;
+            }
+            var own = id == op.Entry.Id;
+            List<PartState> parts;
+            if (own)
+            {
+                parts = ChooseParts(op, ctx, entry, out var ownSkipped);
+                skippedWarnings.AddRange(ownSkipped.Select(MatchedWrites.SkippedLanguageWarning));
+            }
+            else
+            {
+                parts = [.. entry.AllParts.Where(p => p.HasPending)];
+            }
+            // The end time is the entry's alone, as its languages are.
+            var untilChanges = own ? UntilChanges(until, op, entry) : [];
+            if (parts.Count > 0 || untilChanges.Count > 0)
+            {
+                plans.Add(new EntryPlan(entry) { Publish = parts, PublishUntilChanges = untilChanges });
+            }
+            else
+            {
+                nothing.Add((entry, own ? Asked(op, entry) : EntryLimits.All(entry)));
+            }
+        }
+        problems.AddRange((await EntryLimits.RefusedAsync(ctx, nothing, ct).ConfigureAwait(false)).Select(r => new ChangesetProblem(r.Entry, r.Refusal)));
+        var publications = plans.Count == 0 ? [] : await Publisher.RunAsync(ctx, plans, ct, problems: problems).ConfigureAwait(false);
+        if (problems.Count > 0)
+        {
+            throw PublishRefusal.Of(ctx, problems, ids);
+        }
+
+        var published = publications.ToDictionary(p => p.EntryId);
+        var result = published.TryGetValue(op.Entry.Id, out var first)
+            ? await PublishedAsync(op, ctx, first, ct).ConfigureAwait(false)
+            : await NothingAsync(op, ctx, loaded[op.Entry.Id], ct).ConfigureAwait(false);
+        return result with
+        {
+            With = [.. with.Select(id => published.TryGetValue(id, out var p)
+                ? new PublishedWith(id, p.After.Entry.Type, InfoOf(ctx, p), p.Changes, false)
+                : new PublishedWith(id, loaded[id].Entry.Type, null, [], true))],
+            Unchanged = published.Count == 0,
+            Warnings = [.. result.Warnings, .. skippedWarnings],
+        };
+    }
+
+    /// <summary>The parts whose end time the publish changes: the chosen languages', or the whole entry's (its invariant part's).</summary>
+    private static Dictionary<string, DateTimeOffset?> UntilChanges(DateTimeOffset? until, PublishEntry op, LoadedEntry loaded)
+    {
+        var changes = new Dictionary<string, DateTimeOffset?>(StringComparer.Ordinal);
+        if (until is not { } at)
+        {
+            return changes;
+        }
+        IReadOnlyList<string> targets = op.Locales is { Count: > 0 } locales
+            ? [.. locales.Distinct(StringComparer.Ordinal)]
+            : [PartRow.Invariant];
+        foreach (var locale in targets)
+        {
+            var part = locale == PartRow.Invariant ? loaded.Invariant : loaded.Variant(locale)
+                ?? throw Fail.Usage(UsageReason.BadInput, $"The entry has no variant in '{locale}' to set an end time on.",
+                    "Add it first with entries.addLocale.");
+            if (part.PublishUntil != at)
+            {
+                changes[locale] = at;
+            }
+        }
+        return changes;
+    }
+
+    /// <summary>The locales the entry's own publish asks about, for grant limits.</summary>
+    private static IReadOnlyList<string?> Asked(PublishEntry op, LoadedEntry loaded) => op.Locales is { Count: > 0 } asked
+        ? [.. asked.Select(EntryLimits.LocaleOf), .. op.Invariant == true ? [(string?)null] : Array.Empty<string?>()]
+        : EntryLimits.All(loaded);
+
+    private static async ValueTask<EntryWriteResult> NothingAsync(PublishEntry op, OperationContext ctx, LoadedEntry loaded, CancellationToken ct) => new()
+    {
+        Entry = await EntryLoader.BuildViewAsync(ctx, loaded, ViewLocale(ctx, loaded, op), ct).ConfigureAwait(false),
+        Draft = null,
+        Changes = [],
+        Warnings = [new WriteWarning("nothingToPublish", null, "The chosen parts have no draft changes; they are already published.")],
+        Links = new WriteLinks(null, null, await LiveUrlAsync(ctx, loaded, ct).ConfigureAwait(false)),
+        Undo = null,
+        Unchanged = true,
+        DryRun = ctx.DryRun,
+    };
+
+    private static async ValueTask<EntryWriteResult> PublishedAsync(PublishEntry op, OperationContext ctx, EntryPublication publication, CancellationToken ct)
+    {
         var after = publication.After;
         var routes = publication.Routes;
         var viewLocale = ViewLocale(ctx, after, op);
-        var first = publication.Published.FirstOrDefault();
         return new EntryWriteResult
         {
             Entry = await EntryLoader.BuildViewAsync(ctx, after, viewLocale, ct).ConfigureAwait(false),
@@ -91,13 +177,24 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
             Warnings = [],
             Links = new WriteLinks(null, null, routes.FirstOrDefault(r => r.Locale == (viewLocale ?? r.Locale))?.Path),
             Undo = null,
-            Published = first is null ? null : new PublishInfo(first.Version, first.Number, [.. routes.Select(r => new RouteInfo(r.SiteId, r.Locale, r.Path))])
-            {
-                Parts = [.. publication.Published.Select(p => new PublishedPartInfo(p.Locale, p.Version, p.Number))],
-                Locales = [.. Publishing.LiveKeys(ctx.Schema, after).Select(k => k.Locale)],
-            },
+            Published = InfoOf(ctx, publication),
             Unchanged = false,
             DryRun = ctx.DryRun,
+        };
+    }
+
+    /// <summary>The versions the publish made; null when it only changed the end time, which makes none.</summary>
+    private static PublishInfo? InfoOf(OperationContext ctx, EntryPublication publication)
+    {
+        if (publication.Published.Count == 0)
+        {
+            return null;
+        }
+        var first = publication.Published[0];
+        return new PublishInfo(first.Version, first.Number, [.. publication.Routes.Select(r => new RouteInfo(r.SiteId, r.Locale, r.Path))])
+        {
+            Parts = [.. publication.Published.Select(p => new PublishedPartInfo(p.Locale, p.Version, p.Number))],
+            Locales = [.. Publishing.LiveKeys(ctx.Schema, publication.After).Select(k => k.Locale)],
         };
     }
 

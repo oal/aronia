@@ -156,10 +156,18 @@ public sealed record DraftRow(
     public JsonObject? FieldRevisions { get; init; }
 
     /// <summary>
+    /// <summary>
     /// True while the draft exists only because a matched-list write carried changes into it. Publishing its language
     /// then needs that language to be live; a write of its own clears it.
     /// </summary>
     public bool CarriedOnly { get; init; }
+
+    /// <summary>
+    /// The state of the entry's other parts this draft stood beside, by locale: the revision of a part's draft in this layer, or the
+    /// id of the version last published of it; null for a part with neither. A variant names the invariant part, which names every variant.
+    /// Null when it isn't known. Read only: <see cref="IContentStore.RecordBesideAsync"/> writes it.
+    /// </summary>
+    public JsonObject? Beside { get; init; }
 }
 
 /// <summary>
@@ -202,6 +210,12 @@ public sealed record VersionRow(
 
     /// <summary>The entry's own visibility an invariant part's published version went live with (M20); null for variants and checkpoints.</summary>
     public string? Visibility { get; init; }
+
+    /// <summary>The revision of the draft a checkpoint holds; null for a published version, and where it isn't known.</summary>
+    public long? DraftRevision { get; init; }
+
+    /// <summary>What it stood beside: a checkpoint what its draft did (<see cref="DraftRow.Beside"/>), a published version the others' published ones. Null where it isn't known.</summary>
+    public JsonObject? Beside { get; init; }
 }
 
 /// <summary>An entry in a preview stack's tree: its parent there (null at the top, and for one that isn't in the tree), and whether a layer has a document of it.</summary>
@@ -454,6 +468,9 @@ public sealed record ReferencePageRow(ReferenceRow Reference, long Id);
 /// <summary>A published document's place: a site (null for a shared entry) and a locale.</summary>
 public sealed record DocumentKey(string? SiteId, string Locale);
 
+/// <summary>A page's full path in a site and locale: published, and in the layer asked about (null where it has none).</summary>
+public sealed record PageAddressRow(Guid EntryId, string SiteId, string Locale, string? Published, string? InLayer);
+
 /// <summary>The title and URL a published document carries, to tell when a publish changes what reference stubs show.</summary>
 public sealed record DocumentStub(string? SiteId, string Locale, string? Title, string? Url);
 
@@ -666,6 +683,12 @@ public sealed record ChangesetReviewRow(Guid Id, Guid ChangesetId, string Kind, 
 {
     /// <summary>When an approval was voided (the token it was given with was revoked): it never counts again.</summary>
     public DateTimeOffset? VoidedAt { get; init; }
+
+    /// <summary>
+    /// What an approval or a rejection was made of (<see cref="Operations.Changesets.ReviewSeen"/>), null when what the reviewer saw isn't
+    /// known. Only <see cref="IContentStore.GetLastSeenReviewAsync"/> reads it.
+    /// </summary>
+    public System.Text.Json.Nodes.JsonArray? Seen { get; init; }
 }
 
 /// <summary>Someone who wrote to a changeset (an agent's writes count for its user, whose id it acts with).</summary>
@@ -717,14 +740,14 @@ public sealed record EntrySearchQuery(string Text, Guid Layer, IReadOnlyList<str
     /// <summary>The sites the reader may read (a grant's site limit); entries of no site are read too. Null for every site.</summary>
     public IReadOnlyList<string>? ReadableSites { get; init; }
 
-    /// <summary>The last row of the previous page: its rank (as text, exactly) and entry id.</summary>
-    public (string Rank, Guid Id)? After { get; init; }
+    /// <summary>The last row of the previous page: whether its title matched, its rank (as text, exactly) and entry id.</summary>
+    public (bool InTitle, string Rank, Guid Id)? After { get; init; }
 
     public required Query.SearchRules Fields { get; init; }
 }
 
-/// <summary>A match: the entry, the document it matched best (site, locale, drafted in the layer or published), its rank as text, and a marked snippet.</summary>
-public sealed record EntrySearchRow(Guid EntryId, string? SiteId, string Locale, bool Drafted, string Rank, string Snippet);
+/// <summary>A match: the entry, the document it matched best (site, locale, drafted in the layer or published), whether that document's title alone matches the search (those come first), its rank as text, and a marked snippet.</summary>
+public sealed record EntrySearchRow(Guid EntryId, string? SiteId, string Locale, bool Drafted, bool InTitle, string Rank, string Snippet);
 
 /// <summary>An event in the log, with its position.</summary>
 public sealed record EntryEventRow(long Position, Guid Id, string Type, Guid? ChangesetId, ActorRef Actor, System.Text.Json.Nodes.JsonObject Payload, DateTimeOffset At);

@@ -4,7 +4,7 @@
 // turn ended when it wasn't an answer, and (M22-C) the element the person pointed at, as a chip.
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { fromMarkdown, MarkdownTooLargeError, type RichText as RichTextValue } from "@aronia-cms/richtext";
 import type { JsonValue } from "@aronia-cms/client";
 import { describeProblem } from "../api.js";
@@ -20,7 +20,7 @@ import type { PlainKey } from "../i18n/types.js";
 import { fieldLabel } from "../model/form.js";
 import { useFormModel } from "../pages/changeset/PublishProblems.js";
 import { changesetPreviewPage, entriesWithPages } from "../editor/preview/changesetPage.js";
-import { fullScreenSearch } from "../editor/preview/fullScreen.js";
+import { previewSearch } from "../editor/preview/address.js";
 import { entryOf, textOf, type Item, type PendingConfirm, type PointedLabel, type StoppedTurn, type ToolOutcome, type TurnEnd } from "./conversation.js";
 import type { Pointed } from "./pointing.js";
 import type { JsonObject } from "./wire.js";
@@ -296,6 +296,7 @@ export function ConfirmCard({
   busy,
   onAnswer,
   autoFocus = false,
+  headingRef: given,
 }: {
   pending: PendingConfirm;
   changeset: string | null;
@@ -303,11 +304,14 @@ export function ConfirmCard({
   onAnswer: (apply: boolean) => void;
   /** Moves focus to the card's heading when it appears (the panel's box can't take a message meanwhile). */
   autoFocus?: boolean;
+  headingRef?: RefObject<HTMLHeadingElement | null>;
 }) {
-  const headingRef = useRef<HTMLHeadingElement>(null);
+  const own = useRef<HTMLHeadingElement>(null);
+  const headingRef = given ?? own;
   useEffect(() => {
     if (autoFocus) headingRef.current?.focus();
-  }, [autoFocus]);
+    // When it appears only: shown again later, the panel takes the focus here itself.
+  }, []);
   const i18n = useI18n();
   const { t } = i18n;
   const entryView = pending.dryRun["entry"];
@@ -371,7 +375,7 @@ function ValueList({ title, lines }: { title: string; lines: readonly string[] }
   );
 }
 
-/** The conversation's changeset: its title, how many entries it changes, Open (its page) and Preview (full screen). */
+/** The conversation's changeset: its title, how many entries it changes, Open (its page) and Preview (its first page on the stage). */
 export function ChangesetCard({ id, title, onNavigate }: { id: string; title: string; onNavigate?: () => void }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -393,7 +397,7 @@ export function ChangesetCard({ id, title, onNavigate }: { id: string; title: st
     },
     onSuccess: (page) => {
       onNavigate?.();
-      void navigate({ to: "/preview", search: fullScreenSearch({ site: page.site, changeset: id, path: page.path, locale: page.locale, from: `/changesets/${id}` }) });
+      void navigate({ to: "/preview", search: previewSearch({ site: page.site, changeset: id, path: page.path, locale: page.locale }) });
     },
   });
   const touched = read.data?.sites ?? [];
@@ -415,7 +419,7 @@ export function ChangesetCard({ id, title, onNavigate }: { id: string; title: st
           {t("assistant.changeset.open")}
         </Link>
         {canPreview ? (
-          <Button size="sm" icon="fullScreen" onPress={() => preview.mutate()} isPending={preview.isPending} data-testid="assistant-changeset-preview">
+          <Button size="sm" icon="preview" onPress={() => preview.mutate()} isPending={preview.isPending} data-testid="assistant-changeset-preview">
             {t("assistant.changeset.preview")}
           </Button>
         ) : null}
