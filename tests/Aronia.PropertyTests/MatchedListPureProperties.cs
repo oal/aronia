@@ -318,6 +318,16 @@ public sealed class MatchedListPureProperties
         {
             VisitNode(item, parentVersion: null, parentAddedKept: true, atRoot: true, versionNodes, versionKeys, kept);
         }
+        // An added node whose container is a version key also stays when its current ancestor was dropped: restore
+        // finds the container by key in the restored tree, not by its dropped parent.
+        foreach (var (key, node) in Keyed(current))
+        {
+            if (versionKeys.Contains(key) && versionNodes.TryGetValue(key, out var versionNode) &&
+                Compatible(KindOf(node), node, versionNode))
+            {
+                VisitChildren(node, versionNode, parentAddedKept: true, versionNodes, versionKeys, kept);
+            }
+        }
     }
 
     private static void VisitNode(JsonObject node, JsonObject? parentVersion, bool parentAddedKept, bool atRoot,

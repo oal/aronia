@@ -424,8 +424,8 @@ public sealed class VectorSearchTests
                 Assert.True(reply.Response.Headers.CacheControl!.Public);
                 Assert.Equal(200, Ids(reply.Json).Count);
             });
-            // Npgsql counts the transaction's BEGIN, the search batch and COMMIT: one statement.
-            Assert.Equal(3, trips);
+            // Npgsql counts the search batch and the route lookup for the hits: no cursor key lookup.
+            Assert.Equal(2, trips);
         }
         // Exactly 800 chunks across 44 documents (fewer than Candidates): there are no more chunks to find.
         {
@@ -440,7 +440,8 @@ public sealed class VectorSearchTests
                 Assert.True(reply.Response.Headers.CacheControl!.Public);
                 Assert.Equal(crowd.Concat(far), Ids(reply.Json));
             });
-            Assert.Equal(3, trips);
+            // Npgsql counts the search batch and the route lookup for the hits: no cursor key lookup.
+            Assert.Equal(2, trips);
         }
     }
 

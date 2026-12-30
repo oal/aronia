@@ -85,15 +85,30 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             "UNION ALL SELECT entry_id, parent_id, sort_key, NULL, NULL, NULL, true FROM draft_places WHERE entry_id IN (SELECT value FROM json_each($1))",
             r => r.GetBoolean(6) ? (object)new DraftPlaceRow(r.GetGuid(0), r.GetUuid(1), r.GetText(2)) : MapPlacement(r),
             ct, Sql.UuidArray(ids)).ConfigureAwait(false);
-        var placements = places.OfType<PlacementRow>().ToDictionary(p => p.EntryId);
-        var drafted = places.OfType<DraftPlaceRow>().ToDictionary(p => p.EntryId);
+        var placements = new Dictionary<Guid, PlacementRow>();
+        var drafted = new Dictionary<Guid, DraftPlaceRow>();
+        foreach (var place in places)
+        {
+            if (place is PlacementRow placement)
+            {
+                placements.Add(placement.EntryId, placement);
+            }
+            else
+            {
+                var draft = (DraftPlaceRow)place;
+                drafted.Add(draft.EntryId, draft);
+            }
+        }
         var changes = (await ListAsync(
             $"SELECT {string.Join(", ", ChangeColumns.Split(", ").Select(c => "c." + c))} FROM changes c JOIN changesets s ON s.id = c.changeset_id " +
             "WHERE c.entry_id IN (SELECT value FROM json_each($1)) AND s.state NOT IN ('published', 'abandoned') ORDER BY c.entry_id, c.changeset_id, c.kind, c.locale NULLS FIRST",
             MapChange, ct, Sql.UuidArray(ids)).ConfigureAwait(false)).ToLookup(c => c.EntryId);
-        return entries.ToDictionary(e => e.Id, e => new EntryInputs(e, [.. parts[e.Id]], [.. drafts[e.Id]], [.. versions[e.Id]], [.. last[e.Id]],
-            placements.GetValueOrDefault(e.Id), [.. changes[e.Id]]) { Place = drafted.GetValueOrDefault(e.Id) });
+        return entries.ToDictionary(e => e.Id, e => new EntryInputs(e, Rows(parts, e.Id), Rows(drafts, e.Id), Rows(versions, e.Id), Rows(last, e.Id),
+            placements.GetValueOrDefault(e.Id), Rows(changes, e.Id)) { Place = drafted.GetValueOrDefault(e.Id) });
     }
+
+    private static IReadOnlyList<T> Rows<T>(ILookup<Guid, T> lookup, Guid id) =>
+        lookup.Contains(id) ? lookup[id].ToArray() : Array.Empty<T>();
 
     private readonly HashSet<Guid> _heldEntries = [];
 
@@ -451,30 +466,30 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             parameters.Add(Sql.Text(audience.Id));
             var p = parameters.Count;
             prefix = $"WITH candidate_changesets(id) AS MATERIALIZED (SELECT DISTINCT changeset_id FROM versions WHERE entry_id = $1 AND changeset_id IS NOT NULL AND kind <> 'published'), " +
-                $"seen(id) AS MATERIALIZED (SELECT c.id FROM changesets c WHERE c.id IN (SELECT id FROM candidate_changesets) AND {SeenBy($"${p - 2}", $"${p - 1}", $"${p}")}) ";
+                $"seen(id) AS MATERIALIZED (SELECT c.id FROM changesets c WHERE c.id IN (SELECT id FROM candidate_changesets) AND {SeenBy(Sql.ParameterName(p - 2), Sql.ParameterName(p - 1), Sql.ParameterName(p))}) ";
         }
         var sql = new System.Text.StringBuilder(prefix + $"SELECT {columns} FROM versions WHERE entry_id = $1");
         if (locale is not null)
         {
             parameters.Add(Sql.Text(locale));
-            sql.Append($" AND locale = ${parameters.Count}");
+            sql.Append($" AND locale = {Sql.ParameterName(parameters.Count)}");
         }
         if (kind is not null)
         {
             parameters.Add(Sql.Text(kind));
-            sql.Append($" AND versions.kind = ${parameters.Count}");
+            sql.Append($" AND versions.kind = {Sql.ParameterName(parameters.Count)}");
         }
         if (layer is { } l)
         {
             parameters.Add(Sql.Uuid(l == Guid.Empty ? null : l));
-            sql.Append($" AND versions.kind = 'checkpoint' AND changeset_id IS NOT DISTINCT FROM ${parameters.Count}");
+            sql.Append($" AND versions.kind = 'checkpoint' AND changeset_id IS NOT DISTINCT FROM {Sql.ParameterName(parameters.Count)}");
         }
         if (after is { } position)
         {
             parameters.Add(Sql.Time(position.CreatedAt));
             parameters.Add(Sql.Int(position.Number));
             parameters.Add(Sql.Uuid(position.Id));
-            sql.Append($" AND (created_at, number, id) < (${parameters.Count - 2}, ${parameters.Count - 1}, ${parameters.Count})");
+            sql.Append($" AND (created_at, number, id) < ({Sql.ParameterName(parameters.Count - 2)}, {Sql.ParameterName(parameters.Count - 1)}, {Sql.ParameterName(parameters.Count)})");
         }
         if (audience is not null)
         {
@@ -2017,8 +2032,10 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     private static LeaseHolder ReadHolder(string json)
     {
-        var actor = JsonSerializer.Deserialize(json, AroniaJson.Context.ActorRef)!;
-        var agent = StoredJson.Parse(json)?["agent"] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
+        using var document = JsonDocument.Parse(json, StoredJson.Options);
+        var root = document.RootElement;
+        var actor = root.Deserialize(AroniaJson.Context.ActorRef)!;
+        var agent = root.TryGetProperty("agent", out var value) && value.ValueKind == JsonValueKind.True;
         return new LeaseHolder(actor, agent);
     }
 

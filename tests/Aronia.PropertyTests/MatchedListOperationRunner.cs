@@ -56,12 +56,17 @@ internal sealed class MatchedListOperationRunner(AroniaTestHost host)
 
     private string Locale(int locale) => MatchedListOperationModel.Locales[locale];
 
-    private static JsonObject ItemJson(OpItem item) => new()
+    private static JsonObject ItemJson(OpItem item)
     {
-        ["key"] = item.Key,
-        ["type"] = "formInput",
-        ["fields"] = new JsonObject { ["label"] = item.Label, ["name"] = item.Name },
-    };
+        var fields = new JsonObject { ["label"] = item.Label, ["name"] = item.Name };
+        if (item.Extra is { } extra)
+        {
+            fields["extra"] = MatchedListOperationModel.ExtraJson(extra);
+        }
+        return new JsonObject { ["key"] = item.Key, ["type"] = "formInput", ["fields"] = fields };
+    }
+
+    private static JsonObject ExtraFields(string note, string? code) => new() { ["note"] = note, ["code"] = code };
 
     private JsonObject Layer(bool changeset, int locale)
     {
@@ -134,6 +139,34 @@ internal sealed class MatchedListOperationRunner(AroniaTestHost host)
                         body["set"] = new JsonObject { ["inputs"] = new JsonArray([.. (write.Items ?? []).Select(i => (JsonNode?)ItemJson(i))]) };
                         break;
                 }
+                break;
+            case OpSetExtra setExtra:
+                path = $"entries/{_entry}";
+                method = HttpMethod.Patch;
+                if (BaseRevision(setExtra) is { } setRevision)
+                {
+                    body["baseRevision"] = setRevision;
+                }
+                body["set"] = new JsonObject
+                {
+                    [$"inputs[k:{setExtra.ItemKey}].extra"] = setExtra.ExtraKey is null
+                        ? null
+                        : MatchedListOperationModel.ExtraJson(new OpExtra(setExtra.ExtraKey, setExtra.Note, setExtra.Code)),
+                };
+                break;
+            case OpMoveExtra moveExtra:
+                path = $"entries/{_entry}";
+                method = HttpMethod.Patch;
+                if (BaseRevision(moveExtra) is { } moveRevision)
+                {
+                    body["baseRevision"] = moveRevision;
+                }
+                body["set"] = new JsonObject
+                {
+                    [$"inputs[k:{moveExtra.FromKey}].extra"] = null,
+                    [$"inputs[k:{moveExtra.ToKey}].extra"] = MatchedListOperationModel.ExtraJson(
+                        new OpExtra(moveExtra.ExtraKey, moveExtra.Note, moveExtra.Code)),
+                };
                 break;
             case OpDiscard discard:
                 path = $"entries/{_entry}/drafts/discard";
@@ -213,48 +246,57 @@ internal sealed class MatchedListOperationRunner(AroniaTestHost host)
             ["fields"] = new JsonObject
             {
                 ["title"] = "Form",
-                ["inputs"] = new JsonArray(ItemJson(new OpItem("a", "A en", "inv-a"))),
+                ["inputs"] = new JsonArray(ItemJson(new OpItem("a", "A en", "inv-a") { Extra = new OpExtra("x1", "A extra en", "xcode") })),
             },
         }, HttpStatusCode.Created);
         _entry = (string)created.Json!["entry"]!["id"]!;
-        var added = await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{_entry}/locales", new JsonObject
+        foreach (var (locale, title) in new[] { ("nb", "Skjema"), ("de", "Formular") })
         {
-            ["locale"] = "nb",
-            ["from"] = "en",
-            ["target"] = "shared",
-            ["fields"] = new JsonObject
+            await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{_entry}/locales", new JsonObject
             {
-                ["title"] = "Skjema",
-                ["inputs"] = new JsonArray(ItemJson(new OpItem("a", "A nb", "inv-a"))),
-            },
-        }, HttpStatusCode.Created);
-        _ = added;
-        var published = await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{_entry}/publish", null, HttpStatusCode.OK);
-        _ = published;
-        foreach (var locale in new[] { "en", "nb" })
+                ["locale"] = locale,
+                ["from"] = "en",
+                ["target"] = "shared",
+                ["fields"] = new JsonObject
+                {
+                    ["title"] = title,
+                    ["inputs"] = new JsonArray(ItemJson(new OpItem("a", $"A {locale}", "inv-a") { Extra = new OpExtra("x1", $"A extra {locale}", "xcode") })),
+                },
+            }, HttpStatusCode.Created);
+        }
+        await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{_entry}/publish", null, HttpStatusCode.OK);
+        for (var localeIndex = 0; localeIndex < MatchedListOperationModel.Locales.Length; localeIndex++)
         {
+            var locale = MatchedListOperationModel.Locales[localeIndex];
             var versions = await SendAsync(host.Authoring, HttpMethod.Get, $"entries/{_entry}/versions?locale={locale}&kind=published", null, HttpStatusCode.OK);
-            _versions[locale == "en" ? MatchedListOperationModel.En : MatchedListOperationModel.Nb] = (string)versions.Json!["items"]![0]!["id"]!;
+            _versions[localeIndex] = (string)versions.Json!["items"]![0]!["id"]!;
         }
 
-        // Conflict markers on both shared drafts: an edit before a changeset that publishes the same field.
-        foreach (var (locale, shared, publishedLabel, title) in new[]
+        // Conflict markers on all shared drafts: an edit before a changeset that publishes the same field.
+        for (var localeIndex = 0; localeIndex < MatchedListOperationModel.Locales.Length; localeIndex++)
         {
-            (MatchedListOperationModel.Nb, "Shared nb", "Pub nb", "Conflict nb"),
-            (MatchedListOperationModel.En, "Shared en", "Pub en", "Conflict en"),
-        })
-        {
+            var locale = Locale(localeIndex);
+            var shared = $"Shared {locale}";
+            var publishedLabel = $"Pub {locale}";
             await SendAsync(host.Authoring, HttpMethod.Patch, $"entries/{_entry}", new JsonObject
             {
-                ["locale"] = Locale(locale), ["target"] = "shared",
-                ["set"] = new JsonObject { ["inputs[k:a].label"] = shared },
+                ["locale"] = locale, ["target"] = "shared",
+                ["set"] = new JsonObject
+                {
+                    ["inputs[k:a].label"] = shared,
+                    ["inputs[k:a].extra.note"] = $"Shared extra {locale}",
+                },
             }, HttpStatusCode.OK);
-            var changeset = await SendAsync(host.Authoring, HttpMethod.Post, "changesets", new JsonObject { ["title"] = title }, HttpStatusCode.Created);
+            var changeset = await SendAsync(host.Authoring, HttpMethod.Post, "changesets", new JsonObject { ["title"] = $"Conflict {locale}" }, HttpStatusCode.Created);
             var id = (string)changeset.Json!["id"]!;
             await SendAsync(host.Authoring, HttpMethod.Patch, $"entries/{_entry}", new JsonObject
             {
-                ["locale"] = Locale(locale), ["changeset"] = id,
-                ["set"] = new JsonObject { ["inputs[k:a].label"] = publishedLabel },
+                ["locale"] = Locale(localeIndex), ["changeset"] = id,
+                ["set"] = new JsonObject
+                {
+                    ["inputs[k:a].label"] = publishedLabel,
+                    ["inputs[k:a].extra.note"] = $"Pub extra {locale}",
+                },
             }, HttpStatusCode.OK);
             await SendAsync(host.Authoring, HttpMethod.Post, $"changesets/{id}/publish", null, HttpStatusCode.OK);
         }
@@ -269,7 +311,7 @@ internal sealed class MatchedListOperationRunner(AroniaTestHost host)
         foreach (var changeset in new[] { false, true })
         {
             var keys = new List<(int Locale, List<string?> Keys)>();
-            foreach (var locale in new[] { MatchedListOperationModel.En, MatchedListOperationModel.Nb })
+            for (var locale = 0; locale < MatchedListOperationModel.Locales.Length; locale++)
             {
                 var url = $"entries/{_entry}?locale={Locale(locale)}" + (changeset ? $"&changeset={_changeset}" : "");
                 var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, url, null);
@@ -309,9 +351,14 @@ internal sealed class MatchedListOperationRunner(AroniaTestHost host)
             var item = actual[i]!;
             var fields = item["fields"]!;
             var want = expected.Items[i];
-            if ((string?)item["key"] != want.Key || (string?)fields["label"] != want.Label || (string?)fields["name"] != want.Name)
+            var actualExtra = fields["extra"] as JsonObject;
+            var extraOk = want.Extra is { } extra
+                ? actualExtra is not null && (string?)actualExtra["key"] == extra.Key &&
+                    (string?)actualExtra["fields"]?["note"] == extra.Note && (string?)actualExtra["fields"]?["code"] == extra.Code
+                : actualExtra is null;
+            if ((string?)item["key"] != want.Key || (string?)fields["label"] != want.Label || (string?)fields["name"] != want.Name || !extraOk)
             {
-                throw new PropertyFailure($"{where}: item {i} differs from the model.\nactual: {entry["fields"]!["inputs"]!.ToJsonString()}\nexpected: [{string.Join(", ", expected.Items.Select(x => $"({x.Key},{x.Label ?? "null"},{x.Name ?? "null"})"))}]");
+                throw new PropertyFailure($"{where}: item {i} differs from the model.\nactual: {entry["fields"]!["inputs"]!.ToJsonString()}\nexpected: [{string.Join(", ", expected.Items.Select(x => $"({x.Key},{x.Label ?? "null"},{x.Name ?? "null"},{x.Extra?.Key ?? "null"},{x.Extra?.Note ?? "null"},{x.Extra?.Code ?? "null"})"))}]");
             }
         }
     }

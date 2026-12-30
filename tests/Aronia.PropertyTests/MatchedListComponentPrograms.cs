@@ -9,7 +9,9 @@ internal static class MatchedListComponentPrograms
     private static readonly Gen<string> Key = Gen.Int[0, MatchedListComponentModel.Keys.Length - 1].Select(i => MatchedListComponentModel.Keys[i]);
     private static readonly Gen<string> InsertKey = Gen.Int[1, MatchedListComponentModel.Keys.Length - 1].Select(i => MatchedListComponentModel.Keys[i]);
     private static readonly Gen<string?> Text = Gen.Int[0, MatchedListComponentModel.Texts.Length - 1].Select(i => MatchedListComponentModel.Texts[i]);
-    private static readonly Gen<int> Locale = Gen.Int[0, 1];
+    private static readonly Gen<int> Locale = Gen.Int[0, 2];
+    private static readonly Gen<string> ExtraKey = Gen.Int[0, MatchedListComponentModel.ExtraKeys.Length - 1].Select(i => MatchedListComponentModel.ExtraKeys[i]);
+    private static readonly Gen<string?> Code = Gen.Int[0, MatchedListComponentModel.Codes.Length - 1].Select(i => MatchedListComponentModel.Codes[i]);
 
     private static Gen<ComponentCommand> Command()
     {
@@ -19,7 +21,11 @@ internal static class MatchedListComponentPrograms
             Gen.Frequency(
                 (4, Write(a, cs, locale)),
                 (3, Gen.Const<ComponentCommand>(new ComponentToggle(a, cs, locale, true))),
-                (3, Gen.Const<ComponentCommand>(new ComponentToggle(a, cs, locale, false)))))));
+                (3, Gen.Const<ComponentCommand>(new ComponentToggle(a, cs, locale, false))),
+                (2, Gen.Select(Key, Gen.Frequency((1, Gen.Const((string?)null)), (4, ExtraKey)), Text, Code,
+                    (key, extraKey, note, code) => (ComponentCommand)new ComponentSetExtra(a, cs, locale, 0, key, extraKey, note, code))),
+                (1, Gen.Select(Key, Key, ExtraKey, Text, Code,
+                    (from, to, extraKey, note, code) => (ComponentCommand)new ComponentMoveExtra(a, cs, locale, 0, from, to, extraKey, note, code)))))));
     }
 
     private static Gen<ComponentCommand> Write(int actor, bool changeset, int locale)
@@ -53,5 +59,10 @@ internal static class MatchedListComponentPrograms
         new ComponentToggle(0, true, 0, false),
         new ComponentWrite(0, true, 0, 0, OpWriteKind.Insert, "b", "B cs", "inv-b"),
         new ComponentWrite(0, true, 0, 0, OpWriteKind.Label, "a", "A cs", null),
+        new ComponentSetExtra(0, false, 2, 0, "b", "x2", "Note b de", "CodeB"),
+        new ComponentMoveExtra(0, false, 0, 0, "b", "a", "x2", "Moved", "CodeB"),
+        new ComponentSetExtra(0, false, 1, 0, "a", null, null, null),
+        new ComponentToggle(0, false, 2, true),
+        new ComponentToggle(1, false, 2, false),
     ];
 }

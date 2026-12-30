@@ -103,7 +103,7 @@ internal sealed partial class PostgresContentStore
         string Param(NpgsqlParameter p)
         {
             parameters.Add(p);
-            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+            return Sql.ParameterName(parameters.Count);
         }
         var text = Param(Sql.Text(query.Text));
         var layer = Param(Sql.Uuid(query.Layer));

@@ -21,12 +21,18 @@
   of `Aronia:History:AutosaveInterval`). Writes that aren't edits (schema actions) pass `autosave: false`. Checkpoints
   share the part's version numbers, so a test that counts version numbers after moving the clock sees them. Restoring a
   version is a patch through `UpdateEntryHandler.ApplyAsync`; keep it that way (field permissions, validation, merge).
+- A write that changes more than one part in an existing entry completes through `DraftCompletion.CompleteAsync`: one
+  revision, each part's row and draft saved and its `entry.draftSaved` emitted in order, matched-list carry handed off,
+  and the layer projected once. Build the patch and validation in the handler; don't repeat that sequence. Creates keep
+  their own part and event order.
 - Draft documents and a preview stack's overlay share one projection: `DraftProjection.BuildAsync`. A layer writes
   what it builds; `StackOverlayBuilder` merges an entry's drafts across a stack's layers and builds from the merge,
   per request. Change how drafts project there, and keep `QueryProperties`' preview-equivalence test green
   (`ARONIA_PROPERTY_ITERATIONS=300`). The overlay loads its entries in bulk (`IContentStore.GetEntryInputsAsync` and
   `EntryLoader.Load(ctx, inputs, layer)`, the same view `LoadAsync` builds) on the Query pool; don't add per-entry
-  queries to it. `OverlayBenchmark` (`ARONIA_PERF=1`) measures it by overlap.
+  queries to it. `OverlayBenchmark` (`ARONIA_PERF=1`) measures it by overlap. The document body published and draft
+  documents share (merged values, computed values, stored shape, serialization, reference ids, sort keys) is
+  `DocumentAssembly`; change those rules there, not in the callers.
 - Derived draft routes (`draft_routes` with `derived_from`: a page's path in a layer that moves something above it) are written by
   `DraftProjection.SaveDerivedAsync` only, as differences, under `LockDraftRoutesAsync` (ADR 0022: a publish or discard takes it for
   every layer, a write that moves pages in a layer for that one), taken before any draft document is written. A refresh derives
@@ -52,5 +58,4 @@
 - **Whoever chooses a sort key takes `LockPlacementAsync` under the parent first**, every placement goes through `SiblingPlacer`, and a new way to create, move, unplace
   or re-key a page writes its drafted place (`SetDraftPlaceAsync`). A new way to place or publish a tree page keeps `effective_visibility` in step. The whole rules are
   in the tree and visibility notes of [Query](../../Query/AGENTS.md).
-- Matched-list writes settle keys in `MatchedLists.SettleKeys` (called from `Drafts.Prepare`), at every nested matched list, finding the earlier item anywhere in the field; carry by key across the field in `MatchedLists.Carry`, keyed components and keys inside plain objects included. Field ops give an inserted item without a key a new one when applied, so only a whole list pairs by position. A key that isn't text and free-form JSON values get no key from an op. Change these together when adding a write path.
-- Restoring a matched list unions version items with added ones in `MatchedLists.Restore` before the patch, matching keys over the whole field and pruning them from added items; discarding one language aligns it with `Carry` via `SaveDraftAsync`; `UpdateEntryHandler.ApplyLocalesAsync` writes several languages as one revision (components.extract and inline), forking shared-draft-only variants from shared drafts, so lock a new shared entry before creating. Plan steps carry once. `SaveDraftAsync`'s `checkpointPart` decides a removal checkpoint before a changeset fork.
+- Matched-list keys settle in `MatchedLists.KeySettlement` (`Drafts.Prepare`); carry pairs by key across the field and `FindLostTexts` compares losses. `MatchedWrites.Context` seeds variants and plans carries; `CarryPlan.SaveAsync` saves via `DraftCompletion`. `MatchedLists.Restore` puts added nodes in their container; discarding a language aligns it with `Carry`. Field ops mint keys only for inserted keyless components or objects; non-text and free-form JSON get none.

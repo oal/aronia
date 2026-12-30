@@ -11,8 +11,10 @@ internal static class MatchedListOperationPrograms
 {
     private static readonly Gen<string> Key = Gen.Int[0, MatchedListOperationModel.Keys.Length - 1].Select(i => MatchedListOperationModel.Keys[i]);
     private static readonly Gen<string?> Text = Gen.Int[0, MatchedListOperationModel.Texts.Length - 1].Select(i => MatchedListOperationModel.Texts[i]);
-    private static readonly Gen<int> Locale = Gen.Int[0, 1];
+    private static readonly Gen<int> Locale = Gen.Int[0, 2];
     private static readonly Gen<OpItem> Item = Gen.Select(Key, Text, Text, (key, label, name) => new OpItem(key, label, name));
+    private static readonly Gen<string> ExtraKey = Gen.Int[0, MatchedListOperationModel.ExtraKeys.Length - 1].Select(i => MatchedListOperationModel.ExtraKeys[i]);
+    private static readonly Gen<string?> Code = Gen.Int[0, MatchedListOperationModel.Codes.Length - 1].Select(i => MatchedListOperationModel.Codes[i]);
 
     private static Gen<OpCommand> Command()
     {
@@ -26,7 +28,11 @@ internal static class MatchedListOperationPrograms
                 (2, Gen.Const<OpCommand>(new OpRestore(a, cs, locale))),
                 (1, Gen.Const<OpCommand>(new OpResolve(a, cs, locale, "mine", null))),
                 (1, Gen.Const<OpCommand>(new OpResolve(a, cs, locale, "theirs", null))),
-                (2, Gen.Select(Item.Array[0, 2], items => (OpCommand)new OpResolve(a, cs, locale, "value", items)))))));
+                (2, Gen.Select(Item.Array[0, 2], items => (OpCommand)new OpResolve(a, cs, locale, "value", items))),
+                (2, Gen.Select(Key, Gen.Frequency((1, Gen.Const((string?)null)), (4, ExtraKey)), Text, Code,
+                    (key, extraKey, note, code) => (OpCommand)new OpSetExtra(a, cs, locale, 0, key, extraKey, note, code))),
+                (1, Gen.Select(Key, Key, ExtraKey, Text, Code,
+                    (from, to, extraKey, note, code) => (OpCommand)new OpMoveExtra(a, cs, locale, 0, from, to, extraKey, note, code)))))));
     }
 
     private static Gen<OpCommand> Write(int actor, bool changeset, int locale)
@@ -61,6 +67,11 @@ internal static class MatchedListOperationPrograms
         new OpResolve(0, false, 1, "theirs", null),
         new OpWrite(0, false, 1, 0, OpWriteKind.Move, "b", null, "b", null),
         new OpWrite(0, true, 0, 0, OpWriteKind.Label, "a", "Changeset en", null, null),
+        new OpSetExtra(0, false, 0, 0, "b", "x2", "Note b", "CodeB"),
+        new OpMoveExtra(0, false, 1, 0, "b", "a", "x2", "Moved", "CodeB"),
+        new OpSetExtra(0, false, 2, 0, "a", null, null, null),
+        new OpWrite(0, false, 1, 0, OpWriteKind.Insert, "c", "C nb", "inv-c", null),
+        new OpMoveExtra(0, true, 2, 0, "a", "c", "x2", "Changeset move", "CodeB"),
         new OpDiscard(0, true, 0),
         new OpDiscard(0, true, null),
     ];

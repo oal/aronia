@@ -1,6 +1,10 @@
 using System.Text.Json.Nodes;
 using Aronia.Content;
+using Aronia.Operations;
+using Aronia.Operations.Changesets;
+using Aronia.Operations.Entries;
 using Aronia.Schema;
+using Aronia.Storage;
 
 namespace Aronia.Core.Tests;
 
@@ -22,6 +26,7 @@ public sealed class MatchedListsTests
               "fields": [
                 { "key": "title", "kind": "text", "format": null, "required": false, "nullable": true, "localized": true, "default": null, "constraints": {}, "builtIn": false },
                 { "key": "inputs", "kind": "components", "format": null, "required": false, "nullable": false, "localized": true, "matched": true, "default": [], "constraints": {}, "builtIn": false, "components": ["input"] },
+                { "key": "more", "kind": "components", "format": null, "required": false, "nullable": false, "localized": true, "matched": true, "default": [], "constraints": {}, "builtIn": false, "components": ["input"] },
                 { "key": "ordinary", "kind": "components", "format": null, "required": false, "nullable": false, "localized": true, "default": [], "constraints": {}, "builtIn": false, "components": ["input"] }
               ]
             },
@@ -166,6 +171,11 @@ public sealed class MatchedListsTests
         ["value"] = value,
         ["extra"] = extra,
     };
+
+    private static void Settle(JsonNode? previous, JsonNode? next, string pointer, List<WriteWarning> warnings, HashSet<string> used,
+        FieldSchema? rootField = null, JsonNode? wholePrevious = null, Func<JsonNode?>? wholeNext = null, bool replaceItem = false) =>
+        new MatchedLists.KeySettlement(Schema, warnings, used).For(rootField, wholePrevious, wholeNext)
+            .Settle(Inputs, MatchedContext.Entry, previous, next, pointer, inheritUnmatched: true, replaceItem);
 
     private static JsonObject? Item(JsonArray list, string key) =>
         list.OfType<JsonObject>().SingleOrDefault(i => (string?)i["key"] == key);
@@ -483,20 +493,20 @@ public sealed class MatchedListsTests
             new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "A", ["name"] = "n" } },
             new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "B", ["name"] = "n" } });
         var warnings = new List<WriteWarning>();
-        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, positional, "/fields/inputs", warnings, new HashSet<string>());
+        Settle(old, positional, "/fields/inputs", warnings, new HashSet<string>());
         Assert.Equal(["a", "b"], positional.Select(i => (string?)i!["key"]));
         Assert.Contains(warnings, w => w.Code == "matchedListKeys");
 
         var addition = new JsonArray(FieldSet("a", "input", "A", "n"), new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "B", ["name"] = "n" } });
         warnings.Clear();
-        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, new JsonArray(FieldSet("a", "input", "A", "n")), addition, "/fields/inputs", warnings, new HashSet<string>());
+        Settle(new JsonArray(FieldSet("a", "input", "A", "n")), addition, "/fields/inputs", warnings, new HashSet<string>());
         Assert.Equal("a", (string?)addition[0]!["key"]);
         Assert.Null(addition[1]!["key"]);
         Assert.Empty(warnings);
 
         var replaced = new JsonArray(FieldSet("x", "input", "X", "n"), new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "Y", ["name"] = "n" } });
         warnings.Clear();
-        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, replaced, "/fields/inputs", warnings, new HashSet<string>());
+        Settle(old, replaced, "/fields/inputs", warnings, new HashSet<string>());
         Assert.Equal("x", (string?)replaced[0]!["key"]);
         Assert.Null(replaced[1]!["key"]);
         Assert.Contains(warnings, w => w.Code == "matchedListKeys");
@@ -515,13 +525,13 @@ public sealed class MatchedListsTests
         var moved = List(FieldSet("a", "input", "A", "n", options: List(KeylessOption("new", "New"))),
             FieldSet("b", "input", "B", "n", options: List(Option("p", "v1", "P moved"), Option("q", "v2", "Q moved"))));
         var warnings = new List<WriteWarning>();
-        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, moved, "/fields/inputs", warnings, new HashSet<string> { "p", "q" },
+        Settle(old, moved, "/fields/inputs", warnings, new HashSet<string> { "p", "q" },
             rootField: Inputs, wholePrevious: old, wholeNext: () => moved);
         Assert.DoesNotContain(warnings, w => w.Code == "matchedListKeys");
 
         var partly = List(FieldSet("a", "input", "A", "n", options: List(KeylessOption("new", "New"))),
             FieldSet("b", "input", "B", "n", options: List(Option("p", "v1", "P moved"))));
-        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, partly, "/fields/inputs", warnings, new HashSet<string> { "p", "q" },
+        Settle(old, partly, "/fields/inputs", warnings, new HashSet<string> { "p", "q" },
             rootField: Inputs, wholePrevious: old, wholeNext: () => partly);
         Assert.Contains(warnings, w => w.Code == "matchedListKeys");
     }
@@ -552,7 +562,7 @@ public sealed class MatchedListsTests
             },
         });
         var warnings = new List<WriteWarning>();
-        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, next, "/fields/inputs", warnings, new HashSet<string>());
+        Settle(old, next, "/fields/inputs", warnings, new HashSet<string>());
         var fields = next[0]!["fields"]!;
         Assert.Equal(["o1", "o2"], fields["options"]!.AsArray().Select(o => (string?)o!["key"]));
         Assert.Equal("c1", (string?)fields["choices"]![0]!["key"]);
@@ -578,6 +588,121 @@ public sealed class MatchedListsTests
         Assert.Empty(keptTree["fields"]!["children"]!.AsArray());
         var formType = Schema.FindType("form")!;
         Assert.Null(ComponentKeys.FindDuplicate(Schema, formType.Variant, new JsonObject { ["inputs"] = result.List }));
+    }
+
+    [Fact]
+    public void Settling_a_replaced_item_keeps_its_nested_matched_keys_and_warns()
+    {
+        var old = List(FieldSet("a", "input", "A", "n",
+            options: List(Option("o1", "v1", "One"), Option("o2", "v2", "Two"))));
+        var replacement = new JsonObject
+        {
+            ["key"] = "a",
+            ["type"] = "input",
+            ["fields"] = new JsonObject
+            {
+                ["label"] = "A",
+                ["name"] = "n",
+                ["options"] = new JsonArray(
+                    new JsonObject { ["type"] = "option", ["fields"] = new JsonObject { ["value"] = "v1", ["text"] = "One" } },
+                    new JsonObject { ["type"] = "option", ["fields"] = new JsonObject { ["value"] = "v2", ["text"] = "Two" } }),
+                ["choices"] = new JsonArray(),
+                ["detail"] = null,
+                ["extra"] = null,
+                ["fixed"] = new JsonArray(),
+                ["tree"] = null,
+            },
+        };
+        var warnings = new List<WriteWarning>();
+        new MatchedLists.KeySettlement(Schema, warnings, new HashSet<string>())
+            .For(Inputs, old, () => new JsonArray(replacement.DeepClone()))
+            .Settle(Inputs, MatchedContext.MatchedItem, old[0], replacement, "/fields/inputs/0", inheritUnmatched: true, replaceItem: true);
+        Assert.Equal(["o1", "o2"], replacement["fields"]!["options"]!.AsArray().Select(o => (string?)o!["key"]));
+        Assert.Contains(warnings, w => w.Code == "matchedListKeys");
+    }
+
+    [Fact]
+    public void Drafts_Prepare_settles_nested_matched_keys_of_an_item_replaced_by_key()
+    {
+        var type = Schema.FindType("form")!;
+        var snapshot = type.CreateDefaults();
+        snapshot["inputs"] = List(FieldSet("a", "input", "A", "n",
+            options: List(Option("o1", "v1", "One"), Option("o2", "v2", "Two"))));
+        var replacement = new JsonObject
+        {
+            ["type"] = "input",
+            ["fields"] = new JsonObject
+            {
+                ["label"] = "A edited",
+                ["name"] = "n",
+                ["options"] = new JsonArray(
+                    new JsonObject { ["type"] = "option", ["fields"] = new JsonObject { ["value"] = "v1", ["text"] = "One edited" } },
+                    new JsonObject { ["type"] = "option", ["fields"] = new JsonObject { ["value"] = "v2", ["text"] = "Two edited" } }),
+            },
+        };
+        var normalizer = new ValueNormalizer(Schema);
+        var prepared = Assert.Single(Drafts.Prepare(type, snapshot, new JsonObject { ["inputs[k:a]"] = replacement }, null, normalizer));
+        Assert.Equal("inputs[k:a]", prepared.Path);
+        var item = prepared.Value!.AsObject();
+        Assert.Equal("a", (string?)item["key"]);
+        Assert.Equal(["o1", "o2"], item["fields"]!["options"]!.AsArray().Select(o => (string?)o!["key"]));
+        Assert.Contains(normalizer.Notes, w => w.Code == "matchedListKeys");
+    }
+
+    [Fact]
+    public void SeedNewVariant_copies_each_matched_list_and_leaves_the_fields_the_write_gives()
+    {
+        var type = Schema.FindType("form")!;
+        var now = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        var id = Guid.NewGuid();
+        var entry = new EntryRow(id, type.Key, "main", "active", now, Actor.System.ToRef(), 1);
+        PartRow Row(string locale) => new(id, locale, null, null, null, 1, new JsonObject(), now, now);
+        var invariant = new PartState(type.Invariant, Row(PartRow.Invariant), null, null);
+        var source = new DraftRow(id, "en", null, 1,
+            new JsonObject
+            {
+                ["title"] = "Form",
+                ["inputs"] = List(FieldSet("a", "input", "A", "n")),
+                ["ordinary"] = new JsonArray(),
+                ["more"] = List(FieldSet("m", "input", "M", "n")),
+            },
+            null, ["title", "inputs", "ordinary", "more"], new JsonObject(), new JsonArray(), Actor.System.ToRef(), now);
+        var en = new PartState(type.Variant, Row("en"), source, null);
+        var loaded = new LoadedEntry(entry, type, invariant, new Dictionary<string, PartState>(StringComparer.Ordinal) { ["en"] = en }, null);
+        var context = new MatchedWrites.Context(Schema, loaded, ResolvedTarget.Shared, null);
+
+        var given = type.Variant.CreateDefaults();
+        context.SeedNewVariant("nb", given, new JsonObject { ["inputs"] = new JsonArray() });
+        Assert.Empty(given["inputs"]!.AsArray());
+        Assert.Equal(["m"], given["more"]!.AsArray().Select(i => (string?)i!["key"]));
+
+        var copied = type.Variant.CreateDefaults();
+        context.SeedNewVariant("nb", copied);
+        Assert.Equal(["a"], copied["inputs"]!.AsArray().Select(i => (string?)i!["key"]));
+        Assert.Equal(["m"], copied["more"]!.AsArray().Select(i => (string?)i!["key"]));
+    }
+
+    [Fact]
+    public void Writer_checkpoint_applies_only_to_the_variant_when_matched_texts_are_lost()
+    {
+        var type = Schema.FindType("form")!;
+        var now = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        var id = Guid.NewGuid();
+        PartState State(bool invariant) => new(type.Part(invariant), new PartRow(id, invariant ? PartRow.Invariant : "nb", null, null, null, 1, new JsonObject(), now, now), null, null);
+        var variantWrite = new DraftCompletion.PartWrite(State(invariant: false), new JsonObject(), [], []) { RowFields = [] };
+        var invariantWrite = new DraftCompletion.PartWrite(State(invariant: true), new JsonObject(), [], []) { RowFields = [] };
+        var before = new JsonObject();
+
+        var lost = new MatchedWrites.CarryPlan([], true);
+        var variant = lost.WriterCheckpoint(variantWrite, type.Part(invariant: false), before);
+        Assert.True(variant.CheckpointBeforeRemoval);
+        Assert.Same(before, variant.CheckpointBefore);
+        var invariant = lost.WriterCheckpoint(invariantWrite, type.Part(invariant: true), before);
+        Assert.False(invariant.CheckpointBeforeRemoval);
+        Assert.Same(before, invariant.CheckpointBefore);
+
+        var kept = new MatchedWrites.CarryPlan([], false);
+        Assert.False(kept.WriterCheckpoint(variantWrite, type.Part(invariant: false), before).CheckpointBeforeRemoval);
     }
 
     [Fact]

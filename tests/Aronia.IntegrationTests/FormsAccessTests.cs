@@ -167,7 +167,7 @@ public sealed class FormsAccessTests
         Assert.True((bool)described["noAgents"]!);
         var openApi = (await host.Authoring.GetJson("openapi.json")).Expect(HttpStatusCode.OK).Json;
         Assert.True((bool)openApi["paths"]!["/test-module/only-people"]!["post"]!["x-aronia-no-agents"]!);
-        var assistantTools = new AssistantTools(host.Executor, Microsoft.Extensions.Logging.Abstractions.NullLogger<AssistantTools>.Instance);
+        var assistantTools = new AssistantTools(host.Executor, Microsoft.Extensions.Logging.Abstractions.NullLogger<AssistantTools>.Instance, host.Clock);
         Assert.Contains("remember_word", assistantTools.Names);
         Assert.DoesNotContain("only_people", assistantTools.Names);
 

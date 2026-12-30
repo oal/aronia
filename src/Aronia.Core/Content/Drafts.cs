@@ -166,6 +166,23 @@ public static partial class Drafts
 
         if (normalizer is not null)
         {
+            List<PreparedChange>?[]? inners = null;
+            for (var i = 0; i < changes.Count; i++)
+            {
+                var outer = changes[i];
+                if (outer.Value is null || outer.Schema is null)
+                {
+                    continue;
+                }
+                for (var j = 0; j < changes.Count; j++)
+                {
+                    if (j != i && IsInside(changes[j].Path, outer.Path))
+                    {
+                        (inners ??= new List<PreparedChange>?[changes.Count])[i] ??= [];
+                        inners[i]!.Add(changes[j]);
+                    }
+                }
+            }
             var used = new HashSet<string>(StringComparer.Ordinal);
             var pruned = new Dictionary<int, JsonNode?>();
             for (var i = 0; i < changes.Count; i++)
@@ -179,8 +196,7 @@ public static partial class Drafts
                 // there are not named by this write, so they don't keep a keyless list from reusing them, and the outer
                 // value's settlement leaves that part to the inner path.
                 var value = change.Value;
-                var replaced = changes.Where((other, j) => j != i && IsInside(other.Path, change.Path)).ToList();
-                if (replaced.Count > 0)
+                if (inners?[i] is { } replaced)
                 {
                     value = value.DeepClone();
                     var places = new ItemPositions();
@@ -202,6 +218,7 @@ public static partial class Drafts
             var wholeNexts = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
             var previousPositions = new ItemPositions();
             var previousAnywhere = new Dictionary<string, Dictionary<string, JsonObject>>(StringComparer.Ordinal);
+            var keySettlement = new MatchedLists.KeySettlement(normalizer.Schema, normalizer.Notes, used);
             for (var i = 0; i < changes.Count; i++)
             {
                 var change = changes[i];
@@ -226,17 +243,10 @@ public static partial class Drafts
                 var inheritUnmatched = change.Segments.Count == 1;
                 var prunedSettle = pruned.TryGetValue(i, out var withoutInner) && rootField?.IsMatchedList(MatchedContext.Entry) == true;
                 var settleValue = prunedSettle ? withoutInner : change.Value;
-                if (change.Segments[^1].Key is not null && settleValue is JsonObject item)
-                {
-                    MatchedLists.SettleItem(normalizer.Schema, field, change.Matched, hadPrevious ? previous as JsonObject : null,
-                        item, change.Pointer, normalizer.Notes, used, inheritUnmatched: field.IsMatchedList(change.Matched) || inheritUnmatched,
-                        rootField: rootField, wholePrevious: wholePrevious, wholeNext: wholeNext);
-                }
-                else
-                {
-                    MatchedLists.SettleKeys(normalizer.Schema, field, change.Matched, hadPrevious ? previous : null, settleValue,
-                        change.Pointer, normalizer.Notes, used, inheritUnmatched, rootField, wholePrevious, wholeNext);
-                }
+                keySettlement.For(rootField, wholePrevious, wholeNext).Settle(field, change.Matched,
+                    hadPrevious ? previous : null, settleValue, change.Pointer,
+                    inheritUnmatched: field.IsMatchedList(change.Matched) || inheritUnmatched,
+                    replaceItem: change.Segments[^1].Key is not null);
                 if (prunedSettle)
                 {
                     // The settlement ran on a copy with the inner paths left out; the keys it reused belong on the real value.

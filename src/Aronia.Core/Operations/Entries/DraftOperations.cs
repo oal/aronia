@@ -153,7 +153,7 @@ internal sealed class DiscardDraftHandler : IOperationHandler<DiscardDraft, Draf
                     ? await planned.ChangesAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false)
                     : await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
             }
-            sourceLocale = MatchedWrites.SourceLocale(ctx, loaded, loaded.Type, target, entryChanges, requestedLocale);
+            sourceLocale = new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx).SourceLocale(requestedLocale);
         }
         foreach (var part in parts)
         {
@@ -165,8 +165,7 @@ internal sealed class DiscardDraftHandler : IOperationHandler<DiscardDraft, Draf
             }
             if (!part.IsInvariant && sourceLocale is not null && part.Locale == op.Locale)
             {
-                revision ??= await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
-                await DiscardMatchedPartAsync(ctx, loaded, part, sourceLocale, target, revision.Value, ct).ConfigureAwait(false);
+                await DiscardMatchedPartAsync(ctx, loaded, part, sourceLocale, target, ct).ConfigureAwait(false);
             }
             else if (target.Changeset is { } changeset)
             {
@@ -189,11 +188,11 @@ internal sealed class DiscardDraftHandler : IOperationHandler<DiscardDraft, Draf
     /// <summary>
     /// Discards one language's draft of a matched list: its published texts come back, while its items stay as the
     /// other languages in the layer have them, with the published texts for items published before and defaults for
-    /// items added since. The draft is saved through <see cref="EntryWrites.SaveDraftAsync"/> and is deleted when
-    /// nothing remains changed.
+    /// items added since. The aligned part is saved through <see cref="DraftCompletion.CompleteAsync"/> and is deleted
+    /// when nothing remains changed.
     /// </summary>
     private static async ValueTask DiscardMatchedPartAsync(OperationContext ctx, LoadedEntry loaded, PartState part, string sourceLocale,
-        ResolvedTarget target, long revision, CancellationToken ct)
+        ResolvedTarget target, CancellationToken ct)
     {
         var type = loaded.Type;
         var baseFields = part.BaseFields;
@@ -227,31 +226,26 @@ internal sealed class DiscardDraftHandler : IOperationHandler<DiscardDraft, Draf
         ComponentKeys.CheckUnique(ctx.Schema, part.Schema, result);
         var resultChanged = part.Schema.ChangedFields(result, baseFields);
         var oldChanged = part.Schema.ChangedFields(part.CurrentFields, baseFields);
-        // The old draft is thrown away, not saved again: no conflict markers or bases carry into the aligned draft.
-        var cleared = part with { Draft = null };
         if (resultChanged.Count == 0 && target.Layer is not null)
         {
             await DraftDiscards.DiscardInChangesetAsync(ctx, loaded.Entry.Id, part.Locale, target.Changeset!.Id, ct).ConfigureAwait(false);
             return;
         }
-        if (target.Layer is null)
+        // The old draft is thrown away, not saved again: no conflict markers or bases carry into the aligned draft.
+        var cleared = part with { Draft = null };
+        var changed = target.Layer is null
+            ? resultChanged.Count == 0 ? oldChanged : [.. oldChanged.Union(resultChanged, StringComparer.Ordinal)]
+            : resultChanged;
+        await DraftCompletion.CompleteAsync(ctx, target, loaded.Entry.Id, _ =>
         {
-            var saved = part;
-            var changed = resultChanged.Count == 0 ? oldChanged : [.. oldChanged.Union(resultChanged, StringComparer.Ordinal)];
-            var bumped = ViewRevisions.Bump(part.Part, changed, revision, ctx.Now);
-            await ctx.Content.UpdatePartAsync(bumped, ct).ConfigureAwait(false);
-            saved = part with { Part = bumped };
-            var draft = await EntryWrites.SaveDraftAsync(ctx, saved with { Draft = null }, result, loaded.CurrentParent, revision, ct, resultChanged).ConfigureAwait(false);
-            saved = saved with { Draft = draft };
-            EntryWrites.EmitDraftSaved(ctx, loaded.Entry.Id, saved, revision, draft?.ChangedFields ?? [], changed);
-            return;
-        }
-        var written = await EntryWrites.SaveDraftAsync(ctx, cleared, result, loaded.CurrentParent, revision, ct, resultChanged).ConfigureAwait(false);
-        if (written is not null)
-        {
-            EntryWrites.EmitDraftSaved(ctx, loaded.Entry.Id, part with { Draft = written }, revision, written.ChangedFields, resultChanged);
-        }
+            var write = new DraftCompletion.PartWrite(cleared, result, resultChanged, target.Layer is null ? changed : resultChanged)
+            {
+                RowFields = changed,
+            };
+            return new ValueTask<DraftCompletion.Plan>(new DraftCompletion.Plan(loaded, loaded.CurrentParent, [write], DraftLocale: part.Locale));
+        }, ct).ConfigureAwait(false);
     }
+
 }
 
 /// <summary>

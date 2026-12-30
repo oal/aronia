@@ -76,7 +76,7 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
         {
             Forking.EnsureNotTakenDown(writerPart, changes);
         }
-        var locales = MatchedWrites.AvailableLocales(loaded, target, changes);
+        var locales = new MatchedWrites.Context(ctx.Schema, loaded, target, changes, ctx).AvailableLocales();
         if (!locales.Contains(writerLocale, StringComparer.Ordinal))
         {
             locales = [.. locales, writerLocale];
@@ -264,7 +264,7 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
         {
             Forking.EnsureNotTakenDown(writerPart, changes);
         }
-        var locales = MatchedWrites.AvailableLocales(loaded, target, changes);
+        var locales = new MatchedWrites.Context(ctx.Schema, loaded, target, changes, ctx).AvailableLocales();
         if (!locales.Contains(writerLocale, StringComparer.Ordinal))
         {
             locales = [.. locales, writerLocale];

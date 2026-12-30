@@ -8,6 +8,7 @@ import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp } from "../app.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
+import { captureDryRun, confirmed } from "../confirmation.js";
 import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { fieldLabel, type FormModel, type TypeDef } from "../model/form.js";
@@ -52,12 +53,11 @@ export function DiscardDialog({
     let live = true;
     setDry(null);
     setError(null);
-    let token: string | null = null;
     // What was typed is written first, so the dry run (and the checkpoint the real call keeps) has it.
     void session
       .flush()
-      .then(() => api.call("drafts.discard", input, { dryRun: true, onConfirmToken: (tk) => (token = tk) }))
-      .then((result) => {
+      .then(() => captureDryRun((options) => api.call("drafts.discard", input, options)))
+      .then(({ result, token }) => {
         if (live) setDry({ result, token });
       })
       .catch((err: unknown) => {
@@ -79,7 +79,7 @@ export function DiscardDialog({
     setBusy(true);
     setError(null);
     api
-      .call("drafts.discard", input, dry?.token ? { confirmToken: dry.token } : {})
+      .call("drafts.discard", input, confirmed(dry?.token))
       .then(() => {
         close();
         onDiscarded(scope);

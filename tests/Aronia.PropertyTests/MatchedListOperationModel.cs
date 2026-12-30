@@ -2,10 +2,14 @@ using System.Text.Json.Nodes;
 
 namespace Aronia.PropertyTests;
 
-/// <summary>One item of the property suite's matched list: its key, per-language text and invariant name.</summary>
+/// <summary>One item of the property suite's matched list: its key, per-language text, invariant name and a single component.</summary>
+internal sealed record OpExtra(string Key, string? Note, string? Code);
+
 internal sealed record OpItem(string Key, string? Label, string? Name)
 {
-    public OpItem Copy() => this with { };
+    public OpExtra? Extra { get; init; }
+
+    public OpItem Copy() => this with { Extra = Extra is null ? null : Extra with { } };
 }
 
 /// <summary>One layer's view of one language in the model: its items, whether it has a draft and whether inputs has a conflict marker.</summary>
@@ -49,6 +53,20 @@ internal sealed record OpWrite(int Actor, bool Changeset, int Locale, int BaseAg
     };
 }
 
+/// <summary>Sets or clears an item's single component (its note per language and invariant code).</summary>
+internal sealed record OpSetExtra(int Actor, bool Changeset, int Locale, int BaseAgo, string ItemKey, string? ExtraKey, string? Note, string? Code)
+    : OpCommand(Actor, Changeset, Locale, BaseAgo)
+{
+    public override string Kind => ExtraKey is null ? "clear-extra" : "set-extra";
+}
+
+/// <summary>Moves a single component from one item to another in one write, keyed the same in every language.</summary>
+internal sealed record OpMoveExtra(int Actor, bool Changeset, int Locale, int BaseAgo, string FromKey, string ToKey, string ExtraKey, string? Note, string? Code)
+    : OpCommand(Actor, Changeset, Locale, BaseAgo)
+{
+    public override string Kind => "move-extra";
+}
+
 internal sealed record OpDiscard(int Actor, bool Changeset, int? DiscardLocale) : OpCommand(Actor, Changeset, DiscardLocale ?? 0, 0)
 {
     public override string Kind => DiscardLocale is null ? "discard-all" : "discard";
@@ -74,20 +92,23 @@ internal sealed class OpOutcome
 }
 
 /// <summary>
-/// The in-memory model of the new matched-list write paths over two languages (en and nb) and a second writer: a shared
-/// draft and an open changeset, each with its own view per language. It states the rules directly: which items and texts
-/// every language has, which drafts and conflict markers remain, and which requests are refused and why. Both languages
-/// always have the same item keys in the same order after every successful operation.
+/// The in-memory model of the new matched-list write paths over three languages (en, nb and de) and a second writer: a
+/// shared draft and an open changeset, each with its own view per language. It states the rules directly: which items,
+/// single components and texts every language has, which drafts and conflict markers remain, and which requests are
+/// refused and why. Every language always has the same item keys in the same order after every successful operation.
 /// </summary>
 internal sealed class MatchedListOperationModel
 {
-    public const int En = 0, Nb = 1;
-    public static readonly string[] Locales = ["en", "nb"];
+    public const int En = 0, Nb = 1, De = 2;
+    public static readonly string[] Locales = ["en", "nb", "de"];
     public static readonly string[] Keys = ["a", "b", "c"];
+    public static readonly string[] ExtraKeys = ["x1", "x2", "x3"];
     public static readonly string?[] Texts = ["Alpha", "Beta", "Gamma", "", null];
+    public static readonly string?[] Codes = ["CodeA", "CodeB", "CodeC", null];
 
-    private readonly OpView[,] _views = new OpView[2, 2];
-    private readonly int[,] _stamps = new int[2, 2];
+    private const int LanguageCount = 3;
+    private readonly OpView[,] _views = new OpView[2, LanguageCount];
+    private readonly int[,] _stamps = new int[2, LanguageCount];
     private readonly List<int[,]> _history = [];
     private readonly OpItem[][] _base;
     private readonly OpItem[][] _version;
@@ -95,32 +116,50 @@ internal sealed class MatchedListOperationModel
 
     public MatchedListOperationModel()
     {
-        _base = [Base(En), Base(Nb)];
-        _version = [Version(En), Version(Nb)];
-        _views[0, En] = new OpView([new OpItem("a", "Shared en", "inv-a")], hasDraft: true, conflict: true);
-        _views[0, Nb] = new OpView([new OpItem("a", "Shared nb", "inv-a")], hasDraft: true, conflict: true);
-        _views[1, En] = new OpView([.. _base[En].Select(i => i.Copy())], hasDraft: false, conflict: false);
-        _views[1, Nb] = new OpView([.. _base[Nb].Select(i => i.Copy())], hasDraft: false, conflict: false);
+        _base = [Base(En), Base(Nb), Base(De)];
+        _version = [Version(En), Version(Nb), Version(De)];
+        for (var locale = 0; locale < LanguageCount; locale++)
+        {
+            var suffix = Locales[locale];
+            _views[0, locale] = new OpView([new OpItem("a", $"Shared {suffix}", "inv-a") { Extra = new OpExtra("x1", $"Shared extra {suffix}", "xcode") }], hasDraft: true, conflict: true);
+            _views[1, locale] = new OpView([.. _base[locale].Select(i => i.Copy())], hasDraft: false, conflict: false);
+        }
         _history.Add((int[,])_stamps.Clone());
     }
 
-    private static OpItem[] Base(int locale) => [new OpItem("a", locale == En ? "Pub en" : "Pub nb", "inv-a")];
+    private static OpItem[] Base(int locale)
+    {
+        var suffix = Locales[locale];
+        return [new OpItem("a", $"Pub {suffix}", "inv-a") { Extra = new OpExtra("x1", $"Pub extra {suffix}", "xcode") }];
+    }
 
     private List<OpItem> BaseItems(int locale) => [.. _base[locale].Select(i => i.Copy())];
 
-    private static OpItem[] Version(int locale) => [new OpItem("a", locale == En ? "A en" : "A nb", "inv-a")];
+    private static OpItem[] Version(int locale)
+    {
+        var suffix = Locales[locale];
+        return [new OpItem("a", $"A {suffix}", "inv-a") { Extra = new OpExtra("x1", $"A extra {suffix}", "xcode") }];
+    }
 
     public OpView View(bool changeset, int locale) => _views[changeset ? 1 : 0, locale];
+
+    private static IEnumerable<int> OtherLocales(int locale) =>
+        Enumerable.Range(0, LanguageCount).Where(l => l != locale).OrderBy(l => Locales[l], StringComparer.Ordinal);
 
     public OpOutcome Execute(OpCommand command, int step)
     {
         var outcome = new OpOutcome();
         var layer = command.Changeset ? 1 : 0;
-        var locale = command.Locale;
         switch (command)
         {
             case OpWrite write:
-                RunWrite(write, step, outcome);
+                RunWrite(write, step, outcome, before => ApplyWrite(before, write));
+                break;
+            case OpSetExtra set:
+                RunWrite(set, step, outcome, before => ApplySetExtra(before, set));
+                break;
+            case OpMoveExtra move:
+                RunWrite(move, step, outcome, before => ApplyMoveExtra(before, move));
                 break;
             case OpDiscard discard:
                 RunDiscard(discard, layer, outcome);
@@ -150,14 +189,14 @@ internal sealed class MatchedListOperationModel
         return _history[baseStep][command.Changeset ? 1 : 0, command.Locale];
     }
 
-    private void RunWrite(OpWrite command, int step, OpOutcome outcome)
+    private void RunWrite(OpCommand command, int step, OpOutcome outcome,
+        Func<List<OpItem>, (List<OpItem>? After, string? Reason)> apply)
     {
         var layer = command.Changeset ? 1 : 0;
         var locale = command.Locale;
         var current = View(command.Changeset, locale);
         var before = current.Items.Select(i => i.Copy()).ToList();
-        string? reason;
-        var after = ApplyWrite(before.Select(i => i.Copy()).ToList(), command, out reason);
+        var (after, reason) = apply(before.Select(i => i.Copy()).ToList());
         if (reason is not null)
         {
             outcome.Reason = reason;
@@ -177,20 +216,21 @@ internal sealed class MatchedListOperationModel
         Commit(layer, locale, after, tick, touched: true, clearConflict: false);
         if (StructureChanged(before, after))
         {
-            var other = locale == En ? Nb : En;
-            var otherBefore = View(command.Changeset, other).Items;
-            var otherAfter = Carry(before, after, otherBefore);
-            if (!SameItems(otherBefore, otherAfter))
+            foreach (var other in OtherLocales(locale))
             {
-                Commit(layer, other, otherAfter, tick, touched: true, clearConflict: false);
-                outcome.OtherLocales.Add(Locales[other]);
+                var otherBefore = View(command.Changeset, other).Items;
+                var otherAfter = Carry(before, after, otherBefore);
+                if (!SameItems(otherBefore, otherAfter))
+                {
+                    Commit(layer, other, otherAfter, tick, touched: true, clearConflict: false);
+                    outcome.OtherLocales.Add(Locales[other]);
+                }
             }
         }
     }
 
-    private List<OpItem>? ApplyWrite(List<OpItem> items, OpWrite command, out string? reason)
+    private static (List<OpItem>? After, string? Reason) ApplyWrite(List<OpItem> items, OpWrite command)
     {
-        reason = null;
         var index = command.Key is null ? -1 : items.FindIndex(i => i.Key == command.Key);
         switch (command.Write)
         {
@@ -198,33 +238,29 @@ internal sealed class MatchedListOperationModel
             case OpWriteKind.Name:
                 if (index < 0)
                 {
-                    reason = "badPath";
-                    return null;
+                    return (null, "badPath");
                 }
                 var item = items[index];
                 items[index] = command.Write == OpWriteKind.Label ? item with { Label = command.Value } : item with { Name = command.Value };
-                return items;
+                return (items, null);
             case OpWriteKind.Insert:
                 if (command.Key is null || items.Any(i => i.Key == command.Key))
                 {
-                    reason = "badInput";
-                    return null;
+                    return (null, "badInput");
                 }
                 items.Add(new OpItem(command.Key, command.Value, command.Before));
-                return items;
+                return (items, null);
             case OpWriteKind.Remove:
                 if (index < 0)
                 {
-                    reason = "component";
-                    return null;
+                    return (null, "component");
                 }
                 items.RemoveAt(index);
-                return items;
+                return (items, null);
             case OpWriteKind.Move:
                 if (index < 0)
                 {
-                    reason = "component";
-                    return null;
+                    return (null, "component");
                 }
                 var moved = items[index];
                 items.RemoveAt(index);
@@ -233,8 +269,7 @@ internal sealed class MatchedListOperationModel
                     var at = items.FindIndex(i => i.Key == beforeKey);
                     if (at < 0 || beforeKey == command.Key)
                     {
-                        reason = "component";
-                        return null;
+                        return (null, "component");
                     }
                     items.Insert(at, moved);
                 }
@@ -242,23 +277,74 @@ internal sealed class MatchedListOperationModel
                 {
                     items.Add(moved);
                 }
-                return items;
+                return (items, null);
             case OpWriteKind.Whole:
                 var given = command.Items ?? [];
-                if (given.Select(i => i.Key).Distinct(StringComparer.Ordinal).Count() != given.Count)
+                if (given.Select(i => i.Key).Distinct(StringComparer.Ordinal).Count() != given.Count ||
+                    given.Select(i => i.Extra?.Key).OfType<string>().Distinct(StringComparer.Ordinal).Count() != given.Count(i => i.Extra is not null))
                 {
-                    reason = "fieldInvalid";
-                    return null;
+                    return (null, "fieldInvalid");
                 }
-                return [.. given.Select(i => i.Copy())];
+                return ([.. given.Select(i => i.Copy())], null);
             default:
                 throw new InvalidOperationException();
         }
     }
 
+    private static (List<OpItem>? After, string? Reason) ApplySetExtra(List<OpItem> items, OpSetExtra command)
+    {
+        var index = items.FindIndex(i => i.Key == command.ItemKey);
+        if (index < 0)
+        {
+            return (null, "badPath");
+        }
+        var item = items[index];
+        if (command.ExtraKey is null)
+        {
+            if (item.Extra is null)
+            {
+                return (items, null);
+            }
+            items[index] = item with { Extra = null };
+            return (items, null);
+        }
+        if (items.Any(i => i.Key != item.Key && i.Extra?.Key == command.ExtraKey))
+        {
+            return (null, "fieldInvalid");
+        }
+        items[index] = item with { Extra = new OpExtra(command.ExtraKey, command.Note, command.Code) };
+        return (items, null);
+    }
+
+    private static (List<OpItem>? After, string? Reason) ApplyMoveExtra(List<OpItem> items, OpMoveExtra command)
+    {
+        var from = items.FindIndex(i => i.Key == command.FromKey);
+        var to = items.FindIndex(i => i.Key == command.ToKey);
+        if (from < 0 || to < 0)
+        {
+            return (null, "badPath");
+        }
+        if (from == to)
+        {
+            if (items.Any(i => i.Key != command.ToKey && i.Extra?.Key == command.ExtraKey))
+            {
+                return (null, "fieldInvalid");
+            }
+            items[to] = items[to] with { Extra = new OpExtra(command.ExtraKey, command.Note, command.Code) };
+            return (items, null);
+        }
+        items[from] = items[from] with { Extra = null };
+        if (items.Any(i => i.Key != command.ToKey && i.Extra?.Key == command.ExtraKey))
+        {
+            return (null, "fieldInvalid");
+        }
+        items[to] = items[to] with { Extra = new OpExtra(command.ExtraKey, command.Note, command.Code) };
+        return (items, null);
+    }
+
     private void RunDiscard(OpDiscard command, int layer, OpOutcome outcome)
     {
-        int[] targets = command.DiscardLocale is { } only ? [only] : [En, Nb];
+        int[] targets = command.DiscardLocale is { } only ? [only] : [En, Nb, De];
         var parts = targets.Where(l => View(command.Changeset, l).HasDraft).ToList();
         if (parts.Count == 0)
         {
@@ -283,7 +369,7 @@ internal sealed class MatchedListOperationModel
             return;
         }
         var discarding = command.DiscardLocale!.Value;
-        var source = discarding == En ? Nb : En;
+        var source = Enumerable.Range(0, LanguageCount).First(l => l != discarding);
         var oldView = View(command.Changeset, discarding);
         var oldItems = oldView.Items.Select(i => i.Copy()).ToList();
         var sourceItems = View(command.Changeset, source).Items;
@@ -292,7 +378,13 @@ internal sealed class MatchedListOperationModel
         foreach (var item in sourceItems)
         {
             var published = baseItems.FirstOrDefault(b => b.Key == item.Key);
-            result.Add(new OpItem(item.Key, published?.Label, item.Name));
+            OpExtra? extra = null;
+            if (item.Extra is { } currentExtra)
+            {
+                var publishedExtra = baseItems.Select(b => b.Extra).FirstOrDefault(e => e?.Key == currentExtra.Key);
+                extra = new OpExtra(currentExtra.Key, publishedExtra?.Note, currentExtra.Code);
+            }
+            result.Add(new OpItem(item.Key, published?.Label, item.Name) { Extra = extra });
         }
         var view = _views[layer, discarding];
         var oldChanged = !SameItems(oldItems, baseItems);
@@ -312,19 +404,35 @@ internal sealed class MatchedListOperationModel
         var current = View(command.Changeset, locale);
         var before = current.Items.Select(i => i.Copy()).ToList();
         var version = _version[locale];
+        var versionKeys = version.SelectMany(i => i.Extra is null ? [] : new[] { i.Extra.Key }).ToHashSet(StringComparer.Ordinal);
         var result = new List<OpItem>();
         var used = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in version)
         {
-            result.Add(item.Copy());
+            var restored = item.Copy();
+            if (restored.Extra is null)
+            {
+                var currentExtra = before.FirstOrDefault(i => i.Key == item.Key)?.Extra;
+                if (currentExtra is not null && !versionKeys.Contains(currentExtra.Key))
+                {
+                    restored = restored with { Extra = currentExtra with { } };
+                }
+            }
+            result.Add(restored);
             used.Add(item.Key);
         }
         foreach (var item in before)
         {
-            if (!used.Contains(item.Key))
+            if (used.Contains(item.Key))
             {
-                result.Add(item.Copy());
+                continue;
             }
+            var added = item.Copy();
+            if (added.Extra is not null && versionKeys.Contains(added.Extra.Key))
+            {
+                added = added with { Extra = null };
+            }
+            result.Add(added);
         }
         if (SameItems(before, result))
         {
@@ -335,13 +443,15 @@ internal sealed class MatchedListOperationModel
         Commit(layer, locale, result, tick, touched: true, clearConflict: false);
         if (StructureChanged(before, result))
         {
-            var other = locale == En ? Nb : En;
-            var otherBefore = View(command.Changeset, other).Items;
-            var otherAfter = Carry(before, result, otherBefore);
-            if (!SameItems(otherBefore, otherAfter))
+            foreach (var other in OtherLocales(locale))
             {
-                Commit(layer, other, otherAfter, tick, touched: true, clearConflict: false);
-                outcome.OtherLocales.Add(Locales[other]);
+                var otherBefore = View(command.Changeset, other).Items;
+                var otherAfter = Carry(before, result, otherBefore);
+                if (!SameItems(otherBefore, otherAfter))
+                {
+                    Commit(layer, other, otherAfter, tick, touched: true, clearConflict: false);
+                    outcome.OtherLocales.Add(Locales[other]);
+                }
             }
         }
     }
@@ -367,7 +477,8 @@ internal sealed class MatchedListOperationModel
                 break;
             default:
                 var given = command.NewItems ?? [];
-                if (given.Select(i => i.Key).Distinct(StringComparer.Ordinal).Count() != given.Count)
+                if (given.Select(i => i.Key).Distinct(StringComparer.Ordinal).Count() != given.Count ||
+                    given.Select(i => i.Extra?.Key).OfType<string>().Distinct(StringComparer.Ordinal).Count() != given.Count(i => i.Extra is not null))
                 {
                     outcome.Reason = "fieldInvalid";
                     return;
@@ -380,13 +491,15 @@ internal sealed class MatchedListOperationModel
         Commit(layer, locale, after, tick, touched: true, clearConflict: true);
         if (changed && StructureChanged(before, after))
         {
-            var other = locale == En ? Nb : En;
-            var otherBefore = View(command.Changeset, other).Items;
-            var otherAfter = Carry(before, after, otherBefore);
-            if (!SameItems(otherBefore, otherAfter))
+            foreach (var other in OtherLocales(locale))
             {
-                Commit(layer, other, otherAfter, tick, touched: true, clearConflict: false);
-                outcome.OtherLocales.Add(Locales[other]);
+                var otherBefore = View(command.Changeset, other).Items;
+                var otherAfter = Carry(before, after, otherBefore);
+                if (!SameItems(otherBefore, otherAfter))
+                {
+                    Commit(layer, other, otherAfter, tick, touched: true, clearConflict: false);
+                    outcome.OtherLocales.Add(Locales[other]);
+                }
             }
         }
     }
@@ -418,22 +531,48 @@ internal sealed class MatchedListOperationModel
     {
         var prior = writerBefore.GroupBy(i => i.Key).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var other = otherBefore.GroupBy(i => i.Key).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var otherExtras = otherBefore.Where(i => i.Extra is not null).GroupBy(i => i.Extra!.Key).ToDictionary(g => g.Key, g => g.First().Extra!, StringComparer.Ordinal);
+        var beforeExtras = writerBefore.Where(i => i.Extra is not null).Select(i => i.Extra!.Key).ToHashSet(StringComparer.Ordinal);
+        var afterExtras = writerAfter.Where(i => i.Extra is not null).Select(i => i.Extra!.Key).ToHashSet(StringComparer.Ordinal);
+        var usedExtras = new HashSet<string>(StringComparer.Ordinal);
         var result = new List<OpItem>();
         foreach (var item in writerAfter)
         {
             var old = prior.GetValueOrDefault(item.Key);
             var theirs = other.GetValueOrDefault(item.Key);
             var name = old is null || old.Name != item.Name ? item.Name : theirs?.Name ?? item.Name;
-            result.Add(new OpItem(item.Key, theirs?.Label, name));
+            OpExtra? extra = null;
+            if (item.Extra is { } writerExtra)
+            {
+                usedExtras.Add(writerExtra.Key);
+                extra = otherExtras.TryGetValue(writerExtra.Key, out var otherExtra)
+                    ? new OpExtra(writerExtra.Key, otherExtra.Note, writerExtra.Code)
+                    : new OpExtra(writerExtra.Key, null, writerExtra.Code);
+            }
+            else if (old?.Extra is not null)
+            {
+                extra = null;
+            }
+            else if (theirs?.Extra is { } theirsExtra && !afterExtras.Contains(theirsExtra.Key) && !beforeExtras.Contains(theirsExtra.Key))
+            {
+                extra = theirsExtra with { };
+            }
+            result.Add(new OpItem(item.Key, theirs?.Label, name) { Extra = extra });
         }
         var afterKeys = writerAfter.Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
         var beforeKeys = prior.Keys.ToHashSet(StringComparer.Ordinal);
         foreach (var item in otherBefore)
         {
-            if (!afterKeys.Contains(item.Key) && !beforeKeys.Contains(item.Key))
+            if (afterKeys.Contains(item.Key) || beforeKeys.Contains(item.Key))
             {
-                result.Add(item.Copy());
+                continue;
             }
+            var added = item.Copy();
+            if (added.Extra is { } extra && (usedExtras.Contains(extra.Key) || afterExtras.Contains(extra.Key) || beforeExtras.Contains(extra.Key)))
+            {
+                added = added with { Extra = null };
+            }
+            result.Add(added);
         }
         return result;
     }
@@ -446,7 +585,8 @@ internal sealed class MatchedListOperationModel
         }
         for (var i = 0; i < before.Count; i++)
         {
-            if (before[i].Key != after[i].Key || before[i].Name != after[i].Name)
+            if (before[i].Key != after[i].Key || before[i].Name != after[i].Name ||
+                before[i].Extra?.Key != after[i].Extra?.Key || before[i].Extra?.Code != after[i].Extra?.Code)
             {
                 return true;
             }
@@ -462,7 +602,8 @@ internal sealed class MatchedListOperationModel
         }
         for (var i = 0; i < a.Count; i++)
         {
-            if (a[i].Key != b[i].Key || a[i].Label != b[i].Label || a[i].Name != b[i].Name)
+            if (a[i].Key != b[i].Key || a[i].Label != b[i].Label || a[i].Name != b[i].Name ||
+                a[i].Extra?.Key != b[i].Extra?.Key || a[i].Extra?.Note != b[i].Extra?.Note || a[i].Extra?.Code != b[i].Extra?.Code)
             {
                 return false;
             }
@@ -470,17 +611,24 @@ internal sealed class MatchedListOperationModel
         return true;
     }
 
+    public static JsonObject ExtraJson(OpExtra extra) => new()
+    {
+        ["key"] = extra.Key,
+        ["type"] = "formExtra",
+        ["fields"] = new JsonObject { ["note"] = extra.Note, ["code"] = extra.Code },
+    };
+
     public static JsonObject FieldsJson(OpView view)
     {
         var inputs = new JsonArray();
         foreach (var item in view.Items)
         {
-            inputs.Add((JsonNode?)new JsonObject
+            var fields = new JsonObject { ["label"] = item.Label, ["name"] = item.Name };
+            if (item.Extra is { } extra)
             {
-                ["key"] = item.Key,
-                ["type"] = "formInput",
-                ["fields"] = new JsonObject { ["label"] = item.Label, ["name"] = item.Name },
-            });
+                fields["extra"] = ExtraJson(extra);
+            }
+            inputs.Add((JsonNode?)new JsonObject { ["key"] = item.Key, ["type"] = "formInput", ["fields"] = fields });
         }
         return new JsonObject { ["title"] = "Form", ["inputs"] = inputs };
     }

@@ -19,6 +19,8 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Aronia.Core.Tests" />
+    <!-- Its vector indexer is one of the internal event consumers that share EventConsumerLoop. -->
+    <InternalsVisibleTo Include="Aronia.Search.Vector" />
     <!-- Its guard of the result types runs each through EntryLoader.Withhold. -->
     <InternalsVisibleTo Include="Aronia.IntegrationTests" />
     <!-- Its fixture tests make a resolved page from JSON. -->

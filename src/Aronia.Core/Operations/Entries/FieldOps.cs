@@ -164,7 +164,7 @@ internal static class FieldOps
                     var key = ItemPositions.KeyOf(value);
                     if (_keyed && key is null && value is JsonObject inserted && inserted["key"] is null)
                     {
-                        key = ComponentKeys.NewKey(_taken);
+                        key = MatchedLists.NewKey(_taken);
                         inserted["key"] = key;
                     }
                     if (key is not null && _byKey.ContainsKey(key))

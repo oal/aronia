@@ -8,13 +8,146 @@ using Aronia.Storage;
 namespace Aronia.Operations.Entries;
 
 /// <summary>
-/// Carrying a matched list's change to the entry's other languages (docs/spec/03-content-model.md#components): planning
-/// what each language's draft becomes from the pure function, and saving each changed part through
-/// <see cref="EntryWrites.SaveDraftAsync"/> with the operation's one revision, its lease, grant and field checks, and a
-/// checkpoint when its texts in a removed item or component would be lost.
+/// Matched-list writes (docs/spec/03-content-model.md#components): the one module callers use to seed a new variant's
+/// matched lists, plan carrying a list's change to the entry's other languages, checkpoint texts that a removal or
+/// replacement loses, and save each changed other language through <see cref="EntryWrites.SaveDraftAsync"/> with the
+/// operation's one revision, its lease, grant and field checks. The pure diff and key rules are <see cref="MatchedLists"/>.
 /// </summary>
 internal static class MatchedWrites
 {
+    /// <summary>
+    /// One matched-list write path's context: the schema, the entry it loaded, where it writes and the entry's changes
+    /// the caller already has. Seeding a new variant starts each matched list from the language another language has,
+    /// and planning compares the written language with its other languages; neither reads storage again.
+    /// </summary>
+    internal sealed class Context
+    {
+        public Context(ContentSchema schema, LoadedEntry loaded, ResolvedTarget target, IReadOnlyList<ChangeRow>? changes,
+            OperationContext? operation = null)
+        {
+            Schema = schema;
+            Loaded = loaded;
+            Target = target;
+            Changes = changes;
+            Operation = operation;
+        }
+
+        public ContentSchema Schema { get; }
+
+        public LoadedEntry Loaded { get; }
+
+        public ResolvedTarget Target { get; }
+
+        public IReadOnlyList<ChangeRow>? Changes { get; }
+
+        private OperationContext? Operation { get; }
+
+        private ContentTypeSchema Type => Loaded.Type;
+
+        /// <summary>
+        /// A new variant starts each matched list from the entry's default language (or the first language it has) with
+        /// every per-language field empty, keeping keys, types, shared references and invariant item fields. Fields the
+        /// write gives in <paramref name="skipFields"/> stay as it gives them.
+        /// </summary>
+        public void SeedNewVariant(string locale, JsonObject fields, JsonObject? skipFields = null)
+        {
+            if (!Type.HasMatchedList || !Type.HasVariants)
+            {
+                return;
+            }
+            if (MatchedWrites.SourceLocale(Schema, Loaded, Type, Target, Changes, locale) is not { } sourceLocale || Loaded.Variant(sourceLocale) is not { } sourcePart)
+            {
+                return;
+            }
+            var sourceFields = sourcePart.CurrentFields;
+            foreach (var field in Type.Fields)
+            {
+                if (!field.IsMatchedList(MatchedContext.Entry) || skipFields?.ContainsKey(field.Key) == true)
+                {
+                    continue;
+                }
+                fields[field.Key] = MatchedLists.EmptyCopy(Schema, field, MatchedContext.Entry, sourceFields[field.Key] as JsonArray);
+            }
+        }
+
+        /// <summary>
+        /// Works out what carrying does to the entry's other languages: only for a type with a matched list, and only the
+        /// languages the layer written has (a changeset forks a published language, skips one it takes down, and skips one
+        /// that exists only in the shared drafts). <paramref name="onlyFields"/> limits the fields to those the write named.
+        /// </summary>
+        public CarryPlan Plan(string? writerLocale, JsonObject writerBefore, JsonObject writerAfter, IReadOnlyCollection<string>? onlyFields)
+        {
+            if (!Type.HasMatchedList || writerLocale is null || !Type.HasVariants)
+            {
+                return CarryPlan.None;
+            }
+            var fields = Type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry) && (onlyFields is null || onlyFields.Contains(f.Key))).ToList();
+            if (fields.Count == 0)
+            {
+                return CarryPlan.None;
+            }
+            var writerLost = false;
+            var locales = new List<LocaleCarry>();
+
+            // A patch that changes no item and no invariant value carries nothing: probe into the language written itself.
+            // The probe also finds texts lost in that language, even with no other language to carry to.
+            var carries = new Dictionary<string, bool>(StringComparer.Ordinal);
+            foreach (var field in fields)
+            {
+                var before = writerBefore[field.Key] as JsonArray ?? [];
+                var probe = MatchedLists.Carry(Schema, field, MatchedContext.Entry, before, writerAfter[field.Key] as JsonArray ?? [], before);
+                if (probe.WriterLostTexts)
+                {
+                    Operation?.Warn(new WriteWarning("textsLost", "/fields/" + field.Key,
+                        $"Changing the matched list '{field.Key}' in '{writerLocale}' removed or replaced texts that had been written there; they are kept in {Where(Loaded.Variant(writerLocale))}."));
+                }
+                writerLost |= probe.WriterLostTexts;
+                carries[field.Key] = probe.Changed;
+            }
+            foreach (var locale in MatchedWrites.AvailableLocales(Loaded, Target, Changes, writerLocale))
+            {
+                var part = Loaded.Variant(locale)!;
+                var before = Loaded.CurrentFields(locale);
+                var after = (JsonObject)before.DeepClone();
+                var changed = new List<string>();
+                var lost = false;
+                foreach (var field in fields)
+                {
+                    if (!carries[field.Key])
+                    {
+                        continue;
+                    }
+                    var carried = MatchedLists.Carry(Schema, field, MatchedContext.Entry,
+                        writerBefore[field.Key] as JsonArray, writerAfter[field.Key] as JsonArray, before[field.Key] as JsonArray);
+                    writerLost |= carried.WriterLostTexts;
+                    if (!carried.Changed)
+                    {
+                        continue;
+                    }
+                    after[field.Key] = carried.List;
+                    changed.Add(field.Key);
+                    if (carried.OtherLostTexts)
+                    {
+                        Operation?.Warn(new WriteWarning("textsLost", "/fields/" + field.Key,
+                            $"Carrying the matched list '{field.Key}' into '{locale}' removed or replaced texts that had been written there; they are kept in {Where(part)}."));
+                    }
+                    lost |= carried.OtherLostTexts;
+                }
+                if (changed.Count > 0)
+                {
+                    locales.Add(new LocaleCarry(locale, part, before, after, changed, lost));
+                }
+            }
+            return new CarryPlan(locales, writerLost);
+        }
+
+        /// <summary>The languages a layer has and the changeset doesn't take down: what carrying and a new language's source choose from.</summary>
+        public List<string> AvailableLocales(string? excluding = null) => MatchedWrites.AvailableLocales(Loaded, Target, Changes, excluding);
+
+        /// <summary>The language a new language without <c>from</c> starts its matched items from.</summary>
+        public string? SourceLocale(string? excluding = null) => MatchedWrites.SourceLocale(Schema, Loaded, Type, Target, Changes, excluding);
+    }
+
     /// <summary>One other language whose draft changes because a matched list changed in the language written.</summary>
     internal sealed record LocaleCarry(
         string Locale,
@@ -28,106 +161,23 @@ internal static class MatchedWrites
     internal sealed record CarryPlan(IReadOnlyList<LocaleCarry> Locales, bool WriterLostTexts)
     {
         public static CarryPlan None { get; } = new([], false);
+
+        /// <summary>Sets a part write's checkpoint when removing or replacing items lost texts in the writing language's variant.</summary>
+        public DraftCompletion.PartWrite WriterCheckpoint(DraftCompletion.PartWrite write, PartSchema schema, JsonObject writerBefore) =>
+            write with { CheckpointBeforeRemoval = WriterLostTexts && !schema.IsInvariant, CheckpointBefore = writerBefore };
+
+        /// <summary>
+        /// Saves each changed other language in the write's layer with the operation's one revision: forking a published
+        /// language into a changeset from its published version, bumping the part row in the shared draft, checking field
+        /// rules and rights, saving the draft (with a checkpoint before texts are removed), and emitting its own
+        /// <c>entry.draftSaved</c>. The caller projects the layer once with the returned entry.
+        /// </summary>
+        public ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> SaveAsync(
+            OperationContext ctx, LoadedEntry after, ResolvedTarget target, long revision, Guid? parentId, CancellationToken ct) =>
+            MatchedWrites.SaveAsync(ctx, after, target, this, revision, parentId, ct);
     }
 
-    /// <summary>
-    /// Works out what carrying does to the entry's other languages: only for a type with a matched list, and only the
-    /// languages the layer written has (a changeset forks a published language, skips one it takes down, and skips one
-    /// that exists only in the shared drafts). Reads nothing more than <paramref name="loaded"/> and the entry's changes
-    /// the caller already has. <paramref name="changes"/> are the entry's changes in the changeset layer, when there is one.
-    /// </summary>
-    public static CarryPlan Plan(OperationContext ctx, LoadedEntry loaded, ResolvedTarget target, string? writerLocale,
-        JsonObject writerBefore, JsonObject writerAfter, IReadOnlyList<ChangeRow>? changes, IReadOnlyCollection<string>? onlyFields)
-    {
-        if (!loaded.Type.HasMatchedList || writerLocale is null || !loaded.Type.HasVariants)
-        {
-            return CarryPlan.None;
-        }
-        var type = loaded.Type;
-        var fields = type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry) && (onlyFields is null || onlyFields.Contains(f.Key))).ToList();
-        if (fields.Count == 0)
-        {
-            return CarryPlan.None;
-        }
-        var writerLost = false;
-        var locales = new List<LocaleCarry>();
-
-        // A patch that changes no item and no invariant value carries nothing: probe into the language written itself.
-        // The probe also finds texts lost in that language, even with no other language to carry to.
-        var carries = new Dictionary<string, bool>(StringComparer.Ordinal);
-        foreach (var field in fields)
-        {
-            var before = writerBefore[field.Key] as JsonArray ?? [];
-            var probe = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, before, writerAfter[field.Key] as JsonArray ?? [], before);
-            if (probe.WriterLostTexts)
-            {
-                ctx.Warn(new WriteWarning("textsLost", "/fields/" + field.Key,
-                    $"Changing the matched list '{field.Key}' in '{writerLocale}' removed or replaced texts that had been written there; they are kept in {Where(loaded.Variant(writerLocale))}."));
-            }
-            writerLost |= probe.WriterLostTexts;
-            carries[field.Key] = probe.Changed;
-        }
-        foreach (var locale in AvailableLocales(loaded, target, changes, writerLocale))
-        {
-            var part = loaded.Variant(locale)!;
-            var before = loaded.CurrentFields(locale);
-            var after = (JsonObject)before.DeepClone();
-            var changed = new List<string>();
-            var lost = false;
-            foreach (var field in fields)
-            {
-                if (!carries[field.Key])
-                {
-                    continue;
-                }
-                var carried = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry,
-                    writerBefore[field.Key] as JsonArray, writerAfter[field.Key] as JsonArray, before[field.Key] as JsonArray);
-                writerLost |= carried.WriterLostTexts;
-                if (!carried.Changed)
-                {
-                    continue;
-                }
-                after[field.Key] = carried.List;
-                changed.Add(field.Key);
-                if (carried.OtherLostTexts)
-                {
-                    ctx.Warn(new WriteWarning("textsLost", "/fields/" + field.Key,
-                        $"Carrying the matched list '{field.Key}' into '{locale}' removed or replaced texts that had been written there; they are kept in {Where(part)}."));
-                }
-                lost |= carried.OtherLostTexts;
-            }
-            if (changed.Count > 0)
-            {
-                locales.Add(new LocaleCarry(locale, part, before, after, changed, lost));
-            }
-        }
-        return new CarryPlan(locales, writerLost);
-    }
-
-    /// <summary>The languages a layer has and the changeset doesn't take down: what carrying and a new language's source choose from.</summary>
-    public static List<string> AvailableLocales(LoadedEntry loaded, ResolvedTarget target, IReadOnlyList<ChangeRow>? changes, string? excluding = null)
-    {
-        var layerChanges = target.Layer is { } layer
-            ? (changes ?? []).Where(c => c.EntryId == loaded.Entry.Id && c.ChangesetId == layer).ToList()
-            : [];
-        var allDown = layerChanges.Any(c => c.Kind == ChangeKinds.Delete || (c.Kind == ChangeKinds.Unpublish && c.Locale is null));
-        if (allDown)
-        {
-            return [];
-        }
-        return [.. loaded.Variants.Values
-            .Where(p => p.Exists && p.Locale != excluding && !layerChanges.Any(c => c.Kind == ChangeKinds.Unpublish && c.Locale == p.Locale))
-            .Select(p => p.Locale)
-            .Order(StringComparer.Ordinal)];
-    }
-
-    /// <summary>
-    /// Saves each changed other language in the write's layer with the operation's one revision: forking a published
-    /// language into a changeset from its published version, bumping the part row in the shared draft, checking field
-    /// rules and rights, saving the draft (with a checkpoint before texts are removed), and emitting its own
-    /// <c>entry.draftSaved</c>. The caller projects the layer once with the returned entry.
-    /// </summary>
-    public static async ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> SaveAsync(
+    private static async ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> SaveAsync(
         OperationContext ctx, LoadedEntry after, ResolvedTarget target, CarryPlan plan, long revision, Guid? parentId, CancellationToken ct)
     {
         if (plan.Locales.Count == 0)
@@ -135,7 +185,6 @@ internal static class MatchedWrites
             return (after, []);
         }
         var type = after.Type;
-        var entryId = after.Entry.Id;
         var result = new List<OtherLocale>();
         // A grant limited to some languages can edit texts, but a change that alters other languages needs the right to
         // change all of them. Refused whole, naming every language it may not change, before any part is written.
@@ -193,29 +242,44 @@ internal static class MatchedWrites
             if (target.Layer is not null && part.Draft is null)
             {
                 // A published language comes into the changeset from its published version.
-                part = Forking.Fork(ctx, part, null, revision, out _);
+                part = Forking.Fork(ctx, part, Forking.FromPublished, revision, out _);
             }
-            if (target.Layer is null)
+            var saved = await DraftCompletion.SavePartAsync(ctx, target, parentId, revision, new DraftCompletion.PartWrite(
+                part, carry.After, carry.ChangedFields, carry.ChangedFields)
             {
-                var bumped = ViewRevisions.Bump(part.Part, carry.ChangedFields, revision, ctx.Now);
-                await ctx.Content.UpdatePartAsync(bumped, ct).ConfigureAwait(false);
-                part = part with { Part = bumped };
-            }
-            var draft = await EntryWrites.SaveDraftAsync(ctx, part, carry.After, parentId, revision, ct, carry.ChangedFields,
-                autosave: true, checkpointBeforeRemoval: carry.LostTexts, checkpointPart: checkpointPart).ConfigureAwait(false);
-            var saved = part with { Draft = draft };
+                RowFields = carry.ChangedFields,
+                CheckpointBeforeRemoval = carry.LostTexts,
+                CheckpointPart = checkpointPart,
+            }, ct).ConfigureAwait(false);
             after = after.WithPart(saved);
-            EntryWrites.EmitDraftSaved(ctx, entryId, saved, revision, draft?.ChangedFields ?? [], carry.ChangedFields);
-            result.Add(new OtherLocale(carry.Locale, revision, draft?.ChangedFields ?? []));
+            result.Add(new OtherLocale(carry.Locale, revision, saved.Draft?.ChangedFields ?? []));
         }
         return (after, result);
+    }
+
+    /// <summary>The languages a layer has and the changeset doesn't take down: what carrying and a new language's source choose from.</summary>
+    private static List<string> AvailableLocales(LoadedEntry loaded, ResolvedTarget target, IReadOnlyList<ChangeRow>? changes, string? excluding = null)
+    {
+        var layerChanges = target.Layer is { } layer
+            ? (changes ?? []).Where(c => c.EntryId == loaded.Entry.Id && c.ChangesetId == layer).ToList()
+            : [];
+        var allDown = layerChanges.Any(c => c.Kind == ChangeKinds.Delete || (c.Kind == ChangeKinds.Unpublish && c.Locale is null));
+        if (allDown)
+        {
+            return [];
+        }
+        return [.. loaded.Variants.Values
+            .Where(p => p.Exists && p.Locale != excluding && !layerChanges.Any(c => c.Kind == ChangeKinds.Unpublish && c.Locale == p.Locale))
+            .Select(p => p.Locale)
+            .Order(StringComparer.Ordinal)];
     }
 
     /// <summary>
     /// The language a new language without <c>from</c> starts its matched items from: the entry's default language when
     /// it has one, else the first language it has (in its site's order). Null when the entry has no other language yet.
     /// </summary>
-    public static string? SourceLocale(OperationContext ctx, LoadedEntry loaded, ContentTypeSchema type, ResolvedTarget target, IReadOnlyList<ChangeRow>? changes, string? excluding = null)
+    private static string? SourceLocale(ContentSchema schema, LoadedEntry loaded, ContentTypeSchema type, ResolvedTarget target,
+        IReadOnlyList<ChangeRow>? changes, string? excluding = null)
     {
         if (!type.HasVariants)
         {
@@ -226,12 +290,12 @@ internal static class MatchedWrites
         {
             return null;
         }
-        var defaultLocale = EntryLoader.DefaultLocale(ctx.Schema, loaded.Entry.SiteId);
+        var defaultLocale = EntryLoader.DefaultLocale(schema, loaded.Entry.SiteId);
         if (visible.Contains(defaultLocale))
         {
             return defaultLocale;
         }
-        foreach (var locale in EntryLoader.EntryLocales(ctx.Schema, loaded.Entry))
+        foreach (var locale in EntryLoader.EntryLocales(schema, loaded.Entry))
         {
             if (visible.Contains(locale))
             {

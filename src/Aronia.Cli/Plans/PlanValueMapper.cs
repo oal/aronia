@@ -19,65 +19,103 @@ namespace Aronia.Cli.Plans;
 internal sealed partial class PlanValueMapper
 {
     private readonly SchemaManifest _schema;
+    private readonly PlanRules _rules;
     private readonly string _folder;
     private readonly string _display;
     private readonly PlanLinks _links;
-    private readonly Dictionary<string, List<JsonObject>> _assetValues;
+    private readonly IReadOnlyDictionary<string, IReadOnlyList<JsonObject>> _assetValues;
     private readonly IReadOnlyDictionary<JsonObject, string?> _assetValueLocales;
-    private readonly Dictionary<JsonObject, List<string>> _assetIds;
-    private readonly Dictionary<string, List<string>> _assetIdsByDirective = new(StringComparer.Ordinal);
-    private readonly HashSet<JsonNode> _referenceNodes;
-    private readonly Dictionary<string, List<string>> _fileShas;
+    private readonly IReadOnlyDictionary<JsonObject, IReadOnlyList<string>> _assetIds;
+    private readonly Dictionary<string, IReadOnlyList<string>> _assetIdsByDirective = new(StringComparer.Ordinal);
+    private readonly IReadOnlySet<JsonNode> _referenceNodes;
+    private readonly IReadOnlyDictionary<string, IReadOnlyList<string>> _fileShas;
     private readonly Func<string, string> _idOfKey;
-    private readonly Dictionary<string, string> _keyOf;
+    private readonly IReadOnlyDictionary<string, string> _keyOf;
     private readonly Connection _connection;
-    private readonly HashSet<string> _sharedTextFiles;
+    private readonly IReadOnlySet<string> _sharedTextFiles;
     private readonly FileBatch? _files;
     private readonly PlanValues _values;
-    private readonly Dictionary<JsonNode, JsonNode> _origin = new(ReferenceEqualityComparer.Instance);
-    private readonly HashSet<JsonNode> _storedRefs = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<JsonNode, JsonNode> _stored = new(ReferenceEqualityComparer.Instance);
-    private readonly HashSet<JsonNode> _defaults = new(ReferenceEqualityComparer.Instance);
-    private readonly HashSet<JsonNode> _fieldObjects = new(ReferenceEqualityComparer.Instance);
-    private readonly HashSet<JsonNode> _json = new(ReferenceEqualityComparer.Instance);
     private readonly List<string> _texts = [];
     private readonly List<(string Path, string Text)> _pendingWrites = [];
-
-    // Merging compares with the files as they are; the check after it needs them as they will be.
-    private bool _readPendingWrites;
     private readonly Dictionary<string, (JsonNode Doc, string? Markdown)> _textSlots = new(StringComparer.Ordinal);
-    private string? _locale;
+    private readonly Call _call = new();
+
+    /// <summary>The transient state of one comparison or mapping call, reset at the start of the next call.</summary>
+    private sealed class Call
+    {
+        public Dictionary<JsonNode, JsonNode> Origin { get; } = new(ReferenceEqualityComparer.Instance);
+        public HashSet<JsonNode> StoredRefs { get; } = new(ReferenceEqualityComparer.Instance);
+        public Dictionary<JsonNode, JsonNode> Stored { get; } = new(ReferenceEqualityComparer.Instance);
+        public HashSet<JsonNode> Defaults { get; } = new(ReferenceEqualityComparer.Instance);
+        public HashSet<JsonNode> FieldObjects { get; } = new(ReferenceEqualityComparer.Instance);
+        public HashSet<JsonNode> Json { get; } = new(ReferenceEqualityComparer.Instance);
+
+        // Merging compares with the files as they are; the check after it needs them as they will be.
+        public bool ReadPendingWrites { get; private set; }
+        public string? Locale { get; private set; }
+
+        public void Reset(string? locale, bool readPendingWrites)
+        {
+            Origin.Clear();
+            StoredRefs.Clear();
+            Stored.Clear();
+            Defaults.Clear();
+            FieldObjects.Clear();
+            Json.Clear();
+            Locale = locale;
+            ReadPendingWrites = readPendingWrites;
+        }
+    }
 
     private static readonly string[] TimeFormats = ["HH:mm", "HH:mm:ss", "HH:mm:ss.FFFFFFF"];
     private static readonly ManifestField RefField = new() { Kind = "ref" };
 
+    /// <summary>The fixed inputs for one plan export or merge: the schema, paths, links, asset references and host connection.</summary>
+    internal sealed record Context(
+        SchemaManifest Schema,
+        string Folder,
+        string Display,
+        PlanLinks Links,
+        PlanImages.References References,
+        IReadOnlySet<JsonNode> ReferenceNodes,
+        Func<string, string> IdOfKey,
+        IReadOnlyDictionary<string, string> KeyOf,
+        Connection Connection,
+        IReadOnlySet<string> SharedTextFiles,
+        FileBatch? Files = null);
+
     /// <summary>Creates the mapper for one plan folder and its keys, assets and file hashes.</summary>
-    public PlanValueMapper(SchemaManifest schema, string folder, string display, PlanLinks links, Dictionary<string, List<JsonObject>> assetValues,
-        IReadOnlyDictionary<JsonObject, string?> assetValueLocales, Dictionary<JsonObject, List<string>> assetIds, HashSet<JsonNode> referenceNodes, Dictionary<string, List<string>> fileShas,
-        Func<string, string> idOfKey, Dictionary<string, string> keyOf, Connection connection, HashSet<string> sharedTextFiles, FileBatch? files = null)
+    public PlanValueMapper(Context context)
     {
-        _schema = schema;
-        _folder = folder;
-        _display = display;
-        _links = links;
-        _assetValues = assetValues;
-        _assetValueLocales = assetValueLocales;
-        _assetIds = assetIds;
-        foreach (var (node, ids) in assetIds)
+        _schema = context.Schema;
+        _rules = new PlanRules(context.Schema);
+        _folder = context.Folder;
+        _display = context.Display;
+        _links = context.Links;
+        _assetValues = context.References.Values;
+        _assetValueLocales = context.References.ValueLocales;
+        _assetIds = context.References.IdsByNode;
+        foreach (var (node, ids) in context.References.IdsByNode)
         {
             if (node is JsonObject o && o["$asset"] is { } directive)
             {
                 _assetIdsByDirective.TryAdd(directive.ToJsonString(), ids);
             }
         }
-        _referenceNodes = referenceNodes;
-        _fileShas = fileShas;
-        _idOfKey = idOfKey;
-        _keyOf = keyOf;
-        _connection = connection;
-        _sharedTextFiles = sharedTextFiles;
-        _files = files;
-        _values = new PlanValues(schema);
+        _referenceNodes = context.ReferenceNodes;
+        _fileShas = context.References.FileShas;
+        _idOfKey = context.IdOfKey;
+        _keyOf = context.KeyOf;
+        _connection = context.Connection;
+        _sharedTextFiles = context.SharedTextFiles;
+        _files = context.Files;
+        _values = new PlanValues(_rules);
+    }
+
+    private Call Begin(string? locale, bool readPendingWrites)
+    {
+        _call.Reset(locale, readPendingWrites);
+        return _call;
     }
 
     /// <summary>Whether the plan has a key for <paramref name="id"/>.</summary>
@@ -92,11 +130,11 @@ internal sealed partial class PlanValueMapper
     /// <summary>Whether applying the plan's node gives the stored value, by the same rule <see cref="MapField"/> compares with.</summary>
     public bool Same(JsonNode? stored, JsonNode? before, bool beforePresent, ManifestField? field)
     {
-        _origin.Clear(); _storedRefs.Clear(); _stored.Clear(); _defaults.Clear(); _fieldObjects.Clear(); _json.Clear();
-        var expanded = before is null ? null : Expand(before, field, fromPlan: true, record: true);
-        var normalizedStored = Expand(stored, field, fromPlan: false, record: false);
+        var state = Begin(locale: null, readPendingWrites: false);
+        var expanded = before is null ? null : Expand(state, before, field, fromPlan: true, record: true);
+        var normalizedStored = Expand(state, stored, field, fromPlan: false, record: false);
         var richText = field?.Kind == "richText" && normalizedStored is JsonObject storedDoc && Text(storedDoc["type"]) == "doc";
-        return beforePresent && !richText && Equal(normalizedStored, expanded);
+        return beforePresent && !richText && Equal(state, normalizedStored, expanded);
     }
 
     /// <summary>
@@ -105,41 +143,32 @@ internal sealed partial class PlanValueMapper
     /// </summary>
     public bool IsDefault(JsonNode? node, ManifestField field, bool fromPlan = true)
     {
-        _json.Clear();
-        _readPendingWrites = true;
-        try
+        var state = Begin(locale: null, readPendingWrites: true);
+        var value = Expand(state, node, field, fromPlan, record: false);
+        if (value is null && field.Kind == "richText")
         {
-            var value = Expand(node, field, fromPlan, record: false);
-            if (value is null && field.Kind == "richText")
-            {
-                return true;
-            }
-            var fill = Expand(PlanValues.Fill(field), field, !fromPlan, record: false);
-            return fromPlan ? Equal(fill, value) : Equal(value, fill);
+            return true;
         }
-        finally
-        {
-            _readPendingWrites = false;
-        }
+        var fill = Expand(state, PlanRules.Fill(field), field, !fromPlan, record: false);
+        return fromPlan ? Equal(state, fill, value) : Equal(state, value, fill);
     }
 
     /// <summary>Expands the plan's node and maps the stored value to it, then shapes the result in the plan's form.</summary>
     public JsonNode? MapField(JsonNode? stored, JsonNode? before, bool beforePresent, ManifestField? field, string where, string? locale = null)
     {
-        _locale = locale;
-        _origin.Clear(); _storedRefs.Clear(); _stored.Clear(); _defaults.Clear(); _fieldObjects.Clear(); _json.Clear();
-        var expanded = before is null ? null : Expand(before, field, fromPlan: true, record: true);
-        var normalizedStored = Expand(stored, field, fromPlan: false, record: false);
+        var state = Begin(locale, readPendingWrites: false);
+        var expanded = before is null ? null : Expand(state, before, field, fromPlan: true, record: true);
+        var normalizedStored = Expand(state, stored, field, fromPlan: false, record: false);
         var richText = field?.Kind == "richText" && normalizedStored is JsonObject storedDoc && Text(storedDoc["type"]) == "doc";
-        if (beforePresent && !richText && Equal(normalizedStored, expanded)) return before?.DeepClone();
-        var mapped = richText ? MapRichTextField((JsonObject)normalizedStored!, expanded, before, field!, where)
-            : !beforePresent ? WriteMain(normalizedStored)
-            : MapValue(normalizedStored, expanded);
+        if (beforePresent && !richText && Equal(state, normalizedStored, expanded)) return before?.DeepClone();
+        var mapped = richText ? MapRichTextField(state, (JsonObject)normalizedStored!, expanded, before, field!, where)
+            : !beforePresent ? WriteMain(state, normalizedStored)
+            : MapValue(state, normalizedStored, expanded);
         return _values.Shape(mapped, before, field);
     }
 
     // Step 1: the value applying the plan's node would store, with the plan node each made node came from.
-    private JsonNode? Expand(JsonNode? node, ManifestField? field, bool fromPlan, bool record)
+    private JsonNode? Expand(Call state, JsonNode? node, ManifestField? field, bool fromPlan, bool record)
     {
         if (node is null)
         {
@@ -148,19 +177,19 @@ internal sealed partial class PlanValueMapper
         if (field?.Kind == "json")
         {
             var copy = node.DeepClone();
-            _json.Add(copy);
-            return fromPlan ? Record(copy, node, true, record) : copy;
+            state.Json.Add(copy);
+            return fromPlan ? Record(state, copy, node, true, record) : copy;
         }
         if (field is not null && node is JsonValue)
         {
-            return Scalar(node, field.Kind, field.Enum, fromPlan, record);
+            return Scalar(state, node, field.Kind, field.Enum, fromPlan, record);
         }
         if (field?.Kind is "list" or "refs" && node is JsonArray items)
         {
             var item = field.Kind == "refs" ? RefField
                 : field.Item is { } defined ? new ManifestField { Kind = defined.Kind, Format = defined.Format, Enum = defined.Enum } : null;
-            var result = new JsonArray([.. items.Select(value => Expand(value, item, fromPlan, record))]);
-            return fromPlan ? Record(result, node, true, record) : result;
+            var result = new JsonArray([.. items.Select(value => Expand(state, value, item, fromPlan, record))]);
+            return fromPlan ? Record(state, result, node, true, record) : result;
         }
         if (node is JsonObject obj)
         {
@@ -171,57 +200,57 @@ internal sealed partial class PlanValueMapper
                     _assetIdsByDirective.TryGetValue(directive.ToJsonString(), out ids);
                 }
                 return ids is { Count: > 0 }
-                    ? Record(JsonValue.Create(ids[^1])!, obj, true, record)
-                    : NormalizeGeneric(obj, fromPlan, record);
+                    ? Record(state, JsonValue.Create(ids[^1])!, obj, true, record)
+                    : NormalizeGeneric(state, obj, fromPlan, record);
             }
             if (fromPlan && Text(obj["$key"]) is { } key)
             {
-                return Record(JsonValue.Create(_idOfKey(key))!, obj, true, record);
+                return Record(state, JsonValue.Create(_idOfKey(key))!, obj, true, record);
             }
             if (fromPlan && field?.Kind is ("ref" or "asset") && Text(obj["id"]) is { } referenceId)
-                return Record(JsonValue.Create(Guid.TryParse(referenceId, out var guid) ? guid.ToString() : referenceId)!, obj, true, record);
+                return Record(state, JsonValue.Create(Guid.TryParse(referenceId, out var guid) ? guid.ToString() : referenceId)!, obj, true, record);
             if (obj.ContainsKey("$blob"))
             {
-                return Blob(obj, fromPlan, record);
+                return Blob(state, obj, fromPlan, record);
             }
             if (fromPlan && obj.Count == 1 && Text(obj["$markdown"]) is { } markdown)
             {
-                return ParseMarkdown(Source(markdown, html: false), field) is { } parsed
-                    ? Record(NormalizeDoc(parsed, fromPlan, false), obj, true, record)
-                    : NormalizeGeneric(obj, fromPlan, record);
+                return ParseMarkdown(Source(state, markdown, html: false), field) is { } parsed
+                    ? Record(state, NormalizeDoc(state, parsed, fromPlan, false), obj, true, record)
+                    : NormalizeGeneric(state, obj, fromPlan, record);
             }
             if (fromPlan && obj.Count == 1 && Text(obj["$html"]) is { } html)
             {
-                return ParseHtml(Source(html, html: true), field) is { } parsed
-                    ? Record(NormalizeDoc(parsed, fromPlan, false), obj, true, record)
-                    : NormalizeGeneric(obj, fromPlan, record);
+                return ParseHtml(Source(state, html, html: true), field) is { } parsed
+                    ? Record(state, NormalizeDoc(state, parsed, fromPlan, false), obj, true, record)
+                    : NormalizeGeneric(state, obj, fromPlan, record);
             }
             switch (field?.Kind)
             {
                 case "richText" when Text(obj["type"]) == "doc":
-                    return NormalizeDoc(obj, fromPlan, record);
+                    return NormalizeDoc(state, obj, fromPlan, record);
                 case "component":
-                    return NormalizeEnvelope(obj, TypeFields(Text(obj["type"])), fromPlan, record, true);
+                    return NormalizeEnvelope(state, obj, _rules.TypeFields(Text(obj["type"])), fromPlan, record, true);
                 case "object":
-                    return NormalizeFields(obj, ObjectFields(field.Object), fromPlan, record);
+                    return NormalizeFields(state, obj, _rules.ObjectFields(field.Object), fromPlan, record);
                 case "link" when IsLinkLike(obj):
-                    return NormalizeLink(obj, fromPlan, record);
+                    return NormalizeLink(state, obj, fromPlan, record);
                 case "blob":
-                    return NormalizeBlob(obj, fromPlan, record);
+                    return NormalizeBlob(state, obj, fromPlan, record);
             }
         }
         if (field?.Kind is "components" or "objects" && node is JsonArray array)
         {
             var component = field.Kind == "components";
             var result = new JsonArray([.. array.Select(item => item is JsonObject obj
-                ? NormalizeEnvelope(obj, component ? TypeFields(Text(obj["type"])) : ObjectFields(field.Object), fromPlan, record, component)
-                : Expand(item, null, fromPlan, record))]);
-            return fromPlan ? Record(result, array, true, record) : result;
+                ? NormalizeEnvelope(state, obj, component ? _rules.TypeFields(Text(obj["type"])) : _rules.ObjectFields(field.Object), fromPlan, record, component)
+                : Expand(state, item, null, fromPlan, record))]);
+            return fromPlan ? Record(state, result, array, true, record) : result;
         }
-        return NormalizeGeneric(node, fromPlan, record);
+        return NormalizeGeneric(state, node, fromPlan, record);
     }
 
-    private JsonNode Scalar(JsonNode node, string kind, string? enumName, bool fromPlan, bool record)
+    private JsonNode Scalar(Call state, JsonNode node, string kind, string? enumName, bool fromPlan, bool record)
     {
         var value = (JsonValue)node;
         JsonNode? normalized = null;
@@ -272,11 +301,11 @@ internal sealed partial class PlanValueMapper
         {
             if (fromPlan)
             {
-                Record(normalized, node, true, record);
+                Record(state, normalized, node, true, record);
             }
             return normalized;
         }
-        return NormalizeGeneric(node, fromPlan, record);
+        return NormalizeGeneric(state, node, fromPlan, record);
     }
 
     private static JsonNode? NormalizeTime(string text) =>
@@ -336,7 +365,7 @@ internal sealed partial class PlanValueMapper
     private static JsonNode? NormalizeGuid(string value) =>
         Guid.TryParse(value, out var id) && id.ToString() != value ? JsonValue.Create(id.ToString()) : null;
 
-    private JsonNode NormalizeBlob(JsonObject obj, bool fromPlan, bool record)
+    private JsonNode NormalizeBlob(Call state, JsonObject obj, bool fromPlan, bool record)
     {
         var result = new JsonObject();
         foreach (var (name, value) in obj)
@@ -351,49 +380,49 @@ internal sealed partial class PlanValueMapper
                 var normalized = JsonValue.Create(lower)!;
                 if (fromPlan)
                 {
-                    Record(normalized, value, true, record);
+                    Record(state, normalized, value, true, record);
                 }
                 result[name] = normalized;
             }
             else
             {
-                result[name] = Expand(value, null, fromPlan, record);
+                result[name] = Expand(state, value, null, fromPlan, record);
             }
         }
-        return Record(result, obj, fromPlan, record);
+        return Record(state, result, obj, fromPlan, record);
     }
 
-    private JsonNode NormalizeGeneric(JsonNode node, bool fromPlan, bool record)
+    private JsonNode NormalizeGeneric(Call state, JsonNode node, bool fromPlan, bool record)
     {
         if (node is JsonValue value)
         {
             var copy = value.DeepClone();
             if (!fromPlan && _referenceNodes.Contains(node))
             {
-                _storedRefs.Add(copy);
+                state.StoredRefs.Add(copy);
             }
-            return Record(copy, node, fromPlan, record);
+            return Record(state, copy, node, fromPlan, record);
         }
         if (node is JsonObject link && IsLinkLike(link))
         {
-            return NormalizeLink(link, fromPlan, record);
+            return NormalizeLink(state, link, fromPlan, record);
         }
         if (node is JsonObject obj)
         {
             var result = new JsonObject();
             foreach (var (name, child) in obj)
             {
-                if (child is not null && Expand(child, null, fromPlan, record) is { } expanded)
+                if (child is not null && Expand(state, child, null, fromPlan, record) is { } expanded)
                 {
                     result[name] = expanded;
                 }
             }
-            return Record(result, obj, fromPlan, record);
+            return Record(state, result, obj, fromPlan, record);
         }
-        return Record(new JsonArray([.. ((JsonArray)node).Select(item => Expand(item, null, fromPlan, record))]), node, fromPlan, record);
+        return Record(state, new JsonArray([.. ((JsonArray)node).Select(item => Expand(state, item, null, fromPlan, record))]), node, fromPlan, record);
     }
 
-    private JsonObject NormalizeLink(JsonObject link, bool fromPlan, bool record)
+    private JsonObject NormalizeLink(Call state, JsonObject link, bool fromPlan, bool record)
     {
         var result = new JsonObject();
         foreach (var (name, value) in link)
@@ -403,8 +432,8 @@ internal sealed partial class PlanValueMapper
                 continue;
             }
             var expanded = name == "ref" && fromPlan && value is JsonObject referenceObject && Text(referenceObject["id"]) is not null
-                ? Expand(referenceObject, RefField, fromPlan, record)
-                : Expand(value, null, fromPlan, record);
+                ? Expand(state, referenceObject, RefField, fromPlan, record)
+                : Expand(state, value, null, fromPlan, record);
             if (name == "href" && expanded is JsonValue hrefValue && hrefValue.GetValueKind() == JsonValueKind.String)
             {
                 var original = hrefValue.GetValue<string>();
@@ -414,7 +443,7 @@ internal sealed partial class PlanValueMapper
                     var normalized = JsonValue.Create(text)!;
                     if (fromPlan)
                     {
-                        Record(normalized, value, true, record);
+                        Record(state, normalized, value, true, record);
                     }
                     expanded = normalized;
                 }
@@ -432,7 +461,7 @@ internal sealed partial class PlanValueMapper
                     var normalized = JsonValue.Create(text)!;
                     if (fromPlan)
                     {
-                        Record(normalized, value, true, record);
+                        Record(state, normalized, value, true, record);
                     }
                     expanded = normalized;
                 }
@@ -444,11 +473,11 @@ internal sealed partial class PlanValueMapper
                     var idNode = JsonValue.Create(Guid.TryParse(id, out var target) ? target.ToString() : id)!;
                     if (fromPlan)
                     {
-                        Record(idNode, value, true, record);
+                        Record(state, idNode, value, true, record);
                     }
                     else
                     {
-                        _storedRefs.Add(idNode);
+                        state.StoredRefs.Add(idNode);
                     }
                     expanded = idNode;
                 }
@@ -457,13 +486,13 @@ internal sealed partial class PlanValueMapper
                 {
                     if (fromPlan)
                     {
-                        Record(canonical, value, true, record);
+                        Record(state, canonical, value, true, record);
                     }
                     expanded = canonical;
                 }
                 if (!fromPlan)
                 {
-                    _storedRefs.Add(expanded);
+                    state.StoredRefs.Add(expanded);
                 }
             }
             if (expanded is not null)
@@ -471,39 +500,39 @@ internal sealed partial class PlanValueMapper
                 result[name] = expanded;
             }
         }
-        return (JsonObject)Record(result, link, fromPlan, record);
+        return (JsonObject)Record(state, result, link, fromPlan, record);
     }
 
-    private JsonObject NormalizeEnvelope(JsonObject item, List<ManifestField>? fields, bool fromPlan, bool record, bool component)
+    private JsonObject NormalizeEnvelope(Call state, JsonObject item, List<ManifestField>? fields, bool fromPlan, bool record, bool component)
     {
         var result = new JsonObject();
         var typeName = component ? "type" : "componentType";
         var typeValue = component ? item["type"] : item["componentType"];
         if (typeValue is not null)
         {
-            result[typeName] = NormalizeGeneric(typeValue, fromPlan, record);
+            result[typeName] = NormalizeGeneric(state, typeValue, fromPlan, record);
         }
         if (item["key"] is { } key && key is not null)
         {
-            result["key"] = NormalizeGeneric(key, fromPlan, record);
+            result["key"] = NormalizeGeneric(state, key, fromPlan, record);
         }
         JsonNode? shared = (item["sys"] as JsonObject)?["ref"] ?? item["ref"];
         if (shared is not null)
         {
-            if (Expand(shared, null, fromPlan, record) is { } expandedShared)
+            if (Expand(state, shared, null, fromPlan, record) is { } expandedShared)
             {
                 if (expandedShared is JsonValue sharedText && sharedText.GetValueKind() == JsonValueKind.String
                     && NormalizeGuid(sharedText.GetValue<string>()) is { } canonical)
                 {
                     if (fromPlan)
                     {
-                        Record(canonical, shared, true, record);
+                        Record(state, canonical, shared, true, record);
                     }
                     expandedShared = canonical;
                 }
                 result["sys"] = new JsonObject { ["ref"] = expandedShared };
             }
-            return (JsonObject)Record(result, item, fromPlan, record);
+            return (JsonObject)Record(state, result, item, fromPlan, record);
         }
         var source = item["fields"] as JsonObject;
         if (!component && item["body"] is { } body && fields?.FirstOrDefault(f => f.Kind == "richText") is { } target
@@ -512,31 +541,31 @@ internal sealed partial class PlanValueMapper
             source = source is null ? new JsonObject() : (JsonObject)source.DeepClone();
             source[target.Key] = body.DeepClone();
         }
-        result["fields"] = NormalizeFields(source, fields, fromPlan, record);
+        result["fields"] = NormalizeFields(state, source, fields, fromPlan, record);
         foreach (var (name, value) in item)
         {
             if (name is not ("key" or "type" or "componentType" or "fields" or "body" or "ref" or "sys") && value is not null
-                && Expand(value, null, fromPlan, record) is { } expanded)
+                && Expand(state, value, null, fromPlan, record) is { } expanded)
             {
                 result[name] = expanded;
             }
         }
-        return (JsonObject)Record(result, item, fromPlan, record);
+        return (JsonObject)Record(state, result, item, fromPlan, record);
     }
 
-    private JsonObject NormalizeFields(JsonObject? source, List<ManifestField>? fields, bool fromPlan, bool record)
+    private JsonObject NormalizeFields(Call state, JsonObject? source, List<ManifestField>? fields, bool fromPlan, bool record)
     {
         var result = new JsonObject();
         if (fromPlan)
         {
-            _fieldObjects.Add(result);
+            state.FieldObjects.Add(result);
         }
         var known = new HashSet<string>(StringComparer.Ordinal);
         if (source is not null)
         {
             foreach (var (name, value) in source)
             {
-                var field = fields?.FirstOrDefault(f => f.Key == name);
+                var field = fields is null ? null : PlanRules.Current(fields, name);
                 var key = field?.Key ?? name;
                 if (field is not null)
                 {
@@ -550,7 +579,7 @@ internal sealed partial class PlanValueMapper
                     }
                     continue;
                 }
-                if (Expand(value, field, fromPlan, record) is { } expanded)
+                if (Expand(state, value, field, fromPlan, record) is { } expanded)
                 {
                     result[key] = expanded;
                 }
@@ -560,20 +589,20 @@ internal sealed partial class PlanValueMapper
         {
             foreach (var field in fields)
             {
-                if (!known.Contains(field.Key) && PlanValues.Fill(field) is { } fill && Expand(fill, field, fromPlan, false) is { } expanded)
+                if (!known.Contains(field.Key) && PlanRules.Fill(field) is { } fill && Expand(state, fill, field, fromPlan, false) is { } expanded)
                 {
                     if (fromPlan)
                     {
-                        _defaults.Add(expanded);
+                        state.Defaults.Add(expanded);
                     }
                     result[field.Key] = expanded;
                 }
             }
         }
-        return source is null ? result : (JsonObject)Record(result, source, fromPlan, record);
+        return source is null ? result : (JsonObject)Record(state, result, source, fromPlan, record);
     }
 
-    private JsonObject NormalizeDoc(JsonObject doc, bool fromPlan, bool record)
+    private JsonObject NormalizeDoc(Call state, JsonObject doc, bool fromPlan, bool record)
     {
         var result = new JsonObject();
         foreach (var (name, value) in doc)
@@ -598,32 +627,32 @@ internal sealed partial class PlanValueMapper
                                 continue;
                             }
                             component[part] = part == "attrs"
-                                ? NormalizeEnvelope(attrs, TypeFields(componentType), fromPlan, record, false)
-                                : Expand(partValue, null, fromPlan, record);
+                                ? NormalizeEnvelope(state, attrs, _rules.TypeFields(componentType), fromPlan, record, false)
+                                : Expand(state, partValue, null, fromPlan, record);
                         }
-                        blocks.Add(Record(component, node, fromPlan, record));
+                        blocks.Add(Record(state, component, node, fromPlan, record));
                     }
                     else
                     {
-                        blocks.Add(Expand(item, null, fromPlan, record));
+                        blocks.Add(Expand(state, item, null, fromPlan, record));
                     }
                 }
                 result[name] = blocks;
             }
             else
             {
-                result[name] = Expand(value, null, fromPlan, record);
+                result[name] = Expand(state, value, null, fromPlan, record);
             }
         }
-        return (JsonObject)Record(result, doc, fromPlan, record);
+        return (JsonObject)Record(state, result, doc, fromPlan, record);
     }
 
-    private JsonNode Blob(JsonObject obj, bool fromPlan, bool record)
+    private JsonNode Blob(Call state, JsonObject obj, bool fromPlan, bool record)
     {
         var reference = Text(obj["$blob"]);
         if (reference is null || reference.Length < 2 || reference[0] != '@')
         {
-            return NormalizeGeneric(obj, fromPlan, record);
+            return NormalizeGeneric(state, obj, fromPlan, record);
         }
         var path = PathOf(reference);
         var shas = fromPlan && _fileShas.TryGetValue(reference, out var known) && known.Count > 0
@@ -631,7 +660,7 @@ internal sealed partial class PlanValueMapper
             : LocalSha(_files?.StagedPath(path) ?? path) is { } sha ? [sha] : null;
         if (shas is null)
         {
-            return NormalizeGeneric(obj, fromPlan, record);
+            return NormalizeGeneric(state, obj, fromPlan, record);
         }
         var result = new JsonObject
         {
@@ -644,27 +673,27 @@ internal sealed partial class PlanValueMapper
             {
                 continue;
             }
-            if (Expand(value, null, fromPlan, false) is { } expanded)
+            if (Expand(state, value, null, fromPlan, false) is { } expanded)
             {
                 result[name] = expanded;
             }
         }
-        Record(result, obj, fromPlan, record);
-        if (!fromPlan) _stored[result] = obj;
+        Record(state, result, obj, fromPlan, record);
+        if (!fromPlan) state.Stored[result] = obj;
         return result;
     }
 
     // Step 2: stored and expanded are plain JSON trees in the applied form.
-    private JsonNode? MapValue(JsonNode? stored, JsonNode? expanded, bool sameShape = true)
+    private JsonNode? MapValue(Call state, JsonNode? stored, JsonNode? expanded, bool sameShape = true)
     {
-        if (Equal(stored, expanded))
-            return expanded is not null && _origin.TryGetValue(expanded, out var origin) ? MergeHostKeys(origin, stored) : expanded?.DeepClone();
-        if ((stored is not null && _json.Contains(stored)) || (expanded is not null && _json.Contains(expanded)))
-            return WriteMain(stored);
-        if (expanded is not null && _origin.TryGetValue(expanded, out var source) && source is JsonObject directive
+        if (Equal(state, stored, expanded))
+            return expanded is not null && state.Origin.TryGetValue(expanded, out var origin) ? MergeHostKeys(origin, stored) : expanded?.DeepClone();
+        if ((stored is not null && state.Json.Contains(stored)) || (expanded is not null && state.Json.Contains(expanded)))
+            return WriteMain(state, stored);
+        if (expanded is not null && state.Origin.TryGetValue(expanded, out var source) && source is JsonObject directive
             && (directive.ContainsKey("$markdown") || directive.ContainsKey("$html") || directive.ContainsKey("$blob")))
         {
-            return WriteMain(stored);
+            return WriteMain(state, stored);
         }
         if (expanded is JsonObject planObj && stored is JsonObject storedObj)
         {
@@ -683,44 +712,44 @@ internal sealed partial class PlanValueMapper
                     }
                     continue;
                 }
-                if (Equal(storedValue, planValue))
+                if (Equal(state, storedValue, planValue))
                 {
                     if (planValue is null)
                     {
                         result[name] = null;
                     }
-                    else if (!_defaults.Contains(planValue))
+                    else if (!state.Defaults.Contains(planValue))
                     {
-                        result[name] = MapValue(storedValue, planValue, objectShape);
+                        result[name] = MapValue(state, storedValue, planValue, objectShape);
                     }
-                    else if (!_fieldObjects.Contains(planObj))
+                    else if (!state.FieldObjects.Contains(planObj))
                     {
-                        result[name] = WriteMain(storedValue);
+                        result[name] = WriteMain(state, storedValue);
                     }
                     continue;
                 }
-                result[name] = planValue is not null && _defaults.Contains(planValue) ? WriteMain(storedValue) : MapValue(storedValue, planValue, objectShape);
+                result[name] = planValue is not null && state.Defaults.Contains(planValue) ? WriteMain(state, storedValue) : MapValue(state, storedValue, planValue, objectShape);
             }
             foreach (var (name, storedValue) in storedObj)
             {
                 if (!done.Contains(name))
                 {
-                    result[name] = WriteMain(storedValue);
+                    result[name] = WriteMain(state, storedValue);
                 }
             }
             return result;
         }
         if (expanded is JsonArray planArray && stored is JsonArray storedArray)
         {
-            return MapArray(storedArray, planArray, sameShape);
+            return MapArray(state, storedArray, planArray, sameShape);
         }
-        return WriteMain(stored);
+        return WriteMain(state, stored);
     }
 
-    private JsonArray MapArray(JsonArray stored, JsonArray plan, bool sameShape)
+    private JsonArray MapArray(Call state, JsonArray stored, JsonArray plan, bool sameShape)
     {
         var match = Pair(stored, plan);
-        return new JsonArray([.. stored.Select((item, i) => match[i] >= 0 ? MapValue(item, plan[match[i]], sameShape) : WriteMain(item))]);
+        return new JsonArray([.. stored.Select((item, i) => match[i] >= 0 ? MapValue(state, item, plan[match[i]], sameShape) : WriteMain(state, item))]);
     }
 
     private int[] Pair(JsonArray stored, JsonArray plan)
@@ -978,9 +1007,9 @@ internal sealed partial class PlanValueMapper
         }
     }
 
-    private bool Equal(JsonNode? stored, JsonNode? plan)
+    private bool Equal(Call state, JsonNode? stored, JsonNode? plan)
     {
-        if ((stored is not null && _json.Contains(stored)) || (plan is not null && _json.Contains(plan)))
+        if ((stored is not null && state.Json.Contains(stored)) || (plan is not null && state.Json.Contains(plan)))
             return JsonNode.DeepEquals(stored, plan);
         if (stored is null || plan is null)
             return (stored is null && (plan is null || plan is JsonArray { Count: 0 })) || (plan is null && stored is JsonArray { Count: 0 });
@@ -993,7 +1022,7 @@ internal sealed partial class PlanValueMapper
                 {
                     continue;
                 }
-                if (!storedObj.TryGetPropertyValue(name, out var other) ? value is not null : !Equal(other, value))
+                if (!storedObj.TryGetPropertyValue(name, out var other) ? value is not null : !Equal(state, other, value))
                 {
                     return false;
                 }
@@ -1009,7 +1038,7 @@ internal sealed partial class PlanValueMapper
         }
         if (stored is JsonArray storedArray && plan is JsonArray planArray)
         {
-            return storedArray.Count == planArray.Count && Enumerable.Range(0, storedArray.Count).All(i => Equal(storedArray[i], planArray[i]));
+            return storedArray.Count == planArray.Count && Enumerable.Range(0, storedArray.Count).All(i => Equal(state, storedArray[i], planArray[i]));
         }
         return JsonNode.DeepEquals(stored, plan);
     }
@@ -1058,23 +1087,23 @@ internal sealed partial class PlanValueMapper
             : origin.DeepClone();
     }
 
-    private JsonNode? WriteMain(JsonNode? stored)
+    private JsonNode? WriteMain(Call state, JsonNode? stored)
     {
         if (stored is null)
         {
             return null;
         }
-        if (_stored.TryGetValue(stored, out var raw)) return raw.DeepClone();
+        if (state.Stored.TryGetValue(stored, out var raw)) return raw.DeepClone();
         if (stored is JsonValue value && value.TryGetValue<string>(out var id)
-            && (_referenceNodes.Contains(value) || _storedRefs.Contains(value)))
+            && (_referenceNodes.Contains(value) || state.StoredRefs.Contains(value)))
         {
             if (_assetValues.TryGetValue(id, out var uses) && uses.Count > 0)
             {
                 var copy = uses[0].DeepClone();
-                if (_locale is not null && copy is JsonObject assetValue
+                if (state.Locale is not null && copy is JsonObject assetValue
                     && _assetValueLocales.TryGetValue(uses[0], out var sourceLocale))
                 {
-                    StripOtherLocales(assetValue, sourceLocale, _locale);
+                    StripOtherLocales(assetValue, sourceLocale, state.Locale);
                 }
                 return copy;
             }
@@ -1082,11 +1111,11 @@ internal sealed partial class PlanValueMapper
         }
         if (stored is JsonObject obj)
         {
-            return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, WriteMain(p.Value))));
+            return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, WriteMain(state, p.Value))));
         }
         if (stored is JsonArray array)
         {
-            return new JsonArray([.. array.Select(WriteMain)]);
+            return new JsonArray([.. array.Select(item => WriteMain(state, item))]);
         }
         return stored.DeepClone();
     }
@@ -1097,18 +1126,18 @@ internal sealed partial class PlanValueMapper
     /// </summary>
     private void StripOtherLocales(JsonObject value, string? sourceLocale, string targetLocale)
     {
-        var defaultLocale = _schema.Sites.FirstOrDefault()?.DefaultLocale ?? "en";
+        var defaultLocale = PlanRules.DefaultLocale(_schema, null);
         if (string.Equals(sourceLocale ?? defaultLocale, targetLocale, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
         var typeKey = Text(value["type"]) ?? "image";
-        var type = _schema.Types.FirstOrDefault(t => t.Key == typeKey);
+        var type = _rules.Type(typeKey);
         if (type is null)
         {
             return;
         }
-        var computed = type.Computed is { Count: > 0 } list ? new HashSet<string>(list.Select(c => c.Key), StringComparer.Ordinal) : null;
+        var computed = _rules.Computed(type);
         foreach (var name in value.Select(p => p.Key).ToList())
         {
             if (name is "$asset" or "type")
@@ -1117,8 +1146,7 @@ internal sealed partial class PlanValueMapper
             }
             var end = name.IndexOfAny(['.', '[']);
             var head = end < 0 ? name : name[..end];
-            var field = type.Fields.FirstOrDefault(f => f.Key == head)
-                ?? (end < 0 && computed?.Contains(head) == true ? null : type.Fields.FirstOrDefault(f => f.RenamedFrom?.Contains(head) == true));
+            var field = PlanRules.Field(type.Fields, head, end < 0 ? computed : null);
             if (field?.Localized == true)
             {
                 value.Remove(name);
@@ -1126,61 +1154,61 @@ internal sealed partial class PlanValueMapper
         }
     }
 
-    private JsonNode? MapRichTextField(JsonObject storedDoc, JsonNode? expanded, JsonNode? before, ManifestField field, string where)
+    private JsonNode? MapRichTextField(Call state, JsonObject storedDoc, JsonNode? expanded, JsonNode? before, ManifestField field, string where)
     {
         if (before is null)
         {
-            return MarkdownFor(storedDoc, field) is { } added
+            return MarkdownFor(state, storedDoc, field) is { } added
                 ? new JsonObject { ["$markdown"] = added }
-                : WriteMain(storedDoc);
+                : WriteMain(state, storedDoc);
         }
-        if (Equal(storedDoc, expanded))
+        if (Equal(state, storedDoc, expanded))
         {
             if (before is JsonObject file && file.Count == 1 && Text(file["$markdown"]) is { } reference && PlanFile.IsFileReference(reference))
             {
-                return Claim(reference, storedDoc, MarkdownFor(storedDoc, field), where, file, field);
+                return Claim(state, reference, storedDoc, MarkdownFor(state, storedDoc, field), where, file, field);
             }
             return before.DeepClone();
         }
         if (KeepsJson(before))
         {
-            return MapValue(storedDoc, expanded) ?? WriteMain(storedDoc);
+            return MapValue(state, storedDoc, expanded) ?? WriteMain(state, storedDoc);
         }
-        if (MarkdownFor(storedDoc, field) is { } markdown)
+        if (MarkdownFor(state, storedDoc, field) is { } markdown)
         {
             return before is JsonObject file2 && file2.Count == 1
                 && Text(file2["$markdown"]) is { } ref2 && PlanFile.IsFileReference(ref2)
-                ? Claim(ref2, storedDoc, markdown, where, file2, field)
+                ? Claim(state, ref2, storedDoc, markdown, where, file2, field)
                 : new JsonObject { ["$markdown"] = markdown };
         }
         return before is JsonObject planDoc && IsDoc(planDoc)
-            ? MapValue(storedDoc, expanded) ?? WriteMain(storedDoc)
-            : WriteMain(storedDoc);
+            ? MapValue(state, storedDoc, expanded) ?? WriteMain(state, storedDoc)
+            : WriteMain(state, storedDoc);
     }
 
-    private JsonNode? Claim(string reference, JsonObject storedDoc, string? markdown, string where, JsonObject before, ManifestField field)
+    private JsonNode? Claim(Call state, string reference, JsonObject storedDoc, string? markdown, string where, JsonObject before, ManifestField field)
     {
         var path = PathOf(reference);
         var key = Path.GetFullPath(path);
         if (_sharedTextFiles.Contains(key))
         {
-            var current = ReadReference(reference);
-            if (current is not null && MarkdownReadsBack(current, storedDoc, field))
+            var current = ReadReference(state, reference);
+            if (current is not null && MarkdownReadsBack(state, current, storedDoc, field))
             {
                 return before.DeepClone();
             }
-            var changed = markdown ?? MarkdownFor(storedDoc, field);
+            var changed = markdown ?? MarkdownFor(state, storedDoc, field);
             _connection.Output.Warnings.Add(
                 $"The text file '{reference}' is named by values that say different things, so the value at {where} was written inline.");
             return changed is not null
                 ? new JsonObject { ["$markdown"] = changed }
-                : WriteMain(storedDoc);
+                : WriteMain(state, storedDoc);
         }
         if (!_textSlots.TryGetValue(key, out var slot))
         {
             _textSlots[key] = (storedDoc, markdown);
-            var current = ReadReference(reference);
-            if (markdown is not null && (current is null || !MarkdownReadsBack(current, storedDoc, field)))
+            var current = ReadReference(state, reference);
+            if (markdown is not null && (current is null || !MarkdownReadsBack(state, current, storedDoc, field)))
             {
                 _pendingWrites.Add((path, markdown + "\n"));
                 _texts.Add(reference[1..]);
@@ -1191,15 +1219,15 @@ internal sealed partial class PlanValueMapper
         {
             return before.DeepClone();
         }
-        var inline = markdown ?? MarkdownFor(storedDoc, field);
+        var inline = markdown ?? MarkdownFor(state, storedDoc, field);
         _connection.Output.Warnings.Add(
             $"The text file '{reference}' is named by values that say different things, so the value at {where} was written inline.");
         return inline is not null
             ? new JsonObject { ["$markdown"] = inline }
-            : WriteMain(storedDoc);
+            : WriteMain(state, storedDoc);
     }
 
-    private string? MarkdownFor(JsonObject doc, ManifestField? field)
+    private string? MarkdownFor(Call state, JsonObject doc, ManifestField? field)
     {
         string markdown;
         try
@@ -1210,13 +1238,13 @@ internal sealed partial class PlanValueMapper
         {
             return null;
         }
-        return MarkdownReadsBack(markdown, doc, field) ? markdown : null;
+        return MarkdownReadsBack(state, markdown, doc, field) ? markdown : null;
     }
 
-    private bool MarkdownReadsBack(string markdown, JsonObject doc, ManifestField? field)
+    private bool MarkdownReadsBack(Call state, string markdown, JsonObject doc, ManifestField? field)
     {
         var parsed = ParseMarkdown(markdown, field);
-        return parsed is not null && Equal(doc, Expand(parsed, field, fromPlan: true, record: false));
+        return parsed is not null && Equal(state, doc, Expand(state, parsed, field, fromPlan: true, record: false));
     }
 
     private static bool KeepsJson(JsonNode? before) =>
@@ -1261,7 +1289,7 @@ internal sealed partial class PlanValueMapper
             {
                 continue;
             }
-            var type = _schema.Types.FirstOrDefault(t => t.Key == componentType);
+            var type = _rules.Type(componentType);
             if (type?.Fields.FirstOrDefault(f => f.Kind == "richText" && !f.Retired) is not { } target)
             {
                 return null;
@@ -1330,12 +1358,12 @@ internal sealed partial class PlanValueMapper
         }
     }
 
-    private string? Source(string value, bool html) =>
-        (html ? PlanFile.IsHtmlFileReference(value) : PlanFile.IsFileReference(value)) ? ReadReference(value) : value;
+    private string? Source(Call state, string value, bool html) =>
+        (html ? PlanFile.IsHtmlFileReference(value) : PlanFile.IsFileReference(value)) ? ReadReference(state, value) : value;
 
-    private string? ReadReference(string reference)
+    private string? ReadReference(Call state, string reference)
     {
-        if (_readPendingWrites && _pendingWrites.Count > 0)
+        if (state.ReadPendingWrites && _pendingWrites.Count > 0)
         {
             var target = Path.GetFullPath(PathOf(reference));
             if (_pendingWrites.FirstOrDefault(w => Path.GetFullPath(w.Path) == target).Text is { } pending)
@@ -1379,17 +1407,11 @@ internal sealed partial class PlanValueMapper
         }
     }
 
-    private List<ManifestField>? TypeFields(string? key) =>
-        key is null ? null : _schema.Types.FirstOrDefault(t => t.Key == key)?.Fields;
-
-    private List<ManifestField>? ObjectFields(string? name) =>
-        name is null ? null : _schema.Objects?.FirstOrDefault(o => o.Name == name)?.Fields;
-
-    private JsonNode Record(JsonNode result, JsonNode original, bool fromPlan, bool record)
+    private JsonNode Record(Call state, JsonNode result, JsonNode original, bool fromPlan, bool record)
     {
         if (fromPlan && record)
         {
-            _origin[result] = original;
+            state.Origin[result] = original;
         }
         return result;
     }

@@ -52,11 +52,9 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
 
     private static string Locale(int locale) => MatchedListComponentModel.Locales[locale];
 
-    private static JsonObject InputJson(OpItem item, string? headline = null) => new()
+    private static JsonObject InputJson(OpItem item, string? headline = null)
     {
-        ["key"] = item.Key,
-        ["type"] = "formInput",
-        ["fields"] = new JsonObject
+        var fields = new JsonObject
         {
             ["label"] = item.Label,
             ["name"] = item.Name,
@@ -66,8 +64,13 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
                 ["type"] = "hero",
                 ["fields"] = new JsonObject { ["headline"] = headline, ["callToAction"] = null },
             },
-        },
-    };
+        };
+        if (item.Extra is { } extra)
+        {
+            fields["extra"] = MatchedListOperationModel.ExtraJson(extra);
+        }
+        return new JsonObject { ["key"] = item.Key, ["type"] = "formInput", ["fields"] = fields };
+    }
 
     private JsonObject Layer(bool changeset, int locale)
     {
@@ -128,6 +131,36 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
                         break;
                 }
                 break;
+            case ComponentSetExtra setExtra:
+                path = $"entries/{_entry}";
+                method = HttpMethod.Patch;
+                if (setExtra.BaseAgo > 0)
+                {
+                    var baseStep = Math.Max(0, _step - setExtra.BaseAgo);
+                    body["baseRevision"] = _revisions[baseStep][(setExtra.Changeset ? "changeset:" : "shared:") + Locale(setExtra.Locale)];
+                }
+                body["set"] = new JsonObject
+                {
+                    [$"inputs[k:{setExtra.ItemKey}].extra"] = setExtra.ExtraKey is null
+                        ? null
+                        : MatchedListOperationModel.ExtraJson(new OpExtra(setExtra.ExtraKey, setExtra.Note, setExtra.Code)),
+                };
+                break;
+            case ComponentMoveExtra moveExtra:
+                path = $"entries/{_entry}";
+                method = HttpMethod.Patch;
+                if (moveExtra.BaseAgo > 0)
+                {
+                    var baseStep = Math.Max(0, _step - moveExtra.BaseAgo);
+                    body["baseRevision"] = _revisions[baseStep][(moveExtra.Changeset ? "changeset:" : "shared:") + Locale(moveExtra.Locale)];
+                }
+                body["set"] = new JsonObject
+                {
+                    [$"inputs[k:{moveExtra.FromKey}].extra"] = null,
+                    [$"inputs[k:{moveExtra.ToKey}].extra"] = MatchedListOperationModel.ExtraJson(
+                        new OpExtra(moveExtra.ExtraKey, moveExtra.Note, moveExtra.Code)),
+                };
+                break;
             case ComponentToggle toggle:
                 path = $"entries/{_entry}/components/s1/{(toggle.Extract ? "extract" : "inline")}";
                 method = HttpMethod.Post;
@@ -149,7 +182,7 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
         {
             throw new PropertyFailure($"Step {_step} ({command}): answered {(int)status}; the model says it succeeds: {text}");
         }
-        if (command is ComponentWrite)
+        if (command is ComponentWrite or ComponentSetExtra or ComponentMoveExtra)
         {
             if ((bool?)json?["unchanged"] != outcome.Unchanged)
             {
@@ -196,17 +229,20 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
             },
         }, HttpStatusCode.Created);
         _entry = (string)created.Json!["entry"]!["id"]!;
-        await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{_entry}/locales", new JsonObject
+        foreach (var (locale, title) in new[] { ("nb", "Skjema"), ("de", "Formular") })
         {
-            ["locale"] = "nb",
-            ["from"] = "en",
-            ["target"] = "shared",
-            ["fields"] = new JsonObject
+            await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{_entry}/locales", new JsonObject
             {
-                ["title"] = "Skjema",
-                ["inputs"] = new JsonArray(InputJson(new OpItem("a", "A nb", "inv-a"), "Hero nb")),
-            },
-        }, HttpStatusCode.Created);
+                ["locale"] = locale,
+                ["from"] = "en",
+                ["target"] = "shared",
+                ["fields"] = new JsonObject
+                {
+                    ["title"] = title,
+                    ["inputs"] = new JsonArray(InputJson(new OpItem("a", $"A {locale}", "inv-a"), $"Hero {locale}")),
+                },
+            }, HttpStatusCode.Created);
+        }
         await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{_entry}/publish", null, HttpStatusCode.OK);
         var changeset = await SendAsync(host.Authoring, HttpMethod.Post, "changesets", new JsonObject { ["title"] = "Components" }, HttpStatusCode.Created);
         _changeset = (string)changeset.Json!["id"]!;
@@ -220,7 +256,7 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
             var keys = new List<(int Locale, List<string?> Keys)>();
             string? sharedId = null;
             var sharedLocales = new List<int>();
-            foreach (var locale in new[] { MatchedListComponentModel.En, MatchedListComponentModel.Nb })
+            for (var locale = 0; locale < MatchedListComponentModel.Locales.Length; locale++)
             {
                 var url = $"entries/{_entry}?locale={Locale(locale)}" + (changeset ? $"&changeset={_changeset}" : "");
                 var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, url, null);
@@ -308,7 +344,12 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
             var item = actual[i]!;
             var fields = item["fields"]!;
             var want = expected.Items[i];
-            if ((string?)item["key"] != want.Key || (string?)fields["label"] != want.Label || (string?)fields["name"] != want.Name)
+            var actualExtra = fields["extra"] as JsonObject;
+            var extraOk = want.Extra is { } extra
+                ? actualExtra is not null && (string?)actualExtra["key"] == extra.Key &&
+                    (string?)actualExtra["fields"]?["note"] == extra.Note && (string?)actualExtra["fields"]?["code"] == extra.Code
+                : actualExtra is null;
+            if ((string?)item["key"] != want.Key || (string?)fields["label"] != want.Label || (string?)fields["name"] != want.Name || !extraOk)
             {
                 throw new PropertyFailure($"{where}: item {i} differs from the model.\nactual: {entry["fields"]!["inputs"]!.ToJsonString()}");
             }
