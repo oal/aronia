@@ -9744,13 +9744,16 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
       await over.waitFor({ timeout: 10_000 });
       const text = over.locator(".ProseMirror").first();
       await text.click();
+      // Within 200 ms of its focus ProseMirror takes a caret at the start of the text for the browser's own reset, and puts it back.
+      await page.waitForTimeout(250);
       await page.keyboard.press("Control+Home");
       await page.keyboard.type("Before. ");
       await stays("a pause in a field over the page", next);
       await shoot(page, "field-over-changed-address");
       await page.keyboard.type("After. ");
       await page.getByTestId("field-surface-done").click();
-      await until("words typed over the page are gone", async () => JSON.stringify((await read()).body).includes("Before. After. Ladle 1"));
+      let body;
+      await until(() => `words typed over the page are gone: ${body}`, async () => (body = JSON.stringify((await read()).body)).includes("Before. After. Ladle 1"));
       await follows(`ladles-${tag}-one-two-three`, "done in a field over the page");
       await check(page, errors, "a heading typed on a page whose address follows it", { strict: true });
       await asDev("POST", `entries/${id}/delete`, {});
