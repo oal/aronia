@@ -143,6 +143,19 @@ public sealed class McpStdioTests
         var badCursor = await mcp.CallAsync("get_changeset", new JsonObject { ["changeset"] = changeset, ["diffCursor"] = "nope" }, ct, expectError: true);
         Assert.Contains("badCursor", badCursor.ToJsonString(), StringComparison.Ordinal);
 
+        // Text that isn't a JSON string is the same typed usage problem as from the remote server, and nothing runs.
+        foreach (var (tool, name, value) in new (string, string, JsonNode)[]
+        {
+            ("get_entry", "select", 7), ("get_entry", "select", new JsonArray("heading")), ("get_changeset", "diffCursor", false),
+            ("publish_changeset", "confirmToken", new JsonObject()), ("describe_schema", "type", 7), ("preview_link", "site", true),
+        })
+        {
+            var arguments = new JsonObject { [tool == "get_entry" ? "entry" : "changeset"] = tool == "get_entry" ? id : changeset, [name] = value };
+            var bad = (await mcp.CallAsync(tool, arguments, ct, expectError: true))["error"]!;
+            Assert.Equal(("usage", "badInput", $"'{name}' is text."), ((string?)bad["code"], (string?)bad["reason"], (string?)bad["message"]));
+            Assert.Equal($"Send {name} as a JSON string, or leave it out.", (string?)bad["hint"]);
+        }
+
         // A preview link for the user.
         var preview = await mcp.CallAsync("preview_link", new JsonObject { ["changesets"] = new JsonArray(changeset), ["site"] = "main" }, ct);
         Assert.StartsWith("https://www.example.com/preview?token=arp_", (string?)preview["url"]);

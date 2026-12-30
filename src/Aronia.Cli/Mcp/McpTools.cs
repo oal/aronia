@@ -76,7 +76,7 @@ internal sealed class McpTools
             {
                 var result = await CallOperationAsync("schema.get", [], ct).ConfigureAwait(false);
                 var manifest = result["manifest"] as JsonObject ?? [];
-                if ((string?)args["type"] is { } key)
+                if (AgentTools.Words(args["type"], "type") is { } key)
                 {
                     return manifest["types"]?.AsArray().FirstOrDefault(t => (string?)t!["key"] == key)?.DeepClone().AsObject()
                         ?? throw new CliProblemException(new CliProblem("usage", "unknownType", $"There is no content type '{key}'.", Hint: "Call describe_schema without type for the list."));
@@ -84,27 +84,13 @@ internal sealed class McpTools
                 return new JsonObject { ["sites"] = manifest["sites"]?.DeepClone(), ["types"] = manifest["types"]?.DeepClone(), ["enums"] = manifest["enums"]?.DeepClone(), ["objects"] = manifest["objects"]?.DeepClone() };
             });
         // The curated tools and modules' own: every operation the host's catalog marks with [McpTool] (one definition, shared
-        // with the remote MCP server). get_entry and get_changeset take client-side extras.
+        // with the remote MCP server).
         foreach (var operation in _catalog.Operations.Where(o => o.McpTool is not null && !o.NoAgents))
         {
             var tool = operation.McpTool!;
-            JsonObject? extra = tool.Name switch
-            {
-                "get_entry" => new JsonObject
-                {
-                    ["full"] = new JsonObject { ["type"] = "boolean", ["description"] = "Return long rich-text fields whole." },
-                    ["select"] = new JsonObject { ["type"] = "string", ["description"] = "Only these fields (comma-separated), returned whole." },
-                },
-                "get_changeset" => new JsonObject
-                {
-                    ["diff"] = new JsonObject { ["type"] = "boolean", ["description"] = "Include the diff (changesets.diff): its first page of entries, with total and next." },
-                    ["diffCursor"] = new JsonObject { ["type"] = "string", ["description"] = "The diff's next from an earlier call: the diff's next page (implies diff)." },
-                },
-                _ => null,
-            };
             if (_tools.All(t => t.Name != tool.Name))
             {
-                Mapped(tool.Name, tool.Title ?? tool.Name.Replace('_', ' '), operation.Name, tool.Description, extra);
+                Mapped(tool.Name, tool.Title ?? tool.Name.Replace('_', ' '), operation.Name, tool.Description);
             }
         }
         Custom("preview_link", "Preview link", "A preview of changesets over the shared drafts, for the user to look at: a preview token and, when the project configures one, the front end's preview URL.",
@@ -121,7 +107,7 @@ internal sealed class McpTools
             Annotations("preview.createToken"), async (args, ct) =>
             {
                 var changesets = args["changesets"]?.AsArray().Select(c => (string)c!).ToList() ?? [];
-                return await ChangesetCommands.PreviewLinkAsync(_server.Connection, changesets, (string?)args["site"], (bool?)args["shared"] ?? true, ct).ConfigureAwait(false);
+                return await ChangesetCommands.PreviewLinkAsync(_server.Connection, changesets, AgentTools.Words(args["site"], "site"), args["shared"] is not { } shared || AgentTools.Flag(shared, "shared"), ct).ConfigureAwait(false);
             });
 
         Custom("upload_asset", "Upload an asset", "Upload a file from the project (a path relative to the folder with aronia.json; it can't leave it) and create an asset entry for it, with alt text for images. Writes go where your other writes go (your changeset). Returns the asset entry; reference it by its id from an asset field.",
@@ -179,21 +165,19 @@ internal sealed class McpTools
         catch (CliProblemException e)
         {
             var p = e.Problem;
-            var error = new JsonObject
-            {
-                ["code"] = p.Code, ["reason"] = p.Reason, ["message"] = p.Message, ["hint"] = p.Hint,
-                ["fix"] = p.Fix?.DeepClone(), ["details"] = p.Details?.DeepClone(),
-            };
+            var structured = AgentTools.Error(p);
+            var error = structured["error"]!.AsObject();
+            error["details"] = p.Details?.DeepClone();
             if (p.Reason is "approvalRequired" or "approvalStale" && HostAddresses.Page(_server.Connection.BaseUrl, (string?)p.Details?["approvalPath"]) is { } url)
             {
                 error["approvalUrl"] = url;
                 error["approval"] = await AskForApprovalAsync(url, $"{p.Message} A person approves it on its approval page; then publish it again.", cancellationToken).ConfigureAwait(false);
             }
-            return Result(new JsonObject { ["error"] = error }, isError: true);
+            return Result(structured, isError: true);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            return Result(new JsonObject { ["error"] = new JsonObject { ["code"] = "internal", ["reason"] = "unexpected", ["message"] = e.Message } }, isError: true);
+            return Result(AgentTools.Error(new CliProblem("internal", "unexpected", e.Message)), isError: true);
         }
     }
 
@@ -238,83 +222,26 @@ internal sealed class McpTools
         ["isError"] = isError,
     };
 
-    /// <summary>
-    /// A write's result names the entry it wrote (<c>{ id, type, locale, sys }</c>) instead of repeating its fields: its
-    /// <c>changes</c> say exactly what changed, and <c>get_entry</c> reads the rest (08, tools).
-    /// </summary>
-    private static JsonObject TrimWrite(JsonObject data)
-    {
-        if (data["entry"] is not JsonObject entry || entry["fields"] is null || data["changes"] is not JsonArray)
-        {
-            return data;
-        }
-        var trimmed = new JsonObject();
-        foreach (var (key, value) in data)
-        {
-            trimmed[key] = key == "entry"
-                ? new JsonObject { ["id"] = entry["id"]?.DeepClone(), ["type"] = entry["type"]?.DeepClone(), ["locale"] = entry["locale"]?.DeepClone(), ["sys"] = entry["sys"]?.DeepClone() }
-                : value?.DeepClone();
-        }
-        return trimmed;
-    }
-
     private void Custom(string name, string title, string description, JsonObject schema, JsonObject annotations, Func<JsonObject, CancellationToken, Task<JsonObject>> call) =>
         _tools.Add(new Tool(name, title, description, schema, annotations, call));
 
     /// <summary>A tool that is one operation: its input schema (with dryRun, and confirmToken where it applies), its annotations, the confirmation flow.</summary>
-    private void Mapped(string name, string title, string operationName, string description, JsonObject? extra = null)
+    private void Mapped(string name, string title, string operationName, string description)
     {
         if (_catalog.Find(operationName) is not { } operation)
         {
             return;
         }
-        var schema = operation.Input?.DeepClone().AsObject() ?? new JsonObject { ["type"] = "object" };
-        var properties = schema["properties"] as JsonObject ?? [];
-        schema["properties"] = properties;
-        foreach (var (key, value) in extra ?? [])
-        {
-            properties[key] = value?.DeepClone();
-        }
-        if (!operation.IsRead)
-        {
-            properties["dryRun"] = new JsonObject { ["type"] = "boolean", ["description"] = "Run it and roll it back: see what would happen and get a confirmToken." };
-            properties["confirmToken"] = new JsonObject { ["type"] = "string", ["description"] = "The confirmToken from this tool's dry run, once the user agreed." };
-        }
-        // Tool inputs are checked by the host's operation schema; MCP clients only need the shape.
-        schema.Remove("additionalProperties");
-        schema.Remove("unevaluatedProperties");
-        _tools.Add(new Tool(name, title, description, schema, Annotations(operationName), (args, ct) => RunAsync(name, operation, args, ct)));
+        var definition = AgentTools.Define(name, title, description, operation.Input, confirms: !operation.IsRead);
+        _tools.Add(new Tool(definition.Name, definition.Title, definition.Description, definition.InputSchema, Annotations(operationName), (args, ct) => RunAsync(name, operation, args, ct)));
     }
-
-    /// <summary>A tool's flag (dryRun, full, diff): a JSON boolean or absent; anything else is a usage problem, as on HTTP.</summary>
-    private static bool Flag(JsonNode? value, string name) => value switch
-    {
-        null => false,
-        JsonValue v when v.TryGetValue<bool>(out var flag) => flag,
-        _ => throw new CliProblemException(new CliProblem("usage", "badInput", $"'{name}' is true or false.", Hint: $"Send {name} as a JSON boolean, or leave it out.")),
-    };
 
     private async Task<JsonObject> RunAsync(string toolName, CatalogOperation operation, JsonObject args, CancellationToken ct)
     {
         var input = (JsonObject)args.DeepClone();
-        var dryRun = Flag(input["dryRun"], "dryRun");
-        var confirmToken = (string?)input["confirmToken"];
-        var full = Flag(input["full"], "full");
-        var diff = Flag(input["diff"], "diff");
-        var diffCursor = toolName == "get_changeset" ? (string?)input["diffCursor"] : null;
-        input.Remove("dryRun");
-        input.Remove("confirmToken");
-        var select = (string?)input["select"];
-        if (toolName == "get_entry")
-        {
-            input.Remove("full");
-            input.Remove("select");
-        }
-        if (toolName == "get_changeset")
-        {
-            input.Remove("diff");
-            input.Remove("diffCursor");
-        }
+        var dryRun = AgentTools.Flag(AgentTools.Take(input, "dryRun"), "dryRun");
+        var confirmToken = AgentTools.Words(AgentTools.Take(input, "confirmToken"), "confirmToken");
+        var extras = AgentTools.TakeExtras(toolName, input);
         var connection = _server.Connection;
         await connection.SignInAsync(ct).ConfigureAwait(false);
         CallResult result;
@@ -358,22 +285,15 @@ internal sealed class McpTools
             }
         }
         var data = result.Data is JsonObject obj ? obj : new JsonObject { ["result"] = result.Data?.DeepClone() };
-        if (toolName == "get_entry" && select is not null && data["fields"] is JsonObject fields)
-        {
-            data["fields"] = ContentCommands.Select(fields, select);
-        }
-        else if (toolName == "get_entry" && !full)
-        {
-            data = (JsonObject)Render.Truncate(data)!;
-        }
+        data = AgentTools.ShapeEntry(data, extras);
         if (!operation.IsRead)
         {
-            data = TrimWrite(data);
+            data = AgentTools.TrimWrite(data);
         }
-        if (toolName == "get_changeset" && (diff || diffCursor is not null))
+        if (extras.Diff || extras.DiffCursor is not null)
         {
             var diffInput = new JsonObject { ["changeset"] = input["changeset"]?.DeepClone() };
-            if (diffCursor is not null)
+            if (extras.DiffCursor is { } diffCursor)
             {
                 diffInput["cursor"] = diffCursor;
             }
