@@ -3219,6 +3219,7 @@ export interface EntriesFindInput {
   sort?: string | null;
   limit?: number | null;
   cursor?: string | null;
+  select?: string | null;
 }
 
 export interface EntriesFindResult {
@@ -3281,6 +3282,8 @@ export interface EntriesFindResult {
     publishUntilEntry?: string | null;
     publishUntilLocale?: string | null;
     publishUntilFailed?: { [key: string]: JsonValue } | null;
+    fields?: { [key: string]: JsonValue } | null;
+    withheld?: string[] | null;
   })[];
   next: string | null;
 }
@@ -4220,6 +4223,8 @@ export interface EntriesSearchResult {
       publishUntilEntry?: string | null;
       publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
+      fields?: { [key: string]: JsonValue } | null;
+      withheld?: string[] | null;
     };
     matchedLocale: string;
     drafted: boolean;
@@ -5053,6 +5058,8 @@ export interface EntriesWhereUsedResult {
       publishUntilEntry?: string | null;
       publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
+      fields?: { [key: string]: JsonValue } | null;
+      withheld?: string[] | null;
     } | null;
   })[];
   next: string | null;
@@ -5759,6 +5766,8 @@ export interface RedirectsCheckResult {
         publishUntilEntry?: string | null;
         publishUntilLocale?: string | null;
         publishUntilFailed?: { [key: string]: JsonValue } | null;
+        fields?: { [key: string]: JsonValue } | null;
+        withheld?: string[] | null;
       } | null;
       movedAt?: string | null;
       expiresAt?: string | null;
@@ -5842,6 +5851,8 @@ export interface RedirectsCheckResult {
         publishUntilEntry?: string | null;
         publishUntilLocale?: string | null;
         publishUntilFailed?: { [key: string]: JsonValue } | null;
+        fields?: { [key: string]: JsonValue } | null;
+        withheld?: string[] | null;
       } | null;
       rights?: {
         variant: string[];
@@ -5938,6 +5949,8 @@ export interface RedirectsListResult {
       publishUntilEntry?: string | null;
       publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
+      fields?: { [key: string]: JsonValue } | null;
+      withheld?: string[] | null;
     } | null;
     rights?: {
       variant: string[];
@@ -7715,7 +7728,7 @@ export interface AuthoringOperations {
   "entries.duplicate": { input: EntriesDuplicateInput; result: EntriesDuplicateResult };
   /** An entry's events, newest first, a page at a time: what happened to it (created, drafts saved, published, moved, discarded, …) and to the changesets that changed it, with who did it (and their display name) and when. Other events naming it need audit.read, unless they are your own. */
   "entries.events": { input: EntriesEventsInput; result: EntriesEventsResult };
-  /** Find entries as the Authoring API sees them (drafts included): by type and site, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); read one with entries.get. */
+  /** Find entries as the Authoring API sees them (drafts included): by type and site, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get. */
   "entries.find": { input: EntriesFindInput; result: EntriesFindResult };
   /** Read an entry as the Authoring API sees it in a locale: the invariant part and the locale's variant, each a shared draft's changed fields over the published version. References come back as stubs. */
   "entries.get": { input: EntriesGetInput; result: EntriesGetResult };
@@ -7745,7 +7758,7 @@ export interface AuthoringOperations {
   "entries.update": { input: EntriesUpdateInput; result: EntriesUpdateResult };
   /** List an entry's history, newest first: its published versions (kept forever) and draft checkpoints (explicit saves, the autosave history; kept for the retention period), each with its part, layer, actor, time and parents. Read one with entries.getVersion. */
   "entries.versions": { input: EntriesVersionsInput; result: EntriesVersionsResult };
-  /** List references to an entry (direction 'in', the default: where it is used) or from it ('out'), from the reference index, a page at a time. Published references only with published=true; otherwise the layer's drafts' too (the shared drafts', and a changeset's when one is named). Each item carries the other entry's summary as the layer has it; deleted entries are left out. */
+  /** List references to an entry (direction 'in', the default: where it is used) or from it ('out'), from the reference index, a page at a time. Published references only with published=true; otherwise the layer's drafts' too (the shared drafts', and a changeset's when one is named), and an unpublished part's last published version for the fields its draft doesn't change (published and draft are false on those items). Each item carries the other entry's summary as the layer has it; deleted entries are left out. */
   "entries.whereUsed": { input: EntriesWhereUsedInput; result: EntriesWhereUsedResult };
   /** Make a database restored from another environment this environment's: stamp it with this host's name and kind and a new id, and turn outbound work on (jobs, webhooks, email, embeddings). Outside production, webhooks made through the API are disabled (they pointed at the other environment), deliveries not sent are dropped, queued job runs fail, recovery requests are cleared, and the credentials that came with the copy are revoked (every token, connection and session but the caller's own, and service client secrets; keepCredentials keeps them), which needs the confirm token from a dry run that shows the counts; a production host only re-stamps the database (its webhooks, jobs and credentials are its own). A database that is this environment's already is left as it is. */
   "environment.adopt": { input: EnvironmentAdoptInput; result: EnvironmentAdoptResult };

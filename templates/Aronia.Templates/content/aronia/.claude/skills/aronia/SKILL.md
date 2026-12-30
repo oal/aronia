@@ -3,13 +3,13 @@ name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
 <!--#if (tanstack) -->
-aronia-skill-hash: sha256:bff4a798e3cd30cd86f9eb6c6f9a69e6
+aronia-skill-hash: sha256:eb5db3eeb9cda521c77bad42bd2868e5
 <!--#elseif (astro) -->
-aronia-skill-hash: sha256:9ffbe3c9415456697bfbb6b9f058c673
+aronia-skill-hash: sha256:4018c1a7b33fa4f6905e4dfeb64bfc69
 <!--#elseif (razor) -->
-aronia-skill-hash: sha256:2c2b051a22c0225cb938e756b8917231
+aronia-skill-hash: sha256:2b4556db05ad0d32ab0af7f098d45dd8
 <!--#else -->
-aronia-skill-hash: sha256:513c7e9940a9d24b2b6144cd96d6f68f
+aronia-skill-hash: sha256:5ad9924af5311b125447f4b1a025f61a
 <!--#endif -->
 ---
 # Aronia
@@ -214,7 +214,7 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia publish`: Publish an entry's shared draft (entries.publish), or some locales of it.
 - `aronia redirects check`: Where an address leads on the published site (redirects.check): each redirect on the way, and whether it ends at a page, another site, a loop, something gone or nothing.
 - `aronia redirects ls`: List a site's redirects (redirects.list): those people made, by address, then those moved pages left, a page at a time (meta.next).
-- `aronia refs`: Where an entry is used (entries.whereUsed): the entries that reference it, as the current write target sees them (published, the shared drafts, and the target changeset's drafts).
+- `aronia refs`: Where an entry is used (entries.whereUsed): the entries that reference it, as the current write target sees them (published, the shared drafts, the target changeset's drafts, and an unpublished part's last published version where its draft doesn't change the field).
 - `aronia reset`: Delete all content in a development or test environment (system.reset) and apply the seed plan again.
 - `aronia restore`: Restore a deleted entry (entries.restore).
 - `aronia restore-version`: Write an earlier version's values into a draft in the current write target (entries.restoreVersion).

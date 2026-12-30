@@ -485,7 +485,7 @@ public sealed class FutureStateCostTests
                 {
                     rows.AddRange(ValueWalker.References(ctx.Schema, part.Schema, part.Schema.Upgrade(part.Published!.Data))
                         .Where(r => r.Required && r.Target == target)
-                        .Select(r => new ReferenceRow(id, part.Locale, part.Published.Id, null, false, true, r.Path, target, EntryWrites.Kind(r.Kind), true)));
+                        .Select(r => new ReferenceRow(id, part.Locale, part.Published.Id, null, false, true, r.Path, target, EntryWrites.Kind(r.Kind), true) { Latest = true }));
                 }
             }
         }
