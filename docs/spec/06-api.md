@@ -130,7 +130,7 @@ The catalog today:
 |---|---|---|
 | `entries.create` | Write | `POST /entries` (201, `Location`; a tree page takes `after` or `before`, a sibling, for its place, else it goes last; in the shared draft too, as its draft sort key, [03](03-content-model.md#entries); `publishedAt`, an imported entry's [original publish time](03-content-model.md#original-publish-time), which its first publish records, not later than now and needing `content.backdate`; issue 242: fields left out of `fields` take the type's starting content, written as this call's own input, [03](03-content-model.md#starting-content)) |
 | `entries.get` | Read | `GET /entries/{entry}` (`sys.conflicts`, the conflict markers on the drafts the read shows, `{ field, base, published, theirs, mine, at, locale }` as write results' `draft.conflicts`, with references in `theirs` and `mine` expanded to stubs as the fields are; empty when none) |
-| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (words, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries; `select` adds each summary's `fields`, [below](#finding-entries)). `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter; `publishUntilFailed` ([below](#finding-entries)) |
+| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (words, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries; `select` adds each summary's `fields`; also `parent`, `sort`, `status`, `editedBy`, `mediaType`, `publishUntilFailed`, [below](#finding-entries)) |
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
@@ -825,14 +825,12 @@ claimed with a lease (`FOR UPDATE SKIP LOCKED`), so a crashed worker's run conti
 lasts 30 s from the claim, each checkpoint and each heartbeat, which the worker sends a third of the way through it
 while it works on the run (a long chunk or the final publish can outlast one lease), so another worker, or the same
 host restarted, takes a crashed worker's run over within about half a minute. A chunk the database broke off (a restart or a failover
-while it ran) leaves the run running from its last checkpoint, for its lease to hand on, rather than failing it.
+while it ran) leaves the run running from its last checkpoint for its lease to hand on.
 A run that five workers took up since its last checkpoint, none of them getting any further, fails with `unavailable`/`runInterrupted`
 instead of being taken up again, so work that stops its host doesn't stop the next one too; applying the plan again resumes it, with
 five new tries. Only claims since the checkpoint that counts them are counted (its `claims`), so a run of an older version starts afresh. An actor has at most `Aronia:Plans:MaxUnfinishedRuns` runs (default 5) queued or running: starting or resuming one more is
 `conflict`/`tooManyRuns`, however many starts come at once. Actors take turns: a free worker takes the queued run of the actor with the fewest runs being worked on, then of the one whose
-last run ended longest ago (resuming a run doesn't change when it ended), then the oldest. The plan is stored beside its run (`run_plans`), so listing, claiming and checkpointing runs never read it, and
-a run takes time with its steps, however many there are. The publish
-the plan asks for is the last, atomic step. A run that leaves no drafts or changes in a changeset it made itself deletes it when it is still open, at version 1, with no live lease, no version saved in it (a discarded draft's, say) and no other unfinished run naming it, and emits `changeset.abandoned` for it; otherwise it keeps it, and its result names it unless the changeset is empty and was published or abandoned meanwhile. `runs.cancel` stops a run of the caller's own after its current chunk (`audit.read` reads everyone's runs and cancels none; disabling or
+last run ended longest ago (resuming a run doesn't change when it ended), then the oldest. Publishing is the last, atomic step. A run that leaves no drafts or changes in a changeset it made itself deletes it when it is still open, at version 1, with no live lease, no version saved in it (a discarded draft's, say) and no other unfinished run naming it, and emits `changeset.abandoned` for it; otherwise it keeps it, and its result names it unless the changeset is empty and was published or abandoned meanwhile. A run refused with a problem that wrote nothing deletes its changeset when recording the failure, unless recording the failure is refused (as when its actor was disabled or its token revoked; it stays, to resume); a cancelled run, a run given up as `runInterrupted` and an unexpected internal error keep theirs. A corrected plan over the untouched changeset of a failed or cancelled `plans.apply` run of the same actor replaces it: it is abandoned first, and the plan applies from step 0 in its own ([08](08-agents.md#plans)). `runs.cancel` stops a run of the caller's own after its current chunk (`audit.read` reads everyone's runs and cancels none; disabling or
 deleting a user ends theirs, and a service's stop at their next chunk once its token is revoked); applying the same plan
 again (same input, same actor) resumes a failed or cancelled run, or starts a fresh one when that run's changeset was
 published, abandoned or deleted since. A worker writes a run's checkpoint with a fenced update (the run must still be running
@@ -841,9 +839,7 @@ lost and a worker whose lease ran out rolls its chunk back instead of writing be
 `usage`/`notSupported`: its unpublished changeset is the reviewable result. `plans.check` is bounded separately by
 `Aronia:Plans:CheckStepLimit` (default 50,000 steps) and a work budget of 1,000,000 JSON nodes plus 20 times the plan's
 own nodes for values it walks and copies (over either `usage`/`tooComplex`), and what it allocates goes by the plan's size whatever
-its shape ([08](08-agents.md)). SSE run events come later. Schema plans'
-per-entry actions (`createVariants`, `rewriteDrafts`, rerouting) still apply in the schema apply's transaction; they
-are idempotent per batch, so moving them into runs needs no change to them.
+its shape ([08](08-agents.md)).
 
 ### Versioning and stability
 
@@ -1182,7 +1178,7 @@ changeset's with `changeset`), drafts included, a page at a time:
   changes are a draft of the invariant part or of that variant with changed fields. Each row carries `status` (its
   summary locale's) and `statuses` (`[{ locale, status }]`: each variant the entry has, published or drafted, or one
   with a null locale for a type without variants).
-- **Filters.** `type`, `site`, `q` (every word somewhere in one title, in any order, or what `entries.search` finds by the same words in the layer, in any locale and without its cut at 1 000 matches; deleted entries by title alone. A title is read from the document the entry's title comes from: the layer's draft document when it exists, else the published one, and the shared draft for a shared-draft entry in a changeset; a document whose title is null or empty matches nothing, and does not fall back to an older published title);
+- **Filters.** `type`, `site`, `parent` (the pages right under one, as `sites.tree` lists them in the layer; not with `deleted`), `q` (every word somewhere in one title, in any order, or what `entries.search` finds by the same words in the layer, in any locale and without its cut at 1 000 matches; deleted entries by title alone. A title is read from the document the entry's title comes from: the layer's draft document when it exists, else the published one, and the shared draft for a shared-draft entry in a changeset; a document whose title is null or empty matches nothing, and does not fall back to an older published title);
   `locale` (entries with a variant in it, or of a type without variants whose site has it; it is also the summary's
   locale, and a locale no site has is `badInput`; it means that with every status, `scheduled` included);
   `status`: `draft` (some locale, or `locale`, is `unpublished`), `published`, `changed` (likewise), `scheduled` (a
@@ -1197,11 +1193,11 @@ changeset's with `changeset`), drafts included, a page at a time:
   none in the view in the first it was last published in; the summary's `locale` says which), from the layer's draft
   document or the published one; a draft document that exists is the source even when its title is null, empty or only
   ignorable characters (it then has no title key). With a locale chosen a type with variants sorts by that language's
-  rules; a type without variants keeps its entry's default-locale rules (as its stored row does); without one, by the
+  rules; a type without variants keeps its entry's default-locale rules; without one, by the
   language its title is shown in. Keys compare as bytes on both storages (docs/plans/sorting.md), so nb, nn, da, sv,
   fi, de and en have their letters' order and numbers sort by value. Entries without a title there (missing, null or
   empty) come last in either direction, by id in the same direction: a draft without its title field (an
-  asset without one goes by its file's name, M14-B2; a cleared title is untitled). The entry id, in the same direction, breaks ties. The cursor
+  asset without one goes by its file's name; a cleared title is untitled). The entry id, in the same direction, breaks ties. The cursor
   (`next`) belongs to its sort and carries the key as well as the id: one passed with another sort, with an older
   key version (the tag is `title{SortKeys.Version}`, so a cursor from before #497 or another version is `badInput`),
   or with a key that isn't one (`SortKeys.IsKey`) is `badInput`.
@@ -1841,10 +1837,9 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
 - **Preview stacks** walk the tree publishing the stack would leave: drafted parents, recorded moves, pages created
   or taken down, at the sort keys a publish would give them. Each layer is placed as one publish, from the bottom up,
   with publishing's rule for a recorded key a sibling holds by then ([03](03-content-model.md#entries)), so the stack's
-  order is the order publishing its layers in order leaves. An unplaced page goes to its draft key (its drafted place's), and a page one layer takes down and a later one puts back to the published place it had, which
-  publishing the first layer writes into its drafts (M14-A2; its sibling look-ups are a second round trip, only then);
-  M14-A3: also where a lower layer placed it and a later one put it back, at the key that lower layer gave it (the
-  look-ups for a key computed while placing are read once it is known, and the layers placed again). The stack's tree rows are read once per page (they follow
+  order is the order publishing its layers in order leaves. An unplaced page goes to its draft key (its drafted place's).
+  A page one layer takes down and a later one puts back goes to the drafted place publishing the layers below the put-back leaves it:
+  where one of those layers moved it, else the place it had, published or given by a layer below. The stack's tree rows are read once per page (they follow
   the stack, not the site) into temporary tables of the read's transaction, indexed by (parent, sort key, id) and by
   id; every read of a page's children merges the published tree index, without the pages the stack has rows of, with
   the stack's rows, each side read in index order and limited on its own. So the walk costs the same for a stack of

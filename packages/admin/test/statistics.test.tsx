@@ -341,7 +341,7 @@ describe("Searches, Missing pages and Sources", () => {
     cleanup();
     open("/statistics/missing", { unlisted: true });
     await screen.findByText("No address to show by itself");
-    await screen.findByText(/312 more requests/);
+    await screen.findByText(/312 more tries/);
     expect(screen.queryByText(/Nothing is missing/)).toBeNull();
     cleanup();
     open("/statistics/searches", { empty: true });

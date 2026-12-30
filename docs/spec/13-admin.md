@@ -52,8 +52,8 @@ and the person's menu with [Settings](#settings) and Sign out.
   Site, or on Today when the first address is `/admin`. What is kept names no content, so signing out leaves it.
 - **A tab out of sight is kept**, scrolled to where it was. It takes no focus, says nothing and reads nothing, except the number of
   reviews.
-- **A page can lend a tab its content** while it shows. A review puts its entries there. The person's own choice of tab isn't forgotten,
-  and the assistant is never pushed away.
+- **A page can lend a tab its content** while it shows: a review its entries, a list its filters. The person's own choice of tab isn't
+  forgotten, and the assistant is never pushed away.
 
 **The bar**, from the left: the button for the panel, the address as steps, the modes, the save state, the
 [Edits go to](#where-edits-go) switch and the main action. There is at most one main action. The panel's button always shows how many reviews wait,
@@ -178,20 +178,20 @@ read can only go back to the shared draft.
 
 **A changeset that someone else closes never moves a person who works in it, and a finished one is never taken up on load.**
 
-- An alert over the bar names one that stops taking edits, and its state, with **Back to the shared draft**.
+- An alert over the bar names one that stops taking edits, and its state, with **Back to the draft**.
 - **Scheduling or publishing the changeset one works in** goes back to the shared draft, and a line says so with a link to it.
 - **Asking for approval keeps the person on the entry**, in the changeset, which says that it waits ([Notes](#notes)). **Take it back** moves
   its edits to the shared draft again, with the media only it uses and what else the person ticks. What changed meanwhile is shown first. An empty changeset is abandoned.
 - **An entry never joins a changeset that was sent** (waiting, approved, scheduled or sent back) by being opened or typed in. The changeset is read
   before the first write: once it is sent, the text goes to the shared draft ([Saving](#saving)), and while it can't be read, nothing is written.
-  Adding one takes a choice: the switch, or **Add to changeset**.
+  Adding one takes a choice: the switch, or **Add to the request**.
 - **New content goes there too**, unless its parent or original is only in the changeset. The dialog says so.
 - **A never published entry opens, and is written, only in the layer that has it.** When it moves to another, the open form follows with
   what is typed, and says so.
 - **In the shared draft, an entry says that changes of its wait or go live later**, or when it is taken down.
 - The admin reads a changeset before it starts in one or follows an address into it. From a finished one the tab goes to the shared draft, and a line says so once.
 
-**An entry that exists only as a shared draft** is marked **Shared draft only** in a changeset's view, with **Add to changeset**. A picker adds
+**An entry that exists only as a shared draft** is marked **Only in the draft** in a changeset's view, with **Add to the request**. A picker adds
 it first, so that the reference publishes too.
 
 ## The entry editor
@@ -638,7 +638,7 @@ A person picks content in the panel's **Site** tab, and it opens on the stage.
 - **The open page is marked and brought into view**, whichever way it was opened, and the pages above it open. That never happens under a
   person who is on another row, drags or has a menu open. A page the person folded stays folded, and says that the open page is under it.
 - **A long level** shows its first 40 pages, those with edits and the open one, and a last row with the number of them all (`sites.tree`'s `count`). It
-  opens the whole level on the stage. While some of the level isn't read, a line says that pages further down may have edits.
+  opens the level [as a list](#lists). While some of it isn't read, a line says that pages further down may have edits.
 - **What is read follows what is open**, never the site's size. Levels page and expand lazily ([06](06-api.md#trees)).
 - **Organise** opens the same tree on the stage (`/admin/content`), with columns for languages, whether the page is on the site and who has it open. It has room for
   moves over a whole site, and holds the deleted pages.
@@ -660,20 +660,24 @@ address begins at that page through the site's settings (articles under the jour
 **Unpublish, delete, restore and duplicate** show their dry run first: the side effects, the warnings, how much the page was read, and how many unpublished pages under a
 deleted one the tree would hide.
 
-**Lists for each type** (`entries.find`) have the title, the status in each language, who edited last and when, and who has the entry open. They sort by title or last
-edit, and filter by status, language, who edited and deleted. The filters are in the address.
+### Lists
 
-- **The title order follows the language's alphabet**, as `entries.find` does ([plan](../plans/sorting.md)). With a locale chosen it is that locale's rules for types with variants
-  and the entry's default locale's for the others. Without one it is each entry's title in the language it is shown in. Untitled entries come last both ways.
-- The tree keeps its recorded order, the library shows the newest edit first, and Find and the pickers use search rank or the last edit.
+A type's entries and one long level of the tree (`/admin/content?under=<page>`) are the same list on the stage (`entries.find`).
+
+- **The filters are in the panel**, under Find in the place of the site's pages, which are one press away. They are a search in titles, status, language, who edited and the sort,
+  with deleted for a type and the type for a level. They are in the address, so Back, a reload and a link keep them. How many are set is said right under the list's name, with **Clear filters**.
+- **Where nothing matches**, the filters can be cleared, and the words searched for with Find.
+- **Below 1180 px the list comes first**, with **Search and filter** over it and the number that are set. The panel then has **Show the list**.
+- **A level's order** is the tree's. **Change the order** shows it as a tree to move pages in, and the way back keeps the filters.
+- **The title order follows the language's alphabet**, as `entries.find` does ([06](06-api.md#finding-entries)).
 - **Singletons and menus** open their entry directly (`entries.singleton`). A singleton not made yet is made when it is opened, by a person who may.
 
 ### Redirects
 
 The list of a type with `redirects` shows a site's redirects from `redirects.list` ([06](06-api.md#redirects)): those people made and, read-only, those that moved pages
-left. What an address does, what may be made and what may be published are the core's answers. The view has no rule about redirects.
+left. What an address does, what may be made and what may be published are the core's answers.
 
-- **One search box** filters by address and target. What reads as an address is also looked up with `redirects.check`: how it ends, then each step on the way. Two redirects
+- **The search and filters are in the panel**, as in every [list](#lists). The search filters by address and target. What reads as an address is also looked up with `redirects.check`: how it ends, under the box, and each step on the way over the list. Two redirects
   or more on the way to a page get a hint that the first could lead straight there. Where nothing answers, **Create redirect** opens the form with the address filled in,
   unless one from there waits to be published. An address that ends at a 410 (gone) isn't offered one.
 - **New redirect** takes the address, where it leads (an address or a page) and the type. A 410 has no target. The locale is asked for on a site with a host per locale. A full
@@ -683,19 +687,18 @@ left. What an address does, what may be made and what may be published are the c
 
 ## Assets
 
-The library is **Media** under Also on the site (`/admin/assets`).
+The library is **Media** (Filer) wherever a person reads its name, at `/admin/assets`.
 
-- **The library** is a grid or a list of asset entries, newest edit first. It is filtered by type, kind of file, status, who edited and deleted, and searched by title, which is an
-  image's alt text. The filters are in the address. Thumbnails come through the Authoring API (`uploads.file`), for published and unpublished files alike.
+- **The library** is a grid or a list of asset entries on the stage, newest edit first. Its search and filters are in the panel and the address, as in every [list](#lists). Unpublished files have thumbnails too (`uploads.file`).
 - **Upload** by choosing files or dropping them in, several at once (`uploads.create`, then an asset entry for each file where the tab's edits go). The type is the first whose
-  `assetKind` matches the file. The admin decides nothing about what is allowed: a refusal shows on its file with the core's reason, and the rest go on. An upload can be
-  cancelled, and then no asset is made. Leaving while files upload asks first.
+  `assetKind` matches the file. A refusal shows on its file with the core's reason; the rest go on. An upload can be
+  cancelled, and then no asset is made. Leaving meanwhile asks first.
 - **An asset type with `[AllowedIn]` needs a site**, by the rule for [new entries](#the-admin-follows-the-chosen-site). The library asks once for all the files that could go to the same sites.
-  In a field, the question belongs to the value the field had when it asked. If the value changes meanwhile, whoever changed it, the waiting file is dropped, so an answer never replaces what the
-  person didn't see.
-- **An asset is edited** in its entry form, with the file shown large and a **focal point picker** for an image, by pointer or keys.
+  In a field, the waiting file is dropped if the field's value changes meanwhile, so an answer never replaces what the person didn't see.
+- **An asset opens** with its file large on the stage, an image with its **focal point picker**, by pointer or keys. Its fields are in the drawer, open beside the file; on a phone the file comes first.
 - **Where used** lists the entries that use it (`entries.whereUsed`), in the form's layer.
-- **The picker** in a field shows thumbnails, and takes an upload. The picture's `alt` is written beside it there, with how many places it goes to,
+- **The picker** in a field is the library over the editor, which stays as it was. A press chooses an asset, and **Use picture** in its bar, a double press or Enter puts it in the field. A single file uploaded there is
+  used at once, unless another is chosen. Nothing is written after Cancel, Escape or Back, which close it. The picture's `alt` is written beside it there, with how many places it goes to,
   and is part of the form's saving. A use's own text field comes first.
 - **An asset without a title goes by its file's name** everywhere.
 
@@ -706,7 +709,7 @@ by "waiting for my review", which the core computes. It follows the site switche
 to an unknown id, shows the ordinary not-found page.
 
 - **An agent's changeset has no title of its own.** The admin names it from its owner and client ("Claude's changes for Kari Nordmann").
-- **New changeset…** makes one with a title and a description, and the tab works in it.
+- **New request…** makes one with a title and a description, and the tab works in it.
 
 **One page for one changeset**: `/admin/changesets/{id}` is [the review](#comparing-on-the-pages-m24), whatever its state. `/admin/schema/plans/{hash}` stays the approval page of
 a schema plan.
@@ -1031,8 +1034,8 @@ and approval decisions still come from dry runs. The CLI and agents can use it t
 
 ### The admin's own text
 
-- Every string the admin shows is in a typed TypeScript catalog: `en` defines the keys, `nb` must give every one (a
-  test fails otherwise). Plurals use `Intl.PluralRules`; dates, times, numbers and lists use `Intl` in the UI language.
+- Every string the admin shows is in both languages. Plurals, dates, times, numbers and lists follow the UI language.
+- **The admin says request (forespørsel) for a changeset and draft (utkast) for the shared draft**: new writers understood neither.
 - The host's own pages (sign-in, invitations, recovery, step-up, consent) and its emails come in the same languages,
   from .NET resources.
 
@@ -1092,9 +1095,6 @@ WCAG 2.2 AA, in English and Norwegian, light and dark.
 - The page is configured through the `aronia-config` meta tag (the shipped languages and the assistant). Each site's preview address is `sites.list`'s. The admin's origin in a preview link is the page's
   own, which the host confirms to the site from `Aronia:Admin:Origin` or its issuer.
 - Heavy parts load when first opened ([above](#pages-that-load-when-opened)), and the script that every page waits for holds none of them.
-- **The tests hold three things** that a review wouldn't notice: every string is in every language, every component has stories that pass axe, and the editor session keeps its promises ([Saving](#saving)) against a
-  second writer in random orders.
-- What only a browser can show (focus, contrast, the preview in its frame, two people at once) is checked by `scripts/e2e-admin.sh`.
 
 ## New operations and model attributes
 

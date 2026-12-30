@@ -336,10 +336,10 @@ describe("pointing on the stage", () => {
     const script = scriptTurn([], { person: "Hi", changeset: { id: MINE, title: "Spring campaign" }, parts: [{ say: "Hello." }] });
     const { fake, panel } = await openPanel(null, undefined, { turn: () => turnAnswer(script) });
     const choice = await within(panel).findByTestId("assistant-work-in");
-    expect(choice.textContent).toContain("A new changeset");
+    expect(choice.textContent).toContain("A new request");
     fireEvent.click(within(choice).getByRole("button"));
     fireEvent.click(await screen.findByRole("option", { name: "Spring campaign" }));
-    await waitFor(() => expect(within(panel).getByTestId("assistant-work-in").textContent).toContain("added as a contributor to this changeset"));
+    await waitFor(() => expect(within(panel).getByTestId("assistant-work-in").textContent).toContain("added as a contributor to this request"));
     fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Hi" } });
     fireEvent.click(screen.getByTestId("assistant-send"));
     await within(panel).findByText("Hello.");

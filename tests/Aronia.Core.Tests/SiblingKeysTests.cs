@@ -128,4 +128,127 @@ public sealed class SiblingKeysTests
         var placed = StackPlacements.Place("main", published, pages, others);
         Assert.Equal((Parent, "V01"), placed[a]);
     }
+
+    [Theory]
+    [InlineData(true, false, "V02")]
+    [InlineData(false, false, "V02")]
+    [InlineData(true, true, "V02")]
+    public void A_page_a_layer_leaves_unplaced_and_moves_is_put_back_where_it_moved(bool placed, bool removedTwice, string expected)
+    {
+        var a = Guid.CreateVersion7();
+        var old = Guid.CreateVersion7();
+        var published = new Dictionary<Guid, (Guid? Parent, string Key)>();
+        if (placed)
+        {
+            published[a] = (old, "V07");
+        }
+        var pages = new List<StackLayerPage>
+        {
+            new(a, 1) { Removed = placed, Moved = true, MoveParent = Parent, MoveKey = "V02" },
+            new(a, 3) { HasDocument = true, DocumentParent = old, DocumentKey = placed ? null : "V07" },
+        };
+        if (removedTwice)
+        {
+            pages.Add(new(a, 2) { Removed = true });
+        }
+        var placedPages = StackPlacements.Place("main", published, pages, new SiblingKeyList([("main", Parent, "V01"), ("main", Parent, "V03")]));
+        Assert.Equal((Parent, expected), placedPages[a]);
+    }
+
+    [Fact]
+    public void A_page_two_layers_take_down_is_put_back_where_it_was()
+    {
+        var a = Guid.CreateVersion7();
+        var published = new Dictionary<Guid, (Guid? Parent, string Key)> { [a] = (Parent, "V02") };
+        var pages = new List<StackLayerPage>
+        {
+            new(a, 1) { Removed = true },
+            new(a, 2) { Removed = true },
+            new(a, 3) { HasDocument = true, DocumentParent = Parent },
+        };
+        var placed = StackPlacements.Place("main", published, pages, new SiblingKeyList([("main", Parent, "V01"), ("main", Parent, "V03")]));
+        Assert.Equal((Parent, "V02"), placed[a]);
+    }
+
+    [Fact]
+    public void A_page_a_layer_leaves_unplaced_and_moves_while_unplaced_is_put_back_where_it_moved()
+    {
+        var a = Guid.CreateVersion7();
+        var old = Guid.CreateVersion7();
+        var published = new Dictionary<Guid, (Guid? Parent, string Key)> { [a] = (old, "V07") };
+        var pages = new List<StackLayerPage>
+        {
+            new(a, 1) { Removed = true },
+            new(a, 2) { Moved = true, MoveParent = Parent, MoveKey = "V02" },
+            new(a, 3) { HasDocument = true, DocumentParent = old },
+        };
+        var placed = StackPlacements.Place("main", published, pages, new SiblingKeyList([("main", Parent, "V01"), ("main", Parent, "V03")]));
+        Assert.Equal((Parent, "V02"), placed[a]);
+    }
+
+    [Fact]
+    public void A_move_without_a_key_keeps_the_published_key()
+    {
+        var a = Guid.CreateVersion7();
+        var old = Guid.CreateVersion7();
+        var published = new Dictionary<Guid, (Guid? Parent, string Key)> { [a] = (old, "V07") };
+        var pages = new List<StackLayerPage>
+        {
+            new(a, 1) { Removed = true, Moved = true, MoveParent = Parent, MoveKey = "" },
+            new(a, 2) { HasDocument = true, DocumentParent = old },
+        };
+        var placed = StackPlacements.Place("main", published, pages, new SiblingKeyList([("main", Parent, "V01"), ("main", Parent, "V03")]));
+        Assert.Equal((Parent, "V07"), placed[a]);
+    }
+
+    [Fact]
+    public void A_move_without_a_key_while_unplaced_keeps_the_key_a_lower_layer_left()
+    {
+        var a = Guid.CreateVersion7();
+        var old = Guid.CreateVersion7();
+        var published = new Dictionary<Guid, (Guid? Parent, string Key)> { [a] = (old, "V07") };
+        var pages = new List<StackLayerPage>
+        {
+            new(a, 1) { Removed = true },
+            new(a, 2) { Moved = true, MoveParent = Parent, MoveKey = null },
+            new(a, 3) { HasDocument = true, DocumentParent = old },
+        };
+        var placed = StackPlacements.Place("main", published, pages, new SiblingKeyList([("main", Parent, "V01"), ("main", Parent, "V03")]));
+        Assert.Equal((Parent, "V07"), placed[a]);
+    }
+
+    [Fact]
+    public void Left_probes_a_take_down_and_move_at_the_move_place_not_the_published_place()
+    {
+        var a = Guid.CreateVersion7();
+        var old = Guid.CreateVersion7();
+        var published = new Dictionary<Guid, (Guid? Parent, string Key)> { [a] = (old, "V07") };
+        var pages = new List<StackLayerPage>
+        {
+            new(a, 1) { Removed = true, Moved = true, MoveParent = Parent, MoveKey = "V02" },
+            new(a, 2) { HasDocument = true, DocumentParent = old },
+        };
+        var probes = StackPlacements.LeftProbes("main", published, pages);
+        Assert.DoesNotContain(new SiblingProbe("main", old, null), probes);
+        Assert.DoesNotContain(new SiblingProbe("main", old, "V07"), probes);
+        Assert.Contains(new SiblingProbe("main", Parent, "V02"), probes);
+    }
+
+    [Fact]
+    public void Left_probes_the_move_parent_at_the_carried_key_when_a_move_has_none()
+    {
+        var a = Guid.CreateVersion7();
+        var old = Guid.CreateVersion7();
+        var published = new Dictionary<Guid, (Guid? Parent, string Key)> { [a] = (old, "V07") };
+        var pages = new List<StackLayerPage>
+        {
+            new(a, 1) { Removed = true },
+            new(a, 2) { Moved = true, MoveParent = Parent, MoveKey = "" },
+            new(a, 3) { HasDocument = true, DocumentParent = old },
+        };
+        var probes = StackPlacements.LeftProbes("main", published, pages);
+        Assert.DoesNotContain(new SiblingProbe("main", old, null), probes);
+        Assert.DoesNotContain(new SiblingProbe("main", old, "V07"), probes);
+        Assert.Contains(new SiblingProbe("main", Parent, "V07"), probes);
+    }
 }

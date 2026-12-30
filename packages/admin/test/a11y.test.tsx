@@ -124,9 +124,9 @@ function host() {
 const pages: [string, string, string][] = [
   ["the welcome", "/admin/", "Hello, Ola"],
   ["the changeset list", "/admin/changesets", "Autumn newsletter"],
-  ["a changeset's review page", `/admin/changesets/${ID}`, "Copy for the autumn issue."],
+  ["a request's review page", `/admin/changesets/${ID}`, "Copy for the autumn issue."],
   ["a schema plan", "/admin/schema/plans/p1", "Remove the field 'teaser' from article"],
-  ["the media library", "/admin/assets", "This model has no asset types."],
+  ["the media library", "/admin/assets", "This model has no type for media."],
   ["Settings", "/admin/settings", "Browser default"],
   ["Passkeys", "/admin/settings/passkeys", "Laptop"],
   ["Connections", "/admin/settings/connections", "claude.example.com"],

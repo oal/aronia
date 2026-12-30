@@ -327,6 +327,7 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
 - **The entry on the stage** (`editor/EditorStage.tsx`, `EditorDrawer.tsx`, `EditorBar.tsx`): the page fills the window down to the
   bar, with no border, header or toolbar. `data-stage` says what is there:
   - **page**: the site's own page on `--canvas`.
+  - **file**: an asset's file on `--canvas`, its focal point's controls under it.
   - **document**: write mode on `--surface`, centred, with lines of at most 640 px and text of 1.125rem.
   - **form**: a centred column of 780 px (1080 px beside another language) under the page's `h1`.
 - **The drawer** (`.editor-drawer`) is `clamp(380px, 36%, 460px)` on `--surface` with a hairline, beside the stage from 821 px and over it
@@ -429,6 +430,20 @@ by the text, `spark` among them.
   the level isn't read.
 - **The foot** (`.tree-foot`) sticks to the lower edge of what scrolls. It holds a notice (a refused move, a move recorded in a new
   changeset) with Close, at most 40 % of the window high, and the line of help (`.tree-help`) while a page is cut or dragged.
+
+### A list's filters (`ListPanel`)
+In the Site tab under Find, in the place of the pages: the way back to them in `--accent`, the list's name (`--text-lg`), then its filters 16 px apart with their labels above, the search first.
+
+- **The main filter** (`PanelChoice`) has every choice in sight as 36 px rows (44 px under a finger). The chosen one is on `--accent-soft`, 600, with a check mark: the full
+  `--accent-solid` is for what is on the stage. The other filters are selects and check boxes as wide as the panel.
+- **Right under the name** is how many the list shows, a live region, then how many filters are set (600) with Clear filters. They are never below the filters, where a low window hides them.
+- **Over the page**, the search is the first control and has the focus, the way back to the pages comes last, and Show the list sticks to the panel's foot. On the stage, a secondary **Search and filter** button with the number set shows whenever the panel doesn't have them.
+- **Nothing matches** (`NothingMatches`) has Clear filters, and Find “…” everywhere when an entry list has a search.
+
+### The asset library and its picker
+- **Cards** (`.asset-card`) are 196 px or wider, two in a row on a phone: a 4:3 thumbnail, name, facts, status.
+- **The picker** (`.asset-picker`) covers the window with the library, filters and a bar: what the asset is for over what is chosen, Upload, Cancel, and
+  **Use picture**, the one filled button. While the field can't be written the bar says why, and it is off. A chosen card has a 2 px `--accent` line and its text on `--accent-soft`.
 
 ### Inputs / Fields
 - **Style:** 40 px, 6 px, 1 px `--control-border`, white, 16 px text; label 15 px/600 above, description in `--text-2`,
@@ -660,6 +675,8 @@ the publish dialog is done: that it is live, or which changeset the work went to
   focal point and the preview's scale do), read by rules in `styles.css`.
 - **Do** take every word from `src/i18n/en.ts` and `nb.ts` and lay out for Norwegian, which runs longer: let labels
   wrap or ellipsize, never fix widths to English.
+- **Do** write request (forespørsel) for a changeset and draft (utkast) for the shared draft. What is in a request is its
+  edits, never a draft, and Draft is never an entry's status (Not published).
 - **Do** give every new component stories in a `*.stories.tsx` in its own folder (every variant and state, long
   Norwegian text); `test/story-coverage.test.ts` fails otherwise, and the `test/stories*.test.tsx` files run axe on each story
   in English/light and Norwegian/dark.

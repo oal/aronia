@@ -547,7 +547,12 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
           items: [{ id: ids.oldExhibition, type: "landingPage", locale: "en", title: "Winter exhibition", status: "published", site: "main", url: null, locales: ["en"], parent: ids.home, updatedAt: ago(60 * 30), deleted: true, unplacedChildren: 2, lastEdit: { at: ago(60 * 30), by: people.nora } }],
           next: null,
         });
-      return ok({ items: typeList(types[0] ?? "article").filter((r) => hasWords((r as { title: string | null }).title, q.get("q") ?? "")), next: null });
+      const status = q.get("status") === "draft" ? "unpublished" : q.get("status");
+      const matches = (e: Json) => {
+        const row = e as { title: string | null; status: string; statuses?: { status: string }[] };
+        return hasWords(row.title, q.get("q") ?? "") && (status === null || row.status === status || (row.statuses ?? []).some((s) => s.status === status));
+      };
+      return ok({ items: typeList(types[0] ?? "article").filter(matches), next: null });
     }
     if (path === `${BASE}/entries/approvers`) return ok({ approvers });
     if (path === `${BASE}/entries/search`) {

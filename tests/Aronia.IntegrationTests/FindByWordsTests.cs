@@ -91,6 +91,13 @@ public sealed class FindByWordsTests
             Assert.Equal(all.Where(id => id == coat || id == berries), await FindAsync(host, "lighthouse", $"&sort={sort}&limit=1"));
         }
 
+        foreach (var sort in new[] { "createdAt", "title", "-updatedAt" })
+        {
+            Assert.Equal(new[] { berries, coat }.Order(), (await FindAsync(host, "lighthouse", $"&parent={root}&sort={sort}")).Order());
+            Assert.Equal([coat], await FindAsync(host, "solberg", $"&parent={root}&sort={sort}"));
+            Assert.Empty(await FindAsync(host, "solberg", $"&parent={berries}&sort={sort}"));
+        }
+
         // What a draft no longer says isn't found by the published text.
         (await Cs.PatchAsync(host, berries, null, Summary("A jetty in the sun"), "en")).Expect(HttpStatusCode.OK);
         await IndexAsync(host);

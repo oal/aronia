@@ -10,18 +10,19 @@ using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
 
-[McpTool("find_entries", Assistant = true, Title = "Find entries", Description = "Find entries by type, site, words (q: all of them in the title, in any order and as parts of words, or in the searchable text as the search tool finds them; drafts included), status (draft, published, changed, scheduled, deleted), locale, who last edited them (editedBy: me) or an asset's media type; newest first, or sorted by title or last edit. Returns summaries (id, title, status per locale, URL, last edit); with select, each summary also carries its fields as get_entry returns them. Page with cursor = next.")]
+[McpTool("find_entries", Assistant = true, Title = "Find entries", Description = "Find entries by type, site, the page they are right under (parent), words (q: all of them in the title, in any order and as parts of words, or in the searchable text as the search tool finds them; drafts included), status (draft, published, changed, scheduled, deleted), locale, who last edited them (editedBy: me) or an asset's media type; newest first, or sorted by title or last edit. Returns summaries (id, title, status per locale, URL, last edit); with select, each summary also carries its fields as get_entry returns them. Page with cursor = next.")]
 [Operation("entries.find", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "Find entries as the Authoring API sees them (drafts included): by type and site, words in their title or searchable text, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.")]
+    Summary = "Find entries as the Authoring API sees them (drafts included): by type and site, the page they are right under, words in their title or searchable text, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.")]
 [HttpEndpoint("GET", "entries")]
 [OperationExample("Articles with spring in their title or searchable text", """{ "type": ["article"], "q": "spring" }""")]
 [OperationExample("Everything in a site, 50 at a time", """{ "site": "main", "limit": 50 }""")]
 [OperationExample("Articles as a changeset has them", """{ "type": ["article"], "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("What I edited, most recent first", """{ "editedBy": "me", "sort": "-updatedAt" }""")]
 [OperationExample("Published pages with unpublished changes in Norwegian, by title", """{ "status": "changed", "locale": "nb", "sort": "title" }""")]
+[OperationExample("Pages under a page, by title", """{ "parent": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "sort": "title" }""")]
 [OperationExample("Images", """{ "mediaType": "image/*" }""")]
 [OperationExample("Articles with their heading and summary", """{ "type": ["article"], "select": "heading,summary" }""")]
-[OperationReasons(UsageReason.UnknownType, NotFoundReason.Site, NotFoundReason.Changeset, UsageReason.BadInput, UsageReason.BadSelect)]
+[OperationReasons(UsageReason.UnknownType, NotFoundReason.Site, NotFoundReason.Entry, NotFoundReason.Changeset, UsageReason.BadInput, UsageReason.BadSelect)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record FindEntries : IOperation<EntryList>, IValidatableOperation
 {
@@ -30,6 +31,12 @@ public sealed record FindEntries : IOperation<EntryList>, IValidatableOperation
 
     /// <summary>Only entries of this site (shared entries have none).</summary>
     public string? Site { get; init; }
+
+    /// <summary>
+    /// Only the pages right under this page of a site's tree (its id), where the layer has them, as <c>sites.tree</c> lists
+    /// them: published or not. Deleted pages have no place, so it can't be asked for with them.
+    /// </summary>
+    public Guid? Parent { get; init; }
 
     /// <summary>
     /// Words to find: an entry matches when one of its titles (in any locale, published or drafted) has them all, in any order, in any
@@ -108,6 +115,10 @@ public sealed record FindEntries : IOperation<EntryList>, IValidatableOperation
         if (Deleted && Status is not (null or EntryFindStatuses.Deleted))
         {
             yield return new ProblemError("/status", "badInput", "deleted entries have no other status; leave out 'status' or 'deleted'");
+        }
+        if (Parent is not null && (Deleted || Status == EntryFindStatuses.Deleted))
+        {
+            yield return new ProblemError("/parent", "badInput", "deleted pages have no place in the tree; leave out 'parent' or 'deleted'");
         }
         if (Sort is not null && !EntrySorts.All.Contains(Sort.TrimStart('-')))
         {
@@ -271,6 +282,16 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
         {
             await ChangesetRules.GetAsync(ctx, changeset, ct).ConfigureAwait(false);
         }
+        (string Site, Guid Parent)? under = null;
+        if (op.Parent is { } parentId)
+        {
+            var parent = await EntryLoader.LoadAsync(ctx, new EntryRef(parentId), lockEntry: false, ct, layer: op.Changeset).ConfigureAwait(false);
+            if (parent.Entry.SiteId is not { } parentSite || !parent.Type.IsTreePage)
+            {
+                throw Fail.NotFound(NotFoundReason.Entry, $"The entry '{parentId}' isn't a page in a site's tree.");
+            }
+            under = (parentSite, parentId);
+        }
         var sort = op.Sort?.TrimStart('-') ?? EntrySorts.CreatedAt;
         var descending = op.Sort is null || op.Sort.StartsWith('-');
         var deleted = op.Deleted || op.Status == EntryFindStatuses.Deleted;
@@ -299,6 +320,7 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             BlobFields = op.MediaType is null ? [] : [.. ctx.Schema.Types.SelectMany(t => t.Fields).Where(f => f.Kind == Aronia.Schema.FieldKind.Blob).Select(f => f.Key).Distinct()],
             MediaTypePattern = op.MediaType is { } media ? MediaTypePattern(media) : null,
             PublishUntilFailed = op.PublishUntilFailed,
+            Under = under,
             Sort = sort,
             Descending = descending,
             TitleLocale = op.Locale,

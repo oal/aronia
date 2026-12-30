@@ -177,7 +177,7 @@ function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boo
       return { status: 200, body: { id: options.closed, title: "Spring campaign", description: null, state, kind: "manual", owner: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, createdAt: "2026-11-29T08:00:00Z", updatedAt: "2026-11-29T08:00:00Z", entries: [], changes: 0 } };
     }
     if (options.closed && path === `${BASE}/preview-tokens` && JSON.stringify(call.body).includes(options.closed)) {
-      return { status: 409, body: { type: "about:blank", title: "Not open", status: 409, code: "conflict", reason: "changesetNotOpen", detail: "The changeset isn't open for this." } };
+      return { status: 409, body: { type: "about:blank", title: "Not open", status: 409, code: "conflict", reason: "changesetNotOpen", detail: "The request isn't open for this." } };
     }
     if (path === `${BASE}/preview-tokens`) {
       return {
@@ -855,7 +855,7 @@ describe("the preview pane", () => {
     expect(screen.getByRole("tab", { name: "Fields" }).getAttribute("aria-selected")).toBe("true");
   });
 
-  it("keeps the field an address names when the tab works in a changeset it doesn't name", async () => {
+  it("keeps the field an address names when the tab works in a request it doesn't name", async () => {
     const changeset = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e22";
     writeWorkingIn(changeset);
     const router = await open(host({ closed: changeset }), `/admin/entries/${ID}?locale=en&field=summary`);
@@ -1039,20 +1039,20 @@ describe("the preview pane", () => {
   });
 });
 
-describe("a changeset that no longer takes edits", () => {
+describe("a request that no longer takes edits", () => {
   const CS = "0195f3b0-0000-7000-8000-00000000c501";
   it("says so in the pane, with the way back to the shared draft, instead of the plain refusal", async () => {
     const fake = host({ closed: CS, closedAs: "abandoned" });
     await open(fake, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
     const pane = await screen.findByTestId("preview-closed");
     expect(pane.textContent).toContain("Spring campaign is closed");
-    expect(pane.textContent).toContain("A published or abandoned changeset has no preview.");
-    expect(screen.queryByText("The changeset isn't open for this")).toBeNull();
+    expect(pane.textContent).toContain("A published or abandoned request has no preview.");
+    expect(screen.queryByText("The request isn't open for this")).toBeNull();
     // The frame is told too: the switch's alert, with its own way back, naming the state read again.
     await waitFor(() => expect(screen.getByTestId("working-in").dataset["closed"]).toBe("true"));
     await waitFor(() => expect(screen.getByTestId("working-closed").textContent).toContain("is abandoned"));
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(pane).getByRole("button", { name: "Back to the shared draft" }));
+    fireEvent.click(within(pane).getByRole("button", { name: "Back to the draft" }));
     await waitFor(() => expect(document.querySelector(".app")?.getAttribute("data-layer")).toBe("shared"));
     expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
     // The focus goes to the page's main area, not back to the document.

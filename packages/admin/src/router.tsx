@@ -1,5 +1,5 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, redirect, retainSearchParams, type RouterHistory } from "@tanstack/react-router";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { PageError } from "./components/PageError.js";
 import { Loading } from "./components/Problem.js";
 import { NotFound, Shell } from "./components/Shell.js";
@@ -11,10 +11,12 @@ import { lazyPage } from "./lazyPage.js";
 import { readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, type MissingSearch, type PagesSearch, type PeriodSearch, type SearchesSearch } from "./model/statistics.js";
 import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
 import { ContentLayout, useContentModel, useSharedTypes, useSiteLocale } from "./pages/content/ContentLayout.js";
-import { ContentTree, readContentSearch, type ContentSearch } from "./pages/content/ContentTree.js";
+import { ContentTree, focusHeadingIn, readContentSearch, type ContentSearch } from "./pages/content/ContentTree.js";
+import { readListSearch, type ListSearch } from "./pages/content/EntryList.js";
 import { hasTree } from "./pages/content/rules.js";
+import { Section } from "./pages/content/Section.js";
 import { SitesOverview } from "./pages/content/SitesOverview.js";
-import { readTypeListSearch, TypeList, type TypeListSearch } from "./pages/content/TypeList.js";
+import { TypeList } from "./pages/content/TypeList.js";
 import { readAssetSearch, type AssetSearch } from "./pages/assets/search.js";
 import { useSite, useWorkingIn } from "./app.js";
 import { EmptyState, PageHeader } from "./components/ui.js";
@@ -76,12 +78,21 @@ const contentTree = createRoute({
     const { site, allSites } = useSite();
     const locale = useSiteLocale();
     const search = contentTree.useSearch();
+    const { changeset } = useWorkingIn();
     // Open on the sites to choose from: the tree that takes their place focuses its heading, once (a child's effect runs
     // before this one, which then clears the flag).
     const [opened, setOpened] = useState(false);
     useEffect(() => {
       if (opened && !allSites) setOpened(false);
     }, [opened, allSites]);
+    // To another section, or its order, the path stays: the heading says which it is.
+    const place = `${search.under ?? ""}|${search.order ? "order" : ""}`;
+    const shownPlace = useRef(place);
+    useEffect(() => {
+      if (shownPlace.current === place) return;
+      shownPlace.current = place;
+      focusHeadingIn(document.getElementById("main"));
+    }, [place]);
     if (!model || site === null) return null;
     if (allSites) return <SitesOverview onOpen={() => setOpened(true)} />;
     if (!hasTree(model)) {
@@ -93,6 +104,10 @@ const contentTree = createRoute({
           </div>
         </>
       );
+    }
+    if (search.under !== undefined && !search.order) {
+      const { under, order: _order, ...filters } = search;
+      return <Section key={`${under}|${changeset ?? ""}`} model={model} site={site} locale={locale} under={under} search={filters} />;
     }
     return <ContentTree model={model} site={site} locale={locale} search={search} focusHeading={opened} />;
   },
@@ -108,7 +123,7 @@ const RedirectsPage = lazyPage(() => import("./pages/content/Redirects.js").then
 const typeList = createRoute({
   getParentRoute: () => content,
   path: "/types/$type",
-  validateSearch: (search: Record<string, unknown>): TypeListSearch => readTypeListSearch(search),
+  validateSearch: (search: Record<string, unknown>): ListSearch => readListSearch(search),
   component: function TypeListRoute() {
     const { t } = useI18n();
     const { type: key } = typeList.useParams();

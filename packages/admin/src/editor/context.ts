@@ -57,6 +57,8 @@ export interface FormContextValue {
   sharedHint: boolean;
   /** Nothing can be written (someone else's lease, no permission). */
   readOnly: boolean;
+  /** Who took over editing, when that is why nothing can be written. */
+  takenBy?: string | null;
   /** The field that still takes text though the form is read-only: someone else took over while the person was writing in it. */
   goesOn: string | null;
   /** Fields whose permission the actor lacks (access.mine's readOnlyFields), read-only. */
@@ -208,3 +210,6 @@ export function useFormValueAt(path: string | null): JsonValue | undefined {
   const read = () => (path === null ? undefined : ctx.valueAt(path));
   return useSyncExternalStore(subscribe, read, read);
 }
+
+/** Where the open asset's file is drawn large, on the stage, while its field is in the drawer; null elsewhere. The path and entry say which field it is. */
+export const FileStageContext = createContext<{ entry: string; path: string; place: HTMLElement } | null>(null);

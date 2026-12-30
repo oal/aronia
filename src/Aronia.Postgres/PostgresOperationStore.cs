@@ -251,6 +251,10 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
         await ListAsync($"SELECT {RunColumns} FROM runs WHERE actor ->> 'id' = $1 AND input ->> 'planHash' = $2 AND state <> 'succeeded' ORDER BY created_at DESC, id DESC LIMIT 10",
             MapRun, ct, Sql.Text(actorId), Sql.Text(planHash)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<RunRow>> FindRunsWithChangesetAsync(Guid changesetId, CancellationToken ct) =>
+        await ListAsync($"SELECT {RunColumns} FROM runs WHERE input ->> 'changeset' = $1 ORDER BY created_at DESC, id DESC",
+            MapRun, ct, Sql.Text(changesetId.ToString())).ConfigureAwait(false);
+
     public ValueTask<RunRow?> GetRunAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {RunColumns} FROM runs WHERE id = $1", MapRun, ct, Sql.Uuid(id));
 
