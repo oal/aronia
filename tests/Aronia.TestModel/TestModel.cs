@@ -319,7 +319,7 @@ public sealed partial record LinkedNote : IEntry
     [Invariant]
     public Components<ISection> Sections { get; init; } = [];
 
-    [Invariant]
+    [Invariant, RequiresTargetLanguage]
     public required Ref<LinkedNote> Target { get; init; }
 }
 

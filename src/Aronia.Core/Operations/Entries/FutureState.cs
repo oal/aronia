@@ -111,6 +111,9 @@ internal sealed class FutureState
         /// <summary>Stored live documents by entry (<see cref="LiveDocumentsAsync"/>): read once, filtered by the state's <see cref="At"/>.</summary>
         public Dictionary<Guid, IReadOnlyList<DocumentKey>> LiveDocuments { get; } = [];
 
+        /// <summary>Active entries' types and variant locales in a layer (<see cref="PrefetchEntryVariantsAsync"/>), by entry and layer; null for a deleted or missing entry.</summary>
+        public Dictionary<(Guid Entry, Guid? Layer), EntryVariantsRow?> EntryVariants { get; } = [];
+
         /// <summary>Stored placed descendants by entry (<see cref="SubtreesAsync"/>): read once for ids asked.</summary>
         public Dictionary<Guid, IReadOnlyList<Guid>> Subtrees { get; } = [];
 
@@ -197,6 +200,51 @@ internal sealed class FutureState
 
     /// <summary>The type a prefetched entry has now, or null when it doesn't exist (or is only named inside a component its field doesn't allow, which is refused itself).</summary>
     public string? TargetType(Guid id) => _stored.TargetTypes.GetValueOrDefault(id);
+
+    /// <summary>
+    /// Reads, for each of these entries, its type and the variants it has in <paramref name="layer"/>: a published variant,
+    /// a shared draft, or a draft in that changeset (shared drafts only when null). One query for any number of entries.
+    /// </summary>
+    public async ValueTask PrefetchEntryVariantsAsync(IEnumerable<Guid> ids, Guid? layer, CancellationToken ct)
+    {
+        var wanted = ids.Where(id => !_stored.EntryVariants.ContainsKey((id, layer))).Distinct().ToList();
+        if (wanted.Count == 0)
+        {
+            return;
+        }
+        var rows = await _ctx.Content.GetEntryVariantsAsync(wanted, layer, ct).ConfigureAwait(false);
+        foreach (var id in wanted)
+        {
+            _stored.EntryVariants[(id, layer)] = rows.GetValueOrDefault(id);
+        }
+    }
+
+    /// <summary>
+    /// A target's type and the locales it has a variant in, as this state leaves it: the stored variants (a published
+    /// variant, a shared draft, or a draft in the layer) plus variants the state adds (an earlier scheduled changeset
+    /// publishing one, or this publish adding one). Null when the target is missing or deleted.
+    /// </summary>
+    public (string Type, IReadOnlyCollection<string> Locales)? TargetVariants(Guid id, Guid? layer)
+    {
+        _stored.EntryVariants.TryGetValue((id, layer), out var stored);
+        if (_entries.TryGetValue(id, out var after))
+        {
+            if (after.Entry.Lifecycle != "active")
+            {
+                return null;
+            }
+            var locales = new HashSet<string>(stored?.Locales ?? [], StringComparer.Ordinal);
+            foreach (var (locale, part) in after.Variants)
+            {
+                if (part.Exists || part.SharedDraft is not null)
+                {
+                    locales.Add(locale);
+                }
+            }
+            return (after.Type.Key, locales);
+        }
+        return stored is null ? null : (EntryLoader.CurrentType(_ctx.Schema, stored.Type), stored.Locales);
+    }
 
     public FutureState(OperationContext ctx)
         : this(ctx, [], [], [], [], [], [], [], new StoredCache())

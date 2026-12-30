@@ -16,7 +16,7 @@ namespace Aronia.Operations.Changesets;
 [HttpEndpoint("POST", "changesets/{changeset}/request-review")]
 [OperationExample("Ask for a review", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "comment": "Ready for Monday's launch" }""")]
 [OperationReasons(NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen, ConflictReason.RevisionMismatch, ConflictReason.FieldConflict, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid,
-    ValidationReason.RequiredRefNotLive, ValidationReason.InvariantNotPublished, ValidationReason.BreaksScheduled, ValidationReason.CheckFailed)]
+    ValidationReason.RequiredRefNotLive, ValidationReason.TargetLanguageMissing, ValidationReason.InvariantNotPublished, ValidationReason.BreaksScheduled, ValidationReason.CheckFailed)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RequestChangesetReview : IOperation<ChangesetView>, IValidatableOperation
 {

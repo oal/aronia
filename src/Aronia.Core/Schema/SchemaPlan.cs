@@ -1211,8 +1211,9 @@ public static class SchemaPlanner
                 changes.Add("make it writable again");
                 check = true;
             }
-            // A change nothing can break on is only part of what the fields that hold the object say (their object type's fields changed).
-            if (!safe || check)
+            // A change nothing can break on is only part of what the fields that hold the object say (their object type's fields changed),
+            // except the target-language mark, which is a change of the field's own that stores nothing.
+            if (!safe || check || TargetLanguageChange(old, field))
             {
                 steps.Add(new SchemaStep
                 {
@@ -1908,8 +1909,15 @@ public static class SchemaPlanner
         {
             changes.Add(permission);
         }
+        if (TargetLanguageChange(old, field))
+        {
+            changes.Add(field.Manifest.RequiresTargetLanguage ? "add [RequiresTargetLanguage]" : "remove [RequiresTargetLanguage]");
+        }
         return (safe, check);
     }
+
+    private static bool TargetLanguageChange(FieldSchema old, FieldSchema field) =>
+        old.Manifest.RequiresTargetLanguage != field.Manifest.RequiresTargetLanguage;
 
     private static string? PermissionChange(FieldSchema old, FieldSchema field) =>
         old.Manifest.RequiresPermission == field.Manifest.RequiresPermission ? null
@@ -2125,11 +2133,12 @@ public static class SchemaPlanner
     private static JsonNode? Definition(FieldSchema field) =>
         JsonSerializer.SerializeToNode(field.Manifest with { Key = "", RenamedFrom = null, Label = null, Placeholder = null, ReadOnly = false }, AroniaJson.Context.ManifestField);
 
-    // What the read model's shape doesn't depend on (the admin's [Hidden], [Stega(false)], labels, placeholders and [ReadOnly]) is left out of the comparison.
+    // What the read model's shape doesn't depend on (the admin's [Hidden], [Stega(false)], labels, placeholders and [ReadOnly], and the
+    // target-language mark) is left out of the comparison.
     private static bool SameShape(ObjectSchema a, ObjectSchema b) =>
         a.Fields.Count == b.Fields.Count && a.Fields.All(f => b.FindField(f.Key) is { } other &&
-            JsonNode.DeepEquals(JsonSerializer.SerializeToNode(f.Manifest with { Hidden = false, Stega = null, Label = null, Placeholder = null, ReadOnly = false }, AroniaJson.Context.ManifestField),
-                JsonSerializer.SerializeToNode(other.Manifest with { Hidden = false, Stega = null, Label = null, Placeholder = null, ReadOnly = false }, AroniaJson.Context.ManifestField)));
+            JsonNode.DeepEquals(JsonSerializer.SerializeToNode(f.Manifest with { Hidden = false, Stega = null, Label = null, Placeholder = null, ReadOnly = false, RequiresTargetLanguage = false }, AroniaJson.Context.ManifestField),
+                JsonSerializer.SerializeToNode(other.Manifest with { Hidden = false, Stega = null, Label = null, Placeholder = null, ReadOnly = false, RequiresTargetLanguage = false }, AroniaJson.Context.ManifestField)));
 
     private static string Tokens(ContentTypeSchema type) => "[" + string.Join(", ", type.Manifest.Route?.Tokens ?? ["parent", "slug"]) + "]";
 

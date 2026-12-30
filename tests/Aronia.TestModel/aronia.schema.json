@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:029ba2fa914102462e1f1ff25de414f097da9443ec46e615d47b242fad4a303c",
+  "hash": "sha256:e0ba1ed6b20e9b27eb6653f93f85b3f6079c20dcac799b83f1cdb7d361c6f458",
   "sites": [
     {
       "id": "canonical",
@@ -1587,6 +1587,7 @@
           "required": true,
           "nullable": false,
           "localized": false,
+          "requiresTargetLanguage": true,
           "default": null,
           "constraints": {},
           "builtIn": false,
