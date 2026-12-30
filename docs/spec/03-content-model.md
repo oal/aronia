@@ -805,12 +805,11 @@ and descendants, and mount relations.
 - **What is kept:**
   - **Checkpoints** are versions with `kind = checkpoint`: a full snapshot of a draft's view (its changed fields over
     what is published), with the draft's layer in `changeset_id` (null for the shared draft) and a `reason`. An
-    explicit save (`drafts.checkpoint`, `POST /entries/{id}/checkpoints`, with an optional `note` of up to 500
-    characters) checkpoints the parts of a locale that have a draft in the target layer (the agent's per-client
-    changeset by default, like any write), and is refused with `not_found`/`draft` when there is none. The
+    explicit save (`drafts.checkpoint`, `POST /entries/{id}/checkpoints`, with an optional `note`) checkpoints the parts of a locale that have a draft in the target layer (the agent's per-client
+    changeset by default, like any write), with the values in `set` in place of the draft's, and is refused with `not_found`/`draft` when there is none. The
     **autosave history** is time-bucketed: the first write to a draft in a new bucket of
     `Aronia:History:AutosaveInterval` (default 10 minutes; zero turns it off) first copies the draft as it stood, with
-    the actor and time of its last write, so every bucket a draft was written in keeps its final state. It copies nothing that the latest checkpoint has already, or when the draft changes nothing. Schema actions don't autosave. On a host on an older model the writer's
+    the actor and time of its last write. A draft someone else wrote last is copied whatever the bucket, so writing over it loses nothing. It copies nothing that the latest checkpoint has already, or when the draft changes nothing. Schema actions don't autosave. On a host on an older model the writer's
     checkpoint keeps top-level fields only the newer model knows. A review request (`changesets.requestReview`)
     writes a checkpoint with reason `review` of each of the changeset's drafts.
   - Checkpoints and published versions share one number sequence per part, so numbers never repeat. A checkpoint's

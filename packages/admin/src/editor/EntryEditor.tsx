@@ -444,7 +444,7 @@ function Editor({
   }, [tookOver, own.status, reread]);
 
   // A write refused because the changeset no longer takes edits: the form goes on in the shared draft with what isn't saved.
-  const { carried, dismiss: dismissCarried } = useCarryOn(saving, session, target, initial, onCarried);
+  const { carried, carrying, dismiss: dismissCarried } = useCarryOn(saving, session, target, initial, onCarried);
 
   // An earlier version of the entry has the stage, over its page or its form, until the person goes back to the draft.
   const earlier = useEarlier({ session, target, type, model, title: session.sys.title ?? t("entry.untitled"), mayBringBack: !readOnly && mayRun(access.data, "entries.restoreVersion") });
@@ -1203,7 +1203,7 @@ function Editor({
           {createPortal(
             <>
               {elsewhere !== null ? <OtherEntryNote region={elsewhere} changeset={target.changeset} onEdit={() => editThere(elsewhere)} onClose={() => setElsewhere(null)} /> : null}
-              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried} onDismissFrom={dismissCarried} />
+              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried} carrying={carrying} onDismissFrom={dismissCarried} />
               {target.changeset === null ? null : <ApprovalNote changeset={target.changeset} canWrite={canWrite} link={main?.kind !== "request"} />}
             </>,
             frame.strip,

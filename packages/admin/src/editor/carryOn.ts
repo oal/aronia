@@ -50,12 +50,13 @@ async function cameFrom(api: AuthoringClient, i18n: Parameters<typeof changesetT
  * Moves the open form to the shared draft when a write is refused because its changeset takes no more of the entry's edits,
  * and tells the page (`onCarried`). Where the entry can't be read there, the text stays held and the alert says it closed.
  */
-export function useCarryOn(saving: FormSaving, session: EditorSession, target: EditorTarget, initial: Entry, onCarried: (now: Entry) => void): { carried: Carried | null; dismiss: () => void } {
+export function useCarryOn(saving: FormSaving, session: EditorSession, target: EditorTarget, initial: Entry, onCarried: (now: Entry) => void): { carried: Carried | null; carrying: boolean; dismiss: () => void } {
   const { api } = useApp();
   const i18n = useI18n();
   const queries = useQueryClient();
   const { noteClosed } = useWorkingIn();
   const [carried, setCarried] = useState<Carried | null>(null);
+  const [stays, setStays] = useState(false);
   const [from, setFrom] = useState<CameFrom | null>(null);
   const { entry, locale, changeset } = target;
   const { me } = session;
@@ -95,8 +96,10 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
         () => wanted,
       );
       if (!wanted) return;
-      if (now === null) noteClosed(changeset);
-      else {
+      if (now === null) {
+        setStays(true);
+        noteClosed(changeset);
+      } else {
         // (The refusal goes as the text moves, and this effect with it: what follows still has to happen.)
         await session.moveTo(null, now);
         if (!here.current) return;
@@ -128,5 +131,5 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
     };
   }, [from, session, me, entry, locale]);
 
-  return { carried, dismiss: useCallback(() => setCarried(null), []) };
+  return { carried, carrying: reason !== null && !stays, dismiss: useCallback(() => setCarried(null), []) };
 }

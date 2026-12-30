@@ -1136,11 +1136,13 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   await shoot(a.page, "single-component-en-light-desktop", a.page.locator('[data-path="factBox"]'));
   ok("a single component's title, list item and source were written as sets and list operations at their paths");
 
-  // 8c. A refused change: Ola edits in a changeset that is abandoned while the form is open. What he types next is
-  // refused for good: it stays in the form with what the core said, and nothing is lost or retried on its own.
+  // 8c. A refused change: Ola edits an article made in a changeset that is abandoned while the form is open. It is nowhere
+  // else, so what he types next is refused for good: it stays in the form with what the core said, and nothing is lost or
+  // retried on its own. (Where the entry is elsewhere too, the words go on there: m12bFlow.)
   const changeset = (await asOla("POST", "changesets", { title: "Pruning tweaks" })).id;
+  const tweak = (await asOla("POST", "entries", { type: "article", site: "main", locale: "en", changeset, fields: { slug: "pruning-tweaks", heading: "Pruning tweaks", publishedOn: "2026-12-14", kind: "guide", summary: "Small changes." } })).entry.id;
   const d = await open();
-  await d.page.goto(`${editorUrl(article)}&changeset=${changeset}`);
+  await d.page.goto(`${editorUrl(tweak)}&changeset=${changeset}`);
   await ready(d.page);
   await d.page.locator('[data-path="summary"] textarea').fill("A summary in the changeset.");
   await d.page.locator('[data-path="heading"] input').focus();

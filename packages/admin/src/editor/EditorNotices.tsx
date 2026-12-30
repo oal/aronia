@@ -25,6 +25,7 @@ export function StripNotices({
   model,
   type,
   from,
+  carrying = false,
   onDismissFrom,
 }: {
   lease: LeaseState;
@@ -35,6 +36,8 @@ export function StripNotices({
   type: TypeDef;
   /** The changeset that closed before what was typed here was saved, and whether the draft it went on in is a new one. */
   from: Carried | null;
+  /** It is on its way there: nothing the person has to fix. */
+  carrying?: boolean;
   onDismissFrom: () => void;
 }) {
   const i18n = useI18n();
@@ -89,7 +92,7 @@ export function StripNotices({
       ) : null}
       {from === null ? null : <CarriedNotice from={from.from} fresh={from.fresh} saved={!saving.unsaved} onClose={onDismissFrom} />}
       <MarkersNotice markers={session.markers} />
-      <UnsavedNotice session={session} model={model} type={type} />
+      {carrying ? null : <UnsavedNotice session={session} model={model} type={type} />}
     </>
   );
 }
