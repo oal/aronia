@@ -749,6 +749,7 @@ function Editor({
     type,
     target,
     readOnly,
+    takenBy: (lease.status === "takenOver" || lease.status === "other") && lease.holder ? holderName(lease.holder, t, adminClient) : null,
     announce,
     translation,
     checked,

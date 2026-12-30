@@ -98,7 +98,7 @@ function PickerOpen({ assets }: { assets?: boolean }) {
       <ScratchForm scratch={scratch}>
         {({ model }) =>
           assets ? (
-            <AssetPicker {...shared} model={model} types={["image"]} title="Choose an asset for Image" place={{ from: "reference", site: "main", locale: "en", required: false }} />
+            <AssetPicker {...shared} model={model} types={["image"]} title="Choose a picture for Image" place={{ from: "reference", site: "main", locale: "en", required: false }} />
           ) : (
             <EntryPicker {...shared} model={model} targets={["author", "article"]} title="Choose a speaker" />
           )

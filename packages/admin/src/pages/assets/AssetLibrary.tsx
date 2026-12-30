@@ -6,7 +6,7 @@
 // file. A field's picker (editor/AssetPicker.tsx) is the same list, whose assets are chosen instead of opened.
 import { keepPreviousData, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useContext, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useContext, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ToggleButton, ToggleButtonGroup } from "react-aria-components";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useSite, useApp, useWorkingIn } from "../../app.js";
@@ -14,11 +14,11 @@ import { AddToChangesetButton, SharedOnlyChip, sharedOnly } from "../../componen
 import { AssetThumb } from "../../components/assets.js";
 import { BarSlot, ShellContext } from "../../components/frame.js";
 import { Icon } from "../../components/icons.js";
-import { ListFiltersButton, ListPanel, PanelChoice, PanelSearch } from "../../components/ListPanel.js";
+import { ListFiltersButton, ListPanel, NothingMatches, PanelChoice, PanelSearch } from "../../components/ListPanel.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
-import { Button, CheckboxField, EmptyState, EntryStatusBadge, PageHeader, RelativeTime, SelectField, type Option } from "../../components/ui.js";
+import { Button, CheckboxField, EmptyState, EntryStatusBadge, Notice, PageHeader, RelativeTime, SelectField, type Option } from "../../components/ui.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
-import { assetTypes, sizeText, type MediaKind } from "../../model/assets.js";
+import { assetTypes, fileFormat, sizeText, type MediaKind } from "../../model/assets.js";
 import type { CreationPlace } from "../../model/create.js";
 import { typeLabel, type FormModel } from "../../model/form.js";
 import { actorName } from "../../model/review.js";
@@ -40,11 +40,31 @@ export interface UploadedAsset {
   title: string | null;
 }
 
+/** An asset's own button in a picker: a press chooses it, and never takes the choice back. */
+function choosing(choice: AssetChoice, item: AssetRow) {
+  const chosen = choice.chosen === item.id;
+  return {
+    type: "button" as const,
+    "aria-pressed": chosen,
+    onClick: () => choice.onChoose(item),
+    onDoubleClick: () => choice.onTake(item),
+    onKeyDown: (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || !chosen) return;
+      event.preventDefault();
+      if (!event.repeat) choice.onTake(item);
+    },
+  };
+}
+
 /** What makes the library a picker: its assets are chosen, not opened. */
 export interface AssetChoice {
   /** The chosen asset's id. */
   chosen: string | null;
   onChoose: (asset: AssetRow) => void;
+  /** A double press, or Enter on the chosen one: it is used at once. */
+  onTake: (asset: AssetRow) => void;
+  /** Nothing can be used now. */
+  blocked: boolean;
   /** A file uploaded here became an asset; `alone` when it was the only one. */
   onUploaded: (asset: UploadedAsset, alone: boolean) => void;
   onUse: (asset: UploadedAsset) => void;
@@ -159,7 +179,8 @@ export function AssetList({
     },
   });
   const upload = (files: readonly File[]) => {
-    added.current += files.length;
+    // Alone is alone among those still on their way: what finished before doesn't count.
+    added.current = (queue.busy ? added.current : 0) + files.length;
     queue.add(files);
   };
   const leaving = useUploadLeaveCheck(queue.busy && !choice, queue.cancel);
@@ -171,6 +192,9 @@ export function AssetList({
   const items = query.data?.pages.flatMap((p) => p.items) ?? [];
   const active = activeFilters(search);
   const view = search.view ?? "grid";
+  const clear = () => set(search.view ? { view: search.view } : {});
+  // Without a connection the search waits, and what the last one found is no answer to this one.
+  const lost = query.fetchStatus === "paused" && (query.isPending || query.isPlaceholderData);
 
   const onDragEnter = (event: DragEvent) => {
     if (!canUpload || !hasFiles(event)) return;
@@ -253,13 +277,11 @@ export function AssetList({
       <ListPanel
         name={t("assets.title")}
         active={active}
-        onClear={() => set(search.view ? { view: search.view } : {})}
+        onClear={clear}
         count={query.isSuccess && !query.isPlaceholderData ? count(items.length, query.hasNextPage) : null}
         alone={choice !== undefined}
       >
-        <PanelSearch label={t("assets.search")} value={search.q ?? ""} onChange={(q) => set({ ...search, q: q || undefined })} testId="asset-search">
-          <p className="panel-search-says">{t("assets.searchPlaceholder")}</p>
-        </PanelSearch>
+        <PanelSearch label={t("assets.search")} value={search.q ?? ""} onChange={(q) => set({ ...search, q: q || undefined })} testId="asset-search" />
         {choice && onlyImages ? null : (
           <PanelChoice label={t("assets.filter.media")} value={search.media ?? "any"} options={mediaOptions} onChange={(media) => set({ ...search, media: media === "any" ? undefined : media })} />
         )}
@@ -317,7 +339,7 @@ export function AssetList({
         onAnswer={queue.answer}
         renderDone={(item) =>
           !item.entry ? null : choice ? (
-            <Button size="sm" onPress={() => choice.onUse({ ...item.entry!, title: item.entry!.title ?? item.name })}>
+            <Button size="sm" isDisabled={choice.blocked} onPress={() => choice.onUse({ ...item.entry!, title: item.entry!.title ?? item.name })}>
               {t("picker.choose")}
             </Button>
           ) : (
@@ -338,15 +360,23 @@ export function AssetList({
           </div>
         </div>
       ) : null}
-      {query.isPending ? (
+      {lost ? (
+        <Notice tone="warning" role="status" title={t("editor.save.offline")} testId="assets-offline">
+          <p>{t("assets.offline")}</p>
+        </Notice>
+      ) : query.isPending || (query.isPlaceholderData && query.failureCount > 0) ? (
         <Loading label={t("common.loading")} />
       ) : query.isError ? (
         <ProblemNotice error={query.error} />
       ) : items.length === 0 ? (
         <div className="card">
-          <EmptyState icon="image" title={active > 0 ? t("assets.emptyFiltered") : t("assets.empty")}>
-            {canUpload && active === 0 ? <p>{t("assets.emptyHint")}</p> : null}
-          </EmptyState>
+          {active > 0 ? (
+            <NothingMatches icon="image" title={t("assets.emptyFiltered")} onClear={clear} text={choice ? undefined : search.q} />
+          ) : (
+            <EmptyState icon="image" title={t("assets.empty")}>
+              {canUpload ? t("assets.emptyHint") : null}
+            </EmptyState>
+          )}
         </div>
       ) : view === "grid" ? (
         <ul className="asset-grid" aria-label={t("assets.title")} aria-busy={query.isPlaceholderData} data-testid="asset-grid">
@@ -359,7 +389,7 @@ export function AssetList({
       ) : (
         <AssetTable items={items} {...shows} />
       )}
-      {query.hasNextPage ? (
+      {query.hasNextPage && !lost ? (
         <div className="load-more">
           <Button onPress={() => void query.fetchNextPage()} isDisabled={query.isFetchingNextPage}>
             {query.isFetchingNextPage ? t("common.loading") : t("assets.more")}
@@ -418,7 +448,7 @@ function AssetCard({ item, model, changeset, choice, onRestore, onAdd }: Shows &
       <span className="asset-card-text">
         <span className="asset-card-title">{title ?? t("entry.untitled")}</span>
         <span className="asset-card-facts">
-          <span className="asset-card-type">{item.asset?.mediaType ?? typeLabel(model, item.type)}</span>
+          <span className="asset-card-type">{fileFormat(item.asset?.mediaType, item.asset?.name) ?? typeLabel(model, item.type)}</span>
           {facts ? <span>{facts}</span> : null}
         </span>
         <span className="asset-card-meta">
@@ -448,7 +478,7 @@ function AssetCard({ item, model, changeset, choice, onRestore, onAdd }: Shows &
   }
   if (choice) {
     return (
-      <button type="button" className="asset-card" aria-pressed={choice.chosen === item.id} onClick={() => choice.onChoose(item)} data-testid="asset-card">
+      <button {...choosing(choice, item)} className="asset-card" data-testid="asset-card">
         {body}
       </button>
     );
@@ -502,7 +532,7 @@ function AssetTable({ items, model, changeset, choice, onRestore, onAdd }: Shows
                   {item.deleted ? (
                     <span className="cell-title">{titleOf(item) ?? t("entry.untitled")}</span>
                   ) : choice ? (
-                    <button type="button" className="cell-title asset-row-choice" aria-pressed={choice.chosen === item.id} onClick={() => choice.onChoose(item)}>
+                    <button {...choosing(choice, item)} className="cell-title asset-row-choice">
                       {titleOf(item) ?? t("entry.untitled")}
                     </button>
                   ) : (
@@ -522,7 +552,7 @@ function AssetTable({ items, model, changeset, choice, onRestore, onAdd }: Shows
               </td>
               <td data-label={t("assets.col.file")} className="cell-muted">
                 <span>{item.asset?.name ?? "—"}</span>
-                <span className="cell-detail">{item.asset?.mediaType ?? typeLabel(model, item.type)}</span>
+                <span className="cell-detail">{fileFormat(item.asset?.mediaType, item.asset?.name) ?? typeLabel(model, item.type)}</span>
               </td>
               <td data-label={t("assets.col.dimensions")} className="cell-muted">
                 {item.asset?.width && item.asset.height ? `${i18n.number(item.asset.width)} × ${i18n.number(item.asset.height)}` : "—"}

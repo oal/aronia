@@ -443,7 +443,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 ### The asset library and its picker
 - **Cards** (`.asset-card`) are 196 px or wider, two in a row on a phone: the thumbnail at 4:3, the name, the file's facts, the status. Grid or list is an icon pair at the head's end.
 - **The picker** (`.asset-picker`) covers the window with the library, its filters and a bar of its own: what the asset is for over what is chosen, Upload, Cancel, and **Use picture** as the
-  one filled button. A chosen card has a 2 px `--accent` line and its text on `--accent-soft`. On a phone the bar's words are over its buttons.
+  one filled button. While the field can't be written the bar says why in the choice's place, and Use picture is off. A chosen card has a 2 px `--accent` line and its text on `--accent-soft`. On a phone the bar's words are over its buttons.
 
 ### Inputs / Fields
 - **Style:** 40 px, 6 px, 1 px `--control-border`, white, 16 px text; label 15 px/600 above, description in `--text-2`,

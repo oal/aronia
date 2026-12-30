@@ -322,19 +322,19 @@ describe("global search", () => {
     expect(within(within(palette).getByRole("group", { name: "Go to" })).getAllByRole("option").map((o) => o.textContent)).toEqual([
       "Go to Today",
       "Go to Content",
-      "Go to Assets",
+      "Go to Media",
       "Go to Requests",
       "Go to People",
       "Go to Settings",
     ]);
     expect(await axeViolations()).toEqual([]);
-    fireEvent.change(input, { target: { value: "assets" } });
+    fireEvent.change(input, { target: { value: "media" } });
     await waitFor(() => expect(within(palette).queryByRole("group", { name: "Recent" })).toBeNull());
     const go = within(within(palette).getByRole("group", { name: "Go to" })).getAllByRole("option");
-    expect(go.map((o) => o.textContent)).toEqual(["Go to Assets"]);
+    expect(go.map((o) => o.textContent)).toEqual(["Go to Media"]);
     fireEvent.click(go[0]!);
     await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
-    await screen.findByRole("heading", { level: 1, name: "Assets" });
+    await screen.findByRole("heading", { level: 1, name: "Media" });
   });
 
   it("starts a new entry from its quick action", async () => {

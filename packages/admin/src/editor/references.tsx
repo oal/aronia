@@ -10,7 +10,7 @@ import { describeProblem } from "../api.js";
 import { AssetThumb, createAssetEntry, useThumbnail } from "../components/assets.js";
 import { uploadTarget } from "../model/create.js";
 import { SiteQuestion } from "../pages/assets/uploads.js";
-import { kindOf, sizeText, type FocalPoint } from "../model/assets.js";
+import { fileFormat, kindOf, sizeText, type FocalPoint } from "../model/assets.js";
 import { FocalPointPicker } from "./FocalPoint.js";
 import type { JsonValue } from "@aronia-cms/client";
 import { isSafeHref } from "@aronia-cms/richtext";
@@ -445,6 +445,7 @@ export function AssetEditor(p: FieldEditorProps) {
   const assetTypes = (p.field.targets.length > 0 ? p.field.targets : [...ctx.model.types.values()].filter((ty) => ty.assetKind !== null).map((ty) => ty.key)).filter(
     (key) => ctx.model.types.get(key)?.assetKind !== null,
   );
+  const onlyImages = assetTypes.every((key) => ctx.model.types.get(key)?.assetKind === "image");
   const { sites, ready } = useSite();
   // An uploaded file that waits for the person to say which site its asset belongs to. It waits for the value the field
   // had when the question was asked (`was`): any other value, whoever set it, drops it, so an answer never replaces
@@ -520,7 +521,7 @@ export function AssetEditor(p: FieldEditorProps) {
             <span className="ref-title">{name || t("entry.untitled")}</span>
             {file.data?.blob ? (
               <span className="muted">
-                {[file.data.blob.mediaType, file.data.blob.width && file.data.blob.height ? `${file.data.blob.width}×${file.data.blob.height}` : null].filter(Boolean).join(" · ")}
+                {[fileFormat(file.data.blob.mediaType, file.data.blob.name), file.data.blob.width && file.data.blob.height ? `${file.data.blob.width}×${file.data.blob.height}` : null].filter(Boolean).join(" · ")}
               </span>
             ) : null}
           </div>
@@ -550,7 +551,7 @@ export function AssetEditor(p: FieldEditorProps) {
           <Button size="sm" onPress={() => setOpen(true)} isDisabled={busy !== null}>
             {t("editor.asset.library")}
           </Button>
-          <FileButton label={t("editor.asset.upload")} disabled={busy !== null} onFile={(f) => void upload(f)} {...(assetTypes.every((k) => ctx.model.types.get(k)?.assetKind === "image") ? { accept: "image/*" } : {})} />
+          <FileButton label={t("editor.asset.upload")} disabled={busy !== null} onFile={(f) => void upload(f)} {...(onlyImages ? { accept: "image/*" } : {})} />
           {id ? (
             <Button
               size="sm"
@@ -588,7 +589,9 @@ export function AssetEditor(p: FieldEditorProps) {
         model={ctx.model}
         changeset={ctx.changeset}
         place={{ from: "reference", site: ctx.site, locale: ctx.locale, required: p.field.required }}
-        title={t("editor.asset.pickTitle", { label: p.label })}
+        title={t(onlyImages ? "editor.asset.pickPicture" : "editor.asset.pickFile", { label: p.label })}
+        readOnly={p.readOnly}
+        takenBy={ctx.takenBy ?? null}
         onPick={(entry) => {
           setAsking(null);
           ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });

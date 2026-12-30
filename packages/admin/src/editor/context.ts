@@ -57,6 +57,8 @@ export interface FormContextValue {
   sharedHint: boolean;
   /** Nothing can be written (someone else's lease, no permission). */
   readOnly: boolean;
+  /** Who took over editing, when that is why nothing can be written. */
+  takenBy?: string | null;
   /** The field that still takes text though the form is read-only: someone else took over while the person was writing in it. */
   goesOn: string | null;
   /** Fields whose permission the actor lacks (access.mine's readOnlyFields), read-only. */

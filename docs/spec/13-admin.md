@@ -667,7 +667,6 @@ A type's entries and one long level of the tree (`/admin/content?under=<page>`) 
 - **The filters are in the panel**, under Find in the place of the site's pages, which are one press away. They are a search in titles, status, language, who edited and the sort,
   with deleted for a type and the type for a level. They are in the address, so Back, a reload and a link keep them. How many are set is said right under the list's name, with **Clear filters**.
 - **Where nothing matches**, the filters can be cleared, and the words searched for with Find.
-- **The main action**, New, is in the bar.
 - **Below 1180 px the list comes first**, with **Search and filter** over it and the number that are set. The panel then has **Show the list**.
 - **A level's order** is the tree's. **Change the order** shows it as a tree to move pages in, and the way back keeps the filters.
 - **The title order follows the language's alphabet**, as `entries.find` does ([06](06-api.md#finding-entries)).
@@ -676,7 +675,7 @@ A type's entries and one long level of the tree (`/admin/content?under=<page>`) 
 ### Redirects
 
 The list of a type with `redirects` shows a site's redirects from `redirects.list` ([06](06-api.md#redirects)): those people made and, read-only, those that moved pages
-left. What an address does, what may be made and what may be published are the core's answers. The view has no rule about redirects.
+left. What an address does, what may be made and what may be published are the core's answers.
 
 - **The search and filters are in the panel**, as in every [list](#lists). The search filters by address and target. What reads as an address is also looked up with `redirects.check`: how it ends, under the box, and each step on the way over the list. Two redirects
   or more on the way to a page get a hint that the first could lead straight there. Where nothing answers, **Create redirect** opens the form with the address filled in,
@@ -688,10 +687,9 @@ left. What an address does, what may be made and what may be published are the c
 
 ## Assets
 
-The library is **Media** under Also on the site (`/admin/assets`).
+The library is **Media** (Filer) wherever a person reads its name, at `/admin/assets`.
 
-- **The library** is a grid or a list of asset entries on the stage, newest edit first. Its search and filters are in the panel and the address, as in every [list](#lists): kind of
-  file, type, status, deleted and who edited. The search is by title, an image's alt text. **Upload** is the main action, in the bar. Unpublished files have thumbnails too (`uploads.file`).
+- **The library** is a grid or a list of asset entries on the stage, newest edit first. Its search and filters are in the panel and the address, as in every [list](#lists). Unpublished files have thumbnails too (`uploads.file`).
 - **Upload** by choosing files or dropping them in, several at once (`uploads.create`, then an asset entry for each file where the tab's edits go). The type is the first whose
   `assetKind` matches the file. A refusal shows on its file with the core's reason; the rest go on. An upload can be
   cancelled, and then no asset is made. Leaving meanwhile asks first.
@@ -699,8 +697,8 @@ The library is **Media** under Also on the site (`/admin/assets`).
   In a field, the waiting file is dropped if the field's value changes meanwhile, so an answer never replaces what the person didn't see.
 - **An asset opens** with its file large on the stage, an image with its **focal point picker**, by pointer or keys. Its fields are in the drawer, open beside the file; on a phone the file comes first.
 - **Where used** lists the entries that use it (`entries.whereUsed`), in the form's layer.
-- **The picker** in a field is the library over the editor, which stays as it was. A press chooses an asset, and **Use picture** in its bar puts it in the field. A single file uploaded there is
-  used at once. The picture's `alt` is written beside it there, with how many places it goes to,
+- **The picker** in a field is the library over the editor, which stays as it was. A press chooses an asset, and **Use picture** in its bar, a double press or Enter puts it in the field. A single file uploaded there is
+  used at once, unless another is chosen. Nothing is written after Cancel, Escape or Back, which close it. The picture's `alt` is written beside it there, with how many places it goes to,
   and is part of the form's saving. A use's own text field comes first.
 - **An asset without a title goes by its file's name** everywhere.
 

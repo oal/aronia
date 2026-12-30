@@ -619,10 +619,10 @@ export async function sectionsTour({ browser, host, storageState, out, dev, open
     { name: "cs-schedule", path: `/admin/changesets/${open}`, act: "manage-schedule", dialog: true },
     { name: "cs-publish", path: `/admin/changesets/${open}`, act: "manage-publish", dialog: true },
     { name: "schema-plan", path: `/admin/schema/plans/${plan}`, ready: { en: "Schema plan", nb: "Skjemaplan" } },
-    { name: "assets", path: "/admin/assets", ready: { en: "Assets", nb: "Filer" } },
-    { name: "uploads", path: "/admin/assets", ready: { en: "Assets", nb: "Filer" }, upload: true },
+    { name: "assets", path: "/admin/assets", ready: { en: "Media", nb: "Filer" } },
+    { name: "uploads", path: "/admin/assets", ready: { en: "Media", nb: "Filer" }, upload: true },
     { name: "asset", path: `/admin/entries/${image}`, slider: true },
-    { name: "picker", path: `/admin/entries/${article}?locale=en&mode=edit`, picker: { en: "Choose from the library…", nb: "Velg fra biblioteket …" } },
+    { name: "picker", path: `/admin/entries/${article}?locale=en&mode=edit`, picker: { en: "Choose from Media…", nb: "Velg fra Filer …" } },
     { name: "people", path: "/admin/people", ready: { en: "People", nb: "Personer" } },
     { name: "people-invite", path: "/admin/people", button: { en: "Invite…", nb: "Inviter …" }, dialog: true },
     { name: "connections", path: "/admin/settings/connections", ready: { en: "Connections", nb: "Tilkoblinger" }, level: 2 },
@@ -1012,7 +1012,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   ok("an image uploaded in place became an asset entry and the lead image");
 
   // 5. The asset picker: the library of the field's asset types.
-  await a.page.locator('[data-path="hero"]').getByRole("button", { name: "Choose from the library…" }).click();
+  await a.page.locator('[data-path="hero"]').getByRole("button", { name: "Choose from Media…" }).click();
   const picker = a.page.getByTestId("entry-picker");
   await picker.getByText("An orchard at dusk").waitFor({ timeout: 15_000 });
   await check(a.page, a.errors, "asset picker (en, light, desktop)");
@@ -1387,7 +1387,7 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
     // between their rows (their tops move together with the inspector's scroll, so the difference is the layout).
     const rowGap = () => page.evaluate(() => document.querySelector('[data-path="body"]').getBoundingClientRect().top - document.querySelector('[data-path="hero"]').getBoundingClientRect().top);
     const rowGapBefore = await rowGap();
-    await clickShared(page, page.locator('[data-path="hero"]'), "Choose from the library…", "desktop hero");
+    await clickShared(page, page.locator('[data-path="hero"]'), "Choose from Media…", "desktop hero");
     const rowGapAfter = await rowGap();
     if (Math.abs(rowGapBefore - rowGapAfter) > 1) {
       fail(`desktop: the rich-text field below the shared field moved when it took focus (${rowGapBefore} -> ${rowGapAfter})`);
@@ -1419,7 +1419,7 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
     await page.waitForTimeout(500);
     const hero = page.locator('[data-path="hero"]');
     for (const where of ["center", "bottom"]) {
-      await clickShared(page, hero, "Choose from the library…", at, where, id !== entry);
+      await clickShared(page, hero, "Choose from Media…", at, where, id !== entry);
     }
     await shoot(page, `first-click-write-${name.split(" ")[0]}${device === "phone" ? "-phone" : ""}`);
     await page.getByTestId("write-chip-author").click();
@@ -4013,7 +4013,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
       await page.screenshot({ path: join(work, "library-failure.png"), fullPage: true });
       fail(`the library didn't list the assets: ${(await page.locator("main").innerText().catch(() => "")).slice(0, 600)}`);
     });
-    await page.getByRole("heading", { level: 1, name: lang === "nb" ? "Filer" : "Assets" }).waitFor({ timeout: 10_000 });
+    await page.getByRole("heading", { level: 1, name: lang === "nb" ? "Filer" : "Media" }).waitFor({ timeout: 10_000 });
     // Thumbnails come through the Authoring API as data URLs (the CSP allows data: images only).
     await until("the library's thumbnails didn't load", async () => (await page.locator(".asset-card img").count()) >= thumbs).catch(async (error) => {
       await page.screenshot({ path: join(work, "library-thumbs-failure.png"), fullPage: true });
@@ -4181,7 +4181,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
 
   // 5. The asset picker: thumbnails, an upload button, no Create new.
   await formReady(f.page);
-  await f.page.locator('[data-path="hero"]').getByRole("button", { name: "Choose from the library…" }).click();
+  await f.page.locator('[data-path="hero"]').getByRole("button", { name: "Choose from Media…" }).click();
   const picker = f.page.getByTestId("entry-picker");
   await picker.getByTestId("asset-grid").waitFor({ timeout: 15_000 });
   await until("the picker's thumbnails didn't load", async () => (await picker.locator(".asset-card img").count()) >= 4);
@@ -4206,7 +4206,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   const small = await open({ lang: "nb", theme: "dark", viewport: { width: 320, height: 640 } });
   await small.page.goto(`${host}/admin/entries/${article}?locale=en&mode=edit`);
   await formReady(small.page);
-  await small.page.locator('[data-path="hero"]').getByRole("button", { name: "Velg fra biblioteket …" }).click();
+  await small.page.locator('[data-path="hero"]').getByRole("button", { name: "Velg fra Filer …" }).click();
   await small.page.getByTestId("entry-picker").getByTestId("asset-card").first().waitFor({ timeout: 15_000 });
   await noSidewaysScroll(small.page, "the asset picker at 320 px");
   const rows = new Set(await small.page.locator(".asset-picker-bar button").evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().top))));
@@ -11007,6 +11007,13 @@ export async function phoneFlow({ browser, host, storageState, out, dev, passkey
   await openField(site.locator("figure.lead-image"), "Lead image");
   await surface.getByRole("button", { name: /^(Change|Choose|Replace)/ }).first().tap();
   const picker = page.getByTestId("entry-picker");
+  await picker.getByTestId("asset-grid").waitFor({ timeout: 15_000 });
+  // Back closes the picker, and the field, the page and its address stay.
+  const address = page.url();
+  await page.evaluate(() => history.back());
+  await picker.waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail("Back didn't close the picker"));
+  await until("Back in the picker left the page", () => page.url() === address, 20);
+  await surface.getByRole("button", { name: /^(Change|Choose|Replace)/ }).first().tap();
   await picker.getByTestId("asset-grid").waitFor({ timeout: 15_000 });
   await picker.getByTestId("list-filters").tap();
   await picker.getByTestId("asset-search").tap();

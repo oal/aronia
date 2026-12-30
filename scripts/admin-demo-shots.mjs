@@ -73,7 +73,7 @@ const shots = {
   media: {
     scene: "media",
     alt: "The asset library as a grid of images and files, with the search and the filters in the panel and Upload in the bar.",
-    pins: { upload: '[data-testid="asset-upload"]', filters: '[data-testid="list-panel"]', view: 'button[aria-label="List"]', status: "ul[aria-label='Assets'] > li:first-child >> text=Published" },
+    pins: { upload: '[data-testid="asset-upload"]', filters: '[data-testid="list-panel"]', view: 'button[aria-label="List"]', status: "ul[aria-label='Media'] > li:first-child >> text=Published" },
   },
   "media-list": {
     scene: "media-list",

@@ -3,6 +3,7 @@
 // the core's refusal on the file it refused), the focal point picker by keyboard (written through the form's patch),
 // where used (entries.whereUsed in the form's layer, paged), and the asset picker's thumbnails and upload. The admin
 // holds no rules: these check what it sends and how it shows what the host answers.
+import { onlineManager } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { accessOf, axeViolations, fakeHost, openDrawer, problem, renderAt, sizeWindow, type Answer, type Call, type Handler, type Json } from "./harness.js";
@@ -166,7 +167,8 @@ describe("the media library", () => {
     expect(cards.map((c) => c.querySelector(".asset-card-title")?.textContent)).toEqual(["A lake at dawn", "draft-photo.png", "Annual report"]);
     // An unpublished asset says so; a file that isn't an image shows its kind and extension.
     expect(within(cards[1]!).getByText("Not published")).toBeTruthy();
-    expect(within(cards[2]!).getByText("PDF")).toBeTruthy();
+    expect(cards[2]!.querySelector(".asset-card-type")?.textContent).toBe("PDF");
+    expect(cards[0]!.querySelector(".asset-card-type")?.textContent).toBe("JPEG");
     expect(within(cards[0]!).getByText(/1,600 × 1,067/)).toBeTruthy();
     expect(cards[0]!.getAttribute("href")).toBe(`/admin/entries/${A1}`);
     // Thumbnails come through the Authoring API (drafts' files too), cropped at the focal point.
@@ -185,7 +187,7 @@ describe("the media library", () => {
     expect(find.get("mediaType")).toBe("image/*");
     expect(find.get("status")).toBe("draft");
     expect(find.get("editedBy")).toBe("me");
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search assets" }), { target: { value: " lake " } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search media" }), { target: { value: " lake " } });
     await waitFor(() => expect(finds(h).some((c) => url(c).searchParams.get("q") === "lake")).toBe(true), { timeout: 2000 });
     fireEvent.click(screen.getByRole("radio", { name: "List" }));
     const table = await screen.findByTestId("asset-table");
@@ -225,7 +227,7 @@ describe("the media library", () => {
     const h = host((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: { id: CS, title: "Spring", state: "open", kind: "named" } } : undefined));
     await openLibrary(h);
     expect(url(finds(h)[0]!).searchParams.get("changeset")).toBe(CS);
-    expect(screen.getByText(/Assets in the active request/)).toBeTruthy();
+    expect(screen.getByText(/Media in the active request/)).toBeTruthy();
   });
 
   it("speaks Norwegian", async () => {
@@ -233,7 +235,7 @@ describe("the media library", () => {
     await openLibrary(h, "/admin/assets", ["nb-NO"]);
     expect(screen.getByRole("heading", { level: 1, name: "Filer" })).toBeTruthy();
     fireEvent.click(document.querySelector(".list-panel-back")!);
-    expect(within(await screen.findByTestId("also-on-site")).getByRole("link", { name: "Medier" })).toBeTruthy();
+    expect(within(await screen.findByTestId("also-on-site")).getByRole("link", { name: "Filer" })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
 });
@@ -614,7 +616,7 @@ describe("the asset picker", () => {
     const h = pickerHost();
     renderAt(`/admin/entries/${ARTICLE}`, h);
     const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
-    fireEvent.click(within(field).getByRole("button", { name: "Choose from the library…" }));
+    fireEvent.click(within(field).getByRole("button", { name: "Choose from Media…" }));
     const picker = await screen.findByTestId("entry-picker");
     const grid = await within(picker).findByTestId("asset-grid");
     const find = url(finds(h).at(-1)!).searchParams;
@@ -643,11 +645,11 @@ describe("the asset picker", () => {
     const h = pickerHost();
     renderAt(`/admin/entries/${ARTICLE}`, h);
     const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
-    const opener = within(field).getByRole("button", { name: "Choose from the library…" });
+    const opener = within(field).getByRole("button", { name: "Choose from Media…" });
     act(() => opener.focus());
     fireEvent.click(opener);
     const picker = await screen.findByTestId("entry-picker");
-    const search = await within(picker).findByRole("searchbox", { name: "Search assets" });
+    const search = await within(picker).findByRole("searchbox", { name: "Search media" });
     await waitFor(() => expect(document.activeElement).toBe(search));
     // Only pictures fit the field, and a deleted one can't be chosen: neither is asked about.
     expect(within(picker).queryByRole("radio", { name: "Images" })).toBeNull();
@@ -667,12 +669,12 @@ describe("the asset picker", () => {
     const h = pickerHost();
     renderAt(`/admin/entries/${ARTICLE}?mode=edit`, h);
     const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
-    fireEvent.click(within(field).getByRole("button", { name: "Choose from the library…" }));
+    fireEvent.click(within(field).getByRole("button", { name: "Choose from Media…" }));
     const picker = await screen.findByTestId("entry-picker");
     await within(picker).findByTestId("asset-grid");
     expect(within(picker).queryByRole("searchbox")).toBeNull();
     fireEvent.click(within(picker).getByTestId("list-filters"));
-    const search = await within(picker).findByRole("searchbox", { name: "Search assets" });
+    const search = await within(picker).findByRole("searchbox", { name: "Search media" });
     // Escape puts the filters away first, then the picker.
     fireEvent.keyDown(search, { key: "Escape" });
     await waitFor(() => expect(within(picker).queryByRole("searchbox")).toBeNull());
@@ -683,7 +685,7 @@ describe("the asset picker", () => {
     const h = pickerHost((call) => (pathOf(call) === `${BASE}/uploads` && call.method === "POST" ? { status: 201, body: stored(call.file!, "image/jpeg", "11".repeat(32)) } : undefined));
     renderAt(`/admin/entries/${ARTICLE}`, h);
     const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
-    fireEvent.click(within(field).getByRole("button", { name: "Choose from the library…" }));
+    fireEvent.click(within(field).getByRole("button", { name: "Choose from Media…" }));
     const picker = await screen.findByTestId("entry-picker");
     await within(picker).findByTestId("asset-grid");
     expect(within(picker).getByTestId("asset-file-input").getAttribute("accept")).toBe("image/*");
@@ -694,6 +696,159 @@ describe("the asset picker", () => {
     await waitFor(() => expect(h.calls.some((c) => c.method === "PATCH" && pathOf(c) === `${BASE}/entries/${ARTICLE}`)).toBe(true));
     const patch = h.calls.filter((c) => c.method === "PATCH").at(-1)!.body as { set: { [key: string]: Json } };
     expect(patch.set["hero"]).toEqual({ id: made(1), type: "image" });
+  });
+});
+
+describe("the asset picker, when something takes its time", () => {
+  const heroes = (h: ReturnType<typeof fakeHost>) => h.calls.filter((c) => c.method === "PATCH").map((c) => (c.body as { set?: { hero?: { id: string } | null } }).set?.hero?.id);
+  /** An answer that waits until it is let go. */
+  const held = () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    return { gate, release: async () => act(async () => { release(); await new Promise((r) => setTimeout(r, 50)); }) };
+  };
+  const open = async (h: ReturnType<typeof fakeHost>, search = "") => {
+    const { router } = renderAt(`/admin/entries/${ARTICLE}${search}`, h);
+    const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
+    fireEvent.click(within(field).getByRole("button", { name: "Choose from Media…" }));
+    const picker = await screen.findByTestId("entry-picker");
+    await within(picker).findByTestId("asset-grid");
+    return { picker, field, router };
+  };
+  const tile = (picker: HTMLElement, name: RegExp) => within(within(picker).getByTestId("asset-grid")).getByRole("button", { name });
+  const uploads = (gate?: Promise<void>, step: "upload" | "entry" = "upload"): Handler => async (call) => {
+    if (pathOf(call) === `${BASE}/uploads` && call.method === "POST") {
+      if (step === "upload") await gate;
+      return { status: 201, body: stored(call.file!, "image/jpeg", "11".repeat(32)) };
+    }
+    if (step === "entry" && pathOf(call) === `${BASE}/entries` && call.method === "POST") await gate;
+    return undefined;
+  };
+  const send = (picker: HTMLElement, ...names: string[]) => fireEvent.change(within(picker).getByTestId("asset-file-input"), { target: { files: names.map((n) => new File(["x"], n, { type: "image/jpeg" })) } });
+  const closed = () => waitFor(() => expect(screen.queryByTestId("entry-picker")).toBeNull());
+
+  it("keeps a choice pressed twice, and uses it at a double press or at Enter", async () => {
+    const h = pickerHost();
+    const { picker, field } = await open(h);
+    const lake = tile(picker, /A lake at dawn/);
+    fireEvent.click(lake);
+    fireEvent.click(lake);
+    expect(lake.getAttribute("aria-pressed")).toBe("true");
+    // Held down, the Enter that chose it doesn't use it too.
+    fireEvent.keyDown(lake, { key: "Enter", repeat: true });
+    expect(screen.getByTestId("entry-picker")).toBeTruthy();
+    fireEvent.keyDown(lake, { key: "Enter" });
+    await closed();
+    await waitFor(() => expect(field.querySelector(".ref-title")?.textContent).toBe("A lake at dawn"));
+
+    fireEvent.click(within(field).getByRole("button", { name: "Choose from Media…" }));
+    const again = await screen.findByTestId("entry-picker");
+    await within(again).findByTestId("asset-grid");
+    fireEvent.doubleClick(tile(again, /draft-photo\.png/));
+    await closed();
+    await waitFor(() => expect(heroes(h).at(-1)).toBe(A2));
+  });
+
+  for (const step of ["upload", "entry"] as const) {
+    it(`writes nothing after Cancel, though the ${step === "upload" ? "file" : "file's entry"} is answered later`, async () => {
+      const slow = held();
+      const h = pickerHost(uploads(slow.gate, step));
+      const { picker, field } = await open(h);
+      send(picker, "pier.jpg");
+      const on = step === "upload" ? `${BASE}/uploads` : `${BASE}/entries`;
+      await waitFor(() => expect(h.calls.some((c) => c.method === "POST" && pathOf(c) === on)).toBe(true));
+      fireEvent.click(within(picker).getByRole("button", { name: "Cancel" }));
+      await closed();
+      // Opened again, and another chosen: the late answer has nothing to do with this one either.
+      fireEvent.click(within(field).getByRole("button", { name: "Choose from Media…" }));
+      const again = await screen.findByTestId("entry-picker");
+      await within(again).findByTestId("asset-grid");
+      await slow.release();
+      expect(screen.getByTestId("entry-picker")).toBeTruthy();
+      expect(heroes(h)).toEqual([]);
+    });
+  }
+
+  it("leaves a picture chosen while a file uploads, with the file in the list to choose", async () => {
+    const slow = held();
+    const h = pickerHost(uploads(slow.gate));
+    const { picker } = await open(h);
+    send(picker, "pier.jpg");
+    fireEvent.click(tile(picker, /A lake at dawn/));
+    await slow.release();
+    const choose = await within(within(picker).getByTestId("upload-list")).findByRole("button", { name: "Choose" });
+    expect(within(picker).getByTestId("picker-chosen").textContent).toBe("A lake at dawn");
+    expect(heroes(h)).toEqual([]);
+    fireEvent.click(choose);
+    await closed();
+    await waitFor(() => expect(heroes(h)).toEqual([made(1)]));
+  });
+
+  it("uses a file sent alone after others were sent together", async () => {
+    const h = pickerHost(uploads());
+    const { picker } = await open(h);
+    send(picker, "one.jpg", "two.jpg");
+    await waitFor(() => expect(within(picker).getAllByRole("button", { name: "Choose" })).toHaveLength(2));
+    send(picker, "three.jpg");
+    await closed();
+    await waitFor(() => expect(heroes(h)).toEqual([made(3)]));
+  });
+
+  it("writes nothing after Cancel while a draft is added to the request", async () => {
+    const slow = held();
+    const h = pickerHost(async (call) => {
+      if (pathOf(call) === `${BASE}/changesets/${CS}`) return { status: 200, body: { id: CS, title: "Spring", state: "open", kind: "named" } };
+      if (pathOf(call) === `${BASE}/entries` && call.method === "GET") return { status: 200, body: { items: [row(A2, "The pier", "image", file("bb".repeat(32), "pier.png", "image/png"), { status: "unpublished", layer: "shared" })], next: null } };
+      if (pathOf(call).startsWith(`${BASE}/changesets/${CS}/entries`)) {
+        await slow.gate;
+        return { status: 200, body: { entry: articleEntry(), warnings: [] } };
+      }
+      return undefined;
+    });
+    const { picker } = await open(h, `?changeset=${CS}`);
+    fireEvent.click(tile(picker, /The pier/));
+    fireEvent.click(within(picker).getByTestId("picker-use"));
+    await waitFor(() => expect(h.calls.some((c) => pathOf(c).startsWith(`${BASE}/changesets/${CS}/entries`))).toBe(true));
+    fireEvent.click(within(picker).getByRole("button", { name: "Cancel" }));
+    await closed();
+    await slow.release();
+    expect(heroes(h)).toEqual([]);
+  });
+
+  it("says in its bar who took over editing, and keeps the choice without using it", async () => {
+    let taken = false;
+    const h = pickerHost((call) =>
+      taken && pathOf(call) === `${BASE}/entries/${ARTICLE}/leases`
+        ? { status: 200, body: { entry: ARTICLE, locale: null, changeset: null, held: false, lease: { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari Nordmann", locale: null, layer: null, acquiredAt: "2026-11-29T10:00:00Z", expiresAt: "2026-11-29T10:02:00Z" }, takenOver: true, renewAfter: 30 } }
+        : undefined,
+    );
+    const { picker } = await open(h);
+    await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${ARTICLE}/leases`)).toBe(true));
+    const lake = tile(picker, /A lake at dawn/);
+    fireEvent.click(lake);
+    taken = true;
+    fireEvent(window, new Event("online"));
+    await waitFor(() => expect(within(picker).getByTestId("picker-chosen").textContent).toBe("Kari Nordmann took over editing. Nothing can be put in the field now."));
+    expect(within(picker).getByTestId("picker-use").hasAttribute("disabled")).toBe(true);
+    fireEvent.doubleClick(lake);
+    expect(screen.getByTestId("entry-picker")).toBeTruthy();
+    expect(lake.getAttribute("aria-pressed")).toBe("true");
+    expect(heroes(h)).toEqual([]);
+  });
+
+  it("says that the connection is gone in place of pictures the search didn't find, and searches again after", async () => {
+    const h = pickerHost();
+    const { picker } = await open(h);
+    act(() => onlineManager.setOnline(false));
+    try {
+      fireEvent.change(within(picker).getByRole("searchbox"), { target: { value: "pier" } });
+      expect((await within(picker).findByTestId("assets-offline")).textContent).toContain("No connection");
+      expect(within(picker).queryByTestId("asset-grid")).toBeNull();
+    } finally {
+      act(() => onlineManager.setOnline(true));
+    }
+    await within(picker).findByTestId("asset-grid");
+    expect(url(finds(h).at(-1)!).searchParams.get("q")).toBe("pier");
   });
 });
 
@@ -793,7 +948,7 @@ describe("uploads of an asset type limited to sites", () => {
 
 describe("an upload in an asset field that asks for its site", () => {
   const choose = async (field: HTMLElement, tile: RegExp) => {
-    fireEvent.click(within(field).getByRole("button", { name: "Choose from the library…" }));
+    fireEvent.click(within(field).getByRole("button", { name: "Choose from Media…" }));
     const grid = await within(await screen.findByTestId("entry-picker")).findByTestId("asset-grid");
     fireEvent.click(within(grid).getByRole("button", { name: tile }));
     fireEvent.click(screen.getByTestId("picker-use"));

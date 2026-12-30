@@ -52,6 +52,33 @@ export function extensionOf(name: string | null | undefined): string | null {
   return name && dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toUpperCase() : null;
 }
 
+const FORMATS: { readonly [mediaType: string]: string } = {
+  "image/jpeg": "JPEG",
+  "image/svg+xml": "SVG",
+  "image/x-icon": "ICO",
+  "image/vnd.microsoft.icon": "ICO",
+  "audio/mpeg": "MP3",
+  "audio/mp4": "M4A",
+  "video/quicktime": "MOV",
+  "text/plain": "TXT",
+  "application/msword": "Word",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "Word",
+  "application/vnd.ms-excel": "Excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "Excel",
+  "application/vnd.ms-powerpoint": "PowerPoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "PowerPoint",
+};
+
+/** A file's format as people name it (JPEG, PDF, Word): by its media type, else by its name; null when neither says. */
+export function fileFormat(mediaType: string | null | undefined, name?: string | null): string | null {
+  const known = mediaType ? FORMATS[mediaType] : undefined;
+  if (known) return known;
+  const [top, sub] = mediaType?.split("/") ?? [];
+  // `image/png` says it itself; `application/octet-stream` and the vendors' own names don't.
+  if (sub && /^[a-z0-9]{2,5}$/.test(sub) && top !== "text") return sub.toUpperCase();
+  return extensionOf(name) ?? (sub && /^[a-z0-9]{2,5}$/.test(sub) ? sub.toUpperCase() : null);
+}
+
 /** A focal point within the image, each coordinate from 0 (left, top) to 1 (right, bottom). */
 export interface FocalPoint {
   x: number;
