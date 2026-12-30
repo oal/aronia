@@ -409,7 +409,7 @@ operation ends, if the content hash no longer matches an approval, the changeset
 step is recorded and `changeset.approvalDropped` is emitted; publishing it then answers `conflict`/`approvalStale` until
 someone approves it again. A change to its content that isn't a write into it drops an approval the same way:
 another publish rebasing its drafts (a field the publish set to the draft's value leaves the draft) and a schema plan
-rewriting them; nobody becomes an author by it. So do direct writes to the shared state publishing applies, which the content hash below covers, also when a cascade
+rewriting them; nobody becomes an author by it. So do direct writes to the shared state the content hash below covers, also when a cascade
 reaches a descendant. A
 checkpoint (`drafts.checkpoint`) writes no content, meets no edit lease and drops nothing. An approval counts
 for its changeset's current content hash only, after the last rejection or drop, and only while its approver can still
