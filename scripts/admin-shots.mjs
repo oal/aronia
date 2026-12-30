@@ -9896,12 +9896,13 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
     await a.waitForTimeout(250);
     const wrong = await a.evaluate(() => {
       const bar = document.querySelector('[data-testid="bar"]');
-      const shown = [...bar.querySelectorAll(".bar-panel, .crumb-current, .review-bar > *, .working-button, .review-says, .bar-action > button, .bar-action > .button")].map((el) => ({ name: el.className, box: el.getBoundingClientRect() })).filter(({ box }) => box.width > 1);
+      const shown = [...bar.querySelectorAll(".bar-panel, .crumb-current, .review-bar > *, .working-button, .review-says, .bar-action > button, .bar-action > .button")].map((el) => ({ name: el.className, box: el.getBoundingClientRect(), cut: [el, ...el.querySelectorAll("*")].some((x) => getComputedStyle(x).textOverflow === "ellipsis" && x.scrollWidth > x.clientWidth) })).filter(({ box }) => box.width > 1);
       const out = [];
       if (bar.scrollWidth > bar.clientWidth) out.push(`it is ${bar.scrollWidth} px in ${bar.clientWidth}`);
-      for (const { name, box } of shown) {
+      for (const { name, box, cut } of shown) {
         if (box.right > innerWidth + 1) out.push(`${name} ends at ${box.right}`);
-        if (/working-button/.test(name) && box.width < 90) out.push(`the switch is ${box.width} px`);
+        // A short name (Draft) may make it narrower, as long as all of it shows.
+        if (/working-button/.test(name) && box.width < 90 && cut) out.push(`the switch is ${box.width} px`);
       }
       for (const [n, x] of shown.entries()) for (const y of shown.slice(n + 1)) if (x.box.left < y.box.right - 1 && y.box.left < x.box.right - 1 && x.box.top < y.box.bottom - 1 && y.box.top < x.box.bottom - 1) out.push(`${x.name} is over ${y.name}`);
       return { size: bar.dataset.size, out };
