@@ -321,13 +321,21 @@ internal sealed class PlanChecker
                 _otherChangesets[row.Id] = row;
             }
         }
+        // Entries in a changeset a corrected plan may replace are as good as left behind: applying abandons it first.
+        // The candidates are the entries the plan creates or upserts by id, as PlanExecutor.ApplyAsync finds them.
+        var candidates = PlanExecutor.CreateIds(_plan, key => _names.IdOf(key), skipUnresolved: true);
+        var replaceable = candidates.Count > 0
+            ? await FailedRunChangesets.FindAsync(_ctx, candidates, _layer, _ct).ConfigureAwait(false)
+            : [];
         foreach (var (id, head) in _storedHeads)
         {
             if (head.CreatedIn is { } createdIn && createdIn != _layer)
             {
-                if (!_otherChangesets.TryGetValue(createdIn, out var other) || other.State is ChangesetStates.Abandoned or ChangesetStates.Published)
+                if (!_otherChangesets.TryGetValue(createdIn, out var other)
+                    || other.State is ChangesetStates.Abandoned or ChangesetStates.Published
+                    || replaceable.Contains(createdIn))
                 {
-                    // Left in an abandoned or published changeset: apply removes it and creates the entry afresh.
+                    // Left in an abandoned, published or replaceable changeset: apply removes it and creates the entry afresh.
                     _leftBehind.Add(id);
                 }
                 else

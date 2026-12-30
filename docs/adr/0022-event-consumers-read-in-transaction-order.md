@@ -82,7 +82,11 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    (`PlanExecutor.ApplyAsync`), and a run's chunk does the same (`ApplyStepsAsync`); so no other
    write into the changeset holds an entry, placement or layer lock in it, and its state is checked under the lock. (A move in
    the shared draft, a direct publish and a schema plan can take its layer's lock without it; they come before or after the plan's.)
-   A plan with a new changeset needs no lock on it, since no other transaction sees it. A transaction over very many entries takes the covering
+   A plan with a new changeset needs no lock on it, since no other transaction sees it. A plan that names a changeset and replaces the
+   untouched changeset of a failed or cancelled run (`FailedRunChangesets`) locks its named changeset and those candidates together,
+   exclusively, in id order, after the publish lock (when it publishes) and before any entry locks, so two plans locking the same
+   changesets can't deadlock; it locks all their entries together with its own in one call. A run's worker locks the changeset rows
+   it replaces in id order before its first chunk, and locks their entries in one call. A transaction over very many entries takes the covering
    lock exclusively instead of a lock per entry ([below](#many-entries-179)). Whatever publishes takes the publish lock before its
    entries, a plan with `publish: true` included; the Postgres store refuses the publish lock after entry locks. A due
    moment takes the publish lock, then a due changeset's lock, then the entries it changes together with the due
