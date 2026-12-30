@@ -14,8 +14,8 @@ import type { BarMenuItem, BarMenuPage } from "../components/BarMenu.js";
 import { BarSlot, useBreadcrumbs, useCompactBar, useOnStage } from "../components/frame.js";
 import { Icon } from "../components/icons.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
-import { Button, SelectField } from "../components/ui.js";
-import { useWorkingChangeset, useWorkingState } from "../components/WorkingIn.js";
+import { Button, Notice, SelectField } from "../components/ui.js";
+import { useReadChangeset, useWorkingChangeset, useWorkingState } from "../components/WorkingIn.js";
 import { EntryActionDialog, type EntryAction } from "../pages/content/EntryActions.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { isObject, topField, type JsonObject } from "../model/diff.js";
@@ -26,7 +26,7 @@ import { getAt, isWithin, pathOf, same } from "../model/patch.js";
 import { titleOf } from "../model/title.js";
 import { hasRichText, placeToWrite } from "../model/writing.js";
 import { useEntryCheck, type FoundProblem } from "./check.js";
-import { readAgain, useCarryOn } from "./carryOn.js";
+import { neverPublished, onlyIn, readAgain, useCarryOn } from "./carryOn.js";
 import { CheckpointDialog } from "./CheckpointDialog.js";
 import { FormContext, type ChangedFields, type TranslationView } from "./context.js";
 import { useCaretWish, writeAt } from "./caret.js";
@@ -61,7 +61,7 @@ import { ToolsInField } from "./richtext/toolsSlot.js";
 import { revealPath } from "./reveal.js";
 import type { EditorMode, EditorSearch } from "./search.js";
 import { FormSaving } from "./saving.js";
-import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type PlacedProblem } from "./session.js";
+import { EditorSession, REFRESH_MS, isTransient, type Entry, type EditorTarget, type PlacedProblem } from "./session.js";
 import { fieldWords, placeField } from "./surface/fieldPlace.js";
 import { FieldSurface, useFieldDrawer, type OpenField, type SurfaceControl } from "./surface/FieldSurface.js";
 import { useSecondPress } from "./surface/secondPress.js";
@@ -76,7 +76,7 @@ import { useReleasedToast } from "./publish/released.js";
 import { Toast } from "../components/Toast.js";
 import { rightsFor, writes } from "../model/rights.js";
 import { RequestReviewDialog } from "../pages/changeset/ChangesetActions.js";
-import { changesEntry, wasSent } from "../model/review.js";
+import { takesEntry } from "../model/review.js";
 import { siteAddress } from "../model/site.js";
 import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
 import { rememberRecent } from "../model/recent.js";
@@ -103,13 +103,14 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     (mode: EditorMode) => void navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), ...(changeset ? { changeset } : {}), mode } }),
     [navigate, id, search.locale, changeset],
   );
-  /** The entry and changeset let in: the person chose the changeset here, or the entry was found to be right there. */
+  /** The entry and changeset whose form is open, or was found to be right there. */
   const admitted = useRef<string | null>(null);
   // The open form went on in the shared draft as its changeset closed: the same form, while the address follows it there.
   const [carried, setCarried] = useState<{ id: string; locale: string | null; from: string; key: string; generation: number; now: Entry } | null>(null);
   // The address and the working-in switch agree: opening an entry while the tab works in a changeset opens it there; a
   // link into a changeset (a review's) makes the tab work in it; switching in the header moves the form.
   const seen = useRef<{ url: string | null; working: string | null } | null>(null);
+  const openId = useRef<string | null>(null);
   useEffect(() => {
     const before = seen.current;
     seen.current = { url: changeset, working: working.changeset };
@@ -124,7 +125,9 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     } else if (before.working !== working.changeset && working.changeset !== changeset) {
       // Not let in: the entry opens in the shared draft as it was asked for.
       const opening = changeset !== null && admitted.current !== `${id}|${changeset}`;
-      if (working.changeset !== null) admitted.current = `${id}|${working.changeset}`;
+      // The person chose the changeset with this page open.
+      const choice = working.chosen.current;
+      if (choice !== null && choice.changeset === working.changeset && choice.entry === null) choice.entry = openId.current;
       go(working.changeset, opening ? search : undefined);
     }
     else if (before.url !== changeset && changeset !== working.changeset) working.follow(changeset);
@@ -140,13 +143,38 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     refetchOnWindowFocus: false,
     gcTime: 0,
   });
+  useLayoutEffect(() => {
+    if (entry.data) openId.current = entry.data.id;
+  }, [entry.data]);
   // An entry opened in a changeset that was sent, and that isn't in it, opens in the shared draft instead: typing never adds
-  // to what an editor was asked about. What was read before is read again before the tab leaves for it.
-  const { data: sent, isError: unread } = useWorkingChangeset();
-  const { stepOut } = working;
+  // to what an editor was asked about. What was read before is read again before the tab leaves for it. Where the changeset
+  // can't be read, nothing opens in it. (An answer from before that lets it in is checked again before the first write.)
+  const { data: sent, isError: unread, refetch: readSent } = useWorkingChangeset();
+  const readChangeset = useReadChangeset();
+  const { stepOut, chosen } = working;
+  const access = useAccess();
   const openedId = settled ? (entry.data?.id ?? null) : null;
   const layerKey = `${id}|${changeset}`;
-  const belongs = changeset === null || admitted.current === layerKey || unread || (sent !== undefined && openedId !== null && (!wasSent(sent) || changesEntry(sent, openedId)));
+  // An entry that only a changeset has is empty in the shared draft: it opens where it is.
+  const maybeEmpty = changeset === null && settled && entry.data !== undefined && neverPublished(entry.data) && mayRun(access.data, "drafts.list");
+  const drafts = useQuery({
+    queryKey: ["editor-drafts", openedId],
+    queryFn: () => api.call("drafts.list", { entry: openedId! }),
+    enabled: maybeEmpty,
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
+    retry: false,
+    refetchInterval: (query) => (query.state.status === "error" && isTransient(query.state.error) ? REFRESH_MS / 6 : false),
+  });
+  const only = maybeEmpty && drafts.data ? onlyIn(drafts.data.items, entry.data?.locale ?? null) : null;
+  const draftsUnread = maybeEmpty && drafts.isError && isTransient(drafts.error);
+  const belongs =
+    changeset === null
+      ? !access.isPending && (!maybeEmpty || (only === null && (drafts.data !== undefined || (drafts.isError && !draftsUnread))))
+      : admitted.current === layerKey || (sent !== undefined && openedId !== null && takesEntry(sent, openedId, chosen.current));
+  useEffect(() => {
+    if (only !== null) void navigate({ to: "/entries/$id", params: { id }, search: { ...search, changeset: only }, replace: true });
+  }, [only]);
   const [, setRead] = useState(0);
   useEffect(() => {
     if (openedId === null || changeset === null) return;
@@ -156,22 +184,21 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     }
     if (sent === undefined) return;
     let live = true;
-    const admit = () => {
-      admitted.current = layerKey;
-      setRead((n) => n + 1);
-    };
-    void queries.fetchQuery({ queryKey: ["changeset", changeset, "get"], queryFn: () => api.call("changesets.get", { changeset }), staleTime: 0 }).then(
+    void readChangeset(changeset).then(
       (now) => {
         if (!live) return;
-        if (!wasSent(now) || changesEntry(now, openedId)) admit();
-        else stepOut(now);
+        if (takesEntry(now, openedId, chosen.current)) {
+          admitted.current = layerKey;
+          setRead((n) => n + 1);
+        } else stepOut(now);
       },
-      () => (live ? admit() : undefined),
+      // Sent when it was read last.
+      () => (live ? stepOut(sent) : undefined),
     );
     return () => {
       live = false;
     };
-  }, [api, queries, openedId, changeset, belongs, layerKey, sent === undefined, stepOut]);
+  }, [readChangeset, openedId, changeset, belongs, layerKey, sent === undefined, stepOut, chosen]);
   const [generation, setGeneration] = useState(0);
   // After a discard: the draft as it is now, in a new form (what the old one held is gone with the draft).
   const reload = useCallback(async () => {
@@ -235,7 +262,7 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   const sayAsked = async (released: Released) => {
     if (released.kind !== "asked") return;
     try {
-      stepOut(await api.call("changesets.get", { changeset: released.changeset.id }));
+      if (!stepOut(await readChangeset(released.changeset.id))) toast.say(released);
     } catch {
       toast.say(released);
     }
@@ -264,7 +291,7 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     const route = at.find((r) => r.locale === shown?.locale) ?? at[0];
     toast.say({ kind: "published", entries: result.entries.map((e) => e.entry), live: result.entries.length, pages: result.entries.every((e) => e.routes.length > 0), page: route ? siteAddress(sites, route) : null });
   });
-  useDocumentTitle(entry.data?.sys.title ?? (entry.isPending ? null : t("editor.title")));
+  useDocumentTitle((only === null ? entry.data?.sys.title : null) ?? (entry.isPending ? null : t("editor.title")));
   // The palette's Recent group: the entries this person opened last in this browser, each in its layer.
   const opened = belongs ? entry.data : undefined;
   const userId = useSessionInfo()?.user.id ?? null;
@@ -289,6 +316,21 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
         <p>
           <Link to="/">{t("notFound.home")}</Link>
         </p>
+      </div>
+    );
+  }
+  const unreadable = settled && !goesOn && !belongs && (changeset === null ? draftsUnread : unread && sent === undefined);
+  if (unreadable) {
+    return (
+      <div className="page-stack" data-testid="layer-unread">
+        <Notice tone="warning" role="alert" title={t(changeset === null ? "editor.unread.title" : "editor.unread.changeset")}>
+          <p>{t("editor.unread.text")}</p>
+        </Notice>
+        <div className="buttons">
+          <Button variant="primary" onPress={() => void (changeset === null ? drafts.refetch() : readSent())}>
+            {t("common.retry")}
+          </Button>
+        </div>
       </div>
     );
   }
@@ -402,9 +444,10 @@ function Editor({
   const adminClient = useAdminClient();
   const navigate = useNavigate();
   const working = useWorkingIn();
+  const readChangeset = useReadChangeset();
   const frame = useEditorFrame();
   const { channel, announce, setChrome, drawer, away } = frame;
-  const [session] = useState(() => new EditorSession(api, target, initial, { ...sessionOptions(model, type), me: auth.info?.user.id ?? null, lostNote: t("conflict.lostNote") }));
+  const [session] = useState(() => new EditorSession(api, target, initial, { ...sessionOptions(model, type), takes: async (changeset, id) => takesEntry(await readChangeset(changeset), id, id === target.entry ? working.chosen.current : null), me: auth.info?.user.id ?? null, lostNote: t("conflict.lostNote") }));
   const [saving] = useState(() => new FormSaving(api, { session, model, type }));
   useSyncExternalStore(saving.subscribe, saving.getVersion, saving.getVersion);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
@@ -1126,6 +1169,7 @@ function Editor({
   const approval = useApproval(target.changeset);
   // In the shared draft: what is on its way to the site from a changeset.
   const sentWork = useSentWork(target);
+  const sentHere = sentWork.find((w) => w.elsewhere.length === 0);
   const theirRequest = approval?.mine === true && approval.state !== "returned" && (publishAction === null || (approval.state === "waiting" && !publishesDirectly(access.data, sys.site, type.key)));
   // In a changeset nobody is asked about yet, or that was sent back: asking is what is left for someone who can't publish it.
   const asks =
@@ -1163,7 +1207,7 @@ function Editor({
             : publishAction === null
               ? null
               : nothing
-                ? { kind: "nothing", ...(sentWork.length > 0 ? { says: SENT_WORDS[sentWork[0]!.state] } : {}) }
+                ? { kind: "nothing", ...(sentHere ? { says: SENT_WORDS[sentHere.state] } : {}) }
                 : {
                     kind: "publish",
                     label: publishAction === "changeset" ? t("publish.changeset.open") : publishAction === "request" ? t("publish.request.open") : t("publish.entry.open"),
@@ -1391,9 +1435,9 @@ function Editor({
         changeset={target.changeset}
         page={type.hasRoute}
         onClose={() => setEntryAction(null)}
-        onDone={(action, result) => {
+        onDone={(action, result, into) => {
           announce(t("content.action.done", { title }));
-          if (action === "duplicate") void navigate({ to: "/entries/$id", params: { id: result.entry.id }, search: { ...(target.locale ? { locale: target.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}), mode: "edit" } });
+          if (action === "duplicate") void navigate({ to: "/entries/$id", params: { id: result.entry.id }, search: { ...(target.locale ? { locale: target.locale } : {}), ...(into ? { changeset: into } : {}), mode: "edit" } });
           else if (action === "delete") void navigate({ to: "/content" });
           else void onReload();
         }}

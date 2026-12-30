@@ -16,7 +16,6 @@ import { Icon, type IconName } from "../../components/icons.js";
 import { sharedOnly, useAddToChangeset } from "../../components/sharedDraft.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Button, EmptyState, Notice } from "../../components/ui.js";
-import { useLayerFor } from "../../components/WorkingIn.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
 import { useStaged, useStagedTitle } from "../../components/frame.js";
@@ -136,7 +135,6 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
   const [notice, setNotice] = useState<Said | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const flow = useMoveConfirmation();
-  const layerFor = useLayerFor();
   const adding = useAddToChangeset(scope.changeset);
   const treeRef = useRef<HTMLDivElement>(null);
   /** The row to focus once it shows; `id` is null until it is known which. */
@@ -857,7 +855,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
         action={pending?.kind === "action" ? pending.action : null}
         entry={pendingNode?.id ?? ""}
         title={titleOf(pendingNode)}
-        changeset={layerFor(scope.changeset, pendingNode?.id ?? null)}
+        changeset={scope.changeset}
         page
         onClose={() => setPending(null)}
         onDone={(action, result) => {

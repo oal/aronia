@@ -14,6 +14,7 @@ import { FocalPointPicker } from "./FocalPoint.js";
 import type { JsonValue } from "@aronia-cms/client";
 import { isSafeHref } from "@aronia-cms/richtext";
 import { useApp, useSite } from "../app.js";
+import { useNewLayer } from "../components/WorkingIn.js";
 import { Icon } from "../components/icons.js";
 import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -441,6 +442,7 @@ export function AssetEditor(p: FieldEditorProps) {
   latest.current = id;
   // Where the focus goes when the question goes away with its buttons.
   const box = useRef<HTMLDivElement>(null);
+  const newLayer = useNewLayer();
   const create = async (name: string, blob: Parameters<typeof createAssetEntry>[2], pickedSite: string | null, was: string | null = null) => {
     const target = uploadTarget({
       model: ctx.model,
@@ -457,7 +459,7 @@ export function AssetEditor(p: FieldEditorProps) {
       ctx.announce(t("assets.upload.askSite", { name }));
       return;
     }
-    const entry = await createAssetEntry(api, ctx.model, blob, { target, changeset: ctx.changeset });
+    const entry = await createAssetEntry(api, ctx.model, blob, { target, changeset: (await newLayer(ctx.changeset, null, ctx.session.target.entry)).changeset });
     ctx.titles.remember(entry.entry.id, { title: entry.entry.sys.title ?? blob.name, type: target.type, url: entry.entry.sys.address ?? null });
     // The field may have changed while an answered file's entry was made: the newer value stays.
     if (pickedSite === null || latest.current === was) {

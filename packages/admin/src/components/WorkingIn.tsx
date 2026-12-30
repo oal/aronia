@@ -6,11 +6,11 @@
 // It holds no rule: whether a changeset takes a write is the core's answer to the write.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useId, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { Button as AriaButton, Dialog, Heading, Menu, MenuItem, MenuSection, MenuTrigger, Modal, ModalOverlay, Popover, Separator, type Selection } from "react-aria-components";
-import { mayRun, useAccess, useApp, useWorkingIn } from "../app.js";
+import { mayRun, useAccess, useApp, useWorkingIn, type ChangesetRecord } from "../app.js";
 import { useI18n } from "../i18n/i18n.js";
-import { actorName, changesEntry, changesetTitle, returnedOf, wasSent } from "../model/review.js";
+import { actorName, changesetTitle, returnedOf, takesEntry, wasSent } from "../model/review.js";
 import { Icon } from "./icons.js";
 import { ProblemNotice } from "./Problem.js";
 import { Button, TextAreaField, TextInputField } from "./ui.js";
@@ -43,18 +43,66 @@ export function useWorkingChangeset() {
   });
 }
 
+/** Reads a changeset as it is now, for what is about to be written: an answer from before may be from before it was sent. */
+export function useReadChangeset(): (id: string) => Promise<ChangesetRecord> {
+  const { api } = useApp();
+  const queries = useQueryClient();
+  return useCallback(
+    async (id: string) => {
+      const now = await api.call("changesets.get", { changeset: id });
+      queries.setQueryData(["changeset", id, "get"], now);
+      return now;
+    },
+    [api, queries],
+  );
+}
+
 /**
- * Where a write beside the open entry goes, asked with the changeset it would go to and the entry it changes (null: a new
- * one). A changeset that was sent for approval gets no more entries unasked: what it doesn't change already goes to the shared draft.
+ * Where a write goes, asked right before it with the changeset it would go to and the entry it changes (null: a new one). A
+ * changeset that was sent for approval gets no more entries unasked: what it doesn't change already goes to the shared
+ * draft. Fails where the changeset can't be read, and then nothing is written.
  */
-export function useLayerFor(): (changeset: string | null, entry: string | null) => string | null {
-  const { changeset: working } = useWorkingIn();
+export function useLayerFor(): (changeset: string | null, entry: string | null) => Promise<string | null> {
+  const read = useReadChangeset();
+  const { chosen } = useWorkingIn();
+  return useCallback(async (changeset, entry) => (changeset === null || takesEntry(await read(changeset), entry, chosen.current) ? changeset : null), [read, chosen]);
+}
+
+/** The same by what was read last, for words about it. */
+export function useLayerShown(): (changeset: string | null, entry: string | null) => string | null {
+  const { changeset: working, chosen } = useWorkingIn();
   const { data } = useWorkingChangeset();
-  return (changeset, entry) => (changeset !== null && changeset === working && data && wasSent(data) && (entry === null || !changesEntry(data, entry)) ? null : changeset);
+  return (changeset, entry) => (changeset !== null && changeset === working && data && !takesEntry(data, entry, chosen.current) ? null : changeset);
+}
+
+/** Where a new entry goes, and the changeset it becomes part of though that was sent, which the person agrees to first. */
+export interface NewLayer {
+  changeset: string | null;
+  joins: ChangesetRecord | null;
+}
+
+/**
+ * Where an entry made now goes. `beside`: the page it goes under, or the one it is a copy of. In a changeset that was sent it
+ * is made in the shared draft, unless `beside` exists only in the changeset. `within`: the open entry it is made for, in a
+ * reference of it, and goes with.
+ */
+export function useNewLayer(): (changeset: string | null, beside: string | null, within?: string | null) => Promise<NewLayer> {
+  const read = useReadChangeset();
+  const { chosen } = useWorkingIn();
+  return useCallback(
+    async (changeset, beside, within = null) => {
+      if (changeset === null) return { changeset, joins: null };
+      const now = await read(changeset);
+      if (!wasSent(now)) return { changeset, joins: null };
+      const onlyThere = beside !== null && now.entries.some((e) => e.id === beside && e.created);
+      return onlyThere || (within !== null && takesEntry(now, within, chosen.current)) ? { changeset, joins: now } : { changeset: null, joins: null };
+    },
+    [read, chosen],
+  );
 }
 
 /** Whether a changeset in this state still takes edits (the core decides; this is what the switch says about it). */
-const WRITABLE = ["open", "in_review", "approved"];
+export const WRITABLE: readonly string[] = ["open", "in_review", "approved"];
 
 /**
  * Where this tab's edits go, in words: the layer's name, whether it is an agent's changeset, whether it still takes
@@ -135,7 +183,8 @@ export function WorkingInSwitch({ defaultOpen = false }: { defaultOpen?: boolean
                 if (keys === "all") return;
                 const [key] = [...keys];
                 if (key === undefined) return;
-                void setChangeset(key === SHARED ? null : String(key));
+                // Asked about before and in this list, it was sent back.
+                void setChangeset(key === SHARED ? null : String(key), items.find((c) => c.id === key)?.reviewRequestedAt ?? null);
               }}
             >
               <MenuItem id={SHARED} className="menu-item" textValue={t("working.shared")}>

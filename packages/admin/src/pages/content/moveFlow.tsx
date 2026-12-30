@@ -69,7 +69,7 @@ export function useMoveConfirmation(): MoveConfirmation {
 
   const run = async (id: string, title: string, asked: MoveInput): Promise<MoveOutcome> => {
     const { changeset, ...placement } = asked;
-    const input: MoveInput = changeset && layerFor(changeset, id) === null ? { ...placement, target: "shared" } : asked;
+    const input: MoveInput = changeset && (await layerFor(changeset, id)) === null ? { ...placement, target: "shared" } : asked;
     if (input.changeset) {
       await api.call("entries.move", { entry: id, ...input });
       return { kind: "moved" };

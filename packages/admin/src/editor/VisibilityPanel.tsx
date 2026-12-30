@@ -8,6 +8,7 @@ import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } 
 import { useQuery } from "@tanstack/react-query";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useAccess, useApp, type Access } from "../app.js";
+import { useLayerFor } from "../components/WorkingIn.js";
 import { confirmed, dryRun } from "../confirmation.js";
 import { Icon } from "../components/icons.js";
 import { ProblemNotice } from "../components/Problem.js";
@@ -227,16 +228,17 @@ export function VisibilityDialog({
   const [busy, setBusy] = useState(false);
   const chosen: VisibilityChoice = choice.kind === "groups" ? { kind: "groups", groups: picked } : choice;
   const empty = chosen.kind === "groups" && chosen.groups.length === 0;
-  const input = {
-    entry: target.entry,
-    visibility: namesOf(chosen),
-    ...(target.changeset ? { changeset: target.changeset } : { target: "shared" }),
+  const layerFor = useLayerFor();
+  const inputNow = async () => {
+    const changeset = await layerFor(target.changeset, target.entry);
+    return { entry: target.entry, visibility: namesOf(chosen), ...(changeset ? { changeset } : { target: "shared" }) };
   };
   const save = () => {
     setBusy(true);
     setError(null);
-    dryRun(api, "entries.setVisibility", input)
-      .then(async ({ result: dry, token }) => {
+    inputNow()
+      .then(async (input) => {
+        const { result: dry, token } = await dryRun(api, "entries.setVisibility", input);
         if (dry.visibility?.widens && token) {
           setWidening({ result: dry, token });
           return;
@@ -250,8 +252,8 @@ export function VisibilityDialog({
     if (!widening) return;
     setBusy(true);
     setError(null);
-    api
-      .call("entries.setVisibility", input, confirmed(widening.token))
+    inputNow()
+      .then((input) => api.call("entries.setVisibility", input, confirmed(widening.token)))
       .then(onDone)
       .catch((err: unknown) => setError(err))
       .finally(() => setBusy(false));

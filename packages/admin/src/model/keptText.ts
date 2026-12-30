@@ -2,8 +2,8 @@
 // entry and language until it is saved, so a reload doesn't lose it. Dropped on sign-out, as Find's recent entries are.
 import type { Change } from "./patch.js";
 
-/** What happened to the changeset the text was written in. */
-export type ClosedBy = "published" | "scheduled" | "abandoned" | "takenOut" | "closed";
+/** What happened to the changeset the text was written in. `sent`: it was sent for approval without the entry. `picture`: that, for a picture described from it. `unread`: it can't be read, so nothing is written there yet. */
+export type ClosedBy = "published" | "scheduled" | "abandoned" | "takenOut" | "closed" | "sent" | "picture" | "unread";
 
 /** The changeset the text was written in, for the notice about it. */
 export interface CameFrom {

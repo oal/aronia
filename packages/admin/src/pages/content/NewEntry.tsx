@@ -6,7 +6,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } from "react-aria-components";
-import { useLayerFor } from "../../components/WorkingIn.js";
 import { Button } from "../../components/ui.js";
 import { CreateStep, type CreateScope, type FixedParent, type SuggestedParent } from "../../editor/CreateEntry.js";
 import { useI18n } from "../../i18n/i18n.js";
@@ -16,7 +15,7 @@ export function NewEntryDialog({
   isOpen,
   onClose,
   types,
-  scope: opened,
+  scope,
   parent,
   heading,
   title,
@@ -44,9 +43,6 @@ export function NewEntryDialog({
   const { t } = useI18n();
   const navigate = useNavigate();
   const client = useQueryClient();
-  const layerFor = useLayerFor();
-  // Under a page that only a sent changeset has, the new one can be nowhere else.
-  const scope = { ...opened, changeset: layerFor(opened.changeset, parent?.id ?? null) };
   const [chosen, setChosen] = useState<string | null>(types.length === 1 ? (types[0]?.key ?? null) : null);
   const [choice, setChoice] = useState<string>(types[0]?.key ?? "");
   useEffect(() => {
@@ -79,7 +75,7 @@ export function NewEntryDialog({
               suggested={suggested}
               title={title}
               onBack={() => (types.length > 1 ? setChosen(null) : onClose())}
-              onCreated={(entry, created) => {
+              onCreated={(entry, created, changeset) => {
                 onClose();
                 // The tree and the lists show it.
                 void client.invalidateQueries({ queryKey: ["content"] });
@@ -87,7 +83,7 @@ export function NewEntryDialog({
                 void navigate({
                   to: "/entries/$id",
                   params: { id: entry.id },
-                  search: { ...(created.localized && entry.locale ? { locale: entry.locale } : {}), ...(scope.changeset ? { changeset: scope.changeset } : {}) },
+                  search: { ...(created.localized && entry.locale ? { locale: entry.locale } : {}), ...(changeset ? { changeset } : {}) },
                 });
               }}
             />

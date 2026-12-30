@@ -2,14 +2,17 @@
 // taken out of it. What isn't saved goes on in the shared draft, in the same form, and is in this browser until it is saved.
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AuthoringClient } from "@aronia-cms/client/authoring";
+import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp, useWorkingIn } from "../app.js";
+import { WRITABLE, useWorkingChangeset } from "../components/WorkingIn.js";
 import { useI18n } from "../i18n/i18n.js";
 import { dropText, keepText, readText, type CameFrom, type ClosedBy } from "../model/keptText.js";
-import { changesetTitle } from "../model/review.js";
+import { changesetTitle, sameId, takesEntry } from "../model/review.js";
 import type { Carried } from "./EditorNotices.js";
 import type { FormSaving } from "./saving.js";
 import { CLOSED_REASONS, isTransient, type EditorSession, type EditorTarget, type Entry } from "./session.js";
+
+type DraftItem = AuthoringResult<"drafts.list">["items"][number];
 
 /** How long to wait before each new try at a read that didn't arrive. */
 const TRY_AGAIN_MS = [500, 1000, 2000, 4000, 8000];
@@ -33,17 +36,34 @@ const CLOSED_BY: { readonly [state: string]: ClosedBy | undefined } = { publishe
 /** How often a changeset that is being published is asked for until it is: the shared draft has its text only then. */
 const PUBLISHING_MS = 1000;
 
-async function cameFrom(api: AuthoringClient, i18n: Parameters<typeof changesetTitle>[1], id: string, takenOut: boolean, wanted: () => boolean): Promise<CameFrom> {
+async function cameFrom(api: AuthoringClient, i18n: Parameters<typeof changesetTitle>[1], id: string, reason: string, wanted: () => boolean): Promise<CameFrom> {
+  const otherwise: ClosedBy = reason === "changesetSent" ? "sent" : "closed";
   try {
     let changeset = await api.call("changesets.get", { changeset: id });
     while (changeset.state === "publishing" && wanted()) {
       await new Promise((resolve) => setTimeout(resolve, PUBLISHING_MS));
       changeset = await api.call("changesets.get", { changeset: id });
     }
-    return { id, title: changesetTitle(changeset, i18n), by: takenOut ? "takenOut" : (CLOSED_BY[changeset.state] ?? "closed") };
+    return { id, title: changesetTitle(changeset, i18n), by: reason === "takenOut" ? "takenOut" : (CLOSED_BY[changeset.state] ?? otherwise) };
   } catch {
-    return { id, title: null, by: takenOut ? "takenOut" : "closed" };
+    return { id, title: null, by: reason === "takenOut" ? "takenOut" : otherwise };
   }
+}
+
+/**
+ * The changeset that has an entry the shared draft has nothing of, in this language: what is read of it in the shared draft
+ * is an empty stand-in, which nobody writes in. Null where the shared draft has it. One that was sent goes first.
+ */
+export function onlyIn(drafts: readonly DraftItem[], locale: string | null): string | null {
+  const own = drafts.filter((d) => d.locale === locale);
+  if (own.some((d) => d.changeset === null)) return null;
+  const inside = (own.length > 0 ? own : drafts.some((d) => d.changeset === null) ? [] : drafts).flatMap((d) => (d.changeset === null ? [] : [d.changeset]));
+  return (inside.find((c) => c.state !== "open") ?? inside[0])?.id ?? null;
+}
+
+/** Whether what was read in the shared draft may be such a stand-in: it was never published. */
+export function neverPublished({ sys }: Entry): boolean {
+  return sys.version === null && sys.publishedAt === null && sys.firstPublishedAt === null;
 }
 
 /**
@@ -54,7 +74,7 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
   const { api } = useApp();
   const i18n = useI18n();
   const queries = useQueryClient();
-  const { noteClosed } = useWorkingIn();
+  const { noteClosed, chosen, stepOut } = useWorkingIn();
   const [carried, setCarried] = useState<Carried | null>(null);
   const [stays, setStays] = useState(false);
   const [from, setFrom] = useState<CameFrom | null>(null);
@@ -63,10 +83,12 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
 
   // Kept over a reload.
   useEffect(() => {
-    const kept = changeset === null ? readText(me, entry, locale) : null;
-    if (kept === null) return;
+    // What waits for a changeset that couldn't be read is for that one, or for the shared draft.
+    const kept = readText(me, entry, locale);
+    if (kept === null || (changeset !== null && !(kept.from.by === "unread" && sameId(kept.from.id, changeset)))) return;
     session.takeUp(kept.changes, initial);
     setFrom(kept.from);
+    if (changeset !== null) return;
     setCarried({ from: kept.from, fresh: initial.sys.status !== "changed" });
     // Once, as the form opens.
   }, []);
@@ -76,6 +98,23 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
   const pictures = changeset === null ? null : (saving.pictureForms.map((p) => reasonOf(p.session)).find((r) => r !== null) ?? null);
   // A picture taken out of the changeset takes only its own text along: the entry is still in it.
   const reason = own ?? (pictures === "changesetNotOpen" ? pictures : null);
+  const unread = changeset !== null && (session.unread || saving.pictureForms.some((p) => p.session.unread));
+  useEffect(() => {
+    if (unread && changeset !== null) setFrom((was) => was ?? { id: changeset, title: null, by: "unread" });
+  }, [unread, changeset]);
+  const readShared = useCallback(
+    async (wanted: () => boolean) => {
+      const read = await readAgain(() => api.call("entries.get", { entry, locale, changeset: null }), wanted);
+      if (read === null || !neverPublished(read)) return read;
+      try {
+        return onlyIn((await api.call("drafts.list", { entry })).items, locale) === null ? read : null;
+      } catch (error) {
+        // Where it can't be told, the text stays where it is.
+        return isTransient(error) ? null : read;
+      }
+    },
+    [api, entry, locale],
+  );
   const here = useRef(true);
   useEffect(() => {
     here.current = true;
@@ -88,13 +127,10 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
     let wanted = true;
     void (async () => {
       setFrom({ id: changeset, title: null, by: "closed" });
-      const came = await cameFrom(api, i18n, changeset, reason === "takenOut", () => wanted);
+      const came = await cameFrom(api, i18n, changeset, reason, () => wanted);
       if (!wanted) return;
       setFrom(came);
-      const now = await readAgain(
-        () => api.call("entries.get", { entry, locale, changeset: null }),
-        () => wanted,
-      );
+      const now = await readShared(() => wanted);
       if (!wanted) return;
       if (now === null) {
         setStays(true);
@@ -114,10 +150,38 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
       wanted = false;
     };
     // The words are those of the language the form opened in.
-  }, [reason, changeset, entry, locale, api, saving, queries, noteClosed, onCarried]);
+  }, [reason, changeset, readShared, api, saving, queries, noteClosed, onCarried]);
+  // The changeset was sent for approval while this entry, which it doesn't have, is open in it: the form goes on in the
+  // shared draft too. What isn't saved goes along by the check before the first write. (One that takes no more edits gets the alert.)
+  const { data: working } = useWorkingChangeset();
+  const sent = changeset !== null && working !== undefined && WRITABLE.includes(working.state) && !takesEntry(working, entry, chosen.current) ? working : null;
   useEffect(() => {
-    if (pictures === "takenOut" && own === null) void saving.movePictures("takenOut");
-  }, [pictures, own, saving]);
+    if (sent === null || reason !== null || session.joined) return;
+    if (session.dirty) return void session.flush();
+    let wanted = true;
+    void (async () => {
+      const now = await readShared(() => wanted);
+      if (!wanted || now === null || session.target.changeset === null) return;
+      const typed = session.unsaved;
+      await session.moveTo(null, now);
+      if (!here.current) return;
+      onCarried(now);
+      if (typed) setCarried({ from: { id: sent.id, title: changesetTitle(sent, i18n), by: "sent" }, fresh: now.sys.status !== "changed" });
+      else stepOut(sent);
+      await saving.movePictures();
+    })();
+    return () => {
+      wanted = false;
+    };
+  }, [sent, reason, session, saving, readShared, onCarried, stepOut]);
+  useEffect(() => {
+    if (own !== null || changeset === null || (pictures !== "takenOut" && pictures !== "changesetSent")) return;
+    void saving.movePictures("takenOut", "changesetSent");
+    if (pictures === "takenOut") return;
+    void cameFrom(api, i18n, changeset, pictures, () => here.current).then((came) => {
+      if (here.current) setCarried({ from: { ...came, by: "picture" }, fresh: false });
+    });
+  }, [pictures, own, saving, api, changeset]);
 
   useEffect(() => {
     if (from === null) return;

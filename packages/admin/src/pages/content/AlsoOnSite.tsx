@@ -119,7 +119,7 @@ function SingletonLink({ model, type, site, current, onPick }: { model: FormMode
   const { api } = useApp();
   const navigate = useNavigate();
   const { changeset } = useWorkingIn();
-  const newIn = useLayerFor()(changeset, null);
+  const layerFor = useLayerFor();
   const access = useAccess();
   const locale = useSiteLocale();
   const [problem, setProblem] = useState<unknown>(null);
@@ -137,6 +137,7 @@ function SingletonLink({ model, type, site, current, onPick }: { model: FormMode
       } catch (error) {
         if (!(isAroniaError(error, "not_found") && mayRun(access.data, "entries.create"))) throw error;
         try {
+          const newIn = await layerFor(changeset, null);
           const created = await api.call("entries.create", { type: type.key, site, ...(type.localized && locale ? { locale } : {}), ...(newIn ? { changeset: newIn } : { target: "shared" }), fields: {} });
           id = created.entry.id;
         } catch (raced) {

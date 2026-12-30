@@ -10,10 +10,12 @@ import { Label, Radio, RadioGroup } from "react-aria-components";
 import type { JsonValue } from "@aronia-cms/client";
 import { mayRun, useAccess, useApp, useSite } from "../app.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
-import { Button, SelectField, TextInputField } from "../components/ui.js";
+import { Button, Notice, SelectField, TextInputField } from "../components/ui.js";
+import { useNewLayer, type NewLayer } from "../components/WorkingIn.js";
 import { useI18n } from "../i18n/i18n.js";
 import { creationTarget, type CreationPlace, type CreationSite, type ReferenceScope } from "../model/create.js";
 import { fieldLabel, parentTypesFor, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
+import { changesetTitle } from "../model/review.js";
 import { siteLabelOf } from "../model/site.js";
 import { isValidSlug, slugify } from "../model/slug.js";
 import { noteCreated } from "./created.js";
@@ -212,7 +214,8 @@ export function CreateStep({
   reference,
 }: {
   types: readonly TypeDef[];
-  onCreated: (entry: Entry, type: TypeDef) => void;
+  /** `changeset`: where it was made. */
+  onCreated: (entry: Entry, type: TypeDef, changeset: string | null) => void;
   onBack: () => void;
   /** Where to create when no form is open. */
   scope?: CreateScope | undefined;
@@ -244,8 +247,24 @@ export function CreateStep({
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   /** The entry made, once entries.create answered (a failed read after it doesn't make another). */
-  const [made, setMade] = useState<{ id: string; locale: string | null; type: TypeDef } | null>(null);
+  const [made, setMade] = useState<{ id: string; locale: string | null; type: TypeDef; changeset: string | null } | null>(null);
   const attempt = useRef<{ key: string; input: string } | null>(null);
+  // Where it goes depends on the page it goes under, in a changeset that was sent. It is read as the dialog shows, for its
+  // words, and again as the entry is made: what was only then found out is said before anything is made.
+  const newLayer = useNewLayer();
+  const within = useContext(FormContext)?.session.target.entry ?? null;
+  const under = parent !== null && parent.id !== ROOT ? parent.id : null;
+  const layerNow = () => newLayer(form.changeset, under, scope === undefined ? within : null);
+  const [into, setInto] = useState<(NewLayer & { under: string | null }) | null>(null);
+  useEffect(() => {
+    let live = true;
+    // (Not read: it is read again as the entry is made, and says so then.)
+    layerNow().then((next) => (live ? setInto({ ...next, under }) : undefined), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [form.changeset, under, newLayer]);
+  const joins = into !== null && into.under === under ? into.joins : null;
   const place: CreationPlace =
     scope !== undefined
       ? { from, site: form.site, locale: form.locale }
@@ -284,6 +303,13 @@ export function CreateStep({
     try {
       let created = made;
       if (created === null) {
+        const layer = await layerNow();
+        setInto({ ...layer, under });
+        if (layer.joins !== null && joins === null) {
+          setBusy(false);
+          return;
+        }
+        const { changeset } = layer;
         const fields: Record<string, JsonValue> = {};
         if (titleDef && title.trim().length > 0) fields[titleDef.key] = title.trim();
         if (slugDef && slugValue.length > 0) fields[slugDef.key] = slugValue;
@@ -292,19 +318,19 @@ export function CreateStep({
           ...(entrySite ? { site: entrySite } : {}),
           ...(type.tree && parent && parent.id !== ROOT ? { parent: parent.id } : {}),
           ...(locale ? { locale } : {}),
-          ...(form.changeset ? { changeset: form.changeset } : { target: "shared" }),
+          ...(changeset ? { changeset } : { target: "shared" }),
           fields,
         };
         const signature = JSON.stringify(input);
         if (attempt.current?.input !== signature) attempt.current = { key: crypto.randomUUID(), input: signature };
         const answer = await api.call("entries.create", input, { idempotencyKey: attempt.current.key });
-        created = { id: answer.entry.id, locale: answer.entry.locale, type };
+        created = { id: answer.entry.id, locale: answer.entry.locale, type, changeset };
         setMade(created);
         noteCreated(created.id);
       }
       // The form reads the entry as the editor would (its draft in the layer, with leases and conflicts).
-      const entry = await api.call("entries.get", { entry: created.id, locale: created.locale, changeset: form.changeset });
-      onCreated(entry, created.type);
+      const entry = await api.call("entries.get", { entry: created.id, locale: created.locale, changeset: created.changeset });
+      onCreated(entry, created.type, created.changeset);
     } catch (err) {
       setError(err);
       setBusy(false);
@@ -349,7 +375,13 @@ export function CreateStep({
           <ParentPicker parentTypes={parentTypes} rootAllowed={rootAllowed} value={parent} onChange={setParent} disabled={locked} scope={{ ...form, site: entrySite }} />
         ) : null}
       </fieldset>
-      <p className="muted">{form.changeset ? t("picker.create.whereChangeset") : t("picker.create.whereShared")}</p>
+      {joins !== null ? (
+        <Notice tone="warning" testId="joins-sent">
+          <p>{t("picker.create.joinsSent", { changeset: changesetTitle(joins, i18n) })}</p>
+        </Notice>
+      ) : (
+        <p className="muted">{(into === null ? form.changeset : into.changeset) ? t("picker.create.whereChangeset") : t("picker.create.whereShared")}</p>
+      )}
       {locked ? <p className="muted">{t("picker.create.made")}</p> : null}
       {error ? <ProblemNotice error={error} /> : null}
       <div className="dialog-actions">

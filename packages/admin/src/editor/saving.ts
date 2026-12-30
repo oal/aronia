@@ -52,7 +52,7 @@ export class FormSaving {
     }
     const { model, session } = this.form;
     const locale = type.localized ? session.target.locale : null;
-    const own = new EditorSession(this.api, { entry: entry.id, locale, changeset: session.target.changeset }, entry, { ...sessionOptions(model, type), me: session.me, ...(session.lostNote ? { lostNote: session.lostNote } : {}), addsLocale: true });
+    const own = new EditorSession(this.api, { entry: entry.id, locale, changeset: session.target.changeset }, entry, { ...sessionOptions(model, type), me: session.me, ...(session.lostNote ? { lostNote: session.lostNote } : {}), ...(session.takes ? { takes: session.takes } : {}), addsLocale: true });
     const form: PictureForm = { session: own, model, type, path, entered: false };
     this.pictures.set(entry.id, form);
     this.follow(own);
@@ -133,10 +133,10 @@ export class FormSaving {
    * The pictures described here go on in the shared draft: all, or those a changeset refused for this reason. One that
    * can't be read there keeps its text, unsaved, where it is.
    */
-  async movePictures(refusedFor?: string): Promise<void> {
+  async movePictures(...refusedFor: string[]): Promise<void> {
     await Promise.all(
       this.pictureForms.map(async ({ session }) => {
-        if (refusedFor !== undefined && !session.heldAt().some((h) => h.refusal.reason === refusedFor)) return;
+        if (refusedFor.length > 0 && !session.heldAt().some((h) => h.refusal.reason !== null && refusedFor.includes(h.refusal.reason))) return;
         const { entry, locale } = session.target;
         try {
           await session.moveTo(null, await this.api.call("entries.get", { entry, locale, changeset: null }));

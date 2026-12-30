@@ -30,6 +30,25 @@ export interface OpenForm {
   type: TypeDef;
 }
 
+/** How long to wait for text to be on its way to the shared draft, before the person is asked about it. */
+const GOES_ON_MS = 10_000;
+
+/** Waits for text its changeset didn't take, as it was sent for approval, to be saved in the shared draft (`useCarryOn`). */
+async function wentOn(session: EditorSession): Promise<void> {
+  const refused = () => session.heldAt().some((h) => h.refusal.reason === "changesetSent");
+  if (!refused()) return;
+  await new Promise<void>((resolve) => {
+    const done = () => {
+      stop();
+      clearTimeout(timer);
+      resolve();
+    };
+    const stop = session.subscribe(() => (refused() ? undefined : done()));
+    const timer = setTimeout(done, GOES_ON_MS);
+  });
+  await session.flush();
+}
+
 /**
  * The question before open forms are left: `ask` writes what isn't written yet and resolves whether the person may go,
  * asking them only when something still isn't saved. One question at a time: a new one answers the last with staying.
@@ -40,7 +59,7 @@ export function useLeaveQuestion(kind: "leave" | "switch"): { ask: (forms: reado
   const cancel = useCallback(() => pending.current?.(false), []);
   const ask = useCallback(
     async (forms: readonly OpenForm[]) => {
-      await Promise.all(forms.map((f) => f.session.flush()));
+      await Promise.all(forms.map((f) => f.session.flush().then(() => wentOn(f.session))));
       const unsaved = forms.filter((f) => f.session.unsaved);
       if (unsaved.length === 0) return true;
       cancel();

@@ -10,7 +10,7 @@ import { I18nProvider, isUiLanguage, type UiLanguage } from "./i18n/i18n.js";
 import { pickLanguage } from "./i18n/language.js";
 import type { Favicons } from "./model/favicons.js";
 import { FINISHED_STATES, readWorkingIn, writeWorkingIn } from "./model/workingIn.js";
-import { isPerson, type ActorRef } from "./model/review.js";
+import { isPerson, sameId, type ActorRef, type ChosenChangeset } from "./model/review.js";
 import { previewTemplateOf, previewsAnywhere } from "./model/site.js";
 
 export { throughAgent } from "./model/review.js";
@@ -256,9 +256,12 @@ export interface WorkingIn {
   changeset: string | null;
   /**
    * Switches where this tab's edits go. An open form is asked first (it writes what isn't written yet, and asks the
-   * person when something still isn't saved); resolves whether the tab switched.
+   * person when something still isn't saved); resolves whether the tab switched. `asked`: when approval of the changeset
+   * was asked for, where the person could see that as they chose it.
    */
-  setChangeset: (changeset: string | null) => Promise<boolean>;
+  setChangeset: (changeset: string | null, asked?: string | null) => Promise<boolean>;
+  /** The changeset the person chose last, and the page they had open then. */
+  chosen: { current: ChosenChangeset | null };
   /**
    * Follows the address without asking (a link that names a changeset, once the form there has let it go). The
    * changeset is read first, as one restored when the admin starts is (`checking`).
@@ -279,8 +282,8 @@ export interface WorkingIn {
    * they write next is saved there. Nothing when the tab works elsewhere, or the open form keeps it.
    */
   leave: (finished: ChangesetRecord) => Promise<void>;
-  /** The same without asking a form, where the tab works in it or not: the person came to an entry that was sent without, or their work went into it just now. */
-  stepOut: (sent: ChangesetRecord) => void;
+  /** The same without asking a form, where the tab works in it or not: the person came to an entry that was sent without, or their work went into it just now. False: the tab works in another changeset, and stays there. */
+  stepOut: (sent: ChangesetRecord) => boolean;
   /** The open form went on in the shared draft by itself, as its changeset closed: the tab follows, and nobody is asked. */
   goShared: () => void;
   /** The changeset the tab left either way, for the notice that says so once (until dismissed or a switch). */
@@ -291,13 +294,14 @@ export interface WorkingIn {
 const WorkingInContext = createContext<WorkingIn>({
   changeset: null,
   setChangeset: () => Promise.resolve(true),
+  chosen: { current: null },
   follow: () => {},
   guard: () => () => {},
   closed: null,
   noteClosed: () => {},
   checking: false,
   leave: () => Promise.resolve(),
-  stepOut: () => {},
+  stepOut: () => false,
   goShared: () => {},
   left: null,
   dismissLeft: () => {},
@@ -319,6 +323,7 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
   const [unchecked, setUnchecked] = useState<string | null>(changeset);
   const [left, setLeft] = useState<ChangesetRecord | null>(null);
   const current = useRef(changeset);
+  const chosen = useRef<ChosenChangeset | null>(null);
   const guards = useRef<SwitchGuard[]>([]);
   const apply = useCallback((next: string | null) => {
     current.current = next;
@@ -335,11 +340,12 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
     [apply],
   );
   const setChangeset = useCallback(
-    async (next: string | null) => {
+    async (next: string | null, asked: string | null = null) => {
       if (next === current.current) return true;
       for (const check of [...guards.current]) {
         if (!(await check(next))) return false;
       }
+      chosen.current = next === null ? null : { changeset: next, entry: null, asked };
       apply(next);
       setUnchecked(null);
       setLeft(null);
@@ -355,14 +361,18 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
   }, []);
   const leave = useCallback(
     async (finished: ChangesetRecord) => {
-      if (current.current === finished.id && (await setChangeset(null))) setLeft(finished);
+      if (sameId(current.current, finished.id) && (await setChangeset(null))) setLeft(finished);
     },
     [setChangeset],
   );
   const stepOut = useCallback(
     (sent: ChangesetRecord) => {
-      if (current.current !== null) follow(null);
+      if (current.current !== null) {
+        if (!sameId(current.current, sent.id)) return false;
+        follow(null);
+      }
       setLeft(sent);
+      return true;
     },
     [follow],
   );
@@ -401,7 +411,7 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
     }
   }, [checking, check.isFetching, check.data, check.isError, apply]);
   const value = useMemo(
-    () => ({ changeset, setChangeset, follow, guard, closed, noteClosed, checking, leave, stepOut, goShared, left, dismissLeft }),
+    () => ({ changeset, setChangeset, chosen, follow, guard, closed, noteClosed, checking, leave, stepOut, goShared, left, dismissLeft }),
     [changeset, setChangeset, follow, guard, closed, noteClosed, checking, leave, stepOut, goShared, left, dismissLeft],
   );
   return <WorkingInContext.Provider value={value}>{children}</WorkingInContext.Provider>;

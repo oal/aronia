@@ -10,6 +10,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { isAroniaError, type JsonValue } from "@aronia-cms/client";
 import { confirmed, dryRun, dryRunOutdated } from "../../confirmation.js";
 import { useApp } from "../../app.js";
+import { useLayerFor } from "../../components/WorkingIn.js";
 import { fieldNameOf } from "../../components/FieldDiff.js";
 import type { ToastMessage } from "../../components/Toast.js";
 import { useI18n, type I18n } from "../../i18n/i18n.js";
@@ -107,6 +108,7 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
   const [message, setMessage] = useState<ToastMessage | null>(null);
   const messages = useRef(0);
   const say = (text: string, action?: ToastMessage["action"]) => setMessage({ id: ++messages.current, text, action });
+  const layerFor = useLayerFor();
   const layer = target.changeset ? { changeset: target.changeset } : { target: "shared" };
   const { revision } = session.buffer;
   const isShared = useCallback((path: string) => type.localized && type.fields.find((f) => f.key === topField(path))?.localized !== true, [type]);
@@ -194,7 +196,8 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
       .serverWrite(async (baseRevision) => {
         if (baseRevision !== differences.revision) throw new DraftMoved();
         before = session.buffer.server;
-        const input = { entry: target.entry, ...versionsOf(parts.map((p) => p.part)), ...layer, baseRevision, ...(field === null ? {} : { fields: [field] }) };
+        const into = await layerFor(target.changeset, target.entry);
+        const input = { entry: target.entry, ...versionsOf(parts.map((p) => p.part)), ...(into ? { changeset: into } : { target: "shared" }), baseRevision, ...(field === null ? {} : { fields: [field] }) };
         const { token } = await dryRun(api, "entries.restoreVersion", input);
         // What it left, as it was answered: a read after it may hold someone's later save, which isn't this one's to undo.
         const { entry } = await api.call("entries.restoreVersion", input, confirmed(token));

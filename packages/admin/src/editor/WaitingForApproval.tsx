@@ -81,6 +81,10 @@ export interface SentWork {
   changeset: ChangesetRecord | null;
   /** Its name as `drafts.list` gives it. */
   layer: { title: string; kind: string; owner: ActorLike };
+  /** It takes the entry off the site when it goes live. */
+  takenDown: boolean;
+  /** The languages it changes, where it changes nothing in the one that is open. */
+  elsewhere: readonly string[];
 }
 
 /** What the bar says in place of "Nothing to publish" while work is on its way. */
@@ -88,11 +92,25 @@ export const SENT_WORDS = { in_review: "review.bar.waiting", approved: "state.ap
 
 const REFRESH_MS = 30_000;
 
-/** The entry's changes that wait for approval, have it or are scheduled, for the entry open in the shared draft. They are read again while there are any. */
+/** How many scheduled changesets are read to see whether one takes the entry off the site: the ones that go live first. */
+const SCHEDULED_READ = 20;
+
+/** What a scheduled changeset records about an entry without a draft of it, in this language: taken off the site, or another change (a move). */
+function recorded(changeset: ChangesetRecord, target: EditorTarget): "takenDown" | "change" | null {
+  const changes = (changeset.entries.find((e) => e.id === target.entry)?.changes ?? []).filter((c) => c.locale === null || c.locale === target.locale);
+  return changes.some((c) => c.kind === "unpublish" || c.kind === "delete") ? "takenDown" : changes.length > 0 ? "change" : null;
+}
+
+/**
+ * The entry's changes that wait for approval, have it or are scheduled, for the entry open in the shared draft. They are read
+ * again while there are any. `drafts.list` has only drafts, so what a scheduled changeset records without one (that a page is
+ * taken off the site) is read from the scheduled changesets themselves.
+ */
 export function useSentWork(target: EditorTarget): readonly SentWork[] {
   const { api } = useApp();
   const access = useAccess();
-  const enabled = target.changeset === null && !access.isPending && mayRun(access.data, "drafts.list");
+  const inShared = target.changeset === null && !access.isPending;
+  const enabled = inShared && mayRun(access.data, "drafts.list");
   const drafts = useQuery({
     // With the changesets, so that whatever refreshes those refreshes this.
     queryKey: ["changesets", "of-entry", target.entry],
@@ -101,19 +119,44 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
     retry: false,
     refetchInterval: (query) => (query.state.data?.items.some((d) => d.changeset !== null && d.changeset.state in SENT_WORDS) ? REFRESH_MS : false),
   });
-  const layers = new Map((enabled ? (drafts.data?.items ?? []) : []).flatMap((d) => (d.changeset !== null && d.changeset.state in SENT_WORDS && (d.locale === null || d.locale === target.locale) ? [[d.changeset.id, d.changeset] as const] : [])));
-  const reads = useQueries({
-    queries: [...layers.keys()].map((id) => ({ queryKey: ["changeset", id, "get"], queryFn: () => api.call("changesets.get", { changeset: id }), staleTime: REFRESH_MS, refetchInterval: REFRESH_MS, retry: false })),
+  const reads = inShared && mayRun(access.data, "changesets.list") && mayRun(access.data, "changesets.get");
+  const scheduled = useQuery({
+    queryKey: ["changesets", "scheduled-first"],
+    queryFn: () => api.call("changesets.list", { state: "scheduled", sort: "publishAt", limit: SCHEDULED_READ }),
+    enabled: reads,
+    retry: false,
+    staleTime: REFRESH_MS,
   });
-  return [...layers.values()].flatMap((layer, i) => {
-    const changeset = reads[i]?.data ?? null;
+  const layers = new Map<string, SentWork["layer"] & { state: string; locales: (string | null)[] }>();
+  for (const d of enabled ? (drafts.data?.items ?? []) : []) {
+    if (d.changeset === null || !(d.changeset.state in SENT_WORDS)) continue;
+    const layer = layers.get(d.changeset.id) ?? { ...d.changeset, locales: [] };
+    layer.locales.push(d.locale);
+    layers.set(d.changeset.id, layer);
+  }
+  for (const c of reads ? (scheduled.data?.items ?? []) : []) if (!layers.has(c.id)) layers.set(c.id, { ...c, locales: [] });
+  const records = useQueries({
+    queries: [...layers].map(([id, { locales }]) => ({
+      queryKey: ["changeset", id, "get"],
+      queryFn: () => api.call("changesets.get", { changeset: id }),
+      staleTime: REFRESH_MS,
+      refetchInterval: locales.length > 0 ? REFRESH_MS : (false as const),
+      retry: false,
+    })),
+  });
+  return [...layers].flatMap(([id, { locales, ...layer }], i): SentWork[] => {
+    const changeset = records[i]?.data ?? null;
     const state = changeset?.state ?? layer.state;
-    return state in SENT_WORDS ? [{ id: layer.id, state: state as SentWork["state"], changeset, layer }] : [];
+    if (!(state in SENT_WORDS)) return [];
+    const found = changeset === null ? null : recorded(changeset, target);
+    const here = locales.some((l) => l === null || l === target.locale) || found !== null;
+    if (!here && locales.length === 0) return [];
+    return [{ id, state: state as SentWork["state"], changeset, layer, takenDown: found === "takenDown" && state === "scheduled", elsewhere: here ? [] : locales.filter((l) => l !== null) }];
   });
 }
 
 /** Over the bar, in the shared draft: the entry's changes that aren't seen here because they wait or are scheduled, and the way to them. */
-export function SentNotes({ work, target, title, canWrite }: { work: readonly SentWork[]; target: EditorTarget; title: string; canWrite: boolean }) {
+export function SentNotes({ work, target, title: name, canWrite }: { work: readonly SentWork[]; target: EditorTarget; title: string; canWrite: boolean }) {
   const i18n = useI18n();
   const { t, rich } = i18n;
   const isMe = useIsMe();
@@ -127,7 +170,8 @@ export function SentNotes({ work, target, title, canWrite }: { work: readonly Se
   }, [saidHere, dismissLeft]);
   return (
     <div role="status" className="sent-notes">
-      {work.map(({ id, state, changeset, layer }) => {
+      {work.map(({ id, state, changeset, layer, takenDown, elsewhere }) => {
+        const title = elsewhere.length > 0 ? t("sent.titleIn", { title: name, language: i18n.list(elsewhere.map((l) => i18n.languageName(l, true))) }) : name;
         const asked = changeset?.review?.requested ?? null;
         const mine = asked !== null && isMe(asked.by);
         const at = changeset?.publishAt ?? null;
@@ -143,16 +187,16 @@ export function SentNotes({ work, target, title, canWrite }: { work: readonly Se
             <p className="editor-note-text">
               <span>
                 <strong className="editor-note-title">
-                  {state === "scheduled" ? (at ? t("sent.scheduled", { title, when: i18n.dateTime(at) }) : t("sent.scheduledPlain", { title })) : t(state === "approved" ? "sent.approved" : mine ? "sent.waiting.mine" : "sent.waiting", { title })}
+                  {takenDown ? (at ? t("sent.takenDown", { title, when: i18n.dateTime(at) }) : t("sent.takenDownPlain", { title })) : state === "scheduled" ? (at ? t("sent.scheduled", { title, when: i18n.dateTime(at) }) : t("sent.scheduledPlain", { title })) : t(state === "approved" ? "sent.approved" : mine ? "sent.waiting.mine" : "sent.waiting", { title })}
                 </strong>{" "}
                 {state === "in_review" && asked
                   ? rich(mine ? "sent.asked.mine" : "sent.asked", { who: actorWithClient(asked.by, i18n, adminClient), when: <RelativeTime value={asked.at} />, changeset: link })
-                  : rich("sent.in", { changeset: link })}{" "}
-                {t("sent.without", { title })}
+                  : rich(takenDown ? "sent.takenDownIn" : "sent.in", { changeset: link })}{" "}
+                {takenDown || elsewhere.length > 0 ? null : t("sent.without", { title })}
               </span>
             </p>
             {goesOn ? (
-              <Link to="/entries/$id" params={{ id: target.entry }} search={{ ...(target.locale ? { locale: target.locale } : {}), changeset: id, mode: "edit" }} className="button button-secondary button-sm" data-testid="sent-go-on">
+              <Link to="/entries/$id" params={{ id: target.entry }} search={{ ...((elsewhere[0] ?? target.locale) ? { locale: elsewhere[0] ?? target.locale! } : {}), changeset: id, mode: "edit" }} className="button button-secondary button-sm" data-testid="sent-go-on">
                 {t("sent.goOn")}
               </Link>
             ) : (

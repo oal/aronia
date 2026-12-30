@@ -62,7 +62,7 @@ function RedirectForm({ onClose, model, site, address }: { onClose: () => void; 
     const made = await make({ from: writtenPath(address.path), to: { id: target.id, type: target.type }, fromLocale: address.locale });
     if (!made) return;
     onClose();
-    await navigate({ to: "/entries/$id", params: { id: made.entry.id }, search: changeset ? { changeset } : {} });
+    await navigate({ to: "/entries/$id", params: { id: made.entry.id }, search: made.changeset ? { changeset: made.changeset } : {} });
   };
   return (
     <form

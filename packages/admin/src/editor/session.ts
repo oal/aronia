@@ -91,7 +91,7 @@ function isEmpty(value: JsonValue | undefined): boolean {
 }
 
 /** The reasons a refusal has when the changeset takes no more of the entry's edits: it closed, or the entry was taken out of it. */
-export const CLOSED_REASONS: readonly (string | null)[] = ["changesetNotOpen", "takenOut"];
+export const CLOSED_REASONS: readonly (string | null)[] = ["changesetNotOpen", "takenOut", "changesetSent"];
 
 /** Where the form reads and writes: the entry, its locale (null for a type without variants) and the layer. */
 export interface EditorTarget {
@@ -146,6 +146,11 @@ export interface SessionOptions {
   me?: string | null;
   /** The note in the history on a text that wasn't chosen, in the person's language. */
   lostNote?: string;
+  /**
+   * Whether what is typed may be written into the changeset, read before the first write there: one that was sent for
+   * approval gets no entry by typing. It fails where the changeset can't be read, and the text waits, unsaved.
+   */
+  takes?: (changeset: string, entry: string) => Promise<boolean>;
   /** Item keys and idempotency keys (tests make them predictable). */
   newKey?: () => string;
 }
@@ -204,6 +209,11 @@ export class EditorSession {
   private readonly delay: number;
   private readonly locate: SessionOptions["locate"];
   private readonly addsLocale: boolean;
+  readonly takes: SessionOptions["takes"];
+  /** The layer that has the entry by a write from here. */
+  private taken: string | null = null;
+  /** The changeset couldn't be read, so nothing was written there: the text is on the screen only. */
+  unread = false;
   readonly me: string | null;
   readonly lostNote: string | undefined;
   /** Choices whose other text couldn't be kept in the history, by path: chosen again, they go on without it. */
@@ -229,6 +239,7 @@ export class EditorSession {
     this.delay = options.delay ?? AUTOSAVE_DELAY_MS;
     this.locate = options.locate;
     this.addsLocale = options.addsLocale === true;
+    this.takes = options.takes;
     this.me = options.me ?? null;
     this.lostNote = options.lostNote;
   }
@@ -748,8 +759,25 @@ export class EditorSession {
       const more = this.buffer.pending.length > 0;
       this.state = "saving";
       this.changed(null);
+      const { changeset } = this.target;
+      if (changeset !== null && this.takes !== undefined && this.taken !== changeset) {
+        let takes: boolean;
+        try {
+          takes = await this.takes(changeset, this.target.entry);
+        } catch (error) {
+          this.unread = true;
+          this.failed(error);
+          return;
+        }
+        this.unread = false;
+        if (!takes) {
+          this.buffer.refuse(new Set(), () => ({ code: "conflict", reason: "changesetSent", message: "" }));
+          continue;
+        }
+      }
       try {
         const result = await this.write(batch);
+        this.taken = changeset;
         const answer = fieldsOf(result.entry.fields);
         const conflicts = this.take(answer, true, () => this.buffer.succeeded(answer, result.entry.sys.revision));
         this.ownAnswered(batch.changes, answer);
@@ -861,6 +889,11 @@ export class EditorSession {
     this.changed(null);
   }
 
+  /** Whether the open entry is in the changeset by what was written here, whatever an earlier read of it says. */
+  get joined(): boolean {
+    return this.target.changeset !== null && this.taken === this.target.changeset;
+  }
+
   /** Whether the entry (or the language written here) was taken out of the changeset, by its latest event there. */
   private async takenOut(): Promise<boolean> {
     const { entry, locale, changeset } = this.target;
@@ -886,6 +919,7 @@ export class EditorSession {
   async moveTo(changeset: string | null, now: Entry): Promise<void> {
     while (this.running) await this.running;
     this.target = { ...this.target, changeset };
+    this.unread = false;
     this.sys = now.sys;
     this.markers = readMarkers(now.sys.conflicts);
     this.warnings = [];

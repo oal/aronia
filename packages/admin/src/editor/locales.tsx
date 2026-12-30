@@ -7,6 +7,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button as AriaButton, Dialog, Heading, Label, Menu, MenuItem, MenuSection, MenuTrigger, Modal, ModalOverlay, Popover, Radio, RadioGroup, Separator, Text, Header } from "react-aria-components";
 import { useApp, useSite } from "../app.js";
+import { useLayerFor } from "../components/WorkingIn.js";
 import { Icon } from "../components/icons.js";
 import { ProblemNotice } from "../components/Problem.js";
 import { Button, EntryStatusBadge } from "../components/ui.js";
@@ -155,6 +156,7 @@ export function AddLocaleDialog({
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
+  const layerFor = useLayerFor();
   const navigate = useNavigate();
   const [from, setFrom] = useState<string>(target.locale ?? EMPTY);
   const [error, setError] = useState<unknown>(null);
@@ -173,17 +175,11 @@ export function AddLocaleDialog({
                 setError(null);
                 void session
                   .flush()
-                  .then(() =>
-                    api.call("entries.addLocale", {
-                      entry: target.entry,
-                      locale,
-                      ...(from !== EMPTY ? { from } : {}),
-                      ...(target.changeset ? { changeset: target.changeset } : { target: "shared" }),
-                    }),
-                  )
-                  .then(() => {
+                  .then(async () => {
+                    const changeset = await layerFor(target.changeset, target.entry);
+                    await api.call("entries.addLocale", { entry: target.entry, locale, ...(from !== EMPTY ? { from } : {}), ...(changeset ? { changeset } : { target: "shared" }) });
                     close();
-                    void navigate({ to: "/entries/$id", params: { id: target.entry }, search: { locale, ...(target.changeset ? { changeset: target.changeset } : {}) } });
+                    void navigate({ to: "/entries/$id", params: { id: target.entry }, search: { locale, ...(changeset ? { changeset } : {}) } });
                   })
                   .catch((err: unknown) => setError(err))
                   .finally(() => setBusy(false));
