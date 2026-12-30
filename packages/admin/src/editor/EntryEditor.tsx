@@ -798,7 +798,8 @@ function Editor({
     if (!form) return;
     // A field gone into or changed in Browse: the person edits from now on.
     const onEdit = (event: Event) => {
-      if ((event.target as Element | null)?.closest?.("[data-item-path], [data-path]")) setInFields(true);
+      const at = event.target as Element | null;
+      if (form.contains(at) && at?.closest?.("[data-item-path], [data-path]")) setInFields(true);
     };
     const onFocusIn = (event: FocusEvent) => {
       onEdit(event);
@@ -807,12 +808,14 @@ function Editor({
       if (path) channel.highlight({ entry: target.entry, path });
     };
     form.addEventListener("focusin", onFocusIn);
-    form.addEventListener("input", onEdit);
-    form.addEventListener("change", onEdit);
+    // On the document, after React: a state set below its root is drawn before React sees the key, and a field that is drawn
+    // with the text from before it loses the letter.
+    document.addEventListener("input", onEdit);
+    document.addEventListener("change", onEdit);
     return () => {
       form.removeEventListener("focusin", onFocusIn);
-      form.removeEventListener("input", onEdit);
-      form.removeEventListener("change", onEdit);
+      document.removeEventListener("input", onEdit);
+      document.removeEventListener("change", onEdit);
     };
   }, [channel, target.entry]);
   // Another mode starts anew: still in a field, or only looking.
