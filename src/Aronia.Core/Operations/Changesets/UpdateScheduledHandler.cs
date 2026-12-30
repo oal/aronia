@@ -418,6 +418,8 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                         RowFields = take.ViewChanged,
                         UnknownChanged = take.UnknownChanged,
                         CheckpointBeforeRemoval = take.Replaced.Count > 0,
+                        // The merged draft is carried only when both the changeset's and the shared draft are.
+                        CarriedOnly = part.Draft.CarriedOnly && part.SharedInChangeset!.CarriedOnly,
                     });
                 }
                 discarded.Add((part, part.SharedInChangeset!));

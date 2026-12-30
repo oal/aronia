@@ -476,13 +476,19 @@ internal sealed class ValidateChangesetHandler : IOperationHandler<ValidateChang
         var changeset = await ChangesetRules.GetAsync(ctx, op.Changeset, ct).ConfigureAwait(false);
         var hash = await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
         var collected = new List<ChangesetProblem>();
+        List<EntryOutcome>? outcomes = null;
         try
         {
-            await ChangesetPublishing.ValidateNowAsync(ctx, changeset, lockEntries: false, ct, problems: collected).ConfigureAwait(false);
+            outcomes = await ChangesetPublishing.ValidateNowAsync(ctx, changeset, lockEntries: false, ct, problems: collected).ConfigureAwait(false);
         }
         catch (ProblemException ex) when (!Fail.IsBusy(ex))
         {
             collected.Add(new ChangesetProblem(ex.Entry, ex.Problem));
+        }
+        if (outcomes is not null)
+        {
+            // Warnings only for this changeset's entries, never for another scheduled changeset checked alongside.
+            MatchedWrites.WarnSkipped(ctx, outcomes);
         }
         if (collected.Count == 0)
         {

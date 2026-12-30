@@ -565,13 +565,18 @@ public sealed record ChangesetPartDiff(string? Locale, IReadOnlyList<FieldChange
 /// checks stop at the first; scheduled changesets report the first scheduled changeset the change breaks, as publishing
 /// does.
 /// </summary>
-public sealed record ChangesetValidation(bool Valid, Problem? Problem, string ContentHash)
+public sealed record ChangesetValidation(bool Valid, Problem? Problem, string ContentHash) : Entries.IWarningResult
 {
+    object Entries.IWarningResult.WithWarnings(IReadOnlyList<WriteWarning> warnings) => this with { Warnings = warnings };
+
     /// <summary>Every problem found, in the order the validation found them (at most 100; empty when valid).</summary>
     public IReadOnlyList<ChangesetProblem> Problems { get; init; } = [];
 
     /// <summary>How many problems there are in all, even when <see cref="Problems"/> stops at 100.</summary>
     public int ProblemCount { get; init; }
+
+    /// <summary>Warnings the operation noted while validating this changeset only.</summary>
+    public IReadOnlyList<WriteWarning> Warnings { get; init; } = [];
 }
 
 /// <summary>One problem a changeset's validation found, and the entry it belongs to when it names one.</summary>

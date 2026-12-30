@@ -196,6 +196,7 @@ internal static class ChangesetPublishing
             await Publisher.ValidateAsync(ctx, next, outcomes, changeset.Id, ct, publishMoment: moment).ConfigureAwait(false);
             if (deciding)
             {
+                MatchedWrites.WarnSkipped(ctx, outcomes);
                 await Publisher.CheckWideningAsync(ctx, next, outcomes, ct, state).ConfigureAwait(false);
                 if (state.Entries.Count == 0 || !await ObservePlacesNowAsync(ctx, changeset, ct).ConfigureAwait(false))
                 {
@@ -658,6 +659,7 @@ internal static class ChangesetPublishing
         // scheduled publishes and plans included).
         var approved = await PublishFinalization.CheckApprovalAsync(ctx, changeset, expectedHash, ct).ConfigureAwait(false);
         var outcomes = await ValidateNowAsync(ctx, changeset, lockEntries: true, ct, publishing: true, at: changeset.State == ChangesetStates.Scheduled ? changeset.PublishAt : null).ConfigureAwait(false);
+        MatchedWrites.WarnSkipped(ctx, outcomes);
         // Grant limits: the publisher may publish every entry where the publish leaves it (ADR 0033).
         await EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
         var finalized = await PublishFinalization.FinalizeChangesetAsync(ctx, outcomes, ct, approved).ConfigureAwait(false);

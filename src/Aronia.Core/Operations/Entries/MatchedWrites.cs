@@ -138,7 +138,18 @@ internal static class MatchedWrites
                     locales.Add(new LocaleCarry(locale, part, before, after, changed, lost));
                 }
             }
-            return new CarryPlan(locales, writerLost);
+            var changedFields = fields.Where(f => carries[f.Key]).Select(f => f.Key).ToList();
+            IReadOnlyList<string>? checkedLocales = null;
+            if (Target.Layer is not null && changedFields.Count > 0)
+            {
+                // Rule 7: changing items or an invariant value in a changeset needs the right to change every
+                // language the entry has, also one that exists only in the shared drafts.
+                checkedLocales = [.. Loaded.Variants.Values
+                    .Where(p => p.Locale != writerLocale)
+                    .Select(p => p.Locale)
+                    .Order(StringComparer.Ordinal)];
+            }
+            return new CarryPlan(locales, writerLost, null, checkedLocales, changedFields);
         }
 
         /// <summary>The languages a layer has and the changeset doesn't take down: what carrying and a new language's source choose from.</summary>
@@ -167,9 +178,13 @@ internal static class MatchedWrites
     internal sealed record AlignLanguage(string Locale, IReadOnlyList<string> SourceLocales, bool KeepExtras = true);
 
     /// <summary>What carrying changes in the other languages, before any part is saved, and whether the write loses texts in writing language.</summary>
-    internal sealed record CarryPlan(IReadOnlyList<LocaleCarry> Locales, bool WriterLostTexts, IReadOnlyList<AlignLanguage>? Aligning = null)
+    internal sealed record CarryPlan(IReadOnlyList<LocaleCarry> Locales, bool WriterLostTexts, IReadOnlyList<AlignLanguage>? Aligning = null,
+        IReadOnlyList<string>? CheckedLocales = null, IReadOnlyList<string>? CheckedFields = null)
     {
         public static CarryPlan None { get; } = new([], false);
+
+        /// <summary>True when saving the plan writes, aligns or checks rights for at least one language.</summary>
+        public bool HasWork => Locales.Count > 0 || Aligning is { Count: > 0 } || CheckedLocales is { Count: > 0 };
 
         /// <summary>Sets a part write's checkpoint when removing or replacing items lost texts in the writing language's variant.</summary>
         public DraftCompletion.PartWrite WriterCheckpoint(DraftCompletion.PartWrite write, PartSchema schema, JsonObject writerBefore) =>
@@ -189,49 +204,58 @@ internal static class MatchedWrites
     private static async ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> SaveAsync(
         OperationContext ctx, LoadedEntry after, ResolvedTarget target, CarryPlan plan, long revision, Guid? parentId, CancellationToken ct)
     {
-        if (plan.Locales.Count == 0 && (plan.Aligning is null || plan.Aligning.Count == 0))
+        if (!plan.HasWork)
         {
             return (after, []);
         }
         var type = after.Type;
         var result = new List<OtherLocale>();
+        var guardedLocales = plan.Locales.Select(c => c.Locale)
+            .Concat(plan.CheckedLocales ?? [])
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        var guardedFields = plan.CheckedFields is { Count: > 0 }
+            ? plan.CheckedFields
+            : [.. plan.Locales.SelectMany(c => c.ChangedFields).Distinct(StringComparer.Ordinal)];
         // A grant limited to some languages can edit texts, but a change that alters other languages needs the right to
         // change all of them. Refused whole, naming every language it may not change, before any part is written.
         if (!EntryLimits.Unlimited(ctx))
         {
-            var refused = new List<LocaleCarry>();
-            foreach (var carry in plan.Locales)
+            var refused = new List<string>();
+            foreach (var locale in guardedLocales)
             {
-                var place = await EntryLimits.PlaceAsync(ctx, after, [carry.Locale], ct).ConfigureAwait(false);
+                var place = await EntryLimits.PlaceAsync(ctx, after, [locale], ct).ConfigureAwait(false);
                 if (ctx.Policy.AuthorizeEntries(ctx.Actor, ctx.Operation, ctx.LimitPermissions, [place]) is { } refusal)
                 {
                     if (refusal.Code != ProblemCode.Refused || refusal.Reason != "missingPermission")
                     {
                         throw new ProblemException(refusal);
                     }
-                    refused.Add(carry);
+                    refused.Add(locale);
                 }
             }
             if (refused.Count > 0)
             {
-                RefuseOtherLanguages(ctx, after, refused, [.. refused.SelectMany(c => c.ChangedFields).Distinct(StringComparer.Ordinal)], Access.Permissions.ContentWrite);
+                RefuseForLocales(ctx, after, refused, guardedFields, Access.Permissions.ContentWrite);
             }
         }
-        var denied = new List<(LocaleCarry Carry, string Field, string Permission)>();
-        foreach (var carry in plan.Locales)
+        var denied = new List<(string Locale, string Field, string Permission)>();
+        foreach (var locale in guardedLocales)
         {
-            var rights = await FieldRights.ForAsync(ctx, after, carry.Locale, ct).ConfigureAwait(false);
-            foreach (var fieldKey in carry.ChangedFields)
+            var rights = await FieldRights.ForAsync(ctx, after, locale, ct).ConfigureAwait(false);
+            foreach (var fieldKey in guardedFields)
             {
                 if (type.FindField(fieldKey) is { } field && !EntryWrites.ReadOnly(field) && !rights.CanWrite(field, localized: true))
                 {
-                    denied.Add((carry, fieldKey, field.MissingPermission(ctx.Actor) ?? field.RequiredPermissions.FirstOrDefault() ?? Access.Permissions.ContentWrite));
+                    denied.Add((locale, fieldKey, field.MissingPermission(ctx.Actor) ?? field.RequiredPermissions.FirstOrDefault() ?? Access.Permissions.ContentWrite));
                 }
             }
         }
         if (denied.Count > 0)
         {
-            RefuseOtherLanguages(ctx, after, denied.Select(d => d.Carry).Distinct().ToList(), denied.Select(d => d.Field).Distinct(StringComparer.Ordinal).ToList(), denied[0].Permission);
+            RefuseForLocales(ctx, after, [.. denied.Select(d => d.Locale).Distinct().Order(StringComparer.Ordinal)],
+                [.. denied.Select(d => d.Field).Distinct(StringComparer.Ordinal)], denied[0].Permission);
         }
         foreach (var carry in plan.Locales)
         {
@@ -443,6 +467,18 @@ internal static class MatchedWrites
         new("languageNotLive", "/fields",
             $"The draft in '{part.Locale}' exists only because a matched list carried changes to it, and '{part.Locale}' is not live at the moment of publishing; the draft is kept and the language is left out.");
 
+    /// <summary>Notes the warning for each carried-only language a publish leaves out; called only for what is being published.</summary>
+    public static void WarnSkipped(OperationContext ctx, IEnumerable<EntryOutcome> outcomes)
+    {
+        foreach (var outcome in outcomes)
+        {
+            foreach (var skipped in outcome.Plan.SkippedCarried)
+            {
+                ctx.Warn(SkippedLanguageWarning(skipped));
+            }
+        }
+    }
+
     /// <summary>
     /// Rule 13: after a publish of some languages, applies the item difference between each published language's old
     /// and new published version to the shared drafts of the languages left out, by key through
@@ -463,20 +499,23 @@ internal static class MatchedWrites
             return after;
         }
         var publishedLocales = published.Select(p => p.After.Locale).ToHashSet(StringComparer.Ordinal);
-        var down = outcome.Plan.Unpublish.Concat(outcome.Plan.Takedown).Select(p => p.Locale).ToHashSet(StringComparer.Ordinal);
         var fields = type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)).ToList();
         if (fields.Count == 0)
         {
             return after;
         }
+        // A language left out is carried to even when this publish takes it down: its shared draft gets the change
+        // as a carried-only draft, so it does not bring the language back.
         var candidates = outcome.Before.Variants.Keys.Union(outcome.After.Variants.Keys, StringComparer.Ordinal)
-            .Where(locale => !publishedLocales.Contains(locale) && !down.Contains(locale))
+            .Where(locale => !publishedLocales.Contains(locale))
             .Order(StringComparer.Ordinal)
             .ToList();
         var sharedParts = new Dictionary<string, PartState>(StringComparer.Ordinal);
         foreach (var locale in candidates)
         {
-            var part = outcome.Before.Variant(locale) ?? outcome.After.Variant(locale);
+            // Use the after-state part: a language this publish took down has its part row unpublished there,
+            // and saving the before-state row back would publish it again.
+            var part = after.Variant(locale) ?? outcome.Before.Variant(locale);
             if (part is null)
             {
                 continue;
@@ -495,6 +534,7 @@ internal static class MatchedWrites
                 {
                     continue;
                 }
+                var skippedBase = skipped.BaseFields;
                 var skippedFields = skipped.CurrentFields;
                 var beforeFields = sharedPart.CurrentFields;
                 var afterFields = (JsonObject)beforeFields.DeepClone();
@@ -502,8 +542,15 @@ internal static class MatchedWrites
                 var lostFields = new List<string>();
                 foreach (var field in fields)
                 {
-                    var carried = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry,
-                        beforeFields[field.Key] as JsonArray, skippedFields[field.Key] as JsonArray, beforeFields[field.Key] as JsonArray);
+                    var oldList = skippedBase[field.Key] as JsonArray;
+                    var newList = skippedFields[field.Key] as JsonArray;
+                    // Apply only the changeset draft's own difference, not its whole list, so shared items stay.
+                    if (JsonNode.DeepEquals(oldList, newList) ||
+                        !MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, oldList, newList, oldList).Changed)
+                    {
+                        continue;
+                    }
+                    var carried = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, oldList, newList, beforeFields[field.Key] as JsonArray);
                     if (!carried.Changed)
                     {
                         continue;
@@ -524,6 +571,7 @@ internal static class MatchedWrites
                     ctx.Warn(new WriteWarning("textsLost", "/fields/" + fieldKey,
                         $"Keeping the carried draft in '{skipped.Locale}' in the shared drafts removed or replaced texts that had been written there; they are kept in {Where(sharedPart)}."));
                 }
+                await EditLeases.WarnCarryAsync(ctx, outcome.Before.Entry.Id, skipped.Locale, ct).ConfigureAwait(false);
                 var rev = await revision().ConfigureAwait(false);
                 var saved = await DraftCompletion.SavePartAsync(ctx, ResolvedTarget.Shared, parentId, rev, new DraftCompletion.PartWrite(
                     sharedPart, afterFields, changed, changed)
@@ -544,7 +592,7 @@ internal static class MatchedWrites
             {
                 continue;
             }
-            if (sharedPart.Published is null && sharedPart.Draft is null)
+            if (sharedPart.Published is null && sharedPart.Draft is null && sharedPart.LastPublished is null)
             {
                 continue;
             }
@@ -600,6 +648,7 @@ internal static class MatchedWrites
                 ctx.Warn(new WriteWarning("textsLost", "/fields/" + fieldKey,
                     $"Carrying the matched list '{fieldKey}' into '{locale}' after publishing removed or replaced texts that had been written there; they are kept in {Where(sharedPart)}."));
             }
+            await EditLeases.WarnCarryAsync(ctx, outcome.Before.Entry.Id, locale, ct).ConfigureAwait(false);
             var rev = await revision().ConfigureAwait(false);
             var saved = await DraftCompletion.SavePartAsync(ctx, ResolvedTarget.Shared, parentId, rev, new DraftCompletion.PartWrite(
                 sharedPart, afterFields, changed, changed)

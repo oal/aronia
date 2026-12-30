@@ -311,10 +311,6 @@ internal static class Publisher
         var after = outcome.After;
         var entry = after.Entry;
         var parts = outcome.Plan.Publish;
-        foreach (var skipped in outcome.Plan.SkippedCarried)
-        {
-            ctx.Warn(MatchedWrites.SkippedLanguageWarning(skipped));
-        }
 
         if (parts.Count > 0 && entry.Lifecycle != "active")
         {
@@ -911,6 +907,8 @@ internal static class Publisher
     {
         // The confirmation policy asks about operations that change published state.
         ctx.ChangedPublishedState = true;
+        // Only a publish itself, not a simulation of another changeset, warns that a carried-only language is left out.
+        MatchedWrites.WarnSkipped(ctx, outcomes);
         // Every publish writes shared publishing state (versions, lifecycle, visibility, placement, routes): approved
         // changesets holding these entries or their tree descendants are checked for stale approvals when it ends.
         ctx.RecordSharedStateChange(outcomes.Select(o => o.After.Entry.Id));
