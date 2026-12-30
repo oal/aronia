@@ -50,7 +50,7 @@ internal static class ChangesetViews
         bool? mayRename = ctx.Actor.Limited && ChangesetStates.Writable.Contains(row.State)
             ? await ChangesetAccess.MayRenameAsync(ctx, row, ct).ConfigureAwait(false)
             : null;
-        var hasWish = ChangesetStates.Writable.Contains(row.State);
+        var (publishAt, wantedPublishAt) = ChangesetRules.ShownTimes(row);
         return new ChangesetView
         {
             MayRename = mayRename,
@@ -61,8 +61,8 @@ internal static class ChangesetViews
             Kind = row.Kind,
             State = ChangesetReviews.ShownState(row.State, review),
             Owner = names.View(row.Owner),
-            PublishAt = hasWish ? null : row.PublishAt,
-            WantedPublishAt = hasWish ? row.PublishAt : null,
+            PublishAt = publishAt,
+            WantedPublishAt = wantedPublishAt,
             Version = row.Version,
             ContentHash = hash,
             CreatedAt = row.CreatedAt,
@@ -80,8 +80,8 @@ internal static class ChangesetViews
 
     public static ChangesetSummary Summary(ChangesetRow row, ActorNames names)
     {
-        var hasWish = ChangesetStates.Writable.Contains(row.State);
-        return new(row.Id, row.Title, row.Kind, row.State, names.View(row.Owner), hasWish ? null : row.PublishAt, hasWish ? row.PublishAt : null, row.Version,
+        var (publishAt, wantedPublishAt) = ChangesetRules.ShownTimes(row);
+        return new(row.Id, row.Title, row.Kind, row.State, names.View(row.Owner), publishAt, wantedPublishAt, row.Version,
             row.CreatedAt, row.UpdatedAt, row.PublishedAt);
     }
 

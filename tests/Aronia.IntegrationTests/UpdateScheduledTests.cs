@@ -326,7 +326,10 @@ public sealed class UpdateScheduledTests
             Guid.Parse(failed));
         host.Clock.Advance(TimeSpan.FromHours(1));
         Assert.Equal(1, await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct));
-        Assert.Equal("failed", (string?)(await Cs.GetAsync(host, failed))["state"]);
+        var failedView = await Cs.GetAsync(host, failed);
+        Assert.Equal("failed", (string?)failedView["state"]);
+        Assert.NotNull(failedView["publishAt"]);
+        Assert.Null(failedView["wantedPublishAt"]);
         (await UpdateAsync(host, failed)).Problem(HttpStatusCode.Conflict, "conflict", "changesetNotOpen");
 
         var published = await Cs.CreateAsync(host);
@@ -374,10 +377,11 @@ public sealed class UpdateScheduledTests
         Assert.Contains(DateTimeOffset.Parse(scheduledAt!, System.Globalization.CultureInfo.InvariantCulture).UtcDateTime.ToString("O"), (string?)warning["message"], StringComparison.Ordinal);
         Assert.Equal(before, await Database.CountEventsAsync(target, "changeset.scheduled"));
         Assert.Equal(1, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.events WHERE changeset_id = $1 AND type = 'changeset.reviewRequested'", Guid.Parse(changeset)));
-        var unscheduledAt = await Database.ScalarTextAsync(target, TestDb.Either(
-            "SELECT payload ->> 'publishAt' FROM aronia.events WHERE changeset_id = $1::uuid AND type = 'changeset.unscheduled'",
-            "SELECT json_extract(payload, '$.publishAt') FROM events WHERE changeset_id = $1 AND type = 'changeset.unscheduled'"), Guid.Parse(changeset));
-        AssertSameTime(scheduledAt, unscheduledAt);
+        var unscheduled = JsonNode.Parse((await Database.ScalarTextAsync(target, TestDb.Either(
+            "SELECT payload::text FROM aronia.events WHERE changeset_id = $1::uuid AND type = 'changeset.unscheduled'",
+            "SELECT payload FROM events WHERE changeset_id = $1 AND type = 'changeset.unscheduled'"), Guid.Parse(changeset)))!)!;
+        Assert.Null(unscheduled["publishAt"]);
+        AssertSameTime(scheduledAt, (string?)unscheduled["wantedPublishAt"]);
         // The shared draft left, and a person can approve the new content.
         Assert.Null((await Cs.EntryAsync(target, page))["fields"]!["summary"]);
     }
@@ -679,8 +683,14 @@ public sealed class UpdateScheduledTests
         var found = (await host.Authoring.GetJson("entries?type=landingPage&status=scheduled&limit=100")).Expect(HttpStatusCode.OK).Json;
         Assert.DoesNotContain(found["items"]!.AsArray(), i => (string?)i!["id"] == page);
 
-        // An edit and a review keep the wish.
+        // An edit and a review keep the wish, and the edit's event carries it as the wish rather than as a publish time.
         (await host.Authoring.PatchJson($"changesets/{changeset}", new JsonObject { ["description"] = "Still wanted" })).Expect(HttpStatusCode.OK);
+        var updatedEvent = JsonNode.Parse((await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT payload::text FROM aronia.events WHERE changeset_id = $1::uuid AND type = 'changeset.updated' ORDER BY position DESC LIMIT 1",
+            "SELECT payload FROM events WHERE changeset_id = $1 AND type = 'changeset.updated' ORDER BY position DESC LIMIT 1"),
+            Guid.Parse(changeset)))!)!;
+        Assert.Null(updatedEvent["publishAt"]);
+        AssertSameTime(scheduledAt, (string?)updatedEvent["wantedPublishAt"]);
         view = await Cs.GetAsync(host, changeset);
         AssertSameTime(scheduledAt, (string?)view["wantedPublishAt"]);
         Assert.Null(view["publishAt"]);
@@ -850,5 +860,97 @@ public sealed class UpdateScheduledTests
         Assert.NotNull(checkpoint);
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'entry.checkpointSaved' AND entry_id = $1 AND payload ->> 'version' = $2",
             Guid.Parse(page), checkpoint));
+    }
+
+    [Fact]
+    public async Task An_update_autosaves_the_changeset_draft_it_replaces()
+    {
+        await using var host = await Hosts.StartAsync();
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("page", "Before", site: "main"));
+        // Start at the beginning of an autosave bucket (10 minutes by default).
+        var bucket = TimeSpan.FromMinutes(10).Ticks;
+        host.Clock.Advance(TimeSpan.FromTicks(bucket - host.Clock.GetUtcNow().UtcTicks % bucket));
+        var changeset = await ScheduledAsync(host, page, new JsonObject { ["heading"] = "Campaign" }, TimeSpan.FromHours(2));
+        host.Clock.Advance(TimeSpan.FromMinutes(11));
+        (await SharedPatchAsync(host, page, new JsonObject { ["summary"] = "Newer" })).Expect(HttpStatusCode.OK);
+
+        (await UpdateAsync(host, changeset)).Expect(HttpStatusCode.OK);
+
+        var checkpointId = await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT id::text FROM aronia.versions WHERE entry_id = $1::uuid AND locale = '' AND changeset_id = $2::uuid AND kind = 'checkpoint' AND reason = 'autosave' ORDER BY number DESC LIMIT 1",
+            "SELECT id FROM versions WHERE entry_id = $1 AND locale = '' AND changeset_id = $2 AND kind = 'checkpoint' AND reason = 'autosave' ORDER BY number DESC LIMIT 1"),
+            Guid.Parse(page), Guid.Parse(changeset));
+        Assert.NotNull(checkpointId);
+        var saved = JsonNode.Parse((await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT data::text FROM aronia.versions WHERE id = $1::uuid",
+            "SELECT data FROM versions WHERE id = $1"), Guid.Parse(checkpointId!)))!)!;
+        Assert.Equal("Campaign", (string?)saved["heading"]);
+        Assert.Null(saved["summary"]);
+    }
+
+    [Fact]
+    public async Task An_update_autosaves_an_unpublished_parts_changeset_draft_with_its_values_and_unknown_fields()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["fields"] = new JsonObject { ["heading"] = "Hjem", ["slug"] = "hjem" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("article", "Article", author, parent: root));
+        var bucket = TimeSpan.FromMinutes(10).Ticks;
+        host.Clock.Advance(TimeSpan.FromTicks(bucket - host.Clock.GetUtcNow().UtcTicks % bucket));
+        var changeset = await Cs.CreateAsync(host, "Norwegian draft");
+        (await Cs.PatchAsync(host, article, changeset, new JsonObject { ["heading"] = "Norsk", ["slug"] = "norsk" }, "nb")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(2)) })).Expect(HttpStatusCode.OK);
+        await Database.ExecuteAsync(host, TestDb.Either(
+            """UPDATE aronia.drafts SET data = data || '{"futureField":"old"}'::jsonb, changed_fields = array_append(changed_fields, 'futureField') WHERE entry_id = $1::uuid AND locale = 'nb' AND changeset_id = $2::uuid""",
+            """UPDATE drafts SET data = json_set(data, '$.futureField', 'old'), changed_fields = json_insert(changed_fields, '$[#]', 'futureField') WHERE entry_id = $1 AND locale = 'nb' AND changeset_id = $2"""),
+            Guid.Parse(article), Guid.Parse(changeset));
+        host.Clock.Advance(TimeSpan.FromMinutes(11));
+        (await Cs.PatchAsync(host, article, null, new JsonObject { ["summary"] = "Shared summary" }, "nb")).Expect(HttpStatusCode.OK);
+
+        (await UpdateAsync(host, changeset)).Expect(HttpStatusCode.OK);
+
+        var checkpointId = await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT id::text FROM aronia.versions WHERE entry_id = $1::uuid AND locale = 'nb' AND changeset_id = $2::uuid AND kind = 'checkpoint' AND reason = 'autosave' ORDER BY number DESC LIMIT 1",
+            "SELECT id FROM versions WHERE entry_id = $1 AND locale = 'nb' AND changeset_id = $2 AND kind = 'checkpoint' AND reason = 'autosave' ORDER BY number DESC LIMIT 1"),
+            Guid.Parse(article), Guid.Parse(changeset));
+        Assert.NotNull(checkpointId);
+        var saved = JsonNode.Parse((await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT data::text FROM aronia.versions WHERE id = $1::uuid",
+            "SELECT data FROM versions WHERE id = $1"), Guid.Parse(checkpointId!)))!)!;
+        Assert.Equal("Norsk", (string?)saved["heading"]);
+        Assert.Equal("norsk", (string?)saved["slug"]);
+        Assert.Equal("old", (string?)saved["futureField"]);
+        Assert.Null(saved["summary"]);
+    }
+
+    [Fact]
+    public async Task Finished_changesets_keep_showing_no_time_when_an_older_database_left_one()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, pages) = await Cs.PagesAsync(host, "a");
+        var published = await Cs.CreateAsync(host, "Published");
+        (await Cs.PatchAsync(host, pages[0], published, new JsonObject { ["heading"] = "Published" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{published}/publish")).Expect(HttpStatusCode.OK);
+        var abandoned = await Cs.CreateAsync(host, "Abandoned");
+        (await host.Authoring.PostConfirmed($"changesets/{abandoned}/abandon")).Expect(HttpStatusCode.OK);
+        var oldAt = host.Clock.GetUtcNow().AddHours(1);
+        foreach (var id in new[] { published, abandoned })
+        {
+            await Database.ExecuteAsync(host, "UPDATE aronia.changesets SET publish_at = $1 WHERE id = $2", oldAt, Guid.Parse(id));
+        }
+        var listed = (await host.Authoring.GetJson("changesets?limit=200")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        foreach (var id in new[] { published, abandoned })
+        {
+            var view = await Cs.GetAsync(host, id);
+            Assert.Null(view["publishAt"]);
+            Assert.Null(view["wantedPublishAt"]);
+            var item = Assert.Single(listed, i => (string?)i!["id"] == id)!;
+            Assert.Null(item["publishAt"]);
+            Assert.Null(item["wantedPublishAt"]);
+        }
     }
 }

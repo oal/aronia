@@ -475,8 +475,33 @@ internal static class EntryWrites
         var fields = schema.Upgrade(view);
         var changed = schema.ChangedFrom(fields, part.BaseStored);
         schema.CarryInto(fields, part.RawCurrent);
+        var viewHasUnknown = false;
+        foreach (var (key, value) in view)
+        {
+            if (schema.Type.IsUnknownKey(key))
+            {
+                fields[key] = value?.DeepClone();
+                viewHasUnknown = true;
+            }
+        }
+        if (viewHasUnknown)
+        {
+            // A raw view from another layer may carry fields this schema doesn't know: compare them with the base.
+            var baseRaw = part.BaseStored;
+            foreach (var key in fields.Select(p => p.Key).Concat(baseRaw?.Select(p => p.Key) ?? [])
+                .Where(k => schema.Type.IsUnknownKey(k)).Distinct(StringComparer.Ordinal))
+            {
+                if (!JsonNode.DeepEquals(fields[key], baseRaw?[key]) && !changed.Contains(key))
+                {
+                    changed.Add(key);
+                }
+            }
+        }
+        else
+        {
+            changed.AddRange(part.UnknownChangedFields.Where(f => !changed.Contains(f)));
+        }
         var snapshot = fields;
-        changed.AddRange(part.UnknownChangedFields.Where(f => !changed.Contains(f)));
         var entryId = part.Part.EntryId;
         var layer = part.Layer;
 

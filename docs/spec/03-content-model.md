@@ -728,16 +728,15 @@ relations.
   dry run's token, [06](06-api.md)). Unscheduling a `scheduled` or `failed` changeset reopens it. A scheduled changeset
   takes no writes or direct publish; its title and description are held too (`changesets.update`).
   Scheduling or publishing no changes warns `nothingToPublish`.
-- **Updating what is scheduled.** `changesets.updateScheduled` takes the shared drafts of its entries (all or named)
-  in, validates the new content in place of the old and keeps the same `publishAt` in one transaction. Newer shared
-  drafts replace or merge field by field, unknown fields too; conflicts
-  refuse (`conflict`/`fieldConflict`, naming entry and field); nothing newer changes nothing (`nothingNewer`). A later
-  scheduled changeset that depends on this one isn't an obstacle unless the new content breaks it (`breaksScheduled`). A
-  retry-waiting changeset can be updated; its old time is kept for the worker. Where approval is required it leaves the
-  schedule (a later dependent changeset blocks that), validates at its time, moves to `in_review` and keeps the time as
-  `wantedPublishAt` (`publishAt` null). Edits, reviews and approvals keep the wish; scheduling,
-  publishing, abandoning or hand-unscheduling clears it; the worker never publishes it. It has scheduling's rights and
-  confirmation.
+- **Updating what is scheduled.** `changesets.updateScheduled` takes its entries' shared drafts (all or named)
+  in, validates the new content and keeps its `publishAt` in one transaction. Newer shared drafts replace or
+  merge field by field, unknown fields too; conflicts refuse (`conflict`/`fieldConflict`, naming entry and field);
+  nothing newer does nothing (`nothingNewer`). A later dependent changeset is no obstacle unless the new content breaks
+  it (`breaksScheduled`). A retry-waiting changeset can be updated at its old time for the
+  worker. Where approval is required it leaves the schedule (a later dependent changeset blocks that),
+  validates at its time, moves to `in_review` keeping the time as `wantedPublishAt` (`publishAt` null). Edits, reviews
+  and approvals keep the wish; scheduling, publishing, abandoning or unscheduling clears it; the worker never
+  publishes it. It has scheduling's rights and confirmation.
 - **Scheduled changesets.** `publishAt` must be in the future. Scheduling validates it against the state every valid
   changeset due before it produces (the timeline above) and refuses with that problem if it fails. A publishUntil change
   it holds must end after `publishAt` (`usage`/`badInput`). Where approval is required it also refuses

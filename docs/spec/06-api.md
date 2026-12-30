@@ -229,8 +229,8 @@ catalog and the OpenAPI document. The Authoring API also accepts OAuth access to
 (resource `{host}/api/authoring/v1`; the CLI's own client gets tokens for this resource only).
 
 A changeset read (`changesets.get`, and the result of every changeset write; list items too) has its `state`, `version`,
-`contentHash`, `publishAt` (null while the changeset isn't scheduled), `wantedPublishAt` (a time kept as a wish while it is
-open, in review or approved; null otherwise; the worker never publishes it), `failure` (the problem of a failed scheduled publish; one about a changeset the actor doesn't see keeps its code, reason, title and cause without that changeset's id, title, owner or time), a count of unresolved `conflicts`,
+`contentHash`, `publishAt` (only while scheduled or failed; null otherwise), `wantedPublishAt` (only while open, in review
+or approved; null otherwise; the worker never publishes it), `failure` (the problem of a failed scheduled publish; one about a changeset the actor doesn't see keeps its code, reason, title and cause without that changeset's id, title, owner or time), a count of unresolved `conflicts`,
 `mayRename` (for an actor with any limited grant, not only a site limit, while the changeset takes writes: whether
 `changesets.update` is allowed, true when they own it or a grant may change content in one of its sites; null otherwise,
 [09](09-security.md#changesets-and-sites)),

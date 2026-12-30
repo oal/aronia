@@ -379,6 +379,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
     /// </summary>
     private static async ValueTask TakeSharedAsync(OperationContext ctx, ChangesetRow changeset, TakePlan plan, CancellationToken ct)
     {
+        var target = new ResolvedTarget(changeset);
         foreach (var group in plan.Entries.OrderBy(e => e.EntryId))
         {
             var loaded = group.Loaded;
@@ -387,7 +388,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             var discardRevision = await ctx.Content.NextRevisionAsync(group.EntryId, ct).ConfigureAwait(false);
             var draftRevision = await ctx.Content.NextRevisionAsync(group.EntryId, ct).ConfigureAwait(false);
             var forked = new List<string?>();
-            var merged = new List<(PartState Part, DraftRow Draft, IReadOnlyList<string> ViewChanged)>();
+            var merged = new List<DraftCompletion.PartWrite>();
             var discarded = new List<(PartState Part, DraftRow Shared)>();
             foreach (var take in group.Parts.OrderBy(p => p.Part.Locale, StringComparer.Ordinal))
             {
@@ -401,33 +402,28 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 }
                 else
                 {
-                    // The merge path uses SaveDraftAsync's own unknown-key carry: give the working draft the merged unknown
-                    // values so its raw current view carries them, just as a draft forked from the shared draft does.
-                    var data = (JsonObject)take.ChangesetDraft.Data.DeepClone();
-                    var unknownChanged = new List<string>();
+                    // The draft as it stood goes to autosave; the merged view, including the unknown fields this layer
+                    // carries, is written over it. The merged bases are the ones the rebase computed for each field.
+                    var view = part.Schema.Carry((JsonObject)take.MergedView!.DeepClone(), part.RawCurrent);
                     if (take.UnknownChangedValues is { } unknownValues)
                     {
                         foreach (var (key, value) in unknownValues)
                         {
-                            data[key] = value?.DeepClone();
-                            unknownChanged.Add(key);
+                            view[key] = value?.DeepClone();
                         }
                     }
-                    var working = part with
+                    var writePart = part with
                     {
                         Draft = take.ChangesetDraft with
                         {
-                            Data = data,
-                            ChangedFields = unknownChanged,
                             Bases = (JsonObject)take.MergedBases!.DeepClone(),
                             Conflicts = [],
                         },
                     };
-                    var draft = await EntryWrites.SaveDraftAsync(ctx, working, take.MergedView!, loaded.CurrentParent, draftRevision, ct, take.ViewChanged, autosave: true)
-                        .ConfigureAwait(false) ?? throw new InvalidOperationException("A changeset draft stays after a write.");
-                    var updated = part with { Draft = draft };
-                    loaded = loaded.WithPart(updated);
-                    merged.Add((updated, draft, take.ViewChanged));
+                    merged.Add(new DraftCompletion.PartWrite(writePart, view, take.ViewChanged, take.ViewChanged)
+                    {
+                        RowFields = take.ViewChanged,
+                    });
                 }
                 discarded.Add((part, take.Shared));
             }
@@ -451,9 +447,10 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 ctx.Emit(EventTypes.ChangesetEntryAdded, group.EntryId, changeset.Id, new ChangesetEntryPayload(group.EntryId, forked, Forking.FromShared) { Revision = draftRevision },
                     AroniaJson.Context.ChangesetEntryPayload);
             }
-            foreach (var (part, draft, viewChanged) in merged)
+            foreach (var write in merged)
             {
-                EntryWrites.EmitDraftSaved(ctx, group.EntryId, part, draftRevision, draft.ChangedFields, viewChanged);
+                var saved = await DraftCompletion.SavePartAsync(ctx, target, loaded.CurrentParent, draftRevision, write, ct).ConfigureAwait(false);
+                loaded = loaded.WithPart(saved);
             }
 
             var entryChanges = await ctx.Content.GetEntryChangesAsync(group.EntryId, ct).ConfigureAwait(false);
