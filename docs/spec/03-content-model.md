@@ -1003,17 +1003,17 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   - **Leases and grants.** A lease on another language warns `leasedBy`, or refuses with `draftLeased` under blocking
     leases. A language-limited grant edits covered texts; changing another language refuses whole with
     `missingPermission` before any part saves, naming every language it leaves out; dry run agrees.
-  - **Publishing.** Each language publishes by itself. A new item's required text is empty elsewhere, so those
-    languages can't publish until written; what they have live stays. After publishing some languages, the item change
-    between the old and new published versions is applied by key to the shared drafts of languages left out, through
-    the same carry, by every publish path; drafts in other changesets stay untouched. It checkpoints and warns
-    `textsLost` when other texts go, writes no draft that changes nothing, and asks no lease or grant of the aligned
-    language: publishing's own checks decide. Sync writes every language as the source has it and does not carry. A
-    changeset with an untranslated language stops with `requiredMissing`; the fix offered is `changesets.removeEntry`
-    with `parts` naming that language. A draft that exists only because a carry wrote it publishes its language only
-    while it is live at the publish moment (the scheduled time for a scheduled changeset); else the draft is kept, the
-    language left out, and a `languageNotLive` warning given. A draft someone wrote in publishes as today, and a
-    language never live may come in with the entry's first publish.
+  - **Publishing.** Each language publishes by itself. A new item's required text is empty elsewhere, so they
+    can't publish until written; what they have live stays. After publishing some languages, the old-to-new published
+    item change applies by key to shared drafts of languages left out, by the same carry on every publish path;
+    drafts in other changesets stay untouched. It checkpoints and warns `textsLost` when other texts go, writes no
+    draft that changes nothing, and asks no lease or grant of the aligned language: publishing's checks decide.
+    Sync writes every language as the source has it and does not carry. A changeset with an untranslated language
+    stops with `requiredMissing`; the fix offered is `changesets.removeEntry` with `parts` naming that language. A
+    draft that exists only because a carry wrote it publishes its language only while it is live at the publish moment
+    (the scheduled time for a scheduled changeset); else the draft is kept, the language left out, with a
+    `languageNotLive` warning. A draft someone wrote publishes as today, and a language never live may come in on the
+    first publish.
   - **Restore and discard.** Restoring a version returns its tree, then every node added since (whose key it lacks
     anywhere in the part) with current values, keys matched over the whole field, singles and plain objects included,
     so moved ones return once. An added node goes into the container it stands in now, found by its container's key;
