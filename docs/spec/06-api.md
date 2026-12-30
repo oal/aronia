@@ -1839,10 +1839,9 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
 - **Preview stacks** walk the tree publishing the stack would leave: drafted parents, recorded moves, pages created
   or taken down, at the sort keys a publish would give them. Each layer is placed as one publish, from the bottom up,
   with publishing's rule for a recorded key a sibling holds by then ([03](03-content-model.md#entries)), so the stack's
-  order is the order publishing its layers in order leaves. An unplaced page goes to its draft key (its drafted place's), and a page one layer takes down and a later one puts back to the published place it had, which
-  publishing the first layer writes into its drafts (M14-A2; its sibling look-ups are a second round trip, only then);
-  M14-A3: also where a lower layer placed it and a later one put it back, at the key that lower layer gave it (the
-  look-ups for a key computed while placing are read once it is known, and the layers placed again). The stack's tree rows are read once per page (they follow
+  order is the order publishing its layers in order leaves. An unplaced page goes to its draft key (its drafted place's).
+  A page one layer takes down and a later one puts back goes to the drafted place publishing the layers below the put-back leaves it:
+  where one of those layers moved it, else the place it had, published or given by a layer below. The stack's tree rows are read once per page (they follow
   the stack, not the site) into temporary tables of the read's transaction, indexed by (parent, sort key, id) and by
   id; every read of a page's children merges the published tree index, without the pages the stack has rows of, with
   the stack's rows, each side read in index order and limited on its own. So the walk costs the same for a stack of
