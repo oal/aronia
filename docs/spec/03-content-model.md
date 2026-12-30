@@ -1075,8 +1075,8 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   referenced entry's path, plan exports' reference closure and preview overlays.
 - **Required means required in published content too.** A required reference can't point to an entry that isn't live:
   unpublishing or deleting an entry that published required references point to is refused unless the same publish
-  changes those referrers. Optional references to an entry that isn't live, or that the caller
-  may not see (its visibility), are `null`; their generated TS type is `| null`.
+  changes those referrers. No flag forces it. Optional references to an entry that isn't live, or that the caller
+  may not see, are `null`; their generated TS type is `| null`.
 - **A reference marked `[RequiresTargetLanguage]` requires each target to have a variant in every language the entry is
   published in.** It may be a draft, unpublished or ended by its time; fallback doesn't count. It is judged in the published
   layer: published state and shared drafts, plus a changeset's own variants, never another changeset's alone.
@@ -1106,7 +1106,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   from lists), and a rich-text link keeps its text with a `null` URL. References are checked when written: the target
   must exist, not be deleted, and have an allowed type. **Sites:** a site-scoped entry may point to its own site's
   entries and shared entries; a shared entry serves every site and points to a site-scoped entry only with an optional
-  reference or link (resolved only there), never a required one (a required field's reference or shared component).
+  reference or link (resolved only there), never a required one (a field's or a shared component).
   Anything else is refused on write (`validation`/`crossSite`); the hint names the target's site, says to set `site`,
   and suggests a shared target only if its type may be shared. A tree page with live children can't stop being
   live in their locale (`liveChildren`).
