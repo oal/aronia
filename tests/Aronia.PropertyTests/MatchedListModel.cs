@@ -707,12 +707,58 @@ internal sealed class MatchedModel
         var present = aligned.Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
         foreach (var item in target)
         {
-            if (!sourceKeys.Contains(item.Key) && present.Add(item.Key))
+            if (sourceKeys.Contains(item.Key) || !present.Add(item.Key))
             {
-                aligned.Add(item.Clone());
+                continue;
+            }
+            var kept = item.Clone();
+            PruneUsedKeys(kept, sourceKeys.Concat(present).ToHashSet(StringComparer.Ordinal));
+            aligned.Add(kept);
+            foreach (var key in kept.Keys())
+            {
+                present.Add(key);
             }
         }
         return aligned;
+    }
+
+    private static void PruneUsedKeys(InputModel input, HashSet<string> used)
+    {
+        input.Options = PruneUsedOptions(input.Options, used);
+        input.Choices = [.. input.Choices.Where(c => !used.Contains(c.Key))];
+        if (input.Extra is { } extra && used.Contains(extra.Key))
+        {
+            input.Extra = null;
+        }
+    }
+
+    private static List<OptionModel> PruneUsedOptions(List<OptionModel> options, HashSet<string> used)
+    {
+        var result = new List<OptionModel>();
+        foreach (var option in options)
+        {
+            if (used.Contains(option.Key))
+            {
+                continue;
+            }
+            var copy = option.Copy();
+            copy.Options = PruneUsedOptions(option.Options, used);
+            copy.Child = option.Child is { } child && !used.Contains(child.Key) ? option.Child.Copy() : null;
+            if (copy.Child is { } keptChild)
+            {
+                keptChild.Options = PruneUsedOptions(keptChild.Options, used);
+                if (keptChild.Extra is { } childExtra && used.Contains(childExtra.Key))
+                {
+                    keptChild.Extra = null;
+                }
+            }
+            if (copy.Extra is { } optionExtra && used.Contains(optionExtra.Key))
+            {
+                copy.Extra = null;
+            }
+            result.Add(copy);
+        }
+        return result;
     }
 
     private void RunLease(LeaseCommand command, MatchedOutcome outcome)

@@ -308,10 +308,23 @@ internal static class MatchedWrites
                     {
                         foreach (var node in targetList ?? [])
                         {
-                            if (node is JsonObject item && item["key"] is JsonValue keyValue && keyValue.GetValueKind() == System.Text.Json.JsonValueKind.String
-                                && keyValue.GetValue<string>() is { } key && !sourceKeys.Contains(key) && present.Add(key))
+                            if (node is not JsonObject item || item["key"] is not JsonValue keyValue ||
+                                keyValue.GetValueKind() != System.Text.Json.JsonValueKind.String ||
+                                keyValue.GetValue<string>() is not { } key || sourceKeys.Contains(key) || present.Contains(key))
                             {
-                                unionList.Add(item.DeepClone());
+                                continue;
+                            }
+                            // Keep the extra item, dropping any nested key the union already uses.
+                            var used = new HashSet<string>(sourceKeys, StringComparer.Ordinal);
+                            used.UnionWith(present);
+                            if (MatchedLists.PruneKeys(ctx.Schema, field, MatchedContext.Entry, new JsonArray((JsonNode)item.DeepClone()), used.Contains) is JsonArray { Count: > 0 } pruned &&
+                                pruned[0] is JsonObject kept)
+                            {
+                                unionList.Add((JsonNode)kept);
+                                foreach (var nested in MatchedLists.IndexItems(ctx.Schema, field, MatchedContext.Entry, new JsonArray((JsonNode)kept.DeepClone())).Keys)
+                                {
+                                    present.Add(nested);
+                                }
                             }
                         }
                     }
