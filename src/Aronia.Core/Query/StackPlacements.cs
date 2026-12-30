@@ -80,8 +80,9 @@ public static class StackPlacements
     }
 
     /// <summary>
-    /// The look-ups a page taken down by one layer and put back by a later one needs (its published place, which publishing
-    /// the first layer writes into its drafts as its draft key): asked once the touched pages' placements are read.
+    /// The look-ups a page taken down by one layer and put back by a later one needs when the place publishing the layers
+    /// below leaves comes from them (a move's place, else the place it had, published or given by a layer below): asked
+    /// once the touched pages' placements are read.
     /// </summary>
     public static IReadOnlyCollection<SiblingProbe> LeftProbes(string siteId, IReadOnlyDictionary<Guid, (Guid? Parent, string Key)> published,
         IReadOnlyCollection<StackLayerPage> pages)
@@ -93,12 +94,38 @@ public static class StackPlacements
             {
                 continue;
             }
-            var ordered = entry.OrderBy(p => p.Layer).ToList();
-            var removedAt = ordered.FindIndex(p => p.Removed);
-            if (removedAt >= 0 && ordered.Skip(removedAt + 1).Any(p => p.HasDocument && !p.Moved))
+            (Guid? Parent, string Key)? stored = place;
+            (Guid? Parent, string? Key)? left = null;
+            foreach (var page in entry.OrderBy(p => p.Layer))
             {
-                probes.Add(new SiblingProbe(siteId, place.Parent, null));
-                probes.Add(new SiblingProbe(siteId, place.Parent, place.Key));
+                if (page.Removed || (stored is null && !page.HasDocument))
+                {
+                    if (page.Moved)
+                    {
+                        left = (page.MoveParent, page.MoveKey is { Length: > 0 } moveKey ? moveKey : stored?.Key ?? left?.Key);
+                    }
+                    else if (stored is { } gone)
+                    {
+                        left = gone;
+                    }
+                    stored = null;
+                    continue;
+                }
+                if (stored is null)
+                {
+                    if (!page.Moved && left is { } gave)
+                    {
+                        probes.Add(new SiblingProbe(siteId, gave.Parent, gave.Key is { Length: > 0 } key ? key : null));
+                    }
+                    var drafted = left ?? (page.DocumentParent, page.DocumentKey);
+                    stored = page.Moved
+                        ? (page.MoveParent, page.MoveKey is { Length: > 0 } moveKey ? moveKey : "")
+                        : (drafted.Parent, drafted.Key is { Length: > 0 } draftedKey ? draftedKey : "");
+                }
+                else if (page.Moved)
+                {
+                    stored = (page.MoveParent, page.MoveKey is { Length: > 0 } moveKey ? moveKey : stored.Value.Parent == page.MoveParent ? stored.Value.Key : "");
+                }
             }
         }
         return probes;
@@ -113,9 +140,9 @@ public static class StackPlacements
         IReadOnlyCollection<StackLayerPage> pages, ISiblingKeys others)
     {
         var state = new Dictionary<Guid, (Guid? Parent, string Key)>(published);
-        // The place a layer took a page down from: publishing that layer writes it into the page's drafts (every layer's),
-        // so a layer above that puts the page back takes it as its draft key.
-        var left = new Dictionary<Guid, (Guid? Parent, string Key)>();
+        // The place a layer took a page down from or moved it to: publishing that layer writes it into the page's drafts
+        // (every layer's), so a layer above that puts the page back takes it as its draft key.
+        var left = new Dictionary<Guid, (Guid? Parent, string? Key)>();
         foreach (var layer in pages.GroupBy(p => p.Layer).OrderBy(g => g.Key))
         {
             var inLayer = layer.ToDictionary(p => p.Entry);
@@ -133,16 +160,19 @@ public static class StackPlacements
                 (Guid? Parent, string Key)? stored = state.TryGetValue(page.Entry, out var place) ? place : null;
                 if (page.Removed || (stored is null && !page.HasDocument))
                 {
-                    // Taken down, or not live: publishing the layer leaves it unplaced, its drafts at the place it had
-                    // (published, or given by a layer below: the look-ups for a key placed here are asked once it is
-                    // known, SiblingKeyProbes.Misses).
-                    if (stored is { } gone)
+                    // Taken down, or not live: publishing the layer leaves it unplaced, its drafted place where the layer
+                    // moved it (at the place's key when the move recorded none), else where it was (published, or given
+                    // by a layer below). A page that was unplaced already and isn't moved keeps the drafted place it
+                    // has. The look-ups for a key placed here are asked once it is known (SiblingKeyProbes.Misses).
+                    if (page.Moved)
+                    {
+                        left[page.Entry] = (page.MoveParent, page.MoveKey is { Length: > 0 } moveKey
+                            ? moveKey
+                            : stored?.Key ?? (left.TryGetValue(page.Entry, out var before) ? before.Key : null));
+                    }
+                    else if (stored is { } gone)
                     {
                         left[page.Entry] = gone;
-                    }
-                    else
-                    {
-                        left.Remove(page.Entry);
                     }
                     state.Remove(page.Entry);
                     continue;
