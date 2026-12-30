@@ -81,13 +81,15 @@ export function sourcePath(file, root) {
  * Adds one Cobertura file to `files`: path → line → { hit: the suites that ran it, conditions: key → best percentage }.
  * dotnet-coverage's own merge loses covered branches, so the runs are put together here. A condition whose two ways are taken by
  * different suites still counts as half covered: the format doesn't say which way a run took.
+ * Returns how many lines of src/ the file has.
  */
 export async function addCobertura(files, lines, suite, root) {
-  let file = null, scope = "", current = null;
+  let file = null, scope = "", current = null, read = 0;
   for await (const text of lines) {
     let m;
     if ((m = /<line number="(\d+)" hits="(\d+)"/.exec(text))) {
       if (!file) continue;
+      read++;
       const n = Number(m[1]);
       current = file.get(n);
       if (!current) file.set(n, (current = { hit: new Set(), conditions: new Map() }));
@@ -104,7 +106,7 @@ export async function addCobertura(files, lines, suite, root) {
       else if (!(file = files.get(rel))) files.set(rel, (file = new Map()));
     }
   }
-  return files;
+  return read;
 }
 
 /** Runs of lines for which `gap` holds; a line that holds no code doesn't end a run, a line that does ends it. */
@@ -143,15 +145,20 @@ function fileLine(name, file, m, most) {
 const byGap = (a, b) => b.m.missed - a.m.missed || b.m.half - a.m.half || a.name.localeCompare(b.name);
 const measured = (files) => [...files].map(([name, file]) => ({ name, file, m: measure(file) }));
 
-/** What the figures leave out: suites that weren't asked for, and those that ran and gave nothing. */
-export function partial(suites, asked) {
+/**
+ * Why the figures may be too low, or null: suites that weren't asked for, those that gave nothing, and steps that failed
+ * (`failed` is null when the run didn't end).
+ */
+export function partial(suites, asked, failed = []) {
   const notRun = SUITE_NAMES.filter((s) => !asked.includes(s)), empty = asked.filter((s) => !suites.includes(s));
-  const parts = [notRun.length ? `not run: ${notRun.join(", ")}` : "", empty.length ? `gave no data: ${empty.join(", ")}` : ""].filter(Boolean);
-  return parts.length ? `Partial, so the figures are too low; ${parts.join("; ")}.` : null;
+  const parts = [notRun.length ? `not run: ${notRun.join(", ")}` : "", empty.length ? `gave no data: ${empty.join(", ")}` : "",
+    failed === null ? "the run didn't finish" : failed.length ? `failed or skipped: ${failed.join(", ")}` : ""].filter(Boolean);
+  return parts.length ? `Partial, so the figures may be too low; ${parts.join("; ")}.` : null;
 }
 /** A warning when src/ has changed since the measured commit, or null. */
 export function outdated(root, commit) {
-  return git(root, ["diff", "--name-only", commit, "--", "src"]).trim() ? `src/ has changed since the run at ${commit.slice(0, 9)}, so line numbers may be off.` : null;
+  const changed = git(root, ["diff", "--name-only", commit, "--", "src"]) + git(root, ["ls-files", "--others", "--exclude-standard", "--", "src"]);
+  return changed.trim() ? `src/ has changed since the run at ${commit.slice(0, 9)}, so line numbers may be off.` : null;
 }
 /** Every gap under one path, for the agent that works on it. */
 export function areaReport(files, area) {
@@ -161,7 +168,7 @@ export function areaReport(files, area) {
   return `${gaps.map((f) => fileLine(f.name, f.file, f.m, Infinity)).join("\n") || "No gaps."}\n`;
 }
 
-export function report(files, { commit, suites, asked = SUITE_NAMES, projects = [], old = null }) {
+export function report(files, { commit, suites, asked = SUITE_NAMES, failed = [], projects = [], old = null }) {
   const all = measured(files), areas = new Map(), total = { lines: 0, missed: 0, half: 0 };
   for (const { name, m } of all) {
     const area = areas.get(areaOf(name)) ?? { lines: 0, missed: 0, half: 0 };
@@ -171,7 +178,7 @@ export function report(files, { commit, suites, asked = SUITE_NAMES, projects = 
   const gaps = all.filter((f) => f.m.missed || f.m.half).sort(byGap), first = (f) => FIRST.some((r) => r.test(f.name));
   const more = (n, most) => (n > most ? [`- And ${n - most} more files; \`--area <path>\` lists them.`] : []);
   const list = (items, most) => [...items.slice(0, most).map((f) => fileLine(f.name, f.file, f.m, 12)), ...more(items.length, most)].join("\n") || "None.";
-  const left = partial(suites, asked);
+  const left = partial(suites, asked, failed);
   const unloaded = projects.filter((p) => ![...files.keys()].some((f) => f.startsWith(`src/${p}/`)));
   const out = [
     "# .NET code no test runs", "",
@@ -189,9 +196,9 @@ export function report(files, { commit, suites, asked = SUITE_NAMES, projects = 
   ];
   const both = COMPARED.filter((s) => suites.includes(s) && suites.includes(`${s}-sqlite`));
   if (both.length) {
-    const only = (on, off, also = []) => (line) => both.some((s) => line.hit.has(s + on)) && ![...both.map((s) => s + off), ...also].some((s) => line.hit.has(s));
-    out.push("## Shared code run on one storage only", "", `From ${both.join(", ")}, which run on both. What \`Aronia.Sqlite.Tests\` reaches counts as run on SQLite.`, "");
-    for (const [title, gap] of [["Only on Postgres", only("", "-sqlite", ["Aronia.Sqlite.Tests"])], ["Only on SQLite", only("-sqlite", "")]]) {
+    const sqlite = [...both.map((s) => `${s}-sqlite`), "Aronia.Sqlite.Tests"];
+    const only = (on, off) => (line) => on.some((s) => line.hit.has(s)) && !off.some((s) => line.hit.has(s));
+    for (const [title, gap] of [["Only on Postgres", only(both, sqlite)], ["Only on SQLite", only(sqlite, both)]]) {
       const found = all.filter((f) => !STORAGE_ONLY.test(f.name)).map((f) => ({ name: f.name, runs: ranges(f.file, gap) }))
         .map((f) => ({ ...f, lines: f.runs.reduce((n, r) => n + r.lines, 0) })).filter((f) => f.lines).sort((a, b) => b.lines - a.lines || a.name.localeCompare(b.name));
       out.push(`### ${title}`, "", [...found.slice(0, 20).map((f) => `- \`${f.name}\` ${f.lines} lines: ${rangeText(f.runs, 12)}`),
@@ -211,11 +218,13 @@ export async function readData(root) {
   const files = new Map(), suites = new Set();
   for (const name of found) {
     const suite = name.replace(/\.\d+\.xml$/, "");
-    suites.add(suite);
-    await addCobertura(files, readline.createInterface({ input: fs.createReadStream(path.join(dir, name)), crlfDelay: Infinity }), suite, root);
+    const read = await addCobertura(files, readline.createInterface({ input: fs.createReadStream(path.join(dir, name)), crlfDelay: Infinity }), suite, root);
+    // When its profiler didn't load, the collector succeeds and writes a file without a line.
+    if (read) suites.add(suite);
   }
   const note = (name) => fs.readFileSync(path.join(dir, name), "utf8").trim();
-  return { files, found, suites: SUITE_NAMES.filter((s) => suites.has(s)), asked: note("suites").split(","), commit: note("commit") };
+  return { files, found, suites: SUITE_NAMES.filter((s) => suites.has(s)), asked: note("suites").split(","),
+    failed: fs.existsSync(path.join(dir, "failed")) ? note("failed").split("\n").filter(Boolean) : null, commit: note("commit") };
 }
 
 const pass = (run) => { if (run.error) throw run.error; return run.status ?? 1; };
@@ -245,18 +254,20 @@ async function main() {
     // Refused or interrupted: what is there is another run's, or half of one.
     if (run.refused || exitCode >= 128 || exitCode === 2) return exitCode;
     if (!dataFiles(root).length) { console.error("coverage: the run gave no data; see the steps above."); return exitCode || 1; }
+    const failed = run.rows.filter((row) => row.result === "failed" || row.result === "skipped").map((row) => row.name);
+    fs.writeFileSync(path.join(root, DATA, "failed"), failed.join("\n"));
   }
-  const { files, found, suites, asked, commit } = await readData(root);
+  const { files, found, suites, asked, failed, commit } = await readData(root);
   const old = outdated(root, commit);
   if (args.area) {
     const text = areaReport(files, args.area);
     if (text === null) throw new Error(`no measured file under '${args.area}'`);
-    for (const note of [partial(suites, asked), old]) if (note) console.log(`Warning: ${note}`);
+    for (const note of [partial(suites, asked, failed), old]) if (note) console.log(`Warning: ${note}`);
     process.stdout.write(text);
     return 0;
   }
   const projects = [...new Set(git(root, ["ls-files", "src/*/*.cs", "src/*/*.razor"]).trim().split("\n").map((f) => f.split("/")[1]))];
-  const text = report(files, { commit, suites, asked, projects, old });
+  const text = report(files, { commit, suites, asked, failed, projects, old });
   fs.writeFileSync(path.join(root, REPORT), text);
   console.log(`${text.split("\n")[2]}\n${REPORT}`);
   if (args.html) {
@@ -265,7 +276,7 @@ async function main() {
     if (html.status === 0) console.log(`${HTML}/index.html`);
     else { console.error("reportgenerator failed; the report above is complete without its pages."); exitCode ||= 1; }
   }
-  if (!args.report && asked.some((s) => !suites.includes(s))) exitCode ||= 1;
+  if (failed === null || failed.length || asked.some((s) => !suites.includes(s))) exitCode ||= 1;
   if (exitCode) console.error("Not a clean run: see the steps above. The figures may be too low or belong to changed files.");
   return exitCode;
 }

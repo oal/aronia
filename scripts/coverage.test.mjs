@@ -50,6 +50,8 @@ test("the report names the gaps, the storage difference, missing suites and unlo
 });
 test("suites that weren't asked for are told from those that gave nothing", () => {
   assert.equal(partial(SUITE_NAMES, SUITE_NAMES), null);
+  assert.match(partial(SUITE_NAMES, SUITE_NAMES, null), /didn't finish/);
+  assert.match(partial(SUITE_NAMES, SUITE_NAMES, ["coverage-Aronia.Cli.Tests"]), /failed or skipped: coverage-Aronia\.Cli\.Tests/);
   const text = partial(["Aronia.Core.Tests"], ["Aronia.Core.Tests", "Aronia.Cli.Tests"]);
   assert.match(text, /not run: [^;]*Aronia\.Razor\.Tests[^;]*; gave no data: Aronia\.Cli\.Tests\./);
 });
@@ -64,6 +66,9 @@ test("a line the SQLite suite reaches isn't listed as run on Postgres only", asy
   assert.match(report(files, { commit: "0123456789abc", suites: SUITE_NAMES }), postgres);
   await addCobertura(files, cobertura(`/_/${FILE}`, [[1, 1]]), "Aronia.Sqlite.Tests", "/repo");
   assert.doesNotMatch(report(files, { commit: "0123456789abc", suites: SUITE_NAMES }), postgres);
+  const alone = new Map();
+  await addCobertura(alone, cobertura(`/_/${FILE}`, [[1, 1]]), "Aronia.Sqlite.Tests", "/repo");
+  assert.match(report(alone, { commit: "0123456789abc", suites: SUITE_NAMES }), /Only on SQLite\n\n- `src/);
 });
 test("the last run's data is read with what was asked for, and a later change to src/ makes it old", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aronia-coverage-test-")), data = path.join(root, "artifacts/coverage/data");
@@ -80,8 +85,18 @@ test("the last run's data is read with what was asked for, and a later change to
   fs.writeFileSync(path.join(data, "Aronia.Core.Tests.34.xml"), cobertura(`${root}/${FILE}`, [[1, 1]]).join("\n"));
   const { files, suites, asked, commit } = await readData(root);
   assert.deepEqual([suites, asked], [["Aronia.Core.Tests"], ["Aronia.Core.Tests", "Aronia.Cli.Tests"]]);
+  assert.equal((await readData(root)).failed, null, "nothing says that the run ended");
+  fs.writeFileSync(path.join(data, "failed"), "coverage-Aronia.Core.Tests");
+  assert.deepEqual((await readData(root)).failed, ["coverage-Aronia.Core.Tests"]);
+  fs.writeFileSync(path.join(data, "failed"), "");
+  assert.deepEqual((await readData(root)).failed, []);
+  fs.writeFileSync(path.join(data, "Aronia.Cli.Tests.56.xml"), '<coverage line-rate="1">\n  <packages />\n</coverage>');
+  assert.deepEqual((await readData(root)).suites, ["Aronia.Core.Tests"], "a file without a line is no data");
   assert.equal(measure(files.get(FILE)).missed, 0, "a retry adds to the first attempt");
   assert.equal(outdated(root, commit), null);
+  fs.writeFileSync(path.join(root, "src/New.cs"), "");
+  assert.match(outdated(root, commit), /src\/ has changed/, "a new file too");
+  fs.rmSync(path.join(root, "src/New.cs"));
   fs.writeFileSync(path.join(root, FILE), "class B;\n");
   assert.match(outdated(root, commit), /src\/ has changed/);
   assert.match(report(files, { commit, suites, asked, old: outdated(root, commit) }), /src\/ has changed/);
