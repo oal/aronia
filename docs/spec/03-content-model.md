@@ -1110,12 +1110,12 @@ future state under the publish lock, so two concurrent writes (A under B, B unde
 ## Computed values
 
 A `[Computed]` get-only property of an entry type (`public int ReadingMinutes => Body.WordCount() / 220;`) is
-evaluated by the model's generated code from the entry's complete fields when it is published, stored in its
-published documents beside the fields, and returned and typed with them. A value that can't be computed fails the
-publish (`fieldInvalid`). Authoring reads and draft documents compute it too, as `null` when the draft can't be read
-as the C# type yet (a required field is missing). A required value missing inside a retired field holds back neither, as it holds
-back nothing else ([04](04-schema.md#schema-migrations)): a getter that reads it gets `null` there, or a value type's default,
-and one that fails on that fails the publish as any other failure in it does.
+evaluated from the entry's complete fields when it is published, stored in its published documents beside the fields, and
+returned and typed with them. A value that can't be computed fails the publish (`fieldInvalid`). Authoring reads and
+draft documents compute it too, as `null` when the draft can't be read as the C# type yet. A retired field holds back neither
+([04](04-schema.md#schema-migrations)): a getter reads `null` or the default for a value missing inside it, and a retired
+field that holds a value the C# type can't read is left out whole, though it stays stored. A getter that fails on that
+fails the publish as any other failure does.
 An enum member the model no longer has is no value to a getter either ([04](04-schema.md#reading-old-versions)). When a schema plan
 projects published entries again and a getter fails on one whose values the model refuses or can't read any more, its computed values are
 `null` until it is published again, and the plan goes on; a getter that fails on values the model takes refuses the plan, and nothing is
