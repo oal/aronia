@@ -96,7 +96,10 @@ describe("the protocol module", () => {
 
   it("imports nothing, so the admin takes no overlay code with it", () => {
     const source = readFileSync(new URL("../src/protocol.ts", import.meta.url), "utf8");
-    expect(source).not.toMatch(/^\s*(import|export\b.*\bfrom)\b/m);
+    // A static import, an import or re-export over several lines, and a dynamic import.
+    const imports = /^\s*import\b|\bfrom\s*["']|\bimport\s*\(/m;
+    for (const taken of ['import "./x.js";', 'import {\n  a,\n} from "./x.js";', 'export {\n  a,\n} from "./x.js";', 'export * from "./x.js";', 'const x = await import("./x.js");']) expect(taken).toMatch(imports);
+    expect(source).not.toMatch(imports);
     // This file runs without a DOM.
     expect(typeof document).toBe("undefined");
   });
