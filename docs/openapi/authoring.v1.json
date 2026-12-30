@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:163423dc4539168a6f219acc68e6ccf58d8212cc2392de56e547bdeff6ad0800"
+    "x-aronia-catalog-hash": "sha256:121322e3173e06612913221815dc75c609453e241f88d211490f07bf5908226f"
   },
   "servers": [
     {
@@ -3122,6 +3122,73 @@
               "select": "heading,summary"
             }
           }
+        ]
+      }
+    },
+    "/entries/approvers": {
+      "post": {
+        "operationId": "entries.approvers",
+        "summary": "Who could approve these entries' unpublished edits, before a changeset has them: the names of at most three people, how many there are besides you, and whether you can yourself. For entries you may change. For a changeset, changesets.get says it (review.approvers).",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntriesApproversInput"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Who could approve an entry",
+                  "value": {
+                    "entries": [
+                      "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntriesApproversResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:write",
+        "x-aronia-permissions": [
+          "content.write"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [
+          "not_found/entry",
+          "refused/missingPermission",
+          "usage/badInput"
         ]
       }
     },
@@ -14646,6 +14713,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -15342,6 +15434,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -16045,6 +16162,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -17027,6 +17169,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -17783,6 +17950,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -18365,6 +18557,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -19257,6 +19474,31 @@
                         "firstAt"
                       ]
                     }
+                  },
+                  "approvers": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "names": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "count": {
+                        "type": "integer"
+                      },
+                      "you": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "names",
+                      "count",
+                      "you"
+                    ]
                   }
                 },
                 "required": [
@@ -20022,6 +20264,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -20713,6 +20980,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -21392,6 +21684,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -22070,6 +22387,31 @@
                         "firstAt"
                       ]
                     }
+                  },
+                  "approvers": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "names": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "count": {
+                        "type": "integer"
+                      },
+                      "you": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "names",
+                      "count",
+                      "you"
+                    ]
                   }
                 },
                 "required": [
@@ -22752,6 +23094,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -23423,6 +23790,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -24110,6 +24502,31 @@
                         "firstAt"
                       ]
                     }
+                  },
+                  "approvers": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "names": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "count": {
+                        "type": "integer"
+                      },
+                      "you": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "names",
+                      "count",
+                      "you"
+                    ]
                   }
                 },
                 "required": [
@@ -30570,6 +30987,45 @@
         "additionalProperties": false,
         "required": [
           "locale"
+        ]
+      },
+      "EntriesApproversInput": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 101
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "additionalProperties": false
+      },
+      "EntriesApproversResult": {
+        "type": "object",
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "count": {
+            "type": "integer"
+          },
+          "you": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "names",
+          "count",
+          "you"
         ]
       },
       "EntriesCreateInput": {

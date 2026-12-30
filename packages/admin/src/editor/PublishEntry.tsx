@@ -6,7 +6,7 @@
 // so an edit in between is refused and shown. What is ticked is scheduled, or sent for approval, through a changeset
 // made for it (`SharedMove`). In a changeset, the editor's publish is the changeset's (PublishChangesetDialog). Nothing here
 // decides what may publish: the dry run's answer does.
-import { useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
@@ -14,6 +14,7 @@ import { isAroniaError } from "@aronia-cms/client";
 import { errorText } from "../api.js";
 import { mayRun, useAccess, useAdminClient, useApp, useSite, type Access } from "../app.js";
 import { confirmed, dryRunOutdated } from "../confirmation.js";
+import { ApproversLine } from "../components/Approvers.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { NotLiveNotice } from "../components/NotLiveList.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
@@ -384,6 +385,16 @@ export function PublishEntryDialog({
 
   const review = (): Goal => ({ kind: "review", comment: comment.trim() });
   const asking = view === "ask" || (view === "pick" && needsApproval);
+  // Who could approve what is ticked, before a changeset has it.
+  const sending = [...going].sort();
+  const approvers = useQuery({
+    queryKey: ["entries", "approvers", sending],
+    queryFn: () => api.call("entries.approvers", { entries: sending }),
+    enabled: isOpen && asking && mayAsk && !underway && sending.length > 0 && mayRun(access, "entries.approvers"),
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+  const whoCanApprove = mayAsk ? <ApproversLine approvers={approvers.isError ? null : approvers.data} /> : null;
   const mainDisabled =
     busy !== null || count === 0 || !clear || (asking && (!mayAsk || changesetName.length === 0)) || (view === "schedule" && (when.iso === null || when.passed()));
   /** The button on the right, which Ctrl/Cmd+Enter presses too. */
@@ -547,9 +558,12 @@ export function PublishEntryDialog({
               {view === "pick" ? (
                 <>
                   {needsApproval ? (
-                    <Notice tone="info" testId="publish-needs-approval">
-                      <p>{t(mayAsk ? "publish.request.text" : "publish.request.cannot")}</p>
-                    </Notice>
+                    <>
+                      <Notice tone="info" testId="publish-needs-approval">
+                        <p>{t(mayAsk ? "publish.request.text" : "publish.request.cannot")}</p>
+                      </Notice>
+                      {whoCanApprove}
+                    </>
                   ) : nothingToTick ? null : (
                     <p>{t("publish.pick.text")}</p>
                   )}
@@ -584,6 +598,7 @@ export function PublishEntryDialog({
               ) : view === "ask" ? (
                 <>
                   <p>{t("publish.request.text")}</p>
+                  {whoCanApprove}
                   {names}
                   {askFields}
                 </>

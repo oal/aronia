@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import type { Answer, Handler, Json } from "../../testing/fakeHost.js";
 import { accessOf } from "../../testing/fakeHost.js";
-import { ago, ids, libraryHost, manifest, people } from "../../testing/fixtures.js";
+import { approvers, ago, ids, libraryHost, manifest, people } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { useI18n } from "../i18n/i18n.js";
 import { readForm } from "../model/form.js";
@@ -25,7 +25,7 @@ const rows: Row[] = [
 ];
 const changed: { [entry: string]: string[] } = { [ids.gardenTalk]: ["summary", "starts"], [ids.hours]: ["title"], [INGRID]: ["name"], [ids.about]: ["title"], [ids.volunteer]: ["title"] };
 
-const operations = ["access.mine", "schema.get", "sites.list", "entries.find", "entries.get", "entries.update", "entries.publish", "drafts.list", "changesets.list", "changesets.get", "changesets.create", "changesets.addEntry", "changesets.requestReview", "changesets.schedule", "changesets.publish", "changesets.abandon"];
+const operations = ["access.mine", "schema.get", "sites.list", "entries.find", "entries.get", "entries.update", "entries.publish", "drafts.list", "changesets.list", "changesets.get", "changesets.create", "changesets.addEntry", "changesets.requestReview", "entries.approvers", "changesets.schedule", "changesets.publish", "changesets.abandon"];
 
 const refusal = (reason: string, title: string, detail: string, errors: Json = []): Answer => ({ status: reason === "approvalRequired" ? 403 : 422, body: { type: "about:blank", title, status: 422, code: "refused", reason, detail, hint: null, errors } });
 
@@ -38,12 +38,14 @@ interface Options {
   ends?: boolean;
   /** Someone holds an edit lease on it. */
   leased?: boolean;
+  /** Nobody can approve it. */
+  nobody?: boolean;
   /** Moving the second entry fails. */
   fails?: boolean;
 }
 
 /** The library with unpublished edits by Ola and by others, and a changeset that takes what is ticked. */
-function publishHost({ opened, ends, lacks = [], leased, fails }: Options = {}): Handler {
+function publishHost({ opened, ends, lacks = [], leased, fails, nobody }: Options = {}): Handler {
   const library = libraryHost();
   let title = "";
   const view = (): Json => ({ id: CHANGESET, title, description: null, kind: "named", state: "open", owner: people.ola, publishAt: null, version: 1, contentHash: "sha256:1", createdAt: ago(0), updatedAt: ago(0), publishedAt: null, failure: null, conflicts: 0, authors: [], entries: [], warnings: [] });
@@ -58,6 +60,7 @@ function publishHost({ opened, ends, lacks = [], leased, fails }: Options = {}):
         .map((r): Json => ({ id: r.id, type: r.type, locale: "en", title: r.title, status: r.status, site: "main", url: null, locales: ["en"], parent: null, updatedAt: ago(r.minutes), lastEdit: { at: ago(r.minutes), by: r.by }, leases: [], hasDraftChanges: true }));
       return { status: 200, body: { items, next: null } };
     }
+    if (path === "/entries/approvers") return { status: 200, body: nobody ? { names: [], count: 0, you: false } : { ...approvers, you: opened !== "approval" } };
     const entry = /^\/entries\/([^/]+)\/publish$/.exec(path)?.[1];
     if (entry !== undefined) {
       const first = entry === ids.gardenTalk;
@@ -198,6 +201,9 @@ export const RefersToOthers: Story = { parameters: { fakeHost: publishHost({ lac
 
 /** Both ticked, they go out together. */
 export const TickedBoth: Story = { parameters: { fakeHost: publishHost({ opened: "needs" }) }, play: () => press("publish-tick-with") };
+
+/** Nobody can approve it: said before they ask. */
+export const NobodyApproves: Story = { parameters: { fakeHost: publishHost({ opened: "approval", nobody: true }) } };
 
 /** Where the person may not publish directly, asking for approval is the main action. */
 export const NeedsApproval: Story = { parameters: { fakeHost: publishHost({ opened: "approval" }) } };

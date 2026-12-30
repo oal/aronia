@@ -163,6 +163,8 @@ namespace Aronia.Json;
 [JsonSerializable(typeof(Aronia.Operations.Entries.SearchEntries))]
 [JsonSerializable(typeof(Aronia.Operations.Entries.EntrySearchResult))]
 [JsonSerializable(typeof(Aronia.Operations.Entries.ListDrafts))]
+[JsonSerializable(typeof(ListApprovers))]
+[JsonSerializable(typeof(Approvers))]
 [JsonSerializable(typeof(Aronia.Operations.Entries.DraftList))]
 [JsonSerializable(typeof(Aronia.Operations.Entries.DiscardDraft))]
 [JsonSerializable(typeof(Aronia.Operations.Entries.DuplicateEntry))]

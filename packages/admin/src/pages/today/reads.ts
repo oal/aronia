@@ -138,6 +138,7 @@ function useDetails(items: readonly Changeset[], enabled: boolean): (id: string)
             returned: got.review ? returnedOf(got) : null,
             first: goesOnIn(got.entries),
             entries: got.entries?.length ?? 0,
+            approvers: got.review?.approvers ?? null,
           }
         : answer?.isError
           ? "unknown"

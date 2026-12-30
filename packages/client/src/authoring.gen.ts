@@ -167,6 +167,11 @@ export interface ChangesetsAbandonResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -298,6 +303,11 @@ export interface ChangesetsAddEntryResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -424,6 +434,11 @@ export interface ChangesetsApproveResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -609,6 +624,11 @@ export interface ChangesetsCreateResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -758,6 +778,11 @@ export interface ChangesetsDiffResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   } | null;
   since?: {
     kind: string;
@@ -877,6 +902,11 @@ export interface ChangesetsGetResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -1049,6 +1079,11 @@ export interface ChangesetsPublishResult {
         firstAt: string;
         name?: string | null;
       })[];
+      approvers?: {
+        names: string[];
+        count: number;
+        you: boolean;
+      } | null;
     };
     sites?: string[];
     warnings?: ({
@@ -1212,6 +1247,11 @@ export interface ChangesetsRejectResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -1341,6 +1381,11 @@ export interface ChangesetsRemoveEntryResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -1467,6 +1512,11 @@ export interface ChangesetsRequestReviewResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -1595,6 +1645,11 @@ export interface ChangesetsScheduleResult {
         firstAt: string;
         name?: string | null;
       })[];
+      approvers?: {
+        names: string[];
+        count: number;
+        you: boolean;
+      } | null;
     };
     sites?: string[];
     warnings?: ({
@@ -1740,6 +1795,11 @@ export interface ChangesetsUnscheduleResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -1867,6 +1927,11 @@ export interface ChangesetsUpdateResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -1994,6 +2059,11 @@ export interface ChangesetsUpdateScheduledResult {
         firstAt: string;
         name?: string | null;
       })[];
+      approvers?: {
+        names: string[];
+        count: number;
+        you: boolean;
+      } | null;
     };
     sites?: string[];
     warnings?: ({
@@ -3268,6 +3338,16 @@ export interface EntriesAddLocaleResult {
   } | null;
   unchanged: boolean;
   dryRun: boolean;
+}
+
+export interface EntriesApproversInput {
+  entries: string[];
+}
+
+export interface EntriesApproversResult {
+  names: string[];
+  count: number;
+  you: boolean;
 }
 
 export interface EntriesCreateInput {
@@ -8959,6 +9039,8 @@ export interface AuthoringOperations {
   "drafts.resolveConflicts": { input: DraftsResolveConflictsInput; result: DraftsResolveConflictsResult };
   /** Add a variant to an entry with localized fields: a shared draft for a new locale, empty or copied from another locale's current values, with optional first values. */
   "entries.addLocale": { input: EntriesAddLocaleInput; result: EntriesAddLocaleResult };
+  /** Who could approve these entries' unpublished edits, before a changeset has them: the names of at most three people, how many there are besides you, and whether you can yourself. For entries you may change. For a changeset, changesets.get says it (review.approvers). */
+  "entries.approvers": { input: EntriesApproversInput; result: EntriesApproversResult };
   /** Create an entry, with an optional first set of field values in its shared draft. Fields left out take the type's starting content, when it has one. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out). */
   "entries.create": { input: EntriesCreateInput; result: EntriesCreateResult };
   /** Delete an entry: unpublish every part and mark it deleted. Refused while published content requires it. Deleting moves nothing, so entries.restore reverses it. */
@@ -9191,6 +9273,7 @@ export const AUTHORING_ROUTES = {
   "drafts.releaseLease": { method: "POST", path: "entries/{entry}/leases/release", params: ["entry"], status: 200, dryRun: true, file: false },
   "drafts.resolveConflicts": { method: "POST", path: "entries/{entry}/conflicts", params: ["entry"], status: 200, dryRun: true, file: false },
   "entries.addLocale": { method: "POST", path: "entries/{entry}/locales", params: ["entry"], status: 201, dryRun: true, file: false },
+  "entries.approvers": { method: "POST", path: "entries/approvers", params: [], status: 200, dryRun: false, file: false },
   "entries.create": { method: "POST", path: "entries", params: [], status: 201, dryRun: true, file: false },
   "entries.delete": { method: "POST", path: "entries/{entry}/delete", params: ["entry"], status: 200, dryRun: true, file: false },
   "entries.diff": { method: "GET", path: "entries/{entry}/diff", params: ["entry"], status: 200, dryRun: false, file: false },
