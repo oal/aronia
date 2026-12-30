@@ -326,7 +326,7 @@ public sealed class JobOptions
     /// </summary>
     public bool Enabled { get; set; } = true;
 
-    /// <summary>How often the scheduler looks for due jobs when nothing wakes it (default 15 seconds).</summary>
+    /// <summary>How often the scheduler looks for due jobs when nothing wakes it, and how long it waits after a failure, whatever would wake it (default 15 seconds).</summary>
     public TimeSpan Interval { get; set; } = TimeSpan.FromSeconds(15);
 
     /// <summary>How long a claimed run's lease lasts between heartbeats (default 1 minute).</summary>

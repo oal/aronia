@@ -507,19 +507,27 @@ internal sealed partial class JobService(
             {
                 // Taken before the work, as the loop takes its signal, so a run queued meanwhile isn't missed.
                 woken = scheduler.Woken;
-                for (var i = running.Count - 1; i >= 0; i--)
-                {
-                    if (running[i].IsCompleted)
-                    {
-                        var done = running[i];
-                        running.RemoveAt(i);
-                        await done.ConfigureAwait(false);
-                    }
-                }
                 await scheduler.QueueDueAsync(ct).ConfigureAwait(false);
                 while (await scheduler.StartNextAsync(ct).ConfigureAwait(false) is { } run)
                 {
                     running.Add(run);
+                }
+                // Last and all at once: a run that couldn't write its outcome fails the pass, which mustn't keep queued work waiting.
+                var done = running.Where(r => r.IsCompleted).ToList();
+                running.RemoveAll(done.Contains);
+                var ended = Task.WhenAll(done);
+                try
+                {
+                    await ended.ConfigureAwait(false);
+                }
+                catch when (ended.Exception is { InnerExceptions.Count: > 1 } failures)
+                {
+                    // The loop logs the first, which is the one thrown.
+                    foreach (var failure in failures.InnerExceptions.Skip(1))
+                    {
+                        loop.Log.Failed(failure);
+                    }
+                    throw;
                 }
             }, stoppingToken).ConfigureAwait(false);
         }

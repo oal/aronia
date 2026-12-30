@@ -489,7 +489,7 @@ language.
   - blob and transform-cache cleanup.
 - All workers are safe to run on many instances: they claim rows with `FOR UPDATE SKIP LOCKED`, take advisory
   locks for singletons, and wake on `LISTEN/NOTIFY` with a polling fallback. A notification that arrives while a loop works starts
-  another pass at once. After a failed pass a loop waits for its interval whatever is notified, so that a failing database isn't asked in a tight loop.
+  another pass at once. After a failed pass a loop waits for its interval whatever would wake it, so that a failing database isn't asked in a tight loop.
 - **v0 runs as a single replica.** The web role isn't yet safe to scale out: remote MCP sessions are stateful and
   live in one process (elicitation needs the session's stream), and the token cache (10 seconds) is per replica, so a
   revoked token can read for that long on another one (a write asks the database, [09](09-security.md#identity)). Everything else is shared through Postgres: since the v0 gap
