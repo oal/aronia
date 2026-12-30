@@ -5234,6 +5234,10 @@ img.ProseMirror-separator {
   margin-bottom: var(--space-1);
   padding: 0;
 }
+.take-back-said {
+  display: grid;
+  gap: var(--space-2);
+}
 /* What a picture pasted into a text comes to. */
 .rt-no-pictures {
   display: flex;

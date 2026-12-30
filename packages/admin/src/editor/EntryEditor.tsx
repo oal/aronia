@@ -29,7 +29,7 @@ import { hasRichText, placeToWrite } from "../model/writing.js";
 import { useEntryCheck, type FoundProblem } from "./check.js";
 import type { CameFrom } from "../model/keptText.js";
 import { readAgain, useCarryOn } from "./carryOn.js";
-import { TakeBackDialog } from "./TakeBackDialog.js";
+import { TakeBackDialog, type TakingBack } from "./TakeBackDialog.js";
 import { CheckpointDialog } from "./CheckpointDialog.js";
 import { FormContext, type ChangedFields, type TranslationView } from "./context.js";
 import { useCaretWish, writeAt } from "./caret.js";
@@ -72,7 +72,7 @@ import { useSecondPress } from "./surface/secondPress.js";
 import { UnfinishedContext, useUnfinishedIn } from "./unfinished.js";
 import { sessionOptions, useFormValue } from "./useFormValue.js";
 import { EntryStatisticsPanel } from "../pages/statistics/PagePanel.js";
-import { ApprovalNote, SENT_WORDS, SentNotes, useApproval, useSentWork } from "./WaitingForApproval.js";
+import { ApprovalNote, ApprovalSays, SENT_WORDS, SentNotes, useApproval, useSentWork } from "./WaitingForApproval.js";
 import { WhereUsedPanel } from "./WhereUsed.js";
 import { VisibilityPanel } from "./VisibilityPanel.js";
 import { PublishEntryDialog, publishActionFor, publishesDirectly, type Released } from "./PublishEntry.js";
@@ -298,20 +298,23 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
       toast.say(released);
     }
   };
-  // Taken back from a request: the person goes on in the shared draft, which has the edits again.
-  const onTakenBack = useLatest(async (title: string) => {
-    const from = changeset;
+  // Taking an entry back from a request. The dialog is this page's, not the form's: it stays while the entry goes to another
+  // draft, and says what is left when a later step fails.
+  const [takingBack, setTakingBack] = useState<TakingBack | null>(null);
+  const onTakeBack = useLatest((asked: TakingBack) => setTakingBack(asked));
+  useEffect(() => setTakingBack(null), [id]);
+  // The entry is out: the person goes on in the shared draft, which has the edits again.
+  const onOut = async (from: string) => {
     setHanded({ form: last.current?.key ?? null, busy: true });
     try {
       queries.removeQueries({ queryKey: ["asset-file"] });
       dropRecent(userId, openedId ?? id, from);
       if (here.current === id) await navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), mode: "edit" }, replace: true });
       await refreshAfterChange(queries, from);
-      toast.tell(t("takeBack.done", { title }));
     } finally {
       setHanded((h) => ({ ...h, busy: false }));
     }
-  });
+  };
   const { goShared, follow } = working;
   const onCarried = useLatest((now: Entry, to: Layer) => {
     const locale = search.locale ?? null;
@@ -398,8 +401,23 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   return (
     <>
       <EditorLayout pending={!loaded || handed.busy} editorKey={shown.key} onMode={setMode}>
-        <EditorForEntry key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} asked={search.mode ?? null} openedIn={shown.locale} handing={handed.form === shown.key && (handed.busy || !loaded)} onReload={reload} onReleased={onReleased} onTakenBack={onTakenBack} onChangesetPublished={onChangesetPublished} onCarried={onCarried} arrival={arrival} />
+        <EditorForEntry key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} asked={search.mode ?? null} openedIn={shown.locale} handing={handed.form === shown.key && (handed.busy || !loaded)} onReload={reload} onReleased={onReleased} onTakeBack={onTakeBack} onChangesetPublished={onChangesetPublished} onCarried={onCarried} arrival={arrival} />
       </EditorLayout>
+      {takingBack !== null ? (
+        <TakeBackDialog
+          key={`${takingBack.changeset}|${takingBack.entry}`}
+          {...takingBack}
+          model={model}
+          onOut={async () => {
+            takingBack.handOver();
+            await onOut(takingBack.changeset);
+          }}
+          onClose={(says) => {
+            setTakingBack(null);
+            if (says !== null) toast.tell(says);
+          }}
+        />
+      ) : null}
       <Toast message={toast.message} onClose={toast.close} />
     </>
   );
@@ -463,7 +481,7 @@ function Editor({
   handing,
   onReload,
   onReleased,
-  onTakenBack,
+  onTakeBack,
   onChangesetPublished,
   onCarried,
   arrival,
@@ -482,8 +500,8 @@ function Editor({
   onReload: () => Promise<void>;
   /** Told what the publish dialog did. */
   onReleased: (released: Released, pictures: boolean) => Promise<void>;
-  /** The person took it back from a request: its edits are in the shared draft again. */
-  onTakenBack: (title: string) => Promise<void>;
+  /** Asks what to take back from the request the entry is in. */
+  onTakeBack: (asked: TakingBack) => void;
   onChangesetPublished: (result: AuthoringResult<"changesets.publish">) => void;
   /** This form went on in another layer (as read then): its changeset closed with something unsaved here, or the entry moved. */
   onCarried: (now: Entry, to: Layer) => void;
@@ -1254,7 +1272,6 @@ function Editor({
     target.changeset !== null && canWrite && workingState.state === "open" && mayRun(access.data, "changesets.requestReview") && (publishAction === null || (approval?.state === "returned" && !publishesDirectly(access.data, sys.site, type.key)));
   const askWords = approval?.state === "returned" ? ("approval.askAgain" as const) : ("publish.request.open" as const);
   const [asking, setAsking] = useState<ChangesetRecord | null>(null);
-  const [takingBack, setTakingBack] = useState(false);
   const askNow = async () => {
     if (!target.changeset || !(await saving.saved())) return;
     // As it is now: what was just typed made it another version.
@@ -1389,7 +1406,7 @@ function Editor({
             <>
               {elsewhere !== null ? <OtherEntryNote region={elsewhere} changeset={target.changeset} onEdit={() => editThere(elsewhere)} onClose={() => setElsewhere(null)} /> : null}
               <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried ?? came} carrying={carrying} mayWrite={canWrite} onDismissFrom={carried === null ? () => setCame(null) : dismissCarried} />
-              {target.changeset === null ? <SentNotes work={sentWork} target={target} title={title} canWrite={canWrite} /> : <div role="status" className="sent-notes"><ApprovalNote changeset={target.changeset} canWrite={canWrite} onTakeBack={canWrite && !readOnly && mayRun(access.data, "changesets.removeEntry") ? () => leaveField(() => setTakingBack(true)) : null} /></div>}
+              {target.changeset === null ? <SentNotes work={sentWork} target={target} title={title} canWrite={canWrite} /> : <><ApprovalSays changeset={target.changeset} /><ApprovalNote changeset={target.changeset} canWrite={canWrite} onTakeBack={canWrite && !readOnly && mayRun(access.data, "changesets.removeEntry") ? () => leaveField(() => onTakeBack({ changeset: target.changeset!, entry: target.entry, title, neverLive: neverPublished({ sys }), saved: () => saving.saved(), handOver: () => saving.handOver() })) : null} /></>}
             </>,
             frame.strip,
           )}
@@ -1553,21 +1570,6 @@ function Editor({
           onFollow={onFollow}
         />
       ) : null}
-      {target.changeset !== null ? (
-        <TakeBackDialog
-          changeset={target.changeset}
-          entry={target.entry}
-          title={title}
-          model={model}
-          isOpen={takingBack}
-          onClose={() => setTakingBack(false)}
-          saved={() => saving.saved()}
-          onTaken={() => {
-            saving.handOver();
-            return onTakenBack(title);
-          }}
-        />
-      ) : null}
       {asking !== null ? <RequestReviewDialog view={asking} isOpen onClose={() => setAsking(null)} onAsked={async () => {}} onFollow={onFollow} onDone={() => announce(t("manage.reviewRequested"))} /> : null}
       <Toast message={earlier.message} onClose={earlier.closeMessage} />
       {leaving}
@@ -1593,7 +1595,7 @@ const EditorForEntry = memo(Editor, function sameEditor(a, b) {
     a.handing === b.handing &&
     a.onReload === b.onReload &&
     a.onReleased === b.onReleased &&
-    a.onTakenBack === b.onTakenBack &&
+    a.onTakeBack === b.onTakeBack &&
     a.onChangesetPublished === b.onChangesetPublished &&
     a.onCarried === b.onCarried
   );

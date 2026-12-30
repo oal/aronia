@@ -38,6 +38,17 @@ export function useApproval(changeset: string | null): Approval | null {
   return approved ? { state: "approved", by: approved.by, at: approved.at, mine, comment: null } : null;
 }
 
+/** Said by a screen reader when the approval changes. The note beside it has a time that is written anew each minute, so it isn't said. */
+export function ApprovalSays({ changeset }: { changeset: string }) {
+  const { t } = useI18n();
+  const approval = useApproval(changeset);
+  return (
+    <div role="status" className="visually-hidden" data-testid="approval-says">
+      {approval === null ? null : t(`approval.says.${approval.state}`)}
+    </div>
+  );
+}
+
 /** `onTakeBack`: what the person asked can be taken back here; null where it can't. */
 export function ApprovalNote({ changeset, canWrite, onTakeBack = null }: { changeset: string; canWrite: boolean; onTakeBack?: (() => void) | null }) {
   const i18n = useI18n();

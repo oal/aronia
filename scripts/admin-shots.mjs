@@ -9601,6 +9601,76 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   ok("a page that moves into a request while it is open is followed there with what is typed, and one only another layer has opens there");
   ok("after asking for approval she is outside the request; pages she opens and writes on don't join it, and the page that waits says so and leads back in");
 
+  // 5c. A picture uploaded after asking goes back with the article, before it. While the dialog is open, Anna approves with her passkey:
+  // nothing moves before Ingrid has read that.
+  {
+    const rope = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", fields: { slug: "splicing-rope", heading: "Splicing rope", summary: "Two ropes made one.", publishedOn: "2026-12-01" } })).entry.id;
+    const inIt = async (id) => (await asDev("GET", `changesets/${id}`)).entries;
+    await i.goto(`${host}/admin/entries/${rope}?locale=en&mode=edit`);
+    await i.getByTestId("editor-publish").and(i.locator(":enabled")).click({ timeout: 15_000 });
+    await dialog.waitFor({ timeout: 10_000 });
+    await ask.or(confirm).first().waitFor({ timeout: 15_000 });
+    if (await ask.isVisible()) await ask.click();
+    await confirm.and(i.locator(":enabled")).click({ timeout: 15_000 });
+    const sentIn = await askedIn();
+    await i.goto(`${host}/admin/entries/${rope}?locale=en&mode=edit&changeset=${sentIn}`);
+    await openDrawer(i);
+    await i.locator('[data-path="hero"] input[type=file]').first().setInputFiles({ name: "splice.png", mimeType: "image/png", buffer: orchard(640, 420, 1.1) });
+    await until("the picture isn't in the request", async () => (await inIt(sentIn)).some((e) => e.created && e.id !== rope), 80);
+    await until("the article doesn't have the picture in the request", async () => (await asDev("GET", `entries/${rope}?locale=en&changeset=${sentIn}`)).fields.hero != null, 80);
+    const picture = (await inIt(sentIn)).find((e) => e.id !== rope).id;
+    await saved(i);
+    await waiting.getByTestId("approval-take-back").click();
+    const back = i.getByTestId("take-back");
+    const go = back.getByTestId("take-back-confirm");
+    await go.and(i.locator(":enabled")).waitFor({ timeout: 15_000 }).catch(async () => fail(`a picture uploaded after asking stops taking it back: ${await back.innerText()}`));
+    if (!(await back.getByRole("checkbox").first().isChecked())) fail("the article's own picture isn't ticked");
+    await check(i, ingrid.errors, "taking back an article with its picture", { strict: true });
+    await shoot(i, "take-back-picture-en-light-desktop");
+    await a.goto(`${host}/admin/changesets/${sentIn}`);
+    await approve(a, sentIn);
+    await go.click();
+    await seen(back.getByTestId("take-back-changed").filter({ hasText: "The request was approved." }), "the dialog doesn't say that it was approved meanwhile");
+    if ((await inIt(sentIn)).length !== 2) fail("something moved before she read that it was approved");
+    await check(i, ingrid.errors, "taking back what was approved meanwhile", { strict: true });
+    await shoot(i, "take-back-approved-en-light-desktop");
+    await i.setViewportSize({ width: 390, height: 800 });
+    await noSidewaysScroll(i, "taking back at 390 px");
+    await shoot(i, "take-back-approved-en-light-phone");
+    await i.setViewportSize({ width: 1440, height: 900 });
+    await go.and(i.locator(":enabled")).click({ timeout: 15_000 });
+    await seen(i.getByTestId("toast").filter({ hasText: "Splicing rope is back in the shared draft." }), "nothing says that it was taken back");
+    if ((await asDev("GET", `changesets/${sentIn}`)).state !== "abandoned") fail("the empty request is still there");
+    if ((await asDev("GET", `entries/${rope}?locale=en`)).fields.hero == null) fail("the article lost its picture on the way");
+    await asDev("GET", `entries/${picture}`);
+    if (new URL(i.url()).searchParams.has("changeset")) fail(`she isn't in the shared draft: ${i.url()}`);
+
+    // Two articles in one request, the second with a picture: it stays with the second. Someone edits hers meanwhile.
+    const two = (await asDev("POST", "changesets", { title: "Two about rope" })).id;
+    const other = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", changeset: two, fields: { slug: "coiling-rope", heading: "Coiling rope", summary: "So that it runs.", publishedOn: "2026-12-01" } })).entry.id;
+    await asDev("POST", `changesets/${two}/entries`, { entry: rope, move: true });
+    await asDev("POST", `changesets/${two}/entries`, { entry: picture, move: true });
+    await asDev("PATCH", `entries/${rope}`, { changeset: two, locale: "en", set: { hero: null } });
+    await asDev("PATCH", `entries/${other}`, { changeset: two, locale: "en", set: { hero: picture } });
+    if (!(await inIt(two)).some((e) => e.id === picture)) fail("the picture isn't in the request of two");
+    await i.goto(`${host}/admin/entries/${rope}?locale=en&mode=browse&changeset=${two}`);
+    await i.getByTestId("editor-publish").and(i.locator(":enabled")).click({ timeout: 15_000 });
+    await i.getByTestId("request-review-confirm").and(i.locator(":enabled")).click({ timeout: 15_000 });
+    await waiting.getByTestId("approval-take-back").click();
+    await go.and(i.locator(":enabled")).waitFor({ timeout: 15_000 }).catch(async () => fail(`taking back one of two is stopped: ${await back.innerText()}`));
+    if ((await back.getByRole("checkbox").count()) !== 2) fail(`the other article and its picture aren't there to tick: ${await back.innerText()}`);
+    for (const box of await back.getByRole("checkbox").all()) if (await box.isChecked()) fail("what only the other article uses is ticked");
+    await asDev("PATCH", `entries/${rope}`, { changeset: two, locale: "en", set: { summary: "Two ropes made one, for good." } });
+    await go.click();
+    await seen(back.getByTestId("take-back-changed").filter({ hasText: "Edited in the request: Splicing rope." }), "the dialog doesn't say that the article was edited meanwhile");
+    await go.and(i.locator(":enabled")).click({ timeout: 15_000 });
+    await seen(i.getByTestId("toast").filter({ hasText: "Splicing rope is back in the shared draft." }), "nothing says that one of two was taken back");
+    const rest = await asDev("GET", `changesets/${two}`);
+    if (rest.entries.some((e) => e.id === rope) || !rest.entries.some((e) => e.id === other) || rest.state !== "in_review") fail(`the rest doesn't go on waiting: ${JSON.stringify([rest.state, rest.entries.map((e) => e.title)])}`);
+    if ((await asDev("GET", `entries/${rope}?locale=en`)).fields.summary !== "Two ropes made one, for good.") fail("the last edit didn't go along");
+    ok("a picture uploaded after asking goes back with its article; an approval with a passkey and a colleague's edit meanwhile are told before anything moves; what another article uses stays");
+  }
+
   // 6. Anna approves and publishes: the way to the page on the site, there and in the entry's menu.
   await a.setViewportSize({ width: 1440, height: 900 });
   await a.goto(`${host}/admin/changesets/${changeset}`);

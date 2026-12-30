@@ -126,6 +126,7 @@ function host({ state = "in_review", returned = false, live = true, may = operat
       const version = (n: number, note: string | null, changeset: string | null): Json => ({ id: `v${n}`, number: null, kind: "checkpoint", reason: "discard", locale: null, createdAt: "2026-12-01T09:00:00Z", actor: me, note, changeset, changedFields: ["heading"], parent: null, schemaHash: "h", status: null, live: false });
       return { status: 200, body: { items: [version(1, `Moved into the changeset ${SENT}`, null), version(2, `Moved out of the changeset ${GONE}`, null), version(3, "Before the summer", SENT)], next: null } };
     }
+    if (rest === "references") return { status: 200, body: { items: [], next: null } };
     if (rest === "leases") return { status: 200, body: { entry: id, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
     if (rest !== "") return undefined;
     if (call.method === "PATCH") {
@@ -227,7 +228,7 @@ describe("asking for approval of the changeset one works in", () => {
 });
 
 describe("taking back what was asked", () => {
-  const may = [...operations, "changesets.removeEntry", "changesets.abandon"];
+  const may = [...operations, "entries.whereUsed", "changesets.removeEntry", "changesets.abandon"];
 
   it("puts the page back in the shared draft and abandons the empty request", async () => {
     const { fake, now } = host({ may, moved: true, live: false });

@@ -827,6 +827,8 @@ describe("the rich-text editor", () => {
       expect(pictureIn(holding("<p>Words</p>", "Words"))).toBeNull();
       expect(pictureIn(holding('<p>Words <img src="a.png"></p>', "Words", false))).toBe("text");
       expect(pictureIn(holding('<div data-pm-slice="0 0 []"><img src="a.png">Words</div>', "Words", false))).toBeNull();
+      expect(pictureIn(holding('<p><svg viewBox="0 0 24 24"><path d="M0 0"/></svg> Words</p>', "Words", false))).toBeNull();
+      expect(pictureIn(holding('<p><svg width="400" height="300"><path d="M0 0"/></svg> Words</p>', "Words", false))).toBe("text");
       expect(pictureIn(null)).toBeNull();
     });
 

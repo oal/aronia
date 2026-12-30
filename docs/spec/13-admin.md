@@ -180,7 +180,7 @@ read can only go back to the shared draft.
 - An alert over the bar names one that stops taking edits, and its state, with **Back to the shared draft**.
 - **Scheduling or publishing the changeset one works in** goes back to the shared draft, and a line says so with a link to it.
 - **Asking for approval keeps the person on the entry**, in the changeset, which says that it waits ([Notes](#notes)). **Take it back** moves
-  its edits to the shared draft again, with the pictures that went along and what else the person ticks. The rest goes on waiting. An empty changeset is abandoned.
+  its edits to the shared draft again, with the media only it uses and what else the person ticks. What changed meanwhile is shown first. An empty changeset is abandoned.
 - **An entry never joins a changeset that was sent** (waiting, approved, scheduled or sent back) by being opened or typed in. The changeset is read
   before the first write: once it is sent, the text goes to the shared draft ([Saving](#saving)), and while it can't be read, nothing is written.
   Adding one takes a choice: the switch, or **Add to changeset**.

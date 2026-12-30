@@ -24,7 +24,7 @@ function Open() {
   return (
     <StoryRouter path="/entries/sample">
       <ScratchForm scratch={scratch}>
-        {({ model }) => <TakeBackDialog changeset={changesets.newsletter} entry={ids.gardenTalk} title="Garden talk in April" model={model} isOpen onClose={() => undefined} saved={async () => true} onTaken={async () => undefined} />}
+        {({ model }) => <TakeBackDialog changeset={changesets.newsletter} entry={ids.gardenTalk} title="Garden talk in April" model={model} neverLive={false} saved={async () => true} onOut={async () => undefined} onClose={() => undefined} />}
       </ScratchForm>
     </StoryRouter>
   );

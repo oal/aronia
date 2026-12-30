@@ -16,12 +16,23 @@ export function pictureIn(data: DataTransfer | null): "only" | "text" | null {
   if (html.includes("data-pm-slice")) return null;
   const file = [...data.files].some((f) => f.type.startsWith("image/"));
   const read = html === "" ? null : new DOMParser().parseFromString(html, "text/html").body;
-  const drawn = read?.querySelector("img, picture, svg") != null;
+  const pictures = read?.querySelector("img, picture") != null;
+  const drawings = [...(read?.querySelectorAll("svg") ?? [])];
   read?.querySelectorAll("script, style").forEach((el) => el.remove());
   const words = read === null ? data.getData("text/plain").trim() !== "" : (read.textContent ?? "").trim() !== "";
   // Office programs add a picture of the text itself to the text.
-  if (words) return drawn ? "text" : null;
-  return file || drawn ? "only" : null;
+  if (words) return pictures || drawings.some((svg) => !isIcon(svg)) ? "text" : null;
+  return file || pictures || drawings.length > 0 ? "only" : null;
+}
+
+/** The largest side of a drawing that is an icon beside words, in pixels. */
+const ICON = 48;
+
+/** Whether a drawing is as small as an icon, or doesn't say how large it is. */
+function isIcon(svg: SVGElement): boolean {
+  const said = [svg.getAttribute("width"), svg.getAttribute("height")].map((v) => Number.parseFloat(v ?? ""));
+  const sides = said.some(Number.isFinite) ? said : (svg.getAttribute("viewBox") ?? "").split(/[\s,]+/).slice(2).map(Number.parseFloat);
+  return !sides.some((side) => side > ICON);
 }
 
 /** Whether a field takes a picture. */
