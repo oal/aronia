@@ -13,7 +13,7 @@ const held: LeaseState = {
   holder: { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari Nilsen", locale: "en", layer: null, since: "2026-11-30T08:00:00Z", expiresAt: "2026-11-30T08:02:00Z" },
 };
 
-function Notices({ which }: { which: "held" | "shared" | "outside" | "none" | "noPreview" | "other" | "offline" | "carried" | "carriedUnsaved" }) {
+function Notices({ which }: { which: "held" | "shared" | "outside" | "none" | "noPreview" | "other" | "offline" | "carried" | "carriedUnsaved" | "carriedNotAllowed" | "carriedLeased" }) {
   return (
     <StoryRouter path="/entries/sample">
       <ScratchForm scratch={scratch}>
@@ -22,12 +22,12 @@ function Notices({ which }: { which: "held" | "shared" | "outside" | "none" | "n
             <OtherEntryNote region={{ entry: sharedAuthorId, locale: "en", path: "name" }} changeset={null} onEdit={() => undefined} onClose={() => undefined} />
           ) : which === "offline" ? (
             <StripNotices lease={{ status: "mine", holder: null }} onTakeOver={() => undefined} session={session} saving={{ offline: true, unsaved: true }} model={model} type={type} from={null} onDismissFrom={() => undefined} />
-          ) : which === "carried" || which === "carriedUnsaved" ? (
-            <CarriedNotice from={{ id: "c1", title: "Spring campaign", by: "published" }} fresh saved={which === "carried"} onClose={() => undefined} />
+          ) : which.startsWith("carried") ? (
+            <CarriedNotice from={{ id: "c1", title: "Spring campaign", by: "published" }} fresh saved={which === "carried"} waits={which === "carriedNotAllowed" ? { for: "right" } : which === "carriedLeased" ? { for: "lease", name: "Kari Nilsen" } : null} onClose={() => undefined} />
           ) : which === "held" ? (
             <StripNotices lease={held} onTakeOver={() => undefined} session={session} saving={{ offline: false, unsaved: false }} model={model} type={type} from={null} onDismissFrom={() => undefined} />
           ) : (
-            <FormNotices reads={which === "noPreview" ? null : which} noPreviewOn={which === "noPreview" ? "main" : null} />
+            <FormNotices reads={which === "shared" || which === "outside" || which === "none" ? which : null} noPreviewOn={which === "noPreview" ? "main" : null} />
           )
         }
       </ScratchForm>
@@ -52,6 +52,9 @@ export const NoConnection: Story = { args: { which: "offline" } };
 export const PublishedMeanwhile: Story = { args: { which: "carried" } };
 /** The same before they are saved: they wait for a choice, or for the connection. */
 export const PublishedMeanwhileUnsaved: Story = { args: { which: "carriedUnsaved" } };
+/** The person may not write the shared draft, or someone else has it open: what to do with the words. */
+export const PublishedMeanwhileNotAllowed: Story = { args: { which: "carriedNotAllowed" } };
+export const PublishedMeanwhileLeased: Story = { args: { which: "carriedLeased" } };
 export const SharedAcrossSites: Story = { args: { which: "shared" } };
 export const OutsideLimits: Story = { args: { which: "outside" } };
 export const ReadOnly: Story = { args: { which: "none" } };

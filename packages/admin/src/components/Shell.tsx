@@ -1,6 +1,6 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
-import { useAccess, useWorkingIn } from "../app.js";
+import { useAccess, useSite, useWorkingIn } from "../app.js";
 import { refusedProvider } from "../api.js";
 import { useAssistantIfAny } from "../assistant/AssistantProvider.js";
 import { useWaitsWords } from "../assistant/Waits.js";
@@ -48,6 +48,13 @@ export function Frame({ children }: { children: ReactNode }) {
   const [crumbs, setCrumbs] = useState<readonly Crumb[] | null>(null);
   const [staged, setStaged] = useState<Staged | null>(null);
   const [stagedTitle, setStagedTitle] = useState<string | null>(null);
+  // The site is the opened page's. The person may choose another beside it, until they open another page.
+  const { follow } = useSite();
+  const stagedId = staged?.id ?? null;
+  const stagedSite = staged?.site ?? null;
+  useEffect(() => {
+    if (stagedId !== null && stagedSite !== null) follow(stagedSite);
+  }, [stagedId, stagedSite, follow]);
   const { slots, slotRef } = useSlots();
   const [barSize, setBarSize] = useState<BarSize>("wide");
   useKeyboardRoom();

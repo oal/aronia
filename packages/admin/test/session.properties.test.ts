@@ -27,14 +27,16 @@
 //   the change it names is held.
 //
 // ARONIA_PROPERTY_ITERATIONS runs it longer (the default keeps the suite fast); a failure prints a seed that
+// Last, a formatted text two people write in, which is joined block by block: no word of either goes unless someone took it out
+// or chose against it, also over a reload.
 // ARONIA_PROPERTY_SEED replays.
 import fc from "fast-check";
 import type { AuthoringClient } from "@aronia-cms/client/authoring";
 import { AroniaError, type JsonValue } from "@aronia-cms/client";
 import { describe, expect, it } from "vitest";
 import { canonical, isObject, type JsonObject } from "../src/model/diff.js";
-import { isWithin, parsePath, pathOf, topOf, type Change, type EditBuffer, type ListOp, type Patch, type Segment, type Shape } from "../src/model/patch.js";
-import { EditorSession, type Entry } from "../src/editor/session.js";
+import { isWithin, parsePath, pathOf, topOf, type Change, type EditBuffer, type KeptChange, type ListOp, type Patch, type Segment, type Shape } from "../src/model/patch.js";
+import { EditorSession, type Choice, type Entry } from "../src/editor/session.js";
 
 // ---- The model: an article with text, a component list, an object and a single component holding a list and an object.
 
@@ -1750,3 +1752,150 @@ describe("saving under concurrent edits (property)", () => {
     await run([{ c: "insert", list: 0, anchor: 1, value: "A" }, { c: "pageStart", pick: 23, fresh: false }, page(""), { c: "send" }, { c: "answer", how: "ok" }, page("A"), { c: "send" }]);
   });
 });
+
+// ---- A formatted text two people write in at once.
+
+type TextCommand =
+  | { c: "write"; who: "ola" | "kari"; act: "append" | "replace" | "insert" | "remove"; at: number }
+  | { c: "send" }
+  | { c: "answer"; how: "ok" | "lost" | "lostAnswer" }
+  | { c: "read" }
+  | { c: "choose"; choice: Choice }
+  | { c: "reload" };
+
+const textCommand: fc.Arbitrary<TextCommand> = fc.oneof(
+  { weight: 6, arbitrary: fc.record({ c: fc.constant("write" as const), who: fc.constantFrom("ola" as const, "kari" as const), act: fc.constantFrom("append" as const, "append" as const, "replace" as const, "insert" as const, "remove" as const), at: fc.nat(4) }) },
+  { weight: 4, arbitrary: fc.constant({ c: "send" as const }) },
+  { weight: 5, arbitrary: fc.record({ c: fc.constant("answer" as const), how: fc.constantFrom("ok" as const, "ok" as const, "lost" as const, "lostAnswer" as const) }) },
+  { weight: 1, arbitrary: fc.constant({ c: "read" as const }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("choose" as const), choice: fc.constantFrom<Choice>("mine", "theirs", "both", "typed") }) },
+  { weight: 1, arbitrary: fc.constant({ c: "reload" as const }) },
+);
+
+const textOf = (blocks: readonly string[]): JsonObject => ({ type: "doc", content: blocks.map((text) => ({ type: "paragraph", content: [{ type: "text", text }] })) });
+const blocksOf = (value: JsonValue | undefined): string[] => (JSON.stringify(value ?? null).match(/"text":"[^"]*"/g) ?? []).map((t) => t.slice(8, -1));
+const wordsOf = (...values: (JsonValue | undefined)[]) => new Set(values.flatMap(blocksOf).flatMap((block) => block.split(" ")));
+
+async function writeTogether(commands: readonly TextCommand[]): Promise<{ joined: number; asked: number }> {
+  const start = ["a", "b", "c", "d"];
+  const draft = { body: textOf(start) as JsonValue, revision: 1 };
+  const answered = new Map<string, Entry>();
+  const queue: Outstanding[] = [];
+  const read = () => ({ id: "e1", type: "article", locale: "en", sys: { site: "main", revision: draft.revision, status: "changed", title: null, updatedAt: "2026-12-01T10:00:00Z", leases: [] }, fields: { body: clone(draft.body) } }) as unknown as Entry;
+  const api = {
+    call: (operation: string, input: { [key: string]: JsonValue }, options?: { idempotencyKey?: string }) => {
+      if (operation === "entries.events") return Promise.resolve({ items: [], next: null });
+      if (operation === "drafts.list") return Promise.resolve({ entry: "e1", items: [] });
+      if (operation === "drafts.checkpoint") return Promise.resolve({ versions: [], dryRun: false });
+      return new Promise((resolve, reject) => queue.push({ operation, input, key: options?.idempotencyKey ?? null, batch: [], resolve, reject }));
+    },
+  } as unknown as AuthoringClient;
+  const open = () => new EditorSession(api, { entry: "e1", locale: "en", changeset: null }, read(), { delay: 1e9, me: "ola" });
+  let session = open();
+  let count = 0;
+  /** What each wrote and nobody took out or chose against: Ola's shows in the form or its conflict, Kari's is in the draft. */
+  const alive = { ola: new Set<string>(), kari: new Set<string>() };
+  const drop = (words: Iterable<string>) => {
+    for (const word of words) for (const own of Object.values(alive)) own.delete(word);
+  };
+  const said = { joined: 0, asked: 0 };
+  const written = (blocks: readonly string[], who: "ola" | "kari", { act, at }: { act: string; at: number }): string[] => {
+    const out = [...blocks];
+    const where = Math.min(at, act === "insert" ? out.length : out.length - 1);
+    const word = `${who}${++count}`;
+    if (act === "remove" && out.length < 2) return out;
+    const before = out[where];
+    if (act === "insert" || before === undefined) out.splice(where, 0, word);
+    else out.splice(where, 1, ...(act === "remove" ? [] : [act === "append" ? `${before} ${word}` : word]));
+    if (act !== "remove") alive[who].add(word);
+    if ((act === "remove" || act === "replace") && before !== undefined) drop(before.split(" "));
+    return out;
+  };
+  const answer = async (how: "ok" | "lost" | "lostAnswer") => {
+    const next = queue.shift();
+    if (!next) return;
+    if (how === "lost") next.reject(new TypeError("offline"));
+    else if (next.operation === "entries.get") how === "ok" ? next.resolve(read()) : next.reject(new TypeError("offline"));
+    else {
+      const replay = answered.get(next.key!);
+      if (!replay && next.input["baseRevision"] !== draft.revision) next.reject(problem(409, "conflict", "fieldConflict"));
+      else {
+        if (!replay) {
+          const before = draft.body;
+          draft.body = clone((next.input["set"] as JsonObject)["body"]!);
+          draft.revision++;
+          answered.set(next.key!, read());
+          if (wordsOf(before).size > 0 && [...wordsOf(before)].some((w) => w.startsWith("kari")) && [...wordsOf(draft.body)].some((w) => w.startsWith("ola"))) said.joined++;
+        }
+        how === "ok" ? next.resolve({ entry: answered.get(next.key!), warnings: [] }) : next.reject(new TypeError("offline"));
+      }
+    }
+    await settle();
+  };
+  const check = (after: string) => {
+    const shown = wordsOf(session.values["body"], ...session.conflictList().flatMap((c) => [c.mine, c.typed?.value]));
+    for (const word of alive.ola) expect(shown.has(word), `${word} isn't in the form after ${after}`).toBe(true);
+    const saved = wordsOf(draft.body);
+    for (const word of alive.kari) expect(saved.has(word), `${word} isn't in the draft after ${after}`).toBe(true);
+  };
+  const run = async (cmd: TextCommand) => {
+    if (cmd.c === "write" && cmd.who === "ola") session.set("body", textOf(written(blocksOf(session.values["body"]), "ola", cmd)));
+    else if (cmd.c === "write") {
+      draft.body = textOf(written(blocksOf(draft.body), "kari", cmd));
+      draft.revision++;
+    } else if (cmd.c === "send") session.state === "unsaved" ? void session.retry() : void session.flush();
+    else if (cmd.c === "answer") await answer(cmd.how);
+    else if (cmd.c === "read") session.refreshed(read());
+    else if (cmd.c === "choose") {
+      const [c] = session.conflictList();
+      if (!c || (cmd.choice === "typed" && !c.typed)) return;
+      said.asked++;
+      const before = wordsOf(c.mine, c.theirs, c.typed?.value);
+      expect(await session.choose("body", cmd.choice)).toBe(true);
+      const left = wordsOf(session.values["body"]);
+      // Nothing goes that wasn't asked about: both keeps both, and each side has all of its own.
+      const chosen = cmd.choice === "both" ? wordsOf(c.mine, c.theirs) : cmd.choice === "mine" ? wordsOf(c.mine) : cmd.choice === "theirs" ? wordsOf(c.theirs) : wordsOf(c.typed!.value);
+      for (const word of chosen) if (alive.ola.has(word) || alive.kari.has(word)) expect(left.has(word), `${word} went with ${cmd.choice}`).toBe(true);
+      drop([...before].filter((word) => !left.has(word)));
+    } else {
+      const kept = JSON.parse(JSON.stringify(session.buffer.unsavedChanges())) as KeptChange[];
+      session.dispose();
+      queue.length = 0;
+      session = open();
+      session.takeUp(kept, read());
+    }
+    await settle();
+  };
+  for (const cmd of commands) {
+    await run(cmd);
+    check(JSON.stringify(cmd));
+  }
+  // All of it sent, with both kept where someone has to choose.
+  for (let i = 0; i < 40 && (session.unsaved || queue.length > 0); i++) {
+    for (const cmd of [{ c: "choose", choice: "typed" }, { c: "choose", choice: "both" }, { c: "send" }, { c: "answer", how: "ok" }] as const) {
+      await run(cmd);
+      check(`the end, ${JSON.stringify(cmd)}`);
+    }
+  }
+  expect(session.unsaved).toBe(false);
+  for (const word of [...alive.ola, ...alive.kari]) expect(wordsOf(draft.body).has(word), `${word} isn't saved`).toBe(true);
+  session.dispose();
+  return said;
+}
+
+describe("a formatted text two people write in at once", () => {
+  it("loses no word of either that nobody took out or chose against", async () => {
+    const said = { joined: 0, asked: 0 };
+    await fc.assert(
+      fc.asyncProperty(fc.array(textCommand, { minLength: 4, maxLength: 30 }), async (commands) => {
+        const { joined, asked } = await writeTogether(commands);
+        said.joined += joined;
+        said.asked += asked;
+      }),
+      { numRuns: Math.ceil(iterations / 10), ...(seed === undefined ? {} : { seed }) },
+    );
+    expect(said.joined).toBeGreaterThan(20);
+    expect(said.asked).toBeGreaterThan(20);
+  });
+});
+

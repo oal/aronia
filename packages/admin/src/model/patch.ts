@@ -441,6 +441,12 @@ function batchLength(changes: readonly Change[], limits: { ops: number; values: 
   return over < 0 ? changes.length : over;
 }
 
+/**
+ * A change that isn't saved, to be made on another draft. `sent`: it was on its way. `typed`: what the person typed since over
+ * the conflict it is in, made from `over`.
+ */
+export type KeptChange = Change & { sent?: boolean; typed?: { value: JsonValue; unset?: boolean; over: JsonValue | undefined } };
+
 /** A batch on its way: the changes, the revision they are based on and the idempotency key a retry sends again. */
 export interface Batch {
   changes: Change[];
@@ -892,16 +898,19 @@ export class EditBuffer {
    */
   conflicted(read: JsonObject, readAt: number): FieldConflict[] {
     const { fields: now, revision } = this.newest(read, readAt);
-    const sent = this.notLanded().map((s) => s.change);
+    let sent = this.notLanded().map((s) => s.change);
     this.inflight = null;
+    // A rich text typed on while it was on its way is one change since what was sent was made from: joined in two steps,
+    // the first one's words would be neither the draft's nor the person's.
+    this.pending = this.pending.map((p) => {
+      const s = p.back || p.kind === "op" ? undefined : sent.find((c) => c.kind !== "op" && c.path === p.path);
+      if (!s || s.kind === "op" || p.kind === "op" || joinTexts(s.base, p.value, getAt(now, p.path, this.shape)) === null) return p;
+      sent = sent.filter((c) => c !== s);
+      return { ...p, base: s.base };
+    });
     this.server = now;
     this.revision = Math.max(this.revision, revision);
     const first = rebase(sent, now, this.shape);
-    // Typed on after a change that collides: based on what that was made from, so its words aren't taken for the draft's.
-    this.pending = this.pending.map((p) => {
-      const c = p.kind === "op" ? undefined : first.conflicts.find((f) => f.path === p.path && "base" in f);
-      return c ? { ...p, base: c.base } : p;
-    });
     // Written over whole (or removed) since: the collision is with that, which is what the form shows.
     // Typed over since with what the draft holds: that is what the person wants there, and there is nothing to ask.
     const settled = (c: FieldConflict, p: Change) => !c.gone && p.kind !== "op" && !p.back && p.path === c.path && same(p.value, c.theirs);
@@ -1080,30 +1089,44 @@ export class EditBuffer {
   }
 
   /**
-   * What isn't saved as changes that stand alone, each with what it was made from, to be made on another draft (`takeUp`).
-   * A value that waits for a choice goes as the person's: met by another value there, it waits for one again.
+   * What isn't saved as changes, each with what it was made from, to be made on another draft (`takeUp`). Those on their way
+   * are marked: they may be saved though no answer came, and what was typed after them is based on them.
+   * A value that waits for a choice goes as the person's, with what was typed over it: met by another value there, it waits
+   * for one again.
    */
-  unsavedChanges(): Change[] {
-    const waiting = [...this.conflicts.values()].flatMap((c): Change[] => {
+  unsavedChanges(): KeptChange[] {
+    const waiting = [...this.conflicts.values()].flatMap((c): KeptChange[] => {
       if (c.op) return [];
-      const { value, unset } = c.typed ?? { value: c.mine, unset: c.unset };
-      return [{ kind: unset ? "unset" : "set", path: c.path, value, base: "base" in c ? c.base : c.mine }];
+      return [{ kind: c.unset ? "unset" : "set", path: c.path, value: c.mine, base: "base" in c ? c.base : c.mine, ...(c.typed ? { typed: { ...c.typed, over: c.theirs } } : {}) }];
     });
-    const sent = this.inflight?.changes ?? [];
-    return [...normalise([...sent, ...this.pending], this.server, this.shape), ...this.held.map((h) => h.change), ...waiting];
+    const sent = (this.inflight?.changes ?? []).map((c): KeptChange => ({ ...c, sent: true }));
+    return [...sent, ...this.pending, ...this.held.map((h) => h.change), ...waiting];
   }
 
   /** Goes on over another draft, whatever its revision, with these changes made on it as after a conflict. */
-  takeUp(changes: readonly Change[], fields: JsonObject, revision: number): FieldConflict[] {
+  takeUp(changes: readonly KeptChange[], fields: JsonObject, revision: number): FieldConflict[] {
     this.clear();
     this.undone = null;
     this.server = fields;
     this.revision = revision;
     // An item there already was saved after all.
     const left = changes.filter((c) => c.kind !== "op" || c.op.op !== "insert" || getAt(fields, pathOf(c), this.shape) === undefined);
-    const { resend, conflicts } = rebase(left, fields, this.shape);
-    this.pending = normalise(resend, fields, this.shape);
-    return this.note(conflicts);
+    const part = (sent: boolean) => left.filter((c) => (c.sent === true) === sent).map(({ sent: _, typed: __, ...c }): Change => c);
+    this.inflight = { changes: part(true), idempotencyKey: this.newKey(), baseRevision: revision };
+    this.pending = part(false);
+    const conflicts = this.conflicted(fields, revision);
+    for (const { path, typed } of left.flatMap((c) => (c.kind !== "op" && c.typed ? [{ path: c.path, typed: c.typed }] : []))) {
+      const { over, ...value } = typed;
+      const met = this.conflicts.get(path);
+      if (met) this.conflicts.set(path, { ...met, typed: value });
+      else {
+        // Nothing to choose any more: it is a change like another, of what the person saw as they typed it.
+        const again = rebase([{ kind: value.unset ? "unset" : "set", path, value: value.value, base: over }], this.local(), this.shape);
+        this.pending = normalise([...this.pending, ...again.resend], fields, this.shape);
+        conflicts.push(...this.note(again.conflicts));
+      }
+    }
+    return conflicts;
   }
 
   /** Drops everything that isn't saved: the form shows the draft as it was last read. */

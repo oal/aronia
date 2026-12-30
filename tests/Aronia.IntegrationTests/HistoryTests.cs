@@ -152,6 +152,56 @@ public sealed class HistoryTests
         Assert.Equal("Kari's", (string?)(await ola.GetJson($"entries/{id}/versions/{kept["id"]}")).Expect(HttpStatusCode.OK).Json["fields"]!["summary"]);
     }
 
+    [Fact]
+    public async Task A_draft_someone_else_saved_a_version_of_is_still_kept_in_its_writers_name()
+    {
+        const string Ola = "ola@example.com";
+        const string Kari = "kari@example.com";
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:editor:0"] = "content.read",
+            ["Aronia:Access:Roles:editor:1"] = "content.write",
+            [$"Aronia:Access:Grants:{Ola}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{Kari}:Roles:0"] = "editor",
+        });
+        using var ola = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Ola, "Ola", ["content:read", "content:write"], Ct));
+        using var kari = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Kari, "Kari", ["content:read", "content:write"], Ct));
+        var id = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        static JsonObject Summary(string text) => new() { ["set"] = new JsonObject { ["summary"] = text } };
+        (await kari.PatchJson($"entries/{id}", Summary("Kari's"))).Expect(HttpStatusCode.OK);
+        (await ola.PostJson($"entries/{id}/checkpoints")).Expect(HttpStatusCode.Created);
+        (await ola.PatchJson($"entries/{id}", Summary("Ola's"))).Expect(HttpStatusCode.OK);
+
+        var kept = await HistoryAsync(host, id, "?kind=checkpoint");
+        Assert.Equal([(Kari, "autosave"), (Ola, "save")], kept.Select(v => ((string)v!["actor"]!["id"]!, (string)v["reason"]!)));
+    }
+
+    [Fact]
+    public async Task A_checkpoints_own_values_are_checked_as_a_write_of_them_is()
+    {
+        await using var host = await Hosts.StartAsync();
+        var panel = await Entries.CreateAsync(host, new JsonObject { ["type"] = "panel", ["site"] = "main", ["fields"] = new JsonObject { ["key"] = "one", ["heading"] = "Panel" } });
+        var topic = await Entries.CreateAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "Bread" } });
+        var many = new JsonObject();
+        for (var i = 0; i <= Operations.Entries.UpdateEntry.MaxPaths; i++)
+        {
+            many[$"field{i}"] = "x";
+        }
+        foreach (var (id, set) in new[]
+        {
+            (panel, new JsonObject { ["key"] = "two" }),
+            (panel, many),
+            (topic, new JsonObject { ["parent"] = new JsonObject { ["id"] = topic } }),
+        })
+        {
+            var write = await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["target"] = "shared", ["set"] = set.DeepClone() });
+            var version = await host.Authoring.PostJson($"entries/{id}/checkpoints", new JsonObject { ["target"] = "shared", ["set"] = set.DeepClone() });
+            Assert.InRange((int)write.Status, 400, 499);
+            Assert.Equal((write.Status, (string?)write.Json["reason"], ((string?)write.Json["detail"])?.Replace("entries.update", "drafts.checkpoint", StringComparison.Ordinal)),
+                (version.Status, (string?)version.Json["reason"], (string?)version.Json["detail"]));
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

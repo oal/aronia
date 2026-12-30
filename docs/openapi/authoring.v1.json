@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:42c3339e69c866a24a18d1c71e9e0a7eebb67c8233b594e7571aac9429fc28d7"
+    "x-aronia-catalog-hash": "sha256:e2ff0a571acef614de93d5595a0d60ecd8e88b42bbba37efcbd4ba96e7928f78"
   },
   "servers": [
     {
@@ -3483,12 +3483,20 @@
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
         "x-aronia-no-agents": false,
+        "x-aronia-max-input-bytes": 16777216,
         "x-aronia-reasons": [
           "not_found/entry",
           "not_found/draft",
+          "not_found/component",
           "not_found/changeset",
           "conflict/changesetNotOpen",
-          "usage/badInput"
+          "usage/badInput",
+          "usage/unknownField",
+          "usage/badPath",
+          "usage/readOnlyField",
+          "usage/badRef",
+          "validation/fieldInvalid",
+          "refused/missingPermission"
         ]
       }
     },
@@ -24242,6 +24250,15 @@
                           "null"
                         ]
                       },
+                      "addressNeeds": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string"
+                        }
+                      },
                       "alternates": {
                         "type": "object",
                         "additionalProperties": {
@@ -25219,6 +25236,15 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "addressNeeds": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string"
+                        }
                       },
                       "alternates": {
                         "type": "object",
@@ -26268,7 +26294,8 @@
             "type": [
               "object",
               "null"
-            ]
+            ],
+            "maxProperties": 2000
           },
           "note": {
             "type": [
@@ -26550,7 +26577,8 @@
             "type": [
               "object",
               "null"
-            ]
+            ],
+            "maxProperties": 2000
           },
           "note": {
             "type": [
@@ -27640,6 +27668,15 @@
                       "null"
                     ]
                   },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -28632,6 +28669,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",
@@ -29674,6 +29720,15 @@
                       "null"
                     ]
                   },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -30599,6 +30654,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",
@@ -31677,6 +31741,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",
@@ -33215,6 +33288,15 @@
                   "null"
                 ]
               },
+              "addressNeeds": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
               "alternates": {
                 "type": "object",
                 "additionalProperties": {
@@ -33811,6 +33893,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",
@@ -34832,6 +34923,15 @@
                       "null"
                     ]
                   },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -35817,6 +35917,15 @@
                       "null"
                     ]
                   },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -36772,6 +36881,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",
@@ -37745,6 +37863,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",
@@ -39217,6 +39344,15 @@
                       "null"
                     ]
                   },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -40186,6 +40322,15 @@
                       "null"
                     ]
                   },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -41142,6 +41287,15 @@
                   "null"
                 ]
               },
+              "addressNeeds": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
               "alternates": {
                 "type": "object",
                 "additionalProperties": {
@@ -41482,6 +41636,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",
@@ -42526,6 +42689,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",

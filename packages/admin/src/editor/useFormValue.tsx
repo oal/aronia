@@ -7,7 +7,10 @@ import type { JsonValue } from "@aronia-cms/client";
 import { useAccess, useApp } from "../app.js";
 import { shapeOf, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../model/form.js";
 import { getAt, isWithin, reachable, topOf } from "../model/patch.js";
-import { pointerToPath } from "../model/problems.js";
+import { errorText } from "../api.js";
+import { builtInLabel } from "../components/fieldLabels.js";
+import { useI18n } from "../i18n/i18n.js";
+import { pointerLabel, pointerToPath } from "../model/problems.js";
 import { rightsFor, writesShared } from "../model/rights.js";
 import { slugify } from "../model/slug.js";
 import { builtInEditors } from "./builtins.js";
@@ -69,6 +72,8 @@ export function useFormValue({
   onPage?: string | null;
 }): FormContextValue {
   const { api, upload } = useApp();
+  const i18n = useI18n();
+  const { t } = i18n;
   const access = useAccess();
   const titles = useRef(new Map<string, EntryTitle>());
   const titlesApi = useMemo(
@@ -114,12 +119,15 @@ export function useFormValue({
       byPath.set(path, list);
     };
     // One answer may have several for a place (two references of a list, a list's own and how many more items).
-    for (const p of session.placedWarnings) add(p, () => false);
+    for (const p of session.placedWarnings) {
+      const label = pointerLabel(model, type, session.buffer.server, p.warning.path, builtInLabel(t));
+      add({ ...p, warning: { ...p.warning, message: errorText(p.warning, i18n, label) } }, () => false);
+    }
     // The write's warning and the check's problem for the same reason say the same thing: show it once.
     const written = new Set([...byPath.values()].flat());
     for (const p of checked) add(p, (x) => written.has(x) && x.code === p.warning.code);
     return byPath;
-  }, [session.placedWarnings, checked, session, values]);
+  }, [session.placedWarnings, checked, session, values, model, type, i18n, t]);
 
   const services = useMemo(
     () => ({

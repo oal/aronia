@@ -21,8 +21,8 @@ const scratch: Scratch = {
 };
 
 const problems: FoundProblem[] = [
-  { error: { pointer: "/fields/summary", code: "maxLength", message: "Summary is longer than 300 characters.", entry: "", locale: "en" }, path: "summary", field: "summary", locale: "en" },
-  { error: { pointer: "/fields/place", code: "requiredMissing", message: "Place is required to publish.", entry: "", locale: "nb" }, path: null, field: "place", locale: "nb" },
+  { error: { pointer: "/fields/summary", code: "maxLength", message: "Summary is longer than 300 characters.", entry: "", locale: "en" }, path: "summary", field: "summary", locale: "en", label: null, was: undefined },
+  { error: { pointer: "/fields/place", code: "requiredMissing", message: "Place is required to publish.", entry: "", locale: "nb" }, path: null, field: "place", locale: "nb", label: null, was: undefined },
 ];
 
 const entryProblem: FoundProblem = {
@@ -36,7 +36,7 @@ type Tab = "fields" | "problems" | "details";
 
 interface Props {
   tab: Tab;
-  check: "idle" | "running" | "none" | "found" | "entry" | "notLive";
+  check: "idle" | "running" | "none" | "found" | "entry" | "notLive" | "rechecking" | "recheckFailed";
   others?: boolean;
   /** It comes off the site at a time: it will, or couldn't. */
   ends?: "later" | "failed";
@@ -49,7 +49,7 @@ function Inspector({ tab: initial, check: state, others = false, ends }: Props) 
   const { t } = i18n;
   const [tab, setTab] = useState<Tab>(initial);
   const found = state === "found" ? problems : state === "entry" ? [entryProblem] : [];
-  const check: Check = state === "idle" ? { state: "idle" } : state === "running" ? { state: "running" } : { state: "done", problems: found, notLive: state === "notLive" ? [{ entry: ids.gardenTalk, target: ids.volunteer, pointer: "/fields/place", locales: ["en"] }] : [], other: null };
+  const check: Check = state === "idle" ? { state: "idle" } : state === "running" ? { state: "running" } : { state: "done", problems: found, notLive: state === "notLive" ? [{ entry: ids.gardenTalk, target: ids.volunteer, pointer: "/fields/place", locales: ["en"] }] : [], other: null, ...(state === "rechecking" ? { recheck: "running" as const } : state === "recheckFailed" ? { recheck: "failed" as const } : {}) };
   const tabs: readonly TabItem<Tab>[] = [
     { id: "fields", label: t("editor.tab.fields"), icon: "pencil" },
     { id: "problems", label: t("problems.title"), icon: "alert", count: found.length > 0 ? i18n.number(found.length) : null },
@@ -99,6 +99,12 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+
+/** A problem's field was changed: the core is asked again. */
+export const ProblemsRechecking: Story = { args: { check: "rechecking" } };
+
+/** That check got no answer. */
+export const ProblemsRecheckFailed: Story = { args: { check: "recheckFailed" } };
 
 /** The problems panel after a check: each problem, its field and locale, Go to field. */
 export const ProblemsFound: Story = {};

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:1b475e60e4af8253f86af994a30855498a5685ef1c0ce3e8aaae2949b5ca8825",
+  "hash": "sha256:029d881ca0bf81ea97defec122d3c6f0c4276f013ab52d1df070eee9966ea64f",
   "sites": [
     {
       "id": "docs",
@@ -77,6 +77,7 @@
             "maxLength": 300
           },
           "builtIn": false,
+          "searchable": "C",
           "label": "Summary",
           "description": "A sentence or two for listings and link previews.",
           "placeholder": "Say what it's about in a sentence or two",
@@ -347,6 +348,7 @@
             "maxLength": 300
           },
           "builtIn": false,
+          "searchable": "C",
           "label": "Summary",
           "description": "A sentence or two for the section's list and link previews.",
           "placeholder": "Say what it's about in a sentence or two",
@@ -368,6 +370,7 @@
           },
           "constraints": {},
           "builtIn": false,
+          "searchable": "D",
           "label": "Text",
           "placeholder": "Start writing, or type / for headings, lists and more"
         },
@@ -629,7 +632,8 @@
           "constraints": {
             "maxLength": 300
           },
-          "builtIn": false
+          "builtIn": false,
+          "searchable": "C"
         },
         {
           "key": "body",
@@ -647,6 +651,7 @@
           },
           "constraints": {},
           "builtIn": false,
+          "searchable": "D",
           "label": "Text"
         }
       ]
@@ -785,6 +790,7 @@
             "maxLength": 300
           },
           "builtIn": false,
+          "searchable": "C",
           "label": "Introduction",
           "multiLine": true
         }

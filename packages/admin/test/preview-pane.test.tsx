@@ -111,14 +111,14 @@ function notice(locale: string): Json {
   };
 }
 
-function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boolean; operations?: string[]; draft?: { address: string | null }; closed?: string; hostPerLocale?: boolean } = {}) {
+function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boolean; operations?: string[]; draft?: { address: string | null; needs?: string[] }; closed?: string; hostPerLocale?: boolean } = {}) {
   let written: { [key: string]: Json } = {};
   let revision = 2;
   let closedReads = 0;
   // Never published: no `url`, and the address the core gives it for its drafted slug.
   const asDrafted = (page: Json, address: string | null): Json => {
     const { sys, ...rest } = page as { sys: { [key: string]: Json } };
-    return { ...rest, sys: { ...sys, status: "unpublished", url: null, address, publishedAt: null, firstPublishedAt: null } };
+    return { ...rest, sys: { ...sys, status: "unpublished", url: null, address, ...(address === null && options.draft?.needs ? { addressNeeds: options.draft.needs } : {}), publishedAt: null, firstPublishedAt: null } };
   };
   return fakeHost(async (call) => {
     const path = pathOf(call);
@@ -703,6 +703,15 @@ describe("the preview pane", () => {
     cleanup();
     await open(host({ draft: { address: null } }));
     expect(await screen.findByTestId("preview-no-address")).toBeTruthy();
+  });
+
+  it("names the fields a page's address still needs, and a press goes to the field", async () => {
+    await open(host({ draft: { address: null, needs: ["slug"] } }));
+    const needs = await screen.findByTestId("preview-needs");
+    expect(screen.getByTestId("preview-no-address").textContent).toContain("It gets one when you have filled in:");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(needs).getByRole("button", { name: "Address name" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Address name/ })));
   });
 
   it("stays where it is while the heading its slug is made from is typed on the page, then goes to the new address, scrolled as it was", async () => {
