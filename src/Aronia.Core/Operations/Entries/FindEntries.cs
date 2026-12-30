@@ -22,7 +22,7 @@ namespace Aronia.Operations.Entries;
 [OperationExample("Pages under a page, by title", """{ "parent": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "sort": "title" }""")]
 [OperationExample("Images", """{ "mediaType": "image/*" }""")]
 [OperationExample("Articles with their heading and summary", """{ "type": ["article"], "select": "heading,summary" }""")]
-[OperationReasons(UsageReason.UnknownType, NotFoundReason.Site, NotFoundReason.Changeset, UsageReason.BadInput, UsageReason.BadSelect)]
+[OperationReasons(UsageReason.UnknownType, NotFoundReason.Site, NotFoundReason.Entry, NotFoundReason.Changeset, UsageReason.BadInput, UsageReason.BadSelect)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record FindEntries : IOperation<EntryList>, IValidatableOperation
 {
