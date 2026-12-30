@@ -5797,6 +5797,17 @@ img.ProseMirror-separator {
 .approval-note > .icon {
   color: var(--cs);
 }
+/* Together one of the strip's notes, and none when empty. */
+.editor-strip > .editor-slot > .sent-notes {
+  padding: 0;
+  border: 0;
+}
+.sent-notes > .approval-note {
+  margin: 0;
+  padding: var(--space-2) var(--space-5);
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
 /* The text's tools, right over the bar: their room is always there, so nothing moves as the caret goes in and out of a text. */
 .editor-tools {
   --tools-height: 47px;
@@ -10924,7 +10935,7 @@ table.list tbody tr:hover th {
 .toast-place {
   position: fixed;
   inset-inline: var(--space-4);
-  bottom: calc(var(--bar-top) + var(--space-4));
+  bottom: calc(var(--bar-top) + var(--over-notes, 0px) + var(--space-4));
   z-index: 40;
   display: flex;
   justify-content: center;

@@ -9,6 +9,7 @@ import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
 import { useBreadcrumbs } from "../../components/frame.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Button, CheckboxField, EmptyState, Notice, PageHeader, RelativeTime } from "../../components/ui.js";
+import { useLayerFor } from "../../components/WorkingIn.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { allowedIn, typeLabel, type FormModel } from "../../model/form.js";
 import { limitedIn, mayRead } from "../../model/rights.js";
@@ -141,6 +142,7 @@ function useSection(site: string, changeset: string | null, locale: string | nul
 
 /** Deleted pages (entries.find with deleted, the tree's types), each with Restore. */
 function DeletedPages({ model, site, changeset }: { model: FormModel; site: string; changeset: string | null }) {
+  const layerFor = useLayerFor();
   const { t } = useI18n();
   const { api } = useApp();
   const client = useQueryClient();
@@ -217,7 +219,7 @@ function DeletedPages({ model, site, changeset }: { model: FormModel; site: stri
         action={restoring ? "restore" : null}
         entry={restoring?.id ?? ""}
         title={restoring?.title ?? ""}
-        changeset={changeset}
+        changeset={layerFor(changeset, restoring?.id ?? null)}
         page
         onClose={() => setRestoring(null)}
         onDone={() => void client.invalidateQueries({ queryKey: ["content"] })}

@@ -4419,7 +4419,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await b.context.close();
 
   // 6. Ask for approval from the shared draft where the type needs one (tags here): the draft moves into a new changeset
-  // that waits for approval, the tag stays open as that changeset has it, and a toast leads there.
+  // that waits for approval and has its page shown, since the tag has nothing outside it; a line says that it waits.
   const tag = (await asOla("POST", "entries", { type: "tag", locale: "en", target: "shared", fields: { label: "Pruning" } })).entry.id;
   const directly = await fetch(`${host}/api/authoring/v1/entries/${tag}/publish?dryRun=true`, { method: "POST", headers: { Authorization: `Bearer ${olaToken}`, "Content-Type": "application/json" }, body: "{}" });
   if (directly.status !== 403 || (await directly.json()).reason !== "approvalRequired") fail(`publishing the tag directly isn't refused for approval (${directly.status})`);
@@ -4433,21 +4433,17 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await check(c.page, c.errors, "ask for approval from the shared draft");
   await shoot(c.page, "ask-for-approval-en-light-desktop");
   await dialog.getByTestId("publish-request-confirm").click();
-  const asked = c.page.getByTestId("toast");
-  await asked.filter({ hasText: "is waiting for approval. You find it under Changesets." }).waitFor({ timeout: 15_000 }).catch(() => fail("no toast says that the tag waits for approval"));
-  await c.page.waitForURL(new RegExp(`/admin/entries/${tag}\\?.*changeset=[0-9a-f-]{36}`), { timeout: 15_000 }).catch(() => fail(`the tag isn't open in its changeset after asking: ${c.page.url()}`));
-  const tagCs = c.page.url().match(/changeset=([0-9a-f-]{36})/)[1];
-  await c.page.getByRole("textbox", { name: "Label" }).waitFor({ timeout: 15_000 });
-  await check(c.page, c.errors, "the tag in its changeset after asking for approval");
+  await c.page.getByTestId("working-left").filter({ hasText: "is waiting for approval." }).waitFor({ timeout: 15_000 }).catch(() => fail("nothing says that the tag waits for approval"));
+  await c.page.waitForURL(/\/admin\/changesets\/[0-9a-f-]{36}/, { timeout: 15_000 }).catch(() => fail(`the tag's changeset isn't shown after asking: ${c.page.url()}`));
+  const tagCs = c.page.url().match(/changesets\/([0-9a-f-]{36})/)[1];
+  await check(c.page, c.errors, "the tag's changeset after asking for approval");
   await shoot(c.page, "asked-for-approval-en-light-desktop");
-  await asked.getByRole("button", { name: "Open the changeset" }).click();
-  await c.page.waitForURL(new RegExp(`/admin/changesets/${tagCs}`), { timeout: 15_000 });
   const requested = await changesetOf(tagCs);
   if (requested.state !== "in_review" || !requested.entries.some((e) => e.id === tag)) fail(`the tag's changeset is ${requested.state} with ${JSON.stringify(requested.entries.map((e) => e.id))}`);
   await approve(c.page, tagCs);
   await publish(c.page, tagCs);
   if ((await asDev("GET", `entries/${tag}?locale=en`)).sys.status !== "published") fail("the tag isn't published after its changeset");
-  ok("asking for approval moved the tag's shared draft into a changeset in review, with the tag still open there; approved, it published");
+  ok("asking for approval moved the tag's shared draft into a changeset in review and showed it; approved, it published");
   await c.context.close();
 
   // 6b. The publish dialog with several edits: a page with a problem stops the others until it is unticked, two pages go out
@@ -8999,8 +8995,13 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await dialog.getByRole("textbox").last().fill(say);
   await confirm.and(i.locator(":enabled")).click({ timeout: 15_000 });
   await dialog.waitFor({ state: "detached", timeout: 15_000 }).catch(async () => fail(`asking for approval stopped: ${await dialog.innerText()}`));
-  await seen(i.getByTestId("approval-note"), "the article doesn't say that it waits");
-  const changeset = new URL(i.url()).searchParams.get("changeset") ?? fail(`the article isn't open in its changeset: ${i.url()}`);
+  // It was never on the site, so its changeset is shown. She is out of it.
+  await i.waitForURL(/\/admin\/changesets\/[0-9a-f-]{36}/, { timeout: 15_000 }).catch(() => fail(`the changeset isn't shown after asking: ${i.url()}`));
+  const changeset = new URL(i.url()).pathname.split("/").pop();
+  const worksIn = () => i.evaluate(() => sessionStorage.getItem("aronia:working-in"));
+  await seen(i.getByTestId("working-left").filter({ hasText: "is waiting for approval." }), "nothing says that the article waits");
+  if ((await worksIn()) !== null) fail("after asking for approval, the tab still works in the changeset");
+  await shoot(i, "asked-new-article-en-light-desktop");
   // On a phone the message and Send back are over the page.
   await a.setViewportSize({ width: 390, height: 844 });
   await a.goto(`${host}/admin/changesets/${changeset}`);
@@ -9051,11 +9052,100 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await again.click();
   await i.getByTestId("request-review").getByTestId("request-review-confirm").click();
   await waitState(changeset, "in_review", "after asking again");
+  await until("after asking again, the tab still works in the changeset", async () => (await worksIn()) === null);
   ok("what was sent back stands first in Today, opens in Edit with the comment in sight, and is asked about again from the bar");
+
+  // 5b. A live page she asks about: she stays on it, out of the request, and it says that its changes wait. The next page she
+  // opens and writes on goes to its own shared draft, also when she had gone back into the request.
+  const front = (await asDev("GET", "entries?type=landingPage&site=main&limit=50")).items.find((e) => e.url === "/").id;
+  const livePage = async (slug, heading, summary) => {
+    const id = (await asDev("POST", "entries", { type: "landingPage", site: "main", locale: "en", parent: front, fields: { slug, heading, summary } })).entry.id;
+    await asDev("POST", `entries/${id}/publish`, {});
+    return id;
+  };
+  const hours = await livePage("opening-hours-week", "When we are open", "Monday to Friday, 10 to 18.");
+  const loan = await livePage("borrow-boots", "Borrow boots", "Boots in all sizes, for a week.");
+  const summaryOf = async (id, layer = "") => (await asDev("GET", `entries/${id}?locale=en${layer}`)).fields.summary;
+  const write = async (text) => {
+    await openDrawer(i);
+    await i.locator('[data-path="summary"] :is(input, textarea)').first().fill(text);
+    await saved(i);
+  };
+  /** As a person does: the page is clicked in the panel's Site tab. */
+  const openInSite = async (id, name) => {
+    await i.getByTestId("panel-tab-site").click();
+    const at = i.locator(`[data-testid="panel"] [role="row"][data-key="${id}"]`);
+    await seen(at, "the page isn't in the panel");
+    await at.getByText(name).first().click();
+    await i.waitForURL((u) => u.pathname.endsWith(id), { timeout: 15_000 });
+    await seen(i.locator(`[data-testid="entry-editor"]`), "the page didn't open");
+  };
+  await i.goto(`${host}/admin/entries/${hours}?locale=en&mode=edit`);
+  await write("Monday to Saturday, 10 to 18.");
+  await i.getByTestId("editor-publish").click();
+  await dialog.waitFor({ timeout: 10_000 });
+  await ask.or(confirm).first().waitFor({ timeout: 15_000 });
+  if (await ask.isVisible()) await ask.click();
+  await confirm.and(i.locator(":enabled")).click({ timeout: 15_000 });
+  const sent = i.getByTestId("sent-note");
+  await seen(sent.filter({ hasText: "Your changes to When we are open are waiting for approval." }), "the page doesn't say that its changes wait");
+  const request = (await sent.locator('a[href*="/changesets/"]').first().getAttribute("href")).split("/").pop().split("?")[0];
+  if (new URL(i.url()).pathname !== `/admin/entries/${hours}` || new URL(i.url()).searchParams.has("changeset") || (await worksIn()) !== null) fail(`after asking for approval she isn't on the page outside the request: ${i.url()}`);
+  await until("the line about the request is there twice", async () => (await i.getByTestId("working-left").count()) === 0);
+  await i.waitForTimeout(500);
+  await check(i, ingrid.errors, "a page whose changes wait, from outside", { strict: true });
+  await shoot(i, "asked-live-page-en-light-desktop");
+  for (const width of [390, 320]) {
+    await i.setViewportSize({ width, height: 800 });
+    await i.waitForTimeout(200);
+    await noSidewaysScroll(i, `a page whose changes wait at ${width} px`);
+    if (width === 390) await shoot(i, "asked-live-page-en-light-phone");
+  }
+  await i.setViewportSize({ width: 1440, height: 900 });
+  await openInSite(loan, "Borrow boots");
+  await write("Boots in all sizes, for two weeks.");
+  if ((await summaryOf(loan)) !== "Boots in all sizes, for two weeks.") fail("what she wrote on another page isn't in its shared draft");
+  const inRequest = async () => (await asDev("GET", `changesets/${request}`)).entries.map((e) => e.id);
+  if ((await inRequest()).includes(loan)) fail("another page joined the request that waits by being typed in");
+  // Back in, to correct what waits; then another page again.
+  await openInSite(hours, "When we are open");
+  await sent.getByTestId("sent-go-on").click();
+  await seen(i.getByTestId("approval-note"), "the way back into the request doesn't lead there");
+  await write("Monday to Saturday, 10 to 17.");
+  if ((await summaryOf(hours, `&changeset=${request}`)) !== "Monday to Saturday, 10 to 17.") fail("a correction of what waits isn't in the request");
+  await openInSite(loan, "Borrow boots");
+  const left = i.getByTestId("working-left");
+  await seen(left.filter({ hasText: "is waiting for approval." }), "nothing says that another page opened outside the request");
+  if (!(await left.locator("a").first().getAttribute("href")).includes(request)) fail("the line has no way to the request");
+  await i.waitForTimeout(500);
+  await check(i, ingrid.errors, "another page, opened from a request that waits", { strict: true });
+  await shoot(i, "another-page-en-light-desktop");
+  await write("Boots in all sizes, for three weeks.");
+  if ((await summaryOf(loan)) !== "Boots in all sizes, for three weeks.") fail("what she wrote on another page after a correction isn't in its shared draft");
+  if ((await inRequest()).join() !== hours) fail(`the request has ${await inRequest()}, not only the page she asked about`);
+  await asDev("POST", `changesets/${request}/abandon`, {});
+  ok("after asking for approval she is outside the request; pages she opens and writes on don't join it, and the page that waits says so and leads back in");
 
   // 6. Anna approves and publishes: the way to the page on the site, there and in the entry's menu.
   await a.setViewportSize({ width: 1440, height: 900 });
   await a.goto(`${host}/admin/changesets/${changeset}`);
+  // Edited while she has it open: Approve is off, and its dialog says why and how to go on.
+  await a.getByTestId("compare").waitFor({ timeout: 20_000 });
+  await a.waitForLoadState("networkidle").catch(() => {});
+  await asDev("PATCH", `entries/${article}`, { changeset, locale: "en", set: { summary: "The first is for the tent, the second for the boat, the third for show." } });
+  await until("the review never says that it was edited meanwhile", async () => {
+    await a.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    return (await a.getByText("Updated while you were viewing").count()) > 0;
+  }, 120);
+  await reviewAct(a, "compare-approve");
+  const reviewed = a.getByTestId("approve-reviewed");
+  await seen(reviewed, "the Approve dialog has no way to unlock Approve");
+  await check(a, anna.errors, "Approve while it is off", { strict: true });
+  await shoot(a, "approve-off-en-light-desktop");
+  await reviewed.click();
+  await until("Approve stayed off after she said that she has looked", async () => (await a.getByTestId("compare-approve-submit").isEnabled()));
+  await a.keyboard.press("Escape");
+  ok("Approve, off because of an edit meanwhile, says why in its dialog and is unlocked there");
   await approve(a, changeset);
   await reviewAct(a, "manage-publish");
   await a.getByTestId("publish-changeset").getByTestId("publish-confirm").click({ timeout: 15_000 });
@@ -9093,6 +9183,13 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   if ((await a.getByTestId("toast").getByRole("button", { name: "Open the changeset" }).count()) !== 1) fail("the line has no way to the scheduled changeset");
   await check(a, anna.errors, "scheduled, back in the shared draft", { strict: true });
   await shoot(a, "scheduled-en-light-desktop");
+  await seen(a.getByTestId("sent-note").filter({ hasText: /Changes to Winter tours go live .*2030/ }), "the page doesn't say when its changes go live");
+  await a.reload();
+  await seen(a.getByTestId("sent-note").filter({ hasText: /Changes to Winter tours go live .*2030/ }), "opened again, the page doesn't say when its changes go live");
+  if (/Nothing to publish/.test(await a.getByTestId("editor-nothing").innerText())) fail("a page with scheduled changes says that there is nothing to publish");
+  await a.waitForTimeout(500);
+  await check(a, anna.errors, "a page with scheduled changes", { strict: true });
+  await shoot(a, "scheduled-opened-again-en-light-desktop");
   await openDrawer(a);
   await a.locator('[data-path="summary"] :is(input, textarea)').first().fill("On skis from February, with a guide.");
   await until("what Anna wrote after scheduling isn't in the shared draft", async () => (await asDev("GET", `entries/${tours}?locale=en`)).fields.summary === "On skis from February, with a guide.");
@@ -9655,10 +9752,13 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
       await dialog.waitFor({ state: "detached", timeout: 15_000 }).catch(async () => fail(`asking for approval stopped: ${await dialog.innerText()}`));
       let asked;
       for (const when of ["once asked", "after a reload"]) {
-        await page.getByTestId("approval-note").waitFor({ timeout: 20_000 }).catch(() => fail(`${when}, the page doesn't say that it waits for approval`));
-        await shows(when);
-        want(new URL(page.url()).pathname === `/admin/entries/${made}`, `${when}, the person was taken to ${page.url()}`);
-        asked = new URL(page.url()).searchParams.get("changeset") ?? fail(`${when}, the page isn't open in its changeset: ${page.url()}`);
+        // It has nothing on the site or in the shared draft, so its changeset is shown.
+        await page.waitForURL(/\/admin\/changesets\/[0-9a-f-]{36}/, { timeout: 20_000 }).catch(() => fail(`${when}, the changeset isn't shown: ${page.url()}`));
+        asked = new URL(page.url()).pathname.split("/").pop();
+        want((await page.evaluate(() => sessionStorage.getItem("aronia:working-in"))) === null, `${when}, the tab still works in the changeset`);
+        if (when === "once asked") await page.getByTestId("working-left").filter({ hasText: "is waiting for approval." }).waitFor({ timeout: 15_000 }).catch(() => fail("nothing says that it waits for approval"));
+        const today = page.getByTestId("panel-tab-today");
+        if ((await today.getAttribute("aria-selected")) !== "true") await today.click();
         const row = page.locator(`.today-link[href*="${asked}"]`);
         await page.getByTestId("today-section-editor").locator(row).filter({ hasText: "You asked for a review" }).waitFor({ timeout: 15_000 }).catch(() => fail(`${when}, Today doesn't list it under With an editor`));
         await page.waitForLoadState("networkidle").catch(() => {});
@@ -9674,7 +9774,7 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     }
     await context.close();
   }
-  ok("a page and an article show before they are published and follow their slug; asked for approval, the page stays on the stage, and Today has it under With an editor and not among what waits for the person");
+  ok("a page and an article show before they are published and follow their slug; asked for approval, the changeset is shown and the tab is out of it, and Today has it under With an editor and not among what waits for the person");
   for (const [lang, theme, options, name] of [["en", "light", { viewport: { width: 1440, height: 900 } }, "desktop"], ["nb", "dark", { device: "phone" }, "phone"]]) {
     const { context, page, errors } = await openWith({ storageState, lang, theme, ...options });
     await writeMode(context);

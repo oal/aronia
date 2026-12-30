@@ -6,6 +6,7 @@ import type { JsonValue } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp, useWorkingIn } from "../../app.js";
 import { checkAddress, isFullUrl, pathOfAddress } from "../../model/redirects.js";
+import { useLayerFor } from "../../components/WorkingIn.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import type { TypeDef } from "../../model/form.js";
 
@@ -28,7 +29,8 @@ export interface NewRedirect {
 export function useCreateRedirect(type: TypeDef | null, site: string) {
   const { api } = useApp();
   const client = useQueryClient();
-  const { changeset } = useWorkingIn();
+  const { changeset: working } = useWorkingIn();
+  const changeset = useLayerFor()(working, null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   // The same attempt sent again (an answer lost on the way) makes no second redirect.

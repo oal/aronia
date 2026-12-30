@@ -9,6 +9,7 @@ import { Icon, type IconName } from "../components/icons.js";
 import { initials } from "../components/PersonMenu.js";
 import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
+import type { PlainKey } from "../i18n/types.js";
 import type { EditorMode } from "./search.js";
 import type { SaveState } from "./session.js";
 
@@ -136,7 +137,8 @@ export type MainAction =
   | { kind: "fix"; count: number }
   /** What is typed didn't arrive, and the bar has no other room for the button that sends it again. */
   | { kind: "retry" }
-  | { kind: "nothing" }
+  /** `says`: what waits elsewhere, where nothing here is new. */
+  | { kind: "nothing"; says?: PlainKey }
   /** Someone else has it now, for approval: the way to what was asked. */
   | { kind: "request"; changeset: string };
 
@@ -202,10 +204,10 @@ export function EntryActions({
       </span>
       {main === null ? null : main.kind === "nothing" ? (
         <span className="bar-nothing" data-testid="editor-nothing">
-          <Icon name="check" />
-          <span className="bar-long">{t("bar.nothing")}</span>
+          <Icon name={main.says ? "clock" : "check"} />
+          <span className="bar-long">{t(main.says ?? "bar.nothing")}</span>
           <span className="bar-short" aria-hidden="true">
-            {t("bar.nothing.short")}
+            {t(main.says ?? "bar.nothing.short")}
           </span>
         </span>
       ) : main.kind === "request" ? (

@@ -12,6 +12,7 @@ import { AddToChangesetButton, SharedOnlyChip, sharedOnly } from "../../componen
 import { Icon } from "../../components/icons.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Button, CheckboxField, EmptyState, PageHeader, RelativeTime, SelectField, type Option } from "../../components/ui.js";
+import { useLayerFor } from "../../components/WorkingIn.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { useBreadcrumbs } from "../../components/frame.js";
 import { creationTarget, type CreationPlace } from "../../model/create.js";
@@ -80,6 +81,7 @@ export function TypeList({ model, type, search }: { model: FormModel; type: Type
   const navigate = useNavigate();
   const { site, sites, allSites, ready } = useSite();
   const { changeset, checking } = useWorkingIn();
+  const layerFor = useLayerFor();
   const label = typeLabel(model, type.key);
   const place: CreationPlace = { from: "typeList", site: allSites ? null : site, locale: search.locale ?? sites.find((s) => s.id === site)?.defaultLocale ?? null };
   const canCreate = creationTarget({ type, place, sites, sitesLoaded: ready }).offered;
@@ -283,7 +285,7 @@ export function TypeList({ model, type, search }: { model: FormModel; type: Type
         action={restoring ? "restore" : null}
         entry={restoring?.id ?? ""}
         title={restoring?.title ?? ""}
-        changeset={changeset}
+        changeset={layerFor(changeset, restoring?.id ?? null)}
         page={type.kind === "page"}
         onClose={() => setRestoring(null)}
         onDone={() => void query.refetch()}

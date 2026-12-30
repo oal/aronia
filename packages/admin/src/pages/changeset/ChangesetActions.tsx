@@ -78,11 +78,12 @@ export function EditDetailsDialog({ view, isOpen, onClose }: { view: View; isOpe
   );
 }
 
-export function RequestReviewDialog({ view, isOpen, onClose, onDone }: { view: View; isOpen: boolean; onClose: () => void; onDone?: () => void }) {
+export function RequestReviewDialog({ view, isOpen, onClose, onAsked, onDone }: { view: View; isOpen: boolean; onClose: () => void; /** Takes the person back to the shared draft, where an open entry has to go along. */ onAsked?: (asked: View) => Promise<void>; onDone?: () => void }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
   const client = useQueryClient();
+  const { leave } = useWorkingIn();
   const [comment, setComment] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -104,6 +105,7 @@ export function RequestReviewDialog({ view, isOpen, onClose, onDone }: { view: V
               api
                 .call("changesets.requestReview", { changeset: view.id, version: view.version, ...(comment.trim() ? { comment: comment.trim() } : {}) })
                 .then(async () => {
+                  await (onAsked ?? leave)({ ...view, state: "in_review" });
                   await refreshAfterChange(client, view.id);
                   onClose();
                   onDone?.();

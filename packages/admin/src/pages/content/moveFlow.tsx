@@ -10,6 +10,7 @@ import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringInput, AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp } from "../../app.js";
 import { ProblemNotice } from "../../components/Problem.js";
+import { useLayerFor } from "../../components/WorkingIn.js";
 import { Button } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 
@@ -48,6 +49,7 @@ export function useMoveConfirmation(): MoveConfirmation {
   const { api } = useApp();
   const { t } = useI18n();
   const [pending, setPending] = useState<PendingMove | null>(null);
+  const layerFor = useLayerFor();
   const settle = useRef<((outcome: MoveOutcome) => void) | null>(null);
 
   const finish = (outcome: MoveOutcome) => {
@@ -64,7 +66,9 @@ export function useMoveConfirmation(): MoveConfirmation {
       setPending(move);
     });
 
-  const run = async (id: string, title: string, input: MoveInput): Promise<MoveOutcome> => {
+  const run = async (id: string, title: string, asked: MoveInput): Promise<MoveOutcome> => {
+    const { changeset, ...placement } = asked;
+    const input: MoveInput = changeset && layerFor(changeset, id) === null ? { ...placement, target: "shared" } : asked;
     if (input.changeset) {
       await api.call("entries.move", { entry: id, ...input });
       return { kind: "moved" };

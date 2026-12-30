@@ -16,6 +16,7 @@ import { Badge, Button, CheckboxField, EmptyState, EntryStatusBadge, Notice, Pag
 import { PublishEntryDialog, publishActionFor } from "../../editor/PublishEntry.js";
 import { useReleasedToast } from "../../editor/publish/released.js";
 import { Toast } from "../../components/Toast.js";
+import { useLayerFor } from "../../components/WorkingIn.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
 import { type FormModel, type TypeDef } from "../../model/form.js";
@@ -69,6 +70,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
   const navigate = useNavigate();
   const { sites } = useSite();
   const { changeset, checking } = useWorkingIn();
+  const layerFor = useLayerFor();
   const searchId = useId();
   const label = t("redirects.title");
   useDocumentTitle(label);
@@ -333,7 +335,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
         action={acting?.action ?? null}
         entry={acting?.id ?? ""}
         title={acting?.from ?? ""}
-        changeset={changeset}
+        changeset={layerFor(changeset, acting?.id ?? null)}
         onClose={() => setActing(null)}
         onDone={() => {
           if (acting?.id === made?.id) setMade(null);

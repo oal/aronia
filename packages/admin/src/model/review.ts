@@ -119,6 +119,16 @@ export function returnedOf(changeset: { state: string; review?: Pick<Review, "re
   return changeset.state === "open" && rejected && (!requested || rejected.at >= requested.at) ? rejected : null;
 }
 
+/** Whether somebody was asked about the changeset, so it is no longer only its writers': waiting, approved, sent back, scheduled or finished. */
+export function wasSent(changeset: Parameters<typeof returnedOf>[0]): boolean {
+  return changeset.state !== "open" || returnedOf(changeset) !== null;
+}
+
+/** Whether the changeset changes an entry. */
+export function changesEntry(changeset: { entries: readonly { id: string }[] }, entry: string): boolean {
+  return changeset.entries.some((e) => e.id === entry);
+}
+
 /** What tells who an actor is. */
 export interface ActorRef {
   id: string;

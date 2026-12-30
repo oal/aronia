@@ -11,6 +11,7 @@ import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup } from "
 import { useApp } from "../../app.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Button, SelectField } from "../../components/ui.js";
+import { useLayerFor } from "../../components/WorkingIn.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { parentTypesFor, typeLabel, type FormModel } from "../../model/form.js";
 import { MoveConfirmView, useMoveConfirmation, type MoveOutcome } from "./moveFlow.js";
@@ -73,6 +74,7 @@ function MoveBody({ moving, model, scope, onClose, onMoved }: { moving: Moving; 
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const flow = useMoveConfirmation();
+  const layerFor = useLayerFor();
   // The page's own subtree (the first 200), never offered as its new parent: the core refuses a cycle anyway.
   const subtree = useQuery({
     queryKey: ["move-subtree", scope.site, scope.changeset, moving.id],
@@ -198,7 +200,7 @@ function MoveBody({ moving, model, scope, onClose, onMoved }: { moving: Moving; 
           <SelectField label={t("content.move.position")} value={position} onChange={setPosition} options={positions} />
         )
       ) : null}
-      <p className="muted">{scope.changeset ? t("content.action.inChangeset") : t("content.move.inShared")}</p>
+      <p className="muted">{layerFor(scope.changeset, moving.id) ? t("content.action.inChangeset") : t("content.move.inShared")}</p>
       {error ? <ProblemNotice error={error} changeset={scope.changeset} /> : null}
       <div className="dialog-actions">
         <Button onPress={onClose}>{t("common.cancel")}</Button>

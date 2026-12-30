@@ -1466,9 +1466,9 @@ describe("working in a changeset", () => {
     expect(screen.queryByTestId("working-closed")).toBeNull();
   });
 
-  it("keeps a restored changeset that is in review or scheduled: the frame says it takes no edits, nothing switches", async () => {
+  it("keeps a restored changeset that is in review or scheduled for an entry in it: the frame says it takes no edits, nothing switches", async () => {
     sessionStorage.setItem("aronia:working-in", CS);
-    const h = host(((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: finished("scheduled") } : undefined)));
+    const h = host(((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: { ...finished("scheduled"), entries: [{ id: ID, type: "article", title: "Hello", created: false, parts: [], changes: [] }] } } : undefined)));
     await open(h);
     await waitFor(() => expect(screen.getByTestId("working-in").dataset["closed"]).toBe("true"));
     expect(inChangeset()).toBe(true);

@@ -15,6 +15,7 @@ import { AssetThumb } from "../../components/assets.js";
 import { Icon } from "../../components/icons.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Button, CheckboxField, EmptyState, EntryStatusBadge, PageHeader, RelativeTime, SelectField, type Option } from "../../components/ui.js";
+import { useLayerFor } from "../../components/WorkingIn.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { assetTypes, sizeText, type MediaKind } from "../../model/assets.js";
 import { typeLabel, type FormModel } from "../../model/form.js";
@@ -64,6 +65,7 @@ function AssetLibrary({ model, search }: { model: FormModel; search: AssetSearch
   const queryClient = useQueryClient();
   const { changeset, checking } = useWorkingIn();
   const locale = useSiteLocale();
+  const layerFor = useLayerFor();
   const { site, allSites } = useSite();
   const types = assetTypes(model).map((type) => type.key);
   const input = assetFindInput(types, changeset, search);
@@ -80,7 +82,7 @@ function AssetLibrary({ model, search }: { model: FormModel; search: AssetSearch
     model,
     candidates: search.type && types.includes(search.type) ? [search.type] : types,
     place: { from: "typeList", site: allSites ? null : site, locale },
-    changeset,
+    changeset: layerFor(changeset, null),
     onCreated: () => void queryClient.invalidateQueries({ queryKey: ["assets"] }),
   });
   const leaving = useUploadLeaveCheck(queue.busy, queue.cancel);
@@ -295,7 +297,7 @@ function AssetLibrary({ model, search }: { model: FormModel; search: AssetSearch
         action={restoring ? "restore" : null}
         entry={restoring?.id ?? ""}
         title={restoring?.title ?? ""}
-        changeset={changeset}
+        changeset={layerFor(changeset, restoring?.id ?? null)}
         onClose={() => setRestoring(null)}
         onDone={() => void query.refetch()}
       />

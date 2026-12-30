@@ -10,7 +10,7 @@ import { useId, useState } from "react";
 import { Button as AriaButton, Dialog, Heading, Menu, MenuItem, MenuSection, MenuTrigger, Modal, ModalOverlay, Popover, Separator, type Selection } from "react-aria-components";
 import { mayRun, useAccess, useApp, useWorkingIn } from "../app.js";
 import { useI18n } from "../i18n/i18n.js";
-import { actorName, changesetTitle } from "../model/review.js";
+import { actorName, changesEntry, changesetTitle, returnedOf, wasSent } from "../model/review.js";
 import { Icon } from "./icons.js";
 import { ProblemNotice } from "./Problem.js";
 import { Button, TextAreaField, TextInputField } from "./ui.js";
@@ -41,6 +41,16 @@ export function useWorkingChangeset() {
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: "always",
   });
+}
+
+/**
+ * Where a write beside the open entry goes, asked with the changeset it would go to and the entry it changes (null: a new
+ * one). A changeset that was sent for approval gets no more entries unasked: what it doesn't change already goes to the shared draft.
+ */
+export function useLayerFor(): (changeset: string | null, entry: string | null) => string | null {
+  const { changeset: working } = useWorkingIn();
+  const { data } = useWorkingChangeset();
+  return (changeset, entry) => (changeset !== null && changeset === working && data && wasSent(data) && (entry === null || !changesEntry(data, entry)) ? null : changeset);
 }
 
 /** Whether a changeset in this state still takes edits (the core decides; this is what the switch says about it). */
@@ -285,14 +295,23 @@ export function WorkingInClosed() {
 }
 
 /**
- * When the admin started (or followed an address) in a changeset that is finished (published or abandoned), or the person
- * scheduled or published the one they worked in, the tab went back to the shared draft: a note over the bar says so once, naming the changeset (a link) and what happened
- * to it, until the person closes the notice or switches.
+ * When the admin started (or followed an address) in a changeset that is finished (published or abandoned), the person
+ * scheduled, published or asked for approval of the one they worked in, or they came to an entry that isn't in one that was sent, the tab
+ * went back to the shared draft: a note over the bar says so once, naming the changeset (a link) and what happened to it, until the person
+ * closes the notice or switches.
  */
 export function WorkingInLeft() {
   const i18n = useI18n();
   const { t } = i18n;
   const { left, dismissLeft } = useWorkingIn();
+  const says = () => {
+    if (left === null) return null;
+    if (returnedOf(left)) return t("working.leftReturned");
+    if (left.state === "scheduled") return left.publishAt ? t("working.leftScheduled", { when: i18n.dateTime(left.publishAt) }) : t("working.leftScheduledPlain");
+    const key = LEFT_KEYS[left.state];
+    return key ? t(key) : null;
+  };
+  const takesEdits = left !== null && WRITABLE.includes(left.state);
   // The live region stays in the page and the notice is put into it, so that screen readers announce it.
   return (
     <div className="working-left-region" role="status" data-testid="working-left-region">
@@ -304,9 +323,9 @@ export function WorkingInLeft() {
               <Link to="/changesets/$id" params={{ id: left.id }} className="text-link">
                 {changesetTitle(left, i18n)}
               </Link>{" "}
-              {left.state === "published" ? t("working.leftPublished") : left.state === "scheduled" ? (left.publishAt ? t("working.leftScheduled", { when: i18n.dateTime(left.publishAt) }) : t("working.leftScheduledPlain")) : t("working.leftAbandoned")}
+              {says()}
             </strong>{" "}
-            {t("working.leftText")}
+            {t(takesEdits ? "working.leftSentText" : "working.leftText")}
           </p>
           <Button size="sm" onPress={dismissLeft}>
             {t("working.leftClose")}
@@ -316,6 +335,15 @@ export function WorkingInLeft() {
     </div>
   );
 }
+
+const LEFT_KEYS: { readonly [state: string]: "working.leftWaiting" | "working.leftApproved" | "working.leftPublished" | "working.leftAbandoned" | "working.leftFailed" | undefined } = {
+  in_review: "working.leftWaiting",
+  approved: "working.leftApproved",
+  publishing: "working.leftPublished",
+  published: "working.leftPublished",
+  failed: "working.leftFailed",
+  abandoned: "working.leftAbandoned",
+};
 
 const STATE_KEYS: { readonly [state: string]: "state.scheduled" | "state.publishing" | "state.published" | "state.failed" | "state.abandoned" | undefined } = {
   scheduled: "state.scheduled",

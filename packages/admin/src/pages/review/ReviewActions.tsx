@@ -8,7 +8,7 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { describeProblem, type ProblemView } from "../../api.js";
 import { mayRun, useAccess, useApp, useHasPreview, useWorkingIn, type ChangesetRecord } from "../../app.js";
 import { BarMenu, type BarMenuItem, type BarMenuPage } from "../../components/BarMenu.js";
-import { ProblemNotice } from "../../components/Problem.js";
+import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice, TextAreaField } from "../../components/ui.js";
 import { changesetPreviewPage } from "../../editor/preview/changesetPage.js";
@@ -264,7 +264,18 @@ export function DecisionDialog({ kind, title, decision, busy, unticked, unchange
                   {decision.changedSince ? (
                     <Notice tone="warning" role="alert" title={t("review.changedSince.title")}>
                       <p>{t("review.changedSince.text")}</p>
+                      <p>{t("review.changedSince.off")}</p>
+                      <div className="buttons">
+                        <Button size="sm" onPress={onClose} data-testid="approve-look">
+                          {t("review.changedSince.look")}
+                        </Button>
+                        <Button size="sm" onPress={decision.confirmReviewed} data-testid="approve-reviewed">
+                          {t("review.changedSince.confirm")}
+                        </Button>
+                      </div>
                     </Notice>
+                  ) : decision.reviewedHash === null ? (
+                    <Loading label={t("review.approveReading")} />
                   ) : (
                     <p>{t("compare.approveText")}</p>
                   )}
