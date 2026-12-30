@@ -1071,6 +1071,7 @@ export const en = {
   "approvers.others": { one: "{count} other", other: "{count} others" },
   "approvers.you": "you",
   "approvers.some": { one: "{count} person can approve this.", other: "{count} people can approve this." },
+  "approvers.someOrYou": { one: "{count} other person or you can approve this.", other: "{count} other people or you can approve this." },
   "approvers.onlyYou": "Only you can approve this.",
   "approvers.none": "Nobody can approve this yet. Ask an administrator to give someone the right to.",
   "approvers.goOn": "You can go on editing meanwhile.",

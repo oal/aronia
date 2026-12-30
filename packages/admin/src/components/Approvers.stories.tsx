@@ -13,5 +13,6 @@ export const One: Story = { args: { approvers: { names: ["Kari Nord"], count: 1,
 export const Many: Story = { args: { approvers: { names: ["Anna Aas", "Kari Nord", "Ola Berg"], count: 12, you: true } } };
 /** People without a name are only counted. */
 export const Unnamed: Story = { args: { approvers: { names: [], count: 2, you: false } } };
+export const UnnamedOrYou: Story = { args: { approvers: { names: [], count: 2, you: true } } };
 export const OnlyYou: Story = { args: { approvers: { names: [], count: 0, you: true } } };
 export const Nobody: Story = { args: { approvers: { names: [], count: 0, you: false } } };

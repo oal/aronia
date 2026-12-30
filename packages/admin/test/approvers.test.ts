@@ -13,6 +13,8 @@ describe("who can approve", () => {
     ["one more than is named", of(["Anna Aas", "Kari Nord", "Ola Berg"], 4), "Anna Aas, Kari Nord, Ola Berg, or 1 other can approve this.", "Anna Aas, Kari Nord, Ola Berg eller 1 annen kan godkjenne dette."],
     ["many, and the person", of(["Anna Aas", "Kari Nord", "Ola Berg"], 12, true), "Anna Aas, Kari Nord, Ola Berg, 9 others, or you can approve this.", "Anna Aas, Kari Nord, Ola Berg, 9 andre eller du kan godkjenne dette."],
     ["people without a name", of([], 2), "2 people can approve this.", "2 personer kan godkjenne dette."],
+    ["one without a name, and the person", of([], 1, true), "1 other person or you can approve this.", "1 annen person eller du kan godkjenne dette."],
+    ["people without a name, and the person", of([], 2, true), "2 other people or you can approve this.", "2 andre eller du kan godkjenne dette."],
     ["only the person", of([], 0, true), "Only you can approve this.", "Bare du kan godkjenne dette."],
     ["nobody", of([]), "Nobody can approve this yet. Ask an administrator to give someone the right to.", "Ingen kan godkjenne dette ennå. Be en administrator gi noen rett til det."],
   ])("%s", (_, approvers, en, nb) => {
@@ -28,6 +30,6 @@ describe("who can approve", () => {
   it("is answered by the demonstration", async () => {
     const { handler } = demoHost();
     const answer = await handler({ method: "POST", path: "/api/authoring/v1/entries/approvers", body: { entries: [] }, authorization: null, idempotencyKey: null, file: null, confirmToken: null });
-    expect(answer).toMatchObject({ status: 200, body: { names: ["Nora Berg"], count: 1, you: true } });
+    expect(answer).toMatchObject({ status: 200, body: { approvers: { names: ["Nora Berg"], count: 1, you: true } } });
   });
 });

@@ -1059,6 +1059,7 @@ export const nb: Catalog = {
   "approvers.others": { one: "{count} annen", other: "{count} andre" },
   "approvers.you": "du",
   "approvers.some": { one: "{count} person kan godkjenne dette.", other: "{count} personer kan godkjenne dette." },
+  "approvers.someOrYou": { one: "{count} annen person eller du kan godkjenne dette.", other: "{count} andre eller du kan godkjenne dette." },
   "approvers.onlyYou": "Bare du kan godkjenne dette.",
   "approvers.none": "Ingen kan godkjenne dette ennå. Be en administrator gi noen rett til det.",
   "approvers.goOn": "Du kan fortsette å redigere imens.",

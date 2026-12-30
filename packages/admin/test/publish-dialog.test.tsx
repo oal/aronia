@@ -109,7 +109,7 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
     if (own) return own;
     const path = pathOf(call);
     if (path === "/access") return { status: 200, body: accessOf({ operations, ...access }) };
-    if (path === "/entries/approvers") return approvers ? { status: 200, body: approvers((call.body as { entries: string[] }).entries) } : problem(403, "forbidden", "missingPermission", "No.", "Ask.");
+    if (path === "/entries/approvers") return approvers ? { status: 200, body: { approvers: approvers((call.body as { entries: string[] }).entries) } } : problem(403, "forbidden", "missingPermission", "No.", "Ask.");
     if (path === "/schema") return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
     if (path === "/entries" && call.method === "GET") {
       const q = urlOf(call).searchParams;
@@ -581,6 +581,27 @@ describe("asking for approval", () => {
     expect(note.textContent).toContain("Kari Nord can approve this.");
     expect(note.textContent).not.toContain("An editor decides");
     expect(await axeViolations()).toEqual([]);
+  });
+
+  it("shows no names of another selection while the new one is asked about, and none where there is nothing to approve", async () => {
+    let release = () => {};
+    const waits = new Promise<void>((r) => (release = r));
+    const fake = host({
+      access: { approve: false },
+      refused: { [HERE]: needs, [MINE]: needs },
+      approvers: (entries) => (entries.length > 1 ? null : { names: ["Kari Nord"], count: 1, you: false }),
+      held: (call) => (pathOf(call) === "/entries/approvers" && (call.body as { entries: string[] }).entries.length > 1 ? waits : undefined),
+    });
+    const dialog = await open(fake);
+    const line = () => within(dialog).getByTestId("approvers").textContent;
+    await waitFor(() => expect(line()).toBe("Kari Nord can approve this."));
+    fireEvent.click(await box(dialog, "Pruning roses"));
+    await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === "/entries/approvers")).toHaveLength(2));
+    expect(line()).toBe("");
+    release();
+    await waitFor(() => expect(row(dialog, MINE).dataset["state"]).toBe("approval"));
+    expect(line()).toBe("");
+    expect(within(dialog).queryByTestId("approvers-none")).toBeNull();
   });
 
   it("says before one asks that nobody can approve it", async () => {

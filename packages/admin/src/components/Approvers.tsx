@@ -4,7 +4,7 @@ import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useI18n, type I18n } from "../i18n/i18n.js";
 import { Notice } from "./ui.js";
 
-export type Approvers = AuthoringResult<"entries.approvers">;
+export type Approvers = NonNullable<AuthoringResult<"entries.approvers">["approvers"]>;
 
 /** Nobody can approve it, so asking would lead nowhere. */
 export function nobodyCan({ count, you }: Approvers): boolean {
@@ -23,11 +23,11 @@ export function approversText(approvers: Approvers, i18n: Pick<I18n, "t" | "list
   const { t } = i18n;
   const who = whoCan(approvers, i18n);
   if (who !== null) return t("approvers.can", { who });
-  if (approvers.count > 0) return t("approvers.some", { count: approvers.count });
+  if (approvers.count > 0) return t(approvers.you ? "approvers.someOrYou" : "approvers.some", { count: approvers.count });
   return t(approvers.you ? "approvers.onlyYou" : "approvers.none");
 }
 
-/** In a dialog for asking for approval. Nothing while it isn't known; it is said when it comes. */
+/** In a dialog for asking for approval. Nothing while it isn't known or there is nothing to approve; it is said when it comes. */
 export function ApproversLine({ approvers }: { approvers: Approvers | null | undefined }) {
   const i18n = useI18n();
   return (

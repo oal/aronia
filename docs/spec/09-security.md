@@ -1148,6 +1148,9 @@ A writer sees the names of the people who can approve their work, before asking 
   change each of them.
 - **Names only**: at most three, in alphabetical order, with how many there are besides the person asking, and whether that
   person can approve it themselves. No email address, id or role. A person without a name, or whose name is an address, is counted and not named.
+  So is the local developer on a development host.
+- **With nothing to approve there are no names**: a changeset that publishing would change nothing by, or entries without an
+  unpublished edit. Of several entries, only those with an edit decide.
 - **Nobody** is an answer too, so that a writer hears it before they ask. Where the limits can't be worked out, because the
   changeset can't be published as it is, nothing is said.
 

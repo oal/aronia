@@ -47,11 +47,21 @@ public sealed class ApproverNamesTests
         OfChangeset((await client.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json);
 
     private static async Task<JsonObject> AskAsync(HttpClient client, params string[] entries) =>
-        (await client.PostJson("entries/approvers", Of(entries))).Expect(HttpStatusCode.OK).Json;
+        (JsonObject)(await client.PostJson("entries/approvers", Of(entries))).Expect(HttpStatusCode.OK).Json["approvers"]!;
+
+    private static async Task NothingAsync(HttpClient client, params string[] entries)
+    {
+        var answer = (await client.PostJson("entries/approvers", Of(entries))).Expect(HttpStatusCode.OK).Json;
+        Assert.True(answer.ContainsKey("approvers"));
+        Assert.Null(answer["approvers"]);
+    }
 
     private static JsonObject Of(params string[] entries) => new() { ["entries"] = new JsonArray([.. entries.Select(e => (JsonNode)e)]) };
 
-    private static void Named(JsonObject? approvers, bool you, int count, params string[] names)
+    /// <summary><paramref name="people"/> can, and so can the local developer: a test host is a development host. They are counted and never named.</summary>
+    private static void Named(JsonObject? approvers, bool you, int people, params string[] names) => Counted(approvers, you, people + 1, names);
+
+    private static void Counted(JsonObject? approvers, bool you, int count, params string[] names)
     {
         Assert.NotNull(approvers);
         Assert.Equal(names, approvers["names"]!.AsArray().Select(n => (string)n!));
@@ -67,6 +77,8 @@ public sealed class ApproverNamesTests
         var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
         var changeset = (string)(await writer.PostJson("changesets", new JsonObject { ["title"] = "Spring" })).Expect(HttpStatusCode.Created).Json["id"]!;
         (await writer.PatchJson($"entries/{page}", new JsonObject { ["changeset"] = changeset, ["set"] = new JsonObject { ["heading"] = "Spring" } })).Expect(HttpStatusCode.OK);
+        // An edit in the shared draft too, which is what entries.approvers asks about.
+        (await writer.PatchJson($"entries/{page}", new JsonObject { ["changeset"] = null, ["set"] = new JsonObject { ["heading"] = "Shared" } })).Expect(HttpStatusCode.OK);
         return (page, changeset);
     }
 
@@ -86,7 +98,7 @@ public sealed class ApproverNamesTests
         using var writer = await SignInAsync(host, Writer);
         var (page, changeset) = await WorkAsync(host, writer);
 
-        // Nobody can: that is worth knowing before asking.
+        // No person can.
         Named(await ApproversAsync(writer, changeset), you: false, 0);
         Named(await AskAsync(writer, page), you: false, 0);
 
@@ -136,6 +148,11 @@ public sealed class ApproverNamesTests
         Named(await ApproversAsync(ola, work), you: true, 0);
         (await ola.PatchJson($"entries/{entry}", new JsonObject { ["changeset"] = work, ["set"] = new JsonObject { ["summary"] = "Also Ola's" } })).Expect(HttpStatusCode.OK);
         Named(await ApproversAsync(kari, work), you: false, 0);
+        Counted(await ApproversAsync(host.Authoring, work), you: true, 0);
+
+        // The local developer wrote to it too, so nobody is left: that is an answer, not the lack of one.
+        (await host.Authoring.PatchJson($"entries/{entry}", new JsonObject { ["changeset"] = work, ["set"] = new JsonObject { ["heading"] = "And the developer's" } })).Expect(HttpStatusCode.OK);
+        Counted(await ApproversAsync(kari, work), you: false, 0);
     }
 
     [Fact]
@@ -166,6 +183,82 @@ public sealed class ApproverNamesTests
         Named(await ApproversAsync(writer, changeset), you: false, 2, "Bo Blog", "Mia Main");
         (await writer.PostJson($"changesets/{changeset}/entries", new JsonObject { ["entry"] = home, ["move"] = true })).Expect(HttpStatusCode.OK);
         Named(await ApproversAsync(writer, changeset), you: false, 1, "Mia Main");
+    }
+
+    [Fact]
+    public async Task Where_there_is_nothing_to_approve_nobody_is_named()
+    {
+        await using var host = await StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        var blog = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("blog", site: "main", parent: home));
+        await UserAsync(host, Writer, "Wilma Writer", "author", new GrantLimits { Site = "main" });
+        await UserAsync(host, "all@example.com", "Alma All", "editor");
+        await UserAsync(host, "docs@example.com", "Dag Docs", "editor", new GrantLimits { Site = "docs" });
+        await UserAsync(host, "tree@example.com", "Bo Blog", "editor", new GrantLimits { Site = "main", Subtree = Guid.Parse(blog) });
+        await UserAsync(host, "type@example.com", "Tor Type", "editor", new GrantLimits { Types = ["author"] });
+        using var writer = await SignInAsync(host, Writer);
+
+        // Pages without an edit, alone and together; beside an edited one, that one decides.
+        await NothingAsync(writer, home);
+        await NothingAsync(writer, home, blog);
+        (await writer.PatchJson($"entries/{blog}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Edited" } })).Expect(HttpStatusCode.OK);
+        Named(await AskAsync(writer, blog), you: false, 2, "Alma All", "Bo Blog");
+        Named(await AskAsync(writer, blog, home), you: false, 2, "Alma All", "Bo Blog");
+
+        // A changeset that is empty, holds an edit, and is empty again.
+        var changeset = (string)(await writer.PostJson("changesets", new JsonObject { ["title"] = "Spring" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        Assert.Null(await ApproversAsync(writer, changeset));
+        (await writer.PostJson($"changesets/{changeset}/entries", new JsonObject { ["entry"] = blog, ["move"] = true })).Expect(HttpStatusCode.OK);
+        Named(await ApproversAsync(writer, changeset), you: false, 2, "Alma All", "Bo Blog");
+        await NothingAsync(writer, blog);
+        (await writer.PostConfirmed($"changesets/{changeset}/entries/{blog}/remove", new JsonObject { ["move"] = true })).Expect(HttpStatusCode.OK);
+        Assert.Null(await ApproversAsync(writer, changeset));
+
+        // Published since: nothing is left of the edit in the shared draft.
+        (await host.Authoring.PostConfirmed($"entries/{blog}/publish")).Expect(HttpStatusCode.OK);
+        await NothingAsync(writer, blog);
+
+        // An edit set back to what is published, and one whose value was published since by another way.
+        async Task HeadingAsync(HttpClient client, string? layer, string heading) =>
+            (await client.PatchJson($"entries/{blog}", new JsonObject { ["changeset"] = layer, ["set"] = new JsonObject { ["heading"] = heading } })).Expect(HttpStatusCode.OK);
+        await HeadingAsync(writer, changeset, "Again");
+        Named(await ApproversAsync(writer, changeset), you: false, 2, "Alma All", "Bo Blog");
+        await HeadingAsync(writer, changeset, "Edited");
+        Assert.Null(await ApproversAsync(writer, changeset));
+        await HeadingAsync(writer, changeset, "Again");
+        await HeadingAsync(host.Authoring, null, "Again");
+        (await host.Authoring.PostConfirmed($"entries/{blog}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Null(await ApproversAsync(writer, changeset));
+
+        // A structural change alone is something to approve, until the same was done by another way.
+        var gone = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Gone" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        (await host.Authoring.PostConfirmed($"entries/{blog}/delete", new JsonObject { ["changeset"] = gone })).Expect(HttpStatusCode.OK);
+        Named(await ApproversAsync(writer, gone), you: false, 2, "Alma All", "Bo Blog");
+        (await host.Authoring.PostConfirmed($"entries/{blog}/delete")).Expect(HttpStatusCode.OK);
+        Assert.Null(await ApproversAsync(writer, gone));
+    }
+
+    [Fact]
+    public async Task Entries_whoever_asks_cannot_read_still_decide_who_is_named()
+    {
+        await using var host = await StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        var docs = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("docs", site: "docs"));
+        await UserAsync(host, Writer, "Wilma Writer", "author", new GrantLimits { Site = "main" });
+        await UserAsync(host, "all@example.com", "Alma All", "editor");
+        await UserAsync(host, "main@example.com", "Mia Main", "editor", new GrantLimits { Site = "main" });
+        await UserAsync(host, "docs@example.com", "Dag Docs", "editor", new GrantLimits { Site = "docs" });
+        using var writer = await SignInAsync(host, Writer);
+        var changeset = (string)(await writer.PostJson("changesets", new JsonObject { ["title"] = "Both" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        async Task EditAsync(HttpClient client, string entry) =>
+            (await client.PatchJson($"entries/{entry}", new JsonObject { ["changeset"] = changeset, ["set"] = new JsonObject { ["heading"] = "Edited" } })).Expect(HttpStatusCode.OK);
+        await EditAsync(writer, home);
+        Named(await ApproversAsync(writer, changeset), you: false, 2, "Alma All", "Mia Main");
+        await EditAsync(host.Authoring, docs);
+        Named(await ApproversAsync(writer, changeset), you: false, 1, "Alma All");
+        // Only the one they can't read is left: it decides alone.
+        (await host.Authoring.PostConfirmed($"changesets/{changeset}/entries/{home}/remove")).Expect(HttpStatusCode.OK);
+        Named(await ApproversAsync(writer, changeset), you: false, 2, "Alma All", "Dag Docs");
     }
 
     [Fact]

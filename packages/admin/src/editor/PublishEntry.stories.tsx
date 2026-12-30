@@ -60,7 +60,7 @@ function publishHost({ opened, ends, lacks = [], leased, fails, nobody }: Option
         .map((r): Json => ({ id: r.id, type: r.type, locale: "en", title: r.title, status: r.status, site: "main", url: null, locales: ["en"], parent: null, updatedAt: ago(r.minutes), lastEdit: { at: ago(r.minutes), by: r.by }, leases: [], hasDraftChanges: true }));
       return { status: 200, body: { items, next: null } };
     }
-    if (path === "/entries/approvers") return { status: 200, body: nobody ? { names: [], count: 0, you: false } : { ...approvers, you: opened !== "approval" } };
+    if (path === "/entries/approvers") return { status: 200, body: { approvers: nobody ? { names: [], count: 0, you: false } : { ...approvers, you: opened !== "approval" } } };
     const entry = /^\/entries\/([^/]+)\/publish$/.exec(path)?.[1];
     if (entry !== undefined) {
       const first = entry === ids.gardenTalk;

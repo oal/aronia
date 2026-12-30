@@ -6,7 +6,7 @@
 // so an edit in between is refused and shown. What is ticked is scheduled, or sent for approval, through a changeset
 // made for it (`SharedMove`). In a changeset, the editor's publish is the changeset's (PublishChangesetDialog). Nothing here
 // decides what may publish: the dry run's answer does.
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
@@ -391,10 +391,9 @@ export function PublishEntryDialog({
     queryKey: ["entries", "approvers", sending],
     queryFn: () => api.call("entries.approvers", { entries: sending }),
     enabled: isOpen && asking && mayAsk && !underway && sending.length > 0 && mayRun(access, "entries.approvers"),
-    placeholderData: keepPreviousData,
     retry: false,
   });
-  const whoCanApprove = mayAsk ? <ApproversLine approvers={approvers.isError ? null : approvers.data} /> : null;
+  const whoCanApprove = mayAsk ? <ApproversLine approvers={approvers.isError ? null : approvers.data?.approvers} /> : null;
   const mainDisabled =
     busy !== null || count === 0 || !clear || (asking && (!mayAsk || changesetName.length === 0)) || (view === "schedule" && (when.iso === null || when.passed()));
   /** The button on the right, which Ctrl/Cmd+Enter presses too. */

@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:121322e3173e06612913221815dc75c609453e241f88d211490f07bf5908226f"
+    "x-aronia-catalog-hash": "sha256:ced2f75a59b61c4e705bfc91871b111f846882d3ad7d5d47e38784da1991afe9"
   },
   "servers": [
     {
@@ -3128,7 +3128,7 @@
     "/entries/approvers": {
       "post": {
         "operationId": "entries.approvers",
-        "summary": "Who could approve these entries' unpublished edits, before a changeset has them: the names of at most three people, how many there are besides you, and whether you can yourself. For entries you may change. For a changeset, changesets.get says it (review.approvers).",
+        "summary": "Who could approve these entries' unpublished edits, before a changeset has them: the names of at most three people, how many there are besides you, and whether you can yourself. Null when none of them has an unpublished edit: there is nothing to approve. For entries you may change. For a changeset, changesets.get says it (review.approvers).",
         "tags": [
           "entries"
         ],
@@ -31009,23 +31009,34 @@
       "EntriesApproversResult": {
         "type": "object",
         "properties": {
-          "names": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "count": {
-            "type": "integer"
-          },
-          "you": {
-            "type": "boolean"
+          "approvers": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "count": {
+                "type": "integer"
+              },
+              "you": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "names",
+              "count",
+              "you"
+            ]
           }
         },
         "required": [
-          "names",
-          "count",
-          "you"
+          "approvers"
         ]
       },
       "EntriesCreateInput": {

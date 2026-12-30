@@ -114,7 +114,7 @@ public sealed record ChangesetReview(
 
     /// <summary>
     /// Who can approve the changeset: only from <c>changesets.get</c>, while it is open or waits, for someone who may ask for its
-    /// approval. Left out otherwise, and when where its entries would be can't be worked out.
+    /// approval. Left out otherwise, when publishing it would change nothing, and when where its entries would be can't be worked out.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Approvers? Approvers { get; init; }

@@ -3345,9 +3345,11 @@ export interface EntriesApproversInput {
 }
 
 export interface EntriesApproversResult {
-  names: string[];
-  count: number;
-  you: boolean;
+  approvers: {
+    names: string[];
+    count: number;
+    you: boolean;
+  } | null;
 }
 
 export interface EntriesCreateInput {
@@ -9039,7 +9041,7 @@ export interface AuthoringOperations {
   "drafts.resolveConflicts": { input: DraftsResolveConflictsInput; result: DraftsResolveConflictsResult };
   /** Add a variant to an entry with localized fields: a shared draft for a new locale, empty or copied from another locale's current values, with optional first values. */
   "entries.addLocale": { input: EntriesAddLocaleInput; result: EntriesAddLocaleResult };
-  /** Who could approve these entries' unpublished edits, before a changeset has them: the names of at most three people, how many there are besides you, and whether you can yourself. For entries you may change. For a changeset, changesets.get says it (review.approvers). */
+  /** Who could approve these entries' unpublished edits, before a changeset has them: the names of at most three people, how many there are besides you, and whether you can yourself. Null when none of them has an unpublished edit: there is nothing to approve. For entries you may change. For a changeset, changesets.get says it (review.approvers). */
   "entries.approvers": { input: EntriesApproversInput; result: EntriesApproversResult };
   /** Create an entry, with an optional first set of field values in its shared draft. Fields left out take the type's starting content, when it has one. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out). */
   "entries.create": { input: EntriesCreateInput; result: EntriesCreateResult };

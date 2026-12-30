@@ -17,13 +17,17 @@ public sealed record Approvers(IReadOnlyList<string> Names, int Count, bool You)
     public const int MaxNames = 3;
 }
 
+/// <summary>Who could approve some entries' unpublished edits.</summary>
+/// <param name="Approvers">Null when there is nothing to approve, since none of the entries has an unpublished edit, or when where publishing would leave them can't be worked out. That isn't the same as nobody: then the count is 0.</param>
+public sealed record EntryApprovers(Approvers? Approvers);
+
 [Operation("entries.approvers", Effect = Effect.Read, Scope = Scopes.ContentWrite,
-    Summary = "Who could approve these entries' unpublished edits, before a changeset has them: the names of at most three people, how many there are besides you, and whether you can yourself. For entries you may change. For a changeset, changesets.get says it (review.approvers).")]
+    Summary = "Who could approve these entries' unpublished edits, before a changeset has them: the names of at most three people, how many there are besides you, and whether you can yourself. Null when none of them has an unpublished edit: there is nothing to approve. For entries you may change. For a changeset, changesets.get says it (review.approvers).")]
 [HttpEndpoint("POST", "entries/approvers")]
 [OperationExample("Who could approve an entry", """{ "entries": ["0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"] }""")]
 [OperationReasons(NotFoundReason.Entry, RefusedReason.MissingPermission, UsageReason.BadInput)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record ListApprovers : IOperation<Approvers>, IValidatableOperation
+public sealed record ListApprovers : IOperation<EntryApprovers>, IValidatableOperation
 {
     /// <summary>The entries, as the shared draft has them.</summary>
     [MaxItems(PublishEntry.MaxWith + 1)]
@@ -38,9 +42,9 @@ public sealed record ListApprovers : IOperation<Approvers>, IValidatableOperatio
     }
 }
 
-internal sealed class ListApproversHandler : IOperationHandler<ListApprovers, Approvers>
+internal sealed class ListApproversHandler : IOperationHandler<ListApprovers, EntryApprovers>
 {
-    public async ValueTask<Approvers> Handle(ListApprovers op, OperationContext ctx, CancellationToken ct)
+    public async ValueTask<EntryApprovers> Handle(ListApprovers op, OperationContext ctx, CancellationToken ct)
     {
         var ids = op.Entries.Distinct().ToList();
         var loaded = await EntryLoader.LoadSharedAsync(ctx, ids, ct, lockEntries: false).ConfigureAwait(false);
@@ -56,15 +60,21 @@ internal sealed class ListApproversHandler : IOperationHandler<ListApprovers, Ap
         {
             throw new ProblemException(refused[0].Refusal);
         }
-        var coverage = new ApprovalCoverage(ctx, [.. entries.Select(e => e.Entry.SiteId).OfType<string>().Distinct(StringComparer.Ordinal)], async token =>
+        // Those without an edit have nothing to approve, so they don't decide who can.
+        var edited = entries.Where(e => pending[e.Entry.Id].Count > 0).ToList();
+        if (edited.Count == 0)
+        {
+            return new EntryApprovers(null);
+        }
+        var coverage = new ApprovalCoverage(ctx, [.. edited.Select(e => e.Entry.SiteId).OfType<string>().Distinct(StringComparer.Ordinal)], async token =>
         {
             // Where the entries are doesn't depend on which sites whoever asks may read.
             using var _ = ctx.ReadEverySite();
-            var plans = entries.Where(e => pending[e.Entry.Id].Count > 0).Select(e => new EntryPlan(e) { Publish = pending[e.Entry.Id] }).ToList();
+            var plans = edited.Select(e => new EntryPlan(e) { Publish = pending[e.Entry.Id] }).ToList();
             return await EntryLimits.PublishPlacesAsync(ctx, Publisher.Prepare(ctx, plans, null), token).ConfigureAwait(false);
         });
         // Moving them into a changeset makes whoever asks its author.
-        return await ApproverNames.FindAsync(ctx, [ChangesetReviews.Writer(ctx, Guid.Empty)], coverage, ct).ConfigureAwait(false);
+        return new EntryApprovers(await ApproverNames.KnownAsync(ctx, [ChangesetReviews.Writer(ctx, Guid.Empty)], coverage, ct).ConfigureAwait(false));
     }
 }
 
@@ -74,13 +84,34 @@ internal sealed class ListApproversHandler : IOperationHandler<ListApprovers, Ap
 /// </summary>
 internal static class ApproverNames
 {
-    /// <summary>Who can approve the changeset; null when it can't be worked out where a limited approver's entries would be.</summary>
+    /// <summary>
+    /// Who can approve the changeset; null when publishing it would change nothing, and when it can't be worked out where a limited
+    /// approver's entries would be. The gate has no place to judge a limited grant by in an empty one, so it would let everyone through.
+    /// </summary>
     public static async ValueTask<Approvers?> OfAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct)
     {
-        var authors = ctx.Approvals.Options.FourEyes ? await ChangesetReviews.AuthorsAsync(ctx, changeset.Id, ct).ConfigureAwait(false) : [];
+        var places = new ApprovalPlaces(ctx, [changeset]);
         try
         {
-            return await FindAsync(ctx, authors, new ApprovalCoverage(ctx, changeset), ct).ConfigureAwait(false);
+            if ((await places.OfAsync(changeset.Id, ct).ConfigureAwait(false)).All.Count == 0)
+            {
+                return null;
+            }
+        }
+        catch (ProblemException ex) when (!Fail.IsBusy(ex))
+        {
+            // It holds something that can't be placed: those without limits can still be told.
+        }
+        var authors = ctx.Approvals.Options.FourEyes ? await ChangesetReviews.AuthorsAsync(ctx, changeset.Id, ct).ConfigureAwait(false) : [];
+        return await KnownAsync(ctx, authors, new ApprovalCoverage(ctx, changeset, places: places), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Who can approve it; null when where a limited approver's entries would be can't be worked out.</summary>
+    public static async ValueTask<Approvers?> KnownAsync(OperationContext ctx, IReadOnlyList<ChangesetAuthorRow> authors, ApprovalCoverage coverage, CancellationToken ct)
+    {
+        try
+        {
+            return await FindAsync(ctx, authors, coverage, ct).ConfigureAwait(false);
         }
         catch (ProblemException ex) when (!Fail.IsBusy(ex))
         {
@@ -88,7 +119,7 @@ internal static class ApproverNames
         }
     }
 
-    public static async ValueTask<Approvers> FindAsync(OperationContext ctx, IReadOnlyList<ChangesetAuthorRow> authors, ApprovalCoverage coverage, CancellationToken ct)
+    private static async ValueTask<Approvers> FindAsync(OperationContext ctx, IReadOnlyList<ChangesetAuthorRow> authors, ApprovalCoverage coverage, CancellationToken ct)
     {
         var access = ctx.Access;
         var roles = access.AllRoles.Where(r => AccessRules.Allows(AccessRules.Granted([r.Name], access.AllRoles), Permissions.ChangesetsApprove)).Select(r => r.Name).ToList();
@@ -98,6 +129,12 @@ internal static class ApproverNames
         var you = asks && await CanAsync(ctx, ctx.Actor, authors, coverage, ct).ConfigureAwait(false);
         var names = new List<string>();
         var count = 0;
+        // On a development host the local developer can approve too: no stored user, and not a person to name.
+        if (access.LocalDeveloperAllowed && !(asks && ctx.Actor.Id == Actor.LocalDeveloperId) &&
+            await CanAsync(ctx, Actor.LocalDeveloper("aronia"), authors, coverage, ct).ConfigureAwait(false))
+        {
+            count++;
+        }
         foreach (var (user, grants) in users)
         {
             var approver = new Actor(ActorKind.User, user.Id, user.Name, null, ["*"]).WithAccess(AccessGrants.Of(access, user.Id, user, grants, ctx.Now), access);

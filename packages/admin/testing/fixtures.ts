@@ -549,7 +549,7 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
         });
       return ok({ items: typeList(types[0] ?? "article"), next: null });
     }
-    if (path === `${BASE}/entries/approvers`) return ok(approvers);
+    if (path === `${BASE}/entries/approvers`) return ok({ approvers });
     if (path === `${BASE}/entries/search`) {
       const text = (q.get("q") ?? "").toLowerCase();
       const hits: { id: string; type: string; title: string; url: string | null; site: string | null }[] = [

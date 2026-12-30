@@ -754,7 +754,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
         .map((hit) => ({ ...hit, score: 1, highlights: [] }));
       return ok({ items: hits, next: null });
     }
-    if (path === "/entries/approvers") return ok(approvers);
+    if (path === "/entries/approvers") return ok({ approvers });
     const extraAnswer = extra.handler(call);
     if (extraAnswer !== undefined) return extraAnswer;
     if (segments[0] !== "entries" || segments[1] !== ids.article) return undefined;
