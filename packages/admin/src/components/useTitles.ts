@@ -57,7 +57,7 @@ export function useReferenceTitles(values: readonly JsonValue[], changeset: stri
   const references = useQueries({ queries: ids.map((entry) => entryTitleQuery(api, entry, changeset)) });
   // The results' values, so the map stays the same object while nothing was read anew (a review page re-renders
   // on every keystroke in its comment, and the entry cards are memoised on it).
-  const dataKey = references.map(({ data, isError }) => (isError ? "!" : data === undefined ? "-" : JSON.stringify(data))).join("\u0001");
+  const dataKey = references.map(({ data, isError }) => (data === undefined ? (isError ? "!" : "-") : JSON.stringify(data))).join("\u0001");
   return useMemo(() => {
     // Two sites can have one path: an address that two of the entries have tells them apart no more than a title does.
     const seen = new Set<string>();

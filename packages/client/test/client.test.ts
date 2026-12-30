@@ -387,12 +387,18 @@ describe("resolve", () => {
       expect(calls.length).toBe(SITE_CACHE_MAX_ENTRIES + 1);
       await cms.withToken("tok_1").site();
       expect(calls.length).toBe(SITE_CACHE_MAX_ENTRIES + 2);
-      // Expired entries without a usable stale answer are pruned before anything is evicted.
+      // Expired entries without a usable stale answer are pruned: after refreshing one and filling the cache
+      // again, the refreshed one is still a hit (without pruning it would have been the first evicted).
       now += SITE_STALE_MS + SITE_CACHE_MS;
       await cms.withToken("tok_2").site();
       expect(calls.length).toBe(SITE_CACHE_MAX_ENTRIES + 3);
+      const beforeRefill = calls.length;
+      for (let i = 0; i < SITE_CACHE_MAX_ENTRIES - 1; i++) {
+        await cms.withToken(`tok_next_${i}`).site();
+      }
+      expect(calls.length).toBe(beforeRefill + SITE_CACHE_MAX_ENTRIES - 1);
       await cms.withToken("tok_2").site();
-      expect(calls.length).toBe(SITE_CACHE_MAX_ENTRIES + 3);
+      expect(calls.length).toBe(beforeRefill + SITE_CACHE_MAX_ENTRIES - 1);
     } finally {
       clock.mockRestore();
     }

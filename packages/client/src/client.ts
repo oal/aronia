@@ -1107,15 +1107,14 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
    */
   const keepSite = (key: string, entry: KeptSite): void => {
     const now = Date.now();
+    // Refreshing an entry makes it the newest, as touching it does.
+    sitesKept.delete(key);
     for (const [keptKey, kept] of sitesKept) {
-      if (keptKey === key) continue;
       if (kept.expires <= now && (kept.good === null || now - kept.good.at >= SITE_STALE_MS)) sitesKept.delete(keptKey);
     }
-    if (!sitesKept.has(key)) {
-      for (const keptKey of sitesKept.keys()) {
-        if (sitesKept.size < SITE_CACHE_MAX_ENTRIES) break;
-        if (keptKey !== key) sitesKept.delete(keptKey);
-      }
+    for (const keptKey of sitesKept.keys()) {
+      if (sitesKept.size < SITE_CACHE_MAX_ENTRIES) break;
+      sitesKept.delete(keptKey);
     }
     sitesKept.set(key, entry);
   };
