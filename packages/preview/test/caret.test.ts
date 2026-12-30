@@ -11,7 +11,7 @@ const session: PreviewSession = { kind: "preview", site: "main", changesets: [],
 type Posted = { type: string; caret?: unknown; phase?: string; value?: string };
 let posted: Posted[] = [];
 let unmount: (() => void) | null = null;
-const doc = document as Document & { caretPositionFromPoint?: unknown };
+const doc = document as unknown as { caretPositionFromPoint?: unknown };
 /** The browser's answer for a point: the given text, `offset` letters in. */
 const pointAt = (node: Node, offset: number) => (doc.caretPositionFromPoint = () => ({ offsetNode: node, offset }));
 
