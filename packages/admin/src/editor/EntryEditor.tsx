@@ -1497,9 +1497,9 @@ function Editor({
             >
               <UnfinishedContext.Provider value={addUnfinished}>
                 <FileStageContext.Provider value={fileStage}>
-                <PublishedValues on={tools && formOnStage} target={target} sys={sys} type={type} shape={session.buffer.shape}>
-                  <ToolsInField when={!formOnStage}>{ownStage === "document" ? <WriteDocument type={type} /> : <FormSections fields={type.fields} owner={{ type: type.key }} />}</ToolsInField>
-                </PublishedValues>
+                  <PublishedValues on={tools && formOnStage} target={target} sys={sys} type={type} shape={session.buffer.shape}>
+                    <ToolsInField when={!formOnStage}>{ownStage === "document" ? <WriteDocument type={type} /> : <FormSections fields={type.fields} owner={{ type: type.key }} />}</ToolsInField>
+                  </PublishedValues>
                 </FileStageContext.Provider>
               </UnfinishedContext.Provider>
             </form>

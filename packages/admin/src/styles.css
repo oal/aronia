@@ -7964,7 +7964,8 @@ img.ProseMirror-separator {
   left: 0;
   background: var(--canvas);
 }
-:root[data-field-drawer] .bar {
+/* (The frame's: a picker opened from the drawer has a bar of its own.) */
+:root[data-field-drawer] .app .bar {
   visibility: hidden;
 }
 :root[data-field-drawer] .editor-tools {
@@ -12310,7 +12311,7 @@ table.redirect-table th:nth-child(2) {
 :root[data-low][data-keyboard]:has(.editor:not([data-trouble]) .editor-tools .rt-toolbar) {
   --bar-top: var(--keyboard);
 }
-:root[data-low][data-keyboard]:has(.editor:not([data-trouble]) .editor-tools .rt-toolbar) .bar {
+:root[data-low][data-keyboard]:has(.editor:not([data-trouble]) .editor-tools .rt-toolbar) .app .bar {
   visibility: hidden;
 }
 /* A shortcut is told where there may be keys to press: not on a device with touch alone. */

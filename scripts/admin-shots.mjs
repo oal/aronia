@@ -314,8 +314,8 @@ async function openDrawer(page, tab = "fields") {
   await page.locator('[data-testid="entry-editor"][data-stage]').waitFor({ timeout: 15_000 });
   // Who is signed in, and so whether they left the drawer open, is known a moment later.
   await page.locator('[data-testid="bar"] [data-testid="working-in"]').waitFor({ timeout: 15_000 }).catch(() => {});
-  // Translating, or without a page, the form itself has the stage.
-  if (tab === "fields" && (await page.getByTestId("entry-editor").getAttribute("data-stage")) !== "page") return;
+  // Translating, or without a page or a file, the form itself has the stage.
+  if (tab === "fields" && !["page", "file"].includes(await page.getByTestId("entry-editor").getAttribute("data-stage"))) return;
   if (!(await page.getByTestId("editor-drawer").isVisible())) await pressInBar(page, "editor-drawer-toggle");
   const chosen = page.getByTestId(`editor-inspector-tab-${tab}`);
   if ((await chosen.getAttribute("aria-selected")) !== "true") await chosen.click();
