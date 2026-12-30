@@ -89,7 +89,7 @@ export function EarlierVersion({ earlier, target, type, model, title, site, pane
 
   const current = steps.current?.key ?? null;
   const row = useMemo(() => ({ id: target.entry, name: title, typeName: typeLabel(model, type.key) }), [target.entry, title, model, type.key]);
-  const outlines = useOutlines({ on: true, row, diff: diff ?? undefined, changes, current, titleBefore: null });
+  const outlines = useOutlines({ on: true, row, isNew: diff?.created === true, diff: diff ?? undefined, changes, current, titleBefore: null });
   const reveal = useMemo(() => changeTargets(target.entry, steps.current).after, [target.entry, steps.current]);
   const [seq, setSeq] = useState(0);
   useEffect(() => setSeq((n) => n + 1), [current, version.id, view]);

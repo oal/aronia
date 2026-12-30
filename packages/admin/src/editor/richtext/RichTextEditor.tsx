@@ -29,6 +29,7 @@ import { useEntryLinkMenu, type EntryLinkEntry } from "./entryLinkMenu.js";
 import { ENTRY_LINK, ENTRY_LINK_PREFIXES, EXTERNAL_CHANGE } from "./entryLinks.js";
 import { chosenBox, chosenNow, ChosenWordsMark, linkChosen, markChosen, unlinkChosen, wordsToLink, type ChosenWords } from "./chosenWords.js";
 import { LinkPicker, type LinkAttrs } from "./LinkPicker.js";
+import { NoPictures, pictureIn } from "./NoPictures.js";
 import { withPastedLists } from "./pastedLists.js";
 import { takeIn } from "./takeIn.js";
 import { allowedOf, richTextExtensions, type ComponentAttrs } from "./schema.js";
@@ -131,6 +132,8 @@ export default function RichTextEditor(p: FieldEditorProps) {
   const latest = useRef({ p, ctx, allowed });
   latest.current = { p, ctx, allowed };
   const lastOut = useRef<JsonValue | undefined>(undefined);
+  // A picture was pasted or dropped here, which a text doesn't hold.
+  const [noPictures, setNoPictures] = useState(false);
   const openLinkRef = useRef<() => void>(() => {});
   const elsewhere = useElsewhere();
   const menuId = `${useId().replace(/:/g, "")}-slash`;
@@ -229,6 +232,9 @@ export default function RichTextEditor(p: FieldEditorProps) {
               // structure is left to the schema (which keeps only what the field allows); other text is paragraphs.
               handlePaste: (view, event) => {
                 const data = event.clipboardData;
+                const picture = pictureIn(data);
+                setNoPictures(picture !== null);
+                if (picture === "only") return true;
                 if (!data || view.state.selection.$from.parent.type.spec.code) return false;
                 const html = data.getData("text/html");
                 const text = data.getData("text/plain");
@@ -242,6 +248,17 @@ export default function RichTextEditor(p: FieldEditorProps) {
                 const slice = inline ? Slice.maxOpen(node.content) : new Slice(node.content, 0, 0);
                 view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
                 return true;
+              },
+              // A file dropped anywhere else than on a text that takes it would open in the browser.
+              handleDOMEvents: {
+                drop: (view, event) => {
+                  if (view.dragging) return false;
+                  const picture = pictureIn(event.dataTransfer);
+                  setNoPictures(picture !== null);
+                  if (picture !== "only") return false;
+                  event.preventDefault();
+                  return true;
+                },
               },
               transformPastedHTML: (html) => withPastedLists(withStylesRenamed(html)),
               transformPasted: (slice, view) => fixPastedComponents(slice, view, latest.current.allowed.components, newItemKey),
@@ -462,6 +479,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
               />,
             )}
         <EditorContent editor={editor} className="rt-content" />
+        {noPictures && !p.readOnly ? <NoPictures components={allowed.components} onInsert={insert} onClose={() => setNoPictures(false)} /> : null}
         {p.readOnly ? null : (
           <p
             className="rt-hint"

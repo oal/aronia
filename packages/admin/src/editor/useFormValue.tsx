@@ -48,6 +48,7 @@ export function useFormValue({
   changed = null,
   patchPage,
   syncPage,
+  goTo,
   onPage = null,
 }: {
   session: EditorSession;
@@ -68,6 +69,8 @@ export function useFormValue({
   patchPage?: (path: string, previous: string, value: string) => void;
   /** The page set back to the form's value of a plain text field (see FormContextValue.syncPage). */
   syncPage?: (path: string, value: string) => void;
+  /** Goes to a field (see FormContextValue.goTo). */
+  goTo?: (path: string) => void;
   /** The field the page is editing in place (M17-C). */
   onPage?: string | null;
 }): FormContextValue {
@@ -188,9 +191,13 @@ export function useFormValue({
   patchPageRef.current = patchPage;
   const syncPageRef = useRef(syncPage);
   syncPageRef.current = syncPage;
+  const goToRef = useRef(goTo);
+  goToRef.current = goTo;
   const patchPageStable = useCallback((path: string, previous: string, value: string) => patchPageRef.current?.(path, previous, value), []);
+  const goToStable = useCallback((path: string) => goToRef.current?.(path), []);
   const syncPageStable = useCallback((path: string, value: string) => syncPageRef.current?.(path, value), []);
   const hasPatchPage = patchPage !== undefined;
+  const hasGoTo = goTo !== undefined;
   const hasSyncPage = syncPage !== undefined;
 
   // One context object while the form's shared state is the same: a key press changes no shared state, so context
@@ -229,6 +236,7 @@ export function useFormValue({
     markerAt: (field) => session.markers.find((m) => m.field === field && (m.locale === null || target.locale === null || m.locale === target.locale)),
     resolveMarker,
     ...(hasPatchPage ? { patchPage: patchPageStable } : {}),
+    ...(hasGoTo ? { goTo: goToStable } : {}),
     ...(hasSyncPage ? { syncPage: syncPageStable } : {}),
     onPage,
     reactive: { problems, conflicts, held: session.buffer.held, markers: session.markers, sys },
@@ -254,6 +262,8 @@ export function useFormValue({
     onPage,
     patchPageStable,
     syncPageStable,
+    goToStable,
+    hasGoTo,
     hasPatchPage,
     hasSyncPage,
     resolveMarker,

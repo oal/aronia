@@ -4,19 +4,20 @@
 // the dry run gave one.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { useApp, useWorkingIn } from "../../app.js";
+import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
 import { confirmed, dryRun, dryRunOutdated } from "../../confirmation.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice, TextAreaField, TextInputField } from "../../components/ui.js";
+import { problemsFound } from "../../editor/publish/checks.js";
 import { lapseOf, type Lapse } from "../../editor/publish/sharedMove.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { changesetTitle } from "../../model/review.js";
-import { PublishProblems } from "./PublishProblems.js";
+import { ProblemList, PublishProblems } from "./PublishProblems.js";
 import { LapseNotice, ScheduleFields, useScheduleTime } from "./ScheduleFields.js";
 import { formatInZone } from "./zones.js";
 
@@ -78,7 +79,7 @@ export function EditDetailsDialog({ view, isOpen, onClose }: { view: View; isOpe
   );
 }
 
-export function RequestReviewDialog({ view, isOpen, onClose, onAsked, onDone }: { view: View; isOpen: boolean; onClose: () => void; /** Takes the person back to the shared draft, where an open entry has to go along. */ onAsked?: (asked: View) => Promise<void>; onDone?: () => void }) {
+export function RequestReviewDialog({ view, isOpen, onClose, onAsked, onDone, onFollow }: { view: View; isOpen: boolean; onClose: () => void; /** In place of taking the person back to the shared draft. */ onAsked?: (asked: View) => Promise<void>; onDone?: () => void; /** A link in the dialog was followed, which closed it: where to. */ onFollow?: (to: URL) => void }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -87,6 +88,24 @@ export function RequestReviewDialog({ view, isOpen, onClose, onAsked, onDone }: 
   const [comment, setComment] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  // What would stop it, before anybody is asked.
+  const mayCheck = mayRun(useAccess().data, "changesets.validate");
+  const check = useQuery({
+    queryKey: ["changeset", view.id, "validate", "ask", view.version],
+    queryFn: () => api.call("changesets.validate", { changeset: view.id }),
+    enabled: isOpen && mayCheck,
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+  });
+  const stops = check.data && !check.isFetching ? problemsFound(check.data, null) : [];
+  const checking = mayCheck && check.isFetching;
+  const onLink = (event: MouseEvent) => {
+    const link = event.target instanceof Element ? event.target.closest("a") : null;
+    if (link === null || busy || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    onClose();
+    onFollow?.(new URL(link.href));
+  };
   useEffect(() => {
     if (isOpen) {
       setComment("");
@@ -98,8 +117,10 @@ export function RequestReviewDialog({ view, isOpen, onClose, onAsked, onDone }: 
       <Modal className="modal">
         <Dialog className="dialog" data-testid="request-review">
           <form
+            onClick={onLink}
             onSubmit={(e) => {
               e.preventDefault();
+              if (checking || stops.length > 0) return;
               setBusy(true);
               setError(null);
               api
@@ -118,13 +139,18 @@ export function RequestReviewDialog({ view, isOpen, onClose, onAsked, onDone }: 
               {t("manage.reviewTitle", { title: changesetTitle(view, i18n) })}
             </Heading>
             <div className="dialog-body">
+              {stops.length > 0 ? (
+                <Notice tone="danger" role="alert" title={t("publish.stopped")} testId="request-review-stopped">
+                  <ProblemList errors={stops} changeset={view.id} />
+                </Notice>
+              ) : null}
               <p>{t("manage.reviewText")}</p>
               <TextAreaField label={t("review.comment")} autoFocus value={comment} onChange={setComment} maxLength={2000} rows={3} />
               {error ? <PublishProblems error={error} changeset={view.id} /> : null}
             </div>
             <div className="dialog-actions">
               <Button onPress={onClose}>{t("common.cancel")}</Button>
-              <Button variant="primary" type="submit" isDisabled={busy} data-testid="request-review-confirm">
+              <Button variant="primary" type="submit" isDisabled={busy || checking || stops.length > 0} data-testid="request-review-confirm">
                 {t("changeset.requestReview")}
               </Button>
             </div>

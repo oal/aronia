@@ -2,11 +2,13 @@
 // ticked entry, one entry and several, asking for approval and scheduling, each step that can fail, and who sees what.
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { readRecent } from "../src/model/recent.js";
 import { createI18n } from "../src/i18n/i18n.js";
-import { accessOf, axeViolations, fakeHost, problem, renderAt, type Answer, type Call, type Json } from "./harness.js";
+import { ADMIN_CLIENT, accessOf, axeViolations, fakeHost, problem, renderAt, type Answer, type Call, type Json } from "./harness.js";
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   sessionStorage.clear();
 });
 
@@ -84,11 +86,12 @@ interface Options {
 
 /** An editor on one article, among its site's unpublished edits, that keeps the changeset the dialog makes. */
 function host({ rows: listed = rows, access = {}, first, held, refused = {}, same = [], absent = {}, leased = [], revision = () => 3, address = () => undefined, until = {}, drafts = {} }: Options = {}) {
-  const changeset = { made: false, title: "", state: "open", entries: [] as string[], publishAt: null as string | null };
+  const changeset = { made: false, title: "", state: "open", entries: [] as string[], publishAt: null as string | null, comment: null as string | null };
   const view = (): Json => ({
     id: CS, title: changeset.title, description: null, kind: "named", state: changeset.state, owner: ola, publishAt: changeset.publishAt, version: 1 + changeset.entries.length, contentHash: `sha256:${changeset.entries.length}`,
-    createdAt: "2026-11-29T09:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, reviewRequestedAt: null, failure: null, conflicts: 0, authors: [], entries: [], warnings: [],
-    review: { requested: null, approvals: [], rejected: null, approved: false, approvalStale: false, approvalPath: "", history: [], authors: [] },
+    createdAt: "2026-11-29T09:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, reviewRequestedAt: null, failure: null, conflicts: 0, authors: [], warnings: [],
+    entries: changeset.entries.map((e) => ({ id: e, type: "article", title: listed.find((r) => r.id === e)?.title ?? null, created: false, parts: [{ locale: "en", revision: revision(e), changedFields: ["summary"], conflicts: [] }], changes: [] })),
+    review: { requested: changeset.state === "in_review" ? { by: { ...ola, client: ADMIN_CLIENT }, at: "2026-11-29T09:05:00Z", contentHash: "sha256:1", comment: changeset.comment } : null, approvals: [], rejected: null, approved: false, approvalStale: false, approvalPath: "", history: [], authors: [] },
   });
   const entryBody = (entry: string): Json => {
     const row = listed.find((r) => r.id === entry)!;
@@ -128,6 +131,7 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
     }
     if (path === `/changesets/${CS}/request-review`) {
       changeset.state = "in_review";
+      changeset.comment = (call.body as { comment?: string }).comment ?? null;
       return { status: 200, body: view() };
     }
     if (path === `/changesets/${CS}/schedule`) {
@@ -140,6 +144,7 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
     if (!listed.some((r) => r.id === entry)) return undefined;
     if (rest === "drafts") {
       const row = listed.find((r) => r.id === entry)!;
+      if (changeset.entries.includes(entry)) return { status: 200, body: { entry, items: [{ changeset: { id: CS, title: changeset.title, kind: "named", state: changeset.state, owner: ola }, locale: "en", revision: revision(entry), changedFields: ["summary"], conflicts: 0, updatedBy: row.by, updatedAt: "2026-11-29T09:00:00Z" }] } };
       const shared: Json[] = row.movedAway || same.includes(entry) ? [] : [{ changeset: null, locale: "en", revision: revision(entry), changedFields: ["summary"], conflicts: 0, updatedBy: row.by, updatedAt: "2026-11-29T09:00:00Z" }];
       return { status: 200, body: { entry, items: [...shared, ...(drafts[entry] ?? [])] } };
     }
@@ -477,8 +482,8 @@ describe("publishing", () => {
   });
 });
 
-/** What says that approval was asked for: the line over the bar, or the page's own note once that is read. */
-const askedNote = () => waitFor(() => screen.queryByTestId("working-left") ?? screen.getByTestId("sent-note"));
+/** The person is on the article, in the changeset that waits. */
+const askedNote = () => screen.findByTestId("approval-note", {}, { timeout: 4000 });
 
 /** Opens Ask for approval of what is ticked and sends it. */
 async function askFor(dialog: HTMLElement) {
@@ -504,7 +509,7 @@ describe("a step that fails", () => {
     await askedNote();
     const made = writes(fake).filter((c) => pathOf(c) === "/changesets");
     expect(made).toHaveLength(2);
-    expect(made[0]!.body).toEqual({ title: "Publish Planning a spring garden and 1 more" });
+    expect(made[0]!.body).toEqual({ title: "Planning a spring garden and 1 more" });
     expect(made[0]!.idempotencyKey).toBe(made[1]!.idempotencyKey);
   });
 
@@ -514,7 +519,7 @@ describe("a step that fails", () => {
     await tickTwo(dialog);
     await askFor(dialog);
     const made = await within(dialog).findByTestId("publish-request-made");
-    expect(made.textContent).toContain("Some of what you ticked is in the changeset Publish Planning a spring garden and 1 more");
+    expect(made.textContent).toContain("Some of what you ticked is in the changeset Planning a spring garden and 1 more");
     expect(within(made).getByRole("link").getAttribute("href")).toBe(`/admin/changesets/${CS}`);
     expect(within(dialog).getByText("It stopped at Pruning roses.")).toBeTruthy();
     expect(within(dialog).queryByTestId("publish-back")).toBeNull();
@@ -536,7 +541,7 @@ describe("a step that fails", () => {
     fireEvent.click(within(dialog).getByTestId("publish-schedule-confirm"));
     expect((await within(dialog).findByTestId("publish-request-made")).textContent).toContain("but it isn't scheduled yet");
     fireEvent.click(await button(dialog, "Close"));
-    expect((await screen.findByTestId("toast")).textContent).toContain("Your work is in the changeset “Publish Planning a spring garden and 1 more” now.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Your work is in the changeset “Planning a spring garden and 1 more” now.");
     expect(sessionStorage.getItem("aronia:working-in")).toBe(CS);
   });
 
@@ -548,7 +553,7 @@ describe("a step that fails", () => {
     fireEvent.click(within(dialog).getByTestId("publish-schedule-confirm"));
     expect((await within(dialog).findByTestId("publish-request-made")).textContent).toContain("nobody is asked to approve it yet");
     await press(dialog, "Ask for approval");
-    expect((await askedNote()).textContent).toContain("is waiting for approval");
+    expect((await askedNote()).textContent).toContain("Sent for approval");
     expect(writes(fake).filter((c) => pathOf(c) === "/changesets")).toHaveLength(1);
   });
 });
@@ -556,8 +561,8 @@ describe("a step that fails", () => {
 describe("asking for approval", () => {
   const needs = problem(403, "refused", "approvalRequired", "Publishing this needs an approval.", "Ask for one.");
 
-  it("is the main action where one is needed, with a title and a message, and leaves the changeset for its page where the entry was never published", async () => {
-    const fake = host({ refused: { [HERE]: needs, [MINE]: needs } });
+  it("is the main action where one is needed, with a title and a message, and leaves the person on the article, which says that it waits", async () => {
+    const fake = host({ access: { approve: false }, refused: { [HERE]: needs, [MINE]: needs } });
     const dialog = await open(fake);
     await within(dialog).findByTestId("publish-needs-approval");
     expect(within(dialog).queryByTestId("publish-confirm")).toBeNull();
@@ -568,10 +573,41 @@ describe("asking for approval", () => {
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Message (optional)" }), { target: { value: "For Monday." } });
     expect(await axeViolations()).toEqual([]);
     await press(dialog, "Ask for approval");
-    expect((await askedNote()).textContent).toContain("Spring gardening is waiting for approval. What you write next goes to the shared draft, and isn't added to it.");
+    const note = await askedNote();
+    expect(note.textContent).toMatch(/Sent for approval .*An editor decides whether it goes on the site/);
+    expect(within(note).getByTestId("approval-comment").textContent).toBe("For Monday.");
+    expect(within(note).getByRole("link", { name: "See what was sent" }).getAttribute("href")).toBe(`/admin/changesets/${CS}`);
     expect(writes(fake).at(-1)!.body).toEqual({ comment: "For Monday." });
-    expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("bar").textContent).toContain("Waiting for approval"));
+    expect(screen.queryByTestId("working-left")).toBeNull();
+    // Among the recent entries it is where it is now, once.
+    expect(readRecent("ola@example.com").filter((r) => r.id === HERE).map((r) => r.changeset)).toEqual([CS]);
     expect(screen.queryByTestId("editor-publish")).toBeNull();
+  });
+
+  describe("by someone who may not publish", () => {
+    const denied = problem(403, "forbidden", "missingPermission", "You may not publish this.", "Ask for the right.");
+    const checks = (errors: Json[]) => (call: Call): Answer | undefined =>
+      pathOf(call) === `/entries/${HERE}/validate` ? { status: 200, body: { entry: HERE, valid: errors.length === 0, problem: errors.length === 0 ? null : { status: 422, code: "validation", reason: "validationFailed", title: "The entry has problems.", detail: "Fix them.", errors }, warnings: [] } } : undefined;
+    const access = { operations: [...without("entries.publish"), "entries.publish", "entries.validate"] };
+
+    it("shows what would stop the request before anything is written, with a link to the field", async () => {
+      const fake = host({ access, refused: { [HERE]: denied }, first: checks([{ pointer: "/fields/summary", code: "required", message: "The summary is required.", entry: HERE, locale: "en" }]) });
+      const dialog = await open(fake);
+      const problems = await within(dialog).findByTestId("publish-problems");
+      expect(within(problems).getAllByRole("link").some((a) => a.getAttribute("href")!.includes("field=summary"))).toBe(true);
+      expect((await button(dialog, "Ask for approval")).disabled).toBe(true);
+      expect(writes(fake)).toEqual([]);
+      expect(await axeViolations()).toEqual([]);
+    });
+
+    it("asks where nothing is wrong", async () => {
+      const fake = host({ access, refused: { [HERE]: denied }, first: checks([]) });
+      const dialog = await open(fake);
+      await press(dialog, "Ask for approval");
+      await askedNote();
+      expect(fake.changeset.state).toBe("in_review");
+    });
   });
 
   it("can be asked for by someone who could publish", async () => {
