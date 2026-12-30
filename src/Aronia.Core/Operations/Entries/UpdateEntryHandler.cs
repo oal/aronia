@@ -307,7 +307,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             Target = target.ToResult(),
             Draft = savedDraft,
             Changes = outcome.Changes,
-            OtherLocales = completed.OtherLocales,
+            OtherLocales = [.. completed.OtherLocales.Where(o => o.Locale != locale)],
             Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, kept is null ? outcome.Snapshot : after.CurrentFields(locale), ct).ConfigureAwait(false), .. outcome.Notes, .. InvariantOnly(type, op)],
             Links = new WriteLinks(null, null, null),
             Undo = Undo(loaded.Entry.Id, locale, current, outcome, completed.Revision, target, rights),

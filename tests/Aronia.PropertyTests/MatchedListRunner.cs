@@ -109,8 +109,10 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
 
     private async Task<MatchedOutcome> SendWriteAsync(int step, string id, MatchedCommand command, MatchedModel model)
     {
+        // These commands read the writer's view to build their body: it is the view before the write.
+        var bodyBefore = command is ResendKeys or WholeListWithPath ? Request(command, model) : null;
         var outcome = model.Execute(command, blockingLeases, limitedActor);
-        var body = Request(command, model);
+        var body = bodyBefore ?? Request(command, model);
         var baseRevision = BaseRevision(step, command);
         if (baseRevision is { } revision)
         {

@@ -1488,8 +1488,10 @@ internal static class SyncApplier
     public static async ValueTask<SyncResult> FinishAsync(OperationContext ctx, SyncSourceRow row, bool publish, CancellationToken ct)
     {
         // Sync carries the source's end times even after they have passed here, so its own validation and publish allow them.
+        // It writes every language as the source has it, and matched-list carry stays off when it publishes too.
         var allowedPast = ctx.AllowsPastPublishUntil;
         ctx.AllowsPastPublishUntil = true;
+        ctx.MatchedCarryDisabled = true;
         try
         {
             return await FinishCoreAsync(ctx, row, publish, ct).ConfigureAwait(false);

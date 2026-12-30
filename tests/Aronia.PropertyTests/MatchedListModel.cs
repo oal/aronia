@@ -673,8 +673,46 @@ internal sealed class MatchedModel
             }
             outcome.OtherLocales.Add(LocaleCodes[locale]);
         }
+        if (forkFromSharedDe)
+        {
+            AlignEnteringDe(outcome);
+        }
         outcome.OtherLocales.Sort(StringComparer.Ordinal);
         return outcome;
+    }
+
+    /// <summary>
+    /// A changeset write that forks de from the shared drafts aligns it with the changeset's en: en's items and
+    /// invariants, with de's own texts by key, plus any items de has that en lacks.
+    /// </summary>
+    private void AlignEnteringDe(MatchedOutcome outcome)
+    {
+        if (Changeset[De] is not { } target || View(true, En) is not { } source)
+        {
+            return;
+        }
+        var union = UnionInputs(source.Inputs, target.Inputs);
+        if (!SameInputs(target.Inputs, union))
+        {
+            var updated = target.Clone();
+            updated.Inputs = union;
+            Store(true, De, updated);
+        }
+    }
+
+    private static List<InputModel> UnionInputs(List<InputModel> source, List<InputModel> target)
+    {
+        var aligned = CarryInputs(target, source, target);
+        var sourceKeys = source.Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
+        var present = aligned.Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var item in target)
+        {
+            if (!sourceKeys.Contains(item.Key) && present.Add(item.Key))
+            {
+                aligned.Add(item.Clone());
+            }
+        }
+        return aligned;
     }
 
     private void RunLease(LeaseCommand command, MatchedOutcome outcome)
@@ -1813,6 +1851,7 @@ internal sealed class MatchedModel
                 ["detail"] = item.Detail is null ? null : new JsonObject { ["value"] = item.Detail.Value, ["text"] = item.Detail.Text },
                 ["extra"] = ExtraJson(item.Extra),
                 ["fixed"] = new JsonArray([.. item.Fixed.Select(c => (JsonNode?)ChoiceJson(c))]),
+                ["fixedOptions"] = new JsonArray(),
                 ["tag"] = null,
                 ["fixedTag"] = null,
                 ["shared"] = null,
