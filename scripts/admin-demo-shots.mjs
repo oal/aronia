@@ -135,8 +135,6 @@ const shots = {
   preview: {
     scene: "preview",
     alt: "A page opened by its address: the site on the stage in Browse, with its links working, over the bar with the modes, the save state and what there is to publish.",
-    // The address leads to the page's entry first.
-    steps: [{ wait: '[data-testid="editor-canvas"]' }],
     pins: { page: '[data-testid="editor-canvas"]', modes: '[data-testid="editor-mode"]', view: '[data-testid="preview-view"]', panel: '[data-testid="panel-toggle"]' },
   },
 };
@@ -184,6 +182,8 @@ try {
       else if (step.fill) await page.locator(step.fill).first().fill(step.text);
       else if (step.wait) await page.locator(step.wait).first().waitFor();
     }
+    // On a busy machine the last of a scene may be drawn after the requests are done. (`boxOf` says what never came.)
+    for (const selector of [shot.clip, ...Object.values(shot.pins)]) if (selector) await page.locator(selector).filter({ visible: true }).first().waitFor({ timeout: 15_000 }).catch(() => {});
     await settle(page);
     if (errors.length > 0) fail(`${name}: the page threw: ${errors.join("; ")}`);
 
