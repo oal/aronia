@@ -57,4 +57,45 @@ public sealed class PlanValuesTests
         Assert.True(shaped!["fields"]!.AsObject().ContainsKey("oldLabel"));
         Assert.Null(shaped["fields"]!["oldLabel"]);
     }
+
+    /// <summary>What the export writes for a plan's value when the host has <paramref name="stored"/>.</summary>
+    private static JsonNode? Exported(string stored, string before, ManifestField field)
+    {
+        var references = new PlanImages.References(
+            new Dictionary<string, IReadOnlyList<JsonObject>>(), new Dictionary<JsonObject, IReadOnlyList<string>>(),
+            new Dictionary<JsonObject, string?>(), new Dictionary<string, IReadOnlyList<string>>());
+        var mapper = new PlanValueMapper(new PlanValueMapper.Context(
+            Schema, "/plan", "plan.yaml", new PlanLinks(_ => Guid.Empty, _ => null), references, new HashSet<JsonNode>(),
+            key => key, new Dictionary<string, string>(), Connection: null!, new HashSet<string>()));
+        return mapper.MapField(JsonNode.Parse(stored), JsonNode.Parse(before), beforePresent: true, field, "/steps/0");
+    }
+
+    [Theory]
+    [InlineData("paragraph", true)]
+    [InlineData("heading", false)]
+    public void Html_stays_only_where_the_field_allows_what_it_gives(string node, bool stays)
+    {
+        const string before = """{ "$html": "<p>Hello</p>" }""";
+        var written = Exported(
+            """{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Hello" }] }] }""",
+            before, new ManifestField { Key = "body", Kind = "richText", Allow = new ManifestRichTextAllow { Nodes = [node], Marks = [] } });
+
+        Assert.Equal(stays, JsonNode.DeepEquals(JsonNode.Parse(before), written));
+    }
+
+    [Theory]
+    [InlineData("\"0.50\"", true)]
+    [InlineData("0.5", true)]
+    [InlineData("5e-1", true)]
+    [InlineData("\".5\"", false)]
+    [InlineData("\"5e-1\"", false)]
+    [InlineData("\"+0.5\"", false)]
+    [InlineData("\"00.5\"", false)]
+    [InlineData("\" 0.5\"", false)]
+    public void A_decimal_stays_only_where_the_host_accepts_it(string before, bool stays)
+    {
+        var written = Exported("\"0.5\"", before, new ManifestField { Key = "price", Kind = "decimal" });
+
+        Assert.Equal(stays ? JsonNode.Parse(before)!.ToJsonString() : "\"0.5\"", written!.ToJsonString());
+    }
 }

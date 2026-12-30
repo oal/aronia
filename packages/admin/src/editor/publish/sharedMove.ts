@@ -6,7 +6,7 @@
 // step is the core's to refuse.
 import type { AuthoringCallOptions, AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { isAroniaError } from "@aronia-cms/client";
-import { dryRunOutdated } from "../../api.js";
+import { captureDryRun, confirmed, dryRunOutdated } from "../../confirmation.js";
 
 /** What happens to the changeset once every entry is in it. */
 export type Goal = { kind: "review"; comment: string } | { kind: "schedule"; at: string; despiteLapse: boolean };
@@ -163,7 +163,7 @@ export class SharedMove {
     try {
       const input = { changeset: made.id, version: this.#version };
       const send = (options: AuthoringCallOptions) => this.#api.call("changesets.abandon", input, options);
-      await this.#write("changesets.abandon", input, (await dryRun(send)).token, send);
+      await this.#write("changesets.abandon", input, (await captureDryRun(send)).token, send);
     } catch {
       // It stays in the list of changesets, empty, where it can be abandoned.
     }
@@ -180,7 +180,7 @@ export class SharedMove {
   }
 
   async #leases(changeset: string, { entry, revision }: EntryToMove): Promise<LeaseWarning[]> {
-    const { result } = await dryRun((options) => this.#api.call("changesets.addEntry", moveInput(changeset, entry, revision), options));
+    const { result } = await captureDryRun((options) => this.#api.call("changesets.addEntry", moveInput(changeset, entry, revision), options));
     return (result.warnings ?? []).filter((w) => w.code === "leasedBy").map((w) => ({ entry, message: w.message }));
   }
 
@@ -188,7 +188,7 @@ export class SharedMove {
   async #move(changeset: string, { entry, revision }: EntryToMove): Promise<void> {
     const input = moveInput(changeset, entry, revision);
     const send = (options: AuthoringCallOptions) => this.#api.call("changesets.addEntry", input, options);
-    await this.#write("changesets.addEntry", input, (await dryRun(send)).token, send);
+    await this.#write("changesets.addEntry", input, (await captureDryRun(send)).token, send);
     this.moved.add(entry);
   }
 
@@ -203,7 +203,7 @@ export class SharedMove {
     if (reached(view, goal)) return { kind: "done" };
     const input = { changeset, publishAt: goal.at, contentHash: view.contentHash };
     const send = (options: AuthoringCallOptions) => this.#api.call("changesets.schedule", input, options);
-    const { result, token } = await dryRun(send);
+    const { result, token } = await captureDryRun(send);
     const lapse = lapseOf(result.warnings ?? []);
     if (lapse !== null && !goal.despiteLapse) return { kind: "lapse", lapse };
     await this.#write("changesets.schedule", input, token, send);
@@ -221,7 +221,7 @@ export class SharedMove {
 
   async #write<R>(operation: string, input: unknown, token: string | null, send: (options: AuthoringCallOptions) => Promise<R>): Promise<R> {
     try {
-      return await send({ idempotencyKey: this.#keys.of(operation, input), ...(token !== null ? { confirmToken: token } : {}) });
+      return await send(confirmed(token, { idempotencyKey: this.#keys.of(operation, input) }));
     } catch (error) {
       if (dryRunOutdated(error)) this.#keys.forget(operation, input);
       throw error;
@@ -241,11 +241,4 @@ const moveInput = (changeset: string, entry: string, revision: number | null) =>
 /** The shared draft was written after the revision that was checked. */
 export function savedSince(error: unknown): boolean {
   return isAroniaError(error) && error.reason === "revisionMismatch";
-}
-
-/** A call's dry run: what it answers, and the confirm token for the real one. */
-export async function dryRun<R>(send: (options: AuthoringCallOptions) => Promise<R>): Promise<{ result: R; token: string | null }> {
-  let token: string | null = null;
-  const result = await send({ dryRun: true, onConfirmToken: (tk) => (token = tk) });
-  return { result, token };
 }

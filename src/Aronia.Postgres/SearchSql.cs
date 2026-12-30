@@ -75,7 +75,7 @@ internal static class SearchSql
         string Param(NpgsqlParameter p)
         {
             parameters.Add(p);
-            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+            return Sql.ParameterName(parameters.Count);
         }
         var site = Param(Sql.Text(query.SiteId));
         var locale = Param(Sql.Text(query.Locale));
@@ -246,7 +246,7 @@ internal static class SearchSql
         string Param(NpgsqlParameter p)
         {
             parameters.Add(p);
-            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+            return Sql.ParameterName(parameters.Count);
         }
         var locale = Param(Sql.Text(query.Locale));
         var config = Config(locale);
@@ -268,7 +268,7 @@ internal static class SearchSql
         string Param(NpgsqlParameter p)
         {
             parameters.Add(p);
-            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+            return Sql.ParameterName(parameters.Count);
         }
         var query = Param(Sql.Text(text));
         var locales = Param(Sql.TextArray(rows.Select(r => r.Locale)));
@@ -410,7 +410,7 @@ internal static class SearchSql
         string Param(NpgsqlParameter p)
         {
             parameters.Add(p);
-            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+            return Sql.ParameterName(parameters.Count);
         }
         var locale = Param(Sql.Text(query.Locale));
         var ts = TsQuery(query, locale, Param, source: "NULL", keptText: "NULL", keptWords: "NULL");
@@ -444,7 +444,7 @@ internal static class SearchSql
         string Param(NpgsqlParameter p)
         {
             parameters.Add(p);
-            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+            return Sql.ParameterName(parameters.Count);
         }
         var site = Param(Sql.Text(query.SiteId));
         var locale = Param(Sql.Text(query.Locale));
@@ -476,8 +476,30 @@ internal static class SearchSql
         return (sql, parameters);
     }
 
-    private static string Over(string sql, string v, string w) =>
-        System.Text.RegularExpressions.Regex.Replace(sql, "\\{[vw]\\}", m => m.Value == "{v}" ? v : w);
+    private static string Over(string sql, string v, string w)
+    {
+        StringBuilder? replaced = null;
+        var start = 0;
+        for (var i = 0; i + 2 < sql.Length; i++)
+        {
+            if (sql[i] != '{')
+            {
+                continue;
+            }
+            var replacement = sql[i + 1] == 'v' && sql[i + 2] == '}' ? v
+                : sql[i + 1] == 'w' && sql[i + 2] == '}' ? w
+                : null;
+            if (replacement is null)
+            {
+                continue;
+            }
+            replaced ??= new StringBuilder(sql.Length);
+            replaced.Append(sql, start, i - start).Append(replacement);
+            i += 2;
+            start = i + 1;
+        }
+        return replaced is null ? sql : replaced.Append(sql, start, sql.Length - start).ToString();
+    }
 
     /// <summary>
     /// The documents nearest the query's embedding (<c>Aronia.Search.Vector</c>'s <c>vector_chunks</c>): the nearest chunks
@@ -583,7 +605,23 @@ internal static class SearchSql
     public const string VectorPrelude = "SET LOCAL hnsw.iterative_scan = relaxed_order; SET LOCAL hnsw.ef_search = 400";
 
     private static string Ident(string name) =>
-        System.Text.RegularExpressions.Regex.IsMatch(name, @"^[a-z_][a-z0-9_]*\z") ? name : "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+        IsIdentifier(name) ? name : "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+
+    private static bool IsIdentifier(string name)
+    {
+        if (name.Length == 0 || !(name[0] is >= 'a' and <= 'z' or '_'))
+        {
+            return false;
+        }
+        for (var i = 1; i < name.Length; i++)
+        {
+            if (!(name[i] is >= 'a' and <= 'z' or >= '0' and <= '9' or '_'))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
 }
 
 /// <summary>pgvector's text form, shared with <c>Aronia.Search.Vector</c>, which stores the embeddings this searches.</summary>

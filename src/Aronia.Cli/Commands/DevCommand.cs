@@ -952,11 +952,13 @@ internal static class DevCommand
             {
                 log.Note($"Seed: nothing was seeded: couldn't check whether the database is empty: {problem.Message}{(problem.Hint is { } hint ? " " + hint : "")}");
             }
+            log.PrintNewWarnings();
             return false;
         }
         if (hasEntries)
         {
             log.Note($"Seed: skipped: the database has entries; apply the seed plan with {Invocation.Prefix} seed.");
+            log.PrintNewWarnings();
             return false;
         }
         try
@@ -967,10 +969,7 @@ internal static class DevCommand
                 new ExecOptions { InterruptiblePrompt = true }, cancellationToken).ConfigureAwait(false);
             var changed = applied.Data?["steps"]?.AsArray().Count(s => (string?)s?["outcome"] != "unchanged") ?? 0;
             log.Note($"Seed: {context.Display(seedPlan)} applied ({changed} step(s) changed{((bool?)applied.Data?["published"] == true ? ", published" : "")})");
-            foreach (var warning in applied.Data?["warnings"]?.AsArray() ?? [])
-            {
-                log.Note($"Seed: warning: {(string?)warning?["message"]}");
-            }
+            log.PrintNewWarnings();
             return true;
         }
         catch (Exception e) when (e is CliProblemException or HttpRequestException && !cancellationToken.IsCancellationRequested)
@@ -978,6 +977,7 @@ internal static class DevCommand
             var problem = e is CliProblemException p ? p.Problem : new CliProblem("unavailable", "hostUnavailable", e.Message);
             log.Note($"Seed: {context.Display(seedPlan)} failed: {problem.Message}{(problem.Hint is { } hint ? " " + hint : "")}");
             log.Note($"Seed: the rest keeps running; fix the plan and run {Invocation.Prefix} seed.");
+            log.PrintNewWarnings();
             return false;
         }
     }
@@ -1023,19 +1023,26 @@ internal static class DevCommand
     /// </summary>
     internal static async Task<string> RefreshSkillAsync(CliContext context, CliOutput log, Connection connection, string folder, Command root, CancellationToken cancellationToken)
     {
-        var skill = await Skill.SkillCommands.GenerateAsync(connection, root, cancellationToken).ConfigureAwait(false);
-        var state = Skill.SkillCommands.State(folder, skill);
-        if (state == "stale")
+        try
         {
-            await File.WriteAllTextAsync(Path.Combine(folder, "SKILL.md"), skill.SkillMd, cancellationToken).ConfigureAwait(false);
-            await File.WriteAllTextAsync(Path.Combine(folder, "reference.md"), skill.ReferenceMd, cancellationToken).ConfigureAwait(false);
-            log.Note($"Skill: {context.Display(folder)} was stale; rewrote it for the current model and catalog.");
+            var skill = await Skill.SkillCommands.GenerateAsync(connection, root, cancellationToken).ConfigureAwait(false);
+            var state = Skill.SkillCommands.State(folder, skill);
+            if (state == "stale")
+            {
+                await File.WriteAllTextAsync(Path.Combine(folder, "SKILL.md"), skill.SkillMd, cancellationToken).ConfigureAwait(false);
+                await File.WriteAllTextAsync(Path.Combine(folder, "reference.md"), skill.ReferenceMd, cancellationToken).ConfigureAwait(false);
+                log.Note($"Skill: {context.Display(folder)} was stale; rewrote it for the current model and catalog.");
+            }
+            else if (state == "edited")
+            {
+                log.Note($"Skill: {context.Display(folder)} has local edits, so it may describe an old model. Overwrite it with {Invocation.Prefix} skill install --force.");
+            }
+            return state;
         }
-        else if (state == "edited")
+        finally
         {
-            log.Note($"Skill: {context.Display(folder)} has local edits, so it may describe an old model. Overwrite it with {Invocation.Prefix} skill install --force.");
+            log.PrintNewWarnings();
         }
-        return state;
     }
 
     /// <summary>

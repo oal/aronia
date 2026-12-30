@@ -137,9 +137,10 @@ public sealed class ChangesetSyncTests
         var bases = await read.Platform.GetSyncEntriesAsync(source, [.. entries], Ct);
         var pendingBases = row?.PendingChangeset is { } pending ? await read.Platform.GetSyncPendingBasesAsync(source, pending, Ct) : new Dictionary<Guid, string>();
         var changesets = await read.Content.ListChangesetsAsync(null, null, 200, Ct);
-        static string Key(IReadOnlyDictionary<Guid, string> map) => string.Join(",", map.OrderBy(p => p.Key).Select(p => $"{p.Key}={p.Value}"));
+        static string Key(IReadOnlyDictionary<Guid, SyncBaseRow> map) => string.Join(",", map.OrderBy(p => p.Key).Select(p => $"{p.Key}={p.Value.Hash}:{p.Value.State}"));
+        static string PendingKey(IReadOnlyDictionary<Guid, string> map) => string.Join(",", map.OrderBy(p => p.Key).Select(p => $"{p.Key}={p.Value}"));
         return new Snapshot(row?.Cursor, row?.PendingChangeset, row?.CaughtUp ?? false, Key(bases),
-            string.Join(",", changesets.OrderBy(c => c.Id).Select(c => $"{c.Id}:{c.State}:{c.Version}")), Key(pendingBases));
+            string.Join(",", changesets.OrderBy(c => c.Id).Select(c => $"{c.Id}:{c.State}:{c.Version}")), PendingKey(pendingBases));
     }
 
     private static async Task AssertUnchangedAsync(Func<Task<Snapshot>> capture, Snapshot before, Func<Task> refused)

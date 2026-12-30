@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
@@ -15,6 +16,21 @@ namespace Aronia.Sqlite;
 internal static class Sql
 {
     private const string TimeFormat = "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'";
+
+    private static readonly string[] ParameterNames = CreateParameterNames();
+
+    private static string[] CreateParameterNames()
+    {
+        var names = new string[64];
+        for (var i = 0; i < names.Length; i++)
+        {
+            names[i] = "$" + (i + 1).ToString(CultureInfo.InvariantCulture);
+        }
+        return names;
+    }
+
+    public static string ParameterName(int number) =>
+        number >= 1 && number <= ParameterNames.Length ? ParameterNames[number - 1] : "$" + number.ToString(CultureInfo.InvariantCulture);
 
     private static SqliteParameter Of(object? value) => new() { Value = value ?? DBNull.Value };
 
@@ -95,7 +111,27 @@ internal static class Sql
 
     public static SqliteParameter NullableFullActor(Actor? actor) => Of(actor is null ? null : JsonSerializer.Serialize(actor, AroniaJson.Context.Actor));
 
-    public static SqliteParameter TextArray(IEnumerable<string?> values) => Of(new JsonArray([.. values.Select(v => (JsonNode?)v)]).ToJsonString());
+    public static SqliteParameter TextArray(IEnumerable<string?> values)
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartArray();
+            foreach (var value in values)
+            {
+                if (value is null)
+                {
+                    writer.WriteNullValue();
+                }
+                else
+                {
+                    writer.WriteStringValue(value);
+                }
+            }
+            writer.WriteEndArray();
+        }
+        return Of(Encoding.UTF8.GetString(buffer.WrittenSpan));
+    }
 
     /// <summary>Rows of texts, as an array of arrays.</summary>
     public static SqliteParameter TextRows(IEnumerable<string?[]> rows) =>
@@ -109,7 +145,20 @@ internal static class Sql
 
     public static SqliteParameter LongArray(IEnumerable<long> values) => Of(new JsonArray([.. values.Select(v => (JsonNode?)v)]).ToJsonString());
 
-    public static SqliteParameter UuidArray(IEnumerable<Guid> values) => TextArray(values.Select(Id));
+    public static SqliteParameter UuidArray(IEnumerable<Guid> values)
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartArray();
+            foreach (var value in values)
+            {
+                writer.WriteStringValue(value);
+            }
+            writer.WriteEndArray();
+        }
+        return Of(Encoding.UTF8.GetString(buffer.WrittenSpan));
+    }
 
     public static Guid? GetUuid(this SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetGuid(ordinal);
 
@@ -119,9 +168,9 @@ internal static class Sql
 
     public static DateTimeOffset? GetTimeOrNull(this SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetTime(ordinal);
 
-    public static JsonObject GetObject(this SqliteDataReader reader, int ordinal) => StoredJson.Parse(reader.GetString(ordinal))!.AsObject();
+    public static JsonObject GetObject(this SqliteDataReader reader, int ordinal) => StoredJson.Parse(reader.GetFieldValue<byte[]>(ordinal).AsSpan())!.AsObject();
 
-    public static JsonArray GetArray(this SqliteDataReader reader, int ordinal) => StoredJson.Parse(reader.GetString(ordinal))!.AsArray();
+    public static JsonArray GetArray(this SqliteDataReader reader, int ordinal) => StoredJson.Parse(reader.GetFieldValue<byte[]>(ordinal).AsSpan())!.AsArray();
 
     public static string[] GetTexts(this SqliteDataReader reader, int ordinal) => [.. reader.GetArray(ordinal).Select(v => (string)v!)];
 
@@ -129,9 +178,11 @@ internal static class Sql
 
     public static byte[] GetBytes(this SqliteDataReader reader, int ordinal) => reader.GetFieldValue<byte[]>(ordinal);
 
-    public static ActorRef GetActor(this SqliteDataReader reader, int ordinal) => JsonSerializer.Deserialize(reader.GetString(ordinal), AroniaJson.Context.ActorRef)!;
+    public static ActorRef GetActor(this SqliteDataReader reader, int ordinal) =>
+        JsonSerializer.Deserialize(reader.GetFieldValue<byte[]>(ordinal).AsSpan(), AroniaJson.Context.ActorRef)!;
 
-    public static Actor GetFullActor(this SqliteDataReader reader, int ordinal) => JsonSerializer.Deserialize(reader.GetString(ordinal), AroniaJson.Context.Actor)!;
+    public static Actor GetFullActor(this SqliteDataReader reader, int ordinal) =>
+        JsonSerializer.Deserialize(reader.GetFieldValue<byte[]>(ordinal).AsSpan(), AroniaJson.Context.Actor)!;
 }
 
 /// <summary>A store of one session. Reads run where the session stands; writes make it the writer first.</summary>

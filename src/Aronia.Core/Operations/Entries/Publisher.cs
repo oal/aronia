@@ -702,8 +702,7 @@ internal static class Publisher
         await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct, rerouted,
             endTimesChanged).ConfigureAwait(false);
         await ObservePlacesAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
-        var drafted = await LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
-        return await WriteAsync(ctx, outcomes, null, drafted, ct, earlier).ConfigureAwait(false);
+        return await PublishFinalization.FinalizeDirectAsync(ctx, outcomes, ct, earlier: earlier).ConfigureAwait(false);
     }
 
     /// <summary>The entries the environment policy needs a person's approval for, each on its own, and then all of them (a policy of the host's may look at them together).</summary>

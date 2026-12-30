@@ -492,11 +492,11 @@ public interface IPlatformStore
     /// </summary>
     ValueTask<int> ResetSyncStateAsync(CancellationToken ct);
 
-    /// <summary>The published-state hash the last sync from <paramref name="source"/> left on each of these entries.</summary>
-    ValueTask<IReadOnlyDictionary<Guid, string>> GetSyncEntriesAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct);
+    /// <summary>The base the last sync from <paramref name="source"/> left on each of these entries.</summary>
+    ValueTask<IReadOnlyDictionary<Guid, SyncBaseRow>> GetSyncEntriesAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct);
 
     /// <summary>Records each entry's base (and clears a conflict the last sync left on it).</summary>
-    ValueTask UpsertSyncEntriesAsync(string source, IReadOnlyCollection<(Guid Entry, string Hash)> entries, DateTimeOffset at, CancellationToken ct);
+    ValueTask UpsertSyncEntriesAsync(string source, IReadOnlyCollection<(Guid Entry, SyncBaseRow Base)> entries, DateTimeOffset at, CancellationToken ct);
 
     /// <summary>Marks entries a sync left alone as conflicts (their base is kept), so a sync that takes the incoming side reads them again.</summary>
     ValueTask MarkSyncConflictsAsync(string source, IReadOnlyCollection<Guid> entries, DateTimeOffset at, CancellationToken ct);
@@ -518,6 +518,9 @@ public interface IPlatformStore
 
     /// <summary>Forgets what was recorded for the source's changesets (once the changeset is settled).</summary>
     ValueTask DeleteSyncPendingBasesAsync(string source, CancellationToken ct);
+
+    /// <summary>Replaces a piece of text in the recorded sync bases' state wherever it occurs.</summary>
+    ValueTask ReplaceSyncStateTextAsync(string from, string to, CancellationToken ct);
 }
 
 /// <summary>
@@ -526,6 +529,9 @@ public interface IPlatformStore
 /// </summary>
 public sealed record SyncSourceRow(string Name, string Direction, Guid? SourceId, string? SourceName, string? SourceKind, string? Cursor, Guid? PendingChangeset,
     bool CaughtUp, DateTimeOffset? LastSyncedAt, DateTimeOffset? LastPublishedAt, DateTimeOffset UpdatedAt);
+
+/// <summary>A sync base: the published-state hash, and the published versions and non-value state it was recorded with (both null for bases recorded before they were).</summary>
+public sealed record SyncBaseRow(string Hash, string? State = null);
 
 /// <summary>
 /// The environment a database belongs to (<c>environment</c>, docs/spec/11-dx-testing.md#environment-sync): an id of its

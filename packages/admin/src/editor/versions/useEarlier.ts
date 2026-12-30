@@ -8,7 +8,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { isAroniaError, type JsonValue } from "@aronia-cms/client";
-import { dryRunOutdated } from "../../api.js";
+import { confirmed, dryRun, dryRunOutdated } from "../../confirmation.js";
 import { useApp } from "../../app.js";
 import { fieldNameOf } from "../../components/FieldDiff.js";
 import type { ToastMessage } from "../../components/Toast.js";
@@ -195,10 +195,9 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
         if (baseRevision !== differences.revision) throw new DraftMoved();
         before = session.buffer.server;
         const input = { entry: target.entry, ...versionsOf(parts.map((p) => p.part)), ...layer, baseRevision, ...(field === null ? {} : { fields: [field] }) };
-        let token: string | null = null;
-        await api.call("entries.restoreVersion", input, { dryRun: true, onConfirmToken: (tk) => (token = tk) });
+        const { token } = await dryRun(api, "entries.restoreVersion", input);
         // What it left, as it was answered: a read after it may hold someone's later save, which isn't this one's to undo.
-        const { entry } = await api.call("entries.restoreVersion", input, token === null ? {} : { confirmToken: token });
+        const { entry } = await api.call("entries.restoreVersion", input, confirmed(token));
         after = isObject(entry.fields) ? entry.fields : {};
         restored = entry.sys.revision;
       })
