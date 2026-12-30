@@ -51,12 +51,14 @@ function InTheSharedDraft({ canWrite }: { canWrite: boolean }) {
   );
 }
 
-const beside = (id: string, title: string, options: Parameters<typeof changesetHost>[1] = {}): Story => {
+const beside = (id: string, title: string, options: Parameters<typeof changesetHost>[1] = {}, change: string | null = null): Story => {
   const host = changesetHost(id, options);
-  const drafts = { changeset: { id, title, kind: "named", state: options.state ?? "in_review", owner: { ...people.ola } }, locale: null, revision: 2, changedFields: [], conflicts: 0, updatedBy: { ...people.ola }, updatedAt: "2026-12-01T09:00:00Z" };
+  const layer = { id, title, kind: "named", state: options.state ?? "in_review", owner: { ...people.ola } };
+  const drafts = { changeset: layer, locale: null, revision: 2, changedFields: [], conflicts: 0, updatedBy: { ...people.ola }, updatedAt: "2026-12-01T09:00:00Z" };
+  const changes = change === null ? [] : [{ changeset: layer, locale: null, kind: change }];
   return {
     render: ({ canWrite }) => <InTheSharedDraft canWrite={canWrite} />,
-    parameters: { fakeHost: ((call) => (new URL(call.path, "https://cms.example.com").pathname.endsWith("/drafts") ? { status: 200, body: { entry: ids.gardenTalk, items: [drafts] } } : host(call))) as typeof host },
+    parameters: { fakeHost: ((call) => (new URL(call.path, "https://cms.example.com").pathname.endsWith("/drafts") ? { status: 200, body: { entry: ids.gardenTalk, items: change === null ? [drafts] : [], changes } } : host(call))) as typeof host },
   };
 };
 
@@ -66,3 +68,11 @@ export const YoursWaitsElsewhere: Story = beside(changesets.readingHour, "Readin
 export const WaitsElsewhere: Story = beside(changesets.newsletter, "Autumn newsletter");
 /** Its changes go live by themselves. */
 export const ScheduledElsewhere: Story = beside(changesets.summer, "Summer opening hours", { state: "scheduled" });
+/** Taking the entry down waits for approval. */
+export const TakingDownWaitsElsewhere: Story = beside(changesets.readingHour, "Reading hour for families", { approve: false }, "unpublish");
+/** Someone else's request to take the entry down waits for approval. */
+export const TakingDownWaitsBySomeoneElse: Story = beside(changesets.newsletter, "Autumn newsletter", {}, "delete");
+/** Taking the entry down is approved, and it is still on the site. */
+export const TakingDownApprovedElsewhere: Story = beside(changesets.newsletter, "Autumn newsletter", { state: "approved", approved: true }, "unpublish");
+/** Taking the entry down goes live by itself. */
+export const TakingDownScheduledElsewhere: Story = beside(changesets.summer, "Summer opening hours", { state: "scheduled" }, "unpublish");

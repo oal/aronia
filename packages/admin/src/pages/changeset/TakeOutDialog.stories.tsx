@@ -26,8 +26,8 @@ function steps(options: { refuse?: "remove" | "schedule"; hangs?: boolean; due?:
     const dry = url.searchParams.get("dryRun") === "true";
     const at = url.pathname.split(`/changesets/${changesets.summer}`)[1];
     if (url.pathname.endsWith(`/entries/${ids.gardenTalk}`) && call.method === "GET") return { status: 200, body: { id: ids.gardenTalk, type: "eventPage", locale: "en", sys: { title: "Garden talk in April", url: null, status: "changed", parent: null, conflicts: [] }, fields: {} } };
-    if (!options.both && url.pathname.endsWith("/drafts")) return { status: 200, body: { entry: ids.gardenTalk, items: [] } };
-    if (options.both && url.pathname.endsWith("/drafts")) return { status: 200, body: { entry: ids.gardenTalk, items: [{ changeset: null, locale: "en", revision: 12, changedFields: (now["entries"] as { parts: { changedFields: string[] }[] }[]).flatMap((e) => e.parts.flatMap((p) => p.changedFields)).slice(0, 1), conflicts: 0 }] } };
+    if (!options.both && url.pathname.endsWith("/drafts")) return { status: 200, body: { entry: ids.gardenTalk, items: [], changes: [] } };
+    if (options.both && url.pathname.endsWith("/drafts")) return { status: 200, body: { entry: ids.gardenTalk, items: [{ changeset: null, locale: "en", revision: 12, changedFields: (now["entries"] as { parts: { changedFields: string[] }[] }[]).flatMap((e) => e.parts.flatMap((p) => p.changedFields)).slice(0, 1), conflicts: 0 }], changes: [] } };
     const refused = (reason: string, detail: string) => ({ status: 409, body: { type: "about:blank", title: "Refused", status: 409, code: "refused", reason, detail, hint: null } });
     if (url.pathname.endsWith("/references")) return { status: 200, body: { items: [], next: null } };
     const failed = { status: 503, body: { type: "about:blank", title: "Unavailable", status: 503, code: "unavailable", reason: "unavailable", detail: "The host is restarting.", hint: null } };

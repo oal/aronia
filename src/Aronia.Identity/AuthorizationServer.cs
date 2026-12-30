@@ -474,6 +474,13 @@ public sealed partial class AuthorizationServer(
         {
             await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
             await ShareRequestUserAsync(session, pending, cancellationToken).ConfigureAwait(false);
+            if (request.Client.Registered)
+            {
+                // Serializes with a client's deletion, which revokes its connections and removes it under this lock.
+                await session.Operations.LockTokensAsync(cancellationToken).ConfigureAwait(false);
+                ClientMetadataResolver.RequireLiveRegistration(
+                    await session.Identity.GetClientAsync(request.Client.ClientId, cancellationToken).ConfigureAwait(false), clock.GetUtcNow());
+            }
             if (!await session.Identity.DeleteAuthorizationRequestAsync(pending.Id, cancellationToken).ConfigureAwait(false))
             {
                 throw new OAuthClientException("invalid_request", new HostMessage("OAuth.Answered"));

@@ -84,14 +84,14 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
 
     public ValueTask<ConfirmTokenRow?> GetConfirmTokenAsync(byte[] tokenHash, CancellationToken ct) =>
         SingleAsync(
-            "SELECT token_hash, actor, operation, input_hash, state_hash, created_at, expires_at, used_at, result FROM confirm_tokens WHERE token_hash = $1",
+            "SELECT token_hash, actor, operation, input_hash, state_hash, created_at, expires_at, used_at, result, sent_hash FROM confirm_tokens WHERE token_hash = $1",
             r => new ConfirmTokenRow(r.GetBytes(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetTime(5), r.GetTime(6),
-                r.GetTimeOrNull(7), r.GetText(8)),
+                r.GetTimeOrNull(7), r.GetText(8), r.GetText(9)),
             ct, Sql.Bytes(tokenHash));
 
-    public async ValueTask<bool> ClaimConfirmTokenAsync(byte[] tokenHash, DateTimeOffset now, string? resultJson, CancellationToken ct) =>
-        await ExecuteAsync("UPDATE confirm_tokens SET used_at = $2, result = $3 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2",
-            ct, Sql.Bytes(tokenHash), Sql.Time(now), resultJson is null ? Sql.Text(null) : Sql.Jsonb(resultJson)).ConfigureAwait(false) == 1;
+    public async ValueTask<bool> ClaimConfirmTokenAsync(byte[] tokenHash, DateTimeOffset now, string? resultJson, string? sentHash, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE confirm_tokens SET used_at = $2, result = $3, sent_hash = $4 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2",
+            ct, Sql.Bytes(tokenHash), Sql.Time(now), resultJson is null ? Sql.Text(null) : Sql.Jsonb(resultJson), Sql.Text(sentHash)).ConfigureAwait(false) == 1;
 
     public async ValueTask RecordConfirmTokenResultAsync(byte[] tokenHash, string resultJson, CancellationToken ct) =>
         await ExecuteAsync("UPDATE confirm_tokens SET result = $2 WHERE token_hash = $1 AND used_at IS NOT NULL AND result IS NULL",
@@ -245,6 +245,10 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
     public async ValueTask<IReadOnlyList<RunRow>> FindRunsOfPlanAsync(string actorId, string planHash, CancellationToken ct) =>
         await ListAsync($"SELECT {RunColumns} FROM runs WHERE actor ->> 'id' = $1 AND input ->> 'planHash' = $2 AND state <> 'succeeded' ORDER BY created_at DESC, id DESC LIMIT 10",
             MapRun, ct, Sql.Text(actorId), Sql.Text(planHash)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<RunRow>> FindRunsWithChangesetAsync(Guid changesetId, CancellationToken ct) =>
+        await ListAsync($"SELECT {RunColumns} FROM runs WHERE input ->> 'changeset' = $1 ORDER BY created_at DESC, id DESC",
+            MapRun, ct, Sql.Text(changesetId.ToString())).ConfigureAwait(false);
 
     public ValueTask<RunRow?> GetRunAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {RunColumns} FROM runs WHERE id = $1", MapRun, ct, Sql.Uuid(id));

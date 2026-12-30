@@ -730,7 +730,8 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 SiblingSql.Read(answers, probes, reader.GetInt64(0), reader.GetFieldValue<string[]>(1));
             }
         }
-        // A page a layer takes down and a later one puts back goes to its published place (rare: a second round trip).
+        // A page a layer takes down and a later one puts back goes to the place publishing the layers below leaves: where
+        // one of them moved it, else the place it had, published or given by a layer below (rare: a second round trip).
         var left = StackPlacements.LeftProbes(siteId, published, layerPages).Except(probes).ToList();
         if (left.Count > 0)
         {

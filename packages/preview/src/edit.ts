@@ -154,9 +154,11 @@ export class InPlaceEdit {
   private ended = false;
   private readonly nbsp: boolean;
   private readonly listeners: [string, EventListener][] = [];
-  /** The text node as the person's typing left it, and the caret in it. */
-  private typed = "";
-  private caret: { from: number; to: number } | null = null;
+  /** The element's child nodes as the person's typing left them (a text node's data too), and the caret in them. */
+  private typed: [Node, string | null][] = [];
+  /** The text a render put in while the edit was under way, shown again when the edit ends without a change. */
+  private rendered: string | null = null;
+  private caret: { from: [Node, number]; to: [Node, number] } | null = null;
   private watch: MutationObserver | null = null;
   /** The person's own change is on its way: a page's own `input` listener may let the observer run before `onInput`. */
   private typing = false;
@@ -239,21 +241,21 @@ export class InPlaceEdit {
 
   /**
    * A refresh that was under way as the edit started still renders: it writes the text anew, which takes the caret to its
-   * start, so the next words would go there. What the person has typed, and their caret, are put back at once. Words an input
-   * method is still composing are left out, as it writes them whole when it is done.
+   * start, so the next words would go there. What the person has typed, and their caret, are put back at once. The
+   * element's children are watched as a whole, since clearing the text replaces its node with a `<br>` and a new line
+   * adds nodes. Words an input method is still composing are left out, as it writes them whole when it is done.
    */
   private guard(doc: Document): void {
-    const { node } = this;
     const Observer = doc.defaultView?.MutationObserver;
     if (!Observer) return;
-    this.typed = node.data;
+    const { element } = this;
+    this.keep();
     const keepCaret = () => {
       if (this.composing) return;
       const selection = doc.getSelection?.();
-      if (!selection || selection.anchorNode === null || !this.element.contains(selection.anchorNode)) return;
-      // In another line's node the caret stays where it is, whatever is written here.
-      if (selection.anchorNode !== node || selection.focusNode !== node) this.caret = null;
-      else if (node.data === this.typed) this.caret = { from: selection.anchorOffset, to: selection.focusOffset };
+      if (!selection || selection.anchorNode === null || selection.focusNode === null) return;
+      if (!element.contains(selection.anchorNode) || !element.contains(selection.focusNode)) return;
+      if (this.asTyped()) this.caret = { from: [selection.anchorNode, selection.anchorOffset], to: [selection.focusNode, selection.focusOffset] };
     };
     keepCaret();
     this.on("compositionstart", () => {
@@ -262,21 +264,38 @@ export class InPlaceEdit {
     });
     this.on("compositionend", () => {
       this.composing = false;
-      this.typed = node.data;
+      this.keep();
     });
     this.watch = new Observer(() => {
-      if (this.ended || this.typing || !node.isConnected) return;
+      if (this.ended || this.typing || !element.isConnected || this.asTyped()) return;
       // A render writes the value with its mark. Anything else is the person's, by a spelling tool, say.
-      if (this.mark.length > 0 && !hasStega(node.data)) return;
-      if (node.data !== this.typed) node.data = this.typed;
+      if (this.mark.length > 0 && !hasStega(element.textContent ?? "")) return;
+      this.rendered = element.textContent;
+      element.replaceChildren(...this.typed.map(([node]) => node));
+      for (const [node, data] of this.typed) if (data !== null && (node as Text).data !== data) (node as Text).data = data;
       this.watch?.takeRecords();
       const { caret } = this;
-      const { length } = node.data;
-      if (caret) doc.getSelection?.()?.setBaseAndExtent(node, Math.min(caret.from, length), node, Math.min(caret.to, length));
+      const at = ([node, offset]: [Node, number]): [Node, number] => [node, Math.min(offset, node.nodeType === 3 ? (node as Text).data.length : node.childNodes.length)];
+      if (caret && element.contains(caret.from[0]) && element.contains(caret.to[0])) {
+        const [fromNode, fromOffset] = at(caret.from);
+        const [toNode, toOffset] = at(caret.to);
+        doc.getSelection?.()?.setBaseAndExtent(fromNode, fromOffset, toNode, toOffset);
+      }
     });
-    this.watch.observe(node, { characterData: true });
+    this.watch.observe(element, { characterData: true, childList: true, subtree: true });
     this.keepCaret = keepCaret;
     doc.addEventListener("selectionchange", keepCaret);
+  }
+
+  /** Takes the element's children and each text node's data as the person's. */
+  private keep(): void {
+    this.typed = [...this.element.childNodes].map((node) => [node, node.nodeType === 3 ? (node as Text).data : null]);
+  }
+
+  /** Whether the element still holds the nodes and text last kept. */
+  private asTyped(): boolean {
+    const now = this.element.childNodes;
+    return now.length === this.typed.length && this.typed.every(([node, data], i) => now[i] === node && (data === null || (node as Text).data === data));
   }
 
   private keepCaret: () => void = () => {};
@@ -333,7 +352,7 @@ export class InPlaceEdit {
     // The person's own change, not a render's.
     this.watch?.takeRecords();
     if (!this.composing) {
-      this.typed = this.node.data;
+      this.keep();
       this.keepCaret();
     }
     const value = readText(this.element, this.nbsp);
@@ -390,8 +409,18 @@ export class InPlaceEdit {
     const { element, node } = this;
     const focused = element.ownerDocument.activeElement === element;
     const restored = this.hintText !== null && value.length === 0;
+    // A render put other text in while the edit was under way and the person kept the field as they found it: that
+    // text stays, since the framework believes it is shown.
+    const asRendered = this.hintText === null && this.rendered !== null && value === this.startValue;
     element.replaceChildren(...this.children);
-    node.data = this.hintText !== null ? (restored ? this.hintText! : value) : this.lead + value + this.trail + (value.length > 0 ? this.mark : "") + this.after;
+    node.data =
+      this.hintText !== null
+        ? restored
+          ? this.hintText!
+          : value
+        : asRendered
+          ? this.rendered!
+          : this.lead + value + this.trail + (value.length > 0 ? this.mark : "") + this.after;
     for (const [name, before] of this.attributes) {
       if (this.hintText !== null && !restored && before !== null && HINT_ATTRIBUTES.includes(name as (typeof HINT_ATTRIBUTES)[number])) continue;
       if (before === null) element.removeAttribute(name);
@@ -405,6 +434,6 @@ export class InPlaceEdit {
     this.options.post(phase, value);
     const { messages, target } = this.options;
     this.options.announce(fill((phase === "commit" ? messages.commit : messages.cancel) ?? (phase === "commit" ? "{label} changed." : "Edit cancelled."), target.field.label));
-    this.options.onEnd({ phase, value, node, lead: this.lead, trail: this.trail });
+    this.options.onEnd({ phase, value: asRendered ? this.rendered! : value, node, lead: this.lead, trail: this.trail });
   }
 }

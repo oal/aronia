@@ -41,9 +41,16 @@ public sealed class DevStopTests
             var process = DevCommand.Start(context, "test", "/bin/sh", ["-c", script, "sh", parentFile, childFile, termFile], dir, new Dictionary<string, string>());
             var parent = await ReadPidAsync(parentFile, ct);
             var child = await ReadPidAsync(childFile, ct);
-            await DevCommand.StopProcessesAsync([process], TimeSpan.FromMilliseconds(250)).WaitAsync(TimeSpan.FromSeconds(10), ct);
-            // SIGTERM was delivered to the group before the kill (the parent wrote its trap's marker), both children are
-            // gone when it returns, and a process this run didn't start is untouched.
+            // The ignored child makes the stop wait out the whole grace, so give the shell enough time to run its trap even
+            // on a loaded machine.
+            var grace = TimeSpan.FromSeconds(2);
+            var stopwatch = Stopwatch.StartNew();
+            await DevCommand.StopProcessesAsync([process], grace).WaitAsync(TimeSpan.FromSeconds(10), ct);
+            stopwatch.Stop();
+            // SIGTERM was delivered to the group before the kill (the parent wrote its trap's marker), it was not killed
+            // before the grace ended, both children are gone when it returns, and a process this run didn't start is
+            // untouched.
+            Assert.True(stopwatch.Elapsed >= grace, $"The children were killed before the grace ended ({stopwatch.Elapsed}).");
             Assert.True(File.Exists(termFile), "The child never received SIGTERM.");
             Assert.True(process.HasExited);
             Assert.False(IsAlive(parent));
