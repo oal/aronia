@@ -1,31 +1,33 @@
 using System.Globalization;
 using System.Text;
 using Aronia.Content;
+using Aronia.Email;
 
 namespace Aronia.Forms;
 
 /// <summary>
 /// The one entry point for checking a visitor's answer to a form input: it checks a required input's answer first,
-/// refuses NUL and unpaired surrogates, then calls the input's own <see cref="IFormInput.Check"/>, and gives the
-/// finished message in the visitor's language or null when the answer is acceptable.
+/// enforces the hard size limits, refuses NUL and unpaired surrogates, then calls the input's own
+/// <see cref="IFormInput.Check"/>, and gives the finished message in the visitor's language or null when the answer is
+/// acceptable.
 /// </summary>
 public sealed class FormInputChecker
 {
     private readonly FormMessagesRegistry _messages;
 
-    public FormInputChecker(FormMessagesRegistry messages)
+    internal FormInputChecker(FormMessagesRegistry messages)
     {
         ArgumentNullException.ThrowIfNull(messages);
         _messages = messages;
     }
 
     /// <summary>The checker with English and Norwegian messages only.</summary>
-    public FormInputChecker() : this(new FormMessagesRegistry(new FormsOptions()))
+    internal FormInputChecker() : this(new FormMessagesRegistry(new FormsOptions()))
     {
     }
 
     /// <summary>The messages by language, for building a context of its own.</summary>
-    public FormMessagesRegistry Messages => _messages;
+    internal FormMessagesRegistry Messages => _messages;
 
     /// <summary>The visitor's locale and the messages in it.</summary>
     public FormCheckContext Context(string? locale) => _messages.Context(locale);
@@ -39,15 +41,33 @@ public sealed class FormInputChecker
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(answer);
         ArgumentNullException.ThrowIfNull(context);
-        if (input.Required && answer.IsEmpty)
+        if (input is not CheckboxInput && input.Required && answer.IsEmpty)
         {
             return context.Messages.Required;
+        }
+        if (HardLimitProblem(answer, context) is { } hardLimit)
+        {
+            return hardLimit;
         }
         if (HasUnusableCharacters(answer.Values))
         {
             return context.Messages.InvalidCharacters;
         }
         return input.Check(answer, context);
+    }
+
+    /// <summary>The hard limits every answer meets: 200 values, each at most 20 000 UTF-16 code units.</summary>
+    private static string? HardLimitProblem(FormAnswer answer, FormCheckContext context)
+    {
+        if (answer.Values.Count > FormLimits.MaxValues)
+        {
+            return FormMessages.Format(context.Messages.TooManyValues, FormLimits.MaxValues);
+        }
+        if (answer.Values.Any(value => value is not null && value.Length > FormLimits.MaxValueLength))
+        {
+            return FormMessages.Format(context.Messages.TooLong, FormLimits.MaxValueLength);
+        }
+        return null;
     }
 
     /// <summary>Whether any value holds NUL (U+0000) or an unpaired UTF-16 surrogate.</summary>
@@ -82,11 +102,24 @@ public sealed class FormInputChecker
         }
         return false;
     }
+
+    /// <summary>Whether a character is a Unicode direction mark, embedding, override or isolate.</summary>
+    internal static bool IsDirectionMark(char c) =>
+        c is '\u061C' or >= '\u200E' and <= '\u200F' or >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069';
 }
 
 /// <summary>The built-in limits of the form inputs.</summary>
 public static class FormLimits
 {
+    /// <summary>The most UTF-16 code units one answer value may hold.</summary>
+    public const int MaxValueLength = 20_000;
+
+    /// <summary>The most values one answer may hold.</summary>
+    public const int MaxValues = 200;
+
+    /// <summary>The longest number answer, in characters.</summary>
+    public const int NumberMaxLength = 64;
+
     /// <summary>The longest answer a short text input takes when the editor sets no limit.</summary>
     public const int ShortTextMaxLength = 500;
 
@@ -110,23 +143,27 @@ public static class FormLimits
 internal static class FormInputRules
 {
     internal static string? CheckText(ShortTextInput input, FormAnswer answer, FormCheckContext context) =>
-        CheckText(input.Required, input.MinLength, input.MaxLength, FormLimits.ShortTextMaxLength, answer, context);
+        CheckText(input.Required, input.MinLength, input.MaxLength, FormLimits.ShortTextMaxLength, singleLine: true, answer, context);
 
     internal static string? CheckText(LongTextInput input, FormAnswer answer, FormCheckContext context) =>
-        CheckText(input.Required, input.MinLength, input.MaxLength, FormLimits.LongTextMaxLength, answer, context);
+        CheckText(input.Required, input.MinLength, input.MaxLength, FormLimits.LongTextMaxLength, singleLine: false, answer, context);
 
-    private static string? CheckText(bool required, int? min, int? max, int defaultMax, FormAnswer answer, FormCheckContext context)
+    private static string? CheckText(bool required, int? min, int? max, int defaultMax, bool singleLine, FormAnswer answer, FormCheckContext context)
     {
         if (answer.Values.Count > 1)
         {
             return context.Messages.OneValue;
         }
         var value = answer.Text;
+        if (value is not null && (singleLine ? value.Any(char.IsControl) : value.Any(c => char.IsControl(c) && c is not ('\t' or '\r' or '\n'))))
+        {
+            return context.Messages.InvalidCharacters;
+        }
         if (string.IsNullOrWhiteSpace(value))
         {
             return required ? context.Messages.Required : null;
         }
-        var length = new StringInfo(value!).LengthInTextElements;
+        var length = new StringInfo(value).LengthInTextElements;
         var limit = max is > 0 ? max.Value : defaultMax;
         if (length > limit)
         {
@@ -155,15 +192,20 @@ internal static class FormInputRules
             return context.Messages.Email;
         }
         var text = raw.Trim();
-        if (MaxLengthProblem(input.MaxLength, FormLimits.EmailMaxLength, text, context) is { } tooLong)
+        if (text.Length > FormLimits.EmailMaxLength)
         {
-            return tooLong;
+            return FormMessages.Format(context.Messages.TooLong, FormLimits.EmailMaxLength);
         }
-        if (MinLengthProblem(input.MinLength, text, context) is { } tooShort)
+        if (text.Any(c => c is ',' or ';' or '<' or '>' or '"' || FormInputChecker.IsDirectionMark(c)))
         {
-            return tooShort;
+            return context.Messages.Email;
         }
-        return FieldValues.FormatProblem(TextFormats.Email, text) is null ? null : context.Messages.Email;
+        // The answer becomes a reply-to address as well as an address the site shows, so both rules apply.
+        if (FieldValues.FormatProblem(TextFormats.Email, text) is not null || !EmailMessage.IsValidReplyTo(text))
+        {
+            return context.Messages.Email;
+        }
+        return null;
     }
 
     internal static string? CheckPhone(PhoneInput input, FormAnswer answer, FormCheckContext context)
@@ -181,14 +223,15 @@ internal static class FormInputRules
         {
             return context.Messages.Phone;
         }
-        var text = raw.Trim();
-        if (MaxLengthProblem(input.MaxLength, FormLimits.PhoneMaxLength, text, context) is { } tooLong)
+        // Direction marks are ignored: they are not part of what a person wrote.
+        var text = string.Concat(raw.Where(c => !FormInputChecker.IsDirectionMark(c))).Trim();
+        if (string.IsNullOrWhiteSpace(text))
         {
-            return tooLong;
+            return input.Required ? context.Messages.Required : null;
         }
-        if (MinLengthProblem(input.MinLength, text, context) is { } tooShort)
+        if (text.Length > FormLimits.PhoneMaxLength)
         {
-            return tooShort;
+            return FormMessages.Format(context.Messages.TooLong, FormLimits.PhoneMaxLength);
         }
         return IsPhoneNumber(text) ? null : context.Messages.Phone;
     }
@@ -205,7 +248,13 @@ internal static class FormInputRules
             return input.Required ? context.Messages.Required : null;
         }
         var text = raw.Trim();
-        if (raw.Any(char.IsControl) || !double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number))
+        if (raw.Any(char.IsControl) || text.Length > FormLimits.NumberMaxLength)
+        {
+            return text.Length > FormLimits.NumberMaxLength
+                ? FormMessages.Format(context.Messages.TooLong, FormLimits.NumberMaxLength)
+                : context.Messages.Number;
+        }
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number))
         {
             return context.Messages.Number;
         }
@@ -295,16 +344,11 @@ internal static class FormInputRules
 
     internal static string? CheckCheckbox(CheckboxInput input, FormAnswer answer, FormCheckContext context)
     {
-        if (answer.Values.Count > 1)
+        if (answer.IsChecked is not { } ticked)
         {
-            return context.Messages.OneValue;
+            return context.Messages.Checkbox;
         }
-        if (!input.Required)
-        {
-            return null;
-        }
-        var text = answer.Text?.Trim().ToLowerInvariant() ?? "";
-        return text.Length == 0 || text is "false" or "0" or "off" or "no" or "unchecked" ? context.Messages.Checkbox : null;
+        return input.Required && !ticked ? context.Messages.Checkbox : null;
     }
 
     private static HashSet<string> OptionKeys(Components<FormOption> options)
@@ -320,22 +364,10 @@ internal static class FormInputRules
         return keys;
     }
 
-    private static string? MinLengthProblem(int? min, string text, FormCheckContext context) =>
-        min is > 0 && new StringInfo(text).LengthInTextElements < min.Value
-            ? FormMessages.Format(context.Messages.TooShort, min.Value)
-            : null;
-
-    private static string? MaxLengthProblem(int? max, int hardMax, string text, FormCheckContext context)
-    {
-        var limit = Math.Min(max is > 0 ? max.Value : hardMax, hardMax);
-        return new StringInfo(text).LengthInTextElements > limit
-            ? FormMessages.Format(context.Messages.TooLong, limit)
-            : null;
-    }
-
     private static bool IsPhoneNumber(string text)
     {
         var digits = 0;
+        var sawPlus = false;
         for (var i = 0; i < text.Length; i++)
         {
             var c = text[i];
@@ -343,9 +375,13 @@ internal static class FormInputRules
             {
                 digits++;
             }
-            else if (c == '+' && i == 0 && text.IndexOf('+', 1) < 0)
+            else if (c == '+')
             {
-                continue;
+                if (sawPlus || digits > 0)
+                {
+                    return false;
+                }
+                sawPlus = true;
             }
             else if (char.IsWhiteSpace(c) || c is '/' or '.' or '(' or ')' or '-' || c is >= '\u2010' and <= '\u2013')
             {

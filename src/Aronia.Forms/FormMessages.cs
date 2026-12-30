@@ -24,6 +24,8 @@ public sealed record FormMessages
 
     public string OneValue { get; init; } = "Only one answer is allowed.";
 
+    public string TooManyValues { get; init; } = "You can send at most {0} values.";
+
     public string TooShort { get; init; } = "Use at least {0} characters.";
 
     public string TooLong { get; init; } = "Use at most {0} characters.";
@@ -32,7 +34,7 @@ public sealed record FormMessages
 
     public string Phone { get; init; } = "Enter a valid phone number.";
 
-    public string Number { get; init; } = "Enter a number.";
+    public string Number { get; init; } = "Enter a number, such as 3.5.";
 
     public string NumberRange { get; init; } = "Enter a number from {0} to {1}.";
 
@@ -72,14 +74,15 @@ public sealed record FormMessages
     {
         Required = "Dette feltet er obligatorisk.",
         OneValue = "Bare ett svar er tillatt.",
+        TooManyValues = "Du kan sende høyst {0} verdier.",
         TooShort = "Bruk minst {0} tegn.",
         TooLong = "Bruk høyst {0} tegn.",
         Email = "Skriv inn en gyldig e-postadresse.",
         Phone = "Skriv inn et gyldig telefonnummer.",
-        Number = "Skriv inn et tall.",
+        Number = "Skriv inn et tall, for eksempel 3.5.",
         NumberRange = "Skriv inn et tall fra {0} til {1}.",
         NumberMin = "Skriv inn et tall som er minst {0}.",
-        NumberMax = "Skriv inn et tall som høyst {0}.",
+        NumberMax = "Skriv inn et tall som er høyst {0}.",
         Date = "Skriv inn en dato som ÅÅÅÅ-MM-DD.",
         DateRange = "Skriv inn en dato fra {0} til {1}.",
         DateMin = "Skriv inn en dato fra og med {0}.",
@@ -123,6 +126,7 @@ public sealed record FormMessages
     {
         yield return (nameof(Required), Required, 0);
         yield return (nameof(OneValue), OneValue, 0);
+        yield return (nameof(TooManyValues), TooManyValues, 1);
         yield return (nameof(TooShort), TooShort, 1);
         yield return (nameof(TooLong), TooLong, 1);
         yield return (nameof(Email), Email, 0);
@@ -215,10 +219,10 @@ public sealed class FormsOptions
 
 /// <summary>
 /// Finds the messages for a visitor's locale. English and Norwegian are built in; Norwegian follows the core's UI
-/// language rule (<c>nb</c>, <c>no</c> and <c>nn</c>). A language a site added matches exactly or by its primary
-/// subtag, and any unknown language falls back to English.
+/// language rule (<c>nb</c>, <c>no</c> and <c>nn</c>). A locale is looked up by removing one subtag at a time
+/// (<c>zh-Hant-TW</c>, <c>zh-Hant</c>, <c>zh</c>), and any unknown language falls back to English.
 /// </summary>
-public sealed class FormMessagesRegistry
+internal sealed class FormMessagesRegistry
 {
     private readonly Dictionary<string, FormMessages> _messages;
 
@@ -249,14 +253,18 @@ public sealed class FormMessagesRegistry
             return null;
         }
         var tag = locale.Trim();
-        if (_messages.TryGetValue(tag, out var exact))
+        for (var candidate = tag; candidate.Length > 0;)
         {
-            return exact;
-        }
-        var primary = tag.Split('-', '_')[0];
-        if (_messages.TryGetValue(primary, out var byPrimary))
-        {
-            return byPrimary;
+            if (_messages.TryGetValue(candidate, out var found))
+            {
+                return found;
+            }
+            var cut = candidate.LastIndexOfAny(['-', '_']);
+            if (cut <= 0)
+            {
+                break;
+            }
+            candidate = candidate[..cut];
         }
         // The core's UI language rule maps no and nn to nb; English is handled above and an unknown tag is no match.
         var core = UiLanguages.Negotiate(null, tag);

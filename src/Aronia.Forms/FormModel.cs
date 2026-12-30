@@ -135,12 +135,6 @@ public sealed record EmailInput : IFormInput
     [Invariant]
     public string? Name { get; init; }
 
-    [Invariant]
-    public int? MinLength { get; init; }
-
-    [Invariant]
-    public int? MaxLength { get; init; }
-
     public string? Check(FormAnswer answer, FormCheckContext context) => FormInputRules.CheckEmail(this, answer, context);
 }
 
@@ -157,12 +151,6 @@ public sealed record PhoneInput : IFormInput
 
     [Invariant]
     public string? Name { get; init; }
-
-    [Invariant]
-    public int? MinLength { get; init; }
-
-    [Invariant]
-    public int? MaxLength { get; init; }
 
     public string? Check(FormAnswer answer, FormCheckContext context) => FormInputRules.CheckPhone(this, answer, context);
 }

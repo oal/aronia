@@ -84,12 +84,6 @@
   <data name="formEmailInput.name">
     <value>Name for integrations</value>
   </data>
-  <data name="formEmailInput.minLength">
-    <value>Shortest length</value>
-  </data>
-  <data name="formEmailInput.maxLength">
-    <value>Longest length</value>
-  </data>
   <data name="formPhoneInput">
     <value>Phone</value>
   </data>
@@ -104,12 +98,6 @@
   </data>
   <data name="formPhoneInput.name">
     <value>Name for integrations</value>
-  </data>
-  <data name="formPhoneInput.minLength">
-    <value>Shortest length</value>
-  </data>
-  <data name="formPhoneInput.maxLength">
-    <value>Longest length</value>
   </data>
   <data name="formNumberInput">
     <value>Number</value>

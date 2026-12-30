@@ -1,28 +1,19 @@
 namespace Aronia.Forms;
 
 /// <summary>
-/// One input's posted answer: zero, one or several strings.
+/// One input's posted answer: zero, one or several strings. Equality compares the values in order.
 /// </summary>
-public sealed record FormAnswer
+public sealed class FormAnswer : IEquatable<FormAnswer>
 {
-    public FormAnswer()
-    {
-    }
-
-    /// <summary>One value, as most inputs post.</summary>
-    public FormAnswer(string? text)
-    {
-        Values = text is null ? [] : [text];
-    }
-
-    /// <summary>Zero, one or several values, as a list input posts.</summary>
+    /// <summary>The answer with the posted values, in order.</summary>
     public FormAnswer(IReadOnlyList<string> values)
     {
-        Values = values ?? [];
+        ArgumentNullException.ThrowIfNull(values);
+        Values = [.. values];
     }
 
     /// <summary>The posted values, in order.</summary>
-    public IReadOnlyList<string> Values { get; init; } = [];
+    public IReadOnlyList<string> Values { get; }
 
     /// <summary>The value when exactly one string was posted; null for none or several.</summary>
     public string? Text => Values.Count == 1 ? Values[0] : null;
@@ -30,33 +21,66 @@ public sealed record FormAnswer
     /// <summary>Whether no value holds anything but white space.</summary>
     public bool IsEmpty => Values.All(value => string.IsNullOrWhiteSpace(value));
 
-    public static FormAnswer FromText(string? text) => new() { Values = text is null ? [] : [text] };
+    /// <summary>
+    /// Whether a checkbox answer is ticked: <c>true</c> for <c>true</c> or <c>on</c>, <c>false</c> for nothing posted
+    /// or an empty value, and null for anything else.
+    /// </summary>
+    public bool? IsChecked
+    {
+        get
+        {
+            if (Values.Count == 0)
+            {
+                return false;
+            }
+            if (Values.Count > 1)
+            {
+                return null;
+            }
+            var value = Values[0];
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+            return value is "true" or "on" ? true : null;
+        }
+    }
 
-    public static FormAnswer FromValues(params string[] values) => new() { Values = values };
+    /// <summary>The answer with one text, or with no values for null.</summary>
+    public static FormAnswer FromText(string? text) => new(text is null ? [] : [text]);
 
-    public static implicit operator FormAnswer(string? text) => FromText(text);
+    public bool Equals(FormAnswer? other) =>
+        other is not null && Values.SequenceEqual(other.Values, StringComparer.Ordinal);
 
-    public static implicit operator FormAnswer(string[] values) => FromValues(values);
+    public override bool Equals(object? obj) => obj is FormAnswer other && Equals(other);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        foreach (var value in Values)
+        {
+            hash.Add(value, StringComparer.Ordinal);
+        }
+        return hash.ToHashCode();
+    }
 }
 
 /// <summary>
 /// What a check of an answer gets beside the input and its answer: the visitor's locale and the messages in it.
+/// It always has messages.
 /// </summary>
 public sealed record FormCheckContext
 {
-    public FormCheckContext()
+    public FormCheckContext(string? locale, FormMessages messages)
     {
-    }
-
-    public FormCheckContext(string? locale, FormMessages? messages = null)
-    {
+        ArgumentNullException.ThrowIfNull(messages);
         Locale = string.IsNullOrWhiteSpace(locale) ? FormMessages.EnglishLocale : locale;
-        Messages = messages ?? FormMessages.English;
+        Messages = messages;
     }
 
     /// <summary>The visitor's locale, such as <c>nb</c> or <c>sv</c>.</summary>
-    public string Locale { get; init; } = FormMessages.EnglishLocale;
+    public string Locale { get; init; }
 
     /// <summary>The messages in the visitor's language, with English as the fallback.</summary>
-    public FormMessages Messages { get; init; } = FormMessages.English;
+    public FormMessages Messages { get; init; }
 }
