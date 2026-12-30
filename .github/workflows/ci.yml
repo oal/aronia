@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ inputs.jobs }}
   cancel-in-progress: true
 
 jobs:
@@ -65,8 +65,7 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 26
-          cache: pnpm
+          node-version: 26 # no pnpm cache: the gate drops PNPM_HOME, so pnpm's store is not where the action looks, and it fails the job
 
       - name: Gate
         timeout-minutes: 160 # under the job's, so that a step that hangs fails and its logs are kept

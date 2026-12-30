@@ -722,7 +722,7 @@ test("a gate is refused on a branch of its own, and one waits for another whatev
   const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
   const run = async (args, env = {}) => {
     const out = capture(), err = capture();
-    const result = await runCli(args, { root: repo, env, stdout: out.stream, stderr: err.stream, versions, sharedDir: shared });
+    const result = await runCli(args, { root: repo, env, stdout: out.stream, stderr: err.stream, versions, sharedDir: shared, logsDir: path.join(aux, "logs") });
     return { result, out: out.text, err: err.text };
   };
   execFileSync("git", ["checkout", "-q", "-b", "feat/x"], { cwd: repo });
@@ -743,6 +743,12 @@ test("a gate is refused on a branch of its own, and one waits for another whatev
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(second, null);
   assert.match(said.join(""), /one full gate \(last taken by gate\/a in \/one/);
+  // Named steps don't wait for it, nightly's or not (the step itself fails: this repository has no such file).
+  for (const mode of [[], ["--nightly"]]) {
+    const named = await run([...mode, "--only", "gate-tests"]);
+    assert.equal(named.result.exitCode, 1, named.err);
+    assert.match(named.out, /^FAIL   step=gate-tests/m);
+  }
   first.release();
   await waiting;
   second.release();
