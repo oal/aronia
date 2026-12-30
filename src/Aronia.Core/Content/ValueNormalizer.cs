@@ -392,7 +392,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
         var kind = kindValue.GetValue<string>();
         if (kind == "external")
         {
-            CheckKeys(field, pointer, link, ["kind", "href", "url"]);
+            CheckKeys(field, pointer, link, LinkRules.FieldExternalKeys);
             var href = link["href"] is JsonValue h && h.GetValueKind() == JsonValueKind.String ? Stega.Unmark(h.GetValue<string>()) : null;
             if (string.IsNullOrWhiteSpace(href) || !RichTextValidator.IsSafeHref(href) || href.Contains('\0', StringComparison.Ordinal))
             {
@@ -404,7 +404,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
         {
             throw FieldValues.Invalid(field, pointer + "/kind", "must have a link kind of \"internal\" or \"external\"");
         }
-        CheckKeys(field, pointer, link, ["kind", "ref", "anchor", "query", "url", "locale"]);
+        CheckKeys(field, pointer, link, LinkRules.FieldInternalKeys);
         var reference = ParseReference(link["ref"])
             ?? throw FieldValues.Invalid(field, pointer + "/ref", "must have an internal link \"ref\" with the target entry's \"id\"");
         References.Add(new PendingReference(reference, pointer + "/ref", field.Key, ReferenceKind.Link, null, field.Required));
