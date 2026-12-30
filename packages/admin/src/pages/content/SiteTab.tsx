@@ -67,6 +67,8 @@ function SitePages({ model, site, shown, onPick }: { model: FormModel; site: str
   const setKeys = useCallback((next: SetStateAction<ReadonlySet<Key> | null>) => setBySite((all) => ({ ...all, [site]: typeof next === "function" ? next(all[site] ?? null) : next })), [site]);
   const memory = useRef<TreeMemory>({ folded: new Set(), revealed: null, inView: null });
   const mine = staged?.id === openId ? staged : null;
+  // An article or a file is open, and has no place among the pages.
+  const elsewhere = mine !== null && model.types.get(mine.type)?.tree !== true;
   useSavedRow(scope, mine, shown);
   return (
     <div className="site-pages">
@@ -79,7 +81,7 @@ function SitePages({ model, site, shown, onPick }: { model: FormModel; site: str
       {checking ? (
         <Loading label={t("common.loading")} />
       ) : (
-        <PageTree model={model} scope={scope} variant="panel" expansion={{ keys: bySite[site] ?? null, set: setKeys }} memory={memory.current} openId={openId} keepLocale={mine?.locale ?? null} shown={shown} onPick={onPick} />
+        <PageTree model={model} scope={scope} variant="panel" expansion={{ keys: bySite[site] ?? null, set: setKeys }} memory={memory.current} openId={elsewhere ? null : openId} openRead={mine !== null} keepLocale={mine?.locale ?? null} shown={shown} onPick={onPick} />
       )}
     </div>
   );

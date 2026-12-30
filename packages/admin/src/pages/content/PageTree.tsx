@@ -77,6 +77,8 @@ export interface PageTreeProps {
   memory?: TreeMemory;
   /** The entry on the stage. */
   openId?: string | null;
+  /** Whether it is known to be a page of the tree: the tree isn't asked for its place before that, since an article has none. */
+  openRead?: boolean;
   /** The locale the page on the stage is in: a page picked opens in it where it has it. */
   keepLocale?: string | null;
   /** Whether the tree can be seen: hidden, it reads nothing and says nothing. */
@@ -91,7 +93,7 @@ export function PageTree(props: PageTreeProps) {
   return <TreeOf key={`${site}|${changeset ?? ""}|${locale ?? ""}|${props.root ?? ""}`} {...props} />;
 }
 
-function TreeOf({ model, scope, variant, expansion, root = null, memory: given, openId = null, keepLocale = null, shown = true, onPick }: PageTreeProps) {
+function TreeOf({ model, scope, variant, expansion, root = null, memory: given, openId = null, openRead = true, keepLocale = null, shown = true, onPick }: PageTreeProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -448,6 +450,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
   const [toShow, setToShow] = useState<string | null>(null);
   useEffect(() => {
     if (!panel || !shown || revealed.current === openId) return;
+    if (openId !== null && !openRead && !store.node(openId)) return;
     revealed.current = openId;
     if (openId === null) {
       store.release("stage");
@@ -463,7 +466,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
       if (closed.length > 0) setExpanded((keys) => (closed.every((id) => keys.has(id)) ? keys : new Set([...keys, ...closed])));
       if (fresh) setToShow(openId);
     });
-  }, [panel, shown, openId, store, setExpanded, memory]);
+  }, [panel, shown, openId, openRead, store, setExpanded, memory]);
   // Moved by someone else under a folded page, it shows again; under one the person folded, that page's row says so.
   const above = panel && openId !== null ? store.above(openId) : [];
   const toOpen = above.filter((id) => !expanded.has(id) && !memory.folded.has(id)).join(" ");

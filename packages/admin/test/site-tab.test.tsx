@@ -59,6 +59,8 @@ function show(handler: Handler, path: string, options: { staged?: Staged; title?
 }
 
 const tree = () => screen.findByTestId("panel-tree");
+/** What the stage says of a page of the large site. */
+const onStage = (title: string): { staged: Staged; title: string } => ({ staged: { id: big(title), type: "landingPage", site: "main", locale: "en", status: "published", title }, title });
 const row = (name: string) => within(screen.getByTestId("panel-tree")).getByRole("row", { name: new RegExp(`^${name}(,|$)`) });
 const findRow = async (name: string) => within(await tree()).findByRole("row", { name: new RegExp(`^${name}(,|$)`) });
 const titles = () => within(screen.getByTestId("panel-tree")).getAllByRole("row").map((r) => r.querySelector(".tree-title, .tree-status-text")?.textContent);
@@ -102,7 +104,7 @@ describe("the panel's page tree", () => {
   });
 
   it("finds the page on the stage wherever it is: the pages above it open, the page marked, no whole level read", async () => {
-    const { h } = show(bigSiteHost(), `/entries/${big("Harbour branch")}`);
+    const { h } = show(bigSiteHost(), `/entries/${big("Harbour branch")}`, onStage("Harbour branch"));
     const open = await findRow("Harbour branch");
     await waitFor(() => expect(open.getAttribute("aria-current")).toBe("page"));
     expect(row("Visit us").getAttribute("aria-expanded")).toBe("true");
@@ -117,7 +119,7 @@ describe("the panel's page tree", () => {
   });
 
   it("follows a page opened some other way, and leaves what the person folded folded", async () => {
-    show(bigSiteHost(), `/entries/${big("Harbour branch")}`, { other: big("Photographs") });
+    const { stage } = show(bigSiteHost(), `/entries/${big("Harbour branch")}`, { ...onStage("Harbour branch"), other: big("Photographs") });
     await findRow("Harbour branch");
     fireEvent.click(within(row("Branches")).getByRole("button", { name: /^Show the pages under/ }));
     await waitFor(() => expect(row("Branches").getAttribute("aria-expanded")).toBe("false"));
@@ -127,6 +129,8 @@ describe("the panel's page tree", () => {
     await settle();
     expect(row("Branches").getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(screen.getByRole("link", { name: "Elsewhere" }));
+    const next = onStage("Photographs");
+    stage(next.staged, next.title);
     const photographs = await findRow("Photographs");
     await waitFor(() => expect(photographs.getAttribute("aria-current")).toBe("page"));
     expect(row("Branches").getAttribute("aria-expanded")).toBe("false");
@@ -134,7 +138,7 @@ describe("the panel's page tree", () => {
   });
 
   it("shows the start of a long section, its edits, the open page and the way to the rest", async () => {
-    const { h } = show(bigSiteHost(), `/entries/${big("Reading list 1200")}`);
+    const { h } = show(bigSiteHost(), `/entries/${big("Reading list 1200")}`, onStage("Reading list 1200"));
     await findRow("Reading list 1200");
     const shown = titles().filter((t) => t?.startsWith("Reading list "));
     expect(shown).toHaveLength(42);
@@ -383,7 +387,7 @@ describe("what the panel's tree says after a change", () => {
     const about = site.add("About", site.home);
     site.add("Staff", about);
     const story = site.add("Story", news);
-    const { queries } = show(site.handler(), `/entries/${story}`);
+    const { queries } = show(site.handler(), `/entries/${story}`, { staged: { id: story, type: "landingPage", site: "main", locale: "en", status: "published", title: "Story" }, title: "Story" });
     await waitFor(async () => expect((await findRow("Story")).getAttribute("aria-current")).toBe("page"));
     expect(row("About").getAttribute("aria-expanded")).toBe("false");
     site.at("Story").parent = about;
@@ -415,6 +419,16 @@ describe("Also on the site", () => {
     expect(within(also).queryAllByRole("link").filter((l) => l.hasAttribute("aria-current"))).toHaveLength(1);
     // All changesets are in Today.
     expect(screen.queryByRole("link", { name: "Changesets" })).toBeNull();
+  });
+
+  it("doesn't look among the pages for an article that is open, before or after it is read", async () => {
+    const id = "0195f3b0-0000-7000-8000-0000000000a1";
+    const { h, stage } = show(libraryHost(), `/entries/${id}`);
+    await findRow("Volunteer with us");
+    await settle();
+    stage({ id, type: "article", site: null, locale: "en", status: "published", title: "Five books for a rainy weekend" }, "Five books for a rainy weekend");
+    await settle();
+    expect(treeCalls(h).filter((c) => url(c).searchParams.get("root") === id)).toEqual([]);
   });
 
   it("unfolds the menus for one that is open", async () => {
