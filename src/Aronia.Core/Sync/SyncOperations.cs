@@ -1631,7 +1631,7 @@ internal static class SyncApplier
             {
                 var round = new List<SyncConflict>();
                 rounds.Add(round);
-                var queue = new Queue<(Guid Entry, string Detail)>([(bad, DetailOf(ex.Problem))]);
+                var queue = new Queue<(Guid Entry, string Detail)>([(bad, SetAsideDetail(ex.Problem))]);
                 while (queue.TryDequeue(out var next))
                 {
                     if (!setAside.Add(next.Entry))
@@ -1693,11 +1693,15 @@ internal static class SyncApplier
         return new SyncResult(row.Name, row.Direction == SyncDirections.Pull ? "pulled" : "pushed", changeset.Id, [], aside, true) { Cursor = row.Cursor, DryRun = ctx.DryRun };
     }
 
-    /// <summary>A problem's detail, or when it has none, its errors' messages as the core's field rules write them.</summary>
-    private static string DetailOf(Problem problem) =>
-        problem.Detail ?? (problem.Errors.Count > 0
-            ? string.Join(" ", problem.Errors.Select(e => e.Message + (e.Locale is null ? "" : $" in '{e.Locale}'") + "."))
-            : problem.Title);
+    /// <summary>
+    /// Why a sync sets an entry aside, and that this entry alone is left out: it comes again when it changes at the source,
+    /// or with <c>--reset</c>.
+    /// </summary>
+    private static string SetAsideDetail(Problem problem)
+    {
+        var why = problem.Code == ProblemCode.Internal ? problem.Title : ProblemText.Detail(problem);
+        return $"{why.TrimEnd('.')}. It was set aside and comes again when it changes at the source or with --reset.";
+    }
 
     private static async ValueTask<SyncResult> WaitingAsync(OperationContext ctx, SyncSourceRow row, Guid id, CancellationToken ct)
     {

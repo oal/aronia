@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -13,6 +14,7 @@ using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
 using Aronia.Operations.Tokens;
 using Aronia.Problems;
+using Aronia.Storage;
 using Aronia.Sync;
 using Aronia.TestStorage;
 using Aronia.Testing;
@@ -253,6 +255,55 @@ public sealed class ThrowingBioCheck : IValidator<Author>
     }
 }
 
+/// <summary>A check with two distinct problems at one invariant matched-item field.</summary>
+public sealed class TwoProblemsFormCheck(CheckProbe probe) : IValidator<Form>
+{
+    public IEnumerable<ValidationProblem> Validate(Form value, ValidationContext context, CancellationToken cancellationToken)
+    {
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("two-problems-form");
+        yield return new ValidationProblem("/fields/inputs/1/fields/name", new LocalizedText("Must be unique.", "Må være unik."))
+        {
+            Detail = "It is used twice.",
+        };
+        yield return new ValidationProblem("/fields/inputs/1/fields/name", new LocalizedText("Must be lower case.", "Må være små bokstaver."));
+    }
+}
+
+/// <summary>A second check with a problem at the same invariant matched-item field.</summary>
+public sealed class ExtraFormNameCheck(CheckProbe probe) : IValidator<Form>
+{
+    public IEnumerable<ValidationProblem> Validate(Form value, ValidationContext context, CancellationToken cancellationToken)
+    {
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("extra-form-name");
+        yield return new ValidationProblem("/fields/inputs/1/fields/name", new LocalizedText("The name is reserved.", "Navnet er reservert."));
+    }
+}
+
+/// <summary>A check with two distinct problems at one field on a type without languages.</summary>
+public sealed class TwoProblemsLandingPageCheck(CheckProbe probe) : IValidator<LandingPage>
+{
+    public IEnumerable<ValidationProblem> Validate(LandingPage value, ValidationContext context, CancellationToken cancellationToken)
+    {
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("two-problems-page");
+        yield return new ValidationProblem("/fields/heading", new LocalizedText("The heading must be unique.", "Overskriften må være unik."));
+        yield return new ValidationProblem("/fields/heading", new LocalizedText("The heading must be lower case.", "Overskriften må være små bokstaver."));
+    }
+}
+
+/// <summary>A second check with a problem at the same heading field.</summary>
+public sealed class ExtraLandingPageCheck(CheckProbe probe) : IValidator<LandingPage>
+{
+    public IEnumerable<ValidationProblem> Validate(LandingPage value, ValidationContext context, CancellationToken cancellationToken)
+    {
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("extra-page");
+        yield return new ValidationProblem("/fields/heading", new LocalizedText("The heading is reserved.", "Overskriften er reservert."));
+    }
+}
+
 /// <summary>A scoped service a publish check depends on, to prove a check is resolved from a scope per validation.</summary>
 public sealed class ScopedCheckDependency : IDisposable
 {
@@ -377,6 +428,11 @@ public sealed class PublishCheckTests
     private static readonly Guid PlanNamespace = new("9c0e5b3a-2d1f-4a6b-8c7d-3e2f1a0b9c8d");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private sealed class DbFailure(string message, string sqlState) : DbException(message)
+    {
+        public override string? SqlState => sqlState;
+    }
 
     private sealed class Logs(LogLevel minimum = LogLevel.Warning) : ILoggerProvider, ILogger
     {
@@ -839,7 +895,55 @@ public sealed class PublishCheckTests
         Assert.Equal("internal", (string?)listed["problem"]!["code"]);
 
         Assert.Contains(logs.Messages, m => m.Contains("FormInputNameCheck", StringComparison.Ordinal) && m.Contains("InvalidOperationException", StringComparison.Ordinal));
+        Assert.Contains(logs.Messages, m => m.Contains("FormInputNameCheck", StringComparison.Ordinal) && m.Contains(" at ", StringComparison.Ordinal));
         Assert.DoesNotContain(logs.Messages, m => m.Contains("secret-content-value", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_unexpected_check_error_logs_its_stack_trace_and_sqlstate_without_its_message()
+    {
+        var logs = new Logs();
+        await using var host = await StartAsync(cms => cms.AddFormChecks(), logs);
+        var probe = Probe(host);
+        var form = await CreateFormAsync(host, Input("a", "A", "email"));
+        probe.Throw = new DbFailure("secret-sql-message", "23505");
+
+        var refused = (await PublishFormAsync(host, form)).Problem(HttpStatusCode.InternalServerError, "internal", null!);
+        Assert.Equal("The entry couldn't be checked", (string?)refused["title"]);
+        var logged = Assert.Single(logs.Messages, m => m.Contains("FormInputNameCheck", StringComparison.Ordinal));
+        Assert.Contains("DbFailure", logged, StringComparison.Ordinal);
+        Assert.Contains("23505", logged, StringComparison.Ordinal);
+        Assert.Contains(" at ", logged, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-sql-message", logged, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_unexpected_scheduled_publish_failure_logs_its_stack_trace_and_sqlstate_without_its_message()
+    {
+        var faults = new FaultyStorage.Faults();
+        var logs = new Logs();
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>();
+            cms.Services.AddSingleton<IStorage>(sp => new FaultyStorage(TestDb.StorageOf(sp), faults));
+            cms.Services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
+            cms.Services.AddSingleton<ILoggerProvider>(logs);
+        });
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var changeset = await Cs.CreateAsync(host, "Fails alone");
+        (await Cs.PatchAsync(host, page, changeset, new JsonObject { ["heading"] = "Changed" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") }))
+            .Expect(HttpStatusCode.OK);
+        faults.NextCommit = new DbFailure("secret-commit-message", "40001");
+
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await RunDueAsync(host);
+
+        var logged = Assert.Single(logs.Messages, m => m.Contains("DbFailure", StringComparison.Ordinal));
+        Assert.Contains("40001", logged, StringComparison.Ordinal);
+        Assert.Contains(" at ", logged, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-commit-message", logged, StringComparison.Ordinal);
+        Assert.Equal(1, await ChangesetValueAsync(host, changeset, "attempts"));
     }
 
     [Theory]
@@ -1523,7 +1627,7 @@ public sealed class PublishCheckTests
             var conflict = Assert.Single(conflicts);
             Assert.Equal(Guid.Parse(bad), (Guid)conflict["entry"]!);
             Assert.Equal("invalid", (string?)conflict["reason"]);
-            Assert.Equal("A publish check threw an error, so nothing was published.", (string?)conflict["detail"]);
+            Assert.Equal("The entry couldn't be checked. It was set aside and comes again when it changes at the source or with --reset.", (string?)conflict["detail"]);
             Assert.DoesNotContain("secret-check-throw-value", conflict.ToJsonString(), StringComparison.Ordinal);
             (await target.Query.GetJson($"entries/{good}?site=docs&locale=en")).Expect(HttpStatusCode.OK);
             (await target.Query.GetJson($"entries/{bad}?site=docs&locale=en")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
@@ -1660,5 +1764,74 @@ public sealed class PublishCheckTests
         Assert.Contains("The heading is the same as the summary.", problem.Detail, StringComparison.Ordinal);
         Assert.Contains(problem.Errors, e => e.Pointer == "/fields/heading" && e.Code == "checkFailed" && e.Message == "The heading repeats the summary");
         Assert.DoesNotContain(problem.Errors, e => e.Message == EntryLoader.WithheldText);
+    }
+
+    [Fact]
+    public async Task Checks_keep_distinct_problems_at_one_invariant_pointer_and_language()
+    {
+        await using var host = await StartAsync(cms => cms
+            .AddValidator<Form, TwoProblemsFormCheck>()
+            .AddValidator<Form, ExtraFormNameCheck>());
+        var probe = Probe(host);
+        var form = await CreateFormAsync(host, Input("a", "A"), Input("b", "B"));
+        (await AddLocaleAsync(host, form, "nb", new JsonObject
+        {
+            ["title"] = "Skjema",
+            ["inputs"] = new JsonArray(Input("a", "A"), Input("b", "B")),
+        })).Expect(HttpStatusCode.Created);
+
+        var refused = (await PublishFormAsync(host, form)).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        var errors = refused["errors"]!.AsArray().OfType<JsonObject>()
+            .Select(e => ((string?)e["pointer"], (string?)e["message"], (string?)e["locale"])).ToList();
+        Assert.Equal([
+            ("/fields/inputs/1/fields/name", "Must be unique.", null),
+            ("/fields/inputs/1/fields/name", "Must be lower case.", null),
+            ("/fields/inputs/1/fields/name", "The name is reserved.", null),
+        ], errors);
+        Assert.Equal("Must be unique. Must be lower case. The name is reserved.", (string?)refused["detail"]);
+        Assert.DoesNotContain("..", (string?)refused["detail"], StringComparison.Ordinal);
+        Assert.Equal(2, probe.Ran.Count(r => r == "two-problems-form"));
+        Assert.Equal(2, probe.Ran.Count(r => r == "extra-form-name"));
+    }
+
+    [Fact]
+    public async Task Checks_keep_distinct_problems_at_one_field_on_a_type_without_languages()
+    {
+        await using var host = await StartAsync(cms => cms
+            .AddValidator<LandingPage, TwoProblemsLandingPageCheck>()
+            .AddValidator<LandingPage, ExtraLandingPageCheck>());
+        var probe = Probe(host);
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+
+        var refused = (await host.Authoring.PostJson($"entries/{page}/publish", new JsonObject()))
+            .Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        var errors = refused["errors"]!.AsArray().OfType<JsonObject>()
+            .Select(e => ((string?)e["pointer"], (string?)e["message"], (string?)e["locale"])).ToList();
+        Assert.Equal([
+            ("/fields/heading", "The heading must be unique.", null),
+            ("/fields/heading", "The heading must be lower case.", null),
+            ("/fields/heading", "The heading is reserved.", null),
+        ], errors);
+        Assert.Equal("The heading must be unique. The heading must be lower case. The heading is reserved.", (string?)refused["detail"]);
+        Assert.DoesNotContain("..", (string?)refused["detail"], StringComparison.Ordinal);
+        Assert.Equal(1, probe.Ran.Count(r => r == "two-problems-page"));
+        Assert.Equal(1, probe.Ran.Count(r => r == "extra-page"));
+    }
+
+    [Fact]
+    public async Task A_key_pointer_is_invariant_across_languages()
+    {
+        await using var host = await StartAsync(cms => cms.AddFormChecks());
+        var probe = Probe(host);
+        var form = await CreateFormAsync(host, Input("a", "A", "email"));
+        (await AddLocaleAsync(host, form, "nb", new JsonObject
+        {
+            ["title"] = "Skjema",
+            ["inputs"] = new JsonArray(Input("a", "A", "email")),
+        })).Expect(HttpStatusCode.Created);
+        probe.Pointer = "/fields/inputs/0/key";
+        var refused = (await PublishFormAsync(host, form)).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(refused, "/fields/inputs/0/key", null, "The pointer check reported a problem");
+        Assert.Equal(2, probe.Calls.Count);
     }
 }

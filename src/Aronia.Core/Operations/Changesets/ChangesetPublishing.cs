@@ -498,7 +498,7 @@ internal static class ChangesetPublishing
     private static ProblemException BreaksScheduled(ChangesetRow changeset, Problem problem, bool plan)
     {
         var at = ScheduledFor(changeset);
-        var cause = DetailOf(problem);
+        var cause = ProblemText.Detail(problem);
         var refusal = Fail.Validation(ValidationReason.BreaksScheduled, "The change would break a scheduled changeset",
             plan
                 ? $"With the schema plan's routes, the changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, couldn't publish when it comes due: {cause}"
@@ -517,12 +517,6 @@ internal static class ChangesetPublishing
         var repeated = new ProblemException(refusal.Problem with { EntryType = problem.EntryType, EntrySite = problem.EntrySite }) { Entry = refusal.Entry };
         return problem.EntrySite is { } site ? Routing.InSite(site, repeated) : repeated;
     }
-
-    /// <summary>A problem's detail, or when it has none, its errors' messages as the core's field rules write them.</summary>
-    private static string DetailOf(Problem problem) =>
-        problem.Detail ?? (problem.Errors.Count > 0
-            ? string.Join(" ", problem.Errors.Select(e => e.Message + (e.Locale is null ? "" : $" in '{e.Locale}'") + "."))
-            : problem.Title);
 
     /// <summary>
     /// The future state at a scheduled position: what is published now, with every valid scheduled changeset due before

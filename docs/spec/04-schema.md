@@ -374,16 +374,16 @@ All three layers are in the domain core, so every surface enforces them; layers 
 2. **Type validators:** `IValidator<Article>`, registered with `cms.AddValidator<TEntry, TValidator>()` and resolved
    from a DI scope per publish validation. A check runs synchronously in the publish's transaction, without a
    database session, on typed live values after the core's checks: per live language, or once with
-   `ValidationContext.Locale` null without localized fields. Cancellation stops it. Problems have a field pointer
-   (else `/entry`), a `LocalizedText` title, optional detail and hint, reason `checkFailed`, and name the entry and
-   language (none without variants); an invariant pointer (the invariant part or an `[Invariant]` item field) is
-   reported once with no language; at most 100 per check and language. Error text is English; `title` has both
-   languages. Each error carries its own detail and hint; the problem fills them from its one error, or builds detail
-   from the titles with several. A throw refuses internally, logged without values or exception text; a scheduled
+   `ValidationContext.Locale` null without localized fields. Cancellation stops it. Problems have a pointer (else
+   `/entry`), a `LocalizedText` title, optional detail and hint, reason `checkFailed`, entry and language (none without
+   variants); invariant pointers (the invariant part or an `[Invariant]` item field) have no language and later
+   languages skip them once that check reported them; at most 100 per check and language. Error text is English;
+   `title` has both languages. Each error carries its detail and hint; the problem fills them from one error, or builds
+   detail from titles with several. A throw refuses internally, logged without values or exception text; a scheduled
    changeset retries it, then fails after five attempts.
    - Typed values omit retired fields, and what is inside them, at every level; anything unreadable is internal,
      logged without content. Repeating a validator for the same entry type does nothing; one class registered for
-     several matching entry types runs once per concrete type, through the registration added first.
+     several matching entry types runs once per concrete type, by the first registration.
    - A check runs on direct, changeset, scheduled, plan and sync publishes and whenever publishing is validated ahead
      (`changesets.validate`, scheduling, dry runs, simulation), not on save, unpublish, end-time changes or another
      entry. Languages not made live aren't checked; no-variant types are checked once. Checks across entries need

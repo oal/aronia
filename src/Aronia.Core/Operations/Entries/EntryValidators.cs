@@ -61,7 +61,7 @@ internal sealed class ValidationScope(IServiceScopeFactory? scopeFactory, ILogge
             }
             catch (Exception ex)
             {
-                logger.LogError("Disposing publish check scope failed with {Error}", ex.GetType().Name);
+                logger.LogError("Disposing publish check scope failed with {Error}", ProblemLog.Describe(ex));
             }
         }
     }
@@ -208,7 +208,11 @@ internal sealed partial class EntryValidators
         var provider = scope.Services;
         var errors = new List<ProblemError>();
         ValidationProblem? singleProblem = null;
-        var seen = new HashSet<(string Pointer, string Locale, string Message)>();
+        var invariantReported = new List<HashSet<string>>();
+        foreach (var _ in check.Registrations)
+        {
+            invariantReported.Add(new HashSet<string>(StringComparer.Ordinal));
+        }
         foreach (var locale in locales)
         {
             ct.ThrowIfCancellationRequested();
@@ -234,7 +238,7 @@ internal sealed partial class EntryValidators
             }
             catch (Exception ex)
             {
-                LogReadFailed(_logger, after.Entry.Id, type.Key, locale ?? "invariant", ex.GetType().Name);
+                LogReadFailed(_logger, after.Entry.Id, type.Key, locale ?? "invariant", ProblemLog.Describe(ex));
                 throw Internal(after.Entry.Id, "The entry's values couldn't be read for a publish check, so nothing was published.");
             }
             // A pointer may name a computed field too: the document carries its value beside the stored fields.
@@ -246,9 +250,12 @@ internal sealed partial class EntryValidators
             }
             var errorLocale = type.HasVariants ? locale : null;
             var context = new ValidationContext(after.Entry.Id, errorLocale);
-            foreach (var registration in check.Registrations)
+            for (var r = 0; r < check.Registrations.Length; r++)
             {
+                var registration = check.Registrations[r];
                 var count = 0;
+                var seen = new HashSet<(string Pointer, string Message)>();
+                var seenInvariant = new HashSet<string>(StringComparer.Ordinal);
                 ct.ThrowIfCancellationRequested();
                 try
                 {
@@ -262,15 +269,25 @@ internal sealed partial class EntryValidators
                         count++;
                         var pointer = InFields(pointerFields, problem.Pointer) ? problem.Pointer : EntryPointer;
                         var invariant = IsInvariantPointer(type.Schema!, type, fields, pointer);
-                        var pointerLocale = invariant ? null : errorLocale;
                         var message = problem.Title.En;
-                        var key = invariant ? (pointer, "", "") : (pointer, pointerLocale ?? "", message);
-                        if (seen.Add(key))
+                        if (invariant && invariantReported[r].Contains(pointer))
                         {
+                            if (count >= MaxProblemsPerCheck)
+                            {
+                                break;
+                            }
+                            continue;
+                        }
+                        if (seen.Add((pointer, message)))
+                        {
+                            if (invariant)
+                            {
+                                seenInvariant.Add(pointer);
+                            }
                             errors.Add(new ProblemError(pointer, CheckFailed, message)
                             {
                                 Entry = after.Entry.Id,
-                                Locale = pointerLocale,
+                                Locale = invariant ? null : errorLocale,
                                 Title = problem.Title,
                                 Detail = problem.Detail,
                                 Hint = problem.Hint,
@@ -292,9 +309,10 @@ internal sealed partial class EntryValidators
                 }
                 catch (Exception ex)
                 {
-                    LogThrew(_logger, registration.ValidatorType.Name, after.Entry.Id, type.Key, errorLocale ?? "invariant", ex.GetType().Name);
+                    LogThrew(_logger, registration.ValidatorType.Name, after.Entry.Id, type.Key, errorLocale ?? "invariant", ProblemLog.Describe(ex));
                     throw Internal(after.Entry.Id, "A publish check threw an error, so nothing was published.");
                 }
+                invariantReported[r].UnionWith(seenInvariant);
             }
         }
         if (errors.Count == 0)
@@ -310,7 +328,7 @@ internal sealed partial class EntryValidators
         }
         else
         {
-            detail = string.Join(" ", errors.Select(e => e.Message + (e.Locale is null ? "" : $" in '{e.Locale}'") + "."));
+            detail = ProblemText.Sentences(errors);
             hint = null;
         }
         throw Fail.Validation(ValidationReason.CheckFailed, "The entry can't be published", detail, hint, errors);
@@ -365,6 +383,10 @@ internal sealed partial class EntryValidators
                     {
                         return child == MatchedContext.Invariant;
                     }
+                    if (Unescape(segments[i]) == "key")
+                    {
+                        return i + 1 == segments.Length && child is MatchedContext.Invariant or MatchedContext.MatchedItem;
+                    }
                     if (Unescape(segments[i]) != "fields" || item["fields"] is not JsonObject plainFields)
                     {
                         return false;
@@ -381,6 +403,10 @@ internal sealed partial class EntryValidators
                 }
                 case FieldKind.Component when node is JsonObject single:
                 {
+                    if (Unescape(segments[i]) == "key")
+                    {
+                        return i + 1 == segments.Length && child is MatchedContext.Invariant or MatchedContext.MatchedItem;
+                    }
                     if (Unescape(segments[i]) != "fields" || single["fields"] is not JsonObject componentFields || ComponentType(schema, single) is not { } componentSet)
                     {
                         return false;
@@ -406,6 +432,10 @@ internal sealed partial class EntryValidators
                     if (i == segments.Length)
                     {
                         return child == MatchedContext.Invariant;
+                    }
+                    if (Unescape(segments[i]) == "key")
+                    {
+                        return i + 1 == segments.Length && child is MatchedContext.Invariant or MatchedContext.MatchedItem;
                     }
                     if (Unescape(segments[i]) != "fields" || component["fields"] is not JsonObject componentFields || ComponentType(schema, component) is not { } componentSet)
                     {
@@ -521,11 +551,11 @@ internal sealed partial class EntryValidators
         return text.ToString();
     }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Publish check {Validator} for entry {Entry} of type {Type} in {Locale} threw {Error}")]
-    private static partial void LogThrew(ILogger logger, string validator, Guid entry, string type, string locale, string error);
+    [LoggerMessage(Level = LogLevel.Error, Message = "Publish check {Validator} for entry {Entry} of type {Type} in {Locale} threw {Failure}")]
+    private static partial void LogThrew(ILogger logger, string validator, Guid entry, string type, string locale, string failure);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Reading values for publish checks of entry {Entry} of type {Type} in {Locale} failed with {Error}")]
-    private static partial void LogReadFailed(ILogger logger, Guid entry, string type, string locale, string error);
+    [LoggerMessage(Level = LogLevel.Error, Message = "Reading values for publish checks of entry {Entry} of type {Type} in {Locale} failed with {Failure}")]
+    private static partial void LogReadFailed(ILogger logger, Guid entry, string type, string locale, string failure);
 
     private sealed class EmptyServices : IServiceProvider
     {
