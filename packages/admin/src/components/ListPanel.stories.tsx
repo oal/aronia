@@ -22,7 +22,7 @@ function Page() {
         }}
         count="4 in the list"
       >
-        <PanelSearch label="Search titles in this list" value={text} onChange={setText} />
+        <PanelSearch label="Search this list" value={text} onChange={setText} />
         <PanelChoice
           label="Show"
           value={show}

@@ -102,6 +102,7 @@ internal sealed partial class SqliteContentStore
         // The filters both kinds of rows share, on the entry's columns under an alias.
         string Entry(string row)
         {
+            var id = row == "e" ? "e.id" : $"{row}.entry_id";
             var conditions = new List<string> { $"{row}.lifecycle = {Param(Sql.Text(query.Deleted ? "deleted" : "active"))}" };
             if (query.Types is { } types)
             {
@@ -117,11 +118,11 @@ internal sealed partial class SqliteContentStore
             }
             if (query.Under is not null)
             {
-                conditions.Add($"{(row == "e" ? "e.id" : $"{row}.entry_id")} IN (SELECT u.entry_id FROM under u)");
+                conditions.Add($"{id} IN (SELECT u.entry_id FROM under u)");
             }
             if (query.PublishUntilFailed is { } failed)
             {
-                conditions.Add($"{(failed ? "" : "NOT ")}EXISTS (SELECT 1 FROM parts fp WHERE fp.entry_id = {row}.entry_id AND fp.publish_until IS NOT NULL AND fp.publish_until_failure IS NOT NULL)");
+                conditions.Add($"{(failed ? "" : "NOT ")}EXISTS (SELECT 1 FROM parts fp WHERE fp.entry_id = {id} AND fp.publish_until IS NOT NULL AND fp.publish_until_failure IS NOT NULL)");
             }
             return string.Join(" AND ", conditions);
         }

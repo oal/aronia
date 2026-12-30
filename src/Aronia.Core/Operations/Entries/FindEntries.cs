@@ -26,6 +26,9 @@ namespace Aronia.Operations.Entries;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record FindEntries : IOperation<EntryList>, IValidatableOperation
 {
+    /// <summary>The most characters of <see cref="Q"/>: room for a long title pasted whole, and a bound on the words each title is searched for.</summary>
+    internal const int MaxQuery = 500;
+
     /// <summary>Content type keys to include (all when empty).</summary>
     public IReadOnlyList<string>? Type { get; init; }
 
@@ -42,7 +45,9 @@ public sealed record FindEntries : IOperation<EntryList>, IValidatableOperation
     /// Words to find: an entry matches when one of its titles (in any locale, published or drafted) has them all, in any order, in any
     /// case and as parts of words, or when <c>entries.search</c> finds it by them in its <c>[Searchable]</c> fields (up to 200 characters;
     /// quoted phrases, <c>or</c> and <c>-word</c> as there; a new draft after the search indexer's interval). Deleted entries match by title alone.
+    /// At most 500 characters.
     /// </summary>
+    [MaxLength(MaxQuery)]
     public string? Q { get; init; }
 
     /// <summary>
@@ -371,11 +376,11 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
 
     /// <summary>
     /// What a title must have to be found by <paramref name="q"/>: each of its words somewhere, and a quoted phrase in one piece, as
-    /// LIKE patterns. A word with a hyphen before it, which the search index reads as one to leave out, must begin where the title has a space. Nothing without words.
+    /// LIKE patterns. Among other words, one with a hyphen before it, which the search index reads as one to leave out, must begin where the title has a space. Nothing without words.
     /// </summary>
     private static List<string> TitlePatterns(string q)
     {
-        var patterns = new List<string>();
+        var pieces = new List<(string Text, bool Quoted)>();
         var quoted = false;
         foreach (var part in q.Split('"'))
         {
@@ -383,13 +388,14 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             {
                 if (word.Length > 0)
                 {
-                    patterns.Add((!quoted && patterns.Count > 0 && word.Length > 1 && word[0] == '-' ? "% " : "%") + Escape(word) + "%");
+                    pieces.Add((word, quoted));
                 }
             }
             quoted = !quoted;
         }
         // The longest first: the fewest titles have it, and the others are only looked for in those.
-        return [.. patterns.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(p => p.Length)];
+        return [.. pieces.Select(p => (!p.Quoted && pieces.Count > 1 && p.Text.Length > 1 && p.Text[0] == '-' ? "% " : "%") + Escape(p.Text) + "%")
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(p => p.Length)];
     }
 
     /// <summary>

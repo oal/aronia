@@ -7,6 +7,7 @@ import { onlineManager } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { accessOf, axeViolations, fakeHost, openDrawer, problem, renderAt, sizeWindow, type Answer, type Call, type Handler, type Json } from "./harness.js";
+import { hasWords } from "../testing/fakeHost.js";
 
 // The panel stands open beside the page.
 beforeEach(() => sizeWindow());
@@ -662,6 +663,19 @@ describe("the asset picker", () => {
     await waitFor(() => expect(screen.queryByTestId("entry-picker")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(opener));
     expect(h.calls.some((c) => c.method === "PATCH")).toBe(false);
+  });
+
+  it("finds a picture by words of its title in any order", async () => {
+    const found = (call: Call) => libraryRows().filter((r) => hasWords((r as { title: string | null }).title, url(call).searchParams.get("q") ?? ""));
+    renderAt(`/admin/entries/${ARTICLE}`, pickerHost((call) => (pathOf(call) === `${BASE}/entries` && call.method === "GET" ? { status: 200, body: { items: found(call), next: null } } : undefined)));
+    const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
+    fireEvent.click(within(field).getByRole("button", { name: "Choose from Media…" }));
+    const picker = await screen.findByTestId("entry-picker");
+    const grid = await within(picker).findByTestId("asset-grid");
+    await within(grid).findByText("Annual report");
+    fireEvent.change(await within(picker).findByRole("searchbox", { name: "Search media" }), { target: { value: "dawn LAKE" } });
+    await waitFor(() => expect(within(picker).queryByText("Annual report")).toBeNull());
+    expect(within(picker).getByText("A lake at dawn")).toBeTruthy();
   });
 
   it("shows the pictures first where the window is narrow, with the filters over them", async () => {

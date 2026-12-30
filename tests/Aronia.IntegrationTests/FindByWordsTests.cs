@@ -1,12 +1,15 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Aronia.Identity;
 using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Operations.Entries;
+using Aronia.Postgres;
 using Aronia.Search;
 using Aronia.Storage;
+using Aronia.TestStorage;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -128,6 +131,7 @@ public sealed class FindByWordsTests
         await IndexAsync(host);
 
         Assert.Equal([rain], await FindAsync(host, "rain -hood"));
+        Assert.Equal([rain], await FindAsync(host, "-hood rain"));
         Assert.Equal([snow, rain, hood], await FindAsync(host, "rain or snow"));
         Assert.Equal([snow], await FindAsync(host, "\"keeper of the coat\""));
         Assert.Equal([odd], await FindAsync(host, "\"coat keeper"));
@@ -154,7 +158,115 @@ public sealed class FindByWordsTests
         var long1 = await MakeAsync("long", longTitle);
         Assert.Equal([long1], await FindAsync(host, string.Join("  ", Enumerable.Repeat(longTitle, 4))));
         Assert.Empty(await FindAsync(host, string.Concat(Enumerable.Repeat("coat ", 60)) + "zzz"));
-        Assert.Equal([], await FindAsync(host, string.Join(' ', Enumerable.Range(0, 500).Select(i => $"q{i}"))));
+        // As long as it may be, and one more.
+        Assert.Empty(await FindAsync(host, string.Concat(Enumerable.Range(0, 100).Select(i => $"q{i:000} "))));
+        (await host.Authoring.GetJson("entries?q=" + new string('q', 501))).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+    }
+
+    [Fact]
+    public async Task Failed_end_times_are_found_in_a_changesets_view_too()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var failed = await Entries.CreateAndPublishAsync(host, Entries.Article("failed", "Harbour", author, parent: root));
+        var fine = await Entries.CreateAndPublishAsync(host, Entries.Article("fine", "Harbour light", author, parent: root));
+        await Database.ExecuteAsync(host, TestDb.Either(
+            "UPDATE aronia.parts SET publish_until = now(), publish_until_failure = '{}'::jsonb WHERE entry_id = $1::uuid AND locale = ''",
+            "UPDATE parts SET publish_until = '2026-01-01T00:00:00.000000Z', publish_until_failure = '{}' WHERE entry_id = $1 AND locale = ''"), Guid.Parse(failed));
+        var changeset = await Cs.CreateAsync(host, "Mine");
+        foreach (var held in new[] { false, true })
+        {
+            if (held)
+            {
+                (await Cs.PatchAsync(host, failed, changeset, Summary("in it"), "en")).Expect(HttpStatusCode.OK);
+                (await Cs.PatchAsync(host, fine, changeset, Summary("in it"), "en")).Expect(HttpStatusCode.OK);
+            }
+            foreach (var layer in new[] { "", $"&changeset={changeset}" })
+            {
+                foreach (var sort in new[] { "createdAt", "title", "-updatedAt" })
+                {
+                    Assert.Equal([failed], await FindAsync(host, "harbour", $"&publishUntilFailed=true&sort={sort}{layer}"));
+                    Assert.Equal([fine], await FindAsync(host, "harbour", $"&publishUntilFailed=false&sort={sort}{layer}"));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A list that doesn't fit in work_mem is searched from its start for each row that asks it, when the planner reads it as a
+    /// subquery it can't hash: with 120,000 drafts a search took minutes.
+    /// </summary>
+    [Fact]
+    public async Task No_long_list_is_read_again_for_each_row_where_work_mem_is_small()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres's query plans: SQLite looks an IN list up by an index it makes.");
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("live", "Harbour", author, parent: root));
+        (await Cs.PatchAsync(host, article, null, Summary("granite"), "en")).Expect(HttpStatusCode.OK);
+        var changeset = Guid.Parse(await Cs.CreateAsync(host, "Mine"));
+        await IndexAsync(host);
+        await using var connection = new NpgsqlConnection(host.ConnectionString + ";Search Path=aronia");
+        await connection.OpenAsync(Ct);
+        async Task<List<string>> ReadAsync(string sql, params NpgsqlParameter[] parameters)
+        {
+            await using var command = new NpgsqlCommand(sql, connection);
+            command.Parameters.AddRange(parameters);
+            var rows = new List<string>();
+            await using var reader = await command.ExecuteReaderAsync(Ct);
+            while (await reader.ReadAsync(Ct))
+            {
+                rows.Add(reader.GetString(0));
+            }
+            return rows;
+        }
+        await ReadAsync("SET session_replication_role = replica");
+        foreach (var table in new[] { "search_documents", "draft_documents", "draft_search_documents" })
+        {
+            var columns = await ReadAsync($"SELECT column_name::text FROM information_schema.columns WHERE table_schema = 'aronia' AND table_name = '{table}' AND is_generated = 'NEVER'");
+            await ReadAsync($"""
+                INSERT INTO {table} ({string.Join(", ", columns)})
+                SELECT {string.Join(", ", columns.Select(c => c == "entry_id" ? "('02000000-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid" : "t." + c))}
+                FROM {table} t, generate_series(1, 5000) n WHERE t.entry_id = '{article}'
+                """);
+            await ReadAsync($"ANALYZE {table}");
+        }
+        await ReadAsync("SET work_mem = '64kB'");
+
+        foreach (var sort in new[] { EntrySorts.CreatedAt, EntrySorts.UpdatedAt, EntrySorts.Title })
+        {
+            foreach (var layer in new Guid?[] { null, changeset })
+            {
+                var query = new EntryFindQuery(layer, 51)
+                {
+                    Types = ["article"],
+                    VariantTypes = ["article"],
+                    TitlePatterns = ["%harbour%"],
+                    EveryPattern = true,
+                    Words = ("harbour", ["en", "nb"]),
+                    Sort = sort,
+                    DefaultLocales = new Dictionary<string, string> { ["docs"] = "en" },
+                    SharedDefaultLocale = "en",
+                };
+                var text = string.Join('\n', await ReadAsync("EXPLAIN (FORMAT JSON) " + PostgresContentStore.FindSql(query), PostgresContentStore.FindParameters(query)));
+                Assert.Contains("CTE worded", text, StringComparison.Ordinal);
+                Look(JsonNode.Parse(text)![0]!["Plan"]!, null);
+
+                // What a subplan that isn't hashed reads, it reads for each row.
+                void Look(JsonNode node, string? within)
+                {
+                    if ((string?)node["Subplan Name"] is { } name)
+                    {
+                        within = name.StartsWith("SubPlan", StringComparison.Ordinal) && !text.Contains("hashed " + name, StringComparison.Ordinal) ? name : null;
+                    }
+                    Assert.False(within is not null && (double)node["Plan Rows"]! > 1000, $"{sort}, {layer}: {within} reads {node["Plan Rows"]} rows for each row\n{text}");
+                    foreach (var child in node["Plans"]?.AsArray() ?? [])
+                    {
+                        Look(child!, within);
+                    }
+                }
+            }
+        }
     }
 
     [Fact]

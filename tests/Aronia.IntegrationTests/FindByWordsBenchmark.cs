@@ -12,8 +12,8 @@ using Aronia.Testing;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// entries.find's <c>q</c> on either storage: a page of 50 among <c>ARONIA_PERF_ENTRIES</c> articles (default 2 000), a third of them
-/// with a shared draft, for words that match much, little and nothing. 500 are made through the API and indexed, and their rows are
+/// entries.find's <c>q</c> on either storage: a page of 50 among <c>ARONIA_PERF_ENTRIES</c> articles (default 2 000), one in
+/// <c>ARONIA_PERF_DRAFTED</c> (default 3) with a shared draft, for words that match much, little and nothing. 500 are made through the API and indexed, and their rows are
 /// copied under other ids until there are enough. Each search is timed at the store in turn with the same one of titles alone, in one piece (what
 /// <c>q</c> was before), so that what else the machine does slows both. Runs only with <c>ARONIA_PERF=1</c>.
 /// </summary>
@@ -30,16 +30,18 @@ public sealed class FindByWordsBenchmark(ITestOutputHelper output)
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to measure entries.find with words.");
         var count = int.Parse(Environment.GetEnvironmentVariable("ARONIA_PERF_ENTRIES") ?? "2000", CultureInfo.InvariantCulture);
+        var drafted = int.Parse(Environment.GetEnvironmentVariable("ARONIA_PERF_DRAFTED") ?? "3", CultureInfo.InvariantCulture);
         await using var host = await Hosts.StartAsync();
         var (author, root) = await Entries.DocsRootAsync(host);
         await Parallel.ForAsync(0, Made, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = Ct }, async (i, _) =>
         {
-            var article = Entries.Article($"story-{i}", $"The forgotten story {i} of {(i % 100 == 7 ? "lighthouse" : "harbour")} keepers", author, parent: root);
+            var place = i % 100 == 7 ? "lighthouse" : "harbour";
+            var article = Entries.Article($"story-{i}", $"The forgotten story {i} of {place} keepers", author, parent: root);
             article["fields"]!["summary"] = "A common summary" + (i % 100 == 9 ? " by Quincy" : "") + string.Concat(Enumerable.Range(0, 60).Select(w => $" word{(i * 31 + w * w * 7) % 3000}"));
             var id = await Entries.CreateAndPublishAsync(host, article);
-            if (i % 3 == 0)
+            if (i % drafted == 0)
             {
-                (await Cs.PatchAsync(host, id, null, new JsonObject { ["heading"] = $"The rewritten story {i} of harbour keepers" }, "en")).Expect(HttpStatusCode.OK);
+                (await Cs.PatchAsync(host, id, null, new JsonObject { ["heading"] = $"The rewritten story {i} of {place} keepers" }, "en")).Expect(HttpStatusCode.OK);
             }
         });
         await host.Services.GetRequiredService<SearchIndexer>().RebuildAsync(Ct);
@@ -48,7 +50,7 @@ public sealed class FindByWordsBenchmark(ITestOutputHelper output)
         var changeset = await Cs.CreateAsync(host, "Words");
 
         var report = new StringBuilder()
-            .AppendLine(CultureInfo.InvariantCulture, $"{(SqliteTestStorage.Selected ? "SQLite" : "Postgres")}, {count:N0} articles: ms (rows), titles alone → with words")
+            .AppendLine(CultureInfo.InvariantCulture, $"{(SqliteTestStorage.Selected ? "SQLite" : "Postgres")}, {count:N0} articles, one in {drafted} drafted: ms (rows), titles alone → with words")
             .AppendLine("| Search | newest first | last edit | title | last edit, in a changeset |").AppendLine("|---|---|---|---|---|");
         foreach (var (kind, q) in new[]
         {

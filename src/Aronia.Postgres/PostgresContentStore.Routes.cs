@@ -478,10 +478,18 @@ internal sealed partial class PostgresContentStore
         var text = (query.Sort == EntrySorts.Title ? 27 : 26) + (query.Under is null ? 0 : 2);
         var only = (query.Types is null ? "" : " AND s.type = ANY ($1)") + (query.ReadableSites is null ? "" : " AND (s.site_id IS NULL OR s.site_id = ANY ($23))");
         var (layer, shared) = query.Changeset is null ? ("$21", null) : ("$5", "$21");
-        var sides = words.Locales.SelectMany((_, i) => SearchSides(layer, shared, all: true).Select(side => $"""
-            SELECT s.entry_id FROM {side.From}
-            WHERE s.locale = ${text + 1 + i} AND s.tsv @@ websearch_to_tsquery({SearchSql.Config($"${text + 1 + i}")}, ${text}){only} AND {side.Where}
-            """));
+        var sides = words.Locales.SelectMany((_, i) => SearchSides(layer, shared).Select(side =>
+        {
+            var code = $"${text + 1 + i}";
+            var matches = $"FROM {side.From} WHERE s.locale = {code} AND s.tsv @@ websearch_to_tsquery({SearchSql.Config(code)}, ${text}){only}";
+            // Every match is read here, not the newest as in entries.search: taking the layer's drafts away as a set costs less than
+            // looking one up for each match, and sorts them where work_mem is too small to hash them.
+            return side.Drafted ? $"SELECT s.entry_id {matches} AND {side.Where}" : $"""
+                SELECT x.entry_id FROM (
+                    SELECT s.entry_id, s.locale, s.site_id {matches}
+                    EXCEPT SELECT dd.entry_id, dd.locale, dd.site_id FROM draft_documents dd WHERE dd.layer_id = {layer}) x
+                """;
+        }));
         return $"worded AS MATERIALIZED ({string.Join("\nUNION ALL\n", sides)}),\n";
     }
 

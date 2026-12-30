@@ -1385,7 +1385,7 @@ export const en = {
   "list.filtersSet": { one: "{count} filter set", other: "{count} filters set" },
   "list.findEverywhere": "Find “{text}” everywhere",
   "list.filtersFor": "Filters for {name}",
-  "list.search": "Search titles in this list",
+  "list.search": "Search this list",
   "list.show": "Show",
   "list.show.all": "Everything",
   "list.anyType": "Any type",
