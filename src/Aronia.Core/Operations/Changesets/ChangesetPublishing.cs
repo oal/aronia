@@ -70,12 +70,6 @@ internal static class ChangesetPublishing
                 : [.. published.Where(p => !p.IsInvariant && changes.Any(c => c.Kind == ChangeKinds.Unpublish && c.Locale == p.Locale))];
         var lifecycle = delete && !deleted ? "deleted" : restore && deleted ? "active" : loaded.Entry.Lifecycle;
         var activeAfter = lifecycle == "active" && (create ? null : loaded.Entry.CreatedIn) is null;
-        HashSet<string> liveLocales = activeAfter
-            ? loaded.AllParts
-                .Where(p => !unpublish.Any(u => u.Locale == p.Locale) && (p.Published is not null || publish.Any(pub => pub.Locale == p.Locale)))
-                .Select(p => p.Locale)
-                .ToHashSet(StringComparer.Ordinal)
-            : [];
         return new EntryPlan(loaded)
         {
             Publish = publish,
@@ -86,10 +80,12 @@ internal static class ChangesetPublishing
             // The loader put a recorded move in the layer's view of the placement.
             Move = loaded.Moved && !delete ? loaded.Placement : null,
             Visibility = !delete && loaded.VisibilityChange is { } visibility && visibility != loaded.Entry.Visibility ? visibility : null,
+            // A part's end time is kept even while the part is not live: an entry's next publish of that locale
+            // has it. Only parts the changeset unpublishes lose it.
             PublishUntilChanges = delete ? new Dictionary<string, DateTimeOffset?>() : changes
                 .Where(c => c.Kind == ChangeKinds.PublishUntil)
                 .GroupBy(c => c.Locale ?? PartRow.Invariant)
-                .Where(g => liveLocales.Contains(g.Key))
+                .Where(g => activeAfter && loaded.AllParts.Any(p => p.Locale == g.Key && !unpublish.Any(u => u.Locale == p.Locale)))
                 .ToDictionary(g => g.Key, g => EntryLoader.ParsePublishUntil(g.Last().Payload)),
         };
     }

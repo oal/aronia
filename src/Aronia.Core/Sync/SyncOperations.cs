@@ -1273,7 +1273,13 @@ internal static class SyncApplier
             {
                 result.Add(new SyncTimeChange(a.Item.Entry, null, a.Item.PublishUntil));
             }
-            foreach (var locale in (a.Item.Variants?.Keys ?? []).Order(StringComparer.Ordinal))
+            // End times belong to any variant, published or not: changed and cleared ones too.
+            var locales = (a.Item.Variants?.Keys ?? [])
+                .Concat(a.Item.VariantPublishUntil?.Keys ?? [])
+                .Concat(existing?.VariantPublishUntil?.Keys ?? [])
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal);
+            foreach (var locale in locales)
             {
                 var had = existing?.VariantPublishUntil?.TryGetValue(locale, out var previous) == true ? previous : (DateTimeOffset?)null;
                 var has = a.Item.VariantPublishUntil?.TryGetValue(locale, out var next) == true ? next : (DateTimeOffset?)null;
