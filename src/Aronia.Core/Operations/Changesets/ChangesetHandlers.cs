@@ -335,7 +335,10 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
             await DraftDiscards.PurgeCreatedAsync(ctx, entryId, changeset.Id, ct).ConfigureAwait(false);
             await DraftProjection.SyncDroppedAsync(ctx, loaded, ct).ConfigureAwait(false);
             await DiscardPendingBaseAsync(ctx, changeset, entryId, ct).ConfigureAwait(false);
-            ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id, new ChangesetEntryPayload(entryId, [null], null), AroniaJson.Context.ChangesetEntryPayload);
+            if (!ctx.SuppressChangesetEntryRemoved)
+            {
+                ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id, new ChangesetEntryPayload(entryId, [null], null), AroniaJson.Context.ChangesetEntryPayload);
+            }
             return await ViewAsync(ctx, changeset, ct).ConfigureAwait(false);
         }
 
@@ -352,8 +355,11 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
             await DiscardPendingBaseAsync(ctx, changeset, entryId, ct).ConfigureAwait(false);
         }
         await DraftProjection.RefreshAsync(ctx, entryId, ct).ConfigureAwait(false);
-        ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id,
-            new ChangesetEntryPayload(entryId, [.. parts.Select(p => p.IsInvariant ? null : p.Locale)], null), AroniaJson.Context.ChangesetEntryPayload);
+        if (!ctx.SuppressChangesetEntryRemoved)
+        {
+            ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id,
+                new ChangesetEntryPayload(entryId, [.. parts.Select(p => p.IsInvariant ? null : p.Locale)], null), AroniaJson.Context.ChangesetEntryPayload);
+        }
         return await ViewAsync(ctx, changeset, ct).ConfigureAwait(false);
     }
 

@@ -6,11 +6,18 @@
   separate step at the start of a call (`FinishAsync`), so the publishing pipeline takes its locks first. Tests run two
   hosts (`SyncTests`: the source with `listen: true`, the target configured with its URL and a `content:read` token);
   the source's feed trails its commits, so wait on `sync.changes` after the target's cursor before pulling.
-  Before the plan, the applier restores deleted entries in the changeset (`EntryLoader` lets a layer that
-  records an entry's restore draft it), forks parts unpublished here into it (`changesets.addEntry` from shared) and
-  removes the changeset's drafts of parts coming down; anything it writes before `PlanExecutor.ApplyAsync` comes after
-  `PlanExecutor.LockAsync`, and a settlement of a changeset a person published (`SettleAsync`) is written after the
-  page's locks too. `sync.fetchFiles` (`aronia sync files`, #196) fetches every blob that still falls through (`metadata.fallthrough`)
+  For an item whose entry is in the open changeset, compare with what the changeset has: the same is left alone (and
+  keeps an approval), a reviewer's change since sync wrote it is a conflict unless `--theirs`, and otherwise the whole
+  entry is taken out of the changeset first (drafts, recorded changes, pending base, projection, as `changesets.removeEntry`
+  does) and the item is handled from the published state. So a source that reverses or changes again what an open sync
+  holds is compared with what is published. An entry created in the changeset is written over while the source has it
+  live (only languages the source no longer has leave), and removed when the source no longer has it live, after the
+  page's own steps: whatever still refers to it or sits under it is set aside with a conflict. Before the plan, the
+  applier restores deleted entries in the changeset (`EntryLoader` lets a layer that records an entry's restore draft
+  it), forks parts unpublished here into it (`changesets.addEntry` from shared) and removes pending drafts the page
+  replaces; anything it writes before `PlanExecutor.ApplyAsync` comes after `PlanExecutor.LockAsync` and after every
+  entry, placement and changeset lock, and a settlement of a changeset a person published (`SettleAsync`) is written
+  after the page's locks too. `sync.fetchFiles` (`aronia sync files`, #196) fetches every blob that still falls through (`metadata.fallthrough`)
   and that its asset uses, a page a call: `FetchSyncFilesPreparer` reads the rows and fetches before the executor opens the
   transaction (`IOperationPreparer`, `OperationContext.Prepared`: slow work that writes no storage, once per call), and the handler
   only writes (touch, `removed_files` for a blob collected meanwhile, removing the metadata). A restricted asset's file is fetched

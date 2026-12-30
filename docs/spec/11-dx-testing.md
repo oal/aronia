@@ -935,10 +935,14 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     until the source publishes it, when it comes with its time; a time set in the target meanwhile is a conflict, as
     for a published language. For an entry that won't be live, the state is recorded with the hash, so a change made
     here since is a conflict. A changeset with no pending bases at all (published without waiting, or from before they
-    were recorded) gets the hash of what it published (its versions, `changeset_id`, and its other parts as they were
-    published then; M10-C2) for each entry. Pending bases keep only the state the comparison needs, not blob metadata
-    or a signed access, and go when the changeset settles (published, abandoned or failed). Agents confirm the publish
-    step with a dry run's token.
+    were recorded) has nothing sync wrote recorded: its entries keep their earlier bases, or none, and what it published
+    is not adopted. An entry in the open sync changeset that the source changes again is taken out of it and compared
+    with the published state, so a source that reverses a change, changes it again, deletes, unpublishes or clears an
+    end time gets the published state as its base. An entry created in the changeset is written over while the source
+    has it live, taking out only the languages the source no longer has; once the source no longer has it live it leaves
+    the changeset, after the page's own changes, and anything still referring to it or under it is set aside. Pending
+    bases keep only the state the comparison needs, not blob metadata or a signed access, and go when the changeset
+    settles (published, abandoned or failed). Agents confirm the publish step with a dry run's token.
   - **One bad entry doesn't stop a sync (M10-B2).** An incoming entry whose values wouldn't write here (they don't
     normalise for the model) or break a field rule publishing checks (a required value missing, a pattern, a length) is
     left out of the page and reported (`invalid`, with the reason); entries that refer to one left out (or to an
