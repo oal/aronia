@@ -416,7 +416,7 @@ for its changeset's current content hash only, after the last rejection or drop,
 approve: when a publish counts it, the stored approver is checked again (the same user row, enabled, still holding
 what approving it asks for every entry in it, and not an author with four-eyes on), so an approver deleted, disabled or demoted since gives no
 approval, and neither does an approval given with a token revoked since (revoking a session-bound token voids the
-approvals given with it: the credential may have been stolen; signing out only expires it and voids nothing; see [09](09-security.md#approvals)). The review view counts approvals the same way (an approval is current only while a publish would count it), and shows `in_review` for an `approved` changeset none of whose approvals counts any more. Unscheduling returns a changeset to `approved` when an approval of its content still counts, else to `open`.
+approvals given with it: the credential may have been stolen; signing out voids nothing; see [09](09-security.md#approvals)). The review view counts approvals the same way (an approval is current only while a publish would count it), and shows `in_review` for an `approved` changeset none of whose approvals counts any more. Unscheduling returns a changeset to `approved` when an approval of its content still counts, else to `open`.
 **Authors** are everyone who wrote to the changeset (its drafts or structural changes), recorded once per actor in
 `changeset_authors` when a write ends; an agent acts with its user's id, so an agent's writes count for that user; a
 checkpoint doesn't make anyone an author. `changesets.get` and `changesets.diff` carry the `review`: the last request,
@@ -734,7 +734,7 @@ relations.
   of, or those `locales` names. A differing part it leaves out gives a warning, because the changeset publishes without
   that change. A part the changeset unpublishes is skipped with a warning, and refused when the caller asked for it.
   The actor becomes the scheduler, so they need the rights scheduling asks to the whole changeset, and confirm it the
-  same way. A later scheduled changeset blocks the update only if the new content breaks it. Where approval is required, the changeset is validated at its time, leaves the schedule
+  same way. A later scheduled changeset blocks the update only if the new content breaks it. Where approval is required, it is validated at its time, leaves the schedule
   (refused if that breaks a later changeset) and goes to `in_review` with the time kept as `wantedPublishAt`. The
   worker never publishes at a wanted time. Edits and approvals keep it; scheduling, publishing, unscheduling or
   abandoning clears it.
@@ -790,7 +790,7 @@ relations.
   place.
 - Versions written under an older schema are read through the schema's upgrade rules (see
   [04 Schema](04-schema.md#reading-old-versions)). They are never rewritten in place.
-- **History:**
+- **Checkpoints and restore:**
   - **Checkpoints** are versions with `kind = checkpoint`: a full snapshot of a draft's view (its changed fields over
     what is published), with the draft's layer in `changeset_id` (null for the shared draft) and a `reason`. An
     explicit save (`drafts.checkpoint`, `POST /entries/{id}/checkpoints`, with an optional `note` of up to 500
