@@ -144,6 +144,15 @@ public sealed partial class FormSubmissions(
         {
             return null;
         }
+        // A form belongs to one site: a shared form or another site's form isn't available here.
+        await using (var read = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var head = (await read.Content.GetEntryHeadsAsync([request.Form], cancellationToken).ConfigureAwait(false)).GetValueOrDefault(request.Form);
+            if (head is null || !string.Equals(head.Type, "form", StringComparison.Ordinal) || !string.Equals(head.SiteId, request.Site, StringComparison.Ordinal))
+            {
+                return null;
+            }
+        }
         // An empty preview token is present but invalid, so it is unavailable and stores nothing.
         if (request.PreviewToken is { Length: 0 })
         {
