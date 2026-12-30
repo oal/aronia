@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Net;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
@@ -27,6 +26,9 @@ namespace Aronia.Razor.Tests;
 public sealed class PageDeadlineTests
 {
     private static readonly TimeSpan PageLimit = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>Real time, only to stop a test that hangs: far more than a busy machine needs.</summary>
+    private static readonly TimeSpan HangStop = TimeSpan.FromSeconds(60);
 
     private static Dictionary<string, string?> Production() => new(SiteHost.Public)
     {
@@ -62,7 +64,7 @@ public sealed class PageDeadlineTests
     }
 
     /// <summary>
-    /// Sends the request, waits until the read that hangs has been reached (the <paramref name="reached"/>th one), and only
+    /// Sends the request, waits until the read that hangs has been reached, and only
     /// then lets the page's time limit run out on the host's clock. A slow machine can no longer run out of time before
     /// the page gets to the read.
     /// </summary>
@@ -72,13 +74,13 @@ public sealed class PageDeadlineTests
         var request = host.GetAsync(path);
         await UntilAsync(() => hang.Reached > before);
         host.Clock.Advance(limit ?? PageLimit);
-        return await request;
+        return await request.WaitAsync(HangStop, TestContext.Current.CancellationToken);
     }
 
     /// <summary>Waits for something other requests do, with a bound that only stops a hang.</summary>
     private static async Task UntilAsync(Func<bool> done)
     {
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var stop = new CancellationTokenSource(HangStop);
         while (!done())
         {
             stop.Token.ThrowIfCancellationRequested();
@@ -86,16 +88,13 @@ public sealed class PageDeadlineTests
         }
     }
 
-    private static async Task AssertErrorPageAsync(Task<SiteHost.Reply> answering, Stopwatch started)
+    private static void AssertErrorPage(SiteHost.Reply reply)
     {
-        var reply = await answering;
-        started.Stop();
         Assert.Equal(HttpStatusCode.ServiceUnavailable, reply.Status);
         Assert.Equal("1", reply.Header("Retry-After"));
         Assert.Equal("no-store", reply.Header("Cache-Control"));
         Assert.Equal("nosniff", reply.Header("X-Content-Type-Options"));
         Assert.Contains("<h1>Something broke</h1>", reply.Text, StringComparison.Ordinal);
-        Assert.True(started.Elapsed < TimeSpan.FromSeconds(8), $"the answer took {started.Elapsed}");
     }
 
     [Fact]
@@ -105,11 +104,9 @@ public sealed class PageDeadlineTests
         await using var host = await ProductionAsync(hang);
         hang.Enabled = true;
 
-        var started = Stopwatch.StartNew();
         var reply = await GetUntilTheLimitAsync(host, hang, "/en/jam");
-        started.Stop();
 
-        await AssertErrorPageAsync(Task.FromResult(reply), started);
+        AssertErrorPage(reply);
         Assert.True(hang.Started.Task.IsCompleted, "the page read from the database");
         Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
 
@@ -128,16 +125,13 @@ public sealed class PageDeadlineTests
         await using var host = await ProductionAsync(hang);
         hang.Enabled = true;
 
-        var started = Stopwatch.StartNew();
         var cache = host.Services.GetRequiredService<PageCache>();
         var bothRequests = Task.WhenAll(
             Task.Run(() => host.GetAsync("/en/jam")),
             Task.Run(() => host.GetAsync("/en/jam")));
         await UntilAsync(() => hang.Reached >= 1 && cache.Waiting == 1);
         host.Clock.Advance(PageLimit);
-        var both = await bothRequests;
-        started.Stop();
-        Assert.True(started.Elapsed < TimeSpan.FromSeconds(8), $"the answers took {started.Elapsed}");
+        var both = await bothRequests.WaitAsync(HangStop, TestContext.Current.CancellationToken);
         foreach (var reply in both)
         {
             Assert.Equal(HttpStatusCode.ServiceUnavailable, reply.Status);
@@ -165,11 +159,9 @@ public sealed class PageDeadlineTests
         await using var host = await ProductionAsync(hang);
         hang.Enabled = true;
 
-        var started = Stopwatch.StartNew();
         var reply = await GetUntilTheLimitAsync(host, hang, "/en");
-        started.Stop();
 
-        await AssertErrorPageAsync(Task.FromResult(reply), started);
+        AssertErrorPage(reply);
         Assert.DoesNotContain("Hjem", reply.Text, StringComparison.Ordinal);
         Assert.True(hang.Started.Task.IsCompleted, "the template's own read was reached");
         Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
@@ -187,11 +179,9 @@ public sealed class PageDeadlineTests
         await using var host = await ProductionAsync(hang, more: SiteHost.Page("plain", "simple", "home", "Simple"));
         hang.Enabled = true;
 
-        var started = Stopwatch.StartNew();
         var reply = await GetUntilTheLimitAsync(host, hang, "/en/simple?layout-read");
-        started.Stop();
 
-        await AssertErrorPageAsync(Task.FromResult(reply), started);
+        AssertErrorPage(reply);
         Assert.True(hang.Started.Task.IsCompleted, "the layout's own read was reached");
         Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
     }
@@ -204,11 +194,9 @@ public sealed class PageDeadlineTests
             more: SiteHost.Page("story", "featured", "home", "Featured", "\"rank\": 9, \"feature\": { \"type\": \"banner\", \"key\": \"f\", \"fields\": { \"text\": \"Promo\" } }"));
         hang.Enabled = true;
 
-        var started = Stopwatch.StartNew();
         var reply = await GetUntilTheLimitAsync(host, hang, "/en/featured?component-read");
-        started.Stop();
 
-        await AssertErrorPageAsync(Task.FromResult(reply), started);
+        AssertErrorPage(reply);
         Assert.True(hang.Started.Task.IsCompleted, "the component view's own read was reached");
         Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
     }
@@ -221,11 +209,9 @@ public sealed class PageDeadlineTests
         await using var host = await ProductionAsync(hang, more: SiteHost.Page("plain", "find", "home", "Search"));
         hang.Enabled = true;
 
-        var started = Stopwatch.StartNew();
         var reply = await GetUntilTheLimitAsync(host, hang, "/en/find");
-        started.Stop();
 
-        await AssertErrorPageAsync(Task.FromResult(reply), started);
+        AssertErrorPage(reply);
         Assert.True(hang.Started.Task.IsCompleted, "the search was reached");
         Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
     }
@@ -237,10 +223,8 @@ public sealed class PageDeadlineTests
         await using var host = await ProductionAsync(hang);
         hang.Enabled = true;
 
-        var started = Stopwatch.StartNew();
         var reply = await GetUntilTheLimitAsync(host, hang, "/en?caught");
-        started.Stop();
-        await AssertErrorPageAsync(Task.FromResult(reply), started);
+        AssertErrorPage(reply);
         Assert.Equal("no-store", reply.Header("Cache-Control"));
         Assert.Null(reply.Header("X-Aronia-Cache"));
         Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
@@ -255,18 +239,16 @@ public sealed class PageDeadlineTests
         await using var site = await cms.StartReplicaAsync(new Dictionary<string, string?> { ["Aronia:Roles"] = "site" });
         hang.Enabled = true;
 
-        var started = Stopwatch.StartNew();
         var reply = await GetUntilTheLimitAsync(site, hang, "/en");
-        started.Stop();
 
-        await AssertErrorPageAsync(Task.FromResult(reply), started);
+        AssertErrorPage(reply);
         Assert.DoesNotContain("Hjem", reply.Text, StringComparison.Ordinal);
         Assert.True(site.Services.GetRequiredService<HostInfo>().SiteOnly);
         Assert.Equal(0, site.Services.GetRequiredService<PageCache>().Count);
     }
 
     [Fact]
-    public async Task A_write_lock_held_on_the_SQLite_file_only_checks_that_the_page_ends()
+    public async Task A_write_lock_held_on_the_SQLite_file_does_not_hold_a_page()
     {
         Assert.SkipUnless(SqliteTestStorage.Selected, "A file lock held by another connection is the SQLite storage's own case.");
         var hang = new HangSwitch();
@@ -280,13 +262,9 @@ public sealed class PageDeadlineTests
             await begin.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         }
 
-        var started = Stopwatch.StartNew();
-        var reply = await host.GetAsync("/en/jam");
-        started.Stop();
-        Assert.True(started.Elapsed < TimeSpan.FromSeconds(8), $"the answer took {started.Elapsed}");
-        // WAL lets a reader read beside a writer (a 200), and if the exclusive lock blocks it, the page's
-        // 300 ms limit answers the error page (503). Either way, never a hang.
-        Assert.True(reply.Status is HttpStatusCode.OK or HttpStatusCode.ServiceUnavailable, $"status {reply.Status}");
+        // WAL lets a reader read beside a writer.
+        var reply = await host.GetAsync("/en/jam").WaitAsync(HangStop, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, reply.Status);
     }
 
     [Fact]
@@ -311,7 +289,6 @@ public sealed class PageDeadlineTests
                 more: SiteHost.Page("plain", "simple", "home", "Simple"));
             hang.Enabled = true;
 
-            var started = Stopwatch.StartNew();
             // raw == 0: the template's own query given SiteRequest.CancellationToken. raw == 1: an app's own wait given
             // it, whose OperationCanceledException Blazor ignores and the page finishes rendering after the limit.
             SiteHost.Reply reply;
@@ -327,13 +304,12 @@ public sealed class PageDeadlineTests
                     return Task.CompletedTask;
                 };
                 var request = host.GetAsync("/en/simple?raw-token");
-                await rendering.Task.WaitAsync(TestContext.Current.CancellationToken);
+                await rendering.Task.WaitAsync(HangStop, TestContext.Current.CancellationToken);
                 host.Clock.Advance(PageLimit);
-                reply = await request;
+                reply = await request.WaitAsync(HangStop, TestContext.Current.CancellationToken);
             }
-            started.Stop();
 
-            await AssertErrorPageAsync(Task.FromResult(reply), started);
+            AssertErrorPage(reply);
             Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
 
             hang.Enabled = false;
@@ -493,13 +469,15 @@ public sealed class PageDeadlineTests
         await using var host = await seeded.RestartAsync(Production());
         hang.Enabled = true;
         // With no page limit a read is bounded only by the database driver's own timeouts: it starts and is not
-        // answered at a page limit, then the test releases the read by turning the hang off.
+        // answered however long it takes, then the test releases the read by turning the hang off.
         var request = host.GetAsync("/en/jam");
-        await Task.WhenAny(hang.Started.Task, Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
-        Assert.True(hang.Started.Task.IsCompleted, "the page read from the database");
+        await UntilAsync(() => hang.Reached > 0);
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.False(request.IsCompleted, "the page was answered before the read was");
         hang.Enabled = false;
         hang.Release();
-        var reply = await request;
+        var reply = await request.WaitAsync(HangStop, TestContext.Current.CancellationToken);
         // Never the page limit's 503 with Retry-After.
         Assert.True(reply.Status is HttpStatusCode.OK or HttpStatusCode.InternalServerError, $"status {reply.Status}");
     }

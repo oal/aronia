@@ -1232,17 +1232,19 @@ test("e2e-template holds a machine lock per part: the same part waits, another p
     }
   };
   const holderStarted = path.join(aux, "holder-started"), holderRelease = path.join(aux, "holder-release");
-  const waiterStarted = path.join(aux, "waiter-started"), waiterAcquired = path.join(aux, "waiter-acquired");
+  const waiterAcquired = path.join(aux, "waiter-acquired");
   const holder = spawn("bash", ["-c", 'source "$PREFIX"; touch "$HOLDER_STARTED"; while [[ ! -e "$HOLDER_RELEASE" ]]; do sleep 0.05; done'], {
     env: { ...env("razor"), HOLDER_STARTED: holderStarted, HOLDER_RELEASE: holderRelease }, stdio: "ignore",
   });
   t.after(() => holder.kill("SIGKILL"));
   await waitFor(() => fs.existsSync(holderStarted), "the razor holder to take its lock");
-  const waiter = spawn("bash", ["-c", 'touch "$WAITER_STARTED"; source "$PREFIX"; touch "$WAITER_ACQUIRED"'], {
-    env: { ...env("razor"), WAITER_STARTED: waiterStarted, WAITER_ACQUIRED: waiterAcquired }, stdio: "ignore",
+  const waiter = spawn("bash", ["-c", 'source "$PREFIX"; touch "$WAITER_ACQUIRED"'], {
+    env: { ...env("razor"), WAITER_ACQUIRED: waiterAcquired }, stdio: ["ignore", "pipe", "ignore"],
   });
+  let waiting = "";
+  waiter.stdout.on("data", (data) => { waiting += data; });
   t.after(() => waiter.kill("SIGKILL"));
-  await waitFor(() => fs.existsSync(waiterStarted), "the second razor run to start");
+  await waitFor(() => waiting.includes("Waiting for another run of the razor part"), "the second razor run to wait");
   assert.equal(fs.existsSync(waiterAcquired), false, "a second run of the same part took the lock while the first held it");
   const other = spawnSync("bash", ["-c", 'source "$PREFIX"; echo other-ok'], {
     env: env("astro"), encoding: "utf8", timeout: 10000,
@@ -1298,6 +1300,49 @@ test("e2e-template's lock is released when a run ends, fails or is killed and le
   await checkReleased("razor", "normal");
   await checkReleased("razor", "fail");
   await checkReleased("razor", "kill");
+});
+
+test("e2e-template's lock lasts until cleanup is done when the whole process group is stopped", async (t) => {
+  const aux = tempDir(t), prefix = templatePrefix(aux), lockDir = path.join(aux, "locks");
+  const waitUntil = async (check, what) => {
+    const until = Date.now() + 15000;
+    while (!check()) {
+      if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+  await Promise.all(["SIGTERM", "SIGINT", "SIGHUP"].map(async (signal, i) => {
+    const part = ["razor", "astro", "tanstack"][i], file = (name) => path.join(aux, `${name}-${part}`);
+    const free = () => spawnSync("flock", ["-n", path.join(lockDir, `${part}.lock`), "true"]).status === 0;
+    const run = spawn("bash", ["-c", `source "$PREFIX"
+trap 'touch "$CLEANING"; while [[ ! -e "$FINISH" ]]; do sleep 0.05; done' EXIT
+trap 'exit 1' HUP INT TERM
+touch "$STARTED"; while :; do sleep 0.05; done`], {
+      env: { ...process.env, PREFIX: prefix.file, ARONIA_E2E_TPL_LOCK_DIR: lockDir, ARONIA_E2E_TPL_ONLY: part, HOME: prefix.home,
+        STARTED: file("started"), CLEANING: file("cleaning"), FINISH: file("finish") },
+      stdio: "ignore", detached: true,
+    });
+    t.after(() => { try { process.kill(-run.pid, "SIGKILL"); } catch { /* gone */ } });
+    await waitUntil(() => fs.existsSync(file("started")), `the ${part} run to start`);
+    process.kill(-run.pid, signal);
+    await waitUntil(() => fs.existsSync(file("cleaning")), `the ${part} run to clean up after ${signal}`);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(free(), false, `the lock of ${part} was free before cleanup was done after ${signal}`);
+    fs.writeFileSync(file("finish"), "");
+    await waitUntil(free, `the lock of ${part} after ${signal}`);
+  }));
+});
+
+test("e2e-template: a whole run on SQLite waits for a whole run on Postgres, which has the same ports", async (t) => {
+  const aux = tempDir(t), prefix = templatePrefix(aux), lockDir = path.join(aux, "locks");
+  const lock = path.join(lockDir, "tanstack.lock");
+  fs.mkdirSync(lockDir, { recursive: true });
+  const held = spawnSync("flock", [lock, "bash", "-c", 'timeout 3 bash -c \'source "$PREFIX"\'; echo "status $?"'], {
+    env: { ...process.env, PREFIX: prefix.file, ARONIA_E2E_TPL_LOCK_DIR: lockDir, ARONIA_E2E_TPL_ONLY: "", ARONIA_E2E_STORAGE: "sqlite", HOME: prefix.home },
+    encoding: "utf8", timeout: 20000,
+  });
+  assert.match(held.stdout, /Waiting for another run of the tanstack part/);
+  assert.match(held.stdout, /status 124/);
 });
 
 test("other E2E scripts refuse a busy port before setting their cleanup trap", async (t) => {

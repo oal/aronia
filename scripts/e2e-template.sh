@@ -50,8 +50,8 @@
 # 20180), the production servers' (5182, and 5183 for a stand-in CMS) and aronia dev's Postgres servers' (25432 to 25435, the dashboard's port
 # and 10252 to 10255: below 32768, where Linux takes the ports of outgoing connections from) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD,ASTRO}_PORT move them, and
 # ARONIA_E2E_TPL_{VOLUME,ASTRO_VOLUME,RAZOR_VOLUME,DEV_CONTAINER,ASTRO_CONTAINER,RAZOR_CONTAINER,BLOG_CONTAINER} name its volumes and containers. A part's
-# default ports are its own (from 6180 and 15180, a block of 10 each; on SQLite 100 higher). One run of a part at a time,
-# on each database, runs on a machine (it waits for another on a flock in ARONIA_E2E_TPL_LOCK_DIR, default
+# default ports are its own (from 6180 and 15180, a block of 10 each; on SQLite 100 higher). One run of a part at a time
+# runs on a machine, a single part on SQLite beside the one on Postgres (it waits for another on a flock in ARONIA_E2E_TPL_LOCK_DIR, default
 # ${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/aronia-e2e-template).
 # ARONIA_E2E_SKIP_TESTS=1 skips the project's
 # tests. ARONIA_E2E_TPL_PLAYWRIGHT is the folder playwright-core and headless Chromium are installed into once (default
@@ -90,13 +90,15 @@ uses() { local pass; for pass in "${SELECTED[@]}"; do [[ "$pass" == $1 ]] && ret
 # containers, volumes and ports. A background holder keeps the lock descriptors until this script exits,
 # so the script closes them before starting any child, and no child (an Aspire helper, say) can keep the
 # lock after the run ends or is killed. The lock file stays (removing it could let a waiter and a new run
-# hold different files). A run on SQLite has its own ports and folder and no containers, so it has its own lock:
-# the gate runs the razor part on both databases at once.
+# hold different files). The holder ignores the signals that stop a run, because a stopped gate signals the whole
+# process group, and the lock has to last until this script has cleaned up. A single part on SQLite has its own ports
+# and folder and no containers, so it has its own lock: the gate runs the razor part on both databases at once. A whole
+# run has the same ports and folder on both.
 LOCK_DIR="${ARONIA_E2E_TPL_LOCK_DIR:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/aronia-e2e-template}"
 mkdir -p "$LOCK_DIR"
 LOCK_FDS=()
 for part in "${SELECTED_PARTS[@]}"; do
-  if [[ "${ARONIA_E2E_STORAGE:-postgres}" == sqlite ]]; then part+="-sqlite"; fi
+  if [[ -n "$ONLY" && "$STORAGE" == sqlite ]]; then part+="-sqlite"; fi
   exec {lock_fd}>"$LOCK_DIR/$part.lock"
   if ! flock -n "$lock_fd"; then
     echo "Waiting for another run of the $part part..."
@@ -104,7 +106,7 @@ for part in "${SELECTED_PARTS[@]}"; do
   fi
   LOCK_FDS+=("$lock_fd")
 done
-tail -f --pid=$$ /dev/null </dev/null >/dev/null 2>&1 &
+(trap '' HUP INT TERM; exec tail -f --pid=$$ /dev/null) </dev/null >/dev/null 2>&1 &
 for lock_fd in "${LOCK_FDS[@]}"; do
   eval "exec $lock_fd>&-"
 done
