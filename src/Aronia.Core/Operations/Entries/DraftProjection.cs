@@ -510,6 +510,12 @@ internal static class DraftProjection
                 {
                     inputs[id] = input;
                 }
+                else
+                {
+                    // The entry went between the two reads: there is no document to project from its empty light input.
+                    inputs.Remove(id);
+                    keep[id] = [];
+                }
             }
         }
         bool Dropped(Guid entry, Guid layer) => !keep[entry].Contains(layer == ChangesetRules.SharedLayer ? null : layer);
