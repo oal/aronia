@@ -16,4 +16,4 @@
   names its slot (M14-A2: `aronia-preview-slot` on fetches, `aronia_slot` on full-page loads, `?slot=` on the stream;
   `installSlotTransport`, `requestedPreviewSlot`); an adapter reads the session with `previewSessionOfRequest` (or
   passes the slot to `previewSessionOf`), never from the selector cookie alone, which is only the fallback.
-- A browser replaces the text node when the text is cleared (with a `<br>`) and adds nodes for a new line, so an edit keeps a snapshot of the region's children, never the original node.
+- A browser replaces the text node when the text is cleared (with a `<br>`) and adds nodes for a new line, so an edit's guard must snapshot and watch all of the region's children, not only the original text node (`InPlaceEdit` still keeps `this.node` and restores `this.children` when the edit ends).

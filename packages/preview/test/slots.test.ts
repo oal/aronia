@@ -315,8 +315,8 @@ describe("a preview reload under way when an edit starts", () => {
     const stops = vi.fn();
     (w as unknown as { stop: () => void }).stop = stops;
     const replaced: string[] = [];
-    vi.spyOn(w.location, "replace").mockImplementation((url: string | URL) => void replaced.push(String(url)));
-    return { w, doc: w.document as unknown as Document, stops, replaced };
+    const replace = vi.spyOn(w.location, "replace").mockImplementation((url: string | URL) => void replaced.push(String(url)));
+    return { w, doc: w.document as unknown as Document, stops, replaced, replace };
   };
 
   it("is stopped once by an edit, and the reload runs again after it", async () => {
@@ -350,6 +350,64 @@ describe("a preview reload under way when an edit starts", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(refreshes).toBe(2);
     expect(replaced).toHaveLength(2);
+    stop();
+    await w.happyDOM.close();
+  });
+
+  it("clears a reload marker when a beforeunload handler cancels the navigation", async () => {
+    vi.useFakeTimers();
+    const { w, doc, stops, replaced } = reloadingFrame();
+    const { FakeSource } = fakeSource();
+    let refreshes = 0;
+    const stop = startPreviewBridge({
+      refresh: () => {
+        refreshes++;
+      },
+      debounceMs: 0,
+      document: doc,
+      EventSource: FakeSource,
+    });
+    reloadPreview(doc);
+    expect(replaced).toHaveLength(1);
+    // The page stays (a beforeunload handler cancelled the navigation): a later edit must not stop a reload that isn't there.
+    w.dispatchEvent(new w.Event("beforeunload"));
+    const release = holdRefreshes(doc);
+    expect(stops).not.toHaveBeenCalled();
+    release();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(refreshes).toBe(0);
+    // A reload that does start is still stopped by an edit.
+    reloadPreview(doc);
+    const releaseLater = holdRefreshes(doc);
+    expect(stops).toHaveBeenCalledTimes(1);
+    releaseLater();
+    stop();
+    await w.happyDOM.close();
+  });
+
+  it("clears a reload marker when the navigation fails to start", async () => {
+    vi.useFakeTimers();
+    const { w, doc, stops, replace } = reloadingFrame();
+    const { FakeSource } = fakeSource();
+    let refreshes = 0;
+    const stop = startPreviewBridge({
+      refresh: () => {
+        refreshes++;
+      },
+      debounceMs: 0,
+      document: doc,
+      EventSource: FakeSource,
+    });
+    const failure = new Error("no navigation");
+    replace.mockImplementationOnce(() => {
+      throw failure;
+    });
+    expect(() => reloadPreview(doc)).toThrow(failure);
+    const release = holdRefreshes(doc);
+    expect(stops).not.toHaveBeenCalled();
+    release();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(refreshes).toBe(0);
     stop();
     await w.happyDOM.close();
   });

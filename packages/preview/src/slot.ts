@@ -210,12 +210,37 @@ function reload(doc: Document | undefined, recorded: boolean): void {
   const state = readSlotState(win);
   const slot = state?.slot ?? null;
   const target = slot !== null ? withSlotParam(win.location.href, slot, undefined, state?.locale ?? null) : win.location.href;
-  if (recorded) reloading.add(win);
-  if (target === win.location.href) win.location.reload();
-  else win.location.replace(target);
+  if (recorded) markReload(win);
+  try {
+    if (target === win.location.href) win.location.reload();
+    else win.location.replace(target);
+  } catch (error) {
+    // The navigation never started: a later edit must not stop a reload that isn't there.
+    if (recorded) reloading.delete(win);
+    throw error;
+  }
 }
 
 const reloading = new WeakSet<Window>();
+const watching = new WeakSet<Window>();
+
+/**
+ * Notes that a reload under way on a window may be stopped by an edit starting meanwhile. Once the page is about to
+ * unload (or a `beforeunload` handler cancels it), the note goes: there is no longer a reload for a later edit to stop.
+ */
+function markReload(win: Window): void {
+  reloading.add(win);
+  if (watching.has(win)) return;
+  watching.add(win);
+  win.addEventListener(
+    "beforeunload",
+    () => {
+      reloading.delete(win);
+      watching.delete(win);
+    },
+    { once: true },
+  );
+}
 
 /**
  * Stops a preview reload that is under way, for an edit in place that starts meanwhile: the refresh runs again once the

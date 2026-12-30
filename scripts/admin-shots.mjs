@@ -3343,11 +3343,15 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
       releaseHeld(route);
     };
     await a.page.route(matcher, handler);
+    let waiting = null;
     const wait = () =>
-      Promise.race([
-        held,
-        new Promise((_, reject) => setTimeout(() => reject(new Error("the preview frame made no /_serverFn request to hold")), 30_000)),
-      ]);
+      (waiting ??= new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("the preview frame made no /_serverFn request to hold")), 30_000);
+        held.then((route) => {
+          clearTimeout(timer);
+          resolve(route);
+        });
+      }));
     const release = async () => {
       const route = await wait();
       done = true;

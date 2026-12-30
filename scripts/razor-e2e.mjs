@@ -431,10 +431,13 @@ async function preview() {
   await page.route(documentRoute, holdDocument);
   // A change in another field of the draft starts a reload; the heading stays as the page shows it.
   await author('PATCH', `entries/${entry}`, { locale: 'en', set: { kind: 'story' } });
-  const held = await Promise.race([
-    documentHeld,
-    new Promise((_, reject) => setTimeout(() => reject(new Error('the preview frame made no document request to hold')), 30_000)),
-  ]);
+  const held = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('the preview frame made no document request to hold')), 30_000);
+    documentHeld.then((route) => {
+      clearTimeout(timer);
+      resolve(route);
+    });
+  });
   await h1.dblclick();
   await site.locator('[data-aronia-editing]').waitFor({ timeout: 10_000 });
   await page.keyboard.press('Control+End');
