@@ -710,27 +710,31 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         await ListAsync("SELECT entry_id FROM sync_entries WHERE source = $1 AND conflict ORDER BY entry_id LIMIT $2", r => r.GetGuid(0), ct, Sql.Text(source), Sql.Int(limit))
             .ConfigureAwait(false);
 
-    public async ValueTask ReplaceSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<(Guid Entry, string Hash)> entries, CancellationToken ct)
+    public async ValueTask ReplaceSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<(Guid Entry, SyncBaseRow Base)> entries, CancellationToken ct)
     {
         await DeleteSyncPendingBasesAsync(source, ct).ConfigureAwait(false);
-        foreach (var (entry, hash) in entries)
+        foreach (var (entry, entryBase) in entries)
         {
             await WriteAsync("""
-                INSERT INTO sync_pending_bases (source, changeset_id, entry_id, hash) VALUES ($1, $2, $3, $4)
-                ON CONFLICT (source, changeset_id, entry_id) DO UPDATE SET hash = excluded.hash
-                """, ct, Sql.Text(source), Sql.Uuid(changeset), Sql.Uuid(entry), Sql.Text(hash)).ConfigureAwait(false);
+                INSERT INTO sync_pending_bases (source, changeset_id, entry_id, hash, state) VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (source, changeset_id, entry_id) DO UPDATE SET hash = excluded.hash, state = excluded.state
+                """, ct, Sql.Text(source), Sql.Uuid(changeset), Sql.Uuid(entry), Sql.Text(entryBase.Hash), Sql.Text(entryBase.State)).ConfigureAwait(false);
         }
     }
 
-    public async ValueTask<IReadOnlyDictionary<Guid, string>> GetSyncPendingBasesAsync(string source, Guid changeset, CancellationToken ct) =>
-        (await ListAsync("SELECT entry_id, hash FROM sync_pending_bases WHERE source = $1 AND changeset_id = $2", r => (r.GetGuid(0), r.GetString(1)), ct,
+    public async ValueTask<IReadOnlyDictionary<Guid, SyncBaseRow>> GetSyncPendingBasesAsync(string source, Guid changeset, CancellationToken ct) =>
+        (await ListAsync("SELECT entry_id, hash, state FROM sync_pending_bases WHERE source = $1 AND changeset_id = $2",
+            r => (r.GetGuid(0), new SyncBaseRow(r.GetString(1), r.GetText(2))), ct,
             Sql.Text(source), Sql.Uuid(changeset)).ConfigureAwait(false)).ToDictionary(r => r.Item1, r => r.Item2);
 
     public async ValueTask DeleteSyncPendingBasesAsync(string source, CancellationToken ct) =>
         await WriteAsync("DELETE FROM sync_pending_bases WHERE source = $1", ct, Sql.Text(source)).ConfigureAwait(false);
 
-    public async ValueTask ReplaceSyncStateTextAsync(string from, string to, CancellationToken ct) =>
+    public async ValueTask ReplaceSyncStateTextAsync(string from, string to, CancellationToken ct)
+    {
         await WriteAsync("UPDATE sync_entries SET state = replace(state, $1, $2) WHERE instr(state, $1) > 0", ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+        await WriteAsync("UPDATE sync_pending_bases SET state = replace(state, $1, $2) WHERE instr(state, $1) > 0", ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+    }
 
     public async ValueTask<(string Type, JsonObject? File, bool Restricted)?> GetPublishedFileAsync(Guid entryId, CancellationToken ct)
     {

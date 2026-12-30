@@ -270,6 +270,14 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
         ("changesets.publish", async () => ($"changesets/{await ChangesetAsync(await PageAsync())}/publish", null)),
         ("changesets.schedule", async () =>
             ($"changesets/{await ChangesetAsync(await PageAsync())}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddDays(1).ToString("O") })),
+        ("changesets.updateScheduled", async () =>
+        {
+            var page = await PageAsync();
+            var changeset = await ChangesetAsync(page);
+            (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddDays(1).ToString("O") })).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Newer shared draft" } })).Expect(HttpStatusCode.OK);
+            return ($"changesets/{changeset}/update-scheduled", new JsonObject { ["entries"] = new JsonArray(page) });
+        }),
         ("changesets.unschedule", async () =>
         {
             var changeset = await ChangesetAsync(await PageAsync());

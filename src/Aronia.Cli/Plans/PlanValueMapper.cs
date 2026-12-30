@@ -233,7 +233,7 @@ internal sealed class PlanValueMapper
                 case "object":
                     return NormalizeFields(state, obj, _rules.ObjectFields(field.Object), fromPlan, record);
                 case "link" when IsLinkLike(obj):
-                    return NormalizeLink(state, obj, fromPlan, record);
+                    return NormalizeLink(state, obj, fromPlan, record, richText: false);
                 case "blob":
                     return NormalizeBlob(state, obj, fromPlan, record);
             }
@@ -396,7 +396,7 @@ internal sealed class PlanValueMapper
         }
         if (node is JsonObject link && IsLinkLike(link))
         {
-            return NormalizeLink(state, link, fromPlan, record);
+            return NormalizeLink(state, link, fromPlan, record, richText: true);
         }
         if (node is JsonObject obj)
         {
@@ -413,12 +413,23 @@ internal sealed class PlanValueMapper
         return Record(state, new JsonArray([.. ((JsonArray)node).Select(item => Expand(state, item, null, fromPlan, record))]), node, fromPlan, record);
     }
 
-    private JsonObject NormalizeLink(Call state, JsonObject link, bool fromPlan, bool record)
+    private JsonObject NormalizeLink(Call state, JsonObject link, bool fromPlan, bool record, bool richText)
     {
+        var kind = Text(link["kind"]);
         var result = new JsonObject();
         foreach (var (name, value) in link)
         {
-            if (name is "url" or "locale" || value is null)
+            if (LinkRules.DroppedOnWrite(richText, kind, name, value))
+            {
+                continue;
+            }
+            if (fromPlan && LinkRules.Refuses(richText, kind, name, value))
+            {
+                // Comparing ignores a null and an empty text, so what the host refuses becomes a number, which no stored link has.
+                result[name] = 0;
+                continue;
+            }
+            if (value is null)
             {
                 continue;
             }

@@ -68,6 +68,9 @@ public sealed record Schedule(int Slot) : Command;
 /// <summary>changesets.unschedule (reopens a scheduled or failed changeset).</summary>
 public sealed record Unschedule(int Slot) : Command;
 
+/// <summary>changesets.updateScheduled: the shared drafts of the named entry (-1: every entry of the changeset) taken in and the same time kept, optionally for named locales.</summary>
+public sealed record UpdateScheduled(int Slot, int Entry, IReadOnlyList<string>? Locales = null) : Command;
+
 /// <summary>Asks for a review of a changeset (M8-B2): validated as publishing would, then in review; content doesn't change.</summary>
 public sealed record RequestReview(int Slot) : Command;
 
@@ -249,6 +252,12 @@ public static class Programs
         (2, Gen.Select(Slot, Entry, (c, e) => (Command)new RestoreIn(c, e))),
         (2, Slot.Select(c => (Command)new Schedule(c))),
         (1, Slot.Select(c => (Command)new Unschedule(c))),
+        (2, Gen.Select(Slot, Gen.Int[-1, Entries - 1], Gen.Frequency(
+            (6, Gen.Const((IReadOnlyList<string>?)null)),
+            (2, Gen.Const((IReadOnlyList<string>?)["en"])),
+            (2, Gen.Const((IReadOnlyList<string>?)["nb"])),
+            (1, Gen.Const((IReadOnlyList<string>?)["invariant"])),
+            (1, Gen.Const((IReadOnlyList<string>?)["en", "nb"]))), (c, e, l) => (Command)new UpdateScheduled(c, e, l))),
         (1, Slot.Select(c => (Command)new RequestReview(c))),
         (1, Gen.Const((Command)new Tick())),
         (2, Gen.Select(Layer, Entry, Part, Gen.Int[0, 7], (c, e, p, i) => (Command)new RestoreVersion(c, e, p, i))),
@@ -392,6 +401,56 @@ public static class Programs
             new SetPublishUntil(0, 1, 0, 1800),
             new UnpublishIn(0, 1),
             new PublishChangeset(0),
+        ])),
+        // Updating what is scheduled: a shared draft merges into a scheduled changeset and the same time stays; then a shared
+        // draft that changes the same field differently is refused as a conflict.
+        (3, Gen.Const((Command[])
+        [
+            new Set(0, 0, 1, "heading", "Scheduled"),
+            new Set(0, 0, 0, "tagline", "Scheduled"),
+            new Schedule(0),
+            new Set(null, 0, 0, "sections", "f1"),
+            new UpdateScheduled(0, -1),
+            new Set(null, 0, 1, "heading", "Shared"),
+            new UpdateScheduled(0, 0),
+        ])),
+        (1, Gen.Const((Command[])
+        [
+            new Set(0, 0, 1, "heading", "Scheduled"),
+            new Schedule(0),
+            new Set(null, 0, 2, "heading", "Shared nb"),
+            new UpdateScheduled(0, -1),
+            new UpdateScheduled(0, -1, ["nb"]),
+        ])),
+        (1, Gen.Const((Command[])
+        [
+            new Set(0, 0, 1, "heading", "Scheduled"),
+            new Schedule(0),
+            new Set(null, 0, 0, "tagline", "Shared tagline"),
+            new UpdateScheduled(0, -1),
+            new UpdateScheduled(0, -1, ["invariant"]),
+        ])),
+        // A later scheduled changeset that depends on this one: updating this one stays scheduled, so it isn't refused.
+        (3, Gen.Const((Command[])
+        [
+            new Unpublish(1),
+            new Set(0, 1, 0, "tagline", "Back"),
+            new Set(0, 1, 1, "heading", "Back"),
+            new Schedule(0),
+            new SetTarget(1, 0, 1),
+            new Schedule(1),
+            new Set(null, 1, 1, "summary", "Shared"),
+            new UpdateScheduled(0, -1),
+        ])),
+        // New content that conflicts with a later changeset's draft breaks it: breaksScheduled.
+        (3, Gen.Const((Command[])
+        [
+            new Set(0, 0, 0, "sections", "f1"),
+            new Schedule(0),
+            new Set(1, 0, 0, "tagline", "Later"),
+            new Schedule(1),
+            new Set(null, 0, 0, "tagline", "Shared"),
+            new UpdateScheduled(0, -1),
         ])));
 
     /// <summary>
@@ -506,7 +565,7 @@ public static class Programs
         (1, RenameCommand),
         (1, Slot.Select(c => (Command)new CreateIn(c))));
 
-    private static bool TouchesSlots(Command c) => c is Schedule or Unschedule or PublishChangeset or AbandonChangeset or RequestReview or RenameChangeset;
+    private static bool TouchesSlots(Command c) => c is Schedule or Unschedule or UpdateScheduled or PublishChangeset or AbandonChangeset or RequestReview or RenameChangeset;
 
     /// <summary>
     /// A round: two to four commands at once (at most one schedule, so the due order is the order they were sent), a few

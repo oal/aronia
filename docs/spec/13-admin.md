@@ -1038,8 +1038,9 @@ and approval decisions still come from dry runs. The CLI and agents can use it t
 ### Choosing the language
 
 The UI language is the person's preference (`users.setPreferences`, stored on the user), else the browser's
-`Accept-Language` among the shipped languages, else English. Emails use the recipient's preference; an invitation
-uses the language it was sent in. Content locales are separate: the form's locale is the content's.
+in order (its `Accept-Language` on the host's pages, `navigator.languages` in the admin), with `no` and `nn`
+counted as `nb`, else English. Emails use
+the recipient's; an invitation the language it was sent in. The form's locale is the content's.
 
 - **Only the person sets their preference.** An agent acting for them reads it and is refused (`personRequired`) when it tries to set it. An actor without a stored user, such as a service token, has none
   (`preferences: null`) and is refused with `userRequired`.

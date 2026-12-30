@@ -319,7 +319,7 @@ public static partial class OpenApiDocument
                             },
                             ["entry"] = new JsonObject { ["type"] = "string", ["format"] = "uuid", ["description"] = "Publishing's field problems: the entry the field belongs to." },
                             ["locale"] = new JsonObject { ["type"] = "string", ["description"] = "Publishing's field problems: the variant's locale (none for a field of the invariant part). With a target: the locale the target isn't live in." },
-                            ["target"] = new JsonObject { ["type"] = "string", ["format"] = "uuid", ["description"] = "requiredRefNotLive and parentNotLive: the entry that must be live first, or be published with this one (entries.publish's with)." },
+                            ["target"] = new JsonObject { ["type"] = "string", ["format"] = "uuid", ["description"] = "requiredRefNotLive and parentNotLive: the entry that must be live first, or be published with this one (entries.publish's with). targetLanguageMissing: the entry that must get the language." },
                         },
                     },
                 },

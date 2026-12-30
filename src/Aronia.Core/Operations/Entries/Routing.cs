@@ -573,7 +573,11 @@ internal static class Routing
         }
     }
 
-    /// <summary>Text as a path segment: lowercase letters and digits, everything else a single hyphen.</summary>
+    /// <summary>
+    /// Text as a path segment: lowercase letters and digits, with the letters NFKD doesn't split written out (<c>æ</c>
+    /// as <c>ae</c>, <c>ø</c> as <c>o</c>, <c>ß</c> as <c>ss</c>, <c>đ</c> as <c>d</c>, <c>ł</c> as <c>l</c>,
+    /// <c>œ</c> as <c>oe</c>, <c>þ</c> as <c>th</c>, <c>ð</c> as <c>d</c>), everything else a single hyphen.
+    /// </summary>
     public static string? Slugify(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -583,7 +587,11 @@ internal static class Routing
         var result = new StringBuilder();
         foreach (var c in text.Normalize(NormalizationForm.FormKD).ToLowerInvariant())
         {
-            if (c is >= 'a' and <= 'z' or >= '0' and <= '9')
+            if (WrittenOut(c) is { } written)
+            {
+                result.Append(written);
+            }
+            else if (c is >= 'a' and <= 'z' or >= '0' and <= '9')
             {
                 result.Append(c);
             }
@@ -595,6 +603,20 @@ internal static class Routing
         var slug = result.ToString().Trim('-');
         return slug.Length == 0 ? null : slug;
     }
+
+    /// <summary>The letters NFKD leaves whole, written out as letters a slug holds.</summary>
+    private static string? WrittenOut(char c) => c switch
+    {
+        'æ' => "ae",
+        'ø' => "o",
+        'ß' => "ss",
+        'đ' => "d",
+        'ł' => "l",
+        'œ' => "oe",
+        'þ' => "th",
+        'ð' => "d",
+        _ => null,
+    };
 
     /// <summary>
     /// Refuses a planned route at an address of the CMS or the front end (docs/spec/03-content-model.md#reserved-addresses-m19).

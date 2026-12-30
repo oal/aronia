@@ -22,7 +22,7 @@ const PREVIEW = "https://library.example.com/__aronia/preview?path=/#token={toke
 const section = (name: string) => screen.findByRole("region", { name: new RegExp(`^${name}`) });
 const titles = (el: HTMLElement) => [...el.querySelectorAll(".today-title")].map((t) => t.textContent);
 
-const item = (id: string, extra: Partial<Changeset> = {}): Changeset => ({ id, title: id, kind: "named", state: "open", owner: { ...people.ola }, publishAt: null, version: 1, createdAt: "2026-12-01T09:00:00Z", updatedAt: "2026-12-01T09:00:00Z", publishedAt: null, ...extra });
+const item = (id: string, extra: Partial<Changeset> = {}): Changeset => ({ id, title: id, kind: "named", state: "open", owner: { ...people.ola }, publishAt: null, wantedPublishAt: null, version: 1, createdAt: "2026-12-01T09:00:00Z", updatedAt: "2026-12-01T09:00:00Z", publishedAt: null, ...extra });
 const detail = (extra: Partial<Detail> = {}): Detail => ({ requested: { by: people.nora, at: "2026-12-01T09:00:00Z" }, returned: null, first: null, entries: 1, ...extra });
 
 describe("sorting changesets", () => {

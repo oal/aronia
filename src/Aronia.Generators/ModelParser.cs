@@ -62,7 +62,8 @@ internal sealed record FieldModel(
     bool Matched = false,
     bool MatchedInvariant = false,
     // [Invariant] on a standalone component type's field: its item meaning is recorded only where the type is an item of a matched list.
-    bool InvariantDeclared = false);
+    bool InvariantDeclared = false,
+    bool RequiresTargetLanguage = false);
 
 /// <summary>
 /// A field's editor attributes (<c>[Display]</c>, <c>[Hidden]</c>, <c>[ReadOnly]</c>, <c>[MultiLine]</c>): what the admin
@@ -2216,6 +2217,11 @@ internal static class ModelParser
                 var listEditor = new EditorModel(listDisplay?.Name, listDisplay?.Description, listDisplay?.Group, listDisplay?.Order,
                     FieldDeclarations.HasAttribute(property, "Aronia.HiddenAttribute"), FieldDeclarations.HasAttribute(property, "Aronia.ReadOnlyAttribute"), false, listDisplay?.Placeholder);
                 CheckStega(property, "objects", null, location, diagnostics);
+                if (FieldDeclarations.HasAttribute(property, "Aronia.RequiresTargetLanguageAttribute"))
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.TargetLanguageMisuse, location, property.Name,
+                        "it is a list of plain objects field; the mark is for Ref<T> and Refs<T> fields"));
+                }
                 // Expand/contract applies to a list of objects as to any field: [RenamedFrom] and [Retired].
                 var listRenamedFrom = FieldDeclarations.EffectiveAttributes(property)
                     .Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.RenamedFromAttribute" && a.ConstructorArguments.Length == 1 && a.ConstructorArguments[0].Value is string)
@@ -2242,7 +2248,8 @@ internal static class ModelParser
                     Retired: FieldDeclarations.HasAttribute(property, "Aronia.RetiredAttribute"),
                     Location: LocationInfo.From(location),
                     ItemType: CSharpNames.FullName(item),
-                    Editor: listEditor.IsEmpty ? null : listEditor);
+                    Editor: listEditor.IsEmpty ? null : listEditor,
+                    RequiresTargetLanguage: FieldDeclarations.HasAttribute(property, "Aronia.RequiresTargetLanguageAttribute"));
                 if (context.Package is { Metadata: false } listPackage)
                 {
                     CheckPackageInitializer(property, listModel, context, listPackage, diagnostics);
@@ -2324,6 +2331,10 @@ internal static class ModelParser
             if (FieldDeclarations.HasAttribute(property, "Aronia.StegaAttribute"))
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.StegaMisuse, location, property.Name, "a computed value is never marked (the engine computes it)"));
+            }
+            if (FieldDeclarations.HasAttribute(property, "Aronia.RequiresTargetLanguageAttribute"))
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.TargetLanguageMisuse, location, property.Name, "it is a computed value; the mark is for Ref<T> and Refs<T> fields"));
             }
             // Rules of its own, as a field's (docs/spec/04-schema.md#computed-values-rules): what it is computed from gives it none.
             var computedVisibility = ReadFieldVisibility(property, nested: false, kind == "list" || clrNullable, location, diagnostics);
@@ -2431,10 +2442,19 @@ internal static class ModelParser
         string? searchable = null;
         var personalData = false;
         string? placeholder = null;
+        var requiresTargetLanguage = false;
         foreach (var attribute in FieldDeclarations.EffectiveAttributes(property))
         {
             switch (attribute.AttributeClass?.ToDisplayString())
             {
+                case "Aronia.RequiresTargetLanguageAttribute":
+                    requiresTargetLanguage = true;
+                    if (kind is not ("ref" or "refs"))
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.TargetLanguageMisuse, location, property.Name,
+                            $"it is a {kind} field; the mark is for Ref<T> and Refs<T> fields"));
+                    }
+                    break;
                 case "Aronia.RenamedFromAttribute":
                     if (attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is string earlier)
                     {
@@ -2608,7 +2628,8 @@ internal static class ModelParser
             PersonalDataPlaceholder: placeholder,
             Editor: editor.IsEmpty ? null : editor,
             NoStega: noStega,
-            Visibility: visibility.ToEquatableArray());
+            Visibility: visibility.ToEquatableArray(),
+            RequiresTargetLanguage: requiresTargetLanguage);
         if (context.Package is { Metadata: false } package)
         {
             CheckPackageInitializer(property, fieldModel, context, package, diagnostics);

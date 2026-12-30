@@ -457,7 +457,7 @@ internal static class EntryWrites
     /// <returns>The saved draft, or null when none remains.</returns>
     public static async ValueTask<DraftRow?> SaveDraftAsync(OperationContext ctx, PartState part, JsonObject view, Guid? parentId, long revision, CancellationToken ct,
         IEnumerable<string>? viewChanged = null, bool autosave = true, bool checkpointBeforeRemoval = false, JsonObject? checkpointBefore = null,
-        PartState? checkpointPart = null, DraftRow? merged = null)
+        IReadOnlyList<string>? unknownChanged = null, PartState? checkpointPart = null, DraftRow? merged = null)
     {
         if (autosave)
         {
@@ -483,8 +483,30 @@ internal static class EntryWrites
         var fields = schema.Upgrade(view);
         var changed = schema.ChangedFrom(fields, part.BaseStored);
         schema.CarryInto(fields, part.RawCurrent);
+        if (unknownChanged is not null)
+        {
+            // An explicit set of unknown changed fields (changesets.updateScheduled's merge): their values come from view.
+            foreach (var field in unknownChanged)
+            {
+                if (view.TryGetPropertyValue(field, out var value))
+                {
+                    fields[field] = value?.DeepClone();
+                }
+                else
+                {
+                    fields.Remove(field);
+                }
+                if (!changed.Contains(field))
+                {
+                    changed.Add(field);
+                }
+            }
+        }
+        else
+        {
+            changed.AddRange(part.UnknownChangedFields.Where(f => !changed.Contains(f)));
+        }
         var snapshot = fields;
-        changed.AddRange(part.UnknownChangedFields.Where(f => !changed.Contains(f)));
         // A changeset's value kept under a marker stays until someone decides, also when the draft's own value is the published one.
         changed.AddRange(Conflicts.Kept(part.Draft?.Conflicts ?? []).Where(f => !changed.Contains(f)));
         var entryId = part.Part.EntryId;

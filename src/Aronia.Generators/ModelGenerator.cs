@@ -716,6 +716,10 @@ public sealed class ModelGenerator : IIncrementalGenerator
         {
             node.Add("matchedInvariant", true);
         }
+        if (field.RequiresTargetLanguage)
+        {
+            node.Add("requiresTargetLanguage", true);
+        }
         node
             .Add("default", FieldDefaults.Json(field.Default, objects))
             .Add("constraints", constraints)

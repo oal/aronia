@@ -303,7 +303,7 @@ public sealed class WithheldResultTests
     private static readonly HashSet<string> Withheld = new(StringComparer.Ordinal)
     {
         "EntryView", "EntryWriteResult", "ComponentResult", "VersionView", "EntryDiff", "DraftDiscardResult", "ChangesetView", "ChangesetDiff",
-        "ChangesetValidation", "EntryValidation", "ChangesetPublishResult", "ChangesetScheduleResult", "PlanApplyResult", "RunView", "RunList", "SyncResult", "DeliveryView", "DeliveryList",
+        "ChangesetValidation", "EntryValidation", "ChangesetPublishResult", "ChangesetScheduleResult", "ChangesetUpdateScheduledResult", "PlanApplyResult", "RunView", "RunList", "SyncResult", "DeliveryView", "DeliveryList",
         "EntryList", "EntrySearchResult", "RedirectList", "AddressCheck", "ReferenceList",
         "HandlerList", "HandlerFailureList", "HandlerSkipResult", "JobDetail", "JobList", "JobRunView",
         "WebhookCreated", "WebhookList", "WebhookView",

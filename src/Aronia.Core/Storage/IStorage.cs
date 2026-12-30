@@ -329,7 +329,7 @@ public interface IContentStore
     /// <summary>
     /// What publishing reads about the entries it writes (<see cref="PublishInputs"/>), in one round trip: checkpoints and
     /// layer publish numbers are the layer's (<paramref name="layer"/>, null for the shared drafts), placements those of
-    /// <paramref name="placements"/>, and the sibling keys <paramref name="siblings"/> ask about among the placements of
+    /// the entries, of <paramref name="placements"/> and of every page above those by its parent, and the sibling keys <paramref name="siblings"/> ask about among the placements of
     /// entries other than <paramref name="ids"/>. The checkpoints are locked against versions.prune (FOR KEY SHARE), as
     /// <see cref="GetLatestCheckpointAsync"/> locks one.
     /// </summary>
@@ -392,6 +392,12 @@ public interface IContentStore
 
     /// <summary>The entries with these ids that exist, deleted or not.</summary>
     ValueTask<IReadOnlyDictionary<Guid, EntryHead>> GetEntryHeadsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Each of these active entries that exists, with its type and the locale variants it has: a published variant, a
+    /// shared draft, or a draft in <paramref name="layer"/> (shared drafts only when null). Deleted entries are left out.
+    /// </summary>
+    ValueTask<IReadOnlyDictionary<Guid, EntryVariantsRow>> GetEntryVariantsAsync(IReadOnlyCollection<Guid> ids, Guid? layer, CancellationToken cancellationToken);
 
     ValueTask InsertEntryAsync(EntryRow entry, CancellationToken cancellationToken);
 

@@ -108,7 +108,11 @@ public sealed record DraftRebasedPayload(string? Locale, long Revision, IReadOnl
 /// </summary>
 public sealed record ChangesetPayload(string Title, string Kind, string State, long Version)
 {
+    /// <summary>The real publish time while scheduled or failed; null otherwise.</summary>
     public DateTimeOffset? PublishAt { get; init; }
+
+    /// <summary>The wished time while open, in review or approved; null otherwise.</summary>
+    public DateTimeOffset? WantedPublishAt { get; init; }
 
     /// <summary>Who owns the changeset, through which client (what names an agent's changeset).</summary>
     public Operations.ActorRef? Owner { get; init; }

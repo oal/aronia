@@ -41,21 +41,38 @@ internal static class Publishing
     public static bool IsLiveIn(IEnumerable<DocumentKey>? docs, string? siteId, IReadOnlyList<string> chain) =>
         docs?.Any(d => (siteId is null || d.SiteId is null || d.SiteId == siteId) && chain.Contains(d.Locale)) == true;
 
-    /// <summary>The required references of the content an entry will be live with, by where it will be. They take a walk of all its content.</summary>
-    public static IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> RequiredReferences(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live)
+    /// <summary>
+    /// The references of the content an entry will be live with, by where it will be: those the required rules hold to,
+    /// and those in fields marked <c>[RequiresTargetLanguage]</c>. One walk finds both.
+    /// </summary>
+    public static (IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> Required, IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> TargetLanguage)
+        References(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live)
     {
         var required = new List<(DocumentKey Key, ReferenceOccurrence Ref)>();
+        var targetLanguage = new List<(DocumentKey Key, ReferenceOccurrence Ref)>();
         foreach (var key in live)
         {
             var values = after.Type.UpgradeTaking(PublishedValues(after, key.Locale));
             // A manual redirect's target is a reference like a required field's while it isn't gone (410 has no target).
             var redirectTarget = after.Type.IsRedirect && RedirectRules.TargetRequired(values);
-            required.AddRange(ValueWalker.References(ctx.Schema, after.Type, values)
-                .Where(r => r.Required || (redirectTarget && RedirectRules.IsTargetReference(r)))
-                .Select(r => (key, r)));
+            foreach (var reference in ValueWalker.References(ctx.Schema, after.Type, values))
+            {
+                if (reference.Required || (redirectTarget && RedirectRules.IsTargetReference(reference)))
+                {
+                    required.Add((key, reference));
+                }
+                if (reference.RequiresTargetLanguage)
+                {
+                    targetLanguage.Add((key, reference));
+                }
+            }
         }
-        return required;
+        return (required, targetLanguage);
     }
+
+    /// <summary>The required references of the content an entry will be live with, by where it will be.</summary>
+    public static IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> RequiredReferences(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live) =>
+        References(ctx, after, live).Required;
 
     /// <summary>
     /// Required means required in published content too: in every locale where the entry will be live, each required
@@ -169,6 +186,57 @@ internal static class Publishing
             }
             return site;
         }
+    }
+
+    /// <summary>
+    /// A reference marked <c>[RequiresTargetLanguage]</c> requires each target to have a variant in every language the entry
+    /// will be live in. The variant needn't be live, and a fallback language doesn't count. What exists is judged in the
+    /// layer that is published: published state, shared drafts, and for a changeset also the variants it adds. A target
+    /// whose type has no localized fields passes; a deleted target is treated as a reference to a deleted entry, which
+    /// reads as absent.
+    /// </summary>
+    public static void CheckTargetLanguages(OperationContext ctx, FutureState state, LoadedEntry after,
+        IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> marked, Guid? layer)
+    {
+        var missing = new List<(string Locale, ReferenceOccurrence Ref, Guid? CreatedIn, bool SiteLacksLanguage)>();
+        foreach (var (key, reference) in marked)
+        {
+            if (state.TargetVariants(reference.Target, layer) is not { } target ||
+                ctx.Schema.FindTypeOrAlias(target.Type) is not { HasVariants: true } ||
+                target.Locales.Contains(key.Locale, StringComparer.Ordinal))
+            {
+                continue;
+            }
+            var siteLacksLanguage = target.SiteId is { } siteId && ctx.Schema.FindSite(siteId) is { } site &&
+                !site.Locales.Contains(key.Locale, StringComparer.Ordinal);
+            missing.Add((key.Locale, reference, target.CreatedIn, siteLacksLanguage));
+        }
+        if (missing.Count == 0)
+        {
+            return;
+        }
+        var first = missing[0];
+        var impossible = missing.FindIndex(m => m.SiteLacksLanguage);
+        var hint = impossible < 0
+            ? "Add the language to the referenced entry with entries.addLocale. The variant doesn't have to be published."
+            : $"The referenced entry's site doesn't have the '{missing[impossible].Locale}' language. Point the reference to another entry.";
+        var fixInput = new JsonObject { ["entry"] = first.Ref.Target.ToString(), ["locale"] = first.Locale };
+        if (impossible < 0 && layer is { } changeset && first.CreatedIn == changeset)
+        {
+            fixInput["changeset"] = changeset.ToString();
+        }
+        ProblemFix? fix = impossible < 0 ? new ProblemFix("entries.addLocale", fixInput) : null;
+        throw Fail.Validation(ValidationReason.TargetLanguageMissing, "The entry can't be published",
+            string.Join(" ", missing.Select(m => $"'{m.Ref.Path}' of '{after.Entry.Id}' points to '{m.Ref.Target}', which has no '{m.Locale}' variant.")),
+            hint,
+            [.. missing.Select(m => new ProblemError(m.Ref.Pointer, "targetLanguageMissing",
+                $"'{m.Ref.Path}' points to '{m.Ref.Target}', which has no '{m.Locale}' variant")
+            {
+                Entry = after.Entry.Id,
+                Locale = m.Locale,
+                Target = m.Ref.Target,
+            })],
+            fix);
     }
 
     /// <summary>
