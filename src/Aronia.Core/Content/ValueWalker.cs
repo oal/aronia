@@ -447,30 +447,51 @@ public static class ValueWalker
     /// <summary>Every internal link's <c>ref</c> object in a rich-text document, with its pointer.</summary>
     public static IEnumerable<(JsonObject Ref, string Pointer)> RichTextLinks(JsonObject doc, string pointer)
     {
-        if (doc["content"] is JsonArray content)
+        if (doc["content"] is not JsonArray content)
         {
-            for (var i = 0; i < content.Count; i++)
+            yield break;
+        }
+        // The path is kept as indexes, so a pointer is only built when a link is found.
+        var path = new List<int>();
+        foreach (var found in Links(content, pointer, path))
+        {
+            yield return found;
+        }
+    }
+
+    private static IEnumerable<(JsonObject Ref, string Pointer)> Links(JsonArray content, string pointer, List<int> path)
+    {
+        for (var i = 0; i < content.Count; i++)
+        {
+            if (content[i] is not JsonObject node)
             {
-                if (content[i] is not JsonObject node)
+                continue;
+            }
+            if (node["marks"] is JsonArray marks)
+            {
+                for (var m = 0; m < marks.Count; m++)
                 {
-                    continue;
-                }
-                var nodePointer = $"{pointer}/content/{i}";
-                if (node["marks"] is JsonArray marks)
-                {
-                    for (var m = 0; m < marks.Count; m++)
+                    if (marks[m] is JsonObject mark && (string?)mark["type"] == "link" &&
+                        mark["attrs"] is JsonObject attrs && (string?)attrs["kind"] == "internal" && attrs["ref"] is JsonObject reference)
                     {
-                        if (marks[m] is JsonObject { } mark && (string?)mark["type"] == "link" &&
-                            mark["attrs"] is JsonObject attrs && (string?)attrs["kind"] == "internal" && attrs["ref"] is JsonObject reference)
+                        var where = new System.Text.StringBuilder(pointer);
+                        foreach (var step in path)
                         {
-                            yield return (reference, $"{nodePointer}/marks/{m}/attrs/ref");
+                            where.Append("/content/").Append(step);
                         }
+                        where.Append("/content/").Append(i).Append("/marks/").Append(m).Append("/attrs/ref");
+                        yield return (reference, where.ToString());
                     }
                 }
-                foreach (var inner in RichTextLinks(node, nodePointer))
+            }
+            if (node["content"] is JsonArray inner)
+            {
+                path.Add(i);
+                foreach (var found in Links(inner, pointer, path))
                 {
-                    yield return inner;
+                    yield return found;
                 }
+                path.RemoveAt(path.Count - 1);
             }
         }
     }
