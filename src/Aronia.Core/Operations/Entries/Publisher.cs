@@ -255,13 +255,23 @@ internal static class Publisher
 
         var holdingThemselves = await Publishing.FindHoldingThemselvesAsync(state, outcomes, ct).ConfigureAwait(false);
 
+        var references = new Dictionary<Guid, (IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> Required, IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> TargetLanguage)>();
+        foreach (var outcome in outcomes.Where(o => !o.Plan.OnlyReroutes))
+        {
+            references[outcome.After.Entry.Id] = Publishing.References(ctx, outcome.After, state.LiveKeys(outcome.After));
+        }
+        // [RequiresTargetLanguage] is judged only when the entry's content is published: an unpublish, an end time or a move
+        // of an entry that was live before the mark was added isn't refused.
+        await state.PrefetchEntryVariantsAsync(outcomes.Where(o => !o.Plan.OnlyReroutes && o.Plan.Publish.Count > 0)
+            .SelectMany(o => references[o.After.Entry.Id].TargetLanguage).Select(x => x.Ref.Target), changesetId, ct).ConfigureAwait(false);
+
         // A page whose routes alone are recomputed isn't published: what is published stays under rules that came after it
         // (a target's new minimum visibility, [Unique]) until it is published again, as with every schema change.
         foreach (var outcome in outcomes.Where(o => !o.Plan.OnlyReroutes))
         {
             try
             {
-                await ValidateEntryAsync(ctx, state, outcome, holdingThemselves, outcomes.Count, changesetId, publishMoment ?? ctx.Now, validationScope, ct).ConfigureAwait(false);
+                await ValidateEntryAsync(ctx, state, outcome, holdingThemselves, references, outcomes.Count, changesetId, publishMoment ?? ctx.Now, validationScope, ct).ConfigureAwait(false);
             }
             catch (ProblemException ex) when (!Fail.IsBusy(ex))
             {
@@ -290,7 +300,8 @@ internal static class Publisher
         await Routing.PlanAsync(ctx, state, outcomes, ct, problems).ConfigureAwait(false);
     }
 
-    private static async ValueTask ValidateEntryAsync(OperationContext ctx, FutureState state, EntryOutcome outcome, IReadOnlyDictionary<Guid, Guid> holdingThemselves, int count,
+    private static async ValueTask ValidateEntryAsync(OperationContext ctx, FutureState state, EntryOutcome outcome, IReadOnlyDictionary<Guid, Guid> holdingThemselves,
+        IReadOnlyDictionary<Guid, (IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> Required, IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> TargetLanguage)> references, int count,
         Guid? changesetId, DateTimeOffset publishMoment, ValidationScope validationScope, CancellationToken ct)
     {
         var before = outcome.Before;
@@ -377,8 +388,12 @@ internal static class Publisher
         {
             throw Publishing.HoldsItself(ctx.Schema, after, through);
         }
-        var required = Publishing.RequiredReferences(ctx, after, state.LiveKeys(after));
+        var (required, targetLanguage) = references[entry.Id];
         await Publishing.CheckRequiredReferencesAsync(ctx, state, after, required, ct).ConfigureAwait(false);
+        if (parts.Count > 0)
+        {
+            Publishing.CheckTargetLanguages(ctx, state, after, targetLanguage, changesetId);
+        }
         await Publishing.CheckReferenceVisibilityAsync(ctx, state, before, after, required, ct).ConfigureAwait(false);
 
         var liveBefore = state.LiveKeys(before);

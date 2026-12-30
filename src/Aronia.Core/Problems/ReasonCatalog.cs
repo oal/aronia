@@ -195,6 +195,8 @@ public static class ReasonCatalog
         Info(ValidationReason.ParentNotLive, "The page's parent isn't live in the locale.", "Publish the parent first, or in the same changeset."),
         Info(ValidationReason.InvariantNotPublished, "A variant can't go live before the entry's invariant part is published.", "Publish the invariant part first, or with it."),
         Info(ValidationReason.RequiredRefNotLive, "A required reference points to an entry that won't be live.", "Publish the referenced entry first, or with it."),
+        Info(ValidationReason.TargetLanguageMissing, "A reference marked [RequiresTargetLanguage] points to an entry with no variant in a language the publishing entry will be live in.",
+            "Add the language to the referenced entry (entries.addLocale), or point the reference to an entry that has it; the variant needn't be published."),
         Info(ValidationReason.Referenced, "Published content requires the entry, so it can't be unpublished or deleted.", "Remove the references first (entries.whereUsed lists them)."),
         Info(ValidationReason.LiveChildren, "A page with live children can't stop being live in their locale.", "Unpublish or move the children first."),
         Info(ValidationReason.DraftedChildren, "Pages created in the changeset are drafted under the page being removed from it.", "Remove those pages from the changeset first, or move them elsewhere."),
