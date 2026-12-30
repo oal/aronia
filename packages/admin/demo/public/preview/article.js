@@ -1,7 +1,7 @@
 // The demonstration journal's article page, drawn from the draft the admin demo holds: it asks for the article in its
 // preview token's layer and its address's locale over the demo's BroadcastChannel ("aronia-demo:preview:<the fragment's channel>", not part of
 // any protocol), and asks again whenever the admin says a write happened. To the pane that frames it, it speaks the
-// preview protocol as a site's bridge would (version 2, PROTOCOL_VERSION in src/editor/preview/link.ts): aronia:ready after
+// preview protocol as a site's bridge would (version 2, PREVIEW_PROTOCOL_VERSION in @aronia-cms/preview, which a plain script can't import): aronia:ready after
 // loading, aronia:focus when a region is clicked, and it outlines the region aronia:highlight names. Of the overlay's other
 // features it does only `compare` (M24): aronia:outline (the changed fields outlined, solid or dashed), aronia:scrollTo (an
 // entry's region, else how far down) and aronia:scroll after the person scrolls (by how far down only), so the compare route

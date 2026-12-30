@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What scripts/coverage.sh measures: Aronia's own assemblies, without the test projects. The report leaves out what isn't in src/. -->
+<Configuration>
+  <CodeCoverage>
+    <ModulePaths>
+      <Include>
+        <ModulePath>.*[/\\]Aronia(\.[^/\\]*)?\.dll$</ModulePath>
+      </Include>
+      <Exclude>
+        <ModulePath>.*[/\\]Aronia\.[^/\\]*Tests\.dll$</ModulePath>
+        <ModulePath>.*[/\\]Aronia\.(Test(Model|Package|Storage)|PackageModel|SchemaCheck)[^/\\]*\.dll$</ModulePath>
+      </Exclude>
+    </ModulePaths>
+    <!-- Static instrumentation rewrites the assemblies in bin/, which other steps read. -->
+    <EnableStaticManagedInstrumentation>False</EnableStaticManagedInstrumentation>
+    <EnableDynamicManagedInstrumentation>True</EnableDynamicManagedInstrumentation>
+  </CodeCoverage>
+</Configuration>

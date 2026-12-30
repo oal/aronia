@@ -22,12 +22,14 @@ internal static class MatchedWrites
     /// </summary>
     internal sealed class Context
     {
-        public Context(ContentSchema schema, LoadedEntry loaded, ResolvedTarget target, IReadOnlyList<ChangeRow>? changes)
+        public Context(ContentSchema schema, LoadedEntry loaded, ResolvedTarget target, IReadOnlyList<ChangeRow>? changes,
+            OperationContext? operation = null)
         {
             Schema = schema;
             Loaded = loaded;
             Target = target;
             Changes = changes;
+            Operation = operation;
         }
 
         public ContentSchema Schema { get; }
@@ -37,6 +39,8 @@ internal static class MatchedWrites
         public ResolvedTarget Target { get; }
 
         public IReadOnlyList<ChangeRow>? Changes { get; }
+
+        private OperationContext? Operation { get; }
 
         private ContentTypeSchema Type => Loaded.Type;
 
@@ -51,7 +55,7 @@ internal static class MatchedWrites
             {
                 return;
             }
-            if (SourceLocale(Schema, Loaded, Type, Target, Changes, locale) is not { } sourceLocale || Loaded.Variant(sourceLocale) is not { } sourcePart)
+            if (MatchedWrites.SourceLocale(Schema, Loaded, Type, Target, Changes, locale) is not { } sourceLocale || Loaded.Variant(sourceLocale) is not { } sourcePart)
             {
                 return;
             }
@@ -92,10 +96,15 @@ internal static class MatchedWrites
             {
                 var before = writerBefore[field.Key] as JsonArray ?? [];
                 var probe = MatchedLists.Carry(Schema, field, MatchedContext.Entry, before, writerAfter[field.Key] as JsonArray ?? [], before);
+                if (probe.WriterLostTexts)
+                {
+                    Operation?.Warn(new WriteWarning("textsLost", "/fields/" + field.Key,
+                        $"Changing the matched list '{field.Key}' in '{writerLocale}' removed or replaced texts that had been written there; they are kept in {Where(Loaded.Variant(writerLocale))}."));
+                }
                 writerLost |= probe.WriterLostTexts;
                 carries[field.Key] = probe.Changed;
             }
-            foreach (var locale in AvailableLocales(Loaded, Target, Changes, writerLocale))
+            foreach (var locale in MatchedWrites.AvailableLocales(Loaded, Target, Changes, writerLocale))
             {
                 var part = Loaded.Variant(locale)!;
                 var before = Loaded.CurrentFields(locale);
@@ -117,6 +126,11 @@ internal static class MatchedWrites
                     }
                     after[field.Key] = carried.List;
                     changed.Add(field.Key);
+                    if (carried.OtherLostTexts)
+                    {
+                        Operation?.Warn(new WriteWarning("textsLost", "/fields/" + field.Key,
+                            $"Carrying the matched list '{field.Key}' into '{locale}' removed or replaced texts that had been written there; they are kept in {Where(part)}."));
+                    }
                     lost |= carried.OtherLostTexts;
                 }
                 if (changed.Count > 0)
@@ -126,6 +140,12 @@ internal static class MatchedWrites
             }
             return new CarryPlan(locales, writerLost);
         }
+
+        /// <summary>The languages a layer has and the changeset doesn't take down: what carrying and a new language's source choose from.</summary>
+        public List<string> AvailableLocales(string? excluding = null) => MatchedWrites.AvailableLocales(Loaded, Target, Changes, excluding);
+
+        /// <summary>The language a new language without <c>from</c> starts its matched items from.</summary>
+        public string? SourceLocale(string? excluding = null) => MatchedWrites.SourceLocale(Schema, Loaded, Type, Target, Changes, excluding);
     }
 
     /// <summary>One other language whose draft changes because a matched list changed in the language written.</summary>
@@ -218,6 +238,7 @@ internal static class MatchedWrites
         {
             EntryWrites.CheckFieldWrites(ctx, type, carry.Before, carry.After, carry.ChangedFields);
             var part = carry.Part;
+            var checkpointPart = part;
             if (target.Layer is not null && part.Draft is null)
             {
                 // A published language comes into the changeset from its published version.
@@ -228,9 +249,10 @@ internal static class MatchedWrites
             {
                 RowFields = carry.ChangedFields,
                 CheckpointBeforeRemoval = carry.LostTexts,
+                CheckpointPart = checkpointPart,
             }, ct).ConfigureAwait(false);
             after = after.WithPart(saved);
-            result.Add(new OtherLocale(carry.Locale, revision, saved.Draft?.ChangedFields ?? carry.ChangedFields));
+            result.Add(new OtherLocale(carry.Locale, revision, saved.Draft?.ChangedFields ?? []));
         }
         return (after, result);
     }
@@ -283,10 +305,21 @@ internal static class MatchedWrites
         return visible.Order(StringComparer.Ordinal).First();
     }
 
-    private static void RefuseOtherLanguages(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<LocaleCarry> carries, IReadOnlyList<string> fields, string permission)
+    /// <summary>Where the texts a write removed or replaced are still held.</summary>
+    private static string Where(PartState? part) =>
+        part is { Draft: not null } ? "a checkpoint in the entry's history"
+        : part is { Base: not null } ? "the published version"
+        : part is { SharedDraft: not null } ? "the shared draft"
+        : "the entry's history";
+
+    private static void RefuseOtherLanguages(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<LocaleCarry> carries, IReadOnlyList<string> fields, string permission) =>
+        RefuseForLocales(ctx, loaded, [.. carries.Select(c => c.Locale)], fields, permission);
+
+    /// <summary>Refuses a write that needs the right to change languages the actor's grant leaves out, naming them all.</summary>
+    internal static void RefuseForLocales(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<string> locales, IReadOnlyList<string> fields, string permission)
     {
-        var ordered = carries.OrderBy(c => c.Locale, StringComparer.Ordinal).ToList();
-        var localeText = string.Join(", ", ordered.Select(c => $"'{c.Locale}'"));
+        var ordered = locales.Order(StringComparer.Ordinal).ToList();
+        var localeText = string.Join(", ", ordered.Select(l => $"'{l}'"));
         var variants = ordered.Count == 1 ? "variant" : "variants";
         var fieldText = string.Join("', '", fields);
         var list = fields.Count == 1 ? $" '{fieldText}'" : "s";

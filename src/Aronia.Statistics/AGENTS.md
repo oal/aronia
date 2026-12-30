@@ -1,6 +1,6 @@
 # Statistics
 
-- **Statistics (issue 254, [plan](../../docs/plans/statistics.md), ADR 0039, done).** `Aronia.Statistics` (`AddStatistics()`): counts arrive at
+- **Statistics (issue 254, [plan](../../docs/plans/statistics.md), ADR 0039).** `Aronia.Statistics` (`AddStatistics()`): counts arrive at
   `POST statistics/collect` or through the core's `IStatisticsCollector`, wait in `StatisticsBuffer` and are added to the module's own tables, which
   `IStatisticsStore.EnsureAsync` makes at startup (no system migration; both stores, both alike). A site-only host sends them on (`StatisticsForwarder`).
   Tests drive both with `FlushAsync`; `StatisticsSupport.cs`' `Stats` makes hosts and events, and a test host counts only with

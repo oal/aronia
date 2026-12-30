@@ -321,7 +321,7 @@ refresh got its answers.
 ### The admin preview pane
 
 The admin ([13](13-admin.md#preview)) shows the site in a sandboxed frame. The two talk by `postMessage`, in **protocol version 2**. A message with another version is ignored. New abilities don't raise the version: each side names what it can do in `features`, and without a feature both send what they
-sent before, so packages and admins of different versions work together. The code is `bridge.ts` in `@aronia-cms/preview` and `editor/preview/link.ts` in the admin, which change together with this table.
+sent before, so packages and admins of different versions work together. Both sides use the version, messages and readers of `@aronia-cms/preview/protocol`, which changes together with this table.
 
 | Message | From | Says |
 |---|---|---|
