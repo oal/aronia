@@ -318,8 +318,9 @@ internal static class MatchedWrites
                             var used = new HashSet<string>(sourceKeys, StringComparer.Ordinal);
                             used.UnionWith(present);
                             if (MatchedLists.PruneKeys(ctx.Schema, field, MatchedContext.Entry, new JsonArray((JsonNode)item.DeepClone()), used.Contains) is JsonArray { Count: > 0 } pruned &&
-                                pruned[0] is JsonObject kept)
+                                pruned[0] is JsonObject)
                             {
+                                var kept = (JsonObject)pruned[0]!.DeepClone();
                                 unionList.Add((JsonNode)kept);
                                 foreach (var nested in MatchedLists.IndexItems(ctx.Schema, field, MatchedContext.Entry, new JsonArray((JsonNode)kept.DeepClone())).Keys)
                                 {
