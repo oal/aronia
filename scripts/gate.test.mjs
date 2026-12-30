@@ -722,7 +722,7 @@ test("a gate is refused on a branch of its own, and one waits for another whatev
   const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
   const run = async (args, env = {}) => {
     const out = capture(), err = capture();
-    const result = await runCli(args, { root: repo, env, stdout: out.stream, stderr: err.stream, versions, sharedDir: shared, logsDir: path.join(aux, "logs") });
+    const result = await runCli(args, { root: repo, env, stdout: out.stream, stderr: err.stream, versions, sharedDir: shared, logsDir: path.join(aux, "logs"), minMemoryBytes: 0 });
     return { result, out: out.text, err: err.text };
   };
   execFileSync("git", ["checkout", "-q", "-b", "feat/x"], { cwd: repo });
