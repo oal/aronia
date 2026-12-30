@@ -73,7 +73,7 @@ What needs the person now, and what they were doing. The sections come in this o
 1. **Sent back to you**: their own work with the editor's comment, until they ask again. It opens in Edit.
 2. **Waiting for you**: reviews this person can give, as the core says (`awaitingMyReview`), without those they asked for themselves.
 3. **With an editor**: their own work that waits for someone or is approved. It follows the editor without a reload.
-4. **Carry on writing**: their own unpublished edits in the shared draft and their own open changesets, newest first.
+4. **Carry on writing**: their own unpublished edits in the shared draft and their own open changesets, newest first. A file only uploaded isn't writing.
 5. **In progress**, **Scheduled** (soonest first) and **Published lately**.
 6. The first findings of [Statistics](#statistics), and a link to all changesets.
 
@@ -220,7 +220,7 @@ While the next entry is read, the previous one stays on the stage, marked as bus
 
 | Mode | What it does |
 |---|---|
-| **Browse** | The page works as on the site. Its links lead to their pages, and the admin follows to those entries. Nothing on it opens a field |
+| **Browse** | The page works as on the site, and the admin follows its links to their entries. A double-click on text offers **Edit this**, which opens its field in Edit |
 | **Edit** | Plain text is edited in place, and any other region opens its field over the page ([On the page](#on-the-page)). A `[WriteMode]` type shows its document |
 | **Translate** | The form beside another language ([Locales and translation mode](#locales-and-translation-mode)), for a type with languages on a site with more than one |
 
@@ -237,7 +237,7 @@ drawer that they go into or change, until the fields are put away ([Edit leases]
 ### The drawer
 
 **All fields** in the bar opens it, with four tabs: **Fields** (the form, unless it has the stage), **Problems** (what the last check found),
-**Details** (facts, numbers, visibility, and where an asset is used) and **History**.
+**Details** (facts, numbers, visibility, where an asset is used) and **History**, also in the "…" menu.
 
 - **The form is always there**, so autosave, conflicts, leases and problems work while the drawer is closed. A problem's **Go to field** opens
   the drawer at the field.
@@ -281,11 +281,11 @@ articles, guides and other entries that are mostly writing. The layout comes fro
   chip shows the label and a short value, and opens the field's own editor in a popover.
 - **Enter** in the title or subtitle goes to the next place, and **ArrowUp** at the start of a place to the one before. Both step over pictures.
 - **The `/` menu reaches the entry's other places** ([The / menu](#the--menu)). After going there, Escape or **Back to where you were** puts the caret back.
-- **A list of components ends in a line.** `/` there opens the list's types. Plain text typed there becomes an item, when exactly one of the
-  allowed types is a component with nothing but text.
+- **A list of components ends in a line.** `/` there, or a tap on a phone, opens the list's types. Text typed there becomes an item, when exactly one
+  allowed type is a component with nothing but text.
 
 **The caret goes where the writing goes on.** An entry opened from **Carry on writing** has it at the end of its long text, else of the last text with something in it. A page just made has it in its
-first empty place. It is asked for once. **The first thing the person does ends it**: a press, a key, a scroll, going into the page or to another window. So does opening something else, or a wait of some
+first empty place. It is asked for once. **The first thing the person does ends it**, and so does a wait of some
 seconds, so nothing that loads late takes the focus or moves the page.
 
 The document is the form laid out another way, with the same rows, writes, conflicts and leases. Browse shows the entry's page. Translate and
@@ -355,7 +355,7 @@ An attribute that a node was stored without is left out again while it holds its
 - **The limits on nodes and nesting are the core's**, and a refusal shows on the field with the text kept.
 - **Pasted Markdown** becomes formatted text, directives as components. Pasted HTML is reduced to what the field allows, with a word processor's bold,
   italic, underline and strike.
-- **A picture pasted or dropped** isn't taken. The field says so, and leads to the entry's picture field or inserts a component that has one.
+- **A picture pasted or dropped** isn't taken. The field leads to the entry's picture field, as **Insert** does, or inserts a component that has one.
 - **A change from outside** (a colleague's save, a restore, Take theirs) changes only what differs, so the caret keeps its place. It isn't an
   undo step, and what was typed before it can't be undone after it.
 - **Nothing it draws has a `style` attribute**, which the CSP blocks.

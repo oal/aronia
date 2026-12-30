@@ -447,6 +447,26 @@ describe("write mode", () => {
     await waitFor(() => expect(document.activeElement).toBe(chip));
   });
 
+  it("opens a list's types at a tap where a finger is the pointer, and asks for no /", async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => (query === "(pointer: coarse)" ? { matches: true, media: query, addEventListener: () => undefined, removeEventListener: () => undefined } : original.call(window, query))) as typeof window.matchMedia;
+    try {
+      await open(host());
+      const line = screen.getByRole("combobox", { name: "Add to Sections" });
+      expect(line.getAttribute("placeholder")).toBe("Write here, or tap to add to Sections");
+      fireEvent.click(line);
+      expect(line.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.keyDown(line, { key: "Escape" });
+      expect(line.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(line);
+      fireEvent.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /Banner/ }));
+      await waitFor(() => expect(screen.getAllByRole("textbox", { name: "Headline" })).toHaveLength(2));
+      expect(line.getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
   it("adds to a component list from its last line: / lists its types, and typing makes an item of its one text-like type", async () => {
     const fake = host();
     await open(fake);

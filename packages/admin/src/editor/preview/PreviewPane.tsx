@@ -29,7 +29,7 @@ import { typeLabel, type FormModel } from "../../model/form.js";
 import { addressOf, usesByEntry } from "../../model/uses.js";
 import type { EditorTarget } from "../session.js";
 import type { PreviewPlace } from "../../api.js";
-import { DEVICE_PIXELS, samePath, sitePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate, type ScrollPosition } from "./link.js";
+import { DEVICE_PIXELS, samePath, sitePath, type DeviceWidth, type EditOffer, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate, type ScrollPosition } from "./link.js";
 import { readDevice, useDeviceFit, usePreviewFrame, writeDevice } from "./frame.js";
 import { useMediaQuery } from "./layout.js";
 import { ViewMenu, type ViewMenuProps } from "./ViewMenu.js";
@@ -78,6 +78,8 @@ export interface PreviewPaneProps {
   onPageLoad?: () => void;
   /** Where the region of the field open over the page is, or how the person left it on the page (M23). */
   onRegion?: (region: RegionUpdate) => void;
+  /** Text double-clicked while browsing, which may be offered for editing; null when that goes. */
+  onOffer?: (offer: EditOffer | null) => void;
   /** The page showed (its overlay is listening), again after each load; `walked`: another one, which the person went to. */
   onShown?: (walked: boolean) => void;
   /** The form's values when the person points at its entry for the assistant (M22-C): Point in the panel points here. */
@@ -140,7 +142,7 @@ export function usePreviewPages(target: EditorTarget, usesLocale: string | null,
   return { uses, pages };
 }
 
-export function PreviewPane({ channel, template, site, target, usesLocale = null, model, routed, url, title, onFocus, onFollow, onAway, onPage, fields = null, onEdit, onPageLoad, onRegion, onShown, pointValues, visible = true, viewSlot = null, view = null, onFields, needs = [], onNeeds, needsRead = false }: PreviewPaneProps) {
+export function PreviewPane({ channel, template, site, target, usesLocale = null, model, routed, url, title, onFocus, onFollow, onAway, onPage, fields = null, onEdit, onPageLoad, onRegion, onOffer, onShown, pointValues, visible = true, viewSlot = null, view = null, onFields, needs = [], onNeeds, needsRead = false }: PreviewPaneProps) {
   const { t, list } = useI18n();
   const { api } = useApp();
   const { sites } = useSite();
@@ -221,6 +223,7 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
       onShown?.(!own && showingNow !== null && !samePath(path, showingNow));
     },
     ...(onRegion ? { onRegion } : {}),
+    ...(onOffer ? { onOffer } : {}),
     fields,
     ...(onEdit ? { onEdit } : {}),
     ...(onPageLoad ? { onPageLoad } : {}),

@@ -42,13 +42,23 @@ function takesPicture(field: FieldDef, model: FormModel): boolean {
   return types.some((key) => model.types.get(key)?.assetKind === "image");
 }
 
+/** The entry's first picture field that the person may fill in, which is where a picture for this text goes; null for none. */
+export function usePictureField(): { key: string; label: string } | null {
+  const { t } = useI18n();
+  const { model, entryType, readOnlyFields } = useForm();
+  return useMemo(() => {
+    const field = model.types.get(entryType)?.fields.find((f) => takesPicture(f, model) && !f.readOnly && !readOnlyFields.has(f.key));
+    return field ? { key: field.key, label: fieldLabel(model, { type: entryType }, field, builtInLabel(t)) } : null;
+  }, [model, entryType, readOnlyFields, t]);
+}
+
 export function NoPictures({ components, onInsert, onClose }: { components: readonly string[]; onInsert: (type: string) => void; onClose: () => void }) {
   const i18n = useI18n();
   const { t } = i18n;
-  const { model, entryType, readOnlyFields, goTo } = useForm();
-  const field = useMemo(() => model.types.get(entryType)?.fields.find((f) => takesPicture(f, model) && !f.readOnly && !readOnlyFields.has(f.key)) ?? null, [model, entryType, readOnlyFields]);
+  const { model, goTo } = useForm();
+  const field = usePictureField();
   const holders = useMemo(() => components.filter((key) => model.types.get(key)?.fields.some((f) => takesPicture(f, model))), [components, model]);
-  const label = field === null ? null : fieldLabel(model, { type: entryType }, field, builtInLabel(t));
+  const label = field?.label ?? null;
   return (
     <div className="rt-no-pictures" role="alert" data-testid="rt-no-pictures">
       <Icon name="image" />

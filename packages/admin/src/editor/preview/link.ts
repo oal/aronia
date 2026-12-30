@@ -30,7 +30,7 @@ import {
 export { MAX_OUTLINE_BLOCKS };
 export { readPreviewMessage } from "@aronia-cms/preview/protocol";
 export type { FocusRequest, OutlineBlock, PageEdit, ScrollPosition };
-export type { RegionRect, RegionUpdate } from "@aronia-cms/preview/protocol";
+export type { EditOffer, RegionRect, RegionUpdate } from "@aronia-cms/preview/protocol";
 
 /** The devices the pane shows the site as: a desktop, a tablet or a phone. */
 export type DeviceWidth = "desktop" | "tablet" | "phone";
@@ -431,12 +431,13 @@ export class PreviewChannel {
   /**
    * Browsing: the page is the person's, as on the site, so the overlay outlines nothing under the pointer and a click on
    * a region is the page's own (`aronia:browse`); again after every load. Sent only to an overlay that names `browse`: an
-   * older one goes on saying which region was clicked, and whoever browses leaves that unread.
+   * older one goes on saying which region was clicked, and whoever browses leaves that unread. One that names `offer` is asked
+   * to say which text is double-clicked (`aronia:offer`).
    */
   browse(on: boolean): void {
     const was = this.isBrowsing;
     this.isBrowsing = on;
-    if (this.has("browse") && (on || was)) this.post({ type: "aronia:browse", version: PROTOCOL_VERSION, on });
+    if (this.has("browse") && (on || was)) this.post({ type: "aronia:browse", version: PROTOCOL_VERSION, on, ...(on && this.has("offer") ? { offer: true as const } : {}) });
   }
 
   /** Whether the admin asked the overlay to point and it hasn't picked a region yet. */

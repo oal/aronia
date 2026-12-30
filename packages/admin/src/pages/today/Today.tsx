@@ -15,7 +15,7 @@ import { RelativeTime, StateBadge } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { actorName, actorWithClient, authorsText, changesetTitle, type ActorLike } from "../../model/review.js";
 import { siteLabelOf } from "../../model/site.js";
-import { askedBy, editedIn, mergeNewest, type Changeset, type EditorRow, type Entry, type Sorted, type Stream } from "../../model/today.js";
+import { askedBy, editedIn, isWriting, mergeNewest, type Changeset, type EditorRow, type Entry, type Sorted, type Stream } from "../../model/today.js";
 import { askForCaret } from "../../editor/caret.js";
 import { useContentModel } from "../content/ContentLayout.js";
 import { NewPage, useNewPage } from "../content/NewPage.js";
@@ -53,7 +53,7 @@ export function Today({ shown, waiting, onPick }: { shown: boolean; waiting: Wai
   const settling = useKept(!unread, true) === null;
   const progress = others.items.filter((c) => c.state !== "scheduled" && !sorted.placed.has(c.id));
 
-  const here = (e: Entry) => e.hasDraftChanges !== false && (scope === null || e.site === null || e.site === scope);
+  const here = (e: Entry) => isWriting(e) && e.hasDraftChanges !== false && (scope === null || e.site === null || e.site === scope);
   const entries = (list: Listed<Entry>): Stream<Unfinished> => ({
     items: list.items.filter(here).map((entry) => ({ kind: "entry", entry })),
     downTo: list.items.at(-1)?.updatedAt ?? null,

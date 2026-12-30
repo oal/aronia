@@ -965,6 +965,23 @@ describe("the rich-text editor", () => {
       expect(screen.queryByTestId("rt-no-pictures")).toBeNull();
     });
 
+    it("points to the entry's picture field from Insert too", async () => {
+      await open(host({ manifest: withPictures(true, false) }));
+      act(() => editorOf("body").editor.commands.focus());
+      const menu = async () => {
+        fireEvent.click(within(toolbarOf(/Text/)).getByRole("button", { name: /^Insert/ }));
+        return screen.findByRole("menu", { name: /Insert/ });
+      };
+      const item = within(await menu()).getByRole("menuitem", { name: /^Picture/ });
+      expect(item.textContent).toContain("Goes in the field “Lead image”");
+      fireEvent.click(item);
+      await waitFor(() => expect(document.activeElement?.closest('[data-path="hero"]')).toBeTruthy());
+      cleanup();
+      await open(host({ manifest: withPictures(false, true) }));
+      act(() => editorOf("body").editor.commands.focus());
+      expect(within(await menu()).queryByRole("menuitem", { name: /^Picture/ })).toBeNull();
+    });
+
     it("offers a component with a picture, and doesn't let a dropped file open in the browser", async () => {
       await open(host({ manifest: withPictures(false, true) }));
       const body = editorOf("body");

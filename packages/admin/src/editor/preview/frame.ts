@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { useApp, useUiLanguage } from "../../app.js";
 import type { PreviewPlace } from "../../api.js";
 import { PREVIEW_SUPPORT, supportKey } from "./support.js";
-import { TAB_SLOT, previewLink, previewOrigin, readPreviewMessage, samePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate, type ScrollPosition } from "./link.js";
+import { TAB_SLOT, previewLink, previewOrigin, readPreviewMessage, samePath, type DeviceWidth, type EditOffer, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate, type ScrollPosition } from "./link.js";
 
 const DEVICE_KEY = "aronia:preview-device";
 
@@ -134,6 +134,8 @@ export interface PreviewFrameOptions {
   onPoint?: (focus: FocusRequest | null) => void;
   /** Where the open field's region is (`channel.opened`), or how the person left it on the page (M23). */
   onRegion?: (region: RegionUpdate) => void;
+  /** Text double-clicked while browsing, which may be offered for editing; null when that goes. */
+  onOffer?: (offer: EditOffer | null) => void;
   /** The frame reads what is published now (a published-only token, the review's Before; M24) rather than `changeset`'s layer. */
   published?: boolean;
   /**
@@ -157,7 +159,7 @@ export interface PreviewFrameOptions {
  * ref the iframe takes, Reload and the link for a new tab. A new token keeps the page the frame shows; a new `start`
  * the frame already shows (the person went there, and the caller followed) keeps the frame as it is.
  */
-export function usePreviewFrame({ channel, template, site, changeset, linkLocale, start, onFocus, onFollow, onNowhere, onShowing, fields = null, onEdit, onPageLoad, onPoint, onRegion, published = false, versions = null, slotSuffix = "", onScroll, compare = false }: PreviewFrameOptions) {
+export function usePreviewFrame({ channel, template, site, changeset, linkLocale, start, onFocus, onFollow, onNowhere, onShowing, fields = null, onEdit, onPageLoad, onPoint, onRegion, onOffer, published = false, versions = null, slotSuffix = "", onScroll, compare = false }: PreviewFrameOptions) {
   const { resolvePreview, checkPreview } = useApp();
   const token = usePreviewToken(site, changeset, versions ?? (published ? "published" : "layer"));
   const [showing, setShowing] = useState<string | null>(null);
@@ -213,6 +215,8 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
   onPageLoadRef.current = onPageLoad;
   const onPointRef = useRef(onPoint);
   onPointRef.current = onPoint;
+  const onOfferRef = useRef(onOffer);
+  onOfferRef.current = onOffer;
   const onRegionRef = useRef(onRegion);
   onRegionRef.current = onRegion;
   const onScrollRef = useRef(onScroll);
@@ -269,6 +273,7 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
         // Pointing that the new page's overlay can't take ends there, and the pointer hears it.
         if (channel.ready(message.features)) onPointRef.current?.(null);
         onPageLoadRef.current?.();
+        onOfferRef.current?.(null);
         onShowingRef.current?.(message.path, own);
         if (!own && before !== null && !samePath(before, message.path)) follow(message.path);
       } else if (message?.kind === "scroll") {
@@ -277,6 +282,9 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
       } else if (message?.kind === "region") {
         // Only where something is, and how the person left it: at most a field open over the page closes, its changes kept.
         onRegionRef.current?.(message.region);
+      } else if (message?.kind === "offer") {
+        // Text double-clicked while browsing: a button is offered at most, and never by a script in the site alone.
+        if (message.offer === null || activated(channel.element)) onOfferRef.current?.(message.offer);
       } else if (message?.kind === "point") {
         if (!message.on && channel.pointing) {
           channel.pointEnded();

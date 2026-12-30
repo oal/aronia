@@ -3,6 +3,7 @@
 // with a limited grant), else access.mine's row for the entry's site and type. The admin holds no rule here: it reads
 // what the core decided, to leave out or disable what would be refused. The core still checks every call.
 import type { Access } from "../app.js";
+import type { TypeDef } from "./form.js";
 
 /** The content permissions for an entry's variant read and for its invariant part (shared fields, place, deleting, moving). */
 export interface Rights {
@@ -53,6 +54,15 @@ export function writes(rights: Rights): boolean {
 /** Whether the invariant part may be written: fields shared by every locale, and the entry's place (moving it). */
 export function writesShared(rights: Rights): boolean {
   return rights.invariant.includes("content.write");
+}
+
+/** The top fields of an entry that the actor lacks the permission for. */
+export function readOnlyFieldsOf(access: Access | undefined, type: TypeDef, site: string | null, given: Rights | null | undefined): Set<string> {
+  return new Set([
+    ...(access?.sites.find((s) => s.site === site)?.types.find((ty) => ty.type === type.key)?.readOnlyFields ?? []),
+    // A grant limited to locales writes the variant, not the fields every locale shares.
+    ...(type.localized && !writesShared(rightsFor(access, site, type.key, given)) ? type.fields.filter((f) => !f.localized).map((f) => f.key) : []),
+  ]);
 }
 
 /**
