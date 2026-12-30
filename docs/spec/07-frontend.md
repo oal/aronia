@@ -384,21 +384,21 @@ In the admin's pane, preview responses carry each field's address hidden in its 
 
 On the admin's stage the page follows the form as an editor types, and plain text can be edited on the page. Both go through the admin's editor session. **The site never writes, and its token is read-only** ([13](13-admin.md#on-the-page)).
 
-**From the form to the page.** A patch replaces a marked text only where it holds the field's previous value and nothing else. A cut, formatted or combined text waits for the server's render after the autosave.
+**From the form to the page.** A patch replaces a marked text only where it holds the field's previous value alone; a cut, formatted or combined text waits for the server's render.
 
 **From the page to the form**
 
 - A double-click, or Enter on a focused region, edits in place. A region can be edited when it holds exactly the field's text, the field is in the last `aronia:fields` and the entry is the form's. A press on another entry's field is a focus, and the admin says whose it is.
 - Enter or leaving commits, and Escape cancels. In a field with several lines Enter is a new line, and Ctrl or Cmd with Enter commits.
 - **One edit at a time, bound to its field.** `start` and `input` need the person's activation in the frame. `commit` and `cancel` don't, since none is left after leaving the frame, but they write only while the field holds what the page last set. Typing in the form since then wins.
-- **The accepted risk:** a script on the site can type into the field a person is editing there, visibly. It writes drafts only, and the history can undo it.
-- An edit ends, cancelled, when the page or the form goes to something else, when the field is no longer offered and when a render removes its element. Refreshes wait while a region is edited, and one follows.
+- **The accepted risk:** a script on the site can type into the field a person is editing there, visibly. It writes drafts only, and history can undo it.
+- An edit ends, cancelled, when the page or form goes elsewhere, the field is no longer offered, or a render removes its element. Refreshes wait while a region is edited, and one follows. One already under way changes neither the text nor the caret.
 
 **Pointing.** While the admin asks for it (`aronia:point`), the next region chosen is sent as a focus, and no link is followed and no edit starts. Escape ends it on both sides.
 
 **Links.** A plain click follows a link, as on the site. Alt-click or Alt+Enter opens a region's field, and a hint over the link says so. A link's text isn't edited in place.
 
-**A click's focus is sent at once, and the admin waits** 500 ms for a second click where the field can be edited in place. If the frame waited, the click's activation could lapse.
+**A click's focus is sent at once, and the admin waits** 500 ms for a second click where the field can be edited in place. If the frame waited, that activation could lapse.
 
 ### Fields opened over the page
 

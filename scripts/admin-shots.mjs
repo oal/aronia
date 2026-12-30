@@ -3324,6 +3324,82 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   if ((await draft()).heading !== wanted) fail(`after Escape the draft's heading is ${JSON.stringify((await draft()).heading)}`);
   ok("Escape cancelled the edit: the page, the form and the draft keep the heading as it was");
 
+  // 3b. A refresh that lands while the heading is edited keeps what is typed (#999): a small edit is committed and the
+  // refresh's /_serverFn response is held, then the next edit starts and types two characters, the response is
+  // released, and the rest is typed. Done once appending to the heading and once with the text cleared first.
+  const holdRefresh = async () => {
+    const matcher = (url) => url.pathname.startsWith("/_serverFn");
+    let releaseHeld;
+    const held = new Promise((resolve) => (releaseHeld = resolve));
+    let heldRoute = null;
+    let done = false;
+    const handler = async (route) => {
+      const request = route.request();
+      if (done || heldRoute !== null || request.frame() === a.page.mainFrame()) {
+        await route.continue();
+        return;
+      }
+      heldRoute = route;
+      releaseHeld(route);
+    };
+    await a.page.route(matcher, handler);
+    let waiting = null;
+    const wait = () =>
+      (waiting ??= new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("the preview frame made no /_serverFn request to hold")), 30_000);
+        held.then((route) => {
+          clearTimeout(timer);
+          resolve(route);
+        });
+      }));
+    const release = async () => {
+      const route = await wait();
+      done = true;
+      const url = route.request().url();
+      const response = a.page.waitForResponse((res) => res.url() === url && res.request().frame() !== a.page.mainFrame(), { timeout: 30_000 });
+      await route.continue();
+      await response;
+      await a.page.unroute(matcher, handler);
+      await a.refreshes.settled("the refresh released during the edit");
+    };
+    return { wait, release };
+  };
+  const editDuringRefresh = async (what, { clear, first, rest }) => {
+    // A small committed edit whose refresh is held.
+    await startEditing(a.page, a.site, h1, `${what}: the edit before`);
+    await a.page.keyboard.press("Control+End");
+    await a.page.keyboard.type("!", { delay: 25 });
+    const beforeEdit = clean(await h1.textContent());
+    const hold = await holdRefresh();
+    await a.page.keyboard.press("Enter");
+    await hold.wait();
+    // The next edit starts while the refresh is under way, and types two characters before its render lands.
+    await startEditing(a.page, a.site, h1, what);
+    if (clear) {
+      await a.page.keyboard.press("Control+A");
+      await a.page.keyboard.press("Backspace");
+    } else {
+      await a.page.keyboard.press("Control+End");
+    }
+    await a.page.keyboard.type(first, { delay: 25 });
+    await hold.release();
+    await a.page.keyboard.type(rest, { delay: 25 });
+    const expected = clear ? `${first}${rest}` : `${beforeEdit}${first}${rest}`;
+    await until(async () => `${what}: typing during a refresh left the page's heading as ${JSON.stringify(await h1.textContent())}`, async () => clean(await h1.textContent()) === expected, 20);
+    await a.page.keyboard.press("Enter");
+    await until(async () => `${what}: the edit typed during a refresh never reached the draft (it has ${JSON.stringify((await draft()).heading)})`, async () => (await draft()).heading === expected, 40);
+    await until(async () => `${what}: after the commit the page's heading reads ${JSON.stringify(await h1.textContent())}`, async () => clean(await h1.textContent()) === expected && (await a.site.locator("[data-aronia-editing]").count()) === 0, 40);
+    await a.refreshes.settled(`${what}: the page after the edit typed during a refresh`);
+    return expected;
+  };
+  await editDuringRefresh("typing the end of the heading during a refresh", { clear: false, first: ", ", rest: "then here" });
+  await editDuringRefresh("typing a cleared heading during a refresh", { clear: true, first: "Ne", rest: "w title" });
+  ok("a refresh that landed while the heading was edited kept the typed characters and the caret, after appending and after clearing it first");
+  // Back to the heading the following steps expect, and let its refresh settle.
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { heading: wanted } });
+  await until(async () => `the heading wasn't put back (it reads ${JSON.stringify(await h1.textContent())})`, async () => clean(await h1.textContent()) === wanted, 40);
+  await a.refreshes.settled("the page after the heading was put back");
+
   // 4. Links in the pane (M17-C3): a plain click follows a link, as on the site, and the form follows the page; on a
   // link that holds a field a hint says how to reach it, and Alt-click opens its field without following the link.
   const framePath = () => a.page.getByTestId("preview-frame").getAttribute("data-showing");

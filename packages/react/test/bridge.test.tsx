@@ -4,7 +4,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import type { PreviewSession } from "@aronia-cms/preview";
+import { PREVIEW_PROTOCOL_VERSION, type PreviewSession } from "@aronia-cms/preview";
 import { PreviewBridge, PreviewProvider } from "../src/index.js";
 
 class FakeSource {
@@ -112,5 +112,69 @@ describe("PreviewBridge", () => {
     await settled();
     expect(refreshes).toBe(3);
     await act(() => root.unmount());
+  });
+
+  it("keeps what is typed when a React render of the page lands during an edit", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    (globalThis as { EventSource?: unknown }).EventSource = FakeSource;
+    sessionStorage.clear();
+    const ADMIN = "https://cms.example.com";
+    const posted: { data: unknown; origin: string }[] = [];
+    const parent = { postMessage: (data: unknown, origin: string) => posted.push({ data, origin }) };
+    const originalParent = Object.getOwnPropertyDescriptor(window, "parent");
+    Object.defineProperty(window, "parent", { configurable: true, get: () => parent });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const session: PreviewSession = { kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null, adminOrigin: ADMIN };
+    const render = (text: string) =>
+      act(() =>
+        root.render(
+          <PreviewProvider session={session}>
+            <PreviewBridge refresh={() => {}} />
+            <h1 data-aronia="e1:en:heading">{text}</h1>
+          </PreviewProvider>,
+        ),
+      );
+    await render("A guide");
+    const h1 = document.querySelector("h1")!;
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: {
+          type: "aronia:fields",
+          version: PREVIEW_PROTOCOL_VERSION,
+          entry: "e1",
+          locale: "en",
+          editable: [{ path: "heading", label: "Heading", multiLine: false }],
+          messages: {},
+        },
+        origin: ADMIN,
+        source: parent as unknown as Window,
+      }),
+    );
+    h1.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    expect(h1.getAttribute("contenteditable")).toMatch(/plaintext-only|true/);
+    const node = h1.firstChild as Text;
+    // Typed while the refresh from an earlier save is still on its way.
+    node.data = "A guide, then refused";
+    document.getSelection()!.collapse(node, node.data.length);
+    document.dispatchEvent(new Event("selectionchange"));
+    h1.dispatchEvent(new Event("input", { bubbles: true }));
+    // The refresh lands: React renders the server's newer text into the page being edited.
+    await render("A guide, then here");
+    await Promise.resolve();
+    expect(h1.textContent).toBe("A guide, then refused");
+    expect([document.getSelection()!.anchorNode, document.getSelection()!.anchorOffset]).toEqual([node, node.data.length]);
+    // Enter commits what was typed.
+    h1.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const edit = posted
+      .map((p) => p.data as { type?: string; phase?: string; value?: string })
+      .filter((d) => d.type === "aronia:edit")
+      .map((d) => `${d.phase}:${d.value}`);
+    expect(edit.at(-1)).toBe("commit:A guide, then refused");
+    await act(() => root.unmount());
+    document.body.innerHTML = "";
+    Object.defineProperty(window, "parent", originalParent ?? { configurable: true, get: () => window });
+    sessionStorage.clear();
   });
 });
