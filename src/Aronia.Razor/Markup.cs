@@ -47,9 +47,10 @@ internal static class Markup
         var newLength = length - StructuredDataRoom.Length + added.Length;
         if (newLength <= buffer.Length)
         {
+            // SetLength first: growing a MemoryStream clears the new tail, which would wipe what we move there.
+            page.SetLength(newLength);
             buffer.AsSpan(at + StructuredDataRoom.Length, length - (at + StructuredDataRoom.Length)).CopyTo(buffer.AsSpan(at + added.Length));
             added.CopyTo(buffer.AsSpan(at));
-            page.SetLength(newLength);
             return buffer.AsMemory(0, newLength);
         }
         var result = new byte[newLength];

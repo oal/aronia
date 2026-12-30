@@ -61,8 +61,8 @@ internal static class RouteSql
 }
 
 /// <summary>
-/// The entries references point at, each with the document a read of them finds. One look-up per entry and step: a
-/// statement costs microseconds in the process, so the joins Postgres does in one round trip are loops here.
+/// The entries references point at, each with the document a read of them finds. Entries, their first document in
+/// the locale chain, and their routes are read in a fixed number of statements, the same reads Postgres makes together.
 /// </summary>
 internal static class Referenced
 {

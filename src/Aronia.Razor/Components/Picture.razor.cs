@@ -53,14 +53,16 @@ public sealed partial class Picture : ComponentBase
     /// <inheritdoc/>
     protected override void OnParametersSet()
     {
-        if (Source?.File?.Url is not { Length: > 0 } file)
+        // The preset is resolved first so an unknown preset name is refused whether or not the entry has a file.
+        var preset = ImageRules.Named(Registry.Schema, Preset);
+        if (Source?.File?.Url is not { Length: > 0 })
         {
             _picture = null;
             return;
         }
         _picture = ImageRules.Of(Source!.File, new ImageRules.Options
         {
-            Preset = ImageRules.Named(Registry.Schema, Preset), Sizes = Sizes, Alt = Alt, Priority = Priority, Widths = Media.Widths,
+            Preset = preset, Sizes = Sizes, Alt = Alt, Priority = Priority, Widths = Media.Widths,
         });
     }
 }
