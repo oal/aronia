@@ -30,7 +30,7 @@
   model change while waiting isn't a false conflict. `PendingBaseAsync` gives a created page its parent, gives no
   placement to a page not live in any language, and `Steps` keeps that page's place; an existing page live again gets
   the source's place from its drafted place too. End times are carried for unpublished languages too (`TimeChanges`
-  covers `VariantPublishUntil` keys), only when the entry is live in some language after the publish
+  covers `VariantPublishUntil` keys), only when any part of the entry is live after the publish
   (`ChangesetPublishing.Plan`), and skipped when the target has no such variant until the source publishes it. Pending
   bases hold only the state the hash compares (no blob metadata or signed access) and go when the changeset is
   abandoned. A delete of a page with no stored placement ignores a move recorded with it, so `PendingBaseAsync`

@@ -75,7 +75,7 @@ internal static class ChangesetPublishing
                 .Where(p => !unpublish.Any(u => u.Locale == p.Locale) && (p.Published is not null || publish.Any(pub => pub.Locale == p.Locale)))
                 .ToList()
             : [];
-        var liveAfter = liveParts.Any(p => p.IsInvariant) && (!loaded.Type.HasVariants || liveParts.Any(p => !p.IsInvariant));
+        var liveAfter = liveParts.Count > 0;
         return new EntryPlan(loaded)
         {
             Publish = publish,
@@ -86,9 +86,9 @@ internal static class ChangesetPublishing
             // The loader put a recorded move in the layer's view of the placement.
             Move = loaded.Moved && !delete ? loaded.Placement : null,
             Visibility = !delete && loaded.VisibilityChange is { } visibility && visibility != loaded.Entry.Visibility ? visibility : null,
-            // A part's end time is kept even while the part is not live, while the entry itself is live in some
-            // language after this publish: the entry's next publish of that locale has it. Parts the changeset
-            // unpublishes lose it, and a time on an entry that won't be live is not stored.
+            // A part's end time is kept even while the part is not live, while any part of the entry is live after
+            // this publish: the entry's next publish of that locale has it. Parts the changeset unpublishes lose it,
+            // and a time on an entry with nothing live after the publish is not stored.
             PublishUntilChanges = delete ? new Dictionary<string, DateTimeOffset?>() : changes
                 .Where(c => c.Kind == ChangeKinds.PublishUntil)
                 .GroupBy(c => c.Locale ?? PartRow.Invariant)

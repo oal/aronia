@@ -929,7 +929,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     changeset creates is recorded with the parent publishing gives it. A page that isn't live in any language keeps
     its place in the target; when it is live again it takes the source's place, or conflicts if it was moved here.
     An end time on a language that isn't published is carried, set, changed and cleared alike, but only while the
-    entry is live in some language after the publish; a time on a language the target has no part for is left out
+    entry has a live part after the publish; a time on a language the target has no part for is left out
     until the source publishes it, when it comes with its time; a time set in the target meanwhile is a conflict, as
     for a published language. For an entry that won't be live, the state is recorded with the hash, so a change made
     here since is a conflict. A changeset with no pending bases at all (published without waiting, or from before they

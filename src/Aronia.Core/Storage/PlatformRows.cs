@@ -515,6 +515,9 @@ public interface IPlatformStore
     /// <summary>The bases recorded for <paramref name="changeset"/> when it went to review (empty when none were).</summary>
     ValueTask<IReadOnlyDictionary<Guid, SyncBaseRow>> GetSyncPendingBasesAsync(string source, Guid changeset, CancellationToken ct);
 
+    /// <summary>The bases recorded for these entries of <paramref name="changeset"/>.</summary>
+    ValueTask<IReadOnlyDictionary<Guid, SyncBaseRow>> GetSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<Guid> entries, CancellationToken ct);
+
     /// <summary>Forgets what was recorded for the source's changesets (once the changeset is settled).</summary>
     ValueTask DeleteSyncPendingBasesAsync(string source, CancellationToken ct);
 

@@ -777,6 +777,12 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
             r => (r.GetGuid(0), new SyncBaseRow(r.GetString(1), r.GetText(2), r.GetText(3))), ct,
             Sql.Text(source), Sql.Uuid(changeset)).ConfigureAwait(false)).ToDictionary(r => r.Item1, r => r.Item2);
 
+    public async ValueTask<IReadOnlyDictionary<Guid, SyncBaseRow>> GetSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<Guid> entries, CancellationToken ct) =>
+        entries.Count == 0 ? new Dictionary<Guid, SyncBaseRow>()
+            : (await ListAsync("SELECT entry_id, hash, state, content FROM sync_pending_bases WHERE source = $1 AND changeset_id = $2 AND entry_id = ANY($3)",
+                r => (r.GetGuid(0), new SyncBaseRow(r.GetString(1), r.GetText(2), r.GetText(3))), ct,
+                Sql.Text(source), Sql.Uuid(changeset), Sql.UuidArray(entries)).ConfigureAwait(false)).ToDictionary(r => r.Item1, r => r.Item2);
+
     public async ValueTask DeleteSyncPendingBasesAsync(string source, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM sync_pending_bases WHERE source = $1", ct, Sql.Text(source)).ConfigureAwait(false);
 

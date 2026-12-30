@@ -1133,6 +1133,9 @@ public interface IContentStore
 
     ValueTask<IReadOnlyList<ChangeRow>> GetChangesAsync(Guid changesetId, CancellationToken cancellationToken);
 
+    /// <summary>The structural changes of a changeset for these entries only.</summary>
+    ValueTask<IReadOnlyList<ChangeRow>> GetChangesAsync(Guid changesetId, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
     /// <summary>
     /// A page of the entries a changeset has drafts or structural changes of, in entry id order after
     /// <paramref name="after"/>, and how many entries it has in all (a diff's pages).
