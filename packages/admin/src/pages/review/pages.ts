@@ -62,6 +62,8 @@ export interface ReviewPages {
   none: NoPage | null;
   /** A published changeset's page, with the address it moved from. */
   own: PublishedPlace | null;
+  /** The selected entry's page is new: it has never been on the site, or has no page there now. Null while that is read. */
+  isNew: boolean | null;
 }
 
 /** `enabled`: this person may read previews here and the changeset has pages to compare. */
@@ -80,6 +82,8 @@ export function useReviewPages({ id, row, published, search, enabled }: { id: st
   });
   const publishedOwn = useMemo(() => (row?.compared ? publishedPlace(row.compared) : null), [row]);
   const own = published ? publishedOwn : (places.data ?? null);
+  const place = places.data ?? null;
+  const isNew = row?.created === true || (published || !enabled || selected === null ? false : places.isPending ? null : place !== null && (place.neverLive || (place.before === null && place.after !== null)));
   const placeLocale = own?.locale ?? null;
   const uses = useQuery({
     queryKey: ["compare-uses", id, selected, published],
@@ -143,5 +147,5 @@ export function useReviewPages({ id, row, published, search, enabled }: { id: st
     // Where the person goes inside a frame while the entry's pages are read.
     kept.current = resolve(pageAt(search.path, null, null), kept.current.entry, search.site ?? kept.current.site, kept.current.locale) ?? kept.current;
   }
-  return { pages, withoutPage, chosen, shown: kept.current, none, own: published ? publishedOwn : null };
+  return { pages, withoutPage, chosen, shown: kept.current, none, own: published ? publishedOwn : null, isNew };
 }

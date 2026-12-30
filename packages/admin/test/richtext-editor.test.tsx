@@ -8,6 +8,7 @@ import { TextSelection } from "@tiptap/pm/state";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { typedAddress } from "../src/editor/richtext/LinkPicker.js";
+import { pictureIn } from "../src/editor/richtext/NoPictures.js";
 import { withStylesRenamed } from "../src/editor/richtext/convert.js";
 import { EXTERNAL_CHANGE } from "../src/editor/richtext/entryLinks.js";
 import { accessOf, axeViolations, fakeHost, renderAt, type Answer, type Call, type Json } from "./harness.js";
@@ -798,6 +799,67 @@ describe("the rich-text editor", () => {
     expect(withStylesRenamed(`<p title='a > b style=1' STYLE = 'x'>x</p><b\nstyle=y>`)).toBe(`<p title='a > b style=1' data-rt-style = 'x'>x</p><b\ndata-rt-style=y>`);
     // The worst input for each part of it.
     for (const worst of ["<a ", '<a "', '="', "= ", " style", "<a href='"]) withStylesRenamed(worst.repeat(100_000));
+  });
+
+  describe("a picture pasted or dropped", () => {
+    const picture = () => new File(["x"], "bed.png", { type: "image/png" });
+    const holding = (html = "", plain = "", file = true) => {
+      const data = new DataTransfer();
+      if (html) data.setData("text/html", html);
+      if (plain) data.setData("text/plain", plain);
+      if (file) data.items.add(picture());
+      return data;
+    };
+    const types = manifest["types"] as { [key: string]: Json }[];
+    const withPictures = (hero: boolean, figure: boolean): Json => ({
+      ...(manifest as object),
+      types: [
+        { ...types[0]!, fields: [...(types[0]!["fields"] as { [key: string]: Json }[]).map((f) => (f["key"] === "body" && figure ? { ...f, components: ["quote", "figure"] } : f)), ...(hero ? [{ key: "hero", kind: "asset", label: "Lead image", targets: ["image"], nullable: true }] : [])] },
+        types[1]!,
+        { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt" }] },
+        { key: "figure", kind: "component", name: "Figure", label: "Figure", fields: [{ key: "image", kind: "asset", label: "Picture", targets: ["image"] }] },
+      ] as Json,
+    });
+
+    it("is told from text that office programs copy with a picture of itself", () => {
+      expect(pictureIn(holding())).toBe("only");
+      expect(pictureIn(holding('<meta charset="utf-8"><img src="https://x.example/a.png">'))).toBe("only");
+      expect(pictureIn(holding("<p>Words</p>", "Words"))).toBeNull();
+      expect(pictureIn(holding('<p>Words <img src="a.png"></p>', "Words", false))).toBe("text");
+      expect(pictureIn(holding('<div data-pm-slice="0 0 []"><img src="a.png">Words</div>', "Words", false))).toBeNull();
+      expect(pictureIn(holding('<p><svg viewBox="0 0 24 24"><path d="M0 0"/></svg> Words</p>', "Words", false))).toBeNull();
+      expect(pictureIn(holding('<p><svg width="400" height="300"><path d="M0 0"/></svg> Words</p>', "Words", false))).toBe("text");
+      expect(pictureIn(null)).toBeNull();
+    });
+
+    it("says that the text takes none, and goes to the entry's picture field", async () => {
+      const fake = host({ manifest: withPictures(true, false) });
+      await open(fake);
+      const body = editorOf("body");
+      const before = JSON.stringify(body.editor.getJSON());
+      act(() => void body.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData: holding(), bubbles: true, cancelable: true })));
+      const said = await screen.findByTestId("rt-no-pictures");
+      expect(said.textContent).toContain("This text takes no pictures. The picture goes in the field “Lead image”.");
+      expect(JSON.stringify(body.editor.getJSON())).toBe(before);
+      expect(await axeViolations()).toEqual([]);
+      fireEvent.click(within(said).getByRole("button", { name: "Go to Lead image" }));
+      await waitFor(() => expect(document.activeElement?.closest('[data-path="hero"]')).toBeTruthy());
+      expect(screen.queryByTestId("rt-no-pictures")).toBeNull();
+    });
+
+    it("offers a component with a picture, and doesn't let a dropped file open in the browser", async () => {
+      await open(host({ manifest: withPictures(false, true) }));
+      const body = editorOf("body");
+      act(() => body.editor.commands.focus());
+      const drop = new Event("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(drop, "dataTransfer", { value: holding() });
+      act(() => void body.dom.dispatchEvent(drop));
+      expect(drop.defaultPrevented).toBe(true);
+      const said = await screen.findByTestId("rt-no-pictures");
+      expect(within(said).queryByTestId("rt-picture-field")).toBeNull();
+      fireEvent.click(within(said).getByRole("button", { name: "Insert Figure with a picture" }));
+      await waitFor(() => expect(JSON.stringify(body.editor.getJSON())).toContain('"componentType":"figure"'));
+    });
   });
 
   it("reads pasted Markdown into nodes (a directive becomes a component), and reduces it to what a field allows", async () => {

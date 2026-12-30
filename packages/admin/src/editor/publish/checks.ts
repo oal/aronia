@@ -2,7 +2,7 @@
 // judges the entries together and says of each what it publishes, that it has nothing to, or its problems; nothing here
 // decides what may go. Three things are read beside the dry run: each shared draft's revision (drafts.list), which a move
 // into a changeset names, so an edit saved since is noticed; whether the person may write an entry they may not publish
-// (entries.get), which asking for approval takes; and for an entry that needs another which isn't live, whether ticking that
+// (entries.get), which asking for approval takes, and what would stop the request (entries.validate); and for an entry that needs another which isn't live, whether ticking that
 // one would do, which a second dry run with it answers. The same goes for what an entry refers to and won't be live, which the core
 // only warns about: a picture the person uploaded goes along unless they leave it out, and anything else is named.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -219,10 +219,17 @@ class Asker {
       const errors = error.fieldErrors.map((e) => ({ ...only, ...e })).filter((e) => e.entry !== undefined);
       const whole = errors.length === 0;
       if (whole && !isRight({ pointer: "", code: error.reason ?? "", message: "" })) return { kind: "answered", input, parts: new Map(), brought: [], token: null, refused: error, revisions };
-      const { needs, lacks } = await this.#missing(entries, errors.filter(isNeed), refs, edited);
+      // Refused for the right to publish, before the core looked at the writing: that is asked about by itself, or it would only
+      // stop the request once the entries have moved into its changeset.
+      const isRefused = (entry: string) => (whole || errors.some((e) => e.entry === entry && isRight(e))) && !errors.some((e) => e.entry === entry && !isRight(e));
+      const looked = await fewAtATime(entries.filter(isRefused), (e) => this.#validate(e));
+      // What is ticked goes along.
+      const found = looked.flatMap((l) => l.errors).filter((e) => !isNeed(e) || !entries.includes(e.target!));
+      const unseen = looked.flatMap((l) => l.notLive).filter((r) => !entries.includes(r.target) && !refs.some((known) => known.entry === r.entry && known.target === r.target));
+      const { needs, lacks } = await this.#missing(entries, [...errors, ...found].filter(isNeed), [...refs, ...unseen], edited);
       const parts = new Map(
         await fewAtATime(entries, async (entry): Promise<[string, Part]> => {
-          const own = whole ? [{ pointer: "/entry", code: error.reason!, message: error.detail ?? error.title, entry }] : errors.filter((e) => e.entry === entry);
+          const own: ProblemError[] = [...(whole ? [{ pointer: "/entry", code: error.reason!, message: error.detail ?? error.title, entry }] : errors), ...found].filter((e) => e.entry === entry);
           if (own.some((e) => e.code === "entry")) return [entry, { publishes: null, nothing: false, approval: false, problems: [], refusal: null, needs: [], lacks: [], away: [], gone: true }];
           const denied = own.some((e) => e.code === "missingPermission");
           const mayAsk = denied && (await this.#mayWrite(entry));
@@ -259,6 +266,18 @@ class Asker {
     } catch (error) {
       if (mayPass(error) || !isAroniaError(error)) throw error;
       return { result: null, token: null, error };
+    }
+  }
+
+  /** What would stop an entry whoever publishes it, and what it refers to that isn't live (entries.validate). */
+  async #validate(entry: string): Promise<{ errors: ProblemError[]; notLive: NotLive[] }> {
+    if (!mayRun(this.#access, "entries.validate")) return { errors: [], notLive: [] };
+    try {
+      const answer = await this.#api.call("entries.validate", { entry });
+      return { errors: problemsFound(answer, entry).map((e) => ({ ...e, entry })), notLive: notLiveIn(answer.warnings).items.filter((r) => r.entry === entry) };
+    } catch (error) {
+      if (mayPass(error)) throw error;
+      return { errors: [], notLive: [] };
     }
   }
 
@@ -377,6 +396,18 @@ class Asker {
     }
     return { needs, lacks };
   }
+}
+
+/** Every problem a validation found, one error for each: a problem that names no field is one about its entry. */
+export function problemsFound({ valid, problem, problems }: Pick<AuthoringResult<"entries.validate">, "valid" | "problem" | "problems">, entry: string | null): ProblemError[] {
+  if (valid) return [];
+  const all = problems && problems.length > 0 ? problems : problem ? [{ entry, problem }] : [];
+  return all.flatMap(({ entry: about, problem: p }): ProblemError[] => {
+    const at = about ?? entry;
+    const named = at === null ? {} : { entry: at };
+    const errors = (p.errors ?? []) as ProblemError[];
+    return errors.length > 0 ? errors.map((e) => ({ ...named, ...e })) : [{ ...named, pointer: "/entry", code: p.reason ?? "problem", message: p.detail ?? p.title }];
+  });
 }
 
 /** The changesets that hold an entry's edits, when the shared draft holds none (what `hasDraftChanges` says of an entry). */

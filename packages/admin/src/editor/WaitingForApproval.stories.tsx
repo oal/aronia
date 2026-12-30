@@ -9,7 +9,7 @@ function OverTheBar({ changeset, canWrite }: { changeset: string; canWrite: bool
       <div className="editor">
         <div className="editor-strip">
           <div className="editor-slot">
-            <ApprovalNote changeset={changeset} canWrite={canWrite} />
+            <ApprovalNote changeset={changeset} canWrite={canWrite} onTakeBack={() => undefined} />
           </div>
         </div>
       </div>

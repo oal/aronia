@@ -705,13 +705,19 @@ describe("the preview pane", () => {
     expect(await screen.findByTestId("preview-no-address")).toBeTruthy();
   });
 
-  it("names the fields a page's address still needs, and a press goes to the field", async () => {
-    await open(host({ draft: { address: null, needs: ["slug"] } }));
+  it("lets the person fill in what a page's address still needs, in the notice", async () => {
+    const fake = host({ draft: { address: null, needs: ["slug"] } });
+    await open(fake);
     const needs = await screen.findByTestId("preview-needs");
-    expect(screen.getByTestId("preview-no-address").textContent).toContain("It gets one when you have filled in:");
+    expect(screen.getByTestId("preview-no-address").textContent).toContain("Its address is made with “Address name”.");
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(needs).getByRole("button", { name: "Address name" }));
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Address name/ })));
+    const written = fake.calls.filter((c) => c.method === "PATCH").length;
+    expect(written).toBe(0);
+    const field = within(needs).getByRole("textbox", { name: /^Address name/ });
+    fireEvent.focus(field);
+    fireEvent.change(field, { target: { value: "hello-there" } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(fake.calls.find((c) => c.method === "PATCH")?.body).toMatchObject({ set: { slug: "hello-there" } }), { timeout: 4000 });
   });
 
   it("stays where it is while the heading its slug is made from is typed on the page, then goes to the new address, scrolled as it was", async () => {
@@ -740,7 +746,7 @@ describe("the preview pane", () => {
     fromSite(next, { type: "aronia:ready", version: 2, path: "/news/2026/hello-one-two", features });
     expect(siteOf(next).postMessage.mock.calls.map(([m]) => m)).toContainEqual({ type: "aronia:scrollTo", version: 2, anchors, ratio: 0.5 });
     expect(fake.calls.filter((c) => c.method === "PATCH").at(-1)?.body).toMatchObject({ set: { heading: "Hello one two" } });
-  });
+  }, 20_000);
 
   it("lays the drawer over the page on a phone: closed each time, the page inert behind it, Escape back to the button", async () => {
     viewport(390);

@@ -5,6 +5,7 @@
 // since, or not this person's to read) is no page either, rather than the end of the lookup. The entries are read a few
 // at a time, not one after another.
 import type { AuthoringClient } from "@aronia-cms/client/authoring";
+import { neverPublished } from "../../model/onlyIn.js";
 import { sitePath } from "./link.js";
 
 /** How many of a changeset's entries Preview looks at for a page to open, and how many it reads at once. */
@@ -65,7 +66,7 @@ export async function changesetPreviewPage(
  * An entry's own page on both sides of a changeset (its review, M24): its site and locale, its address as
  * published now (`before`; null when it has none: created in the changeset, or never published) and in the changeset's
  * stack (`after`; its `sys.address` there, null when the changeset takes it down or
- * deletes it, or it has no page). Null when the entry belongs to no site, or can't be read on either side. `created`: the
+ * deletes it, or it has no page). `neverLive`: it has never been on the site. Null when the entry belongs to no site, or can't be read on either side. `created`: the
  * changeset creates the entry, so nothing published is read.
  */
 export interface EntryPlaces {
@@ -73,6 +74,7 @@ export interface EntryPlaces {
   locale: string | null;
   before: string | null;
   after: string | null;
+  neverLive: boolean;
 }
 
 export async function entryPlaces(api: AuthoringClient, changeset: string, entry: string, locale: string | null, takenDown: boolean, created = false): Promise<EntryPlaces | null> {
@@ -90,5 +92,5 @@ export async function entryPlaces(api: AuthoringClient, changeset: string, entry
     const url = inChangeset.sys.address ?? null;
     after = url === null ? null : sitePath(url);
   }
-  return { site, locale: at, before, after };
+  return { site, locale: at, before, after, neverLive: created || (published !== null && neverPublished(published)) };
 }

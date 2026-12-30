@@ -5222,6 +5222,42 @@ img.ProseMirror-separator {
   font-size: var(--text-xs);
   color: var(--text-3);
 }
+/* What else can be taken back from a request. */
+.take-back-others {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.take-back-others > legend {
+  margin-bottom: var(--space-1);
+  padding: 0;
+}
+.take-back-said {
+  display: grid;
+  gap: var(--space-2);
+}
+/* What a picture pasted into a text comes to. */
+.rt-no-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--attn-soft);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+.rt-no-pictures > p {
+  flex: 1 1 20ch;
+  margin: 0;
+}
+.rt-place .rt-no-pictures {
+  margin-inline: 0;
+}
 .rt:not(:focus-within) .rt-hint {
   opacity: 0;
   cursor: text;
@@ -5820,18 +5856,18 @@ img.ProseMirror-separator {
 }
 /* The changeset's name is a finger's height to press, under the button beside it. */
 @media (pointer: coarse) {
-  .sent-notes .text-link {
+  :is(.sent-notes, .working-closed) .text-link {
     position: relative;
     display: inline-block;
   }
-  .sent-notes .text-link::after {
+  :is(.sent-notes, .working-closed) .text-link::after {
     position: absolute;
     inset: 50% 0 auto;
     height: 44px;
     transform: translateY(-50%);
     content: "";
   }
-  .sent-notes .button {
+  :is(.sent-notes, .working-closed) .button {
     position: relative;
     z-index: 1;
   }
@@ -6633,13 +6669,29 @@ img.ProseMirror-separator {
   overflow: auto;
 }
 .preview-needs {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  margin: var(--space-4) 0;
+}
+.preview-needs-place + .buttons {
+  justify-content: center;
+}
+/* The form's own row, with the one press beside its control. */
+.preview-need {
   display: flex;
   flex-wrap: wrap;
+  align-items: end;
   justify-content: center;
   gap: var(--space-2);
-  margin: var(--space-3) 0;
-  padding: 0;
-  list-style: none;
+  max-width: 100%;
+  text-align: start;
+}
+.preview-need > .form-field {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
 }
 .preview-uses {
   display: grid;
@@ -7085,8 +7137,23 @@ img.ProseMirror-separator {
   }
 }
 .review-says {
+  min-width: 0;
+  overflow: hidden;
   color: var(--bar-dim);
   font-size: 0.90625rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* When a scheduled changeset goes live, in its short form: the panel has the whole of it. */
+.review-says .bar-long {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.review-says .bar-short {
+  display: inline;
 }
 .review-menu-check {
   display: inline-flex;
