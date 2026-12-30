@@ -161,7 +161,7 @@ public sealed record SetFormSubmissionsHandled : IOperation<FormSubmissionChange
 }
 
 [Operation("forms.setSpam", Effect = Effect.Write, Scope = Scopes.FormsRead, NoAgents = true,
-    Summary = "Move a form's submissions into spam or out of it. The time each is deleted is set for its new state, counted from when it was received. The result holds only the ids changed and their count. Agents may not run it.")]
+    Summary = "Move a form's submissions into spam or out of it. Spam is deleted at the earlier of the normal time and 7 days after marking, and marking it again does not extend that; not spam restores the normal time. The result holds only the ids changed and their count. Agents may not run it.")]
 [HttpEndpoint("POST", "forms/{form}/submissions/spam")]
 [OperationExample("Mark as spam", """{ "form": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "submissions": ["0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"], "spam": true }""")]
 [OperationExample("Say it isn't spam", """{ "form": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "submissions": ["0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"], "spam": false }""")]

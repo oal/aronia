@@ -82,8 +82,8 @@ h1 { margin: 0 0 16px; font-size: 52px; line-height: 1.08; font-weight: 700; let
 }
 
 /* Regions the admin can focus (a click opens the field) and outline (the field being edited). */
-[data-aronia] { cursor: pointer; border-radius: 3px; transition: box-shadow 0.15s ease; }
-[data-aronia]:hover { box-shadow: 0 0 0 2px rgb(90 63 176 / 0.25); }
+:root:not([data-browsing]) [data-aronia] { cursor: pointer; border-radius: 3px; transition: box-shadow 0.15s ease; }
+:root:not([data-browsing]) [data-aronia]:hover { box-shadow: 0 0 0 2px rgb(90 63 176 / 0.25); }
 [data-aronia].is-highlighted { box-shadow: 0 0 0 3px rgb(90 63 176 / 0.55); }
 
 @media (max-width: 640px) {

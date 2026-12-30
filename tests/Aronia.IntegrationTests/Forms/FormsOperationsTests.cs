@@ -426,14 +426,14 @@ public sealed class FormsOperationsTests
         var spamId = await SendAsync(root, token, form, FormsSubmissions.GoodAnswers(), spam: true);
         await using (var write = await storage.BeginAsync(Ct))
         {
-            var left = await write.Forms.MarkSpamAsync("main", [Guid.Parse(form)], [spamId], false, 14, host.Clock.GetUtcNow(), Ct);
+            var left = await write.Forms.MarkSpamAsync("main", [Guid.Parse(form)], [spamId], false, host.Clock.GetUtcNow(), Ct);
             Assert.Equal([spamId], left.LeftSpam);
             Assert.Equal([spamId], left.Changed);
             await write.CommitAsync(Ct);
         }
         await using (var write = await storage.BeginAsync(Ct))
         {
-            var none = await write.Forms.MarkSpamAsync("main", [Guid.Parse(form)], [spamId], false, 14, host.Clock.GetUtcNow(), Ct);
+            var none = await write.Forms.MarkSpamAsync("main", [Guid.Parse(form)], [spamId], false, host.Clock.GetUtcNow(), Ct);
             Assert.Empty(none.LeftSpam);
             Assert.Empty(none.Changed);
             await write.CommitAsync(Ct);
@@ -590,7 +590,7 @@ public sealed class FormsOperationsTests
         await using var host = await StartAsync();
         using var root = FormsSubmissions.Root(host);
         var token = await FormsSubmissions.TokenAsync(host);
-        var inputs = new JsonArray(FormsSubmissions.Input("message", "formShortTextInput", new JsonObject { ["label"] = "Message", ["name"] = "message" }));
+        var inputs = new JsonArray(FormsSubmissions.Input("message", "formLongTextInput", new JsonObject { ["label"] = "Message", ["name"] = "message" }));
         var form = await FormAsync(host, inputs);
         var values = new[]
         {
@@ -661,7 +661,7 @@ public sealed class FormsOperationsTests
                     new("name", "Name", "name", [$"Visitor {i}"], [], null),
                 };
                 await write.Forms.StoreAsync(new FormSubmissionRow(Guid.CreateVersion7(at), "main", "en", formId, "Contact us", answers,
-                    at, at.AddDays(30), false, null, null, "Thank you.", null), Ct);
+                    at, at.AddDays(30), at.AddDays(30), false, null, null, "Thank you.", null), Ct);
             }
             await write.CommitAsync(Ct);
         }
@@ -827,7 +827,7 @@ public sealed class FormsOperationsTests
             await write.Forms.DeleteAsync("main", [formId], [second], now, Ct);
             var again = now.AddMinutes(5);
             await write.Forms.StoreAsync(new FormSubmissionRow(second, "main", "en", formId, "Contact us",
-                [new FormSubmissionAnswer("name", "Name", "name", ["Again"], [], null)], again, again.AddDays(30), false, null, null, "Thank you.", null), Ct);
+                [new FormSubmissionAnswer("name", "Name", "name", ["Again"], [], null)], again, again.AddDays(30), again.AddDays(30), false, null, null, "Thank you.", null), Ct);
             await write.CommitAsync(Ct);
         }
         (await host.Authoring.PostJson($"forms/{form}/submissions/delete", body2.DeepClone(),
@@ -893,7 +893,7 @@ public sealed class FormsOperationsTests
             async Task ChangeSpam()
             {
                 await using var session = await storage.BeginAsync(Ct);
-                await session.Forms.MarkSpamAsync("main", [formId], ascending, spam, 7, host.Clock.GetUtcNow(), Ct);
+                await session.Forms.MarkSpamAsync("main", [formId], ascending, spam, host.Clock.GetUtcNow(), Ct);
                 await session.CommitAsync(Ct);
             }
             await Task.WhenAll(Task.Run(ChangeHandled, Ct), Task.Run(ChangeSpam, Ct));

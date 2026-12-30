@@ -101,6 +101,22 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
 
     public ValueTask<EntryWriteResult> Handle(UpdateEntry op, OperationContext ctx, CancellationToken ct) => ApplyAsync(op, ctx, ct, exactRevision: false);
 
+    /// <summary>What an existing entry's new values are held to beyond the patch itself: a term isn't put under itself, and a keyed singleton keeps its key.</summary>
+    internal static async ValueTask CheckValuesAsync(OperationContext ctx, LoadedEntry loaded, string? locale, PatchOutcome outcome, CancellationToken ct)
+    {
+        var type = loaded.Type;
+        if (outcome.ChangedFields.Contains("parent"))
+        {
+            await EntryWrites.CheckTermParentAsync(ctx, type, loaded.Entry.Id, outcome.Snapshot, ct).ConfigureAwait(false);
+        }
+        if (type.SingletonKey is { } singletonKey && outcome.ChangedFields.Contains(singletonKey) &&
+            !JsonNode.DeepEquals(outcome.Snapshot[singletonKey], loaded.CurrentFields(locale)[singletonKey]))
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"'{singletonKey}' names this {type.Key} within its site, so it is set when the entry is created and doesn't change.",
+                $"Create another {type.Key} with the new '{singletonKey}' instead.", [new ProblemError("/fields/" + singletonKey, "badInput", "Set when created")]);
+        }
+    }
+
     /// <summary>
     /// Applies a patch. With <paramref name="exactRevision"/> (a full replacement), the base revision must be the
     /// current one. <paramref name="stored"/> is what the values were copied from, when that isn't the entry as it is.
@@ -198,16 +214,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             (outcome, writerBefore) = await PatchForkAsync(op, ctx, working, current, shared!, locale, kept, rights, stored, ct).ConfigureAwait(false);
         }
         await CheckBaseRevisionAsync(ctx, op, loaded, locale, target, current, outcome, ct).ConfigureAwait(false);
-        if (outcome.ChangedFields.Contains("parent"))
-        {
-            await EntryWrites.CheckTermParentAsync(ctx, type, loaded.Entry.Id, outcome.Snapshot, ct).ConfigureAwait(false);
-        }
-        if (type.SingletonKey is { } singletonKey && outcome.ChangedFields.Contains(singletonKey) &&
-            !JsonNode.DeepEquals(outcome.Snapshot[singletonKey], working.CurrentFields(locale)[singletonKey]))
-        {
-            throw Fail.Usage(UsageReason.BadInput, $"'{singletonKey}' names this {type.Key} within its site, so it is set when the entry is created and doesn't change.",
-                $"Create another {type.Key} with the new '{singletonKey}' instead.", [new ProblemError("/fields/" + singletonKey, "badInput", "Set when created")]);
-        }
+        await CheckValuesAsync(ctx, working, locale, outcome, ct).ConfigureAwait(false);
 
         if (outcome.Changes.Count == 0)
         {

@@ -1,5 +1,5 @@
-// The compare route's text views, change-by-change navigation and changed-block outlines (M24, issue #552), and the
-// changeset page's folds (issue #552 part 5).
+// A review's views, going change by change, and the changed blocks outlined on the pages (M24, issue #552), with the ticks and
+// the wording in the panel.
 import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -13,7 +13,7 @@ import { changesets, compareHost, ids, publishedCompareHost } from "../testing/f
 const PREVIEW = "https://www.example.com/__aronia/preview?path=/#token={token}";
 const SITE_ORIGIN = "https://www.example.com";
 const CS = changesets.newsletter;
-const at = (extra = "") => `/admin/changesets/${CS}/compare${extra}`;
+const at = (extra = "") => `/admin/changesets/${CS}${extra}`;
 const pathOf = (call: Call) => new URL(call.path, "https://cms.example.com").pathname;
 
 function viewport(width: number, height = 900) {
@@ -94,20 +94,21 @@ function open(path: string, options: { textOnly?: boolean; handler?: Handler } =
   return { fake, router };
 }
 
-const workspace = () => document.querySelector<HTMLElement>(".compare-workspace")!;
+const workspace = () => document.querySelector<HTMLElement>(".review-workspace")!;
 
-describe("the compare route's views", () => {
-  it("opens a text-only entry on Text and page on a wide screen, Text where there is no room, and Text on a phone", async () => {
+describe("the review's views", () => {
+  it("opens a text-only entry with its page and text on a wide screen, and as text where there is no room", async () => {
     open(at(), { textOnly: true });
     await waitFor(() => expect(workspace().dataset["view"]).toBe("both"));
     expect(screen.getByTestId("compare-diff")).toBeTruthy();
-    expect(screen.queryByTestId("compare-drawer")).toBeNull();
-    expect(screen.getByTestId("compare-change-progress").textContent).toBe("Change 1 of 4");
+    // The stage shows the wording already: the panel lists the changes to go to.
+    expect(screen.queryByTestId("review-wording")).toBeNull();
+    expect(screen.getAllByTestId("review-change").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("compare-change-progress").textContent).toBe("Change 1 of 8");
     // One frame shows, with a Before/After toggle.
     expect((await frameOf("after")).closest(".compare-frame")!.getAttribute("data-hidden")).toBeNull();
     expect(screen.getByTestId("compare-frame-before").getAttribute("data-hidden")).toBe("true");
     expect(screen.getByTestId("compare-side-before")).toBeTruthy();
-    expect(screen.queryByTestId("compare-sides")).toBeNull();
     cleanup();
 
     viewport(900);
@@ -122,21 +123,22 @@ describe("the compare route's views", () => {
     await waitFor(() => expect(workspace().dataset["view"]).toBe("text"));
     expect(screen.queryByTestId("compare-view-both")).toBeNull();
     expect(screen.getByTestId("compare-view-text")).toBeTruthy();
-    expect(screen.getByTestId("compare-view-pages")).toBeTruthy();
-    expect(screen.getByTestId("compare-picker")).toBeTruthy();
+    // One page fits there, two side by side don't.
+    expect(screen.getByTestId("compare-view-page")).toBeTruthy();
+    expect(screen.queryByTestId("compare-view-pages")).toBeNull();
     expect(screen.queryByTestId("compare-frame-after")).toBeNull();
   });
 
   it("opens anything else on Pages; a chosen view stays between entries and in the address", async () => {
     const { router } = open(at());
     await waitFor(() => expect(workspace().dataset["view"]).toBe("pages"));
-    expect(screen.getByTestId("compare-drawer")).toBeTruthy();
+    expect(await screen.findByTestId("review-wording")).toBeTruthy();
     expect(screen.queryByTestId("compare-diff")).toBeNull();
     // The view control writes the address.
     fireEvent.click(screen.getByTestId("compare-view-text"));
     await waitFor(() => expect(workspace().dataset["view"]).toBe("text"));
     expect((router.state.location.search as { view?: string }).view).toBe("text");
-    expect(screen.queryByTestId("compare-drawer")).toBeNull();
+    expect(screen.queryByTestId("review-wording")).toBeNull();
     expect(screen.getByTestId("compare-diff")).toBeTruthy();
     // Another entry keeps the chosen view.
     fireEvent.click(screen.getAllByTestId("compare-entry-pick")[1]!);
@@ -188,15 +190,15 @@ describe("the compare route's views", () => {
       const v = workspace()?.dataset["view"];
       if (v !== undefined && seen.at(-1) !== v) seen.push(v);
     });
-    observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["data-view"] });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-view"] });
     const router = memoryRouter(at());
     render(
       <FakeAdmin services={servicesFor(fake, { previewUrl: PREVIEW })} queries={testQueryClient()}>
         <RouterProvider router={router} />
       </FakeAdmin>,
     );
-    await waitFor(() => expect(workspace().dataset["loading"]).toBe("true"));
-    expect(workspace().dataset["view"]).toBeUndefined();
+    await waitFor(() => expect(fake.calls.some((c) => pathOf(c).endsWith("/diff"))).toBe(true));
+    expect(screen.queryByTestId("compare")).toBeNull();
     expect(screen.queryByTestId("compare-frame-after")).toBeNull();
     release();
     await waitFor(() => expect(workspace().dataset["view"]).toBe("both"));
@@ -216,31 +218,31 @@ describe("change by change", () => {
     await waitFor(() => expect(workspace().dataset["view"]).toBe("both"));
     const progress = () => screen.getByTestId("compare-change-progress").textContent;
     const currentKey = () => screen.getByTestId("compare-diff").querySelector<HTMLElement>("[data-change-current]")?.dataset["changeKey"];
-    await waitFor(() => expect(progress()).toBe("Change 1 of 4"));
+    await waitFor(() => expect(progress()).toBe("Change 1 of 8"));
     expect(currentKey()).toBe("p0:summary");
     fireEvent.click(screen.getByTestId("compare-next-change"));
-    await waitFor(() => expect(progress()).toBe("Change 2 of 4"));
+    await waitFor(() => expect(progress()).toBe("Change 2 of 8"));
     expect(currentKey()).toBe("p0:body:b0");
     fireEvent.keyDown(window, { key: "j" });
-    await waitFor(() => expect(progress()).toBe("Change 3 of 4"));
+    await waitFor(() => expect(progress()).toBe("Change 3 of 8"));
     expect(currentKey()).toBe("p0:body:b2");
     fireEvent.keyDown(window, { key: "k" });
-    await waitFor(() => expect(progress()).toBe("Change 2 of 4"));
+    await waitFor(() => expect(progress()).toBe("Change 2 of 8"));
     // Modifiers and typing don't move it.
     fireEvent.keyDown(window, { key: "j", ctrlKey: true });
     fireEvent.keyDown(window, { key: "j", metaKey: true });
-    expect(progress()).toBe("Change 2 of 4");
+    expect(progress()).toBe("Change 2 of 8");
     const input = document.createElement("input");
     document.body.append(input);
     fireEvent.keyDown(input, { key: "j" });
-    expect(progress()).toBe("Change 2 of 4");
+    expect(progress()).toBe("Change 2 of 8");
     input.remove();
-    // Past the last change, the next change is in the neighbouring entry (Garden talk has 4, Spring opening hours 2).
+    // Past the last change, the next change is in the neighbouring entry (Garden talk has 4), and every change of the changeset is counted.
     fireEvent.keyDown(window, { key: "j" });
     fireEvent.keyDown(window, { key: "j" });
-    await waitFor(() => expect(progress()).toBe("Change 4 of 4"));
+    await waitFor(() => expect(progress()).toBe("Change 4 of 8"));
     fireEvent.click(screen.getByTestId("compare-next-change"));
-    await waitFor(() => expect(progress()).toBe("Change 1 of 2"));
+    await waitFor(() => expect(progress()).toBe("Change 5 of 8"));
     expect((router.state.location.search as { entry?: string }).entry).toBe(ids.springHours);
   });
 
@@ -391,7 +393,7 @@ describe("change by change", () => {
     Object.defineProperty(pane, "scrollTop", { configurable: true, get: () => scroll, set: (value: number) => (scroll = value) });
     scroll = 160;
     fireEvent.scroll(pane);
-    await waitFor(() => expect(screen.getByTestId("compare-change-progress").textContent).toBe("Change 3 of 4"));
+    await waitFor(() => expect(screen.getByTestId("compare-change-progress").textContent).toBe("Change 3 of 8"));
     await waitFor(() => expect(checks(after, "aronia:scrollTo").at(-1)).toMatchObject({ entry: ids.gardenTalk, block: { text: expect.stringMatching(/^The courtyard/) } }));
   });
 
@@ -451,31 +453,22 @@ describe("change by change", () => {
 });
 
 describe("the toolbar, keys and display menu", () => {
-  it("lays out step, views, side/layout, then Display and Reviewed at the end, with key hints in tooltips and aria-keyshortcuts", async () => {
+  it("puts the steps, one choice of view and the display menu in the bar, with key hints in tooltips and aria-keyshortcuts", async () => {
     open(at(), { textOnly: true });
     await waitFor(() => expect(workspace().dataset["view"]).toBe("both"));
-    const row = document.querySelector<HTMLElement>(".compare-toolbar-row")!;
-    const step = row.querySelector<HTMLElement>(".compare-step")!;
-    const views = row.querySelector<HTMLElement>(".compare-views")!;
-    const side = row.querySelector<HTMLElement>(".compare-side-toggle")!;
-    const end = row.querySelector<HTMLElement>(".compare-toolbar-end")!;
+    const bar = document.querySelector<HTMLElement>(".bar")!;
+    const [step, views, menuButton] = ["compare-previous-change", "compare-views", "compare-display"].map((id) => within(bar).getByTestId(id)) as [HTMLElement, HTMLElement, HTMLElement];
     expect(step.compareDocumentPosition(views) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(views.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(side.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(end).getByTestId("compare-display")).toBeTruthy();
-    expect(within(end).getByTestId("compare-next-reviewed")).toBeTruthy();
+    expect(views.compareDocumentPosition(menuButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(views).getAllByRole("radio").map((v) => v.getAttribute("aria-checked"))).toEqual(["false", "false", "true", "false"]);
     const prev = screen.getByTestId("compare-previous-change");
     const next = screen.getByTestId("compare-next-change");
     expect(prev.getAttribute("title")).toBe("Previous change (K)");
     expect(prev.getAttribute("aria-keyshortcuts")).toBe("K");
     expect(next.getAttribute("title")).toBe("Next change (J)");
     expect(next.getAttribute("aria-keyshortcuts")).toBe("J");
-    const beforeSide = screen.getByTestId("compare-side-before");
-    expect(beforeSide.getAttribute("title")).toBe("Show Live now (F flips)");
-    expect(beforeSide.getAttribute("aria-keyshortcuts")).toBe("F");
-    expect(document.querySelector(".compare-hint")).toBeNull();
-    expect(screen.queryByTestId("compare-keys-hint")).toBeNull();
-    expect(screen.queryByTestId("compare-flip-hint")).toBeNull();
+    const beforeSide = await screen.findByTestId("compare-side-before");
+    expect(beforeSide.querySelector("[title]")?.getAttribute("title")).toBe("Show Live now (F flips)");
     // One Display menu holds the device width and the two overlay choices.
     fireEvent.click(screen.getByTestId("compare-display"));
     const menu = await screen.findByRole("menu");
@@ -483,7 +476,8 @@ describe("the toolbar, keys and display menu", () => {
     expect(within(menu).getByText("Desktop")).toBeTruthy();
     expect(within(menu).getByText("Phone")).toBeTruthy();
     expect(within(menu).getByText("Outline changes")).toBeTruthy();
-    expect(within(menu).getByText("Scroll together")).toBeTruthy();
+    // One page shows: there is nothing to scroll together.
+    expect(within(menu).queryByText("Scroll together")).toBeNull();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   });
 
@@ -510,10 +504,10 @@ describe("the toolbar, keys and display menu", () => {
       for (const id of ["compare-previous-change", "compare-next-change", "compare-side-before", "compare-side-after"]) {
         const button = screen.queryByTestId(id);
         if (button === null) continue;
-        expect(button.getAttribute("title"), id).toBeNull();
+        expect(button.getAttribute("title") ?? button.querySelector("[title]"), id).toBeNull();
         expect(button.getAttribute("aria-keyshortcuts"), id).toBeNull();
       }
-      expect(document.querySelector("kbd")).toBeNull();
+      expect(document.querySelector(".bar kbd, .review-stage kbd")).toBeNull();
     } finally {
       window.matchMedia = original;
     }
@@ -523,7 +517,7 @@ describe("the toolbar, keys and display menu", () => {
     open(at(), { textOnly: true });
     await waitFor(() => expect(workspace().dataset["view"]).toBe("both"));
     const progress = () => screen.getByTestId("compare-change-progress").textContent;
-    expect(progress()).toBe("Change 1 of 4");
+    expect(progress()).toBe("Change 1 of 8");
     const approve = screen.getByTestId("compare-approve");
     await waitFor(() => expect(approve.hasAttribute("disabled")).toBe(false));
     fireEvent.click(approve);
@@ -533,13 +527,13 @@ describe("the toolbar, keys and display menu", () => {
     fireEvent.keyDown(document.body, { key: "j" });
     fireEvent.keyDown(document.body, { key: "k" });
     fireEvent.keyDown(document.body, { key: "f" });
-    expect(progress()).toBe("Change 1 of 4");
+    expect(progress()).toBe("Change 1 of 8");
     expect(screen.getByTestId("compare-frame-after").getAttribute("data-hidden")).toBeNull();
     expect(screen.getByTestId("compare-frame-before").getAttribute("data-hidden")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     fireEvent.keyDown(window, { key: "j" });
-    await waitFor(() => expect(progress()).toBe("Change 2 of 4"));
+    await waitFor(() => expect(progress()).toBe("Change 2 of 8"));
   });
 
   it("disables Reviewed, next entry and says every entry is reviewed once all are ticked", async () => {
@@ -562,90 +556,27 @@ describe("the toolbar, keys and display menu", () => {
   });
 });
 
-describe("the changeset page folds ticked cards", () => {
-  function openChangeset(path: string, handler = compareHost(CS)) {
-    const fake = fakeHost(handler);
-    const router = memoryRouter(path);
-    render(
-      <FakeAdmin services={servicesFor(fake, { previewUrl: PREVIEW })} queries={testQueryClient()}>
-        <RouterProvider router={router} />
-      </FakeAdmin>,
-    );
-  }
-
-  it("folds an entry's card when ticked, unfolds it without unticking, and shares the tick with the compare route", async () => {
-    openChangeset(`/admin/changesets/${CS}`);
-    const list = await screen.findByTestId("changeset-entries");
-    const card = list.querySelector<HTMLElement>(`li[data-entry="${ids.gardenTalk}"]`)!;
-    expect(within(card).queryByTestId("entry-fold")).toBeNull();
-    expect(card.querySelector(".cs-entry-body")).not.toBeNull();
-    const tick = within(card).getByRole("checkbox", { name: /Reviewed/ }) as HTMLInputElement;
-    fireEvent.click(tick);
-    await waitFor(() => expect((within(card).getByRole("checkbox", { name: /Reviewed/ }) as HTMLInputElement).checked).toBe(true));
-    expect(card.querySelector(".cs-entry-body")).toBeNull();
-    const fold = within(card).getByTestId("entry-fold");
-    expect(fold.textContent).toBe("Show changes");
-    expect(fold.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(fold);
-    await waitFor(() => expect(card.querySelector(".cs-entry-body")).not.toBeNull());
-    expect(within(card).getByTestId("entry-fold").textContent).toBe("Hide changes");
-    expect(within(card).getByTestId("entry-fold").getAttribute("aria-expanded")).toBe("true");
-    expect((within(card).getByRole("checkbox", { name: /Reviewed/ }) as HTMLInputElement).checked).toBe(true);
-    // The same tick shows on the compare route.
-    const stored = localStorage.getItem("aronia:reviewed:ola@example.com:" + CS);
-    expect(stored).toContain(ids.gardenTalk);
+describe("the panel", () => {
+  it("keeps the ticks of the person, shows the wording of the changes there or only their names, and remembers which", async () => {
+    open(at("?view=pages"));
+    const wording = await screen.findByTestId("review-wording");
+    expect(wording.querySelectorAll("[data-change-key]").length).toBeGreaterThan(0);
+    fireEvent.click(within(screen.getByTestId("review-wording-switch")).getByRole("switch"));
+    const list = await screen.findByTestId("review-changes");
+    expect(screen.queryByTestId("review-wording")).toBeNull();
+    const changes = within(list).getAllByTestId("review-change");
+    expect(changes[0]!.getAttribute("aria-current")).toBe("true");
+    fireEvent.click(changes.at(-1)!);
+    await waitFor(() => expect(within(screen.getByTestId("review-changes")).getAllByTestId("review-change").at(-1)!.getAttribute("aria-current")).toBe("true"));
     cleanup();
-    open(`/admin/changesets/${CS}/compare`);
-    const boxes = await within(await screen.findByTestId("compare-rail")).findAllByRole("checkbox") as HTMLInputElement[];
-    await waitFor(() => expect(boxes.filter((b) => b.checked)).toHaveLength(1));
-    expect(boxes[0]!.checked).toBe(true);
+    open(at("?view=pages"));
+    expect(await screen.findByTestId("review-changes")).toBeTruthy();
+    expect(screen.queryByTestId("review-wording")).toBeNull();
   });
 
-  it("keeps the conflict link visible when a ticked card is folded", async () => {
-    const base = compareHost(CS);
-    const handler: Handler = async (call) => {
-      const answer = await base(call);
-      if (pathOf(call) === `/api/authoring/v1/changesets/${CS}` && answer && "body" in answer && answer.status === 200) {
-        const body = answer.body as { entries?: { id?: string; parts?: { locale?: string | null; conflicts?: unknown[] }[] }[] };
-        return {
-          ...answer,
-          body: {
-            ...body,
-            entries: (body.entries ?? []).map((entry) =>
-              entry.id === ids.gardenTalk
-                ? { ...entry, parts: (entry.parts ?? []).map((p) => (p.locale === "en" ? { ...p, conflicts: [{ path: "summary" }] } : p)) }
-                : entry,
-            ),
-          },
-        } as Answer;
-      }
-      return answer;
-    };
-    openChangeset(`/admin/changesets/${CS}`, handler);
-    const list = await screen.findByTestId("changeset-entries");
-    const card = list.querySelector<HTMLElement>(`li[data-entry="${ids.gardenTalk}"]`)!;
-    await waitFor(() => expect(within(card).getByTestId("entry-conflict")).toBeTruthy());
-    fireEvent.click(within(card).getByRole("checkbox", { name: /Reviewed/ }));
-    await waitFor(() => expect(card.querySelector(".cs-entry-body")).toBeNull());
-    expect(within(card).getByTestId("entry-conflict").textContent).toMatch(/conflict/i);
-  });
-
-  it("folds a published changeset's ticked entry too, with Checked and Show changes, keeping the changed-again note visible", async () => {
-    openChangeset(`/admin/changesets/${changesets.published}`, publishedCompareHost());
-    const list = await screen.findByTestId("published-entries");
-    const card = within(list).getAllByTestId("published-entry")[0]!;
-    const note = within(card).getByText(/Published again since/);
-    expect(note.closest(".cs-entry-body")).toBeNull();
-    fireEvent.click(within(card).getByRole("checkbox"));
-    await waitFor(() => expect(within(card).getByTestId("entry-fold")).toBeTruthy());
-    expect(within(card).getByTestId("entry-fold").textContent).toBe("Show changes");
-    expect(card.querySelector(".cs-entry-body")).toBeNull();
-    expect(within(card).getByText(/Published again since/)).toBeTruthy();
-    fireEvent.click(within(card).getByTestId("entry-fold"));
-    await waitFor(() => expect(card.querySelector(".cs-entry-body")).not.toBeNull());
-    expect((within(card).getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
-    expect(within(card).getByText(/Published again since/)).toBeTruthy();
-    // The path is in the unfolded body.
-    expect(card.querySelector(".cs-entry-body")!.textContent).toContain("/garden-talk-in-april");
+  it("notes an entry that was published again since", async () => {
+    open(`/admin/changesets/${changesets.published}`, { handler: publishedCompareHost() });
+    const rail = await screen.findByTestId("compare-rail");
+    expect(within(rail).getByText(/Published again since/)).toBeTruthy();
   });
 });

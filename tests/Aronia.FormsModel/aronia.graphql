@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:d88a5fc0a68b0766acc4e610af1a511eb9b8e20945eca38d49262cd056da5ad9). The model build writes it; don't edit it by hand.
+# manifest (sha256:6aa910f9e1cbf72e3b85ed6995f0bf792f8e9e08b24608c6b2d4717a59eb6cbe). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -327,8 +327,6 @@ type FormEmailInput {
   helpText: String
   required: Boolean
   name: String
-  minLength: Int
-  maxLength: Int
 }
 
 "LongTextInput: the component type 'formLongTextInput'."
@@ -423,8 +421,6 @@ type FormPhoneInput {
   helpText: String
   required: Boolean
   name: String
-  minLength: Int
-  maxLength: Int
 }
 
 "RichTextInput: the component type 'formRichTextInput'."

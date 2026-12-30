@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.AspNetCore;
 using Aronia.Operations.Users;
 using Aronia.Problems;
 
@@ -288,11 +289,21 @@ internal sealed partial class IdentityEndpoints
         }
         var t = PageText.Of(context, session.User);
         var issuer = IssuerOf(context);
+        var kinds = context.RequestServices.GetServices<IAroniaEndpoints>().Select(e => e.Kind).ToHashSet();
+        var admin = kinds.Contains(AroniaEndpointsKind.Admin);
         var html = new StringBuilder($"<h1>{Encode(t["Done.Title"])}</h1><p>{t.Html("Done.SignedInAs", $"<strong>{Encode(session.User.Email ?? session.User.Id)}</strong>")}</p>");
-        html.Append($"<p>{Encode(t["Done.Connect"])}</p><ul>");
-        html.Append($"<li>{t.Html("Done.Assistant", $"<span class=\"host\">{Encode(issuer + "/mcp")}</span>")}</li>");
+        if (admin)
+        {
+            html.Append($"<p><a class=\"button primary\" href=\"{Encode($"{context.Request.PathBase}/admin/")}\">{Encode(t["Done.OpenAdmin"])}</a></p>");
+        }
+        // What only some connect stands apart, folded, where there is an admin to open.
+        html.Append(admin ? $"<details><summary>{Encode(t["Done.Developers"])}</summary>" : $"<p>{Encode(t["Done.Connect"])}</p>").Append("<ul>");
+        if (kinds.Contains(AroniaEndpointsKind.Mcp))
+        {
+            html.Append($"<li>{t.Html("Done.Assistant", $"<span class=\"host\">{Encode(issuer + "/mcp")}</span>")}</li>");
+        }
         html.Append($"<li>{t.Html("Done.Cli", "<span class=\"host\">aronia</span>", $"<span class=\"host\">aronia login --env {Encode(issuer)}</span>")}</li></ul>");
-        html.Append($"<p><small>{Encode(t["Done.Close"])}</small></p>");
+        html.Append(admin ? "</details>" : $"<p><small>{Encode(t["Done.Close"])}</small></p>");
         await AuthPage.WriteAsync(context, t, t["Done.Title"], html.ToString(), 200, null).ConfigureAwait(false);
     }
 }

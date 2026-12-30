@@ -19,7 +19,7 @@ import { PagePanel } from "./PagePanel.js";
 import { Change, Filters, keptFor, More, PartOff, useSince, useStatisticsSite } from "./parts.js";
 
 /** The width from which a page's numbers go beside the list. */
-const BESIDE = 940;
+const BESIDE = 860;
 
 export function StatisticsPagesPage({ search }: { search: PagesSearch }) {
   const { t } = useI18n();

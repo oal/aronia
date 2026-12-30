@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Aronia.Content;
 using Aronia.Problems;
 using Aronia.Reading;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Forms;
@@ -13,6 +14,7 @@ namespace Aronia.Forms;
 /// </summary>
 public sealed partial class FormSubmissions(
     SiteReaders readers,
+    SchemaRegistry registry,
     IStorage storage,
     TimeProvider clock,
     FormInputChecker checker,
@@ -20,8 +22,8 @@ public sealed partial class FormSubmissions(
     IEnumerable<IFormSpamCheck> spamChecks,
     ILogger<FormSubmissions> logger)
 {
-    /// <summary>The most a spam check may take; after that it counts as not spam.</summary>
-    public static readonly TimeSpan SpamCheckTimeout = TimeSpan.FromSeconds(5);
+    /// <summary>The most a spam check may take; after that it counts as not spam. Internal so tests can make it short.</summary>
+    internal static TimeSpan SpamCheckTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>The most bytes a submission's body may have.</summary>
     public const int MaxBodyBytes = 256 * 1024;
@@ -32,13 +34,21 @@ public sealed partial class FormSubmissions(
 
     /// <summary>
     /// Receives one submission. Never puts an answer or the visitor's address in a problem, exception, metric or log.
+    /// Unlike the HTTP endpoint, an in-process caller is outside the rate limit, the 256 KiB body limit and the
+    /// request text lengths: it applies what it needs itself.
     /// </summary>
     public async ValueTask<FormSubmissionResult> SubmitAsync(FormSubmissionRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ValidateRequest(request);
+        // A model without the package's form type, or a site its [AllowedIn] leaves out, has no form before any read.
+        if (!CanHaveForm(request.Site))
+        {
+            return FormSubmissionResult.Unavailable;
+        }
         var now = clock.GetUtcNow();
-        var preview = request.PreviewToken is { Length: > 0 };
+        // Only a missing or null preview token is not a preview: an empty string is an invalid token.
+        var preview = request.PreviewToken is not null;
         if (!preview)
         {
             // A repeat of an id still within its time gets the first result before anything is checked again, also when
@@ -50,6 +60,10 @@ public sealed partial class FormSubmissions(
             }
             if (existing is not null)
             {
+                if (!string.Equals(existing.Site, request.Site, StringComparison.Ordinal) || existing.FormId != request.Form)
+                {
+                    return FormSubmissionResult.Unavailable;
+                }
                 return FormSubmissionResult.Sent(existing.SuccessMessage, existing.SuccessPage, stored: true);
             }
         }
@@ -76,10 +90,11 @@ public sealed partial class FormSubmissions(
         }
 
         var spam = await IsSpamAsync(request, form, cancellationToken).ConfigureAwait(false);
+        var normalDeleteAt = now.AddDays(options.RetentionDaysFor(form.RetentionDays, spam: false));
         var deleteAt = now.AddDays(options.RetentionDaysFor(form.RetentionDays, spam));
         var row = new FormSubmissionRow(
             request.Id, request.Site, request.Locale, request.Form, form.Title, answers,
-            now, deleteAt, spam, null, null, successMessage, successPage);
+            now, deleteAt, normalDeleteAt, spam, null, null, successMessage, successPage);
         FormSubmissionRow stored;
         try
         {
@@ -99,13 +114,42 @@ public sealed partial class FormSubmissions(
                 "The submission could not be stored.",
                 "Send it again in a moment. Nothing of the answers is kept unless it was stored.");
         }
+        // A concurrent post of the same id for another site or form returns that row: it is not this submission's repeat.
+        if (!string.Equals(stored.Site, request.Site, StringComparison.Ordinal) || stored.FormId != request.Form)
+        {
+            return FormSubmissionResult.Unavailable;
+        }
         return FormSubmissionResult.Sent(stored.SuccessMessage, stored.SuccessPage, stored: true);
+    }
+
+    /// <summary>Whether this host's model has the package's form type and the site allows it.</summary>
+    private bool CanHaveForm(string siteId)
+    {
+        if (registry.FindServedSite(siteId) is not { } site)
+        {
+            return false;
+        }
+        var formInfo = registry.Model.Types.FirstOrDefault(type => type.Key == "form");
+        var codeType = registry.View.Schema.FindType("form");
+        var readType = registry.View.ReadSchema.FindType("form");
+        return formInfo is not null && typeof(FormEntry).IsAssignableFrom(formInfo.ClrType)
+            && codeType is not null && readType is not null && codeType.AllowedIn(site.Id) && readType.AllowedIn(site.Id);
     }
 
     /// <summary>The form as published now (or in the preview), in exactly the language asked, or null when it isn't available.</summary>
     private async ValueTask<FoundForm?> ReadFormAsync(FormSubmissionRequest request, CancellationToken cancellationToken)
     {
-        var visitorGroups = request.PreviewToken is { Length: > 0 } ? null : request.VisitorGroups;
+        // A site or locale the host doesn't serve is unavailable, with no message naming the site's locales.
+        if (registry.FindServedSite(request.Site) is not { } site || !site.Locales.Contains(request.Locale, StringComparer.Ordinal))
+        {
+            return null;
+        }
+        // An empty preview token is present but invalid, so it is unavailable and stores nothing.
+        if (request.PreviewToken is { Length: 0 })
+        {
+            return null;
+        }
+        var visitorGroups = request.PreviewToken is not null ? null : request.VisitorGroups;
         try
         {
             var reader = await readers.OpenAsync(new ReadRequest
@@ -113,7 +157,7 @@ public sealed partial class FormSubmissions(
                 Site = request.Site,
                 Locale = request.Locale,
                 VisitorGroups = visitorGroups,
-                PreviewToken = request.PreviewToken is { Length: > 0 } token ? token : null,
+                PreviewToken = request.PreviewToken,
             }, cancellationToken: cancellationToken).ConfigureAwait(false);
             var read = await reader.EntryAsync<FormEntry>(request.Form, cancellationToken: cancellationToken).ConfigureAwait(false);
             // A fallback language is not the language posted: a form missing in it isn't available.
@@ -121,7 +165,7 @@ public sealed partial class FormSubmissions(
         }
         catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.NotFound or ProblemCode.Refused or ProblemCode.Unauthenticated)
         {
-            // Another site's form, unpublished, past its end time, not in the language, or not admitted: the same answer, with no reason.
+            // Another site's form, unpublished, not in the language, or not admitted to the visitor: the same answer, with no reason.
             return null;
         }
     }
@@ -167,7 +211,7 @@ public sealed partial class FormSubmissions(
                 continue;
             }
             var key = component.Key ?? "";
-            var answer = posted.TryGetValue(key, out var raw) ? Clean(raw) : new FormAnswer();
+            var answer = posted.TryGetValue(key, out var raw) ? Clean(raw) : new FormAnswer([]);
             string? problem;
             try
             {
@@ -195,7 +239,7 @@ public sealed partial class FormSubmissions(
             }
             if (input is CheckboxInput)
             {
-                if (IsChecked(answer))
+                if (answer.IsChecked == true)
                 {
                     answers.Add(new FormSubmissionAnswer(key, input.Label, NameOf(input), answer.Values, [], input.Label));
                 }
@@ -214,6 +258,15 @@ public sealed partial class FormSubmissions(
 
     private static void ValidateRequest(FormSubmissionRequest request)
     {
+        if (request.Id == Guid.Empty || request.Form == Guid.Empty)
+        {
+            throw Fail.Usage(UsageReason.BadInput, "'id' and 'form' are non-empty UUIDs.",
+                "Send a new UUID for the submission's id and the form's id.");
+        }
+        if (request.Answers is null)
+        {
+            throw Fail.Usage(UsageReason.BadInput, "'answers' is an object of answers by input key.");
+        }
         if (!FormText.IsUsable(request.Site) || !FormText.IsUsable(request.Locale) || !FormText.IsUsable(request.Page)
             || !FormText.IsUsable(request.Hidden) || !FormText.IsUsable(request.PreviewToken))
         {
@@ -233,12 +286,6 @@ public sealed partial class FormSubmissions(
     private static FormAnswer Clean(FormAnswer answer) => new([.. answer.Values.Select(Stega.Unmark)]);
 
     private static string? NameOf(IFormInput input) => string.IsNullOrWhiteSpace(input.Name) ? null : input.Name.Trim();
-
-    private static bool IsChecked(FormAnswer answer) => answer.Values.Any(value =>
-    {
-        var text = value.Trim().ToLowerInvariant();
-        return text.Length > 0 && text is not ("false" or "0" or "off" or "no" or "unchecked");
-    });
 
     private static IReadOnlyList<FormSubmissionOption> OptionsOf(IFormInput input, FormAnswer answer)
     {
@@ -292,7 +339,7 @@ public sealed partial class FormSubmissions(
                 continue;
             }
             var key = component.Key ?? "";
-            answers[key] = request.Answers.TryGetValue(key, out var raw) ? Clean(raw) : new FormAnswer();
+            answers[key] = request.Answers.TryGetValue(key, out var raw) ? Clean(raw) : new FormAnswer([]);
         }
         var context = new FormSpamCheckContext
         {
@@ -301,46 +348,88 @@ public sealed partial class FormSubmissions(
             FormTitle = form.Title,
             Site = request.Site,
             Locale = request.Locale,
-            Page = request.Page,
+            Page = FormText.Page(request.Page),
             Hidden = request.Hidden,
             Answers = answers,
             VisitorAddress = request.VisitorAddress,
         };
+        if (_spamChecks.Count == 0)
+        {
+            return false;
+        }
+        var limit = SpamCheckTimeout > TimeSpan.Zero ? SpamCheckTimeout : TimeSpan.FromSeconds(5);
+        // One limit for all checks, started together: one that says spam decides at once, and one that fails or
+        // isn't done in time counts as not spam without hiding another's spam.
+        using var timeout = new CancellationTokenSource(limit, clock);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        // Read before the checks start: one that starts after another decided would find the source disposed.
+        var stopping = linked.Token;
+        var pending = new List<(string Name, Task<bool> Task)>(_spamChecks.Count);
         foreach (var check in _spamChecks)
         {
             var name = check.GetType().Name;
-            using var timeout = new CancellationTokenSource(SpamCheckTimeout, clock);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+            Task<bool> task;
             try
             {
-                var task = check.IsSpamAsync(context, linked.Token).AsTask();
-                try
-                {
-                    if (await task.WaitAsync(SpamCheckTimeout, clock, cancellationToken).ConfigureAwait(false))
-                    {
-                        return true;
-                    }
-                }
-                catch (TimeoutException)
-                {
-                    _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
-                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-                    LogSpamCheckFailed(logger, name, "timed out");
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (OperationCanceledException)
-            {
-                LogSpamCheckFailed(logger, name, "timed out");
+                // Started on the thread pool: even a check that blocks synchronously before its first await can't hold
+                // the request past the limit.
+                task = Task.Run(() => check.IsSpamAsync(context, stopping).AsTask(), CancellationToken.None);
             }
             catch (Exception ex)
             {
                 LogSpamCheckFailed(logger, name, ex.GetType().Name);
+                continue;
+            }
+            _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            pending.Add((name, task));
+        }
+        if (pending.Count == 0)
+        {
+            return false;
+        }
+        var stop = Task.Delay(Timeout.InfiniteTimeSpan, stopping);
+        while (pending.Count > 0)
+        {
+            await Task.WhenAny(pending.Select(check => (Task)check.Task).Append(stop)).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            var completed = pending.Where(check => check.Task.IsCompleted).ToList();
+            if (completed.Count == 0)
+            {
+                // The shared limit ran out: every check still running counts as not spam.
+                foreach (var check in pending)
+                {
+                    LogSpamCheckFailed(logger, check.Name, "timed out");
+                }
+                await linked.CancelAsync().ConfigureAwait(false);
+                return false;
+            }
+            foreach (var check in completed)
+            {
+                pending.Remove(check);
+                try
+                {
+                    if (await check.Task.ConfigureAwait(false))
+                    {
+                        await linked.CancelAsync().ConfigureAwait(false);
+                        return true;
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (OperationCanceledException)
+                {
+                    LogSpamCheckFailed(logger, check.Name, "timed out");
+                }
+                catch (Exception ex)
+                {
+                    LogSpamCheckFailed(logger, check.Name, ex.GetType().Name);
+                }
             }
         }
+        await linked.CancelAsync().ConfigureAwait(false);
         return false;
     }
 

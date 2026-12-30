@@ -89,7 +89,39 @@ public sealed class ConflictsTests
     {
         var markers = new JsonArray(Conflicts.Marker("heading", null, null, "a", "b", At), Conflicts.Marker("summary", null, null, "a", "b", At));
         Assert.Equal(["heading"], Conflicts.Fields(Conflicts.OnlyChanged(markers, ["heading"])));
-        Assert.Equal(["summary"], Conflicts.Fields(Conflicts.Without(markers, ["heading"])));
+        Assert.Equal(["summary"], Conflicts.Fields(Conflicts.Decided(markers, "heading", "b")));
+    }
+
+    [Theory]
+    [InlineData("Other", 2)]
+    [InlineData("Mine", 1)]
+    public void A_publish_leaves_a_changesets_marker_and_its_field(string published, int markers)
+    {
+        var outcome = Rebase(Values(("heading", "Mine")), ["heading"], Values(("heading", "Old")), Values(("heading", published)), [Kept()]);
+
+        Assert.Equal(["heading"], outcome.ChangedFields);
+        Assert.Empty(outcome.Dropped);
+        Assert.Equal(markers, outcome.Conflicts.Count);
+        Assert.Equal("Theirs", (string?)outcome.Conflicts[0]!["theirs"]);
+    }
+
+    [Fact]
+    public void Two_conflicts_on_a_field_are_decided_one_at_a_time()
+    {
+        var both = new JsonArray(Kept(), Conflicts.Marker("heading", null, null, "Published", "Mine", At));
+
+        var left = Assert.Single(Conflicts.Decided(both, "heading", "Theirs"))!;
+        Assert.Equal("Published", (string?)left["theirs"]);
+        Assert.Equal("Theirs", (string?)left["mine"]);
+        Assert.Empty(Conflicts.Decided([left.DeepClone()], "heading", "Theirs"));
+    }
+
+    /// <summary>A marker that holds the value "Theirs" of a changeset.</summary>
+    private static JsonObject Kept()
+    {
+        var marker = Conflicts.Marker("heading", null, null, "Theirs", "Mine", At);
+        marker[Conflicts.FromChangeset] = Guid.Empty.ToString();
+        return marker;
     }
 
     private static void JsonAssertEmpty(JsonArray array) => Assert.Empty(array);

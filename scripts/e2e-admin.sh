@@ -27,13 +27,14 @@
 #      artifacts/admin-shots/m12-a/.
 #   7. Since M12-B (scripts/admin-shots.mjs m12bFlow): Add locale from the locale switcher (a copy of English), translation
 #      mode with Copy, the history with a diff between two versions and Restore, Discard, a conflict marker resolved,
-#      working in a new changeset from the header (the frame, the editor following it) and the picker's Create new
+#      working in a new changeset from the bar (its edge, the editor following it) and the picker's Create new
 #      there; each checked over the API, with axe and CSP; screenshots in artifacts/admin-shots/m12-b/.
 #   8. Since M13-A rich text (m13aFlow, artifacts/admin-shots/m13-a/), and since M13-B the preview pane (m13bFlow): the
 #      sample front end (samples/web, built and served on http://localhost, the same site as the host) is the host's
 #      preview site (Aronia:Sites:main:PreviewUrl); the article's page shows beside the form, an edit shows there after
 #      autosave, a region clicked there focuses its field, a focused field outlines its regions there, an author shows
-#      the pages that use it, the pane is a tab at tablet width and the device toggle sizes the page; axe and CSP;
+#      the page that uses it, the view menu sizes the page, Browse follows its links at 1024 px, and on a phone the drawer
+#      covers the page; axe and CSP;
 #      screenshots in artifacts/admin-shots/m13-b/.
 #   9. Since M14-A (m14aFlow): the Content section (the page tree with statuses and a lease, a keyboard move, a drag move,
 #      Move to…, New child page, a type's list with filters, delete and restore under the deleted filter, changeset mode,
@@ -50,9 +51,10 @@
 #  11. Since M15-A (m15aFlow): a changeset created from the list and worked in, an entry added with the picker from the
 #      shared view and another removed, scheduled at 09:00 in New York (shown in the browser's Oslo time too) and
 #      unscheduled, published after a dry run with its confirm token; an agent's changeset reviewed, worked in and edited,
-#      approved with a step-up, its approval dropped live by the agent's next edit, approved again and published; Request
-#      review from the shared draft of a tag (the host needs approval for tags: Aronia:Approvals:Types), approved and
-#      published; shared-draft-only entries marked in the library and the tree in a changeset and added there; the
+#      approved with a step-up, its approval dropped live by the agent's next edit, approved again and published; approval
+#      asked for from the shared draft of a tag (the host needs approval for tags: Aronia:Approvals:Types), given, and the
+#      tag published; several pages published together from the publish dialog in one publish (one with a problem unticked first, new pages with
+#      the sections above them, the settings with the journal they require), and one scheduled; shared-draft-only entries marked in the library and the tree in a changeset and added there; the
 #      changeset page in Norwegian (dark) and at phone width; axe and CSP on each, screenshots in
 #      artifacts/admin-shots/m15-a/. E2E_ONLY=m15a skips the other milestones' flows.
 #  12. Since M15-B (m15bFlow): People (the list in English and Norwegian, light and dark, and at phone width; Nora
@@ -66,10 +68,10 @@
 #      these pages). Then the host restarts with Aronia:Approvals:FourEyes (fourEyesFlow): Ola can't approve what she
 #      wrote, Kari signs in from an invitation and approves it, Ola publishes; an agent's changeset is approved by Ola
 #      and published. Screenshots in artifacts/admin-shots/m15-b/. E2E_ONLY=m15b skips the other milestones' flows.
-#  11. Since M16-B the screenshot tour (step 5's) is the Enamel frame: the sidebar, the top line with the breadcrumbs and
-#      the working-in switch as the changeset frame (in place of the banner), the phone's tab bar and More sheet, and
+#  11. The screenshot tour (step 5's) is the frame, since the redesign's A1 the panel and the bar: the address and the
+#      working-in switch with the bar's changeset edge, the panel over the page on a phone, and
 #      the Content section's tree (also framed in a changeset) and a type list; saved to artifacts/admin-shots/m16/.
-#      E2E_ONLY=m16 runs the tour alone after the main pass. Since M16-C the entry editor's arrangements, and since
+#      E2E_ONLY=m16 runs the tour alone after the main pass. Since M16-C the entry editor (its page, drawer and menu), and since
 #      M16-D the rest (a changeset's Schedule and Publish dialogs, the schema plan, the media library with an upload,
 #      an asset's form, the asset picker, People with its invitation dialog, Connections, and the host's own pages as
 #      host-…: sign-in, recovery, the device page, an invitation, step-up, the email), at phone width too.
@@ -104,46 +106,46 @@
 #      says why part of it is read-only and marks every page outside her section Read-only (no drag handle, no changes
 #      in its menu), the editor opens such a page read-only with the reason and takes no lease, her section's page is
 #      editable; dark. Screenshots in artifacts/admin-shots/m21-b/. E2E_ONLY=m21b.
-#  18. Since M22-A (scripts/admin-shots.mjs m22aFlow): the full-screen preview. A changeset opened in full screen from
-#      its page (Preview): the site at the window's width, the bar along the bottom naming the changeset and the page,
-#      focus on the bar, Exit last; a link followed in the frame puts its path in the address, Back returns; the heading
-#      edited on the page goes into the changeset's draft (the bar names the field); the bar folds to a handle that a
-#      reload keeps; a heading changed elsewhere is edited on the page without a conflict; a refused edit is kept past its
-#      page, asked about by Exit and by closing the tab, and resolved in the editor; Exit lands back on the changeset's
-#      page; Norwegian and dark at phone width. Screenshots in artifacts/admin-shots/m22-a/. E2E_ONLY=m22a.
+#  18. Since M22-A (scripts/admin-shots.mjs m22aFlow): a page by its address (/admin/preview) on the stage. A changeset's
+#      Preview opens its page's entry in Browse, in the changeset; a link followed in the frame opens its page's entry, Back
+#      returns; the heading edited on the page goes into the changeset's draft; a heading changed elsewhere is edited on the
+#      page without a conflict; a refused edit is asked about by a link followed and by closing the tab, and saved with Try
+#      again; an address without an entry shows, and the bar says so; an old full-screen link in Norwegian and dark at phone
+#      width. Screenshots in artifacts/admin-shots/m22-a/. E2E_ONLY=m22a.
 #  19. Since M22-B (scripts/admin-shots.mjs m22bFlow): the admin assistant. The host again with a model: the scripted
-#      one (scripts/assistant-model.mjs, OpenAI's protocol on loopback). The panel opened from the top line beside the
+#      one (scripts/assistant-model.mjs, OpenAI's protocol on loopback). The Assistant tab opened beside the
 #      editor, a request streamed with its tool rows into the conversation's changeset (the shared draft untouched), the
 #      offer to work in it and the form following, a delete asked first (the card with the dry run) and applied, the
-#      conversation kept across a reload, the changeset's page from its card, Norwegian and dark, a phone's sheet, and
+#      conversation kept across a reload, the changeset's page from its card, Norwegian and dark, the panel on a phone, and
 #      New conversation abandoning the changeset. Screenshots in artifacts/admin-shots/m22-b/. E2E_ONLY=m22b.
 #      A real model instead: ARONIA_E2E_ADMIN_ASSISTANT_{ENDPOINT,MODEL,KEY} (OpenAI's protocol; private networks allowed,
 #      for a model on loopback), screenshots in artifacts/admin-shots/m22-b-live/. Keep those values in the environment.
-#  20. Since M22-C (scripts/admin-shots.mjs m22Flow, in the same phase): the assistant in the full-screen preview. The
-#      article in full screen, the assistant's window from the bar, Point and the heading clicked as a chip, "make it
-#      shorter", the preview switching to the conversation's changeset on its own and the page's heading changing (the
-#      shared draft untouched); the window moved; Norwegian and dark, and the phone's sheet shrunk while pointing.
+#  20. Since M22-C (scripts/admin-shots.mjs m22Flow, in the same phase): the assistant pointing at the page on the stage.
+#      Point and the heading clicked as a chip, "make it shorter", the offer to work in the conversation's changeset taken and
+#      the page's heading changed there (the shared draft untouched); Norwegian and dark, and the phone, where the panel is
+#      one line while pointing.
 #      Screenshots in artifacts/admin-shots/m22-c/ (m22-c-live/ with a real model). E2E_ONLY=m22.
-#  21. Since M23 (scripts/admin-shots.mjs m23Flow, in the main pass): the page's fields opened over the full-screen preview.
+#      And the admin on a phone (phoneFlow): a writer's jobs by touch with a simulated keyboard, 390 and 320 px and on its
+#      side. Screenshots in artifacts/admin-shots/phone/. E2E_ONLY=phone.
+#  21. Since M23 (scripts/admin-shots.mjs m23Flow, in the main pass): the page's fields opened over the page on the stage.
 #      On a desktop: the lead image double-clicked opens its field beside it (its outline measured), the popover
 #      following as the page scrolls, another region on one click, formatted text saved from it, Escape asking (Keep,
 #      Undo, going on), Undo beside a second writer (in the same item, and the same text), the
 #      question over what isn't finished, an Escape that only closes a menu, a list item widened to its list, a dialog where there is no
-#      room, an entry someone else has open read-only. On a phone, by touch: the tap's offer, the drawer, one tap to another
+#      room, an entry someone else has open read-only. All fields at the open field, the frame the same. On a phone, by touch: the drawer, one tap to another
 #      field, a simulated on-screen keyboard, the handle tapped and dragged, a swipe down, a link selected before it is
 #      followed; a phone on its side; Norwegian and dark. Screenshots in artifacts/admin-shots/m23/. E2E_ONLY=m23.
-#  22. Since M24-A2 (scripts/admin-shots.mjs m24Flow, in the main pass): an open changeset compared on its pages. Compare
-#      on pages from its page, Before and After loaded on slots of their own with overlays that compare, the changed regions
+#  22. Since M24-A2 (scripts/admin-shots.mjs m24Flow, in the main pass): an open changeset reviewed on its pages. An old
+#      link to its compare route leads to the review, Before and After loaded on slots of their own with overlays that compare, the changed regions
 #      outlined in both, a wheel over After scrolling Before along, wheels over either frame keeping the heading or
 #      paragraph both pages share at the reference line within 4 px (After longer in the middle), picking the author
 #      bringing its card into view in both, a Reviewed tick kept across a reload and cleared by an edit, Approve… from the
-#      bar through the step-up page back to the route; on a phone, the entry and page selects above the frame, Phone by
-#      default, picking the author there, flip mode with F, Norwegian and dark. Since M24-B2 a changeset plans.apply
-#      published, with the article published again since: its page's list, both frames at the versions it replaced and
+#      bar through the step-up page back to the review; on a phone, one side at a time at a phone's width, the panel one
+#      press away and closed by picking the author there, F for the other side, Norwegian and dark. Since M24-B2 a changeset plans.apply
+#      published, with the article published again since: its review's list, both frames at the versions it replaced and
 #      published, outlines, the changed-again note, the placeholders of a page it made and one it took down, Checked, and
-#      Norwegian and dark. Since M24-C an edit inside a paragraph diffed inline on the changeset's page, the pages' pictures
-#      loaded static with no request to the preview stream (a pair opens the route at its entry), Home's Recently published
-#      with Compare, and a published changeset's pictures without Validation. Screenshots in artifacts/admin-shots/m24/
+#      Norwegian and dark. Since M24-C an edit inside a paragraph diffed inline in the text view, with no page loaded for
+#      it, and Home's Recently published with Compare. Screenshots in artifacts/admin-shots/m24/
 #      (m24c-*). E2E_ONLY=m24.
 #  23. Several sites (scripts/admin-shots.mjs multisiteFlow, in the main pass): the sample's Example and Docs. The switcher
 #      lists All sites and both, each with its mark (its favicon, else its letters; on the cards and chips too, with no
@@ -153,9 +155,9 @@
 #      published from its page; Norwegian and dark. Screenshots in artifacts/admin-shots/multisite/. E2E_ONLY=multisite.
 #  24. Write mode (scripts/admin-shots.mjs writemodeFlow, in the main pass): a new article (a [WriteMode] type) opens as one
 #      document; the heading, Enter to the summary, Enter to the text; / for a heading; /ban adds a banner to Sections
-#      from the text and Escape goes back; the Author and Published on chips; the side's preview; Canvas chosen and kept
-#      across a reload, then Write; published from the header; Norwegian and dark, phone. The session the earlier flows
-#      share chooses Canvas for articles and guides (they drive the canvas). Screenshots in artifacts/admin-shots/writemode/.
+#      from the text and Escape goes back; the Author and Published on chips; published from the bar; Browse and Edit across
+#      a reload and Back; Norwegian and dark, phone. The earlier flows read a model without write mode (watch in
+#      admin-shots.mjs): they are about the page and the form beside it. Screenshots in artifacts/admin-shots/writemode/.
 #      E2E_ONLY=writemode.
 #  25. Statistics (scripts/admin-shots.mjs statisticsFlow, in the main pass): the host counts (Aronia:Statistics:Enabled, off
 #      in development by default), and the flow posts counts to its collect endpoint with a token that may only collect:
@@ -171,13 +173,30 @@
 #  27. Field hints (issue #239, scripts/admin-shots.mjs hintsFlow, in the main pass): an article whose draft fields are
 #      empty shows its placeholders on the page; a click focuses Heading, a double-click edits it in place from empty
 #      (Escape restores the hint, typing saves and hides it, clearing restores it), a rich-text hint focuses its field;
-#      Norwegian and dark, phone; comparison frames and static pictures hide the hints they carry and published pages
+#      Norwegian and dark, phone; comparison frames hide the hints they carry and published pages
 #      carry none. Screenshots in artifacts/admin-shots/hints/. E2E_ONLY=hints.
 #  28. Issue #741 (scripts/admin-shots.mjs firstClickFlow): one real mouse click at the centre and near the bottom edge
 #      of a control in a field shared by all languages, on a Norwegian entry, opens it: nothing moves on focus, and the
-#      short hint in the field's head stays on one line over nothing. The canvas form (Choose… and the Tags Add… below
+#      short hint in the field's head stays on one line over nothing. The drawer's form (Choose… and the Tags Add… below
 #      it) and write mode with and without a lead image (the shared hero place, a chip's Choose… and Done), each on a
 #      desktop and a phone. Screenshots in artifacts/admin-shots/first-click/. E2E_ONLY=first-click.
+#  29. Writing (scripts/admin-shots.mjs stageFlow, docs/plans/admin-redesign.md's checks): with a mouse on a desktop and
+#      by touch at 390 x 844, words chosen and linked in the link picker with nothing typed into the text, Bold on
+#      chosen words and for the next ones, a link that stays on its words through edits and undo, a paragraph split and
+#      undone, four paragraphs pasted, where a link leads, changed and removed, the caret back however the picker closes,
+#      the toolbar's targets; Norwegian and dark; yesterday's page opened from Today with the caret at its end, and approval
+#      asked for with the page still on the stage and in Today; a heading typed on the page whose address follows it. Screenshots in artifacts/admin-shots/stage/. E2E_ONLY=stage.
+#  30. A first week (scripts/admin-shots.mjs weekFlow): a writer who may not publish and her editor, from their invitations. The
+#      button after the passkey opens the admin; + under the page articles are listed at makes an article; Check for problems
+#      names what is missing; approval asked for, sent back on a phone, found in Today, asked for again; published with a link
+#      to the page on the site; a page scheduled, and the next edit saved in the shared draft. Screenshots in
+#      artifacts/admin-shots/week/. E2E_ONLY=week.
+#  31. A second review (scripts/admin-shots.mjs reviewAgainFlow): an article made in a changeset on its page, with nothing before;
+#      the changeset sent back, one sentence changed, and that sentence alone in the next review, then everything with it
+#      marked. Screenshots in artifacts/admin-shots/review-again/. E2E_ONLY=review-again.
+#  32. No work left behind (scripts/admin-shots.mjs keptFlow), on a desktop and by touch: a picture uploaded into a published
+#      article goes live with it, and what will be missing is said when it is left out. Screenshots in
+#      artifacts/admin-shots/kept/. E2E_ONLY=kept.
 #
 # ARONIA_E2E_ADMIN_SHARD=<part> runs one part of all that: the flows E2E_PARTS names in scripts/admin-shots.mjs (printed by
 # `node scripts/admin-shots.mjs --parts`), with a host, a database and a work folder (artifacts/e2e-admin/<part>) of its own.
@@ -397,7 +416,7 @@ E2E_PHASE=four-eyes E2E_HOST="$CMS" E2E_INVITATION="$INVITATION" E2E_APPROVAL="$
   E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser-four-eyes.log" >&2) || fail "the four-eyes run failed"
 fi
 
-if phase_runs m22b m22b m22 || phase_runs m22 m22b m22; then
+if phase_runs m22b m22b m22 || phase_runs m22 m22b m22 || phase_runs phone phone; then
 step "The assistant: the host again with a model"
 kill "$CMS_PID" 2>/dev/null; wait "$CMS_PID" 2>/dev/null || true
 CMS_PID=""
@@ -431,7 +450,7 @@ node "$ROOT/scripts/admin-shots.mjs" --ran "$WORK/ran.txt" || fail "not every fl
 if [[ -n "$SHARD" ]]; then
   printf '\n\033[32mThe admin E2E part "%s" passed on %s:%s\033[0m\n' "$SHARD" "$STORAGE" "$SHARD_FLOWS"
 else
-printf '\n\033[32mThe admin E2E passed on '"$STORAGE"': a person signed in with a passkey and landed on Home, opened the approval URL an assistant got, saw the rendered diff, stepped up and approved; the changeset published; an edit after an approval showed it dropped; Settings and sign-out work; the entry editor autosaves, adds and moves components, uploads in place, shows conflicts and leases; it adds a locale, translates with Copy, restores from the history, discards, resolves a conflict marker, works in a changeset and creates an entry from a picker; it edits rich text; the preview pane shows the page beside the form, follows edits and links regions and fields both ways; the Content section tree moves pages by keyboard, drag and Move to…, makes child pages, lists types with filters, deletes and restores, works in a changeset; the preview shows an unpublished image, keeps two tabs on their own layers and works from another site; the media library uploads dropped files with their progress and refusals from the core, the focal point moves by keyboard, where used and the asset picker show, Ctrl-K searches and opens a pasted address, and a delete warns about the pages it hides; changesets are created, filled, scheduled in a time zone and published after a dry run, a changeset an agent wrote is reviewed, edited and published, Request review moves a shared draft that needs approval into a changeset, and shared-draft-only entries are added to a changeset from the library and the tree; People invites, sets roles (configuration'"'"'s read-only), shows the core'"'"'s refusals, disables and enables; a person invited in Norwegian goes the whole way in Norwegian and her changeset is approved and published; keyboard only, reflow at 320 and 640 px and reduced motion hold; four-eyes keeps an author from approving and another person approves; an author limited to one section from People sees the rest of the tree and its pages read-only; text the front end does not mark finds its field from its stega mark, the page follows the form and plain text is edited on the page; a changeset opens in full screen, the site is walked and edited there and Exit returns; the assistant streams a request into its changeset, asks before a delete, keeps its conversation and abandons its changeset on New conversation; in full screen it is pointed at a heading, shortens it, and the preview follows its changeset; any field of the page opens over the full screen, beside its region, in a dialog or in a drawer on a phone; an open changeset is compared on its pages, scrolled together, ticked and approved from there, and a published one at the versions it replaced and published, with its notes and placeholders; the changeset page diffs rich text inline and shows each page before and after in static pictures, and Home lists what was published recently with Compare; the switcher changes the site, each site offers its own types and previews at its own address, the Changesets list follows it and a guide is published in Docs; an article is written in write mode, a banner added from its text with / and the way back taken, and published; Statistics lists what is worth a look on counts posted through the collect endpoint, dismisses and brings back a finding, starts a page and makes a redirect from findings, and shows pages, searches, missing pages and sources; Redirects follows an address step by step and gives one that leads nowhere a redirect, published and followed; empty fields show preview placeholders, edited on the page from empty and hidden from comparison, pictures and published pages; every page is axe and CSP clean in English and Norwegian, light and dark (screenshots in artifacts/admin-shots/m16, m12-a, m12-b, m12-b2, m13-a, m13-b, m14-a, m14-b, m15-a, m15-b, m17-a, m17-b, m17-c, m22-a, m22-b, m22-c, m23, m24, multisite, writemode, statistics and redirects).\033[0m\n'
+printf '\n\033[32mThe admin E2E passed on '"$STORAGE"': a person signed in with a passkey and landed on Home, opened the approval URL an assistant got, saw the rendered diff, stepped up and approved; the changeset published; an edit after an approval showed it dropped; Settings and sign-out work; the entry editor autosaves, adds and moves components, uploads in place, shows conflicts and leases; it adds a locale, translates with Copy, restores from the history, discards, resolves a conflict marker, works in a changeset and creates an entry from a picker; it edits rich text; the preview pane shows the page beside the form, follows edits and links regions and fields both ways; the Content section tree moves pages by keyboard, drag and Move to…, makes child pages, lists types with filters, deletes and restores, works in a changeset; the preview shows an unpublished image, keeps two tabs on their own layers and works from another site; the media library uploads dropped files with their progress and refusals from the core, the focal point moves by keyboard, where used and the asset picker show, Ctrl-K searches and opens a pasted address, and a delete warns about the pages it hides; changesets are created, filled, scheduled in a time zone and published after a dry run, a changeset an agent wrote is reviewed, edited and published, Request review moves a shared draft that needs approval into a changeset, and shared-draft-only entries are added to a changeset from the library and the tree; People invites, sets roles (configuration'"'"'s read-only), shows the core'"'"'s refusals, disables and enables; a person invited in Norwegian goes the whole way in Norwegian and her changeset is approved and published; keyboard only, reflow at 320 and 640 px and reduced motion hold; four-eyes keeps an author from approving and another person approves; an author limited to one section from People sees the rest of the tree and its pages read-only; text the front end does not mark finds its field from its stega mark, the page follows the form and plain text is edited on the page; a changeset opens on its page, the site is walked and edited there; the assistant streams a request into its changeset, asks before a delete, keeps its conversation and abandons its changeset on New conversation; on the page it is pointed at a heading, shortens it, and the page shows it in its changeset; any field of the page opens over it, beside its region, in a dialog or in a drawer on a phone; an open changeset is compared on its pages, scrolled together, ticked and approved from there, and a published one at the versions it replaced and published, with its notes and placeholders; the changeset page diffs rich text inline and shows each page before and after in static pictures, and Home lists what was published recently with Compare; the switcher changes the site, each site offers its own types and previews at its own address, the Changesets list follows it and a guide is published in Docs; an article is written in write mode, a banner added from its text with / and the way back taken, and published; Statistics lists what is worth a look on counts posted through the collect endpoint, dismisses and brings back a finding, starts a page and makes a redirect from findings, and shows pages, searches, missing pages and sources; Redirects follows an address step by step and gives one that leads nowhere a redirect, published and followed; empty fields show preview placeholders, edited on the page from empty and hidden from comparison, pictures and published pages; every page is axe and CSP clean in English and Norwegian, light and dark (screenshots in artifacts/admin-shots/m16, m12-a, m12-b, m12-b2, m13-a, m13-b, m14-a, m14-b, m15-a, m15-b, m17-a, m17-b, m17-c, m22-a, m22-b, m22-c, m23, m24, multisite, writemode, statistics and redirects).\033[0m\n'
 fi
 if [[ "${ARONIA_E2E_ADMIN_KEEP:-0}" == "1" ]]; then
   echo "The host stays at $CMS (Ctrl-C stops it). The tour again: E2E_HOST=$CMS node scripts/admin-shots.mjs $PLAYWRIGHT $WORK"

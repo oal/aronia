@@ -14,6 +14,7 @@ import { FocalPointPicker } from "./FocalPoint.js";
 import type { JsonValue } from "@aronia-cms/client";
 import { isSafeHref } from "@aronia-cms/richtext";
 import { useApp, useSite } from "../app.js";
+import { useNewLayer } from "../components/WorkingIn.js";
 import { Icon } from "../components/icons.js";
 import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -21,8 +22,10 @@ import { isObject, isReference, type JsonObject } from "../model/diff.js";
 import { typeLabel } from "../model/form.js";
 import { useForm, useFormValueAt, type EntryTitle } from "./context.js";
 import { EntryPicker, type Picked } from "./Picker.js";
+import { PictureText } from "./PictureText.js";
 import type { FieldEditorProps } from "./registry.js";
-import { useUnfinished } from "./unfinished.js";
+import { typedAddress } from "./richtext/typedAddress.js";
+import { useNewer, useUnfinished } from "./unfinished.js";
 
 /** A reference as the form writes it: the entry's id and type (the core stores `{ id }` and answers with the stub). */
 function stub(entry: Picked): JsonObject {
@@ -49,7 +52,7 @@ function useTitle(value: JsonValue | undefined): EntryTitle | null {
     staleTime: 60_000,
     queryFn: async () => {
       const entry = await api.call("entries.get", { entry: ref!.id, ...(localized ? { locale: ctx.locale } : {}), changeset: ctx.changeset });
-      ctx.titles.remember(ref!.id, { title: entry.sys.title, type: entry.type, url: entry.sys.url });
+      ctx.titles.remember(ref!.id, { title: entry.sys.title, type: entry.type, url: entry.sys.address ?? null });
       return entry.sys.title;
     },
   });
@@ -217,6 +220,12 @@ export function RefsEditor(p: FieldEditorProps) {
   );
 }
 
+/** What a text in the field is saved as: "example.com" is https://example.com, as in the link picker. "index.html" is more likely a file beside the page, and stays as typed. */
+function addressOf(text: string): string {
+  const address = typedAddress(text);
+  return address === null || address.place === "last" ? text.trim() : address.href;
+}
+
 type LinkKind = "none" | "internal" | "external";
 
 /** A link: none, internal (an entry through the picker, with an optional anchor) or external (an address, checked). */
@@ -230,12 +239,20 @@ export function LinkEditor(p: FieldEditorProps) {
   const savedHref = link?.["kind"] === "external" && typeof link["href"] === "string" ? link["href"] : "";
   const [href, setHref] = useState<string | null>(null);
   const text = href ?? savedHref;
+  /** The address the text in the box was saved as: that isn't a newer value, and the box shows it once it is left. */
+  const written = useRef<string | null>(null);
+  useNewer(JSON.stringify([savedKind, savedHref, isObject(link?.["ref"]) ? link["ref"]["id"] : null, link?.["anchor"] ?? null]), () => {
+    setChosenKind(null);
+    if (savedKind === "external" && savedHref === written.current) return;
+    written.current = null;
+    setHref(null);
+  });
   const [open, setOpen] = useState(false);
   const name = useId();
   const hrefId = `${p.id}-href`;
   const anchorId = `${p.id}-anchor`;
   const errorId = `${p.id}-unsafe`;
-  const unsafe = kind === "external" && text.trim().length > 0 && !isSafeHref(text.trim());
+  const unsafe = kind === "external" && text.trim().length > 0 && !isSafeHref(href === null ? savedHref : addressOf(href));
   // A kind chosen with nothing to link to yet, or the address cleared: the draft still holds what it did.
   useUnfinished(unsafe || kind !== savedKind || (kind === "external" && href !== null && text.trim().length === 0));
   const ref = link?.["kind"] === "internal" ? link["ref"] : undefined;
@@ -322,10 +339,14 @@ export function LinkEditor(p: FieldEditorProps) {
             onChange={(e) => {
               const next = e.target.value;
               setHref(next);
-              const trimmed = next.trim();
-              if (trimmed.length > 0 && isSafeHref(trimmed)) p.onChange({ kind: "external", href: trimmed });
+              const address = addressOf(next);
+              written.current = address.length > 0 && isSafeHref(address) ? address : null;
+              if (written.current !== null) p.onChange({ kind: "external", href: address });
             }}
-            onBlur={p.onBlur}
+            onBlur={() => {
+              if (written.current !== null && written.current === savedHref) setHref(null);
+              p.onBlur();
+            }}
           />
           {unsafe ? (
             <p className="field-local-error" id={errorId} role="alert">
@@ -402,7 +423,7 @@ function useAssetFile(id: string | null) {
     queryFn: async () => {
       const entry = await api.call("entries.get", { entry: id!, locale: ctx.locale, changeset: ctx.changeset });
       const blobField = Object.values(entry.fields).find((v) => blobOf(v) !== null);
-      return { blob: blobOf(blobField), title: entry.sys.title };
+      return { blob: blobOf(blobField), title: entry.sys.title, entry };
     },
   });
 }
@@ -436,6 +457,7 @@ export function AssetEditor(p: FieldEditorProps) {
   latest.current = id;
   // Where the focus goes when the question goes away with its buttons.
   const box = useRef<HTMLDivElement>(null);
+  const newLayer = useNewLayer();
   const create = async (name: string, blob: Parameters<typeof createAssetEntry>[2], pickedSite: string | null, was: string | null = null) => {
     const target = uploadTarget({
       model: ctx.model,
@@ -452,8 +474,8 @@ export function AssetEditor(p: FieldEditorProps) {
       ctx.announce(t("assets.upload.askSite", { name }));
       return;
     }
-    const entry = await createAssetEntry(api, ctx.model, blob, { target, changeset: ctx.changeset });
-    ctx.titles.remember(entry.entry.id, { title: entry.entry.sys.title ?? blob.name, type: target.type, url: entry.entry.sys.url });
+    const entry = await createAssetEntry(api, ctx.model, blob, { target, changeset: (await newLayer(ctx.changeset, null, ctx.session.target.entry)).changeset });
+    ctx.titles.remember(entry.entry.id, { title: entry.entry.sys.title ?? blob.name, type: target.type, url: entry.entry.sys.address ?? null });
     // The field may have changed while an answered file's entry was made: the newer value stays.
     if (pickedSite === null || latest.current === was) {
       p.onChange({ id: entry.entry.id, type: target.type });
@@ -500,6 +522,7 @@ export function AssetEditor(p: FieldEditorProps) {
               </span>
             ) : null}
           </div>
+          {file.data && ctx.model.types.get(file.data.entry.type)?.assetKind === "image" ? <PictureText key={file.data.entry.id} picture={file.data.entry} path={p.path} owner={p.owner} field={p.field} readOnly={p.readOnly} /> : null}
         </div>
       ) : p.appearance === "place" ? (
         // Write mode's place for a picture: what it is, large, with the ways to fill it under it.

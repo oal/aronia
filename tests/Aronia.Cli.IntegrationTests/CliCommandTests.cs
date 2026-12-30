@@ -42,6 +42,21 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task Publish_says_when_only_the_entries_with_it_had_something_to_publish()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var home = (string)(await cli.RunAsync("create", "landingPage", "slug=home", "heading=Home", "--site", "main", "--shared")).Ok().Data!["entry"]!["id"]!;
+        (await cli.RunAsync("publish", home, "--confirm", await ConfirmTokenAsync(cli, "publish", home))).Ok();
+        var about = (string)(await cli.RunAsync("create", "landingPage", "slug=about", "heading=About", "--parent", "/", "--site", "main", "--shared")).Ok().Data!["entry"]!["id"]!;
+        var text = (await cli.RunAsync("publish", home, "--with", about, "--text", "--confirm", await ConfirmTokenAsync(cli, "publish", home, "--with", about))).Ok().Out;
+        Assert.Contains("the shared draft  (nothing to publish)", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("(unchanged)", text, StringComparison.Ordinal);
+        Assert.Contains($"with {about}  landingPage", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_slug_with_an_underscore_and_repeated_hyphens_is_created_and_published()
     {
         await using var host = await SampleHost.StartAsync();

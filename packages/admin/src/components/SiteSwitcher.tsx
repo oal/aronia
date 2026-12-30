@@ -1,4 +1,4 @@
-// The site pages work in (docs/spec/13-admin.md#structure), in the sidebar under the mark: "All sites" (for someone who
+// The site pages work in (docs/spec/13-admin.md#structure), in the panel's Site tab: "All sites" (for someone who
 // reads more than one site) and the sites the host serves, named by their label in the UI language (else their origin's
 // host, else their id), each with its mark (its favicon, else its letters; All sites a neutral one), the choice kept per
 // tab. Hidden when the host serves one site.
@@ -12,7 +12,7 @@ import { AllSitesMark, SiteMark } from "./SiteMark.js";
 /** The option that stands for every site (no site id is this). */
 const ALL = "*";
 
-export function SiteSwitcher({ className }: { className?: string | undefined }) {
+export function SiteSwitcher() {
   const { t, lang } = useI18n();
   const { sites, site, allSites, mayChooseAll, setSite } = useSite();
   if (sites.length <= 1 || site === null) return null;
@@ -24,7 +24,7 @@ export function SiteSwitcher({ className }: { className?: string | undefined }) 
   const current = options.find((o) => o.id === (allSites ? ALL : site));
   return (
     <Select
-      className={`site-switcher${className ? ` ${className}` : ""}`}
+      className="site-switcher"
       value={allSites ? ALL : site}
       onChange={(key) => {
         if (key === ALL) return setSite(null);

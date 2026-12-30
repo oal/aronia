@@ -21,6 +21,7 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
             answers TEXT NOT NULL,
             received_at TEXT NOT NULL,
             delete_at TEXT NOT NULL,
+            normal_delete_at TEXT NOT NULL,
             spam INTEGER NOT NULL DEFAULT 0,
             handled_by TEXT,
             handled_at TEXT,
@@ -48,15 +49,15 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
     ];
 
     private const string Columns =
-        "id, site_id, locale, form_id, form_title, answers, received_at, delete_at, spam, handled_by, handled_at, success_message, success_page";
+        "id, site_id, locale, form_id, form_title, answers, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
     private const string InsertColumns =
-        "id, site_id, locale, form_id, form_title, answers, received_at, delete_at, spam, handled_by, handled_at, success_message, success_page";
+        "id, site_id, locale, form_id, form_title, answers, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
     private static FormSubmissionRow Map(SqliteDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4),
-        FormSubmissionJson.Deserialize(r.GetString(5)), r.GetTime(6), r.GetTime(7), r.GetInt64(8) != 0,
-        r.GetText(9), r.GetTimeOrNull(10), r.GetString(11), r.GetText(12));
+        FormSubmissionJson.Deserialize(r.GetString(5)), r.GetTime(6), r.GetTime(7), r.GetTime(8), r.GetInt64(9) != 0,
+        r.GetText(10), r.GetTimeOrNull(11), r.GetString(12), r.GetText(13));
 
     public async ValueTask EnsureAsync(CancellationToken ct)
     {
@@ -96,18 +97,19 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
             var stored = await WriteListAsync(
                 $"""
                 INSERT INTO forms_submissions AS s ({InsertColumns})
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
                 ON CONFLICT (id) DO UPDATE SET
                     site_id = excluded.site_id, locale = excluded.locale, form_id = excluded.form_id, form_title = excluded.form_title,
-                    answers = excluded.answers, received_at = excluded.received_at, delete_at = excluded.delete_at, spam = excluded.spam,
-                    handled_by = excluded.handled_by, handled_at = excluded.handled_at, success_message = excluded.success_message, success_page = excluded.success_page
+                    answers = excluded.answers, received_at = excluded.received_at, delete_at = excluded.delete_at, normal_delete_at = excluded.normal_delete_at,
+                    spam = excluded.spam, handled_by = excluded.handled_by, handled_at = excluded.handled_at, success_message = excluded.success_message,
+                    success_page = excluded.success_page
                 WHERE s.delete_at <= excluded.received_at
                 RETURNING {Columns}
                 """,
                 Map, ct,
                 Sql.Uuid(submission.Id), Sql.Text(submission.Site), Sql.Text(submission.Locale), Sql.Uuid(submission.FormId), Sql.Text(submission.FormTitle),
-                Sql.Text(FormSubmissionJson.Serialize(submission.Answers)), Sql.Time(submission.ReceivedAt), Sql.Time(submission.DeleteAt), Sql.Bool(submission.Spam),
-                Sql.Text(submission.HandledBy), Sql.Time(submission.HandledAt), Sql.Text(submission.SuccessMessage), Sql.Text(submission.SuccessPage))
+                Sql.Text(FormSubmissionJson.Serialize(submission.Answers)), Sql.Time(submission.ReceivedAt), Sql.Time(submission.DeleteAt), Sql.Time(submission.NormalDeleteAt),
+                Sql.Bool(submission.Spam), Sql.Text(submission.HandledBy), Sql.Time(submission.HandledAt), Sql.Text(submission.SuccessMessage), Sql.Text(submission.SuccessPage))
                 .ConfigureAwait(false);
             if (stored.Count > 0)
             {
@@ -242,7 +244,7 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
             .ConfigureAwait(false);
 
     public async ValueTask<FormSpamChanges> MarkSpamAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, bool spam,
-        int retentionDays, DateTimeOffset now, CancellationToken ct)
+        DateTimeOffset now, CancellationToken ct)
     {
         if (ids.Count == 0 || formIds.Count == 0)
         {
@@ -252,26 +254,27 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
         return Session.Write(db =>
         {
             var old = db.List(
-                """
-                SELECT id, spam, received_at FROM forms_submissions
+                $"""
+                SELECT id, delete_at, normal_delete_at FROM forms_submissions
                 WHERE site_id = $1 AND form_id IN (SELECT value FROM json_each($2)) AND id IN (SELECT value FROM json_each($3))
-                  AND delete_at > $4 AND spam <> $5
+                  AND delete_at > $4 AND spam = {(spam ? 0 : 1)}
                 ORDER BY id
                 """,
-                r => (Id: r.GetGuid(0), Spam: r.GetInt64(1) != 0, ReceivedAt: r.GetTime(2)),
-                Sql.Text(site), Sql.UuidArray(formIds), Sql.UuidArray(ids), Sql.Time(now), Sql.Bool(spam));
+                r => (Id: r.GetGuid(0), DeleteAt: r.GetTime(1), NormalDeleteAt: r.GetTime(2)),
+                Sql.Text(site), Sql.UuidArray(formIds), Sql.UuidArray(ids), Sql.Time(now));
+            var spamLimit = now.AddDays(FormSubmissionRetention.SpamDays);
             foreach (var row in old)
             {
+                var deleteAt = spam ? (row.NormalDeleteAt < spamLimit ? row.NormalDeleteAt : spamLimit) : row.NormalDeleteAt;
                 db.Execute("UPDATE forms_submissions SET spam = $1, delete_at = $2 WHERE id = $3",
-                    Sql.Bool(spam), Sql.Time(row.ReceivedAt.AddDays(retentionDays)), Sql.Uuid(row.Id));
+                    Sql.Bool(spam), Sql.Time(deleteAt), Sql.Uuid(row.Id));
             }
             if (old.Count > 0)
             {
                 Session.Wrote = true;
             }
-            return new FormSpamChanges(
-                [.. old.Select(r => r.Id)],
-                spam ? [] : [.. old.Where(r => r.Spam).Select(r => r.Id)]);
+            var changed = old.Select(r => r.Id).ToList();
+            return new FormSpamChanges(changed, spam ? [] : changed);
         });
     }
 

@@ -113,8 +113,79 @@ internal static class Publishing
         throw Fail.Validation(ValidationReason.RequiredRefNotLive, "The entry can't be published",
             string.Join(" ", missing.Select(m => $"'{m.Ref.Path}' of '{after.Entry.Id}' requires '{m.Ref.Target}', which isn't live in '{m.Key.Locale}'.").Distinct()),
             "Publish the referenced entries first (in the locale or its fallbacks), or point the references elsewhere.",
-            [.. missing.Select(m => new ProblemError(m.Ref.Pointer, "requiredRefNotLive", $"'{m.Ref.Path}' points to '{m.Ref.Target}', which isn't live in '{m.Key.Locale}'") { Target = m.Ref.Target })],
+            [.. missing.Select(m => new ProblemError(m.Ref.Pointer, "requiredRefNotLive", $"'{m.Ref.Path}' points to '{m.Ref.Target}', which isn't live in '{m.Key.Locale}'") { Target = m.Ref.Target, Locale = m.Key.Locale })],
             new ProblemFix("entries.publish", new JsonObject { ["entry"] = first.Target.ToString() }));
+    }
+
+    /// <summary>
+    /// The references of the published parts that will lead nowhere (<c>refNotLive</c>): optional ones, whose target won't be live in
+    /// this state where the part will be. Readers get no value for them, so whoever publishes is told; required ones are refused
+    /// (<see cref="CheckRequiredReferencesAsync"/>). A part published in no locale yet, and entries of sites the actor doesn't read, are left out.
+    /// </summary>
+    /// <param name="at">When a changeset publishes: a target whose end time has passed by then isn't live.</param>
+    public static async ValueTask WarnReferencesNotLiveAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct,
+        DateTimeOffset? at = null)
+    {
+        var found = new List<(EntryOutcome Outcome, DocumentKey Key, ReferenceOccurrence Ref)>();
+        foreach (var outcome in outcomes.Where(o => o.Plan.Publish.Count > 0 && ctx.Actor.ReadsSite(o.After.Entry.SiteId)))
+        {
+            var after = outcome.After;
+            var published = outcome.Plan.Publish.Select(p => p.IsInvariant ? null : p.Locale).ToHashSet();
+            foreach (var key in state.LiveKeys(after).Where(k => published.Contains(null) || published.Contains(k.Locale)))
+            {
+                found.AddRange(ValueWalker.Fields(ctx.Schema, after.Type, after.Type.Upgrade(PublishedValues(after, key.Locale)))
+                    .Where(site => !site.Retired && published.Contains(after.Type.HasVariants && Outermost(site).Field.Localized ? key.Locale : null))
+                    .SelectMany(ValueWalker.References)
+                    .Where(r => !r.Required && r.Target != after.Entry.Id && !(after.Type.IsRedirect && RedirectRules.IsTargetReference(r)))
+                    .Select(r => (outcome, key, r)));
+            }
+        }
+        if (found.Count == 0)
+        {
+            return;
+        }
+        var docs = await state.LiveDocumentsAsync([.. found.Select(f => f.Ref.Target).Distinct()], ct).ConfigureAwait(false);
+        // The documents came with their end times: this reads nothing more.
+        var ends = new Dictionary<(Guid Target, string Locale), DateTimeOffset>();
+        if (at is { } moment)
+        {
+            foreach (var (target, locale) in found.SelectMany(f => EntryLoader.FallbackChain(ctx.Schema, f.Key.SiteId, f.Key.Locale).Select(l => (f.Ref.Target, l))).Distinct())
+            {
+                if (await state.EffectivePublishUntilAsync(target, locale, ct).ConfigureAwait(false) is { } end && end <= moment)
+                {
+                    ends[(target, locale)] = end;
+                }
+            }
+        }
+        var missing = found
+            .Where(f => !IsLiveIn([.. (docs.GetValueOrDefault(f.Ref.Target) ?? []).Where(k => !ends.ContainsKey((f.Ref.Target, k.Locale)))], f.Key.SiteId, EntryLoader.FallbackChain(ctx.Schema, f.Key.SiteId, f.Key.Locale)))
+            .GroupBy(f => (f.Outcome.After.Entry.Id, f.Ref.Pointer, f.Ref.Target))
+            .Select(g =>
+            {
+                var reference = g.First().Ref;
+                IReadOnlyList<string> locales = [.. g.Select(f => f.Key.Locale).Distinct()];
+                var ended = ends.Where(e => e.Key.Target == g.Key.Target).Select(e => (DateTimeOffset?)e.Value).Max();
+                return new WriteWarning("refNotLive", reference.Pointer,
+                    $"'{reference.Path}' of '{g.Key.Id}' points to '{g.Key.Target}', which won't be live in {string.Join(", ", locales.Select(l => $"'{l}'"))}, so readers won't get it there. {(ended is { } time ? $"Its end time, {time.UtcDateTime:O}, has passed by then: change that, or the field." : "Publish it too, or change the field.")}")
+                {
+                    Entry = g.Key.Id,
+                    Target = g.Key.Target,
+                    Locales = locales,
+                };
+            });
+        foreach (var warning in Plans.PlanExecutor.CapWarnings([.. missing]))
+        {
+            ctx.Warn(warning);
+        }
+
+        static FieldSite Outermost(FieldSite site)
+        {
+            while (site.Around is { } around)
+            {
+                site = around;
+            }
+            return site;
+        }
     }
 
     /// <summary>

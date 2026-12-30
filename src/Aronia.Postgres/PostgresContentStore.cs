@@ -595,13 +595,14 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
-    private const string DraftColumns = "entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions";
+    private const string DraftColumns = "entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions, beside";
 
     private static DraftRow MapDraft(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetInt64(3), r.GetObject(4), r.GetUuid(5),
             r.GetFieldValue<string[]>(6), r.GetObject(7), r.GetArray(8), r.GetActor(9), r.GetTime(10))
         {
             FieldRevisions = r.IsDBNull(11) ? null : r.GetObject(11),
+            Beside = r.IsDBNull(12) ? null : r.GetObject(12),
         };
 
     public async ValueTask<IReadOnlyList<DraftRow>> GetSharedDraftsAsync(Guid entryId, CancellationToken ct) =>
@@ -626,7 +627,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         await ListAsync($"SELECT {ChangedDraftColumns} FROM drafts WHERE changeset_id = ANY($1) ORDER BY changeset_id, entry_id, locale COLLATE \"C\"", MapDraft, ct,
             Sql.UuidArray(changesetIds)).ConfigureAwait(false);
 
-    private const string VersionColumns = "id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility";
+    private const string VersionColumns = "id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility, draft_revision, beside";
 
     private static VersionRow MapVersion(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetObject(5), r.GetUuid(6), r.GetString(7),
@@ -635,6 +636,8 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             Reason = r.GetText(12),
             Note = r.GetText(13),
             Visibility = r.GetText(14),
+            DraftRevision = r.IsDBNull(15) ? null : r.GetInt64(15),
+            Beside = r.IsDBNull(16) ? null : r.GetObject(16),
         };
 
     public async ValueTask<IReadOnlyList<VersionRow>> ListVersionsAsync(Guid entryId, string? locale, string? kind, Guid? layer, (DateTimeOffset CreatedAt, int Number, Guid Id)? after, int limit,
@@ -776,12 +779,27 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
                 revision = EXCLUDED.revision, data = EXCLUDED.data, parent_id = EXCLUDED.parent_id,
                 changed_fields = EXCLUDED.changed_fields, bases = EXCLUDED.bases,
                 conflicts = EXCLUDED.conflicts, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at,
-                field_revisions = EXCLUDED.field_revisions
+                field_revisions = EXCLUDED.field_revisions, beside = NULL
             """,
             ct, Sql.Uuid(draft.EntryId), Sql.Text(draft.Locale), Sql.Long(draft.Revision), Sql.Jsonb(draft.Data), Sql.Uuid(draft.ParentId),
             Sql.TextArray(draft.ChangedFields), Sql.Jsonb(draft.Bases), Sql.Jsonb(draft.Conflicts),
             Sql.Actor(draft.UpdatedBy), Sql.Time(draft.UpdatedAt), Sql.Uuid(draft.ChangesetId), Sql.NullableJsonb(draft.FieldRevisions)).ConfigureAwait(false);
     }
+
+    public async ValueTask RecordBesideAsync(Guid entryId, Guid? changesetId, long revision, CancellationToken ct) =>
+        await WriteAsync(
+            """
+            UPDATE drafts d SET beside = (SELECT coalesce(jsonb_object_agg(p.locale, coalesce(to_jsonb(o.revision), to_jsonb(coalesce(p.published_version_id, (SELECT v.id FROM versions v WHERE v.entry_id = p.entry_id AND v.locale = p.locale AND v.kind = 'published' ORDER BY v.number DESC LIMIT 1))))), '{}'::jsonb)
+                FROM parts p LEFT JOIN drafts o ON o.entry_id = p.entry_id AND o.locale = p.locale AND o.changeset_id IS NOT DISTINCT FROM $2
+                WHERE p.entry_id = $1 AND p.locale <> d.locale AND (p.locale = '' OR d.locale = ''))
+            WHERE d.entry_id = $1 AND d.changeset_id IS NOT DISTINCT FROM $2 AND d.revision = $3
+            """,
+            ct, Sql.Uuid(entryId), Sql.Uuid(changesetId), Sql.Long(revision)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<VersionRow>> GetCheckpointsOfDraftsAsync(Guid entryId, IReadOnlyCollection<long> revisions, CancellationToken ct) =>
+        revisions.Count == 0 ? [] : await ListAsync(
+            $"SELECT {VersionColumns.Replace("data", "'{}'::jsonb", StringComparison.Ordinal)} FROM versions WHERE entry_id = $1 AND kind = 'checkpoint' AND draft_revision = ANY($2) ORDER BY number DESC",
+            MapVersion, ct, Sql.Uuid(entryId), Sql.LongArray(revisions)).ConfigureAwait(false);
 
     public async ValueTask DeleteDraftAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken ct)
     {
@@ -798,12 +816,12 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
 
     public async ValueTask InsertVersionAsync(VersionRow version, CancellationToken ct) =>
         await WriteAsync(
-            "INSERT INTO versions (id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility) " +
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+            "INSERT INTO versions (id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility, draft_revision, beside) " +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
             ct, Sql.Uuid(version.Id), Sql.Uuid(version.EntryId), Sql.Text(version.Locale), Sql.Int(version.Number), Sql.Text(version.Kind),
             Sql.Jsonb(version.Data), Sql.Uuid(version.ParentId), Sql.Text(version.SchemaHash), Sql.UuidArray(version.ParentVersionIds),
             Sql.Uuid(version.ChangesetId), Sql.Actor(version.Actor), Sql.Time(version.CreatedAt), Sql.Text(version.Reason), Sql.Text(version.Note),
-            Sql.Text(version.Visibility)).ConfigureAwait(false);
+            Sql.Text(version.Visibility), Sql.NullableLong(version.DraftRevision), Sql.NullableJsonb(version.Beside)).ConfigureAwait(false);
 
     public async ValueTask<int> GetLastVersionNumberAsync(Guid entryId, string locale, CancellationToken ct)
     {
@@ -1313,6 +1331,10 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     public async ValueTask<IReadOnlyList<ChangesetReviewRow>> GetReviewsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
         await ListAsync($"SELECT {ReviewSelect} FROM changeset_reviews WHERE changeset_id = ANY($1) ORDER BY changeset_id, seq", MapReview, ct, Sql.UuidArray(changesetIds)).ConfigureAwait(false);
 
+    public ValueTask<ChangesetReviewRow?> GetLastSeenReviewAsync(Guid changesetId, CancellationToken ct) =>
+        SingleAsync($"SELECT {ReviewSelect}, seen FROM changeset_reviews WHERE changeset_id = $1 AND seen IS NOT NULL ORDER BY seq DESC LIMIT 1",
+            r => MapReview(r) with { Seen = r.GetArray(9) }, ct, Sql.Uuid(changesetId));
+
     public async ValueTask<IReadOnlyList<Guid>> GetApprovedWithVoidedApprovalsAsync(CancellationToken ct) =>
         await ListAsync("""
             SELECT c.id FROM changesets c
@@ -1342,9 +1364,9 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             """, MapReview, ct, Sql.Time(at), Sql.Text(Operations.Actor.LocalDeveloperId)).ConfigureAwait(false);
 
     public async ValueTask InsertReviewAsync(ChangesetReviewRow review, CancellationToken ct) =>
-        await WriteAsync($"INSERT INTO changeset_reviews ({ReviewColumns.Replace("::text", "", StringComparison.Ordinal)}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", ct,
+        await WriteAsync($"INSERT INTO changeset_reviews ({ReviewColumns.Replace("::text", "", StringComparison.Ordinal)}, seen) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)", ct,
             Sql.Uuid(review.Id), Sql.Uuid(review.ChangesetId), Sql.Text(review.Kind), Sql.Text(review.ContentHash), Sql.NullableFullActor(review.Actor), Sql.Text(review.Method),
-            Sql.Text(review.Comment), Sql.Time(review.At)).ConfigureAwait(false);
+            Sql.Text(review.Comment), Sql.Time(review.At), Sql.NullableJsonb(review.Seen)).ConfigureAwait(false);
 
     public async ValueTask RecordAuthorsAsync(IReadOnlyCollection<ChangesetAuthorRow> authors, CancellationToken ct)
     {

@@ -17,8 +17,8 @@ public static class FormsBuilderExtensions
     /// the endpoint a site sends submissions to, and the spam check extension point. A site's model names the package
     /// with <c>[ContentModel(Include = typeof(IFormInput))]</c>. Pass <paramref name="configure"/> to add messages for
     /// languages beyond English and Norwegian or change retention, for example
-    /// <c>cms.AddForms(forms =&gt; forms.AddMessages("sv", new FormMessages { ... }))</c>. Settings also bind from
-    /// <c>Aronia:Forms</c>.
+    /// <c>cms.AddForms(forms =&gt; forms.AddMessages("sv", new FormMessages { ... }))</c>. Calling it more than once
+    /// keeps the messages from every call. Settings also bind from <c>Aronia:Forms</c>.
     /// </summary>
     public static AroniaBuilder AddForms(this AroniaBuilder builder, Action<FormsOptions>? configure = null)
     {
@@ -34,16 +34,24 @@ public static class FormsBuilderExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<FormsOptions>, FormsOptionsValidator>());
         services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<FormsOptions>>().Value);
         services.TryAddSingleton(sp => new FormMessagesRegistry(sp.GetRequiredService<FormsOptions>()));
+        var first = !services.Any(d => d.ServiceType == typeof(FormAccess));
         services.TryAddSingleton<FormAccess>();
         builder.AddValidator<FormEntry, FormEntryValidator>();
-        services.TryAddScoped<FormInputChecker>();
+        services.TryAddScoped(sp => new FormInputChecker(sp.GetRequiredService<FormMessagesRegistry>()));
         services.TryAddScoped<FormSubmissions>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, FormMessagesStartup>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, FormsStartup>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IUserRecords, FormsUserRecords>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, FormSubmissionEndpoints>());
-        builder.AddJob<FormsPruneJob>();
-        builder.AddEventTypes(FormsEvents.Registered);
-        return builder.AddOperations(FormsOperations.Descriptors, FormsOperations.AddHandlers, FormsJsonContext.Default);
+        if (!services.Any(d => d.ServiceType == typeof(FormsPruneJob)))
+        {
+            builder.AddJob<FormsPruneJob>();
+        }
+        if (first)
+        {
+            builder.AddEventTypes(FormsEvents.Registered);
+            builder.AddOperations(FormsOperations.Descriptors, FormsOperations.AddHandlers, FormsJsonContext.Default);
+        }
+        return builder;
     }
 }

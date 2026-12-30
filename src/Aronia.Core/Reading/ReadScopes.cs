@@ -183,6 +183,36 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
     public const string VisitorGroupsHeader = "Aronia-Visitor-Groups";
 
     /// <summary>
+    /// The visitor's groups from <c>Aronia-Visitor-Groups</c>: null for <c>public</c> (a visitor who isn't signed in),
+    /// otherwise the named groups with <c>signedIn</c> removed (an empty list is a signed-in visitor in no group, where
+    /// an empty header can't be sent). Shared by the Query API and the forms submission endpoint.
+    /// </summary>
+    public static IReadOnlyList<string>? ParseVisitorGroups(string header)
+    {
+        ArgumentNullException.ThrowIfNull(header);
+        if (header.Trim() == Reader.PublicVisibility)
+        {
+            return null;
+        }
+        // signedIn (implied by any group) names a signed-in visitor in no group where an empty value can't be sent.
+        var named = header.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(g => g != Reader.SignedInVisibility).ToArray();
+        if (named.Contains(Reader.PublicVisibility))
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"{VisitorGroupsHeader} names public with groups: public alone is a visitor who isn't signed in.",
+                "Send public alone, or the visitor's groups (signedIn for a visitor in none).",
+                [new ProblemError("/headers/" + VisitorGroupsHeader, "badInput", header)]);
+        }
+        if (named.FirstOrDefault(g => !VisibilityGroupNames.IsName(g)) is { } invalidName)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"{VisitorGroupsHeader} names '{invalidName}', which isn't a visibility group's name ({VisibilityGroupNames.Rule}).",
+                $"Send only the token's group names: name a group with {VisibilityGroupNames.Rule}.",
+                [new ProblemError("/headers/" + VisitorGroupsHeader, "badInput", invalidName)]);
+        }
+        return named;
+    }
+
+    /// <summary>
     /// A read token's access narrowed to a visitor's groups (<c>Aronia-Visitor-Groups</c>; an empty value is a signed-in
     /// visitor in no group, as is <c>signedIn</c>, since some HTTP clients drop an empty header; <c>public</c> alone is a
     /// visitor who isn't signed in, who reads what a request without a token reads): each group must be one of the
@@ -198,26 +228,12 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
         {
             return access;
         }
-        if (header.Trim() == Reader.PublicVisibility)
+        if (ParseVisitorGroups(header) is not { } named)
         {
             // A visitor who isn't signed in: the front end reads for them with its token, which a private site needs.
             return access with { Reader = Reader.Anonymous };
         }
         var held = token.Details["groups"]?.AsArray().Select(g => (string?)g).OfType<string>().ToHashSet(StringComparer.Ordinal) ?? [];
-        // signedIn (implied by any group) names a signed-in visitor in no group where an empty value can't be sent.
-        var named = header.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(g => g != Reader.SignedInVisibility).ToArray();
-        if (named.Contains(Reader.PublicVisibility))
-        {
-            throw Fail.Usage(UsageReason.BadInput, $"{VisitorGroupsHeader} names public with groups: public alone is a visitor who isn't signed in.",
-                "Send public alone, or the visitor's groups (signedIn for a visitor in none).",
-                [new ProblemError("/headers/" + VisitorGroupsHeader, "badInput", header)]);
-        }
-        if (named.FirstOrDefault(g => !VisibilityGroupNames.IsName(g)) is { } invalidName)
-        {
-            throw Fail.Usage(UsageReason.BadInput, $"{VisitorGroupsHeader} names '{invalidName}', which isn't a visibility group's name ({VisibilityGroupNames.Rule}).",
-                $"Send only the token's group names: name a group with {VisibilityGroupNames.Rule}.",
-                [new ProblemError("/headers/" + VisitorGroupsHeader, "badInput", invalidName)]);
-        }
         var missing = named.Where(g => !held.Contains(g)).ToList();
         if (missing.Count > 0)
         {

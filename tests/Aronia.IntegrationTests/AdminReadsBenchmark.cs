@@ -87,7 +87,9 @@ public sealed class AdminReadsBenchmark(ITestOutputHelper output)
         Line("|---|---|---|---|---|");
         foreach (var (q, matching) in new[]
         {
-            ("page", "every published page"),
+            ("page", "every published page, in the title"),
+            ("common", "every published page, in the text; the title of 5"),
+            ("giraffe", "one page"),
             ("garden", "an eighth of them"),
             ("quince", $"{sections * children / 1000:N0} pages"),
             ("draftword", "the shared drafts of a tenth"),
@@ -185,19 +187,23 @@ public sealed class AdminReadsBenchmark(ITestOutputHelper output)
         const string EmptyObject = "'{}'::jsonb";
         const string EmptyArray = "'{}'";
         var words = string.Join(", ", Words.Select(w => $"'{w}'"));
-        static string Document(string id, string heading, string parent) => $"""
-            jsonb_build_object('id', {id}, 'type', 'landingPage', 'locale', 'en',
-                'sys', jsonb_build_object('site', 'main', 'version', {id}, 'status', 'published', 'title', {heading}, 'url', '/p' || {id},
+        static string Document(string id, string heading, string parent) => $$"""
+            jsonb_build_object('id', {{id}}, 'type', 'landingPage', 'locale', 'en',
+                'sys', jsonb_build_object('site', 'main', 'version', {{id}}, 'status', 'published', 'title', {{heading}}, 'url', '/p' || {{id}},
                     'createdAt', '2027-01-01T00:00:00Z', 'updatedAt', '2027-01-01T00:00:00Z', 'publishedAt', '2027-01-01T00:00:00Z',
-                    'firstPublishedAt', '2027-01-01T00:00:00Z', 'parent', {parent}, 'requestedLocale', 'en'),
-                'fields', jsonb_build_object('slug', 'p' || {id}, 'heading', {heading}, 'publishedOn', '2027-01-01'))
+                    'firstPublishedAt', '2027-01-01T00:00:00Z', 'parent', {{parent}}, 'requestedLocale', 'en'),
+                'fields', jsonb_build_object('slug', 'p' || {{id}}, 'heading', {{heading}}, 'publishedOn', '2027-01-01',
+                    'body', jsonb_build_object('type', 'doc', 'attrs', '{"schemaVersion":1}'::jsonb, 'content', jsonb_build_array(jsonb_build_object('type', 'paragraph', 'content',
+                        jsonb_build_array(jsonb_build_object('type', 'text', 'text', 'common' || (SELECT string_agg(' word' || ((hashtext({{id}}::text) & 1023) + w * w * 7) % 5000, '')
+                            FROM generate_series(1, 200) w))))))))
             """;
         await SqlAsync(host, $"""
             CREATE TEMP TABLE seed_p AS SELECT n, uuidv7() AS id, 'Section ' || n AS heading FROM generate_series(1, {sections}) AS n;
             CREATE TEMP TABLE seed_c AS
                 SELECT c.n, uuidv7() AS id, p.id AS parent, p.n AS pn, (p.n * {children} + c.n) % 10 = 0 AS drafted,
                        'Page ' || p.n || '.' || c.n || ' ' || (ARRAY[{words}])[1 + (p.n * {children} + c.n) % {Words.Length}]
-                           || CASE WHEN (p.n * {children} + c.n) % 1000 = 7 THEN ' quince' ELSE '' END AS heading
+                           || CASE WHEN (p.n * {children} + c.n) % 1000 = 7 THEN ' quince' ELSE '' END
+                           || CASE WHEN p.n = 1 AND c.n <= 5 THEN ' common' ELSE '' END || CASE WHEN p.n = 2 AND c.n = 3 THEN ' giraffe' ELSE '' END AS heading
                 FROM seed_p p, generate_series(1, {children}) AS c(n);
             INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision)
                 SELECT id, 'landingPage', 'main', 'active', now(), (SELECT created_by FROM entries WHERE id = '{root}'), 1 FROM (SELECT id FROM seed_p UNION ALL SELECT id FROM seed_c) s;
@@ -212,6 +218,7 @@ public sealed class AdminReadsBenchmark(ITestOutputHelper output)
                        s.parent, 'b' || lpad(s.n::text, 8, '0') || '1'
                 FROM (SELECT id, n, '{root}'::uuid AS parent, {Document("id", "heading", $"'{root}'")} AS doc FROM seed_p
                       UNION ALL SELECT id, n, parent, {Document("id", "heading", "parent")} AS doc FROM seed_c) s;
+            ANALYZE published_documents;
             {BulkSeeds.PublishedParts("SELECT id FROM seed_p UNION ALL SELECT id FROM seed_c", root)}
             INSERT INTO drafts (entry_id, locale, changeset_id, revision, data, changed_fields, bases, field_revisions, updated_by, updated_at)
                 SELECT s.id, '', NULL, 2, jsonb_build_object('slug', 'p' || s.id, 'heading', s.heading || ' draftword', 'publishedOn', '2027-01-01'), ARRAY['heading'],

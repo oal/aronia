@@ -8,6 +8,7 @@ import { StoryRouter } from "../../testing/StoryRouter.js";
 import { CreatedForm } from "./CreatedForm.js";
 import { CreateStep } from "./CreateEntry.js";
 import { EntryPicker } from "./Picker.js";
+import { PictureText } from "./PictureText.js";
 import type { Entry } from "./session.js";
 
 function Field(props: FieldStatesProps) {
@@ -23,6 +24,7 @@ const per: Json = { id: "0195f3b0-0000-7000-8000-000000000101", type: "author", 
 const blossom: Json = { id: "0195f3b0-0000-7000-8000-0000000003a1", type: "image", sys: { title: "Apple trees in bloom" } };
 
 /** The types the fields point at. */
+const picture: { [key: string]: Json } = { key: "image", kind: "asset", targets: ["image"], label: "Image", nullable: true };
 const targets: Json[] = [
   { key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
   { key: "article", kind: "entry", name: "Article", label: "Article", localized: true, titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", required: true, localized: true }] },
@@ -57,6 +59,26 @@ export const Link = story({ label: "Sign-up link", field: { kind: "link", nullab
 export const InternalLink = story({ label: "Read more", field: { kind: "link", nullable: true }, value: { kind: "internal", ref: { id: ids.hours, type: "landingPage", sys: { title: "Opening hours" } }, anchor: "spring" }, problem: "Read more points at a page that isn't published.", types: targets });
 
 export const Asset = story({ label: "Image", field: { kind: "asset", targets: ["image"], nullable: true }, value: blossom, problem: "Image needs alt text.", types: targets });
+
+/** A picture whose use has a text of its own: that one comes first, and a line says so. */
+export const PictureWithItsOwnText: Story = {
+  render: () => (
+    <StoryRouter path="/entries/sample">
+      <ScratchForm scratch={{ fields: [], values: {}, types: [{ key: "scene", kind: "page", name: "Scene", label: "Scene", localized: true, fields: [picture, { key: "imageAlt", kind: "text", label: "Text for the picture here", nullable: true }] }, ...targets] }}>
+        {({ model }) => (
+          <PictureText
+            picture={{ id: ids.home, type: "image", locale: null, fields: { alt: "Apple trees in bloom" }, sys: { title: "Apple trees in bloom", locales: [], site: null } } as unknown as Entry}
+            path="image"
+            owner={{ type: "scene" }}
+            field={model.types.get("scene")!.fields[0]!}
+            readOnly={false}
+          />
+        )}
+      </ScratchForm>
+    </StoryRouter>
+  ),
+  args: { label: "Image", field: { kind: "asset", targets: ["image"] }, value: blossom, problem: "", types: targets },
+};
 
 export const File = story({
   label: "File",
@@ -176,7 +198,7 @@ export const CreateNewForm: Story = {
       <ScratchForm scratch={scratch}>
         {({ session, type }) => (
           <div className="dialog picker story-dialog" role="dialog" aria-label="Create new">
-            <CreatedForm entry={{ id: SAMPLE_ID, type: type.key, locale: null, sys: session.sys, fields: session.values } as Entry} type={type} onDone={() => undefined} />
+            <CreatedForm changeset={null} entry={{ id: SAMPLE_ID, type: type.key, locale: null, sys: session.sys, fields: session.values } as Entry} type={type} onDone={() => undefined} />
           </div>
         )}
       </ScratchForm>

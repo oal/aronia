@@ -1680,9 +1680,10 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             var (status, json, _) = await SendWithTokenAsync(path, (JsonObject)body.DeepClone(), null);
             Expect(status == HttpStatusCode.OK, $"putting {moving} {(before ? "before" : "after")} {target} under {above} in {open} answered {(int)status}: {json}");
         }
-        var (read, tree) = await SendAsync(HttpMethod.Get, $"sites/{site}/tree?root={above}&depth=1&limit=200&changeset={open}", null);
+        var (read, tree) = await SendAsync(HttpMethod.Get, $"sites/{site}/tree?root={above}&depth=1&limit=200&count=true&changeset={open}", null);
         Expect(read == HttpStatusCode.OK, $"sites.tree answered {(int)read}: {tree}");
         var shown = tree!["items"]!.AsArray().Where(i => (int)i!["depth"]! == 1).Select(i => Guid.Parse((string)i!["id"]!)).ToList();
+        CheckChildCount(tree, shown.Count, above);
         Expect(shown.IndexOf(moving) == shown.IndexOf(target) + (before ? -1 : 1),
             $"{moving} was put {(before ? "before" : "after")} {target}, but {open}'s tree shows [{string.Join(", ", shown)}].");
     }
@@ -1929,10 +1930,16 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     /// <summary>The children of a page (null: the top level) in the shared draft's tree, published or not.</summary>
     private async Task<List<Guid>> TreeChildrenAsync(Guid? parent)
     {
-        var (status, json) = await SendAsync(HttpMethod.Get, parent is null ? $"sites/{site}/tree?depth=0&limit=200" : $"sites/{site}/tree?root={parent}&depth=1&limit=200", null);
+        var (status, json) = await SendAsync(HttpMethod.Get, parent is null ? $"sites/{site}/tree?depth=0&limit=200&count=true" : $"sites/{site}/tree?root={parent}&depth=1&limit=200&count=true", null);
         Expect(status == HttpStatusCode.OK, $"sites.tree answered {(int)status}: {json}");
-        return [.. json!["items"]!.AsArray().Where(i => (int)i!["depth"]! == (parent is null ? 0 : 1)).Select(i => Guid.Parse((string)i!["id"]!))];
+        List<Guid> children = [.. json!["items"]!.AsArray().Where(i => (int)i!["depth"]! == (parent is null ? 0 : 1)).Select(i => Guid.Parse((string)i!["id"]!))];
+        CheckChildCount(json, children.Count, parent);
+        return children;
     }
+
+    /// <summary>The count of a page's children is as many as the walk lists, where one answer holds them all.</summary>
+    private static void CheckChildCount(JsonNode tree, int listed, Guid? parent) =>
+        Expect(tree["next"] is not null || (int)tree["childCount"]!["count"]! == listed, $"sites.tree lists {listed} pages under {parent}, and counts {tree["childCount"]}.");
 
     private static async Task<bool> PlacedAsync(TestDb connection, Guid page)
     {

@@ -362,6 +362,8 @@ export interface AuthoringSys {
   status: "unpublished" | "published" | "changed";
   title: string | null;
   url: string | null;
+  /** Where a preview of the layer read has the page, published or not; null when it has none there. An older host leaves it out. */
+  address?: string | null;
   alternates: Record<string, string>;
   /** The locales the entry has variants in. */
   locales: string[];

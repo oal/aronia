@@ -307,6 +307,10 @@ internal static class Sql
 
     public static SqliteParameter NullTextArray() => Of(null);
 
+    public static SqliteParameter NullableLong(long? value) => Of(value);
+
+    public static SqliteParameter LongArray(IEnumerable<long> values) => Of(new JsonArray([.. values.Select(v => (JsonNode?)v)]).ToJsonString());
+
     public static SqliteParameter UuidArray(IEnumerable<Guid> values)
     {
         var buffer = new System.Buffers.ArrayBufferWriter<byte>(values is ICollection<Guid> collection ? 2 + collection.Count * 38 : 32);

@@ -14,6 +14,8 @@ import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { AddToChangesetButton, SharedOnlyChip, sharedOnly } from "../../components/sharedDraft.js";
 import { Badge, Button, CheckboxField, EmptyState, EntryStatusBadge, Notice, PageHeader, SelectField } from "../../components/ui.js";
 import { PublishEntryDialog, publishActionFor } from "../../editor/PublishEntry.js";
+import { useReleasedToast } from "../../editor/publish/released.js";
+import { Toast } from "../../components/Toast.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
 import { type FormModel, type TypeDef } from "../../model/form.js";
@@ -120,7 +122,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
   const [made, setMade] = useState<{ id: string; from: string; warnings: readonly string[] } | null>(null);
   const [acting, setActing] = useState<{ action: EntryAction; id: string; from: string } | null>(null);
   const [publishing, setPublishing] = useState<{ id: string; from: string } | null>(null);
-  const [requested, setRequested] = useState<{ id: string; title: string } | null>(null);
+  const toast = useReleasedToast();
   const newButton = useRef<HTMLButtonElement>(null);
   const mayCreate = mayRun(access.data, "entries.create") && mayChangeSomewhere(access.data, site, type.key);
   const publishes = (rights: RedirectItem["rights"]) => {
@@ -143,7 +145,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
     const action = publishes(rights);
     return action ? (
       <Button size="sm" onPress={() => setPublishing({ id, from })} aria-label={t(action === "entry" ? "redirects.publishNamed" : "redirects.reviewNamed", { from })}>
-        {t(action === "entry" ? "redirects.publish" : "changeset.requestReview")}
+        {t(action === "entry" ? "redirects.publish" : "publish.request.open")}
       </Button>
     ) : null;
   };
@@ -229,19 +231,6 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
               {open(made.id, made.from, t("content.tree.open"), "redirect-open")}
             </div>
           )}
-        </Notice>
-      ) : null}
-      {requested ? (
-        <Notice tone="info" role="status">
-          <p>
-            {i18n.rich("publish.request.madeMoved", {
-              changeset: (
-                <Link to="/changesets/$id" params={{ id: requested.id }} search={{}}>
-                  {requested.title}
-                </Link>
-              ),
-            })}
-          </p>
         </Notice>
       ) : null}
       <div className="table-card" aria-busy={query.isPlaceholderData}>
@@ -360,13 +349,14 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
           model={model}
           type={type}
           title={publishing.from}
-          onPublished={() => setMade(null)}
-          onMoved={(to) => {
+          site={site}
+          onReleased={(released) => {
             setMade(null);
-            setRequested(to);
+            toast.say(released);
           }}
         />
       ) : null}
+      <Toast message={toast.message} onClose={toast.close} />
     </div>
   );
 }

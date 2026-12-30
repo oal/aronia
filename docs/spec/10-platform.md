@@ -418,7 +418,7 @@ Without it a webhook reads every field, `Visibility.Nobody` ones included.
 ## Jobs
 
 A small scheduler kept in the database, with no external dependency.
- A webhook's refused `types`, `where` and `select` point at the field, and a failing webhook says since when (`failingSince`).
+ The admin's form needed refusals it can place: a delivery's `types`, `where` and `select` refused by the query engine now carry a pointer to that field (`/types`, `/where…`, `/select`), and a webhook says since when it fails (`failingSince`, set with the first failure in a row and cleared by a success).
 - **Jobs are declared in code** with a name, a schedule (cron or interval), a timeout, a concurrency key and
   **`Destructive: true|false`**. As built, the declaration is a static member, so registering a job reads no attributes
   at run time (`cms.AddJob<PruneVersions>()`):
@@ -432,8 +432,7 @@ A small scheduler kept in the database, with no external dependency.
   ```
 - Runs are claimed with `SKIP LOCKED`, have heartbeats, are retried on failure, and are recorded in `job_runs`.
   `aronia jobs run <name>` exists, and destructive jobs need `--allow-destructive`, which nothing else implies.
-- **Restored databases don't run jobs** until an operator turns the scheduler on for that environment, unless the job sets
-  `RunsWhenRestored = true` (maintenance that removes expired data and sends nothing out, such as `forms.prune`). A copy of
+- **Restored databases don't run jobs** until an operator turns the scheduler on for that environment, unless the job sets `RunsWhenRestored = true`. A copy of
   production started on a laptop never empties a recycle bin or sends emails. Local copies need the scheduler off for exactly this reason.
 - As built (M6-A): schedules are five-field cron in UTC (`*`, lists, ranges, steps) or intervals (`30s`, `5m`, `2h`,
   `1d`). The jobs loop (the worker role's `JobService`, with `Aronia:Jobs:Enabled`, default on) turns every
@@ -469,7 +468,7 @@ A small scheduler kept in the database, with no external dependency.
   returns to `/admin/system/jobs`); a token without a session isn't asked, and a session can't mint one to get past it
   (`tokens.create`, `clients.create` and `clients.rotateSecret` from a session need the step-up too, [09](09-security.md#approvals)). `jobs.list` says whether a restored database
   holds jobs back (`restored`), beside `schedulerOn` ([13](13-admin.md#system)). Since M10-B a restored database is detected ([11](11-dx-testing.md#environment-sync)): its scheduler queues and runs
-  only jobs whose definition sets `RunsWhenRestored = true` until `aronia env adopt` (outside production), and `Aronia:Jobs:Enabled` still turns jobs off by hand.
+  only jobs that set `RunsWhenRestored = true` until `aronia env adopt` (outside production), and `Aronia:Jobs:Enabled` still turns jobs off by hand.
   Built-in jobs: `retention.expired` (5 m: expired idempotency keys and confirm tokens, sign-in leftovers, and since M11-D lapsed edit leases), `retention.prune` (03:30:
   the retention table, 05), `versions.prune` (03:15, destructive: draft checkpoints past
   `Aronia:Retention:DraftCheckpoints`, keeping the ones published versions name as parents), `runs.prune` (03:20, destructive: runs that finished more than
@@ -1457,6 +1456,20 @@ connections as `aronia`, **read-only**, so one statement joins the two.
   and a query with captured parameters changes with it. An `IQueryable` built before the plan and kept, then run
   again after it, still carries the old SQL: after a rename it returns 0 rows, so build the query again. A compiled
   query (`EF.CompileAsyncQuery`) also keeps the SQL it was built with until the process restarts.
+- The tests (`EntityFrameworkBridgeTests` on Postgres and on SQLite, `Aronia.Sqlite.Tests`' `EntityFrameworkTests` for
+  what only SQLite does) check the statement's expressions and, with `EXPLAIN` over 5 000 seeded
+  documents, that a field's filter uses its value index, a direct sort on a `[Sortable]` text field uses its key
+  index, and a join from the app's rows uses `published_documents_key`; the sorting word fixtures in nb, sv and en
+  match the Query API's listing for the same reader (ascending and descending, with nulls, paging, `ThenBy`, joins,
+  several `Published<T>`, the fallback chain's `DISTINCT ON`, a subquery and a compiled query), renamed fields sort
+  by their keys, and no sort key column is exposed; and null tests on JSON nulls, collections and joins between two
+  `Published<T>`, the refusals, `[AllowedIn]`, `Entry` after the context is disposed and while a plan is pending, and
+  queries rebuilt when a schema plan applied while the app runs adds `[Sortable]` or renames a field.
+  `scripts/e2e-efcore.sh` proves it end to end on both storages (`ARONIA_E2E_STORAGE=sqlite`): an app from
+  `dotnet new aronia` on the packed packages, migrated with `dotnet ef`, read over its own endpoints (including a
+  sorted `[Sortable]` text field) while content is edited, published in a changeset, unpublished and renamed, with the
+  CMS publishing while the app writes, and on a compiled model.
+
 ## Statistics
 
 `Aronia.Statistics`, an optional module (`cms.AddStatistics()`), counts how people and AI find and read a site, by entry, and turns the counts into
@@ -1483,40 +1496,27 @@ things to do in the [admin](13-admin.md#statistics). The exact contract is the [
 
 ## Forms
 
-`Aronia.Forms`, an optional package (`cms.AddForms()`), adds a form to a site's model as content: an entry type with a matched list of inputs. It never references `Aronia.Razor`, so other front ends install nothing of Razor's and can still publish as native AOT.
+`Aronia.Forms`, an optional package (`cms.AddForms()`), adds a form to a site's model as content: an entry type with a matched list of inputs. It never references `Aronia.Razor`, so a site with another front end installs nothing of Razor's and the host can still be published with native AOT. A site without page types can't include the package today (ARN0044); see issue #1011.
 
-- **The form is an entry.** It has a title, inputs and rich text in order, the send button's text, a message or a page on the same site after sending, and optional retention days. Every visitor text, rich text and option labels included, is required in every language. A publish needs a message or a page. The page after sending must be on the form's site (the core refuses another); when it isn't live, the visitor gets the form's message or a built-in sent message.
-- **Inputs.** Short and long text, email, phone, number, date, one choice, several choices, a checkbox and rich text are built in; a site adds its own with a record that implements `IFormInput` and its check method. Required, limits and the name for integrations are shared by every language; label, help text and option labels are per language. A choice is known by its item key, never its label.
-- **Messages.** Answer messages are in English and Norwegian with placeholders for limits. A site adds a language with `cms.AddForms(forms => forms.AddMessages("sv", ...))`; a locale without messages falls back to English, with a startup warning, and `no` and `nn` count as `nb`.
-- **Answer checks.** A required answer can't be empty or only white space. Without editor limits a short text takes 500 characters, a long text 10 000, email 254 and phone 32; an editor may set a shorter longest length, and a publish refuses a longer one. Email has no line breaks; phone allows white space, slashes, dots, parentheses and dashes, 5 to 15 digits; numbers and dates use the invariant culture, dates as `yyyy-MM-dd`; a choice takes one option key, several choices allowed keys within their count; a required checkbox must be ticked. One choice with several values, NUL or an unpaired surrogate is refused.
-- **Publish checks.** A form needs at least one input, non-blank visitor texts, unique integration names, a smallest length, value or date not above the largest, options for every choice, multiple-choice counts within the options, and at least 1 retention day. Each problem points at the field, in English and Norwegian.
-- **Pages and labels.** A page refers to a form through an optional `[RequiresTargetLanguage]` reference, so the page needs the form's language but not its live state. Labels are English and Norwegian; a site's own wins key by key.
-- **The endpoint.** `POST /api/authoring/v1/forms/submit` takes a submission from a site with a service token that has `forms:submit`, under the `forms` rate limit ([06](06-api.md#rate-limits)) with the visitor's address in `Aronia-Visitor-Address`. It isn't an operation, so nothing goes in the idempotency table. The JSON body holds `id` and `form` (UUIDs), `site`, `locale`, `page`, `answers` (an input key to a string or list of strings), optional `hidden` and `previewToken`; `Aronia-Visitor-Groups` carries the visitor's groups as the Query API reads them. The body is at most 256 KiB.
-- **The answers.** `200` `{ "status": "sent", "successMessage": "…", "successPage": "/path" | null }`; `422` `{ "status": "problems", "problems": { "<inputKey>": "<message in the visitor's language>" } }`; `404` `{ "status": "unavailable" }` when the form isn't live there in that language or isn't visible to the visitor, with no reason; `429`/`rate_limited`; `413`/`usage` over the limit; `401`/`403` for the token; `400`/`usage` for a malformed submission.
-- **Checks.** The form is read as published now on the posted site and language (a fallback doesn't count), with the visitor's groups. Answers to inputs the form no longer has are dropped. Preview marks are removed before checking. A post with problems stores nothing, so the same id is accepted again.
-- **One id, one submission.** The id is the key: a repeat, also at once or after the form changed, stores nothing more and gets the first result.
-- **Preview.** With `previewToken` the form is read in that preview, every answer is checked, and nothing is stored or sent on. `FormSubmissions` is the one entry point, also for a Razor site in the same process without HTTP.
-- **Spam.** A non-empty hidden input, or a registered `IFormSpamCheck` (such as a captcha service) that says so, marks the submission as suspected spam. A check that throws or takes over five seconds counts as not spam. Suspected spam is stored as spam and gets the ordinary answer.
-- **Submissions and retention.** Submissions are in the package's own `forms_submissions` table, made at startup on both storages. A submission keeps its id, site, language, form id and title, answers by input key, labels as they were (including a choice's option labels), a checkbox's agreed text, when it arrived, when it will be deleted, whether it is suspected spam, who marked it handled and when, and what the form said after sending. Deleting a form leaves its submissions readable until their time is out. Every read leaves out what is past its time, also before the destructive `forms.prune` job (daily, also restored) removes it; its result is only a count. Who handled a submission is cleared when that user is deleted (`IUserRecords`). Default 30 days (`Aronia:Forms:DefaultRetentionDays`) and maximum 365 (`Aronia:Forms:MaxRetentionDays`); a form's `RetentionDays` may ask for less and is capped, and suspected spam is kept 7 days at most.
-- **Operations.** `forms.list` needs `content.read` and agents may run it; every other operation needs `forms.readSubmissions` and is people-only (`NoAgents`). Changes return only ids and counts. A submission is judged at its form in the site it keeps, of type `form`, in its language, so limits hold after the form is deleted: a site limit narrows forms, a types limit must include `form`, a locales limit filters submissions, a subtree or own-entries limit covers no form, and what a language limit leaves undecided is refused or has no numbers. A submission outside the grant answers as one that doesn't exist.
-- **Recipients and privacy.** `forms_recipients` keeps at most 50 plain, distinct email addresses by form; a change applies at once and writes `form.recipientsChanged` with the actor and no address, and deleting the entry for good removes them. No answer or recipient address goes in the event log, a problem, a log, an idempotency record, a job result or an operation's audit.
-- **CSV export.** One row per submission, one column per input as it was, headed by its name for integrations or else its label; columns are told apart by key and header, so changed, removed and same-labelled inputs stay apart. A choice writes its option label, several choices join with `; `, a checkbox writes its agreed text. A header or cell starting with `=`, `+`, `-`, `@`, a tab or a line break gets a leading apostrophe unless it is a plain number or phone number. Rows stream in batches.
+- **The form is an entry.** It has a title, inputs and rich text in order, the text on the send button, a message or a page on the same site to go to after sending, and optional days to keep submissions. Every text a visitor needs except the message is required in every language, including rich text and option labels. A publish needs a message or a page. The page after sending must be on the form's own site, since a site's content security policy may stop a form from leading elsewhere; the core refuses another site's page. When the chosen page isn't live, the visitor gets the form's message or a built-in sent message.
+- **Inputs.** Short and long text, email, phone, number, date, one choice, several choices, a checkbox and rich text are built in; a site adds its own with a record that implements `IFormInput` and its check method. Required, limits and the integration name are shared by every language; label, help text and option labels are per language. The host refuses to start when a site input's `Required` or `Name` lacks `[Invariant]`. A choice is known by its item key, never its label. Limits are shortest and longest length on short and long text, smallest and largest value or date, and fewest and most choices.
+- **Messages.** Built-in answer messages are in English and Norwegian, with placeholders for limits. A site adds another language with `cms.AddForms(forms => forms.AddMessages("sv", ...))`; a locale is looked up one subtag shorter at a time, falling back to English, and the host warns at startup for each site locale without messages. Norwegian follows the core's UI language rule: `no` and `nn` count as `nb`.
+- **Answer checks.** A required answer can't be empty or only white space. An answer has at most 200 values, each at most 20 000 UTF-16 code units; a short text takes at most 500 characters and a long text 10 000 by default, with an editor's longest length above 20 000 refused at publish. Email takes at most 254 characters, phone at most 32; email must be an email address with no line breaks, separators or direction marks, and phone allows any white space between digits, slashes, dots, parentheses and dashes, with one plus before the first digit and 5 to 15 digits. A number is at most 64 characters; numbers and dates are in the invariant culture, dates as `yyyy-MM-dd`. Short text refuses control characters; long text allows only tab and line breaks. A choice takes one option key, several choices take allowed keys within their count, and a checkbox is ticked only by `true` or `on` (else unticked). NUL and unpaired surrogates are refused in every answer, and one choice that gets several values is refused.
+- **Publish checks.** A form needs at least one input that asks something (rich text alone doesn't count), non-blank visitor texts, integration names with no control characters or outer spaces that are unique without regard to case, a smallest length, value or date not above the largest, options for every choice, multiple-choice counts within the options (a higher maximum is allowed), and retention days of at least 1. Each problem points at the field, titled in English and Norwegian.
+- **Pages and labels.** A page refers to a form through an optional `[RequiresTargetLanguage]` reference, needing its language but not its live state. Labels are English and Norwegian; a site's own wins key by key.
+- **One id, one submission.** `POST /api/authoring/v1/forms/submit`; contract in [09](09-security.md#forms). `id` and `form` are non-empty UUIDs. One id repeats only for the same site and form: at once or after a change it gets the first result and stores nothing more; another site, form or a missing form is `unavailable` with no reason; another language still repeats. `forms_submissions` is made at startup; reads skip past rows, destructive `forms.prune` removes them (restored too), and suspected spam is deleted 7 days after it was received or marked, or earlier when the form's retention is shorter.
+- **Operations.** `forms.list` needs `content.read` and agents may run it: its `submissions` and `unhandled` counts leave out spam, which `spam` counts. The rest need `forms.readSubmissions` and agents may not run it (`NoAgents`). A submission is judged at its form's site, as type `form`, in its language, after the form is deleted too; a language-limited whole-form read is refused or has no numbers, and outside the grant is not found. `forms_recipients` keeps at most 50 plain, distinct addresses by form, replaced atomically; a change writes `form.recipientsChanged` with the actor, not addresses, and deleting the entry for good removes them. No answer or address goes in an event, problem, log, idempotency record, job result or audit. CSV starts with a UTF-8 byte order mark and the columns `received` (UTC, ISO 8601) and `locale`, then one column per input as it was (name else label; key and header keep changed, removed, same-labelled and metadata-named inputs apart). A choice writes its option label, several choices join with `; `, a checkbox its agreed text; headers and cells starting with `=`, `+`, `-`, `@`, tab, line break or full-width `＝`, `＋`, `－`, `＠` get an apostrophe unless a plain number or phone number.
 
 ## Observability
 
 - **OpenTelemetry** traces, metrics and logs:
-  - one span per operation (as built: `aronia {operation}` from the `Aronia.Operations` source, with the name, effect,
+  - one span per operation (`aronia {operation}` from the `Aronia.Operations` source, with the name, effect,
     actor, dry run, outcome and reason; the `Aronia.Operations` meter counts executions and records their duration);
   - spans for Query API reads;
   - Npgsql spans.
-- **Metrics:**
-  - read latency by endpoint;
-  - cache-tag fan-out;
-  - publish duration;
-  - outbox lag per consumer;
-  - webhook failures;
-  - job durations.
+- **Metrics:** read latency by endpoint, cache-tag fan-out, publish duration, outbox lag per consumer, webhook
+  failures and job durations.
 - **Health:** `/health/live` and `/health/ready`. Readiness covers the database, migrations, the schema status and
   outbox lag above a threshold (`Aronia:Health:MaxOutboxLag`, default 10 minutes; an advisory consumer's lag answers
-  `Degraded`, which stays ready).
+  `Degraded`).
 - **Structured logs** carry the actor, operation and changeset ids. Content values and secrets are never logged.

@@ -26,17 +26,15 @@ const scene = sceneOf(window.location.search);
 const library = scene?.world === "library" || scene?.world === "assistant";
 const withAssistant = scene?.world === "assistant";
 
-// Every load starts the same: working in Spring issue on the journal (in the shared draft in the library), without
-// translation mode.
+// Every load starts the same: working in Spring issue on the journal (in the shared draft in the library), with
+// the drawer closed.
 try {
   if (library) sessionStorage.removeItem("aronia:working-in");
   else sessionStorage.setItem("aronia:working-in", ids.springIssue);
   sessionStorage.removeItem("aronia:site");
   sessionStorage.removeItem("aronia:translation");
-  // The article opens in write mode, or in Canvas where the scene says so (the editor's choice, kept per person and type).
-  const arrangement = `aronia:arrangement:${ingrid.id}:article`;
-  if (scene?.arrangement === "canvas") localStorage.setItem(arrangement, "canvas");
-  else localStorage.removeItem(arrangement);
+  // The drawer closed, as the first time.
+  localStorage.removeItem(`aronia:drawer:${ingrid.id}`);
 } catch {
   // Without storage the editor follows the address's changeset.
 }

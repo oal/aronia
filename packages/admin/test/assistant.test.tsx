@@ -4,7 +4,7 @@
 // sign-out; the off, budget and refusal states; Stop; New conversation with Keep or Abandon; the keyboard; an open form
 // reading its draft again after the assistant's write; the wire's event parsing.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { conversations, assistantChangeset, assistantConfig, assistantHost, deleteTurn, shortenTurn, type AssistantHostOptions } from "../testing/assistantFixtures.js";
 import { gate, scriptTurn, turnAnswer } from "../testing/assistantScript.js";
@@ -15,8 +15,10 @@ import { useAssistantLink } from "../src/assistant/AssistantProvider.js";
 import { ids } from "../testing/fixtures.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
 import { Frame } from "../src/components/Shell.js";
-import { axeViolations, fakeHost, problem, renderAt, type Call, type Json } from "./harness.js";
+import { axeViolations, fakeHost, problem, renderAt, sizeWindow, type Call, type Json } from "./harness.js";
 
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
@@ -28,14 +30,16 @@ const USER = "ola@example.com";
 const pathOf = (call: Call) => new URL(call.path, "https://cms.example.com").pathname;
 const turns = (host: { calls: Call[] }) => host.calls.filter((c) => pathOf(c) === `${BASE}/assistant/turns`);
 
-function setup(options: AssistantHostOptions = {}, path = "/", assistant: typeof assistantConfig | null = assistantConfig) {
+function setup(options: AssistantHostOptions = {}, path = "/settings", assistant: typeof assistantConfig | null = assistantConfig) {
   const host = fakeHost(assistantHost(options));
   const rendered = renderAt(path, host, { assistant });
   return { host, ...rendered };
 }
 
 async function openPanel() {
-  const button = await screen.findByTestId("assistant-button");
+  const button = await screen.findByTestId("panel-tab-assistant");
+  // On a narrow window the panel is closed at first.
+  if (screen.getByTestId("panel").hidden) fireEvent.click(screen.getByTestId("panel-toggle"));
   fireEvent.click(button);
   return screen.findByTestId("assistant-panel");
 }
@@ -47,22 +51,22 @@ async function type(text: string) {
 }
 
 describe("whether the assistant shows", () => {
-  it("shows the button only when the host has it on and the person may use it", async () => {
-    // Without aronia-config's assistant: no button, even with the permission.
+  it("shows its tab only when the host has it on and the person may use it", async () => {
+    // Without aronia-config's assistant: no tab, even with the permission.
     setup({}, "/", null);
-    await screen.findByTestId("search-button");
-    expect(screen.queryByTestId("assistant-button")).toBeNull();
+    await screen.findByRole("tab", { name: "Today" });
+    expect(screen.queryByTestId("panel-tab-assistant")).toBeNull();
     cleanup();
     // On, but without assistant.use: none either.
     const host = fakeHost(() => undefined);
     renderAt("/", host, { assistant: assistantConfig });
-    await screen.findByTestId("search-button");
+    await screen.findByRole("tab", { name: "Today" });
     await act(() => new Promise((r) => setTimeout(r, 20)));
-    expect(screen.queryByTestId("assistant-button")).toBeNull();
+    expect(screen.queryByTestId("panel-tab-assistant")).toBeNull();
     cleanup();
-    // Both: the button, beside Search.
+    // Both: the tab, after Site and Today.
     setup();
-    expect(await screen.findByTestId("assistant-button")).toHaveProperty("textContent", "Assistant");
+    expect(await screen.findByTestId("panel-tab-assistant")).toHaveProperty("textContent", "Assistant");
   });
 
   it("reads aronia-config's assistant defensively", () => {
@@ -71,23 +75,24 @@ describe("whether the assistant shows", () => {
     expect(readAssistantConfig(null)).toBeNull();
   });
 
-  it("opens with focus in the box, closes on Escape with focus back on the button, and passes axe", async () => {
+  it("opens with focus in the box, closes with the panel on Escape with focus back on its button, and passes axe", async () => {
     setup();
     const panel = await openPanel();
     const box = await screen.findByTestId("assistant-box");
     await waitFor(() => expect(document.activeElement).toBe(box));
-    expect(screen.getByTestId("assistant-button").getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("panel-tab-assistant").getAttribute("aria-selected")).toBe("true");
     expect(within(panel).getByRole("log", { name: "Conversation" })).toBeTruthy();
     await screen.findByText("72% of today's budget left");
     expect(await axeViolations()).toEqual([]);
     fireEvent.keyDown(box, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByTestId("assistant-panel")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("assistant-button")));
+    await waitFor(() => expect(screen.getByTestId("panel").hidden).toBe(true));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("panel-toggle")));
   });
 
   it("opens from the palette's Ask the assistant", async () => {
     setup();
-    fireEvent.click(await screen.findByTestId("search-button"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Site" }));
+    fireEvent.click(screen.getByTestId("palette-input"));
     const option = await screen.findByRole("option", { name: "Ask the assistant" });
     fireEvent.click(option);
     await screen.findByTestId("assistant-panel");
@@ -112,10 +117,100 @@ describe("whether the assistant shows", () => {
   it("is in Norwegian with a Norwegian person", async () => {
     const host = fakeHost(assistantHost());
     renderAt("/", host, { assistant: assistantConfig, browserLanguages: ["nb-NO"] });
-    fireEvent.click(await screen.findByTestId("assistant-button"));
+    fireEvent.click(await screen.findByTestId("panel-tab-assistant"));
     await screen.findByRole("log", { name: "Samtale" });
     expect(screen.getByTestId("assistant-send").textContent).toBe("Send");
     expect((screen.getByTestId("assistant-box") as HTMLTextAreaElement).placeholder).toBe("Be om en endring …");
+  });
+});
+
+describe("a turn that ends out of sight", () => {
+  const said = () => screen.getByTestId("assistant-waits").textContent;
+  const toggle = () => screen.getByTestId("panel-toggle");
+  const tab = () => screen.getByTestId("panel-tab-assistant");
+  const ends = {
+    answer: { turn: scriptTurn([], shortenTurn), says: "The assistant answered." },
+    question: { turn: scriptTurn([], deleteTurn), says: "The assistant is waiting for your answer." },
+    failure: { turn: scriptTurn([], { person: "Shorten it.", parts: [], stop: "failed", reason: "providerError" }), says: "The assistant didn't finish." },
+  } as const;
+
+  /** A press as a browser makes it: the control takes the focus. */
+  const press = (el: HTMLElement) => {
+    act(() => el.focus());
+    fireEvent.click(el);
+  };
+
+  /** Asks, leaves for `leave` while the turn runs, and lets it end there. */
+  async function endsAway(kind: keyof typeof ends, leave: () => void) {
+    const hold = gate();
+    setup({
+      turn: async () => {
+        await hold.until;
+        return turnAnswer(ends[kind].turn);
+      },
+    });
+    await openPanel();
+    fireEvent.keyDown(await type("Do it."), { key: "Enter" });
+    await screen.findByTestId("assistant-stop");
+    leave();
+    expect(said()).toBe("");
+    await act(async () => hold.release());
+    await waitFor(() => expect(said()).toBe(ends[kind].says));
+  }
+
+  it.each(["answer", "question", "failure"] as const)("marks the tab and says it once from the frame: %s, with another tab shown", async (kind) => {
+    await endsAway(kind, () => press(screen.getByRole("tab", { name: "Site" })));
+    expect(screen.getByRole("tab", { name: `Assistant ${ends[kind].says}` })).toBe(tab());
+    // The panel is open: its button says nothing of the assistant.
+    expect(toggle().getAttribute("aria-label")).toBe("Panel. 1 waiting for you");
+    // What is hidden says nothing itself and takes no focus.
+    expect(screen.getByTestId("assistant-status").textContent).toBe("");
+    expect(screen.getByTestId("assistant-panel").contains(document.activeElement)).toBe(false);
+    expect(await axeViolations()).toEqual([]);
+    // Seen: the message goes, and the focus is at what waits. A question keeps its mark until it is answered.
+    const marked = kind === "question" ? `Assistant? ${ends[kind].says}` : "Assistant";
+    fireEvent.click(tab());
+    await waitFor(() => expect(tab().textContent).toBe(marked));
+    expect(said()).toBe("");
+    const at = kind === "question" ? within(screen.getByTestId("assistant-confirm")).getByRole("heading") : screen.getByTestId("assistant-box");
+    await waitFor(() => expect(document.activeElement).toBe(at));
+    fireEvent.click(screen.getByRole("tab", { name: "Site" }));
+    expect(tab().textContent).toBe(marked);
+    // Not said again.
+    expect(said()).toBe("");
+    if (kind !== "question") return;
+    fireEvent.click(tab());
+    fireEvent.click(screen.getByTestId("assistant-decline"));
+    await waitFor(() => expect(screen.queryByTestId("assistant-confirm")).toBeNull());
+    await waitFor(() => expect(tab().textContent).toBe("Assistant"));
+  });
+
+  it.each([1440, 390])("marks the panel's button while the panel is closed, at %s px", async (width) => {
+    sizeWindow(width);
+    await endsAway("question", () => fireEvent.click(toggle()));
+    expect(screen.getByRole("button", { name: "Panel. 1 waiting for you. The assistant is waiting for your answer." })).toBe(toggle());
+    fireEvent.click(toggle());
+    await waitFor(() => expect(toggle().getAttribute("aria-label")).toBe("Panel. 1 waiting for you"));
+    await waitFor(() => expect(document.activeElement).toBe(within(screen.getByTestId("assistant-confirm")).getByRole("heading")));
+    // Looked at, not answered: the button says so again once the panel is closed.
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute("aria-label")).toBe("Panel. 1 waiting for you. The assistant is waiting for your answer.");
+  });
+
+  it("takes no focus when its tab is passed with the arrow keys", async () => {
+    await endsAway("question", () => fireEvent.click(screen.getByRole("tab", { name: /^Today/ })));
+    const today = screen.getByRole("tab", { name: /^Today/ });
+    act(() => today.focus());
+    fireEvent.keyDown(today, { key: "ArrowRight" });
+    await waitFor(() => expect(tab().getAttribute("aria-selected")).toBe("true"));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(document.activeElement).toBe(tab());
+  });
+
+  it("marks a question the tab still had when the page loads", async () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["asking"]));
+    setup();
+    expect(await screen.findByRole("tab", { name: "Assistant The assistant is waiting for your answer." })).toBeTruthy();
   });
 });
 
@@ -159,7 +254,7 @@ describe("a turn", () => {
     expect(sent["changeset"]).toBeNull();
     expect(sent["messages"]).toEqual([]);
     const context = sent["context"] as { [key: string]: Json };
-    expect(context["route"]).toBe("/admin/");
+    expect(context["route"]).toBe("/admin/settings");
     expect(context["language"]).toBe("en");
     expect(context["layer"]).toBe("shared");
     expect(context["person"]).toBe("Ola Nordmann");
@@ -734,6 +829,9 @@ describe("a turn cut short", () => {
     hold.release();
     await rest();
     expect(host.navigated).toEqual(["/admin/"]);
+    // The panel is the next person's own too: on its first tab.
+    expect(screen.getByTestId("panel-tab-site").getAttribute("aria-selected")).toBe("true");
+    await openPanel();
     expect(boxText()).toBe("");
     expect(screen.queryByTestId("assistant-person")).toBeNull();
     expect(screen.queryByTestId("assistant-stop")).toBeNull();

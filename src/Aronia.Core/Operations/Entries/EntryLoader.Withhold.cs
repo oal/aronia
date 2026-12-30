@@ -96,13 +96,24 @@ internal static partial class EntryLoader
             ChangesetDiff diff => diff with
             {
                 Entries = [.. diff.Entries.Select(e => Hidden(e.Type) is { } hidden
-                    ? e with { Parts = [.. e.Parts.Select(p => p with { Changes = WithholdChanges(hidden, p.Changes), Conflicts = WithholdMarkers(hidden, p.Conflicts) })] }
+                    ? e with
+                    {
+                        Parts = [.. e.Parts.Select(p => p with { Changes = WithholdChanges(hidden, p.Changes), Conflicts = WithholdMarkers(hidden, p.Conflicts) })],
+                        Since = e.Since is { } since ? since with { Parts = [.. since.Parts.Select(p => p with { Changes = WithholdChanges(hidden, p.Changes) })] } : null,
+                    }
                     : e)],
             },
             ChangesetValidation validation => validation with
             {
                 Problem = validation.Problem is { } problem ? Withhold(actor, schema, problem) : null,
                 Problems = [.. validation.Problems.Select(p => p with { Problem = Withhold(actor, schema, p.Problem) })],
+                Warnings = WithholdWarnings(actor, schema, null, validation.Warnings),
+            },
+            EntryValidation validation => validation with
+            {
+                Problem = validation.Problem is { } problem ? Withhold(actor, schema, problem) : null,
+                Problems = [.. validation.Problems.Select(p => p with { Problem = Withhold(actor, schema, p.Problem) })],
+                Warnings = WithholdWarnings(actor, schema, null, validation.Warnings),
             },
             ChangesetPublishResult published => published with { Changeset = Changeset(published.Changeset), Warnings = WithholdWarnings(actor, schema, null, published.Warnings) },
             ChangesetScheduleResult scheduled => scheduled with { Changeset = Changeset(scheduled.Changeset), Warnings = WithholdWarnings(actor, schema, null, scheduled.Warnings) },
@@ -164,7 +175,7 @@ internal static partial class EntryLoader
             var sys = view.Sys with { PublishUntilFailed = StoredProblem(view.Sys.PublishUntilFailed) };
             if (!actor.ReadsContent)
             {
-                sys = sys with { Title = null };
+                sys = sys with { Title = null, Address = sys.Url };
             }
             if (Hidden(view.Type) is not { } hidden)
             {
@@ -180,14 +191,26 @@ internal static partial class EntryLoader
             };
         }
 
-        EntryWriteResult Write(EntryWriteResult write) => Hidden(write.Entry.Type) is not { } hidden ? write : write with
+        EntryWriteResult Write(EntryWriteResult write)
+        {
+            // A warning about one of the entries published with it goes by that entry's type (null: one whose type isn't told, so any type's).
+            var own = WriteOne(write) with
+            {
+                Warnings = [.. write.Warnings.SelectMany(w => WithholdWarnings(actor, schema,
+                    schema.FindType(w.Entry is { } about && about != write.Entry.Id ? write.With?.FirstOrDefault(e => e.Entry == about)?.Type ?? "" : write.Entry.Type), [w]))],
+            };
+            return own.With is { } with
+                ? own with { With = [.. with.Select(w => Hidden(w.Type) is { } hidden ? w with { Changes = WithholdChanges(hidden, w.Changes) } : w)] }
+                : own;
+        }
+
+        EntryWriteResult WriteOne(EntryWriteResult write) => Hidden(write.Entry.Type) is not { } hidden ? write : write with
         {
             Entry = View(write.Entry),
             Changes = WithholdChanges(hidden, write.Changes),
             SideEffects = WithholdChanges(hidden, write.SideEffects),
             Draft = write.Draft is { } draft ? draft with { Conflicts = WithholdMarkers(hidden, draft.Conflicts) } : null,
             Undo = write.Undo is { } undo ? WithholdUndo(actor, hidden, undo) : null,
-            Warnings = WithholdWarnings(actor, schema, schema.FindType(write.Entry.Type), write.Warnings),
         };
 
         VersionView Version(VersionView version)
@@ -453,8 +476,8 @@ internal static partial class EntryLoader
     private static IReadOnlyList<FieldChange> WithholdChanges(Func<string, bool> hidden, IReadOnlyList<FieldChange> changes) =>
         [.. changes.Select(c => hidden(EntryWrites.ChangedField(c.Path)) ? c with { Before = null, After = null, Withheld = true } : c)];
 
-    private static IReadOnlyList<WriteWarning> WithholdWarnings(Actor actor, ContentSchema schema, ContentTypeSchema? type, IReadOnlyList<WriteWarning> warnings) =>
-        [.. warnings.Select(w => w.Path is { } path && HiddenKey(actor, schema, type, path) is { } key && NamesValue(w.Message) ? w with { Message = WithheldMessage(actor, key) } : w)];
+    internal static IReadOnlyList<WriteWarning> WithholdWarnings(Actor actor, ContentSchema schema, ContentTypeSchema? type, IReadOnlyList<WriteWarning> warnings) =>
+        [.. warnings.Select(w => w.Path is { } path && HiddenKey(actor, schema, type, path) is { } key && NamesValue(w.Message) ? w with { Message = WithheldMessage(actor, key), Target = null } : w)];
 
     private static UndoCall? WithholdUndo(Actor actor, Func<string, bool> hidden, UndoCall undo)
     {

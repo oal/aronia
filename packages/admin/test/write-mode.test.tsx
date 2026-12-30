@@ -1,13 +1,12 @@
 // Write mode (docs/spec/13-admin.md#write-mode): a `[WriteMode]` type's entry laid out as one document from its fields'
-// order and groups, through the form's own rows. The layout model; the write arrangement on a wide screen (the document
-// the main area, Preview, Problems and Details beside it) and the Write tab on a narrow one; the Write/Canvas switch,
-// remembered per person and type; Enter and ArrowUp between places; chips and their popover (Go to field opens one);
-// a component list's last line; and the `/` menu going elsewhere and Escape coming back.
+// order and groups, through the form's own rows. The layout model; the document on the stage in Edit, with the page in
+// Browse and the form while translating; Enter and ArrowUp between places; chips and their popover (Go to field opens
+// one); a component list's last line; and the `/` menu going elsewhere and Escape coming back.
 import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import type { Editor } from "@tiptap/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { accessOf, axeViolations, fakeHost, renderAt, type Call, type Json } from "./harness.js";
+import { accessOf, axeViolations, fakeHost, openDrawer, renderAt, type Call, type Json } from "./harness.js";
 import { REVEAL_EVENT } from "../src/editor/lists.js";
 import type { JsonValue } from "@aronia-cms/client";
 import type { JsonObject } from "../src/model/diff.js";
@@ -176,16 +175,93 @@ afterEach(() => {
 });
 
 async function open(fake: ReturnType<typeof fakeHost>, languages?: string[]) {
-  renderAt(`/admin/entries/${ID}?locale=en`, fake, { previewUrl: PREVIEW, ...(languages ? { browserLanguages: languages } : {}) });
+  renderAt(`/admin/entries/${ID}?locale=en&mode=edit`, fake, { previewUrl: PREVIEW, ...(languages ? { browserLanguages: languages } : {}) });
   await screen.findByTestId("write-document");
   await waitFor(() => expect(document.querySelector(".rt .ProseMirror")).toBeTruthy());
 }
 
-const layoutOf = () => screen.getByTestId("entry-editor").getAttribute("data-layout");
+const stageOf = () => screen.getByTestId("entry-editor").getAttribute("data-stage");
 const body = (): { dom: HTMLElement; editor: Editor } => {
   const dom = document.querySelector<HTMLElement & { editor?: Editor }>('.rt[data-path="body"] .ProseMirror')!;
   return { dom, editor: dom.editor! };
 };
+
+describe("text that isn't a value yet", () => {
+  const withNumber = { ...(manifest as { [key: string]: Json }), types: (manifest as { types: { key: string; fields: Json[] }[] }).types.map((t) => (t.key === "article" ? { ...t, fields: [...t.fields, { key: "minutes", kind: "number", label: "Minutes", nullable: true }] } : t)) } as unknown as Json;
+  const minutes = () => screen.getByRole<HTMLInputElement>("textbox", { name: /^Minutes/ });
+  const stage = () => screen.getByTestId("entry-editor").getAttribute("data-mode");
+
+  it("isn't lost by leaving the document: every way out asks, and going on keeps it", async () => {
+    const fake = host({ manifest: withNumber, fields: { minutes: 5 } });
+    const { router } = renderAt(`/admin/entries/${ID}?locale=en`, fake, { previewUrl: PREVIEW });
+    await waitFor(() => expect(screen.queryByTestId("editor-mode-edit")).not.toBeNull());
+    fireEvent.click(screen.getByTestId("editor-mode-edit"));
+    await waitFor(() => expect(stage()).toBe("edit"));
+    // Nothing unfinished: nothing is asked.
+    fireEvent.click(screen.getByTestId("editor-mode-browse"));
+    await waitFor(() => expect(stage()).toBe("browse"));
+    fireEvent.click(screen.getByTestId("editor-mode-edit"));
+    await waitFor(() => expect(stage()).toBe("edit"));
+    fireEvent.change(minutes(), { target: { value: "12x" } });
+    // The browser's Back and a reload are asked about in `scripts/admin-shots.mjs`: the history of a test does neither.
+    const ways: [string, () => unknown][] = [
+      ["the bar's Browse", () => fireEvent.click(screen.getByTestId("editor-mode-browse"))],
+      ["the bar's Translate", () => fireEvent.click(screen.getByTestId("editor-mode-translate"))],
+      ["the address", () => void router.navigate({ to: "/entries/$id", params: { id: ID }, search: { locale: "en", mode: "browse" } })],
+      ["another page", () => void router.navigate({ to: "/content" })],
+    ];
+    for (const [way, go] of ways) {
+      act(() => void go());
+      const dialog = await screen.findByTestId("unfinished-dialog");
+      expect(dialog.textContent, way).toContain("incomplete");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Continue editing" }));
+      await waitFor(() => expect(screen.queryByTestId("unfinished-dialog")).toBeNull());
+      expect(stage(), way).toBe("edit");
+      expect(minutes().value, way).toBe("12x");
+    }
+    fireEvent.click(screen.getByTestId("editor-mode-browse"));
+    fireEvent.click(within(await screen.findByTestId("unfinished-dialog")).getByRole("button", { name: "Discard and leave" }));
+    await waitFor(() => expect(stage()).toBe("browse"));
+  });
+
+  it("staying drops the field that was offered in Browse: a later Edit doesn't go there", async () => {
+    const fake = host({ manifest: withNumber, fields: { minutes: 5 } });
+    renderAt(`/admin/entries/${ID}?locale=en`, fake, { previewUrl: PREVIEW });
+    await waitFor(() => expect(stage()).toBe("browse"));
+    const iframe = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
+    const site = { postMessage: () => {} };
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => site });
+    const say = (data: object) =>
+      act(() => {
+        iframe.focus();
+        window.dispatchEvent(new MessageEvent("message", { data: { version: PREVIEW_PROTOCOL_VERSION, ...data }, origin: "https://www.example.com", source: site as unknown as Window }));
+      });
+    say({ type: "aronia:ready", path: "/news/hello", features: ["browse", "offer"] });
+    const typed = document.querySelector<HTMLInputElement>('[data-path="minutes"] input')!;
+    fireEvent.change(typed, { target: { value: "12x" } });
+    const word = { x: 10, y: 200, width: 50, height: 20 };
+    say({ type: "aronia:offer", offer: { entry: ID, locale: "en", path: "heading", rect: word, word, caret: { text: "Hello", nth: 0, at: 2, from: 0, to: 5 } } });
+    fireEvent.click(await screen.findByTestId("edit-here"));
+    fireEvent.click(within(await screen.findByTestId("unfinished-dialog")).getByRole("button", { name: "Continue editing" }));
+    await waitFor(() => expect(screen.queryByTestId("unfinished-dialog")).toBeNull());
+    fireEvent.click(screen.getByTestId("editor-mode-edit"));
+    fireEvent.click(within(await screen.findByTestId("unfinished-dialog")).getByRole("button", { name: "Discard and leave" }));
+    await waitFor(() => expect(stage()).toBe("edit"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(document.activeElement?.closest('[data-path="heading"]') ?? null).toBeNull();
+  });
+
+  it("stays where the fields do: Browse and Translate share the form", async () => {
+    const fake = host({ manifest: withNumber, fields: { minutes: 5 } });
+    renderAt(`/admin/entries/${ID}?locale=en&mode=translate`, fake, { previewUrl: PREVIEW });
+    await waitFor(() => expect(stage()).toBe("translate"));
+    fireEvent.change(minutes(), { target: { value: "12x" } });
+    fireEvent.click(screen.getByTestId("editor-mode-browse"));
+    await waitFor(() => expect(stage()).toBe("browse"));
+    expect(screen.queryByTestId("unfinished-dialog")).toBeNull();
+    expect(document.querySelector<HTMLInputElement>('[data-path="minutes"] input')!.value).toBe("12x");
+  });
+});
 
 describe("the layout", () => {
   it("shows the starting content the core filled in as ordinary field values", async () => {
@@ -250,7 +326,7 @@ describe("the layout", () => {
     expect(nb.labels["article.readingTime"]).toBe("Lesetid");
     cleanup();
     const hNb = host({ manifest: model as unknown as Json, fields: { readingTime: 3, plainCount: 4 } });
-    renderAt(`/admin/entries/${ID}?locale=en`, hNb, { previewUrl: PREVIEW, browserLanguages: ["nb-NO"] });
+    renderAt(`/admin/entries/${ID}?locale=en&mode=edit`, hNb, { previewUrl: PREVIEW, browserLanguages: ["nb-NO"] });
     await screen.findByTestId("write-document");
     const nbChips = screen.getByRole("group", { name: "Om denne: artikkel" });
     expect(within(nbChips).getByRole("button", { name: /Lesetid/ })).toBeTruthy();
@@ -258,10 +334,10 @@ describe("the layout", () => {
 });
 
 describe("write mode", () => {
-  it("lays the entry out as a document on a wide screen, with the preview, problems and details as tabs beside it", async () => {
+  it("lays the entry out as a document on the stage, with problems and details in the drawer", async () => {
     const fake = host();
     await open(fake);
-    expect(layoutOf()).toBe("write");
+    expect(stageOf()).toBe("document");
     const title = screen.getByRole("textbox", { name: "Heading" });
     expect(title).toHaveProperty("value", "Hello");
     expect(title.getAttribute("placeholder")).toBe("Give it a heading");
@@ -271,69 +347,28 @@ describe("write mode", () => {
     expect(within(chips).getAllByRole("button").map((b) => b.getAttribute("data-chip"))).toEqual(["slug", "publishedOn", "author", "note"]);
     expect(within(chips).getByRole("button", { name: /^Author\s*:\s*Ingrid$/ })).toBeTruthy();
     expect(within(chips).getByRole("button", { name: "Add Published on" })).toBeTruthy();
-    // Beside it: Preview, Problems and Details; the document isn't a tab.
-    const side = screen.getByRole("tablist", { name: "Preview, problems and details" });
-    expect(within(side).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Preview", "Problems", "Details"]);
-    expect(screen.queryByRole("tablist", { name: "Fields, problems and details" })).toBeNull();
-    expect(screen.getByTestId("editor-canvas").hidden).toBe(false);
-    // Preview in the header folds the column away, and back.
-    const preview = screen.getByTestId("editor-preview-open");
-    expect(preview.getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(preview);
-    await waitFor(() => expect(screen.getByTestId("entry-editor").getAttribute("data-side")).toBe("closed"));
+    // The page isn't there while the person writes, and the drawer has no second form.
     expect(screen.getByTestId("editor-canvas").hidden).toBe(true);
-    fireEvent.click(preview);
-    await waitFor(() => expect(screen.getByTestId("entry-editor").getAttribute("data-side")).toBe("preview"));
-    fireEvent.click(within(side).getByRole("tab", { name: "Details" }));
-    await waitFor(() => expect(screen.getByTestId("entry-editor").getAttribute("data-side")).toBe("panel"));
-    expect(screen.getByTestId("editor-canvas").hidden).toBe(true);
+    await openDrawer("details");
+    expect(within(screen.getByTestId("editor-drawer")).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Problems", "Details"]);
     expect(await axeViolations()).toEqual([]);
   });
 
-  it("switches to Canvas and back from the header, remembering the choice for the type", async () => {
-    const fake = host();
-    await open(fake);
-    const choice = screen.getByRole("radiogroup", { name: "How the editor is laid out" });
-    expect(within(choice).getByRole("radio", { name: "Write" }).getAttribute("aria-checked")).toBe("true");
-    const canvas = screen.getByTestId("editor-canvas");
-    fireEvent.click(within(choice).getByRole("radio", { name: "Canvas" }));
-    await waitFor(() => expect(layoutOf()).toBe("canvas"));
+  it("shows the page in Browse, the document in Edit and the form in Translate, one form and one frame throughout", async () => {
+    renderAt(`/admin/entries/${ID}?locale=en`, host(), { previewUrl: PREVIEW });
+    const frame = await screen.findByTestId("preview-frame");
+    expect(stageOf()).toBe("page");
+    fireEvent.click(screen.getByTestId("editor-mode-edit"));
+    await waitFor(() => expect(stageOf()).toBe("document"));
+    await screen.findByTestId("write-document");
+    expect(screen.getByTestId("preview-frame")).toBe(frame);
+    fireEvent.click(screen.getByTestId("editor-mode-translate"));
+    await waitFor(() => expect(stageOf()).toBe("form"));
     expect(screen.queryByTestId("write-document")).toBeNull();
-    expect(screen.getByRole("tablist", { name: "Fields, problems and details" })).toBeTruthy();
-    // The same preview, never made again.
-    expect(screen.getByTestId("editor-canvas")).toBe(canvas);
-    expect(await screen.findByText("Canvas: the fields beside the preview.")).toBeTruthy();
-    cleanup();
-    renderAt(`/admin/entries/${ID}?locale=en`, fake, { previewUrl: PREVIEW });
-    await waitFor(() => expect(layoutOf()).toBe("canvas"));
-  });
-
-  it("shows the document in a Write tab on a narrow screen, and the form while translating", async () => {
-    viewport(900);
-    const fake = host();
-    await open(fake);
-    expect(layoutOf()).toBe("narrow");
-    expect(screen.getByRole("tab", { name: "Write" }).getAttribute("aria-selected")).toBe("true");
-    fireEvent.click(screen.getByTestId("translation-toggle"));
-    await waitFor(() => expect(screen.queryByTestId("write-document")).toBeNull());
-    expect(screen.queryByTestId("editor-arrangement")).toBeNull();
-    expect(screen.getByRole("tab", { name: "Fields" })).toBeTruthy();
-  });
-
-  it("widened from a narrow screen with focus lost, focuses the side column's tab shown", async () => {
-    viewport(900);
-    const fake = host();
-    await open(fake);
-    expect(layoutOf()).toBe("narrow");
-    (document.activeElement as HTMLElement | null)?.blur();
-    act(() => {
-      viewport(1440);
-      window.dispatchEvent(new Event("resize"));
-    });
-    await waitFor(() => expect(layoutOf()).toBe("write"));
-    await waitFor(() => expect(document.activeElement?.getAttribute("role")).toBe("tab"));
-    expect(document.activeElement?.closest(".editor-side")).toBeTruthy();
-    expect(document.activeElement?.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByTestId("preview-frame")).toBe(frame);
+    fireEvent.click(screen.getByTestId("editor-mode-browse"));
+    await waitFor(() => expect(stageOf()).toBe("page"));
+    expect(screen.getByTestId("preview-frame")).toBe(frame);
   });
 
   it("goes on with Enter from the title and the subtitle, and back with ArrowUp at a place's start", async () => {
@@ -356,11 +391,35 @@ describe("write mode", () => {
     expect(patches(fake)).toHaveLength(0);
   });
 
+  it("keeps the caret where a line break came into the title, which holds one line", async () => {
+    await open(host({ fields: { heading: "Hello world" } }));
+    const title = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Heading" });
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    /** What the browser leaves after text is put in at `at`: the new value, the caret behind it, one input event. */
+    const put = (text: string, at: number) => {
+      set.call(title, title.value.slice(0, at) + text + title.value.slice(at));
+      title.setSelectionRange(at + text.length, at + text.length);
+      fireEvent.input(title);
+    };
+    title.focus();
+    for (const [text, value, caret] of [
+      ["\n", "Hello world", 5],
+      [" big\nwide\n", "Hello big wide world", 14],
+      ["\r\n", "Hello world", 5],
+    ] as const) {
+      fireEvent.change(title, { target: { value: "Hello world" } });
+      put(text, 5);
+      expect(title.value).toBe(value);
+      expect([title.selectionStart, title.selectionEnd]).toEqual([caret, caret]);
+    }
+  });
+
   it("shows a problem with a block itself on the block, and marks the chip of a field with one inside it", async () => {
-    const says = "'sections' doesn't allow the component type 'banner'";
+    const said = "'sections' doesn't allow the component type 'banner'";
+    const says = "“Sections” doesn't allow the component type 'banner'";
     const fake = host({
       warnings: [
-        { code: "fieldInvalid", path: "/fields/sections/0/type", message: says },
+        { code: "fieldInvalid", path: "/fields/sections/0/type", message: said },
         { code: "fieldInvalid", path: "/fields/note/content/0/content/1/type", message: "'note' doesn't allow the node 'heading'" },
       ],
     });
@@ -413,6 +472,32 @@ describe("write mode", () => {
     fireEvent.keyDown(text, { key: "Escape", keyCode: 27 });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(chip));
+  });
+
+  it("opens a list's types at a tap where a finger is the pointer, and asks for no /", async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => (query === "(pointer: coarse)" ? { matches: true, media: query, addEventListener: () => undefined, removeEventListener: () => undefined } : original.call(window, query))) as typeof window.matchMedia;
+    try {
+      await open(host());
+      const line = screen.getByRole("combobox", { name: "Add to Sections" });
+      expect(line.getAttribute("placeholder")).toBe("Write here, or tap to add to Sections");
+      fireEvent.click(line);
+      expect(line.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.keyDown(line, { key: "Escape" });
+      expect(line.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(line);
+      // Tab on a keyboard beside the screen moves on, and adds nothing.
+      expect(fireEvent.keyDown(line, { key: "Tab" })).toBe(true);
+      expect(screen.getAllByRole("textbox", { name: "Headline" })).toHaveLength(1);
+      fireEvent.blur(line);
+      expect(line.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(line);
+      fireEvent.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /Banner/ }));
+      await waitFor(() => expect(screen.getAllByRole("textbox", { name: "Headline" })).toHaveLength(2));
+      expect(line.getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      window.matchMedia = original;
+    }
   });
 
   it("adds to a component list from its last line: / lists its types, and typing makes an item of its one text-like type", async () => {
@@ -529,7 +614,7 @@ describe("write mode", () => {
     expect(document.activeElement).toBe(text);
   });
 
-  it("leaves Escape to a list line's open menu while there is a way back, and to the side's panels", async () => {
+  it("leaves Escape to a list line's open menu while there is a way back, and to the drawer", async () => {
     const fake = host();
     await open(fake);
     const { editor } = body();
@@ -547,6 +632,7 @@ describe("write mode", () => {
     fireEvent.keyDown(line, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("listbox", { name: "Insert into Sections" })).toBeNull());
     expect(screen.getByTestId("write-back")).toBeTruthy();
+    await openDrawer("details");
     const details = screen.getByRole("tab", { name: "Details" });
     details.focus();
     fireEvent.keyDown(details, { key: "Escape" });
@@ -613,7 +699,7 @@ describe("write mode", () => {
     await open(fake, ["nb-NO"]);
     expect(screen.getByRole("textbox", { name: "Heading" }).getAttribute("placeholder")).toBe("Gi den en overskrift");
     expect(screen.getByRole("group", { name: "Om denne: artikkel" })).toBeTruthy();
-    expect(screen.getByRole("radiogroup", { name: "Hvordan redigeringen er lagt opp" })).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "Hva du gjør med siden" })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
 });
@@ -626,10 +712,12 @@ describe("an entry opened at a field (?field=)", () => {
     return { held, release };
   };
 
-  it("keeps the field focused when an entry without a page, opened from the preview, settles in its own arrangement", async () => {
+  it("keeps the field focused when an entry without a page, opened from the preview, settles on its own stage", async () => {
     const pages = gate();
-    const fake = host({ uses: pages.held });
-    await open(fake);
+    // Without write mode, so that Edit has the page and its regions.
+    const plain = { ...(manifest as { types: { [key: string]: Json }[] }), types: (manifest as { types: { [key: string]: Json }[] }).types.map((t) => ({ ...t, writeMode: false })) };
+    const fake = host({ uses: pages.held, manifest: plain as Json });
+    renderAt(`/admin/entries/${ID}?locale=en&mode=edit`, fake, { previewUrl: PREVIEW });
     const iframe = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
     const site = { postMessage: () => {} };
     Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => site });
@@ -639,36 +727,39 @@ describe("an entry opened at a field (?field=)", () => {
       iframe.focus();
       say({ type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: AUTHOR, locale: "en", path: "name" });
     });
-    // Its form shows in the article's arrangement until the pages that use it are read.
+    fireEvent.click(await screen.findByTestId("editor-edit-other"));
+    // Its form shows on the stage the article had until the pages that use it are read.
     await waitFor(() => expect(focused()).toBe("name"));
-    expect(layoutOf()).toBe("write");
+    expect(stageOf()).toBe("page");
     const name = document.activeElement;
     act(() => pages.release());
-    await waitFor(() => expect(layoutOf()).toBe("canvas"));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(stageOf()).toBe("page");
     expect(focused()).toBe("name");
     // The same input, so what was typed and where the caret was stay too.
     expect(document.activeElement).toBe(name);
     expect(screen.getByTestId("preview-frame")).toBe(iframe);
   });
 
-  // Opened by its address (a link, a reload): the form is there before the sites are, and with them the arrangement.
+  // Opened by its address (a link, a reload): the form is there before the sites are, and with them what has the stage.
   it.each([
-    { layout: "write", width: 1440, choice: null, path: "summary" },
-    { layout: "write", width: 1440, choice: null, path: "sections[k:s1].headline" },
-    { layout: "write", width: 1440, choice: null, path: "publishedOn" },
-    { layout: "canvas", width: 1440, choice: "canvas", path: "summary" },
-    { layout: "canvas", width: 1440, choice: "canvas", path: "sections[k:s1].headline" },
-    { layout: "narrow", width: 900, choice: null, path: "sections[k:s1].headline" },
-  ])("focuses $path in the $layout arrangement once that is known", async ({ layout, width, choice, path }) => {
+    { stage: "document", width: 1440, mode: "edit", path: "summary" },
+    { stage: "document", width: 1440, mode: "edit", path: "sections[k:s1].headline" },
+    { stage: "document", width: 1440, mode: "edit", path: "publishedOn" },
+    { stage: "page", width: 1440, mode: "browse", path: "summary" },
+    { stage: "page", width: 1440, mode: "browse", path: "sections[k:s1].headline" },
+    { stage: "document", width: 390, mode: "edit", path: "sections[k:s1].headline" },
+    { stage: "page", width: 390, mode: "browse", path: "sections[k:s1].headline" },
+  ])("focuses $path with the $stage on a stage $width px wide once that is known", async ({ stage, width, mode, path }) => {
     viewport(width);
     const sites = gate();
     const fake = host({ sitesRead: sites.held });
-    if (choice) for (const user of ["-", "ola@example.com"]) localStorage.setItem(`aronia:arrangement:${user}:article`, choice);
-    renderAt(`/admin/entries/${ID}?locale=en&field=${encodeURIComponent(path)}`, fake, { previewUrl: PREVIEW });
+    renderAt(`/admin/entries/${ID}?locale=en&mode=${mode}&field=${encodeURIComponent(path)}`, fake, { previewUrl: PREVIEW });
     await waitFor(() => expect(focused()).toBe(path), { timeout: 3000 });
-    expect(layoutOf()).toBe("plain");
+    // Edit of a type with write mode needs no page to know what has the stage.
+    expect(stageOf()).toBe(stage === "document" ? "document" : null);
     act(() => sites.release());
-    await waitFor(() => expect(layoutOf()).toBe(layout));
+    await waitFor(() => expect(stageOf()).toBe(stage));
     expect(focused()).toBe(path);
   });
 });

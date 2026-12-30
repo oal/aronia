@@ -18,12 +18,13 @@ public sealed class FormEntryValidatorTests
     private static List<ValidationProblem> Check(FormEntry form, string locale = "en") =>
         [.. Validator.Validate(form, new ValidationContext(Guid.NewGuid(), locale), CancellationToken.None)];
 
+    private sealed record UnlabelledInput : IFormInput;
 
     [Fact]
     public void Each_check_reports_its_pointer_and_both_titles()
     {
         var noInputs = Assert.Single(Check(Form()));
-        Assert.Equal(("/fields/inputs", "The form needs at least one input", "Skjemaet trenger minst én inndata"),
+        Assert.Equal(("/fields/inputs", "The form needs at least one input that asks something", "Skjemaet trenger minst én inndata som spør om noe"),
             (noInputs.Pointer, noInputs.Title.En, noInputs.Title.Nb));
 
         var duplicate = Assert.Single(Check(Form(
@@ -60,15 +61,6 @@ public sealed class FormEntryValidatorTests
         }));
         Assert.Contains(multiple, p => p.Pointer == "/fields/inputs/0/fields/minChoices" && p.Title.En == "The fewest choices is more than the most");
 
-        var tooMany = Assert.Single(Check(Form(new MultipleChoiceInput
-        {
-            Label = "Multiple",
-            MaxChoices = 3,
-            Options = [new Component<FormOption>(new FormOption { Label = "A" }, "a"), new Component<FormOption>(new FormOption { Label = "B" }, "b")],
-        })));
-        Assert.Equal("/fields/inputs/0/fields/maxChoices", tooMany.Pointer);
-        Assert.Equal("The most choices is more than the options", tooMany.Title.En);
-
         var blankOption = Assert.Single(Check(Form(new ChoiceInput
         {
             Label = "Choice",
@@ -95,17 +87,23 @@ public sealed class FormEntryValidatorTests
             problems.Select(p => p.Pointer));
         Assert.All(problems, p => Assert.False(string.IsNullOrWhiteSpace(p.Hint)));
     }
-    private sealed record UnlabelledInput : IFormInput;
 
     [Fact]
-    public void A_smallest_length_above_the_limit_that_applies_is_refused_for_every_text_input()
+    public void Only_rich_text_does_not_count_as_an_input_that_asks_something()
+    {
+        var problems = Check(Form(new RichTextInput { Text = RichText.Empty }));
+        Assert.Contains(problems, p => p.Pointer == "/fields/inputs"
+            && p.Title.En == "The form needs at least one input that asks something"
+            && p.Title.Nb == "Skjemaet trenger minst én inndata som spør om noe");
+    }
+
+    [Fact]
+    public void A_smallest_length_above_the_limit_that_applies_is_refused_for_short_and_long_text()
     {
         (IFormInput Input, string Min, string Limit)[] cases =
         [
             (new ShortTextInput { Label = "Short", MinLength = FormLimits.ShortTextMaxLength + 1 }, "501", "500"),
             (new LongTextInput { Label = "Long", MinLength = FormLimits.LongTextMaxLength + 1 }, "10001", "10000"),
-            (new EmailInput { Label = "Email", MinLength = FormLimits.EmailMaxLength + 1 }, "255", "254"),
-            (new PhoneInput { Label = "Phone", MinLength = FormLimits.PhoneMaxLength + 1 }, "33", "32"),
         ];
         foreach (var (input, min, limit) in cases)
         {
@@ -117,25 +115,24 @@ public sealed class FormEntryValidatorTests
             Assert.Contains(limit, problem.Detail, StringComparison.Ordinal);
         }
 
-        // Short and long text may raise their longest length; the raised limit is then what applies.
+        // Short and long text may raise their longest length up to the hard limit; the raised limit is then what applies.
         Assert.Empty(Check(Form(new ShortTextInput { Label = "Short", MinLength = 501, MaxLength = 600 })));
         Assert.Empty(Check(Form(new LongTextInput { Label = "Long", MinLength = 10_001, MaxLength = 20_000 })));
     }
 
     [Fact]
-    public void Email_and_phone_longest_lengths_are_capped_at_their_built_in_limits()
+    public void A_longest_length_above_the_hard_limit_is_refused()
     {
-        var email = Assert.Single(Check(Form(new EmailInput { Label = "Email", MaxLength = FormLimits.EmailMaxLength + 1 })));
-        Assert.Equal("/fields/inputs/0/fields/maxLength", email.Pointer);
-        Assert.Equal(("The longest length can't be more than 254", "Den lengste lengden kan ikke være mer enn 254"),
-            (email.Title.En, email.Title.Nb));
-        Assert.Empty(Check(Form(new EmailInput { Label = "Email", MaxLength = FormLimits.EmailMaxLength })));
+        var shortText = Assert.Single(Check(Form(new ShortTextInput { Label = "Short", MaxLength = FormLimits.MaxValueLength + 1 })));
+        Assert.Equal("/fields/inputs/0/fields/maxLength", shortText.Pointer);
+        Assert.Equal(("The longest length can't be more than 20000", "Den lengste lengden kan ikke være mer enn 20000"),
+            (shortText.Title.En, shortText.Title.Nb));
 
-        var phone = Assert.Single(Check(Form(new PhoneInput { Label = "Phone", MaxLength = FormLimits.PhoneMaxLength + 1 })));
-        Assert.Equal("/fields/inputs/0/fields/maxLength", phone.Pointer);
-        Assert.Equal(("The longest length can't be more than 32", "Den lengste lengden kan ikke være mer enn 32"),
-            (phone.Title.En, phone.Title.Nb));
-        Assert.Empty(Check(Form(new PhoneInput { Label = "Phone", MaxLength = FormLimits.PhoneMaxLength })));
+        var longText = Assert.Single(Check(Form(new LongTextInput { Label = "Long", MaxLength = FormLimits.MaxValueLength + 1 })));
+        Assert.Equal("/fields/inputs/0/fields/maxLength", longText.Pointer);
+
+        Assert.Empty(Check(Form(new ShortTextInput { Label = "Short", MaxLength = FormLimits.MaxValueLength })));
+        Assert.Empty(Check(Form(new LongTextInput { Label = "Long", MaxLength = FormLimits.MaxValueLength })));
     }
 
     [Fact]
@@ -147,10 +144,45 @@ public sealed class FormEntryValidatorTests
     }
 
     [Fact]
+    public void Input_names_have_no_control_characters_or_outer_spaces_and_compare_without_case()
+    {
+        var duplicate = Assert.Single(Check(Form(
+            new ShortTextInput { Label = "One", Name = "Email" },
+            new ShortTextInput { Label = "Two", Name = "email" })));
+        Assert.Equal(("/fields/inputs/1/fields/name", "Each input's name for integrations must be unique"),
+            (duplicate.Pointer, duplicate.Title.En));
+
+        var leading = Assert.Single(Check(Form(new ShortTextInput { Label = "One", Name = " email" })));
+        Assert.Equal(("/fields/inputs/0/fields/name", "The name for integrations can't start or end with a space"),
+            (leading.Pointer, leading.Title.En));
+
+        var trailing = Assert.Single(Check(Form(new ShortTextInput { Label = "One", Name = "email " })));
+        Assert.Equal(("/fields/inputs/0/fields/name", "The name for integrations can't start or end with a space"),
+            (trailing.Pointer, trailing.Title.En));
+
+        var control = Assert.Single(Check(Form(new ShortTextInput { Label = "One", Name = "em\nail" })));
+        Assert.Equal(("/fields/inputs/0/fields/name", "The name for integrations can't have control characters"),
+            (control.Pointer, control.Title.En));
+    }
+
+    [Fact]
+    public void Most_choices_above_the_number_of_options_is_allowed()
+    {
+        var problems = Check(Form(new MultipleChoiceInput
+        {
+            Label = "Multiple",
+            MinChoices = 1,
+            MaxChoices = 5,
+            Options = [new Component<FormOption>(new FormOption { Label = "A" }, "a"), new Component<FormOption>(new FormOption { Label = "B" }, "b")],
+        }));
+        Assert.Empty(problems);
+    }
+
+    [Fact]
     public void A_rich_text_without_a_value_is_reported_as_missing()
     {
-        var problem = Assert.Single(Check(Form(new RichTextInput { Text = null! })));
-        Assert.Equal(("/fields/inputs/0/fields/text", "The rich text is empty", "Rikteksten er tom"),
+        var problem = Assert.Single(Check(Form(new ShortTextInput { Label = "Name" }, new RichTextInput { Text = null! })));
+        Assert.Equal(("/fields/inputs/1/fields/text", "The rich text is empty", "Rikteksten er tom"),
             (problem.Pointer, problem.Title.En, problem.Title.Nb));
     }
 

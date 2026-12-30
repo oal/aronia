@@ -66,6 +66,7 @@ const draft: Draft<Article> = {
     status: "unpublished",
     title: "Child",
     url: null,
+    address: "/en/child",
     alternates: {},
     locales: ["en"],
     createdAt: "2027-03-01T09:00:00Z",

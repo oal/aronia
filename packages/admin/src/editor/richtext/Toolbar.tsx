@@ -1,10 +1,11 @@
 // The rich-text toolbar (docs/spec/13-admin.md#rich-text): only what the field allows, as a toolbar with a roving
 // tabindex (one stop in the tab order; the arrow keys, Home and End move along it; Escape goes back to the text; Alt+F10
 // in the text comes here), toggles with aria-pressed and their shortcuts named, and menus for the block type, inserting
-// (components, a table, a horizontal line) and a table's rows and columns.
+// (components, a table, a horizontal line) and a table's rows and columns. Where it is drawn is its parent's choice
+// (toolsSlot.tsx): it knows nothing about the field around it.
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
-import { useState, type RefObject } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
 import { useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
@@ -45,14 +46,21 @@ export interface ToolbarProps {
   toolbarRef: RefObject<HTMLDivElement | null>;
   onLink: () => void;
   onInsertComponent: (type: string) => void;
+  /** The field a picture goes in, as the text takes none, and the way there; null where the entry has none. Named in Insert, where the text has one. */
+  picture?: { label: string; go: () => void } | null;
+  /** What stands between the tools and undo. */
+  aside?: ReactNode;
 }
 
-export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, onLink, onInsertComponent }: ToolbarProps) {
+export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, onLink, onInsertComponent, picture = null, aside }: ToolbarProps) {
   const { t } = useI18n();
   const [active, setActive] = useState<string | null>(null);
   const s = useEditorState({
     editor,
-    selector: ({ editor: e }) => {
+    // The editor of this render, not the one handed in: that is still the last one after the field has made a new one,
+    // and every tool would stay off until something changed in the text.
+    selector: () => {
+      const e = editor;
       const can = e.can();
       const marks = Object.fromEntries(MARK_TOOLS.map(({ mark }) => [mark, { on: e.isActive(mark), can: allowed.marks.has(mark) && can.toggleMark(mark) }])) as {
         [M in Mark]: { on: boolean; can: boolean };
@@ -78,7 +86,8 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
   const toggle = (name: string, icon: RichIconName, key: PlainKey, pressed: boolean, enabled: boolean, run: () => void, keys?: string) => ({ name, icon, key, pressed, enabled, run, keys });
   const groups: ReturnType<typeof toggle>[][] = [];
   const markGroup = MARK_TOOLS.filter((m) => allowed.marks.has(m.mark)).map((m) => toggle(m.mark, m.icon, m.label, s.marks[m.mark].on, s.marks[m.mark].can, () => editor.chain().focus().toggleMark(m.mark).run(), m.keys));
-  if (allowed.marks.has("link")) markGroup.push(toggle("link", "link", "rt.link", s.link, s.canLink, onLink, "Mod-K"));
+  // After bold and italic: where the toolbar is one row that scrolls (a phone), it is in sight.
+  if (allowed.marks.has("link")) markGroup.splice(markGroup.filter((m) => m.name === "bold" || m.name === "italic").length, 0, toggle("link", "link", "rt.link", s.link, s.canLink, onLink, "Mod-K"));
   const blockGroup = [
     ...(n.has("bulletList") ? [toggle("bulletList", "bulletList", "rt.bulletList", s.bulletList, true, () => editor.chain().focus().toggleBulletList().run(), "Mod-Shift-8")] : []),
     ...(n.has("orderedList") ? [toggle("orderedList", "orderedList", "rt.orderedList", s.orderedList, true, () => editor.chain().focus().toggleOrderedList().run(), "Mod-Shift-7")] : []),
@@ -91,14 +100,41 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
   ];
   const headings = n.has("heading");
   const inserts = allowed.components.length > 0 || n.has("table") || n.has("horizontalRule");
-  for (const g of [markGroup, blockGroup, historyGroup]) if (g.length > 0) groups.push(g);
+  for (const g of [markGroup, blockGroup]) if (g.length > 0) groups.push(g);
 
   // The roving stop: the tool last used or focused while it is enabled, else the first enabled one.
-  const all = [...(headings ? [{ name: "block", enabled: true }] : []), ...groups.flat().map((g) => ({ name: g.name, enabled: g.enabled })), ...(inserts ? [{ name: "insert", enabled: true }] : []), ...(s.inTable && n.has("table") ? [{ name: "table", enabled: true }] : [])];
+  const all = [...(headings ? [{ name: "block", enabled: true }] : []), ...groups.flat().map((g) => ({ name: g.name, enabled: g.enabled })), ...(inserts ? [{ name: "insert", enabled: true }] : []), ...(s.inTable && n.has("table") ? [{ name: "table", enabled: true }] : []), ...historyGroup.map((g) => ({ name: g.name, enabled: g.enabled }))];
   const stop = all.find((x) => x.name === active && x.enabled)?.name ?? all.find((x) => x.enabled)?.name ?? null;
   const tabIndexOf = (name: string) => (name === stop ? 0 : -1);
   const afterMenu = () => requestAnimationFrame(() => requestAnimationFrame(() => editor.commands.focus()));
   const blockLabel = s.level > 0 ? t("rt.heading", { level: s.level }) : s.codeBlock ? t("rt.codeBlock") : t("rt.paragraph");
+
+  const button = (tool: ReturnType<typeof toggle>) => {
+    const keys = tool.keys ? shortcut(tool.keys) : null;
+    const name = t(tool.key);
+    return (
+      <button
+        key={tool.name}
+        type="button"
+        className="rt-tool"
+        data-rt-item={tool.name}
+        tabIndex={tabIndexOf(tool.name)}
+        aria-pressed={tool.name === "undo" || tool.name === "redo" ? undefined : tool.pressed}
+        aria-label={name}
+        aria-keyshortcuts={keys?.aria}
+        title={keys ? `${name} (${keys.shown})` : name}
+        disabled={!tool.enabled}
+        onMouseDown={(e) => e.preventDefault()}
+        onFocus={() => setActive(tool.name)}
+        onClick={() => {
+          setActive(tool.name);
+          tool.run();
+        }}
+      >
+        <RichIcon name={tool.icon} />
+      </button>
+    );
+  };
 
   return (
     <div
@@ -108,6 +144,10 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
       aria-label={t("rt.toolbar", { label })}
       aria-controls={editorId}
       data-testid="rt-toolbar"
+      // Beside its tools a press leaves the caret and the chosen words in the text. (Its menus' presses come through here too.)
+      onMouseDown={(e) => {
+        if (e.target instanceof Element && e.currentTarget.contains(e.target) && !e.target.closest("button")) e.preventDefault();
+      }}
       onKeyDown={(e) => {
         const root = toolbarRef.current;
         if (!root || !(e.target instanceof Node) || !root.contains(e.target)) return;
@@ -158,32 +198,7 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
       {groups.map((group, gi) => (
         <span key={gi} className="rt-group">
           {(headings || gi > 0) && <span className="rt-separator" role="separator" aria-orientation="vertical" />}
-          {group.map((tool) => {
-            const keys = tool.keys ? shortcut(tool.keys) : null;
-            const name = t(tool.key);
-            return (
-              <button
-                key={tool.name}
-                type="button"
-                className="rt-tool"
-                data-rt-item={tool.name}
-                tabIndex={tabIndexOf(tool.name)}
-                aria-pressed={tool.name === "undo" || tool.name === "redo" ? undefined : tool.pressed}
-                aria-label={name}
-                aria-keyshortcuts={keys?.aria}
-                title={keys ? `${name} (${keys.shown})` : name}
-                disabled={!tool.enabled}
-                onMouseDown={(e) => e.preventDefault()}
-                onFocus={() => setActive(tool.name)}
-                onClick={() => {
-                  setActive(tool.name);
-                  tool.run();
-                }}
-              >
-                <RichIcon name={tool.icon} />
-              </button>
-            );
-          })}
+          {group.map(button)}
         </span>
       ))}
       {inserts ? (
@@ -201,9 +216,11 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
                 data-testid="rt-insert-menu"
                 onAction={(key) => {
                   const k = String(key);
+                  if (k === "picture") return void requestAnimationFrame(() => requestAnimationFrame(() => picture?.go()));
                   if (k === "table") editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
                   else if (k === "rule") editor.chain().focus().setHorizontalRule().run();
-                  else onInsertComponent(k.slice("component:".length));
+                  else return onInsertComponent(k.slice("component:".length));
+                  afterMenu();
                 }}
               >
                 {allowed.components.map((type) => (
@@ -221,6 +238,17 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
                   <MenuItem id="rule" className="menu-item">
                     {t("rt.horizontalRule")}
                   </MenuItem>
+                ) : null}
+                {picture !== null ? (
+                  <>
+                    <Separator className="menu-separator" />
+                    <MenuItem id="picture" className="menu-item" textValue={t("rt.insert.picture")}>
+                      <span className="menu-item-text">
+                        <span>{t("rt.insert.picture")}</span>
+                        <span className="menu-item-detail">{t("rt.insert.picture.field", { field: picture.label })}</span>
+                      </span>
+                    </MenuItem>
+                  </>
                 ) : null}
               </Menu>
             </Popover>
@@ -265,6 +293,7 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
                     c.deleteTable().run();
                     break;
                 }
+                afterMenu();
               }}
             >
               <MenuItem id="rowBefore" className="menu-item">
@@ -296,6 +325,11 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
           </Popover>
         </MenuTrigger>
       ) : null}
+      {aside}
+      <span className="rt-group rt-group-history">
+        <span className="rt-separator" role="separator" aria-orientation="vertical" />
+        {historyGroup.map(button)}
+      </span>
     </div>
   );
 }

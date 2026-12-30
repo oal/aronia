@@ -84,12 +84,6 @@
   <data name="formEmailInput.name">
     <value>Navn for integrasjoner</value>
   </data>
-  <data name="formEmailInput.minLength">
-    <value>Minste lengde</value>
-  </data>
-  <data name="formEmailInput.maxLength">
-    <value>Største lengde</value>
-  </data>
   <data name="formPhoneInput">
     <value>Telefon</value>
   </data>
@@ -104,12 +98,6 @@
   </data>
   <data name="formPhoneInput.name">
     <value>Navn for integrasjoner</value>
-  </data>
-  <data name="formPhoneInput.minLength">
-    <value>Minste lengde</value>
-  </data>
-  <data name="formPhoneInput.maxLength">
-    <value>Største lengde</value>
   </data>
   <data name="formNumberInput">
     <value>Tall</value>

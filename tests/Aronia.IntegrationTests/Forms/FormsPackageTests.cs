@@ -244,12 +244,22 @@ public sealed class FormsPackageTests
         Assert.True(schema.FindType("formRichTextInput")!.FindField("text")!.Required);
         Assert.False(schema.FindType("formRichTextInput")!.FindField("text")!.MatchedInvariant);
         Assert.True(schema.FindType("formPage")!.FindField("form")!.RequiresTargetLanguage);
+        // Email and phone have no editor length fields: their built-in limits only.
+        foreach (var type in new[] { "formEmailInput", "formPhoneInput" })
+        {
+            Assert.Null(schema.FindType(type)!.FindField("minLength"));
+            Assert.Null(schema.FindType(type)!.FindField("maxLength"));
+        }
 
         var labels = JsonNode.Parse(FormsTestModel.Model.ManifestJson)!["labels"]!;
         Assert.Equal("Form", (string?)labels["en"]!["form"]);
         Assert.Equal("Skjema", (string?)labels["nb"]!["form"]);
         Assert.Equal("Name for integrations", (string?)labels["en"]!["formEmailInput.name"]);
         Assert.Equal("Navn for integrasjoner", (string?)labels["nb"]!["formEmailInput.name"]);
+        Assert.Null(labels["en"]!["formEmailInput.minLength"]);
+        Assert.Null(labels["en"]!["formEmailInput.maxLength"]);
+        Assert.Null(labels["nb"]!["formPhoneInput.minLength"]);
+        Assert.Null(labels["nb"]!["formPhoneInput.maxLength"]);
 
         if (!typed)
         {
@@ -419,12 +429,19 @@ public sealed class FormsPackageTests
         AssertCheck(choices, "/fields/inputs/0/fields/minChoices",
             "The fewest choices is more than the most", "Det minste antallet valg er mer enn det største");
 
-        var tooMany = await Refused("tooMany", WithOne(Input("choices", "formMultipleChoiceInput", new JsonObject
+    }
+
+    [Fact]
+    public async Task Most_choices_above_the_number_of_options_is_allowed()
+    {
+        await using var host = await StartAsync();
+        var fields = FormFields("en", all: false);
+        fields["inputs"] = new JsonArray(Input("choices", "formMultipleChoiceInput", new JsonObject
         {
             ["label"] = "Pick some", ["maxChoices"] = 3, ["options"] = Choices("choices", "A", "B"),
-        })));
-        AssertCheck(tooMany, "/fields/inputs/0/fields/maxChoices",
-            "The most choices is more than the options", "Det største antallet valg er mer enn antallet alternativer");
+        }));
+        var id = await CreateFormAsync(host, fields);
+        (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -441,7 +458,17 @@ public sealed class FormsPackageTests
         {
             ["title"] = "Form", ["submitText"] = "Send", ["successMessage"] = "Thanks", ["inputs"] = new JsonArray(),
         });
-        AssertCheck(empty, "/fields/inputs", "The form needs at least one input", "Skjemaet trenger minst én inndata", "en");
+        AssertCheck(empty, "/fields/inputs", "The form needs at least one input that asks something", "Skjemaet trenger minst én inndata som spør om noe", "en");
+
+        var richOnly = await Refused(new JsonObject
+        {
+            ["title"] = "Form", ["submitText"] = "Send", ["successMessage"] = "Thanks",
+            ["inputs"] = new JsonArray(Input("intro", "formRichTextInput", new JsonObject
+            {
+                ["text"] = new JsonObject { ["$markdown"] = "Only text" },
+            })),
+        });
+        AssertCheck(richOnly, "/fields/inputs", "The form needs at least one input that asks something", "Skjemaet trenger minst én inndata som spør om noe", "en");
 
         var blankLabel = await Refused(new JsonObject
         {
@@ -453,20 +480,22 @@ public sealed class FormsPackageTests
         var blankRichText = await Refused(new JsonObject
         {
             ["title"] = "Form", ["submitText"] = "Send", ["successMessage"] = "Thanks",
-            ["inputs"] = new JsonArray(Input("intro", "formRichTextInput", new JsonObject
-            {
-                ["text"] = new JsonObject
+            ["inputs"] = new JsonArray(
+                Input("name", "formShortTextInput", new JsonObject { ["label"] = "Name" }),
+                Input("intro", "formRichTextInput", new JsonObject
                 {
-                    ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
-                    ["content"] = new JsonArray(new JsonObject
+                    ["text"] = new JsonObject
                     {
-                        ["type"] = "paragraph",
-                        ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "   " }),
-                    }),
-                },
-            })),
+                        ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+                        ["content"] = new JsonArray(new JsonObject
+                        {
+                            ["type"] = "paragraph",
+                            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "   " }),
+                        }),
+                    },
+                })),
         });
-        AssertCheck(blankRichText, "/fields/inputs/0/fields/text", "The rich text is empty", "Rikteksten er tom", "en");
+        AssertCheck(blankRichText, "/fields/inputs/1/fields/text", "The rich text is empty", "Rikteksten er tom", "en");
 
         var retention = await Refused(new JsonObject
         {
@@ -691,9 +720,8 @@ public sealed class FormsPackageTests
         fields["inputs"] = new JsonArray(
             Input("short", "formShortTextInput", new JsonObject { ["label"] = "Short", ["minLength"] = FormLimits.ShortTextMaxLength + 1 }),
             Input("long", "formLongTextInput", new JsonObject { ["label"] = "Long", ["minLength"] = FormLimits.LongTextMaxLength + 1 }),
-            Input("emailMin", "formEmailInput", new JsonObject { ["label"] = "Email min", ["minLength"] = FormLimits.EmailMaxLength + 1 }),
-            Input("emailMax", "formEmailInput", new JsonObject { ["label"] = "Email max", ["maxLength"] = FormLimits.EmailMaxLength + 1 }),
-            Input("phoneMax", "formPhoneInput", new JsonObject { ["label"] = "Phone max", ["maxLength"] = FormLimits.PhoneMaxLength + 1 }));
+            Input("shortMax", "formShortTextInput", new JsonObject { ["label"] = "Short max", ["maxLength"] = FormLimits.MaxValueLength + 1 }),
+            Input("longMax", "formLongTextInput", new JsonObject { ["label"] = "Long max", ["maxLength"] = FormLimits.MaxValueLength + 1 }));
         var id = await CreateFormAsync(host, fields);
         var problem = (await PublishAsync(host, id)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "checkFailed");
         var errors = problem["errors"]!.AsArray().OfType<JsonObject>().ToList();
@@ -703,13 +731,10 @@ public sealed class FormsPackageTests
         Assert.Contains(errors, e => (string?)e["pointer"] == "/fields/inputs/1/fields/minLength"
             && ((string?)e["detail"] ?? "").Contains("10001", StringComparison.Ordinal)
             && ((string?)e["detail"] ?? "").Contains("10000", StringComparison.Ordinal));
-        Assert.Contains(errors, e => (string?)e["pointer"] == "/fields/inputs/2/fields/minLength"
-            && ((string?)e["detail"] ?? "").Contains("255", StringComparison.Ordinal)
-            && ((string?)e["detail"] ?? "").Contains("254", StringComparison.Ordinal));
+        Assert.Contains(errors, e => (string?)e["pointer"] == "/fields/inputs/2/fields/maxLength"
+            && (string?)e["title"]!["en"] == "The longest length can't be more than 20000");
         Assert.Contains(errors, e => (string?)e["pointer"] == "/fields/inputs/3/fields/maxLength"
-            && (string?)e["title"]!["en"] == "The longest length can't be more than 254");
-        Assert.Contains(errors, e => (string?)e["pointer"] == "/fields/inputs/4/fields/maxLength"
-            && (string?)e["title"]!["en"] == "The longest length can't be more than 32");
+            && (string?)e["title"]!["en"] == "The longest length can't be more than 20000");
     }
 
     [Fact]
@@ -734,6 +759,22 @@ public sealed class FormsPackageTests
         var problem = (await PublishAsync(host, missingId)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "checkFailed");
         AssertCheck(problem, "/fields/successMessage",
             "A message or a page after sending is required", "En melding eller en side etter sending er nødvendig", "en");
+    }
+
+    [Fact]
+    public async Task AddForms_called_twice_keeps_messages_from_both_calls()
+    {
+        await using var host = await AroniaTestHost.StartAsync<FormsTestModel>(cms =>
+        {
+            cms.AddSite<MainSite>()
+                .AddForms(forms => forms.AddMessages("sv", new FormMessages { Required = "Fältet är obligatoriskt." }))
+                .AddForms(forms => forms.AddMessages("da", new FormMessages { Required = "Feltet er obligatorisk." }));
+        });
+        using var scope = host.Services.CreateScope();
+        var checker = scope.ServiceProvider.GetRequiredService<FormInputChecker>();
+        var required = new ShortTextInput { Label = "Name", Required = true };
+        Assert.Equal("Fältet är obligatoriskt.", checker.Check(required, new FormAnswer([]), "sv"));
+        Assert.Equal("Feltet er obligatorisk.", checker.Check(required, new FormAnswer([]), "da"));
     }
 
     [Fact]

@@ -13,15 +13,15 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
     : PostgresStoreBase(connection, transaction, writes), IFormsStore
 {
     private const string Columns =
-        "id, site_id, locale, form_id, form_title, answers::text, received_at, delete_at, spam, handled_by, handled_at, success_message, success_page";
+        "id, site_id, locale, form_id, form_title, answers::text, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
     private const string InsertColumns =
-        "id, site_id, locale, form_id, form_title, answers, received_at, delete_at, spam, handled_by, handled_at, success_message, success_page";
+        "id, site_id, locale, form_id, form_title, answers, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
     private static FormSubmissionRow Map(NpgsqlDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4),
-        FormSubmissionJson.Deserialize(r.GetString(5)), r.GetTime(6), r.GetTime(7), r.GetBoolean(8),
-        r.GetText(9), r.GetTimeOrNull(10), r.GetString(11), r.GetText(12));
+        FormSubmissionJson.Deserialize(r.GetString(5)), r.GetTime(6), r.GetTime(7), r.GetTime(8), r.GetBoolean(9),
+        r.GetText(10), r.GetTimeOrNull(11), r.GetString(12), r.GetText(13));
 
     public async ValueTask EnsureAsync(CancellationToken ct) =>
         // Hosts start together, and CREATE TABLE IF NOT EXISTS fails when two make the same table at once.
@@ -37,6 +37,7 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
                 answers jsonb NOT NULL,
                 received_at timestamptz NOT NULL,
                 delete_at timestamptz NOT NULL,
+                normal_delete_at timestamptz NOT NULL,
                 spam boolean NOT NULL DEFAULT false,
                 handled_by text,
                 handled_at timestamptz,
@@ -71,18 +72,19 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
             var stored = await SingleAsync(
                 $"""
                 INSERT INTO forms_submissions AS s ({InsertColumns})
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
                 ON CONFLICT (id) DO UPDATE SET
                     site_id = EXCLUDED.site_id, locale = EXCLUDED.locale, form_id = EXCLUDED.form_id, form_title = EXCLUDED.form_title,
-                    answers = EXCLUDED.answers, received_at = EXCLUDED.received_at, delete_at = EXCLUDED.delete_at, spam = EXCLUDED.spam,
-                    handled_by = EXCLUDED.handled_by, handled_at = EXCLUDED.handled_at, success_message = EXCLUDED.success_message, success_page = EXCLUDED.success_page
+                    answers = EXCLUDED.answers, received_at = EXCLUDED.received_at, delete_at = EXCLUDED.delete_at, normal_delete_at = EXCLUDED.normal_delete_at,
+                    spam = EXCLUDED.spam, handled_by = EXCLUDED.handled_by, handled_at = EXCLUDED.handled_at, success_message = EXCLUDED.success_message,
+                    success_page = EXCLUDED.success_page
                 WHERE s.delete_at <= EXCLUDED.received_at
                 RETURNING {Columns}
                 """,
                 Map, ct,
                 Sql.Uuid(submission.Id), Sql.Text(submission.Site), Sql.Text(submission.Locale), Sql.Uuid(submission.FormId), Sql.Text(submission.FormTitle),
-                Sql.Jsonb(FormSubmissionJson.Serialize(submission.Answers)), Sql.Time(submission.ReceivedAt), Sql.Time(submission.DeleteAt), Sql.Bool(submission.Spam),
-                Sql.Text(submission.HandledBy), Sql.Time(submission.HandledAt), Sql.Text(submission.SuccessMessage), Sql.Text(submission.SuccessPage))
+                Sql.Jsonb(FormSubmissionJson.Serialize(submission.Answers)), Sql.Time(submission.ReceivedAt), Sql.Time(submission.DeleteAt), Sql.Time(submission.NormalDeleteAt),
+                Sql.Bool(submission.Spam), Sql.Text(submission.HandledBy), Sql.Time(submission.HandledAt), Sql.Text(submission.SuccessMessage), Sql.Text(submission.SuccessPage))
                 .ConfigureAwait(false);
             if (stored is not null)
             {
@@ -219,33 +221,44 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
             .ConfigureAwait(false);
 
     public async ValueTask<FormSpamChanges> MarkSpamAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, bool spam,
-        int retentionDays, DateTimeOffset now, CancellationToken ct)
+        DateTimeOffset now, CancellationToken ct)
     {
         if (ids.Count == 0 || formIds.Count == 0)
         {
             return FormSpamChanges.None;
         }
-        var rows = await ListAsync(
+        if (spam)
+        {
+            var marked = await ListAsync(
+                """
+                WITH old AS (
+                    SELECT id FROM forms_submissions
+                    WHERE site_id = $1 AND form_id = ANY($2::uuid[]) AND id = ANY($3::uuid[]) AND delete_at > $4 AND spam = false
+                    ORDER BY id
+                    FOR UPDATE
+                )
+                UPDATE forms_submissions s SET spam = true, delete_at = LEAST(s.normal_delete_at, $5)
+                FROM old WHERE s.id = old.id
+                RETURNING s.id
+                """,
+                r => r.GetGuid(0), ct, Sql.Text(site), Sql.UuidArray(formIds), Sql.UuidArray(ids), Sql.Time(now),
+                Sql.Time(now.AddDays(FormSubmissionRetention.SpamDays))).ConfigureAwait(false);
+            return new FormSpamChanges(marked, []);
+        }
+        var cleared = await ListAsync(
             """
             WITH old AS (
-                SELECT id, spam FROM forms_submissions
-                WHERE site_id = $1 AND form_id = ANY($2::uuid[]) AND id = ANY($3::uuid[]) AND delete_at > $4 AND spam <> $5
+                SELECT id FROM forms_submissions
+                WHERE site_id = $1 AND form_id = ANY($2::uuid[]) AND id = ANY($3::uuid[]) AND delete_at > $4 AND spam = true
                 ORDER BY id
                 FOR UPDATE
-            ), updated AS (
-                UPDATE forms_submissions s
-                SET spam = $5, delete_at = s.received_at + make_interval(days => $6)
-                FROM old
-                WHERE s.id = old.id
-                RETURNING s.id, old.spam
             )
-            SELECT id, spam FROM updated ORDER BY id
+            UPDATE forms_submissions s SET spam = false, delete_at = s.normal_delete_at
+            FROM old WHERE s.id = old.id
+            RETURNING s.id
             """,
-            r => (Id: r.GetGuid(0), WasSpam: r.GetBoolean(1)), ct,
-            Sql.Text(site), Sql.UuidArray(formIds), Sql.UuidArray(ids), Sql.Time(now), Sql.Bool(spam), Sql.Int(retentionDays)).ConfigureAwait(false);
-        return new FormSpamChanges(
-            [.. rows.Select(r => r.Id)],
-            spam ? [] : [.. rows.Where(r => r.WasSpam).Select(r => r.Id)]);
+            r => r.GetGuid(0), ct, Sql.Text(site), Sql.UuidArray(formIds), Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
+        return new FormSpamChanges(cleared, cleared);
     }
 
     public async ValueTask<IReadOnlyList<Guid>> DeleteAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids,

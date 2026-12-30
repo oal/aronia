@@ -1,7 +1,9 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
-import { accessOf, fakeHost, renderAt, type Json } from "./harness.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { accessOf, fakeHost, renderAt, sizeWindow, type Json } from "./harness.js";
 
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(cleanup);
 
 describe("the passkeys page", () => {
@@ -210,11 +212,11 @@ describe("roles that don't count in this session", () => {
     const fake = openWith({ status: 200, body: accessOf({ providerRoles, signInAgain: [{ provider: "Example SSO" }] }) });
     const notice = await screen.findByTestId("roles-not-counting");
     expect(notice.textContent).toContain("Sign in through Example SSO again");
-    // Not in the top line, which stays while the page scrolls: in a small window the notice would cover the page.
-    const column = document.querySelector(".app-column")!;
-    expect(notice.closest(".app-header")).toBeNull();
-    expect([...column.children].map((c) => c.className)).toEqual(["app-header", "roles-notice", "app-main"]);
-    expect(column.children[1]!.contains(notice)).toBe(true);
+    // Not in the bar, which stays while the page scrolls: in a small window the notice would cover the page.
+    const stage = document.querySelector(".stage")!;
+    expect(notice.closest(".bar")).toBeNull();
+    expect([...stage.children].map((c) => c.className)).toEqual(["roles-notice", "app-main", "stage-notes"]);
+    expect(stage.children[0]!.contains(notice)).toBe(true);
     expect(screen.queryByTestId("provider-roles-lapsed")).toBeNull();
     fireEvent.click(within(notice).getByRole("button", { name: "Sign out to sign in again" }));
     await waitFor(() => expect(fake.calls.some((c) => c.path === "/auth/signout")).toBe(true));
@@ -225,12 +227,12 @@ describe("roles that don't count in this session", () => {
     expect((await screen.findByTestId("roles-not-counting", {}, { timeout: 4000 })).textContent).toContain("Sign in through Example SSO again");
   });
 
-  it.each(["/admin/preview?site=main&layer=shared&path=/", "/admin/changesets/019b1c9e-0000-7000-8000-0000000000c1/compare"])("are named where a page without the frame has nothing to show (%s)", async (path) => {
+  it("are named over an address with nothing to show", async () => {
     const fake = fakeHost((call) => (call.path === "/api/authoring/v1/access" ? { status: 200, body: accessOf({ operations: ["changesets.get"], signInAgain: [{ provider: "Example SSO" }] }) } : undefined));
-    renderAt(path, fake, { previewUrl: "https://www.example.com/__aronia/preview?path=/#token={token}" });
+    renderAt("/admin/preview?site=main&layer=shared&path=/", fake, { previewUrl: "https://www.example.com/__aronia/preview?path=/#token={token}" });
     const notice = await screen.findByTestId("roles-not-counting");
-    expect(document.querySelector(".app-header")).toBeNull();
-    expect(notice.closest("main")).not.toBeNull();
+    expect(await screen.findByTestId("address-nothing")).toBeTruthy();
+    expect(notice.textContent).toContain("Example SSO");
   });
 
   it("offer no sign-in at a provider that is gone", async () => {

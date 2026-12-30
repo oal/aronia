@@ -277,6 +277,7 @@ export function TextAreaField({
   isDisabled,
   maxLength,
   rows = 3,
+  autoFocus,
 }: {
   label: string;
   value: string;
@@ -288,6 +289,8 @@ export function TextAreaField({
   isDisabled?: boolean;
   maxLength?: number;
   rows?: number;
+  /** Takes the keyboard when it appears (the first field of a form somebody just opened). */
+  autoFocus?: boolean;
 }) {
   return (
     <TextField
@@ -297,6 +300,7 @@ export function TextAreaField({
       isRequired={isRequired ?? false}
       isDisabled={isDisabled ?? false}
       isInvalid={errorMessage !== undefined}
+      autoFocus={autoFocus ?? false}
       {...(maxLength !== undefined ? { maxLength } : {})}
     >
       <Label className="field-label">{label}</Label>

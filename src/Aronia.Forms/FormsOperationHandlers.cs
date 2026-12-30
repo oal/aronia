@@ -322,7 +322,7 @@ internal sealed class SetFormSubmissionsHandledHandler(FormAccess access) : IOpe
     }
 }
 
-internal sealed class SetFormSubmissionsSpamHandler(FormAccess access, FormsOptions options) : IOperationHandler<SetFormSubmissionsSpam, FormSubmissionChanges>
+internal sealed class SetFormSubmissionsSpamHandler(FormAccess access) : IOperationHandler<SetFormSubmissionsSpam, FormSubmissionChanges>
 {
     public async ValueTask<FormSubmissionChanges> Handle(SetFormSubmissionsSpam op, OperationContext ctx, CancellationToken ct)
     {
@@ -332,18 +332,8 @@ internal sealed class SetFormSubmissionsSpamHandler(FormAccess access, FormsOpti
             return new FormSubmissionChanges(op.Form, [], 0);
         }
         var allowed = rows.Select(r => r.Id).ToList();
-        int? formDays = null;
-        if (form.Exists)
-        {
-            var inputs = await ctx.Content.GetEntryInputsAsync([form.Id], ct).ConfigureAwait(false);
-            if (inputs.TryGetValue(form.Id, out var input))
-            {
-                formDays = FormLookup.RetentionDays(input);
-            }
-        }
         var spam = op.Spam ?? true;
-        var days = options.RetentionDaysFor(formDays, spam);
-        var changes = await ctx.Session.Forms.MarkSpamAsync(form.Site!, [op.Form], allowed, spam, days, ctx.Now, ct).ConfigureAwait(false);
+        var changes = await ctx.Session.Forms.MarkSpamAsync(form.Site!, [op.Form], allowed, spam, ctx.Now, ct).ConfigureAwait(false);
         // The store returns the ids that actually left spam in this transaction, so a later feature can send
         // the email and the event once, in the same transaction.
         var sorted = SubmissionChanges.Sorted(changes.Changed);

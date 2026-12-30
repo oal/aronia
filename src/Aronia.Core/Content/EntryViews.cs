@@ -98,6 +98,20 @@ public sealed record EntrySys
     /// <summary>The published URL path in the site's default locale (pages only).</summary>
     public required string? Url { get; init; }
 
+    /// <summary>
+    /// The path a preview of this read's layer has the page at (the shared draft's, or the changeset's), in the same locale as
+    /// <see cref="Url"/>: from its drafts there, else the published one. Null while it has none: no slug, no place, a mount
+    /// without an address, or taken down in the layer. A version's (<c>id@version</c>) is its <see cref="Url"/>.
+    /// </summary>
+    public string? Address { get; init; }
+
+    /// <summary>
+    /// The entry's own fields its address is built from and that have no value yet, in the address's order, while
+    /// <see cref="Address"/> is null. Left out when it has an address, or when it lacks one for another reason (its parent or its mount has none).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? AddressNeeds { get; init; }
+
     public Dictionary<string, string> Alternates { get; init; } = [];
 
     /// <summary>The locales the entry has variants in (empty for a type without localized fields).</summary>
@@ -228,6 +242,10 @@ public sealed record EntryWriteResult : Operations.IVersionedResult, Operations.
     /// <summary>For publishes: the new version and its routes.</summary>
     public PublishInfo? Published { get; init; }
 
+    /// <summary>For <c>entries.publish</c> with <c>with</c>: what it published of each of those entries, in the order given.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PublishedWith>? With { get; init; }
+
     /// <summary>
     /// For a move published now (entries.move in the shared draft of a published page): the canonical routes it changes,
     /// the page's and its subtree's; each old path redirects to the new one.
@@ -316,7 +334,36 @@ public sealed record WriteWarning(string Code, string? Path, string Message)
 
     /// <summary>The first entries it is about, when it names them (<c>unplacedChildren</c>: up to 20 of the pages, in tree order).</summary>
     public IReadOnlyList<Guid>? Entries { get; init; }
+
+    /// <summary>The entry the warning is about, when the result is about more than one (<c>refNotLive</c>: the entry that refers).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? Entry { get; init; }
+
+    /// <summary>The other entry it is about (<c>refNotLive</c>: the referenced entry that won't be live).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? Target { get; init; }
+
+    /// <summary>The locales it is about (<c>refNotLive</c>: where the referring entry will be live and the referenced one won't).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Locales { get; init; }
+
+    /// <summary>Who may read the entry now and afterwards (<c>widerReaders</c>).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReadersChange? Readers { get; init; }
 }
+
+/// <summary>
+/// Who may read an entry once it is published, before and after a change: requirements that must all hold, each a list of names one of which
+/// admits a reader; empty for everyone.
+/// </summary>
+/// <param name="In">Where <paramref name="Before"/> holds: <c>changeset</c>, or <c>shared</c>, the shared draft until now.</param>
+/// <param name="Before">Who may read it there.</param>
+/// <param name="After">Who may read it in the shared draft afterwards.</param>
+/// <param name="RestrictedBy">The pages above it that restrict it before and not after, of those the caller may read.</param>
+public sealed record ReadersChange(string In, IReadOnlyList<IReadOnlyList<string>> Before, IReadOnlyList<IReadOnlyList<string>> After, IReadOnlyList<ReadersRestriction> RestrictedBy);
+
+/// <summary>A page that restricts who may read the pages under it.</summary>
+public sealed record ReadersRestriction(Guid Entry, string? Title);
 
 public sealed record WriteLinks(string? Preview, string? Admin, string? Live);
 
@@ -340,6 +387,12 @@ public sealed record PublishInfo(Guid Version, int Number, IReadOnlyList<RouteIn
 
     public IReadOnlyList<string> Locales { get; init; } = [];
 }
+
+/// <summary>
+/// What <c>entries.publish</c> did to one of the entries published <c>with</c> another: its new version and routes and what
+/// they changed; <see cref="Published"/> null and <see cref="Unchanged"/> true when it had nothing to publish.
+/// </summary>
+public sealed record PublishedWith(Guid Entry, string Type, PublishInfo? Published, IReadOnlyList<FieldChange> Changes, bool Unchanged);
 
 /// <summary>A part a publish wrote a version of; <c>Locale</c> is null for the invariant part.</summary>
 public sealed record PublishedPartInfo(string? Locale, Guid Version, int Number);
