@@ -813,7 +813,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     internal static string ListChangesetsSql(ChangesetListFilter? filter, bool byPublishAt) =>
             $"SELECT {ChangesetColumns} FROM changesets c WHERE ($1 IS NULL OR state IN (SELECT value FROM json_each($1))) AND ($2 IS NULL OR kind = $2) " +
             (byPublishAt
-                ? "AND publish_at IS NOT NULL AND ($4 IS NULL OR (publish_at, id) > ($4, $5)) "
+                ? "AND state IN ('scheduled', 'failed') AND publish_at IS NOT NULL AND ($4 IS NULL OR (publish_at, id) > ($4, $5)) "
                 : "AND ($4 IS NULL OR (updated_at, id) < ($4, $5)) ") +
             "AND ($6 IS NULL OR owner ->> 'id' = $6) " +
             "AND ($7 IS NULL OR EXISTS (SELECT 1 FROM changeset_authors a WHERE a.changeset_id = c.id AND a.actor_id = $7)) " +

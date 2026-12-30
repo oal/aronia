@@ -84,6 +84,7 @@ export interface ChangesetsAbandonResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -201,6 +202,7 @@ export interface ChangesetsAddEntryResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -314,6 +316,7 @@ export interface ChangesetsApproveResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -486,6 +489,7 @@ export interface ChangesetsCreateResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -711,6 +715,7 @@ export interface ChangesetsGetResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -831,6 +836,7 @@ export interface ChangesetsListResult {
       name: string | null;
     };
     publishAt: string | null;
+    wantedPublishAt: string | null;
     version: number;
     createdAt: string;
     updatedAt: string;
@@ -869,6 +875,7 @@ export interface ChangesetsPublishResult {
       name: string | null;
     };
     publishAt: string | null;
+    wantedPublishAt: string | null;
     version: number;
     contentHash: string;
     createdAt: string;
@@ -1006,6 +1013,7 @@ export interface ChangesetsRejectResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -1120,6 +1128,7 @@ export interface ChangesetsRemoveEntryResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -1233,6 +1242,7 @@ export interface ChangesetsRequestReviewResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -1348,6 +1358,7 @@ export interface ChangesetsScheduleResult {
       name: string | null;
     };
     publishAt: string | null;
+    wantedPublishAt: string | null;
     version: number;
     contentHash: string;
     createdAt: string;
@@ -1468,6 +1479,7 @@ export interface ChangesetsUnscheduleResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -1582,6 +1594,7 @@ export interface ChangesetsUpdateResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -1666,6 +1679,138 @@ export interface ChangesetsUpdateResult {
     })[];
   };
   sites?: string[];
+  warnings?: ({
+    code: string;
+    path: string | null;
+    message: string;
+    count?: number | null;
+    entries?: string[] | null;
+  })[];
+}
+
+export interface ChangesetsUpdateScheduledInput {
+  changeset: string;
+  entries?: string[] | null;
+  locales?: string[] | null;
+}
+
+export interface ChangesetsUpdateScheduledResult {
+  changeset: {
+    id: string;
+    title: string;
+    description: string | null;
+    mayRename?: boolean | null;
+    kind: string;
+    state: string;
+    owner: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    publishAt: string | null;
+    wantedPublishAt: string | null;
+    version: number;
+    contentHash: string;
+    createdAt: string;
+    updatedAt: string;
+    publishedAt: string | null;
+    failure: { [key: string]: JsonValue } | null;
+    entries: ({
+      id: string;
+      type: string;
+      title: string | null;
+      created: boolean;
+      parts: ({
+        locale: string | null;
+        revision: number;
+        changedFields: string[];
+        conflicts: JsonValue[];
+      })[];
+      changes: ({
+        kind: string;
+        locale: string | null;
+      })[];
+    })[];
+    conflicts: number;
+    review: {
+      requested: {
+        by: {
+          kind: "user" | "service" | "system";
+          id: string;
+          client: string | null;
+          name: string | null;
+        };
+        at: string;
+        contentHash: string;
+        comment: string | null;
+      } | null;
+      approvals: ({
+        by: {
+          kind: "user" | "service" | "system";
+          id: string;
+          client: string | null;
+          name: string | null;
+        };
+        at: string;
+        method: string | null;
+        contentHash: string;
+        current: boolean;
+        comment: string | null;
+      })[];
+      rejected: {
+        by: {
+          kind: "user" | "service" | "system";
+          id: string;
+          client: string | null;
+          name: string | null;
+        };
+        at: string;
+        contentHash: string;
+        comment: string | null;
+      } | null;
+      approved: boolean;
+      approvalStale: boolean;
+      approvalPath: string;
+      history?: ({
+        kind: string;
+        by: {
+          kind: "user" | "service" | "system";
+          id: string;
+          client: string | null;
+          name: string | null;
+        };
+        at: string;
+        contentHash: string;
+        method: string | null;
+        comment: string | null;
+      })[];
+      authors?: ({
+        kind: "user" | "service" | "system";
+        id: string;
+        agent: boolean;
+        firstAt: string;
+        name?: string | null;
+      })[];
+    };
+    sites?: string[];
+    warnings?: ({
+      code: string;
+      path: string | null;
+      message: string;
+      count?: number | null;
+      entries?: string[] | null;
+    })[];
+  };
+  publishAt: string;
+  updated: boolean;
+  approvalRequired?: boolean;
+  taken?: ({
+    entry: string;
+    locale: string | null;
+    fields: string[];
+    replaced: string[];
+  })[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -7686,6 +7831,8 @@ export interface AuthoringOperations {
   "changesets.unschedule": { input: ChangesetsUnscheduleInput; result: ChangesetsUnscheduleResult };
   /** Change a changeset's title or description. With version, refused when the changeset changed since. */
   "changesets.update": { input: ChangesetsUpdateInput; result: ChangesetsUpdateResult };
+  /** Take the shared drafts of a scheduled changeset's entries in again where they differ (no write time is compared) and schedule it for the same time, in one transaction. Shared changed fields win over the changeset's, unknown fields too; other fields of the changeset stay. By default only the parts the changeset already has are taken in; locales names the parts to take, including new ones and invariant. Existing conflict markers still refuse. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. The result names, per entry and part, the fields taken in and those that replaced a changed value of the changeset's. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt. */
+  "changesets.updateScheduled": { input: ChangesetsUpdateScheduledInput; result: ChangesetsUpdateScheduledResult };
   /** Validate the changeset's whole future published state now, as publishing would: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets. */
   "changesets.validate": { input: ChangesetsValidateInput; result: ChangesetsValidateResult };
   /** Register a service client for CI or a service: it gets Authoring API access tokens with the client credentials grant (client_secret_basic or client_secret_post), acting as a service with the client's roles, narrowed by its scopes. The secret is returned once. The roles may grant only permissions you have, and the scopes only those your token carries. A client an agent or the assistant registers is an agent too: its tokens are agents' tokens and are refused operations marked NoAgents. */
@@ -7931,6 +8078,7 @@ export const AUTHORING_ROUTES = {
   "changesets.schedule": { method: "POST", path: "changesets/{changeset}/schedule", params: ["changeset"], status: 200, dryRun: true, file: false },
   "changesets.unschedule": { method: "POST", path: "changesets/{changeset}/unschedule", params: ["changeset"], status: 200, dryRun: true, file: false },
   "changesets.update": { method: "PATCH", path: "changesets/{changeset}", params: ["changeset"], status: 200, dryRun: true, file: false },
+  "changesets.updateScheduled": { method: "POST", path: "changesets/{changeset}/update-scheduled", params: ["changeset"], status: 200, dryRun: true, file: false },
   "changesets.validate": { method: "POST", path: "changesets/{changeset}/validate", params: ["changeset"], status: 200, dryRun: false, file: false },
   "clients.create": { method: "POST", path: "clients", params: [], status: 201, dryRun: true, file: false },
   "clients.delete": { method: "POST", path: "clients/{client}/delete", params: ["client"], status: 200, dryRun: true, file: false },
