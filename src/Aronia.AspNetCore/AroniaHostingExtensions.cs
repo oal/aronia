@@ -432,38 +432,14 @@ internal sealed partial class ScheduledPublishingService(
     Aronia.Storage.IStorage storage,
     Microsoft.Extensions.Logging.ILogger<ScheduledPublishingService> logger) : BackgroundService
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var log = new Aronia.Hosting.LoopLog("The scheduled-publishing loop", logger, storage, clock);
-        if (!options.Value.RunsWorker)
-        {
-            return;
-        }
         var interval = options.Value.Worker.ScheduledPublishingInterval;
-        while (!stoppingToken.IsCancellationRequested)
+        return new Aronia.Hosting.WorkerLoop("The scheduled-publishing loop", storage, clock, logger)
         {
-            try
-            {
-                await due.RunDueAsync(stoppingToken).ConfigureAwait(false);
-                log.Succeeded();
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception ex)
-            {
-                log.Failed(ex);
-            }
-            try
-            {
-                await Task.Delay(interval, clock, stoppingToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-        }
+            Enabled = options.Value.RunsWorker,
+            Interval = () => interval,
+        }.RunAsync(due.RunDueAsync, stoppingToken);
     }
 }
 
@@ -475,38 +451,12 @@ internal sealed partial class RunService(
     Aronia.Storage.IStorage storage,
     Microsoft.Extensions.Logging.ILogger<RunService> logger) : BackgroundService
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        var log = new Aronia.Hosting.LoopLog("The run loop", logger, storage, clock);
-        if (!options.Value.RunsWorker)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        new Aronia.Hosting.WorkerLoop("The run loop", storage, clock, logger)
         {
-            return;
-        }
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            try
-            {
-                await processor.RunPendingAsync(stoppingToken).ConfigureAwait(false);
-                log.Succeeded();
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception ex)
-            {
-                log.Failed(ex);
-            }
-            try
-            {
-                await Task.Delay(options.Value.Worker.RunInterval, clock, stoppingToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-        }
-    }
+            Enabled = options.Value.RunsWorker,
+            Interval = () => options.Value.Worker.RunInterval,
+        }.RunAsync(processor.RunPendingAsync, stoppingToken);
 }
 
 /// <summary>The search indexer loop (the <c>worker</c> role): keeps <c>search_documents</c> current from the event log.</summary>
@@ -518,65 +468,13 @@ internal sealed partial class SearchIndexService(
     Aronia.Storage.IStorage storage,
     Microsoft.Extensions.Logging.ILogger<SearchIndexService> logger) : BackgroundService
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        var log = new Aronia.Hosting.LoopLog("The search indexer", logger, storage, clock);
-        if (!options.Value.RunsWorker)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        new Aronia.Hosting.WorkerLoop("The search indexer", storage, clock, logger)
         {
-            return;
-        }
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            try
-            {
-                await indexer.RunAsync(stoppingToken).ConfigureAwait(false);
-                log.Succeeded();
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception ex)
-            {
-                log.Failed(ex);
-            }
-            if (!await WorkerLoop.WaitAsync(options.Value.Worker.SearchIndexInterval, clock, signals, Aronia.Storage.WakeChannels.Events, null, stoppingToken).ConfigureAwait(false))
-            {
-                return;
-            }
-        }
-    }
-}
-
-/// <summary>How the worker loops wait: their interval, a wake channel (<c>LISTEN/NOTIFY</c>), or a local wake-up, whichever comes first.</summary>
-internal static class WorkerLoop
-{
-    /// <summary>Waits; false when the host is stopping.</summary>
-    public static async Task<bool> WaitAsync(TimeSpan interval, TimeProvider clock, Aronia.Storage.IWakeSignals signals, string channel, Task? local, CancellationToken stoppingToken,
-        IReadOnlyCollection<Task>? also = null)
-    {
-        using var wait = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-        try
-        {
-            var delay = Task.Delay(interval, clock, wait.Token);
-            var signal = signals.WaitAsync(channel, wait.Token);
-            var waits = new List<Task>(2 + (local is null ? 0 : 1) + (also?.Count ?? 0)) { delay, signal };
-            if (local is not null)
-            {
-                waits.Add(local);
-            }
-            if (also is not null)
-            {
-                waits.AddRange(also);
-            }
-            await Task.WhenAny(waits).ConfigureAwait(false);
-        }
-        finally
-        {
-            await wait.CancelAsync().ConfigureAwait(false);
-        }
-        return !stoppingToken.IsCancellationRequested;
-    }
+            Enabled = options.Value.RunsWorker,
+            Interval = () => options.Value.Worker.SearchIndexInterval,
+            Wake = (signals, Aronia.Storage.WakeChannels.Events),
+        }.RunAsync(indexer.RunAsync, stoppingToken);
 }
 
 /// <summary>
@@ -594,49 +492,36 @@ internal sealed partial class JobService(
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var log = new Aronia.Hosting.LoopLog("The jobs loop", logger, storage, clock);
-        if (!options.Value.RunsWorker || !scheduler.Options.Enabled)
-        {
-            return;
-        }
         var running = new List<Task>();
+        var woken = scheduler.Woken;
+        var loop = new Aronia.Hosting.WorkerLoop("The jobs loop", storage, clock, logger)
+        {
+            Enabled = options.Value.RunsWorker && scheduler.Options.Enabled,
+            Interval = () => scheduler.Options.Interval,
+            Wake = (signals, Aronia.Storage.WakeChannels.Jobs),
+            LocalWakes = () => [woken, .. running],
+        };
         try
         {
-            while (!stoppingToken.IsCancellationRequested)
+            await loop.RunAsync(async ct =>
             {
-                var woken = scheduler.Woken;
-                try
+                // Taken before the work, as the loop takes its signal, so a run queued meanwhile isn't missed.
+                woken = scheduler.Woken;
+                for (var i = running.Count - 1; i >= 0; i--)
                 {
-                    for (var i = running.Count - 1; i >= 0; i--)
+                    if (running[i].IsCompleted)
                     {
-                        if (running[i].IsCompleted)
-                        {
-                            var done = running[i];
-                            running.RemoveAt(i);
-                            await done.ConfigureAwait(false);
-                        }
+                        var done = running[i];
+                        running.RemoveAt(i);
+                        await done.ConfigureAwait(false);
                     }
-                    await scheduler.QueueDueAsync(stoppingToken).ConfigureAwait(false);
-                    while (await scheduler.StartNextAsync(stoppingToken).ConfigureAwait(false) is { } run)
-                    {
-                        running.Add(run);
-                    }
-                    log.Succeeded();
                 }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                await scheduler.QueueDueAsync(ct).ConfigureAwait(false);
+                while (await scheduler.StartNextAsync(ct).ConfigureAwait(false) is { } run)
                 {
-                    break;
+                    running.Add(run);
                 }
-                catch (Exception ex)
-                {
-                    log.Failed(ex);
-                }
-                if (!await WorkerLoop.WaitAsync(scheduler.Options.Interval, clock, signals, Aronia.Storage.WakeChannels.Jobs, woken, stoppingToken, running)
-                    .ConfigureAwait(false))
-                {
-                    break;
-                }
-            }
+            }, stoppingToken).ConfigureAwait(false);
         }
         finally
         {
@@ -652,7 +537,7 @@ internal sealed partial class JobService(
                 }
                 catch (Exception ex)
                 {
-                    log.Failed(ex);
+                    loop.Log.Failed(ex);
                 }
             }
         }
@@ -671,34 +556,13 @@ internal sealed partial class EventHandlerService(
     Aronia.Storage.IStorage storage,
     Microsoft.Extensions.Logging.ILogger<EventHandlerService> logger) : BackgroundService
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        var log = new Aronia.Hosting.LoopLog("The event handlers' loop", logger, storage, clock);
-        if (!options.Value.RunsWorker || !handlers.Options.Enabled || handlers.Handlers.Count == 0)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        new Aronia.Hosting.WorkerLoop("The event handlers' loop", storage, clock, logger)
         {
-            return;
-        }
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            try
-            {
-                await handlers.RunAsync(stoppingToken).ConfigureAwait(false);
-                log.Succeeded();
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception ex)
-            {
-                log.Failed(ex);
-            }
-            if (!await WorkerLoop.WaitAsync(handlers.Options.Interval, clock, signals, Aronia.Storage.WakeChannels.Events, null, stoppingToken).ConfigureAwait(false))
-            {
-                return;
-            }
-        }
-    }
+            Enabled = options.Value.RunsWorker && handlers.Options.Enabled && handlers.Handlers.Count > 0,
+            Interval = () => handlers.Options.Interval,
+            Wake = (signals, Aronia.Storage.WakeChannels.Events),
+        }.RunAsync(handlers.RunAsync, stoppingToken);
 }
 
 /// <summary>The webhook loop (the <c>worker</c> role): turns new events into deliveries, then sends what is due.</summary>
@@ -712,35 +576,17 @@ internal sealed partial class WebhookService(
     Aronia.Storage.IStorage storage,
     Microsoft.Extensions.Logging.ILogger<WebhookService> logger) : BackgroundService
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        var log = new Aronia.Hosting.LoopLog("The webhook loop", logger, storage, clock);
-        if (!options.Value.RunsWorker)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        new Aronia.Hosting.WorkerLoop("The webhook loop", storage, clock, logger)
         {
-            return;
-        }
-        while (!stoppingToken.IsCancellationRequested)
+            Enabled = options.Value.RunsWorker,
+            Interval = () => webhooks.Interval,
+            Wake = (signals, Aronia.Storage.WakeChannels.Events),
+        }.RunAsync(async ct =>
         {
-            try
-            {
-                await dispatcher.RunAsync(stoppingToken).ConfigureAwait(false);
-                await sender.RunAsync(stoppingToken).ConfigureAwait(false);
-                log.Succeeded();
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception ex)
-            {
-                log.Failed(ex);
-            }
-            if (!await WorkerLoop.WaitAsync(webhooks.Interval, clock, signals, Aronia.Storage.WakeChannels.Events, null, stoppingToken).ConfigureAwait(false))
-            {
-                return;
-            }
-        }
-    }
+            await dispatcher.RunAsync(ct).ConfigureAwait(false);
+            await sender.RunAsync(ct).ConfigureAwait(false);
+        }, stoppingToken);
 }
 
 /// <summary>
