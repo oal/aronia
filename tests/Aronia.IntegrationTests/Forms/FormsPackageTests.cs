@@ -225,7 +225,7 @@ public sealed class FormsPackageTests
             inputs.Components.Order(StringComparer.Ordinal));
         Assert.True(form.FindField("title")!.Required);
         Assert.True(form.FindField("submitText")!.Required);
-        Assert.True(form.FindField("successMessage")!.Required);
+        Assert.False(form.FindField("successMessage")!.Required);
         Assert.False(form.FindField("retentionDays")!.Localized);
         Assert.False(form.FindField("successPage")!.Required);
 
@@ -529,6 +529,16 @@ public sealed class FormsPackageTests
         Assert.Equal(("Your code", "code", true, "AB"), ((string?)input["fields"]!["label"],
             (string?)input["fields"]!["name"], (bool?)input["fields"]!["required"], (string?)input["fields"]!["prefix"]));
 
+        var unlabelled = new JsonObject
+        {
+            ["title"] = "Sign up", ["submitText"] = "Send", ["successMessage"] = "Thanks",
+            ["inputs"] = new JsonArray(Input("code", "siteCodeInput", new JsonObject { ["label"] = "   " })),
+        };
+        var unlabelledId = await CreateFormAsync(host, unlabelled);
+        var labelProblem = (await PublishAsync(host, unlabelledId)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "checkFailed");
+        var labelError = Assert.Single(labelProblem["errors"]!.AsArray())!.AsObject();
+        Assert.Equal("/fields/inputs/0/fields/label", (string?)labelError["pointer"]);
+
         using var scope = host.Services.CreateScope();
         var checker = scope.ServiceProvider.GetRequiredService<FormInputChecker>();
         var own = new SiteCodeInput { Label = "Your code", Required = true, Name = "code", Prefix = "AB" };
@@ -671,6 +681,85 @@ public sealed class FormsPackageTests
         Assert.Equal("crossSite", (string?)error["code"]);
         Assert.Contains("'other'", (string?)refused["detail"], StringComparison.Ordinal);
         Assert.Contains("'main'", (string?)refused["detail"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Default_and_maximum_text_lengths_are_checked_at_publish()
+    {
+        await using var host = await StartAsync();
+        var fields = FormFields("en", all: false);
+        fields["inputs"] = new JsonArray(
+            Input("short", "formShortTextInput", new JsonObject { ["label"] = "Short", ["minLength"] = FormLimits.ShortTextMaxLength + 1 }),
+            Input("long", "formLongTextInput", new JsonObject { ["label"] = "Long", ["minLength"] = FormLimits.LongTextMaxLength + 1 }),
+            Input("emailMin", "formEmailInput", new JsonObject { ["label"] = "Email min", ["minLength"] = FormLimits.EmailMaxLength + 1 }),
+            Input("emailMax", "formEmailInput", new JsonObject { ["label"] = "Email max", ["maxLength"] = FormLimits.EmailMaxLength + 1 }),
+            Input("phoneMax", "formPhoneInput", new JsonObject { ["label"] = "Phone max", ["maxLength"] = FormLimits.PhoneMaxLength + 1 }));
+        var id = await CreateFormAsync(host, fields);
+        var problem = (await PublishAsync(host, id)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "checkFailed");
+        var errors = problem["errors"]!.AsArray().OfType<JsonObject>().ToList();
+        Assert.Contains(errors, e => (string?)e["pointer"] == "/fields/inputs/0/fields/minLength"
+            && ((string?)e["detail"] ?? "").Contains("501", StringComparison.Ordinal)
+            && ((string?)e["detail"] ?? "").Contains("500", StringComparison.Ordinal));
+        Assert.Contains(errors, e => (string?)e["pointer"] == "/fields/inputs/1/fields/minLength"
+            && ((string?)e["detail"] ?? "").Contains("10001", StringComparison.Ordinal)
+            && ((string?)e["detail"] ?? "").Contains("10000", StringComparison.Ordinal));
+        Assert.Contains(errors, e => (string?)e["pointer"] == "/fields/inputs/2/fields/minLength"
+            && ((string?)e["detail"] ?? "").Contains("255", StringComparison.Ordinal)
+            && ((string?)e["detail"] ?? "").Contains("254", StringComparison.Ordinal));
+        Assert.Contains(errors, e => (string?)e["pointer"] == "/fields/inputs/3/fields/maxLength"
+            && (string?)e["title"]!["en"] == "The longest length can't be more than 254");
+        Assert.Contains(errors, e => (string?)e["pointer"] == "/fields/inputs/4/fields/maxLength"
+            && (string?)e["title"]!["en"] == "The longest length can't be more than 32");
+    }
+
+    [Fact]
+    public async Task A_page_after_sending_makes_the_message_optional()
+    {
+        await using var host = await StartAsync();
+        var page = await CreatePageAsync(host, "thanks", "Thanks");
+        (await PublishAsync(host, page)).Expect(HttpStatusCode.OK);
+
+        var fields = FormFields("en", all: false);
+        fields.Remove("successMessage");
+        fields["successPage"] = page;
+        var id = await CreateFormAsync(host, fields);
+        (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
+        var read = (await host.Query.GetJson($"entries/{id}?site=main&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        Assert.Null(read["successMessage"]);
+        Assert.Equal(page, (string?)read["successPage"]!["id"]);
+
+        var missing = FormFields("en", all: false);
+        missing.Remove("successMessage");
+        var missingId = await CreateFormAsync(host, missing);
+        var problem = (await PublishAsync(host, missingId)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "checkFailed");
+        AssertCheck(problem, "/fields/successMessage",
+            "A message or a page after sending is required", "En melding eller en side etter sending er nødvendig", "en");
+    }
+
+    [Fact]
+    public async Task The_host_refuses_a_site_input_whose_required_or_name_is_not_invariant()
+    {
+        var error = await Assert.ThrowsAsync<AroniaStartupException>(() =>
+            AroniaTestHost.StartAsync<MissingInvariantFormsModel>(cms => cms.AddSite<MainSite>().AddForms()));
+        Assert.Contains("SiteCodeInput", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Name", error.Message, StringComparison.Ordinal);
+        Assert.Contains("[Invariant]", error.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class MissingInvariantFormsModel : IContentModel
+    {
+        public static ContentModel Model { get; } = Build();
+
+        private static ContentModel Build()
+        {
+            var source = FormsTestModel.Model;
+            var manifest = JsonNode.Parse(source.ManifestJson)!.AsObject();
+            var type = manifest["types"]!.AsArray().OfType<JsonObject>().Single(t => (string?)t["key"] == "siteCodeInput")!;
+            var field = type["fields"]!.AsArray().OfType<JsonObject>().Single(f => (string?)f["key"] == "name")!;
+            field.Remove("matchedInvariant");
+            manifest["hash"] = "sha256:missing-invariant";
+            return new ContentModel(manifest.ToJsonString(), "sha256:missing-invariant", source.Types, source.Sites);
+        }
     }
 
     private sealed class Logs : ILoggerProvider, ILogger

@@ -95,4 +95,75 @@ public sealed class FormEntryValidatorTests
             problems.Select(p => p.Pointer));
         Assert.All(problems, p => Assert.False(string.IsNullOrWhiteSpace(p.Hint)));
     }
+    private sealed record UnlabelledInput : IFormInput;
+
+    [Fact]
+    public void A_smallest_length_above_the_limit_that_applies_is_refused_for_every_text_input()
+    {
+        (IFormInput Input, string Min, string Limit)[] cases =
+        [
+            (new ShortTextInput { Label = "Short", MinLength = FormLimits.ShortTextMaxLength + 1 }, "501", "500"),
+            (new LongTextInput { Label = "Long", MinLength = FormLimits.LongTextMaxLength + 1 }, "10001", "10000"),
+            (new EmailInput { Label = "Email", MinLength = FormLimits.EmailMaxLength + 1 }, "255", "254"),
+            (new PhoneInput { Label = "Phone", MinLength = FormLimits.PhoneMaxLength + 1 }, "33", "32"),
+        ];
+        foreach (var (input, min, limit) in cases)
+        {
+            var problem = Assert.Single(Check(Form(input)));
+            Assert.Equal("/fields/inputs/0/fields/minLength", problem.Pointer);
+            Assert.Equal(("The shortest length is longer than the longest", "Den korteste lengden er lengre enn den lengste"),
+                (problem.Title.En, problem.Title.Nb));
+            Assert.Contains(min, problem.Detail, StringComparison.Ordinal);
+            Assert.Contains(limit, problem.Detail, StringComparison.Ordinal);
+        }
+
+        // Short and long text may raise their longest length; the raised limit is then what applies.
+        Assert.Empty(Check(Form(new ShortTextInput { Label = "Short", MinLength = 501, MaxLength = 600 })));
+        Assert.Empty(Check(Form(new LongTextInput { Label = "Long", MinLength = 10_001, MaxLength = 20_000 })));
+    }
+
+    [Fact]
+    public void Email_and_phone_longest_lengths_are_capped_at_their_built_in_limits()
+    {
+        var email = Assert.Single(Check(Form(new EmailInput { Label = "Email", MaxLength = FormLimits.EmailMaxLength + 1 })));
+        Assert.Equal("/fields/inputs/0/fields/maxLength", email.Pointer);
+        Assert.Equal(("The longest length can't be more than 254", "Den lengste lengden kan ikke være mer enn 254"),
+            (email.Title.En, email.Title.Nb));
+        Assert.Empty(Check(Form(new EmailInput { Label = "Email", MaxLength = FormLimits.EmailMaxLength })));
+
+        var phone = Assert.Single(Check(Form(new PhoneInput { Label = "Phone", MaxLength = FormLimits.PhoneMaxLength + 1 })));
+        Assert.Equal("/fields/inputs/0/fields/maxLength", phone.Pointer);
+        Assert.Equal(("The longest length can't be more than 32", "Den lengste lengden kan ikke være mer enn 32"),
+            (phone.Title.En, phone.Title.Nb));
+        Assert.Empty(Check(Form(new PhoneInput { Label = "Phone", MaxLength = FormLimits.PhoneMaxLength })));
+    }
+
+    [Fact]
+    public void A_site_input_without_a_label_is_refused()
+    {
+        var problem = Assert.Single(Check(Form(new UnlabelledInput())));
+        Assert.Equal(("/fields/inputs/0/fields/label", "The input's label is required", "Inndataens etikett er obligatorisk"),
+            (problem.Pointer, problem.Title.En, problem.Title.Nb));
+    }
+
+    [Fact]
+    public void A_rich_text_without_a_value_is_reported_as_missing()
+    {
+        var problem = Assert.Single(Check(Form(new RichTextInput { Text = null! })));
+        Assert.Equal(("/fields/inputs/0/fields/text", "The rich text is empty", "Rikteksten er tom"),
+            (problem.Pointer, problem.Title.En, problem.Title.Nb));
+    }
+
+    [Fact]
+    public void A_page_after_sending_can_replace_the_message_and_one_of_them_is_required()
+    {
+        var input = new ShortTextInput { Label = "Name" };
+        var page = new Ref<IPage>(Guid.NewGuid());
+        Assert.Empty(Check(Form(input) with { SuccessMessage = null, SuccessPage = page }));
+        Assert.Empty(Check(Form(input) with { SuccessMessage = " ", SuccessPage = page }));
+
+        var problem = Assert.Single(Check(Form(input) with { SuccessMessage = null, SuccessPage = null }));
+        Assert.Equal(("/fields/successMessage", "A message or a page after sending is required", "En melding eller en side etter sending er nødvendig"),
+            (problem.Pointer, problem.Title.En, problem.Title.Nb));
+    }
 }

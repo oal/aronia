@@ -16,10 +16,16 @@ public interface IFormInput : IComponent
     /// <summary>An optional help text shown with the input.</summary>
     string? HelpText => null;
 
-    /// <summary>Whether a visitor must answer the input. Shared by every language.</summary>
+    /// <summary>
+    /// Whether a visitor must answer the input. Shared by every language, so a site's own input must mark its
+    /// <c>Required</c> property with <c>[Invariant]</c>.
+    /// </summary>
     bool Required => false;
 
-    /// <summary>The input's name for integrations, unique in the form and used as the CSV header. Optional and shared by every language.</summary>
+    /// <summary>
+    /// The input's name for integrations, unique in the form and used as the CSV header. Optional and shared by every
+    /// language, so a site's own input must mark its <c>Name</c> property with <c>[Invariant]</c>.
+    /// </summary>
     string? Name => null;
 
     /// <summary>
@@ -47,8 +53,11 @@ public sealed record FormEntry : IEntry
     /// <summary>The text on the send button.</summary>
     public required string SubmitText { get; init; }
 
-    /// <summary>What is shown in the form's place after sending, when no page is chosen.</summary>
-    public required string SuccessMessage { get; init; }
+    /// <summary>
+    /// What is shown in the form's place after sending, when no page is chosen. Optional when a page after sending
+    /// is set; a publish needs a message or a page.
+    /// </summary>
+    public string? SuccessMessage { get; init; }
 
     /// <summary>A page on the same site to go to after sending; when set, the visitor goes there instead of seeing the message.</summary>
     public Ref<IPage>? SuccessPage { get; init; }

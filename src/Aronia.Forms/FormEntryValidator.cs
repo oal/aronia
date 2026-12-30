@@ -30,13 +30,13 @@ public sealed class FormEntryValidator : IValidator<FormEntry>
                 "Write the text on the send button.",
                 "Give the button a text before publishing.");
         }
-        if (string.IsNullOrWhiteSpace(value.SuccessMessage))
+        if (string.IsNullOrWhiteSpace(value.SuccessMessage) && value.SuccessPage is null)
         {
             yield return Problem("/fields/successMessage",
-                "The message after sending is required",
-                "Meldingen etter sending er obligatorisk",
+                "A message or a page after sending is required",
+                "En melding eller en side etter sending er nødvendig",
                 "Write what the visitor sees after sending, or choose a page to go to.",
-                "Write a message before publishing.");
+                "Write a message or choose a page before publishing.");
         }
         if (value.RetentionDays is <= 0)
         {
@@ -65,6 +65,13 @@ public sealed class FormEntryValidator : IValidator<FormEntry>
                 continue;
             }
             var prefix = $"/fields/inputs/{i}/fields";
+            if (input is not RichTextInput)
+            {
+                foreach (var problem in LabelProblems(input.Label, prefix))
+                {
+                    yield return problem;
+                }
+            }
             if (!string.IsNullOrWhiteSpace(input.Name))
             {
                 var name = input.Name.Trim();
@@ -93,50 +100,30 @@ public sealed class FormEntryValidator : IValidator<FormEntry>
         switch (input)
         {
             case ShortTextInput text:
-                foreach (var problem in LabelProblems(text.Label, prefix))
-                {
-                    yield return problem;
-                }
-                foreach (var problem in TextLengthProblems(text.MinLength, text.MaxLength, prefix))
+                foreach (var problem in TextLengthProblems(text.MinLength, text.MaxLength, FormLimits.ShortTextMaxLength, capped: false, prefix))
                 {
                     yield return problem;
                 }
                 break;
             case LongTextInput text:
-                foreach (var problem in LabelProblems(text.Label, prefix))
-                {
-                    yield return problem;
-                }
-                foreach (var problem in TextLengthProblems(text.MinLength, text.MaxLength, prefix))
+                foreach (var problem in TextLengthProblems(text.MinLength, text.MaxLength, FormLimits.LongTextMaxLength, capped: false, prefix))
                 {
                     yield return problem;
                 }
                 break;
             case EmailInput email:
-                foreach (var problem in LabelProblems(email.Label, prefix))
-                {
-                    yield return problem;
-                }
-                foreach (var problem in TextLengthProblems(email.MinLength, email.MaxLength, prefix))
+                foreach (var problem in TextLengthProblems(email.MinLength, email.MaxLength, FormLimits.EmailMaxLength, capped: true, prefix))
                 {
                     yield return problem;
                 }
                 break;
             case PhoneInput phone:
-                foreach (var problem in LabelProblems(phone.Label, prefix))
-                {
-                    yield return problem;
-                }
-                foreach (var problem in TextLengthProblems(phone.MinLength, phone.MaxLength, prefix))
+                foreach (var problem in TextLengthProblems(phone.MinLength, phone.MaxLength, FormLimits.PhoneMaxLength, capped: true, prefix))
                 {
                     yield return problem;
                 }
                 break;
             case NumberInput number:
-                foreach (var problem in LabelProblems(number.Label, prefix))
-                {
-                    yield return problem;
-                }
                 if (number.Min is { } min && number.Max is { } max && min > max)
                 {
                     yield return Problem($"{prefix}/min",
@@ -147,10 +134,6 @@ public sealed class FormEntryValidator : IValidator<FormEntry>
                 }
                 break;
             case DateInput date:
-                foreach (var problem in LabelProblems(date.Label, prefix))
-                {
-                    yield return problem;
-                }
                 if (date.Min is { } earliest && date.Max is { } latest && earliest > latest)
                 {
                     yield return Problem($"{prefix}/min",
@@ -161,20 +144,12 @@ public sealed class FormEntryValidator : IValidator<FormEntry>
                 }
                 break;
             case ChoiceInput choice:
-                foreach (var problem in LabelProblems(choice.Label, prefix))
-                {
-                    yield return problem;
-                }
                 foreach (var problem in OptionProblems(choice.Options, prefix))
                 {
                     yield return problem;
                 }
                 break;
             case MultipleChoiceInput choices:
-                foreach (var problem in LabelProblems(choices.Label, prefix))
-                {
-                    yield return problem;
-                }
                 foreach (var problem in OptionProblems(choices.Options, prefix))
                 {
                     yield return problem;
@@ -184,14 +159,8 @@ public sealed class FormEntryValidator : IValidator<FormEntry>
                     yield return problem;
                 }
                 break;
-            case CheckboxInput checkbox:
-                foreach (var problem in LabelProblems(checkbox.Label, prefix))
-                {
-                    yield return problem;
-                }
-                break;
             case RichTextInput rich:
-                if (string.IsNullOrWhiteSpace(rich.Text.ToPlainText()))
+                if (rich.Text is not { } richText || string.IsNullOrWhiteSpace(richText.ToPlainText()))
                 {
                     yield return Problem($"{prefix}/text",
                         "The rich text is empty",
@@ -215,7 +184,7 @@ public sealed class FormEntryValidator : IValidator<FormEntry>
         }
     }
 
-    private static IEnumerable<ValidationProblem> TextLengthProblems(int? min, int? max, string prefix)
+    private static IEnumerable<ValidationProblem> TextLengthProblems(int? min, int? max, int builtInMax, bool capped, string prefix)
     {
         if (min is < 0)
         {
@@ -233,12 +202,23 @@ public sealed class FormEntryValidator : IValidator<FormEntry>
                 $"The longest length is {max!.Value.ToString(CultureInfo.InvariantCulture)}.",
                 "Enter 1 or more, or leave it empty to use the built-in limit.");
         }
-        if (min is { } least && max is { } most && least > most)
+        if (capped && max is { } over && over > builtInMax)
+        {
+            yield return Problem($"{prefix}/maxLength",
+                $"The longest length can't be more than {builtInMax}",
+                $"Den lengste lengden kan ikke være mer enn {builtInMax}",
+                $"The built-in limit for this input is {builtInMax} characters, and the longest length is {over.ToString(CultureInfo.InvariantCulture)}.",
+                $"Set the longest length to {builtInMax} or less, or leave it empty.");
+        }
+        var effective = capped
+            ? Math.Min(max is > 0 ? max.Value : builtInMax, builtInMax)
+            : max is > 0 ? max.Value : builtInMax;
+        if (min is { } least && least > effective)
         {
             yield return Problem($"{prefix}/minLength",
                 "The shortest length is longer than the longest",
                 "Den korteste lengden er lengre enn den lengste",
-                $"The shortest length is {least.ToString(CultureInfo.InvariantCulture)} and the longest is {most.ToString(CultureInfo.InvariantCulture)}.",
+                $"The shortest length is {least.ToString(CultureInfo.InvariantCulture)} and the longest is {effective.ToString(CultureInfo.InvariantCulture)}.",
                 "Lower the shortest length or raise the longest length.");
         }
     }
