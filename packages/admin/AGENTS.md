@@ -100,6 +100,7 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
 - **The caret** goes to the writing only through `askForCaret` (`editor/caret.ts`), which the person's next act ends. Never focus a text from something that loads. Flow: `stage`.
 - **A list on the stage** draws its filters with `ListPanel` (`components/ListPanel.tsx`), its search with `PanelSearch`, `ListFiltersButton` in its header and `NewInBar` in the bar.
   Lists of entries are `EntryList` (`pages/content`), with `listFilters` for what the address says. In a test, `sizeWindow(1440, 900)` has the panel open.
+- **An asset field's picker** (`editor/AssetPicker.tsx`) is the library's `AssetList` in a dialog with a `ShellContext` of its own, so the editor behind it stays mounted. An asset's file goes to the stage through `FileStageContext`.
 - **The Redirects view ([13](../../docs/spec/13-admin.md#redirects), [06](../../docs/spec/06-api.md#redirects)).** `redirects.list` and `redirects.check`
   (`Operations/Entries/Redirects.cs`) read redirect entries and route history together, and follow an address by the query engine's own answer
   (`QueryEngine.AnswerAsync`, which `ResolveAsync` shares): never work out a redirect a second time, here or in the admin. `pages/content/Redirects.tsx` takes the type list's place where the type has `redirects`,

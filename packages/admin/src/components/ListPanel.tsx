@@ -20,11 +20,13 @@ export interface ListPanelProps {
   onClear: () => void;
   /** How many the list shows, said as it changes; null while it is read. */
   count: string | null;
+  /** A panel with nothing else in it (the asset picker's): no way back to the site's pages. */
+  alone?: boolean;
   children: ReactNode;
 }
 
 /** The filters of the list on the stage, drawn in the panel while its page shows. */
-export function ListPanel({ name, active, onClear, count, children }: ListPanelProps) {
+export function ListPanel({ name, active, onClear, count, alone = false, children }: ListPanelProps) {
   const { t } = useI18n();
   const panel = useLentPanel("site");
   const { take, taken } = panel;
@@ -62,7 +64,7 @@ export function ListPanel({ name, active, onClear, count, children }: ListPanelP
       {taken ? (
         <section className="list-panel" aria-labelledby={TITLE} data-testid="list-panel">
           {/* Over the page the person opened the panel to search or filter: that comes first there. */}
-          {beside ? wayBack : null}
+          {beside && !alone ? wayBack : null}
           <div className="list-panel-head">
             <h2 id={TITLE} className="list-panel-title" tabIndex={-1}>
               {name}
@@ -87,7 +89,7 @@ export function ListPanel({ name, active, onClear, count, children }: ListPanelP
             ) : null}
           </div>
           {children}
-          {beside ? null : wayBack}
+          {beside || alone ? null : wayBack}
           <div className="list-panel-done">
             <Button variant="primary" onPress={panel.picked}>
               {t("list.showList")}
@@ -154,7 +156,7 @@ export function NothingMatches({ icon, title, onClear, text }: { icon: IconName;
               size="sm"
               onPress={() => {
                 // The button goes with the card: the focus goes to the page's heading.
-                const heading = root.current?.closest("main")?.querySelector<HTMLElement>("h1");
+                const heading = root.current?.closest("main, .asset-picker-stage")?.querySelector<HTMLElement>("h1");
                 onClear();
                 heading?.setAttribute("tabindex", "-1");
                 heading?.focus();

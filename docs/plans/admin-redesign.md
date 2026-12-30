@@ -93,7 +93,7 @@ Each step is one pull request, reviewed on its own.
 
 | Step | What | Needs |
 |---|---|---|
-| **D1** | Type lists, long sections and redirects on the stage, with their filters in the panel (done). Then media the same way, and the media picker is the library with **Use picture** in the bar | A2 |
+| **D1** | Type lists, long sections and redirects on the stage, with their filters in the panel; media the same way, and the media picker is the library with **Use picture** in the bar (done) | A2 |
 | **D2** | Statistics, People, System, the person's settings and the schema plan as plain documents with one heading, one width and one way back | A1 |
 | **D3** | A sweep: unused styles, strings and components out; accessibility, Norwegian and dark; the demonstration's scenes and their pins; the website's guides | all |
 

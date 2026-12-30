@@ -31,7 +31,7 @@ import type { CameFrom } from "../model/keptText.js";
 import { readAgain, useCarryOn } from "./carryOn.js";
 import { TakeBackDialog, type TakingBack } from "./TakeBackDialog.js";
 import { CheckpointDialog } from "./CheckpointDialog.js";
-import { FormContext, type ChangedFields, type TranslationView } from "./context.js";
+import { FileStageContext, FormContext, type ChangedFields, type TranslationView } from "./context.js";
 import { useCaretWish, writeAt } from "./caret.js";
 import { takeCreated } from "./created.js";
 import { decisionsOf } from "./decisions.js";
@@ -749,6 +749,7 @@ function Editor({
     type,
     target,
     readOnly,
+    takenBy: (lease.status === "takenOver" || lease.status === "other") && lease.holder ? holderName(lease.holder, t, adminClient) : null,
     announce,
     translation,
     checked,
@@ -791,6 +792,13 @@ function Editor({
   // Shows the form before a field in it is focused: on the stage already, or in the drawer (a hidden panel's inputs take no
   // focus; one the drawer hasn't drawn yet is looked for again).
   const formOnStage = ownStage === "document" || ownStage === "form";
+  const fileKey = ownStage === "file" ? fileField(type) : null;
+  const fileStage = useMemo(() => (fileKey === null ? null : { entry: target.entry, path: fileKey, place: frame.file }), [target.entry, fileKey, frame.file]);
+  // An asset's fields stand open beside its file: what a person opens it for. On a phone the file comes first.
+  const { show: showDrawer, beside: drawerBeside } = drawer;
+  useEffect(() => {
+    if (fileKey !== null && drawerBeside) showDrawer("fields");
+  }, [fileKey, drawerBeside, showDrawer]);
 
   // A field focused in the form outlines its regions in the preview.
   useEffect(() => {
@@ -1260,7 +1268,7 @@ function Editor({
 
   const holders = otherLeases.map((l, i) => ({ key: `${l.actor.id}|${l.actor.client ?? ""}|${i}`, name: holderName(l, t, adminClient), agent: throughAgent(l.actor, adminClient) }));
   const tabs: readonly TabItem<DrawerTab>[] = [
-    ...(frame.stage === "page" || frame.stage === null ? [{ id: "fields" as const, label: t("editor.tab.fields") }] : []),
+    ...(frame.stage === "page" || frame.stage === "file" || frame.stage === null ? [{ id: "fields" as const, label: t("editor.tab.fields") }] : []),
     { id: "problems", label: t("problems.title"), count: problems.length > 0 ? i18n.number(problems.length) : null },
     { id: "details", label: t("editor.details") },
     ...(mayHistory ? [{ id: "history" as const, label: t("history.open") }] : []),
@@ -1489,9 +1497,11 @@ function Editor({
               }}
             >
               <UnfinishedContext.Provider value={addUnfinished}>
-                <PublishedValues on={tools && formOnStage} target={target} sys={sys} type={type} shape={session.buffer.shape}>
-                  <ToolsInField when={!formOnStage}>{ownStage === "document" ? <WriteDocument type={type} /> : <FormSections fields={type.fields} owner={{ type: type.key }} />}</ToolsInField>
-                </PublishedValues>
+                <FileStageContext.Provider value={fileStage}>
+                  <PublishedValues on={tools && formOnStage} target={target} sys={sys} type={type} shape={session.buffer.shape}>
+                    <ToolsInField when={!formOnStage}>{ownStage === "document" ? <WriteDocument type={type} /> : <FormSections fields={type.fields} owner={{ type: type.key }} />}</ToolsInField>
+                  </PublishedValues>
+                </FileStageContext.Provider>
               </UnfinishedContext.Provider>
             </form>
           </div>
@@ -1635,6 +1645,10 @@ function useLatest<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) 
   return useCallback((...args: A) => ref.current(...args), []);
 }
 
+/** The field with an asset's file, or null for a type without one. */
+const fileField = (type: TypeDef) => (type.assetKind === null ? null : (type.fields.find((f) => f.kind === "blob")?.key ?? null));
+const hasFile = (type: TypeDef) => fileField(type) !== null;
+
 interface EntryStage {
   mode: EditorMode;
   modes: readonly EditorMode[];
@@ -1679,14 +1693,15 @@ function useStage({ asked, target, type, sys, openedIn, canWrite }: { asked: Edi
   const shows = undecided ? null : pages !== null && (type.hasRoute || usedOn.length > 0);
   const translates = canWrite && type.localized && target.locale !== null;
   const modes = useMemo((): readonly EditorMode[] => [...(shows !== false ? (["browse"] as const) : []), ...(canWrite ? (["edit"] as const) : []), ...(translates ? (["translate"] as const) : [])], [shows, canWrite, translates]);
-  // An asset opens on its form: its file, and the point its pictures are cropped around, are what it is about.
+  // An asset opens on its file: that, and the point its pictures are cropped around, are what it is about.
   const modeFor = (named: EditorMode | null): EditorMode => {
     const wanted = named ?? (type.assetKind === null ? "browse" : "edit");
     return modes.includes(wanted) ? wanted : canWrite ? "edit" : "browse";
   };
   const mode = modeFor(asked);
   const writes = opensInWriteMode(type);
-  const form = writes ? "document" : "form";
+  // An asset shows its file, with its fields in the drawer.
+  const form = hasFile(type) ? "file" : writes ? "document" : "form";
   const stage: StageView | null =
     mode === "translate" ? "form" : mode === "edit" && (writes || type.assetKind !== null) ? form : shows === null ? null : shows ? "page" : form;
   return { mode, modes, modeFor, stage, pages, usesLocale, noPreviewOn };
