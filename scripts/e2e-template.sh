@@ -50,7 +50,10 @@
 # 20180), the production servers' (5182, and 5183 for a stand-in CMS) and aronia dev's Postgres servers' (25432 to 25435, the dashboard's port
 # and 10252 to 10255: below 32768, where Linux takes the ports of outgoing connections from) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD,ASTRO}_PORT move them, and
 # ARONIA_E2E_TPL_{VOLUME,ASTRO_VOLUME,RAZOR_VOLUME,DEV_CONTAINER,ASTRO_CONTAINER,RAZOR_CONTAINER,BLOG_CONTAINER} name its volumes and containers. A part's
-# default ports are its own (from 6180 and 15180, a block of 10 each; on SQLite 100 higher). ARONIA_E2E_SKIP_TESTS=1 skips the project's
+# default ports are its own (from 6180 and 15180, a block of 10 each; on SQLite 100 higher). One run of a part at a time
+# runs on a machine (it waits for another on a flock in ARONIA_E2E_TPL_LOCK_DIR, default
+# ${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/aronia-e2e-template).
+# ARONIA_E2E_SKIP_TESTS=1 skips the project's
 # tests. ARONIA_E2E_TPL_PLAYWRIGHT is the folder playwright-core and headless Chromium are installed into once (default
 # ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright, shared with the other scripts). ARONIA_E2E_STORAGE=sqlite makes the projects with `--storage sqlite` and lets nothing start a container (podman and
 # docker on the PATH are stand-ins that refuse). ARONIA_E2E_UPDATE=1 writes the starters' skills, and the blog's manifest, back into the template when they changed. ARONIA_E2E_ASPIRE names
@@ -74,15 +77,36 @@ PARTS=(
   "blog-none     6 pass_blog:none"
   "package       7 pass_package"
 )
-SELECTED=() BLOCK=8
+SELECTED=() SELECTED_PARTS=() BLOCK=8
 for row in "${PARTS[@]}"; do
   read -r part block pass <<<"$row"
-  if [[ -z "$ONLY" || "$ONLY" == "$part" || ( "$ONLY" == blog && "$part" == blog-* ) ]]; then SELECTED+=("$pass"); fi
+  if [[ -z "$ONLY" || "$ONLY" == "$part" || ( "$ONLY" == blog && "$part" == blog-* ) ]]; then SELECTED+=("$pass"); SELECTED_PARTS+=("$part"); fi
   if [[ "$ONLY" == "$part" ]]; then BLOCK="$block"; fi
 done
 [[ ${#SELECTED[@]} -gt 0 ]] || { echo "ARONIA_E2E_TPL_ONLY is '$ONLY': blog or one of $(for row in "${PARTS[@]}"; do read -r part _ <<<"$row"; printf '%s ' "$part"; done)" >&2; exit 2; }
 # uses PATTERN: whether a pass this run selected matches it.
 uses() { local pass; for pass in "${SELECTED[@]}"; do [[ "$pass" == $1 ]] && return 0; done; return 1; }
+# One run of a part at a time over the whole machine: two worktrees' runs of the same part share its
+# containers, volumes and ports. A background holder keeps the lock descriptors until this script exits,
+# so the script closes them before starting any child, and no child (an Aspire helper, say) can keep the
+# lock after the run ends or is killed. The lock file stays (removing it could let a waiter and a new run
+# hold different files).
+LOCK_DIR="${ARONIA_E2E_TPL_LOCK_DIR:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/aronia-e2e-template}"
+mkdir -p "$LOCK_DIR"
+LOCK_FDS=()
+for part in "${SELECTED_PARTS[@]}"; do
+  exec {lock_fd}>"$LOCK_DIR/$part.lock"
+  if ! flock -n "$lock_fd"; then
+    echo "Waiting for another run of the $part part..."
+    flock "$lock_fd"
+  fi
+  LOCK_FDS+=("$lock_fd")
+done
+tail -f --pid=$$ /dev/null </dev/null >/dev/null 2>&1 &
+for lock_fd in "${LOCK_FDS[@]}"; do
+  eval "exec $lock_fd>&-"
+done
+unset lock_fd
 if [[ -z "$ONLY" ]]; then
   WORK="$ROOT/artifacts/e2e-template" PORT_BASE=5180 DASHBOARD_BASE=15180
 else
