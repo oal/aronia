@@ -9374,7 +9374,8 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await dialog.waitFor({ state: "detached", timeout: 15_000 }).catch(async () => fail(`asking for approval stopped: ${await dialog.innerText()}`));
   // She stays on the article, in its changeset, which says that it waits, with her message.
   const waiting = i.getByTestId("approval-note");
-  await seen(waiting.filter({ hasText: /Sent for approval .*An editor decides/ }), "nothing says that the article waits for an editor");
+  await seen(waiting.filter({ hasText: /Sent for approval .*can approve this\. You can go on editing meanwhile/ }), "nothing says who can approve the article");
+  if (/Nobody can approve/.test(await waiting.innerText())) fail(`the article has nobody to approve it: ${await waiting.innerText()}`);
   await seen(waiting.getByTestId("approval-comment").filter({ hasText: say }), "her message isn't there");
   if (!new URL(i.url()).pathname.endsWith(article)) fail(`after asking, she isn't on the article: ${i.url()}`);
   const changeset = new URL(i.url()).searchParams.get("changeset") ?? fail(`after asking, the article isn't open in its changeset: ${i.url()}`);
@@ -10513,7 +10514,7 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
         await page.goto(`${host}/admin/entries/${home}?locale=en`);
         await page.getByTestId("panel-tab-today").click();
         const row = page.locator(`.today-link[href*="${asked}"]`);
-        await page.getByTestId("today-section-editor").locator(row).filter({ hasText: "You asked for approval" }).waitFor({ timeout: 15_000 }).catch(() => fail(`${when}, Today doesn't list it under With an editor`));
+        await page.getByTestId("today-section-editor").locator(row).filter({ hasText: /Waiting for \S/ }).waitFor({ timeout: 15_000 }).catch(async () => fail(`${when}, Today doesn't say under With an editor who it waits for: ${await page.getByTestId("panel").innerText()}`));
         await page.waitForLoadState("networkidle").catch(() => {});
         want((await row.count()) === 1, `${when}, Today lists it more than once`);
         want((await count()) === before, `${when}, ${await count()} wait for the person, not ${before}`);
