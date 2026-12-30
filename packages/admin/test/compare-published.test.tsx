@@ -4,6 +4,7 @@
 // placeholders (created, unpublished), the drawer's field changes from entries.diff between the versions, Checked ticks bound
 // to the versions it published, a token the Query API calls outdated made again unasked (and said only if that fails too), and
 // the changeset's page listing its entries with Compare.
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -133,7 +134,7 @@ describe("comparing a published changeset", () => {
     const before = await iframeOf("before");
     const site = { postMessage: vi.fn() };
     Object.defineProperty(before, "contentWindow", { configurable: true, get: () => site });
-    act(() => void window.dispatchEvent(new MessageEvent("message", { data: { type: "aronia:ready", version: 2, path: "/garden-talk-in-april", features: ["compare"] }, origin: "https://www.example.com", source: site as unknown as Window })));
+    act(() => void window.dispatchEvent(new MessageEvent("message", { data: { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/garden-talk-in-april", features: ["compare"] }, origin: "https://www.example.com", source: site as unknown as Window })));
     const outlined = () => site.postMessage.mock.calls.map((c) => c[0] as { type: string; labels?: Record<string, string> }).filter((m) => m.type === "aronia:outline").at(-1);
     await waitFor(() => expect(outlined()?.labels?.[ids.gardenTalk]).toMatch(/^.+: Garden talk in March$/));
     // Only the selected entry is outlined; a page it created has no title before it and isn't outlined now.

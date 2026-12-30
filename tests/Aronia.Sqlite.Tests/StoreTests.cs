@@ -223,7 +223,7 @@ public sealed class StoreTests
         await using var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
         var plan = session.Db.List("""
             EXPLAIN QUERY PLAN SELECT ri.id FROM reference_index ri CROSS JOIN entries e ON e.id = ri.from_entry_id AND e.lifecycle = 'active'
-            WHERE ri.to_entry_id = $1 AND (ri.published OR ri.draft)
+            WHERE ri.to_entry_id = $1 AND (ri.published OR ri.draft OR ri.latest)
             ORDER BY ri.from_entry_id, ri.from_locale, ri.draft, coalesce(ri.from_changeset_id, '00000000-0000-0000-0000-000000000000'), ri.field_path, ri.id LIMIT 10
             """, r => r.GetString(3), Sql.Uuid(host.Home));
         Assert.Contains(plan, step => step.Contains("reference_index_to_page", StringComparison.Ordinal));

@@ -64,7 +64,7 @@ internal sealed partial class PostgresContentStore
                         case 4:
                             var reference = MapReference(r);
                             referrers.Add(reference);
-                            referrerSites[reference.FromEntryId] = r.GetText(10);
+                            referrerSites[reference.FromEntryId] = r.GetText(11);
                             break;
                         case 5: lastNumbers[(r.GetGuid(0), r.GetString(1))] = r.GetInt32(2); break;
                         case 6: var checkpoint = MapVersion(r); checkpoints[(checkpoint.EntryId, checkpoint.Locale)] = checkpoint; break;

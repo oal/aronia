@@ -1,96 +1,10 @@
-// Comparing two frames (M24, docs/spec/07-frontend.md#comparing-two-frames-m24): the `compare` feature's messages. The
+// Comparing two frames (M24, docs/spec/07-frontend.md#comparing-two-frames-m24): the `compare` feature's anchors. The
 // admin outlines a changeset's changed regions (`aronia:outline`), the page says where it is when the person scrolls it
 // (`aronia:scroll`), and the admin moves the other frame there (`aronia:scrollTo`). Anchors are regions' addresses, not
-// pixels: the two sides' pages differ in length. The overlay's side is in `bridge.ts`; the admin's in its
-// `editor/preview/link.ts`.
+// pixels: the two sides' pages differ in length. The messages are in `protocol.ts`, the overlay's side in `bridge.ts`.
 
 import { cleanSelectedText } from "./marks.js";
-
-/** How an outline is drawn: the after side's solid, the before side's dashed. */
-export type OutlineStyle = "solid" | "dashed";
-
-/** A changed block (or table row) inside a field's region: the field's path, a fingerprint of its text, and which match of that text it is (M24). */
-export interface OutlineBlock {
-  path: string;
-  text: string;
-  occurrence: number;
-}
-
-/**
- * An entry to outline: its regions at those paths (the changed ones), or all of its regions without `paths`; where it
- * has changed blocks, those inside the field's region (with `current` the index of the one being reviewed); and a
- * changed field or component (`currentPath`, e.g. `body[k:q]`) whose own regions are the current one when it has no
- * block fingerprint.
- */
-export interface OutlineEntry {
-  entry: string;
-  paths?: string[];
-  blocks?: OutlineBlock[];
-  current?: number;
-  currentPath?: string;
-}
-
-/**
- * Admin to preview (M24): outline these entries' regions, in this style, with one label per entry (`labels`, by entry id;
- * an entry without one gets none). The set replaces the last; an empty `entries` clears it. It is the admin's opt-in too:
- * the page says where it is (`aronia:scroll`) only once one came.
- */
-export interface OutlineMessage {
-  type: "aronia:outline";
-  version: number;
-  entries: OutlineEntry[];
-  style: OutlineStyle;
-  labels: Record<string, string>;
-}
-
-/**
- * A place on the page, by a region: its address, which of the regions with that address it is in document order
- * (`occurrence`, from 0), a short fingerprint of its text (`text`; null for a region holding others, as a rich-text field's
- * whole region does), where the reference line is from its top (`offset`, signed CSS pixels: negative while the region is
- * below the line, more than its height once it is above), and its height (`height`, CSS pixels).
- */
-export interface ScrollAnchor {
-  entry: string;
-  path: string;
-  occurrence: number;
-  text: string | null;
-  offset: number;
-  height: number;
-}
-
-/** Preview to admin (M24): where the page is after the person scrolled it: anchors, nearest first, and how far down it is (0 to 1). */
-export interface ScrollMessage {
-  type: "aronia:scroll";
-  version: number;
-  anchors: ScrollAnchor[];
-  ratio: number;
-}
-
-/**
- * Admin to preview (M24): put the reference line where the other frame's is, by the anchors this page shares with it
- * (`lineTarget`), else at the ratio, at once. With `entry`, bring that entry's first outlined region (else its first region)
- * into view instead, and stay put when the page has none.
- */
-export interface ScrollToMessage {
-  type: "aronia:scrollTo";
-  version: number;
-  anchors: ScrollAnchor[];
-  ratio: number;
-  entry?: string;
-  /** A field of `entry` to bring into view (else its first outlined region), M24. */
-  path?: string;
-  /** A changed block (or table row) to bring into view, by its text inside the field's region; falls back to the field's region. */
-  block?: OutlineBlock;
-}
-
-/** How many anchors a message carries at most (more are ignored). */
-export const MAX_ANCHORS = 24;
-
-/** How many changed blocks one outline entry (or a scroll-to) may name (more are ignored). */
-export const MAX_BLOCKS = 64;
-
-/** How long a fingerprint of a region's text is, at most. */
-export const FINGERPRINT_LENGTH = 64;
+import { FINGERPRINT_LENGTH, MAX_ANCHORS, type ScrollAnchor } from "./protocol.js";
 
 /** How far down the viewport the reference line is (clear of sticky headers). */
 export const REFERENCE_LINE = 0.3;
@@ -108,8 +22,6 @@ export const SETTLE_MS = 1000;
 export function fingerprint(text: string): string {
   return cleanSelectedText(text).replace(/\s+/g, " ").trim().slice(0, FINGERPRINT_LENGTH);
 }
-
-const clamp = (n: number) => Math.min(1, Math.max(0, n));
 
 /** A region of the page as the overlay measures it: its anchor's address and text, its top (from the viewport's top) and height, in CSS pixels. */
 export interface PlacedRegion {
@@ -201,90 +113,4 @@ export function lineTarget(anchors: readonly ScrollAnchor[], regions: readonly P
   if (p !== undefined) return p.at - p.lead;
   if (q !== undefined) return q.at - q.lead;
   return null;
-}
-
-function readAnchor(value: unknown): ScrollAnchor | null {
-  if (typeof value !== "object" || value === null) return null;
-  const { entry, path, occurrence, text, offset, height } = value as Partial<Record<keyof ScrollAnchor, unknown>>;
-  if (typeof entry !== "string" || typeof path !== "string" || entry.length === 0 || path.length === 0) return null;
-  if (typeof occurrence !== "number" || !Number.isInteger(occurrence) || occurrence < 0) return null;
-  if (typeof offset !== "number" || !Number.isFinite(offset)) return null;
-  if (height !== undefined && (typeof height !== "number" || !Number.isFinite(height) || height < 0)) return null;
-  if (text !== null && text !== undefined && typeof text !== "string") return null;
-  return { entry, path, occurrence, text: typeof text === "string" && text.length > 0 ? text.slice(0, FINGERPRINT_LENGTH) : null, offset, height: typeof height === "number" ? height : 0 };
-}
-
-function readPosition(m: { anchors?: unknown; ratio?: unknown }): { anchors: ScrollAnchor[]; ratio: number } | null {
-  if (!Array.isArray(m.anchors) || typeof m.ratio !== "number" || !Number.isFinite(m.ratio)) return null;
-  const anchors = m.anchors.slice(0, MAX_ANCHORS).map(readAnchor);
-  if (anchors.some((a) => a === null)) return null;
-  return { anchors: anchors as ScrollAnchor[], ratio: clamp(m.ratio) };
-}
-
-function readBlock(value: unknown): OutlineBlock | null {
-  if (typeof value !== "object" || value === null) return null;
-  const { path, text, occurrence } = value as Partial<Record<keyof OutlineBlock, unknown>>;
-  if (typeof path !== "string" || path.length === 0) return null;
-  if (typeof text !== "string" || text.length === 0 || text.length > FINGERPRINT_LENGTH) return null;
-  if (typeof occurrence !== "number" || !Number.isInteger(occurrence) || occurrence < 0) return null;
-  return { path, text, occurrence };
-}
-
-/** Reads an outline message: null for anything else, or another version of the protocol. */
-export function readOutline(data: unknown, version: number): OutlineMessage | null {
-  if (typeof data !== "object" || data === null) return null;
-  const m = data as { type?: unknown; version?: unknown; entries?: unknown; style?: unknown; labels?: unknown };
-  if (m.type !== "aronia:outline" || m.version !== version || !Array.isArray(m.entries)) return null;
-  const entries: OutlineEntry[] = [];
-  for (const item of m.entries) {
-    if (typeof item !== "object" || item === null) return null;
-    const { entry, paths, blocks: rawBlocks, current, currentPath } = item as { entry?: unknown; paths?: unknown; blocks?: unknown; current?: unknown; currentPath?: unknown };
-    if (typeof entry !== "string" || entry.length === 0) return null;
-    const entryOut: OutlineEntry = { entry };
-    if (paths !== undefined) {
-      if (!Array.isArray(paths) || !paths.every((p): p is string => typeof p === "string" && p.length > 0)) return null;
-      entryOut.paths = paths;
-    }
-    if (rawBlocks !== undefined) {
-      if (!Array.isArray(rawBlocks)) return null;
-      const read = rawBlocks.slice(0, MAX_BLOCKS).map(readBlock);
-      if (read.some((b) => b === null)) return null;
-      entryOut.blocks = read as OutlineBlock[];
-      if (current !== undefined) {
-        if (typeof current !== "number" || !Number.isInteger(current) || current < 0) return null;
-        if (current < entryOut.blocks.length) entryOut.current = current;
-      }
-    } else if (current !== undefined) return null;
-    if (currentPath !== undefined) {
-      if (typeof currentPath !== "string" || currentPath.length === 0) return null;
-      entryOut.currentPath = currentPath;
-    }
-    entries.push(entryOut);
-  }
-  const labels: Record<string, string> = {};
-  if (typeof m.labels === "object" && m.labels !== null) {
-    for (const [entry, label] of Object.entries(m.labels)) if (typeof label === "string") labels[entry] = label;
-  }
-  return { type: "aronia:outline", version, entries, style: m.style === "dashed" ? "dashed" : "solid", labels };
-}
-
-/** Reads a scroll-to message (admin to preview): null for anything else, or another version of the protocol. */
-export function readScrollTo(data: unknown, version: number): ScrollToMessage | null {
-  if (typeof data !== "object" || data === null) return null;
-  const m = data as { type?: unknown; version?: unknown; anchors?: unknown; ratio?: unknown; entry?: unknown; path?: unknown; block?: unknown };
-  if (m.type !== "aronia:scrollTo" || m.version !== version) return null;
-  const position = readPosition(m);
-  if (position === null) return null;
-  const out: ScrollToMessage = { type: "aronia:scrollTo", version, ...position };
-  if (typeof m.entry === "string" && m.entry.length > 0) out.entry = m.entry;
-  if (m.path !== undefined) {
-    if (typeof m.path !== "string" || m.path.length === 0) return null;
-    out.path = m.path;
-  }
-  if (m.block !== undefined) {
-    const block = readBlock(m.block);
-    if (block === null) return null;
-    out.block = block;
-  }
-  return out;
 }

@@ -46,11 +46,11 @@ done
 CI runs the same, plus the end-to-end scripts in `scripts/`. Locally, use the shared gate rather than a gate script of your own. All worktrees of a
 clone share its queue and the passes it keeps.
 
-- **For a branch:** run targeted tests while working, then `scripts/gate.sh` once on your committed branch. This is the quick check: build, unit
-  tests, the suites on SQLite and `pnpm test`, by the files you changed. Reviewers read its result with `scripts/gate.sh --plan` and run only their
-  own probing tests.
+- **For a branch:** build the solution and run the tests of what you changed. A branch needs no gate before its review, and reviewers run only their own
+  probing tests.
 - **Before merging:** approved branches are merged together into a `gate/<name>` branch, which gets the full gate once (`scripts/gate.sh --full`): every suite on
-  both storages, the timing tests and the end-to-end scripts of the changed paths. It runs on `main`, `gate/*` and `release/*` branches only, one at a time.
+  both storages, the timing tests and the end-to-end scripts of the changed paths. It runs on `main`, `gate/*` and `release/*` branches only, one at a time. After a fix in
+  that branch, `scripts/gate.sh` is a quicker check: build, unit tests, the suites on SQLite and `pnpm test`, by the changed files.
 - **Nightly on `main`:** `scripts/gate.sh --nightly`. **For a release:** `scripts/gate.sh --all` and benchy.
 
 Say in the pull request what you ran.

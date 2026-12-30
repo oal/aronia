@@ -1,5 +1,8 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Aronia.Jobs;
 using Aronia.Storage;
 using Aronia.TestStorage;
@@ -343,7 +346,8 @@ public sealed class JobLoopTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null, bool quickScheduled = false, bool scheduledBlocking = false)
+    private static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null, bool quickScheduled = false, bool scheduledBlocking = false,
+        ILoggerProvider? logs = null)
     {
         var settings = new Dictionary<string, string?>
         {
@@ -371,6 +375,10 @@ public sealed class JobLoopTests
                 cms.AddJob<LoopScheduledBlockingJob>();
             }
             cms.Services.AddSingleton<JobLoopProbe>();
+            if (logs is not null)
+            {
+                cms.Services.AddSingleton(logs);
+            }
         }, configuration: settings);
     }
 
@@ -699,6 +707,66 @@ public sealed class JobLoopTests
 
         Assert.Equal(1, await scheduler.RunPendingAsync(Ct));
         Assert.True(woken.IsCompleted);
+    }
+
+    private static async Task PollAsync(Func<bool> condition, string what)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, $"The jobs loop didn't reach: {what}.");
+            await Task.Delay(20, Ct);
+        }
+    }
+
+    [Fact]
+    public async Task Runs_whose_outcome_cant_be_written_hold_up_a_queued_run_for_one_interval_at_most()
+    {
+        const int Runs = 4;
+        using var logs = new CapturingLoggerProvider();
+        int Failures() => logs.Entries.Count(e => e.Level == LogLevel.Error && e.Message.StartsWith("The jobs loop failed", StringComparison.Ordinal));
+        await using var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Jobs:MaxConcurrent"] = "4", ["Aronia:Jobs:Interval"] = "00:00:10" }, logs: logs);
+        var probe = host.Services.GetRequiredService<JobLoopProbe>();
+        var queue = host.Services.GetRequiredService<IJobQueue>();
+        // The blocking job's runs can start, but not end: writing their outcome fails, and so does writing that they failed.
+        await Database.ExecuteAsync(host, TestDb.Either("""
+            CREATE FUNCTION aronia.test_fail_finish() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF OLD.job = 'test.loop.blocking' AND OLD.state = 'running' THEN RAISE EXCEPTION 'outcome refused'; END IF;
+                RETURN NEW;
+            END $$;
+            CREATE TRIGGER test_fail_finish BEFORE UPDATE ON aronia.job_runs FOR EACH ROW EXECUTE FUNCTION aronia.test_fail_finish();
+            """, """
+            CREATE TRIGGER test_fail_finish BEFORE UPDATE ON job_runs WHEN OLD.job = 'test.loop.blocking' AND OLD.state = 'running'
+            BEGIN SELECT RAISE(ABORT, 'outcome refused'); END;
+            """));
+        // A run's activity stops as the run ends, after its last write failed.
+        var over = new ConcurrentDictionary<string, bool>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Aronia.Workers",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity => over[(string)activity.GetTagItem("aronia.job.run")!] = true,
+        };
+        ActivitySource.AddActivityListener(listener);
+        var blocked = new List<Guid>();
+        for (var i = 0; i < Runs; i++)
+        {
+            blocked.Add((await queue.QueueAsync<LoopBlockingJob>(new JobQueueOptions { ConcurrencyKey = $"run{i}" }, Ct)).Run);
+        }
+        await probe.WaitForAsync(() => probe.Started.Count == Runs, "the runs to start", Ct);
+
+        probe.ReleaseAll();
+        await PollAsync(() => blocked.All(id => over.ContainsKey(id.ToString())) && Failures() > 0, "every run over and a failed pass");
+        var quick = await queue.QueueAsync<LoopQuickJob>(ct: Ct);
+        // One interval, in steps and with half of one to spare, since the loop may begin its wait a moment after it logs.
+        for (var i = 0; i < 15 && !probe.Ended.Contains(quick.Run); i++)
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(20, Ct);
+        }
+        await probe.WaitForAsync(() => probe.Ended.Contains(quick.Run), "the quick run to finish within an interval", Ct);
+        await PollAsync(() => Failures() == Runs, "each run's failure logged");
     }
 
     [Fact]
