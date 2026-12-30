@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Content;
 using Aronia.Operations.Runs;
 using Aronia.Plans;
 using Aronia.Testing;
@@ -111,7 +112,30 @@ public sealed class PlanRunAbandonTests
         Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE created_in = $1", changeset);
 
     [Fact]
-    public async Task A_changed_plan_applied_while_the_failed_runs_changeset_is_open_names_that_changeset()
+    public async Task A_changed_plan_applied_while_the_failed_runs_changeset_is_open_replaces_it()
+    {
+        await using var host = await StartAsync();
+        await Routes.PageAsync(host, "home");
+        var failed = await RunAsync(host, Plan(broken: 10, publish: false));
+        Assert.Equal("failed", (string?)failed["state"]);
+        var first = Guid.Parse((string)failed["changeset"]!);
+        Assert.True(await CreatedInAsync(host, first) > 0);
+
+        // The fixed plan is another plan: it replaces the untouched changeset of the failed run, so it applies from
+        // step 0 in its own changeset, and nothing is left in the abandoned one.
+        var fixedRun = await RunAsync(host, Plan(broken: null, publish: false));
+        Assert.Equal("succeeded", (string?)fixedRun["state"]);
+        var second = Guid.Parse((string)fixedRun["changeset"]!);
+        Assert.NotEqual(first, second);
+        Assert.Equal("abandoned", await Database.ScalarTextAsync(host, "SELECT state FROM aronia.changesets WHERE id = $1", first));
+        Assert.Equal(0, await CreatedInAsync(host, first));
+        Assert.Equal(12, await CreatedInAsync(host, second));
+        Assert.Equal(0, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.entries e JOIN aronia.changesets c ON c.id = e.created_in WHERE c.state IN ('abandoned', 'published')"));
+    }
+
+    [Fact]
+    public async Task A_changed_plan_is_refused_when_the_failed_runs_changeset_was_edited_and_leaves_no_empty_changeset()
     {
         await using var host = await StartAsync();
         await Routes.PageAsync(host, "home");
@@ -119,8 +143,19 @@ public sealed class PlanRunAbandonTests
         Assert.Equal("failed", (string?)failed["state"]);
         var first = Guid.Parse((string)failed["changeset"]!);
 
-        // The fixed plan is another plan: a new run into a new changeset, whose first step meets an entry the first
-        // changeset made. It is refused by that changeset, never as an entry that doesn't exist.
+        // Someone edits the failed run's changeset after it failed, so it is no longer the plan's untouched output.
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        var article = DeterministicId.Create(Seed, "article-0");
+        await host.ExecuteAsync(new Aronia.Operations.Entries.UpdateEntry
+        {
+            Entry = new EntryRef(article),
+            Locale = "en",
+            Changeset = first,
+            Set = new JsonObject { ["heading"] = "Edited by hand" },
+        });
+
+        // The fixed plan is refused by that changeset, never as an entry that doesn't exist, and the empty changeset
+        // its refused run made is removed.
         var refused = await RunAsync(host, Plan(broken: null, publish: false));
         Assert.Equal("failed", (string?)refused["state"]);
         var problem = refused["problem"]!;
@@ -128,13 +163,15 @@ public sealed class PlanRunAbandonTests
         Assert.Equal(first.ToString(), (string?)problem["extensions"]!["changeset"]);
         Assert.StartsWith("Step 0 (create 'article-0')", (string?)problem["detail"], StringComparison.Ordinal);
         Assert.Contains($"changeset.id: \"{first}\"", (string?)problem["hint"], StringComparison.Ordinal);
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.changesets"));
+        Assert.Equal("open", await Database.ScalarTextAsync(host, "SELECT state FROM aronia.changesets WHERE id = $1", first));
 
-        // Abandoning the first changeset clears the way: applying the fixed plan again resumes its run.
+        // Abandoning the first changeset clears the way: the next apply starts a new run.
         await AbandonAsync(host, first);
         Assert.Equal(0, await CreatedInAsync(host, first));
-        var resumed = await RunAsync(host, Plan(broken: null, publish: false));
-        Assert.Equal((string?)refused["id"], (string?)resumed["id"]);
-        Assert.True("succeeded" == (string?)resumed["state"], resumed.ToJsonString());
+        var again = await RunAsync(host, Plan(broken: null, publish: false));
+        Assert.NotEqual((string?)refused["id"], (string?)again["id"]);
+        Assert.Equal("succeeded", (string?)again["state"]);
         Assert.Equal(0, await Database.ScalarAsync(host,
             "SELECT count(*) FROM aronia.entries e JOIN aronia.changesets c ON c.id = e.created_in WHERE c.state IN ('abandoned', 'published')"));
     }

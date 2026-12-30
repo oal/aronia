@@ -27,4 +27,14 @@ This amends principle 5 ("a dry run is the real run, rolled back") for large pla
   exactly what publishing will do. `publish: true` in the plan publishes it after validation.
 - A failed run leaves the changeset partially applied, never published. The run reports the last applied step,
   and applying the plan again continues from there.
+- A run refused with a problem that wrote nothing removes the changeset it made, with a `changeset.abandoned`
+  event, so a refused run leaves none behind; if recording the failure is refused (as when its actor was disabled or
+  its token revoked), the changeset stays so the plan resumes. A cancelled run, a run given up as `runInterrupted`
+  and an unexpected internal error keep theirs. A corrected plan applied over the untouched changeset of a failed or cancelled run of the
+  same actor replaces it: the changeset is abandoned first, and the plan applies from step 0 in its own. It is
+  abandoned rather than reused because a key or field dropped in the correction would otherwise stay in the
+  changeset and be published. Only that actor's own plan output goes: the changeset is open at version 1, that actor
+  is its only author, it has no live lease or saved version, no queued or running run names it, and nothing in it is
+  newer than the run's end. Anything else keeps the changeset, and a plan colliding with it is refused with
+  `entryInAnotherChangeset`.
 - Content migrations follow the same rules, since they build their changes with the same plan builder.
