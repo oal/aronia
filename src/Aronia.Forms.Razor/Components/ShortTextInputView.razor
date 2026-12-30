@@ -1,9 +1,9 @@
 @inherits FormInputView<ShortTextInput>
-<label for="@InputId">@Value.Label</label>
+<label for="@InputId">@Value.Label @if (Value.Required) {<span class="aronia-form-required" aria-hidden="true">@RequiredIndicator</span>}</label>
 @if (HelpId is not null)
 {
     <p id="@HelpId" class="aronia-form-help">@Value.HelpText</p>
 }
 <input type="text" id="@InputId" name="@InputName" value="@Text" autocomplete="@Autocomplete"
        minlength="@Value.MinLength" maxlength="@Value.MaxLength" required="@Value.Required"
-       aria-required="@Required" aria-invalid="@Invalid" aria-describedby="@DescribedBy" />
+       aria-invalid="@Invalid" aria-describedby="@DescribedBy" />

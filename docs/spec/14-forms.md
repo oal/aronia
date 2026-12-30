@@ -1,0 +1,117 @@
+# 14 Forms
+
+The contract between a page's form and the site, and how Razor draws and sends it. The CMS keeps submissions in `Aronia.Forms`; what is stored, the admin's inbox and the email are in [10 Platform](10-platform.md#forms).
+
+## Forms
+
+There are two kinds of forms, for different things:
+
+- **An editor's form** is a `FormEntry` of the optional `Aronia.Forms` package, built in the admin without a deploy. Front-end components draw it, and it posts to `/__aronia/form` on the site. Its page stays cacheable and it has no antiforgery token. Razor sites add `Aronia.Forms.Razor` (`AddRazorForms()`): `<FormView Value="Entry.Form" />` draws it with a view per input (`FormInputView<T>`). A site replaces one input's view or the whole form with its own markup. A form that isn't live draws nothing.
+- **An ordinary endpoint's form** is for typed input for business logic. It posts to the app's own endpoint with an antiforgery token, so the page is `no-store`; put it on a page of its own read a lot. It never posts to `/__aronia/form`.
+
+The contract for sending is written for every front end (Razor now, the JavaScript front ends later). `tests/fixtures/forms` holds its cases: `bodies.json`, `origin.json`, `answers.json` and `messages.json`.
+
+### Address and origin
+
+- The address is `POST /__aronia/form` on the site's own origin. A script sends `application/json`; a plain form sends `application/x-www-form-urlencoded`.
+- Every answer to a post is `Cache-Control: no-store`. `GET` is `405` with `Allow: POST`.
+- The same-origin rule is `PreviewRules.IsSameOriginPost`: a sent `Sec-Fetch-Site` must be `same-origin`; else a sent `Origin` must name the request's host or the first `X-Forwarded-Host`; with neither it is a non-browser client and is allowed. Another origin is `403`.
+- A body that is neither `application/json` nor, for a plain form post, `application/x-www-form-urlencoded` is `415`.
+
+### Body
+
+A JSON body is `{"id","form","locale","page","instance","answers","hidden"?,"previewToken"?}`:
+
+- `id`: the submission's UUID, made by the browser with JavaScript and reused on a retry. Without JavaScript the cached page holds none, so the site makes one for each post, and someone who posts twice sends twice.
+- `form`: the form entry's UUID.
+- `locale`: the language the page is in.
+- `page`: the form's same-site path. It is where a plain form goes back to.
+- `instance`: the form's place on the page. Absent or empty counts as the first form, `0`. It is a string such as `0`, `1`.
+- `answers`: an object mapping an input key to a string or a list of strings. An absent answer is no value, an empty one is the empty string, and a checkbox is `true` or `on`. Repeated values become a list.
+- `hidden`: the honeypot. Any non-blank value marks suspected spam.
+- `previewToken`: reads that preview and stores and sends nothing. With a preview cookie the site takes the resolved preview's token and nothing else from the cookie.
+
+A plain form post sends hidden fields `form`, `locale`, `page` and `instance`, repeated fields named `answers[<key>]` for the answers, and `hidden` for the honeypot. Without `id` the site makes one for each post.
+
+One id stores one submission: a repeat for the same site and form gets the first result. Answers to removed inputs are dropped and the form as published now is used.
+
+### Limits
+
+The limits are the CMS endpoint's, over shared code:
+
+- 256 KiB of body, else `413`.
+- `site` and `locale` at most 100 characters, `hidden` at most 10 000, `previewToken` at most 1 000.
+- `page` is shortened to 2 048 characters for spam checks.
+- Answer keys are 1 to 200 characters without NUL or unpaired surrogates.
+- Every answer has the `FormLimits` of `Aronia.Forms`: at most 200 values of at most 20 000 UTF-16 code units each, and the input's own limits.
+
+A malformed body is `400`. A posted value is never repeated in a problem. No answer or visitor address is in any log, exception, metric or trace, on the CMS's side or the site's.
+
+### What the site adds
+
+The site adds these, never the visitor:
+
+- The site, from the request's host name.
+- The visitor's groups, from the site's sign-in hook (`RazorSiteOptions.VisitorGroups`). A site-only host forwards them in `Aronia-Visitor-Groups`; an empty list is `signedIn`. Without that header the visitor counts as not signed in. A hidden test of the hook's groups decides which forms are visible.
+- The visitor's address, in `Aronia-Visitor-Address`, for the rate limit and a spam check only. It is `HttpContext.Connection.RemoteIpAddress` after the host's forwarded headers, never a header the visitor sent, and it is never logged or stored. A made-up `X-Forwarded-For` or `Forwarded` changes neither whom a post counts against nor which form is read.
+
+### Answers
+
+| Answer | With JavaScript (`application/json`) | Without JavaScript (plain form post) |
+|---|---|---|
+| Sent | `200` `{"status":"sent","successMessage":"…","successPage":"/path" \| null}`: the message in the form's place, or the page to go to | `303` to `successPage`, or to `page` with the sent cookie and a fresh query parameter, which shows the message |
+| Problems | `422` `{"status":"problems","problems":{"<inputKey>":"<message>"}}`, shown in the form with the answers kept | the posted page again, `422`, with the errors, the answers and an error summary that takes focus |
+| Too many | `429` `{"status":"retry","message":"<FormMessages.TryAgain>"}`, answers kept | `429` (the rate limit is taken before the body, so there is no page to draw), or the posted page again with `429` and `TryAgain` when the CMS refused a site-only forward |
+| The CMS didn't answer | `503` `{"status":"retry","message":"<FormMessages.TryAgain>"}`, answers kept | the posted page again, `503`, with `TryAgain` and the answers kept |
+| Unavailable | `404` `{"status":"unavailable"}` | `404` |
+| Bad body or media type | `400` or `415` `{"status":"error"}` | `400` or `415` |
+| Another origin | `403` `{"status":"error"}` | `403` |
+| Not a post | `405` with `Allow: POST` | `405` with `Allow: POST` |
+| Too large | `413` `{"status":"error"}` | `413` |
+
+Messages that the site writes itself come from `FormMessages`: English and Norwegian are built in, and a site adds languages with `FormsOptions.AddMessages`. The texts are `Required`, `OneValue`, `TooManyValues`, `TooShort`, `TooLong`, `Email`, `Phone`, `Number`, `NumberRange`, `NumberMin`, `NumberMax`, `Date`, `DateRange`, `DateMin`, `DateMax`, `Choice`, `Choices`, `TooFewChoices`, `TooManyChoices`, `Checkbox`, `Sent`, `InvalidCharacters`, `ErrorSummary`, `TryAgain`, `Preview` and `RequiredIndicator`.
+
+### The page cache and the message
+
+- A page with a form is still served from the page cache, and no visitor may ever see another's answers, errors or message.
+- Every answer to a post, and the page shown after a `303`, is `no-store` and is never kept.
+- The page finds out that a form was sent from the cookie `aronia_form_sent`, whose value is `<formId>:<instance>`. The cookie lasts a minute (`Max-Age=60`), is `HttpOnly`, `SameSite=Lax`, `Path=/` and `Secure` on HTTPS, and names only the form and its place. The message is never taken from the address.
+- A request with the `aronia_form_sent` cookie, or with the form's query parameter, is never answered from the page cache and is `no-store`. `Vary: Cookie` is not the answer: it would keep every page with a form out of a shared cache for everyone with any cookie.
+- The `303` to the form's own page adds the query parameter `aronia_form=<random>` with a new random value for every post, so a cache in front of the site has no entry for that address. The message still comes from the cookie alone: an address that someone shares shows only the form. A page asked for with the parameter is `no-store`, is not kept by the page cache, and its canonical address is without the parameter. `forms.js` doesn't need it, since it shows the message in place.
+- Where the visitor goes back to is the posted `page` or `successPage`, accepted only as a same-site path: one leading `/`, no `//`, backslash, control character or dot segment. It can never become an open redirect. A `422` page is the page the form is on.
+
+### Two forms on one page
+
+Each form gets an instance in render order (`0`, `1`, …). Input ids include the form's id, its instance and the input's place, so two forms or the same form twice have unique ids. A `422` page puts the answers and errors on the posted instance only.
+
+### Accessibility and appearance
+
+- Every control has a label, the matching input type and an `autocomplete` hint. A required input has the HTML `required` attribute, and its label, a choice group's legend and a checkbox label also show the text of `FormMessages.RequiredIndicator` (`Required`, `Må fylles ut`) in an element with the class `aronia-form-required`. That element is `aria-hidden="true"`, so a screen reader doesn't hear required twice.
+- `aria-describedby` names the help text and the error text, and is left out when there are neither. Every control that states one value has `aria-invalid="true"` on an error. For radio buttons and several checkboxes the fieldset carries the help text, the error text and `aria-invalid` for the group.
+- An error summary comes before the inputs, links each error to its control, and takes focus. Errors are also written beside their inputs.
+- The honeypot is out of the way of screen readers, keyboards and password managers: its wrapper is `hidden` and `aria-hidden="true"`, and its input has `tabindex="-1"`, `autocomplete="off"` and `aria-hidden="true"`.
+- Components are unstyled. Every element carries semantic classes such as `aronia-form`, `aronia-form-form`, `aronia-form-field`, `aronia-form-required`, `aronia-form-help`, `aronia-form-error`, `aronia-form-errors`, `aronia-form-notice`, `aronia-form-sent`, `aronia-form-preview` and `aronia-form-protection`.
+- `forms.js` is one external module at `/__aronia/forms.js?v=<hash>`. Nothing needs an inline script, and the page works fully without JavaScript. The script listens for `submit` on the document, so a form added later works too. It reads the form's `action` attribute, makes a submission UUID, reuses it for retries, clears it after a success so that going back and sending again makes a new submission, shows `422` problems in the form (fieldset for groups), asks to try again on `429`, `503` or a network failure, and puts the message in the form's place or goes to `successPage`.
+
+### Razor
+
+`Aronia.Forms.Razor` is added with `cms.AddRazorForms()`, which also calls `cms.AddForms()` when needed, registers the package's component views through `AddComponentViews`, and maps the site's two addresses:
+
+- `POST /__aronia/form` (in `FormEndpoint`).
+- `GET /__aronia/forms.js` (one cached file with a hash in its address).
+
+A page template includes the form's reference and draws it:
+
+```razor
+@attribute [Include(nameof(LandingPage.Form))]
+<FormView Value="Entry.Form" />
+```
+
+`FormView` takes a `Ref<FormEntry>?`. A form that isn't live draws nothing. A form drawn on a host that isn't the site's own still accepts its own posts, as long as the host draws the page.
+
+A site's own input record gets a view by inheriting `FormInputView<T>`, where `T` is its `IFormInput` record. `FormInputView<T>` gives the form context, ids, names, the answer and the error. A site's view for a built-in input type replaces the package's. A site can also replace the whole form by writing its own markup instead of `<FormView>`.
+
+- With the CMS in the same host, the endpoint calls `FormSubmissions.SubmitAsync` directly. The site takes the `forms` rate limit after the same-origin check and before reading the body, with the visitor's network from the connection and a shared key for the site.
+- On a site-only host (`Aronia:Roles=site`) it forwards to the CMS's `/api/authoring/v1/forms/submit` with a service token whose scope is `forms:submit`, waits at most ten seconds, and sends the visitor's address and groups in `Aronia-Visitor-Address` and `Aronia-Visitor-Groups`. Configure it with `Aronia:Forms:Forward:Url`, `:Token` and optional `:Timeout` (default and maximum 10 seconds), or `cms.AddRazorForms(options => ...)`.
+- A Razor site with `AddForms()` and no `AddRazorForms()` is warned at startup, naming `Aronia.Forms.Razor`.
+- In a preview the form says so (`FormMessages.Preview`), checks every answer and stores and sends nothing.

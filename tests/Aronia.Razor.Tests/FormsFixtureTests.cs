@@ -5,7 +5,9 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Aronia.Forms;
 using Aronia.Forms.Razor;
+using Aronia.AspNetCore;
 using Aronia.Problems;
+using Aronia.RateLimits;
 using Aronia.Razor;
 
 namespace Aronia.Razor.Tests;
@@ -114,7 +116,22 @@ public sealed class FormsFixtureTests
         foreach (var (kind, outcome, status) in values)
         {
             Assert.Contains(kind, new[] { "json", "html" });
-            Assert.True(status is 200 or 303 or 400 or 403 or 404 or 413 or 422 or 429 or 503, $"{kind} {outcome}: {status}");
+            Assert.True(status is 200 or 303 or 400 or 403 or 404 or 405 or 413 or 415 or 422 or 429 or 503, $"{kind} {outcome}: {status}");
         }
+        var query = fixture["sentQuery"]!.AsObject();
+        Assert.Equal(FormSentQuery.Name, (string?)query["name"]);
+        Assert.True((bool)query["noStore"]!);
+        Assert.True((bool)query["bypassesPageCache"]!);
+        Assert.True((bool)query["canonicalWithoutParameter"]!);
+        Assert.True((bool)query["messageFromCookieAlone"]!);
+    }
+
+    [Fact]
+    public void Package_types_that_need_not_be_public_are_internal()
+    {
+        Assert.False(typeof(ISiteRoute).IsPublic);
+        Assert.False(typeof(IPageCacheBypass).IsPublic);
+        Assert.False(typeof(RateLimiting).GetMethod("WriteHeaders", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!.IsPublic);
+        Assert.False(typeof(FormRateLimit).IsPublic);
     }
 }

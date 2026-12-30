@@ -73,6 +73,12 @@ function controlsOf(field: HTMLElement): HTMLElement[] {
   return Array.from(field.querySelectorAll<HTMLElement>("input:not([type=hidden]), textarea, select"));
 }
 
+/** A choice group's fieldset carries its help and error text; a single control carries its own. */
+function describedOf(field: HTMLElement): HTMLElement[] {
+  const group = field.querySelector<HTMLElement>("fieldset");
+  return group ? [group] : controlsOf(field);
+}
+
 function withoutError(describedBy: string | null, errorId: string | undefined): string[] {
   return (describedBy ?? "").split(/\s+/).filter((id) => id.length > 0 && id !== errorId && !id.endsWith("-error"));
 }
@@ -80,7 +86,7 @@ function withoutError(describedBy: string | null, errorId: string | undefined): 
 function clearProblems(form: HTMLFormElement): void {
   for (const old of Array.from(form.querySelectorAll(".aronia-form-errors, [data-aronia-error]"))) old.remove();
   for (const field of Array.from(form.querySelectorAll<HTMLElement>("[data-aronia-input]"))) {
-    for (const control of controlsOf(field)) {
+    for (const control of describedOf(field)) {
       control.removeAttribute("aria-invalid");
       const ids = withoutError(control.getAttribute("aria-describedby"), field.dataset["aroniaErrorId"]);
       if (ids.length === 0) control.removeAttribute("aria-describedby");
@@ -116,7 +122,7 @@ function showProblems(form: HTMLFormElement, problems: Problems): void {
     p.dataset["aroniaError"] = key;
     p.textContent = message;
     field.append(p);
-    for (const control of controlsOf(field)) {
+    for (const control of describedOf(field)) {
       control.setAttribute("aria-invalid", "true");
       const ids = withoutError(control.getAttribute("aria-describedby"), errorId);
       if (!ids.includes(errorId)) ids.push(errorId);
@@ -174,7 +180,7 @@ async function send(form: HTMLFormElement): Promise<void> {
   if (button) button.disabled = true;
   form.setAttribute("aria-busy", "true");
   try {
-    const response = await fetch(form.action || form.dataset["aroniaEndpoint"] || "/__aronia/form", {
+    const response = await fetch(form.getAttribute("action") || form.dataset["aroniaEndpoint"] || "/__aronia/form", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       credentials: "same-origin",
@@ -188,6 +194,8 @@ async function send(form: HTMLFormElement): Promise<void> {
     }
     if (response.status === 200 && body && typeof body === "object" && (body as Sent).status === "sent") {
       const sent = body as Sent;
+      // After a success a later send from this form (a back navigation, say) is a new submission.
+      delete form.dataset["aroniaSubmissionId"];
       if (sent.successPage) {
         globalThis.location.assign(sent.successPage);
       } else {
@@ -209,10 +217,12 @@ async function send(form: HTMLFormElement): Promise<void> {
   }
 }
 
-for (const form of Array.from(document.querySelectorAll<HTMLFormElement>("form[data-aronia-form]"))) {
-  if (form.dataset["aroniaListening"] === "true") continue;
-  form.dataset["aroniaListening"] = "true";
-  form.addEventListener("submit", (event) => {
+// One listener on the document, so a form added after the script runs works too. A script tag is loaded once.
+if (document.documentElement.dataset["aroniaFormsListening"] !== "true") {
+  document.documentElement.dataset["aroniaFormsListening"] = "true";
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || !form.matches("form[data-aronia-form]")) return;
     event.preventDefault();
     void send(form);
   });

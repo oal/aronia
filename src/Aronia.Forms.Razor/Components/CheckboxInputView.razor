@@ -1,8 +1,8 @@
 @inherits FormInputView<CheckboxInput>
 <div class="aronia-form-choice">
     <input type="checkbox" id="@InputId" name="@InputName" value="true" checked="@Checked" required="@Value.Required"
-           aria-required="@Required" aria-invalid="@Invalid" aria-describedby="@DescribedBy" />
-    <label for="@InputId">@Value.Label</label>
+           aria-invalid="@Invalid" aria-describedby="@DescribedBy" />
+    <label for="@InputId">@Value.Label @if (Value.Required) {<span class="aronia-form-required" aria-hidden="true">@RequiredIndicator</span>}</label>
 </div>
 @if (HelpId is not null)
 {

@@ -186,7 +186,7 @@ public static class RateLimitPolicies
 /// <c>visitor:</c> so they never share a counter with the sender's networks, or one shared key for the sender when no
 /// address is known. Shared by the CMS's submit endpoint and a Razor site sending in process.
 /// </summary>
-public static class FormRateLimit
+internal static class FormRateLimit
 {
     /// <summary>The prefix of a visitor's network and prefix keys.</summary>
     public const string VisitorPrefix = "visitor:";

@@ -72,6 +72,38 @@ internal static partial class FormEndpoint
             await WriteErrorAsync(context, json, StatusCodes.Status403Forbidden).ConfigureAwait(false);
             return;
         }
+        var services = context.RequestServices;
+        var pages = services.GetRequiredService<SitePages>();
+        var siteOnly = services.GetRequiredService<AroniaHostSettings>().Value.SiteOnly;
+        if (!siteOnly)
+        {
+            // The limit is taken before the body is read, as the CMS endpoint does.
+            var early = await pages.LocateAsync(context, "/").ConfigureAwait(false);
+            if (early is not { } where)
+            {
+                await WriteErrorAsync(context, json, StatusCodes.Status404NotFound).ConfigureAwait(false);
+                return;
+            }
+            var decision = services.GetRequiredService<FormSiteLimiter>().Acquire(context, where.Site);
+            RateLimiting.WriteHeaders(context.Response, decision);
+            if (!decision.Allowed)
+            {
+                if (FormSiteLimiter.RetryAfter(decision) is { } retry)
+                {
+                    context.Response.Headers.RetryAfter = retry;
+                }
+                if (json)
+                {
+                    var texts = services.GetRequiredService<FormMessagesRegistry>().For(where.Locale);
+                    await WriteRetryAsync(context, true, StatusCodes.Status429TooManyRequests, texts.TryAgain).ConfigureAwait(false);
+                }
+                else
+                {
+                    context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                }
+                return;
+            }
+        }
         FormSubmissionBody body;
         try
         {
@@ -88,45 +120,32 @@ internal static partial class FormEndpoint
             await WriteErrorAsync(context, json, StatusCodes.Status400BadRequest).ConfigureAwait(false);
             return;
         }
-        var services = context.RequestServices;
-        var pages = services.GetRequiredService<SitePages>();
         var located = await pages.LocateAsync(context, body.Page, body.Locale).ConfigureAwait(false);
         if (located is not { } place)
         {
             await WriteErrorAsync(context, json, StatusCodes.Status404NotFound).ConfigureAwait(false);
             return;
         }
-        var (site, locale, _) = place;
-        var previewToken = body.PreviewToken ?? PreviewRoutes.TokenIn(context);
+        var (site, locale, preview) = place;
+        // Only the preview the site resolved for this post is sent on: a stale or other site's cookie is not.
+        var previewToken = body.PreviewToken ?? preview?.Token;
         var id = body.Id ?? Guid.CreateVersion7();
         var options = services.GetRequiredService<RazorSiteOptions>();
         var visitorGroups = previewToken is null && options.VisitorGroups is { } groups ? await groups(context).ConfigureAwait(false) : null;
         var visitorAddress = FormSiteLimiter.VisitorAddress(context)?.ToString();
         var sent = body with { Id = id, Locale = locale, PreviewToken = previewToken };
-        var outcome = await SendAsync(context, sent, site, visitorGroups, visitorAddress).ConfigureAwait(false);
+        var outcome = await SendAsync(context, sent, site, visitorGroups, visitorAddress, siteOnly).ConfigureAwait(false);
         await AnswerAsync(context, sent, outcome, json).ConfigureAwait(false);
     }
 
     private static async Task<FormOutcome> SendAsync(HttpContext context, FormSubmissionBody body, string site,
-        IReadOnlyCollection<string>? visitorGroups, string? visitorAddress)
+        IReadOnlyCollection<string>? visitorGroups, string? visitorAddress, bool siteOnly)
     {
         var services = context.RequestServices;
-        if (services.GetRequiredService<AroniaHostSettings>().Value.SiteOnly)
+        if (siteOnly)
         {
             var forwarder = services.GetRequiredService<FormForwarder>();
             return await forwarder.ForwardAsync(body, site, visitorGroups, visitorAddress, context.RequestAborted).ConfigureAwait(false);
-        }
-        var response = context.Response;
-        var limiter = services.GetRequiredService<FormSiteLimiter>();
-        var decision = limiter.Acquire(context, site);
-        RateLimiting.WriteHeaders(response, decision);
-        if (!decision.Allowed)
-        {
-            if (FormSiteLimiter.RetryAfter(decision) is { } retry)
-            {
-                response.Headers.RetryAfter = retry;
-            }
-            return new FormOutcome(FormOutcomeKind.TooMany);
         }
         var submissions = services.GetRequiredService<FormSubmissions>();
         try
@@ -220,9 +239,10 @@ internal static partial class FormEndpoint
                     response.Headers.Location = PreviewRules.Ascii(page);
                     return;
                 }
-                response.Headers.SetCookie = FormSentCookie.Header(body.Form, body.Instance ?? "", context.Request.IsHttps);
+                response.Headers.Append("Set-Cookie", FormSentCookie.Header(body.Form, body.Instance ?? "", context.Request.IsHttps));
                 response.StatusCode = StatusCodes.Status303SeeOther;
-                response.Headers.Location = PreviewRules.Ascii(body.Page);
+                // A fresh value makes a new address for each post, so no cache in front serves the empty form there.
+                response.Headers.Location = PreviewRules.Ascii(PreviewRules.WithParameter(body.Page, FormSentQuery.Name, FormSentQuery.Value()));
                 return;
             case FormOutcomeKind.Problems:
                 if (json)
@@ -240,7 +260,7 @@ internal static partial class FormEndpoint
                     return;
                 }
                 state.Set(body.Form, body.Instance, body.Answers, outcome.Problems ?? new Dictionary<string, string>(), notice: false);
-                await RenderAgainAsync(context, pages, body.Page, StatusCodes.Status422UnprocessableEntity).ConfigureAwait(false);
+                await RenderAgainAsync(context, pages, body, StatusCodes.Status422UnprocessableEntity).ConfigureAwait(false);
                 return;
             case FormOutcomeKind.TooMany:
                 if (json)
@@ -249,7 +269,7 @@ internal static partial class FormEndpoint
                     return;
                 }
                 state.Set(body.Form, body.Instance, body.Answers, new Dictionary<string, string>(), notice: true);
-                await RenderAgainAsync(context, pages, body.Page, StatusCodes.Status429TooManyRequests).ConfigureAwait(false);
+                await RenderAgainAsync(context, pages, body, StatusCodes.Status429TooManyRequests).ConfigureAwait(false);
                 return;
             case FormOutcomeKind.CmsUnavailable:
                 if (json)
@@ -258,7 +278,7 @@ internal static partial class FormEndpoint
                     return;
                 }
                 state.Set(body.Form, body.Instance, body.Answers, new Dictionary<string, string>(), notice: true);
-                await RenderAgainAsync(context, pages, body.Page, StatusCodes.Status503ServiceUnavailable).ConfigureAwait(false);
+                await RenderAgainAsync(context, pages, body, StatusCodes.Status503ServiceUnavailable).ConfigureAwait(false);
                 return;
             case FormOutcomeKind.Unavailable:
                 if (json)
@@ -281,11 +301,8 @@ internal static partial class FormEndpoint
     /// Renders the posted page again with the state for its form. A page that can't be rendered answers the status with
     /// nothing else; the visitor still keeps the answers in the browser's page.
     /// </summary>
-    private static async Task RenderAgainAsync(HttpContext context, SitePages pages, string path, int status)
-    {
-        await pages.RenderPageAsync(context, path, status).ConfigureAwait(false);
-        context.Response.Headers.CacheControl = NoStore;
-    }
+    private static Task RenderAgainAsync(HttpContext context, SitePages pages, FormSubmissionBody body, int status) =>
+        pages.RenderPageAsync(context, body.Page, status, body.Locale);
 
     private static Task WriteRetryAsync(HttpContext context, bool json, int status, string? message = null)
     {

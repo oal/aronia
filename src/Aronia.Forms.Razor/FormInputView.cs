@@ -17,6 +17,12 @@ public abstract class FormInputView<T> : ComponentView<T> where T : IFormInput
     [CascadingParameter]
     public FormContext? Form { get; set; }
 
+    [Microsoft.AspNetCore.Components.Inject]
+    internal FormMessagesRegistry Messages { get; set; } = null!;
+
+    /// <summary>The text a required input shows after its label, from FormMessages.</summary>
+    protected string RequiredIndicator => Messages.For(Context.Locale).RequiredIndicator;
+
     /// <summary>The form being drawn, or an error when used outside one.</summary>
     protected FormContext Context => Form ?? throw new InvalidOperationException("A form input view is rendered inside a FormView.");
 
@@ -35,8 +41,15 @@ public abstract class FormInputView<T> : ComponentView<T> where T : IFormInput
     /// <summary>The id of this input's help text when it has one.</summary>
     protected string? HelpId => string.IsNullOrEmpty(Value.HelpText) ? null : Context.HelpIdOf(Key);
 
-    /// <summary>What <c>aria-describedby</c> names: the help text and the error text, when present.</summary>
-    protected string? DescribedBy => string.Join(' ', new[] { HelpId, ErrorId }.Where(id => id is not null));
+    /// <summary>What <c>aria-describedby</c> names: the help text and the error text, when present; null when there are none.</summary>
+    protected string? DescribedBy
+    {
+        get
+        {
+            var ids = new[] { HelpId, ErrorId }.Where(id => id is not null).ToArray();
+            return ids.Length == 0 ? null : string.Join(' ', ids);
+        }
+    }
 
     /// <summary><c>true</c> when the input has a problem, else null.</summary>
     protected string? Invalid => Error is null ? null : "true";

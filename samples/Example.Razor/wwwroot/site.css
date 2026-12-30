@@ -95,6 +95,7 @@ pre { overflow-x: auto; padding: 1rem; background: var(--surface); border: 1px s
 .aronia-form-field { display: grid; gap: 0.35rem; }
 .aronia-form-field label, .aronia-form-choices legend { font-weight: 600; }
 .aronia-form-help { margin: 0; color: var(--muted); font-size: 0.92rem; }
+.aronia-form-required { margin-left: 0.35rem; color: var(--rust); font-size: 0.85rem; font-weight: 500; }
 .aronia-form-form input[type="text"], .aronia-form-form input[type="email"], .aronia-form-form input[type="tel"],
 .aronia-form-form input[type="number"], .aronia-form-form input[type="date"], .aronia-form-form textarea {
   width: 100%; padding: 0.6rem 0.75rem; border: 1px solid var(--muted); border-radius: var(--radius);

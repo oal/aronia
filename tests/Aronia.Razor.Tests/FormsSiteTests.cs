@@ -3,6 +3,9 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -42,17 +45,17 @@ public sealed class FormsSiteTests
             Lines.Enqueue(formatter(state, exception) + (exception is null ? "" : " " + exception));
     }
 
-    private static string FormStep(bool publish = true) => $$"""
-        { "create": "form", "key": "{{FormKey}}", "site": "main", "locale": "en", "fields": {
+    private static string FormStep(string site = "main") => $$"""
+        { "create": "form", "key": "{{FormKey}}", "site": "{{site}}", "locale": "en", "fields": {
             "title": "Contact us", "submitText": "Send", "successMessage": "Thank you for your message.",
             "inputs": [
               { "type": "siteCodeInput", "key": "code", "fields": { "label": "Code", "required": false, "name": "code" } },
               { "type": "formShortTextInput", "key": "name", "fields": { "label": "Your name", "required": true, "name": "name" } },
               { "type": "formEmailInput", "key": "email", "fields": { "label": "Email", "required": true, "name": "email", "helpText": "We answer by email." } },
-              { "type": "formChoiceInput", "key": "topic", "fields": { "label": "Topic", "required": false, "name": "topic", "options": [
+              { "type": "formChoiceInput", "key": "topic", "fields": { "label": "Topic", "helpText": "Choose a topic.", "required": true, "name": "topic", "options": [
                 { "type": "formOption", "key": "general", "fields": { "label": "General" } },
                 { "type": "formOption", "key": "help", "fields": { "label": "Help" } } ] } },
-              { "type": "formMultipleChoiceInput", "key": "topics", "fields": { "label": "More topics", "required": false, "name": "topics", "options": [
+              { "type": "formMultipleChoiceInput", "key": "topics", "fields": { "label": "More topics", "helpText": "Pick any that fit.", "required": false, "name": "topics", "options": [
                 { "type": "formOption", "key": "tips", "fields": { "label": "Tips" } },
                 { "type": "formOption", "key": "repairs", "fields": { "label": "Repairs" } } ] } },
               { "type": "formCheckboxInput", "key": "agree", "fields": { "label": "I agree", "required": true, "name": "agree" } }
@@ -125,8 +128,91 @@ public sealed class FormsSiteTests
         ["locale"] = "en",
         ["page"] = page,
         ["instance"] = "0",
-        ["answers"] = new JsonObject { ["name"] = "Ada", ["email"] = "ada@example.com", ["agree"] = "true" },
+        ["answers"] = new JsonObject { ["name"] = "Ada", ["email"] = "ada@example.com", ["topic"] = "general", ["agree"] = "true" },
     };
+
+    private static List<KeyValuePair<string, string>> PlainFields(string email = "ada@example.com", string name = "Ada",
+        string instance = "0", bool withTopic = true)
+    {
+        var fields = new List<KeyValuePair<string, string>>
+        {
+            new("form", FormId.ToString()), new("locale", "en"), new("page", "/en/contact"),
+            new("answers[name]", name), new("answers[email]", email),
+        };
+        if (instance.Length > 0)
+        {
+            fields.Add(new("instance", instance));
+        }
+        if (withTopic)
+        {
+            fields.Add(new("answers[topic]", "general"));
+        }
+        fields.Add(new("answers[agree]", "true"));
+        fields.Add(new("hidden", ""));
+        return fields;
+    }
+
+    private sealed class EarlierCookie : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, following) =>
+            {
+                context.Response.Headers.Append("Set-Cookie", "earlier=1; Path=/");
+                await following();
+            });
+            next(app);
+        };
+    }
+
+    /// <summary>A stand-in CMS host that answers the submit endpoint with a chosen status.</summary>
+    private sealed class FakeCms : IAsyncDisposable
+    {
+        private readonly WebApplication _app;
+
+        private FakeCms(WebApplication app, Uri address)
+        {
+            _app = app;
+            Address = address;
+        }
+
+        public Uri Address { get; }
+
+        public int Status { get; set; } = 200;
+
+        public static async Task<FakeCms> StartAsync()
+        {
+            var builder = WebApplication.CreateSlimBuilder(["--hostBuilder:reloadConfigOnChange=false"]);
+            builder.Logging.ClearProviders();
+            builder.WebHost.UseKestrel(options => options.Listen(System.Net.IPAddress.Loopback, 0));
+            var app = builder.Build();
+            FakeCms? self = null;
+            app.Run(async context =>
+            {
+                context.Response.StatusCode = self!.Status;
+                if (self.Status == 200)
+                {
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsync("""{"status":"sent","successMessage":"Thank you for your message.","successPage":null}""");
+                }
+                else if (self.Status == 422)
+                {
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsync("""{"status":"problems","problems":{"email":"Enter a valid email address."}}""");
+                }
+            });
+            await app.StartAsync();
+            var address = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
+            self = new FakeCms(app, address);
+            return self;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _app.StopAsync();
+            await _app.DisposeAsync();
+        }
+    }
 
     private static async Task<long> SubmissionsAsync(AroniaTestHost host)
     {
@@ -147,8 +233,16 @@ public sealed class FormsSiteTests
         Assert.Contains($"name=\"form\" value=\"{FormId}\"", page.Text, StringComparison.Ordinal);
         Assert.Contains("name=\"page\" value=\"/en/contact\"", page.Text, StringComparison.Ordinal);
         Assert.Contains("name=\"instance\" value=\"0\"", page.Text, StringComparison.Ordinal);
-        Assert.Contains(">Your name</label>", page.Text, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"aronia-form-required\" aria-hidden=\"true\">Required</span>", page.Text, StringComparison.Ordinal);
         Assert.Contains("data-site-input", page.Text, StringComparison.Ordinal);
+        // Required fields say so visibly, with the text hidden from assistive technology so required isn't read twice.
+        Assert.Matches("<span class=\"aronia-form-required\" aria-hidden=\"true\">Required</span>", page.Text);
+        Assert.Contains("required", page.Text, StringComparison.Ordinal);
+        // aria-describedby is left out when there is nothing to describe, and a choice group's fieldset carries it.
+        Assert.DoesNotContain("aria-describedby=\"\"", page.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("aria-describedby", Regex.Match(page.Text, "<input type=\"text\" id=\"[^\"]+\" name=\"answers\\[name\\]\"[^>]*>").Value, StringComparison.Ordinal);
+        Assert.Matches("aria-describedby=\"[^\"]+-help\"", Regex.Match(page.Text, "<input type=\"email\" id=\"[^\"]+\" name=\"answers\\[email\\]\"[^>]*>").Value);
+        Assert.Matches("aria-describedby=\"[^\"]+-help\"", Regex.Match(page.Text, "<fieldset[^>]*class=\"aronia-form-choices\"[^>]*>").Value);
         Assert.Contains("type=\"email\"", page.Text, StringComparison.Ordinal);
         Assert.Contains("inputmode=\"email\"", page.Text, StringComparison.Ordinal);
         Assert.Contains("autocomplete=\"email\"", page.Text, StringComparison.Ordinal);
@@ -216,14 +310,10 @@ public sealed class FormsSiteTests
         await using var host = await StartAsync(cache: true);
         var first = await host.GetAsync("/en/contact");
         Assert.Equal("miss", first.Header("X-Aronia-Cache"));
-        var fields = new List<KeyValuePair<string, string>>
-        {
-            new("form", FormId.ToString()), new("locale", "en"), new("page", "/en/contact"), new("instance", "0"),
-            new("answers[name]", "Ada"), new("answers[email]", "ada@example.com"), new("answers[agree]", "true"), new("hidden", ""),
-        };
-        var reply = await PostFormAsync(host, fields);
-        Assert.Equal((HttpStatusCode.SeeOther, "no-store", "/en/contact"),
-            (reply.Status, reply.Header("Cache-Control"), reply.Header("Location")));
+        var reply = await PostFormAsync(host, PlainFields());
+        Assert.Equal((HttpStatusCode.SeeOther, "no-store"),
+            (reply.Status, reply.Header("Cache-Control")));
+        Assert.Matches("^/en/contact\\?aronia_form=[0-9a-f]{32}$", reply.Header("Location")!);
         var cookie = CookieOf(reply);
         Assert.NotNull(cookie);
         Assert.Matches($"^{FormSentCookie.Name}={FormId:D}:0$", cookie);
@@ -258,12 +348,7 @@ public sealed class FormsSiteTests
     {
         await using var host = await StartAsync(cache: true);
         Assert.Equal("miss", (await host.GetAsync("/en/contact")).Header("X-Aronia-Cache"));
-        var fields = new List<KeyValuePair<string, string>>
-        {
-            new("form", FormId.ToString()), new("locale", "en"), new("page", "/en/contact"), new("instance", "0"),
-            new("answers[name]", "Ada"), new("answers[email]", "not an email"), new("answers[agree]", "true"), new("hidden", ""),
-        };
-        var reply = await PostFormAsync(host, fields);
+        var reply = await PostFormAsync(host, PlainFields("not an email", withTopic: false));
         Assert.Equal((HttpStatusCode.UnprocessableEntity, "no-store"), (reply.Status, reply.Header("Cache-Control")));
         Assert.Null(reply.Header("X-Aronia-Cache"));
         Assert.Contains("<h1>Contact us</h1>", reply.Text, StringComparison.Ordinal);
@@ -274,6 +359,17 @@ public sealed class FormsSiteTests
         Assert.Contains("value=\"Ada\"", reply.Text, StringComparison.Ordinal);
         Assert.Contains("value=\"not an email\"", reply.Text, StringComparison.Ordinal);
         Assert.Contains("aria-invalid=\"true\"", reply.Text, StringComparison.Ordinal);
+        Assert.Contains("Choose a topic.", reply.Text, StringComparison.Ordinal);
+        // A choice group's fieldset carries the help and the error; its radio buttons do not repeat them.
+        var fieldset = Regex.Match(reply.Text, "<fieldset[^>]*class=\"aronia-form-choices\"[^>]*>").Value;
+        Assert.Contains("aria-invalid=\"true\"", fieldset, StringComparison.Ordinal);
+        Assert.Matches("aria-describedby=\"[^\"]+-help [^\"]+-error\"", fieldset);
+        foreach (Match radio in Regex.Matches(reply.Text, "<input type=\"radio\"[^>]*>"))
+        {
+            Assert.DoesNotContain("aria-describedby", radio.Value, StringComparison.Ordinal);
+            Assert.DoesNotContain("aria-invalid", radio.Value, StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain("aria-describedby=\"\"", reply.Text, StringComparison.Ordinal);
         Assert.Equal(0, await SubmissionsAsync(host));
         // The cached page is untouched.
         var kept = await host.GetAsync("/en/contact");
@@ -333,9 +429,11 @@ public sealed class FormsSiteTests
             ("Sec-Fetch-Site", "same-origin"));
         Assert.Equal((HttpStatusCode.BadRequest, "no-store"), (bad.Status, bad.Header("Cache-Control")));
         Assert.DoesNotContain(Secret, bad.Text, StringComparison.Ordinal);
-        // Another origin or a GET.
+        // Another origin, a media type neither accepts, or a GET.
         var get = await host.GetAsync(Submit);
         Assert.Equal((HttpStatusCode.MethodNotAllowed, "POST"), (get.Status, get.Header("Allow")));
+        var media = await host.GetAsync(Submit, HttpMethod.Post, new StringContent("x", Encoding.UTF8, "text/plain"), ("Sec-Fetch-Site", "same-origin"));
+        Assert.Equal((HttpStatusCode.UnsupportedMediaType, "no-store"), (media.Status, media.Header("Cache-Control")));
     }
 
     [Fact]
@@ -349,12 +447,7 @@ public sealed class FormsSiteTests
         Assert.Contains("name=\"instance\" value=\"1\"", page.Text, StringComparison.Ordinal);
         Assert.Equal(2, Regex.Matches(page.Text, "class=\"aronia-form\"").Count);
         // Post the second form: its answers and errors, not the first's.
-        var fields = new List<KeyValuePair<string, string>>
-        {
-            new("form", FormId.ToString()), new("locale", "en"), new("page", "/en/contact"), new("instance", "1"),
-            new("answers[name]", "Second"), new("answers[email]", "not an email"), new("answers[agree]", "true"), new("hidden", ""),
-        };
-        var reply = await PostFormAsync(host, fields);
+        var reply = await PostFormAsync(host, PlainFields("not an email", "Second", instance: "1"));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, reply.Status);
         var first = Regex.Match(reply.Text, "(?s)<div class=\"aronia-form\">.*?</div>\\s*</form>\\s*</div>");
         var forms = Regex.Matches(reply.Text, "(?s)<form[^>]*>.*?</form>");
@@ -505,6 +598,170 @@ public sealed class FormsSiteTests
         Assert.Contains("<h1>Contact us</h1>", page.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("data-aronia-form", page.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("/__aronia/form", page.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stale_or_other_sites_preview_cookie_does_not_refuse_a_post()
+    {
+        await using var host = await StartAsync();
+        // A stale token: the page is published, and the post is too.
+        const string Stale = "Cookie";
+        var stale = "aronia_preview=arp_aaaaaaaaaaaaaaaaaaaaaaaa";
+        var page = await host.GetAsync("/en/contact", headers: (Stale, stale));
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Contains("data-aronia-form", page.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("aronia-form-preview", page.Text, StringComparison.Ordinal);
+        var posted = await PostJsonAsync(host, Body(), (Stale, stale));
+        Assert.Equal((HttpStatusCode.OK, "no-store"), (posted.Status, posted.Header("Cache-Control")));
+        Assert.Equal("sent", (string?)JsonNode.Parse(posted.Text)!["status"]);
+        Assert.Equal(1, await SubmissionsAsync(host));
+
+        // A preview token of another site: the site ignores it, and the post still goes through as published.
+        var other = await host.SendAsync("preview-tokens", new JsonObject { ["site"] = "hosts", ["shared"] = true });
+        Assert.Equal(HttpStatusCode.Created, other.Status);
+        var cookie = "aronia_preview=" + (string)other.Json["secret"]!;
+        var otherPage = await host.GetAsync("/en/contact", headers: (Stale, cookie));
+        Assert.Equal(HttpStatusCode.OK, otherPage.Status);
+        Assert.DoesNotContain("aronia-form-preview", otherPage.Text, StringComparison.Ordinal);
+        var otherPosted = await PostJsonAsync(host, Body(), (Stale, cookie));
+        Assert.Equal(HttpStatusCode.OK, otherPosted.Status);
+        Assert.Equal(2, await SubmissionsAsync(host));
+    }
+
+    [Fact]
+    public async Task The_message_redirect_adds_a_fresh_query_parameter_that_is_never_cached()
+    {
+        await using var host = await StartAsync(cache: true);
+        var first = await PostFormAsync(host, PlainFields());
+        var location1 = first.Header("Location")!;
+        Assert.Matches("^/en/contact\\?aronia_form=[0-9a-f]{32}$", location1);
+        var cookie = CookieOf(first)!;
+        var second = await PostFormAsync(host, PlainFields());
+        var location2 = second.Header("Location")!;
+        Assert.Matches("^/en/contact\\?aronia_form=[0-9a-f]{32}$", location2);
+        Assert.NotEqual(location1, location2);
+
+        // With the cookie the message shows, no-store, never from or into the cache, and no form parameter in the canonical URL.
+        var shown = await host.GetAsync(location1, headers: ("Cookie", cookie));
+        Assert.Equal((HttpStatusCode.OK, "no-store"), (shown.Status, shown.Header("Cache-Control")));
+        Assert.Null(shown.Header("X-Aronia-Cache"));
+        Assert.Contains("aronia-form-sent", shown.Text, StringComparison.Ordinal);
+        Assert.Contains("Thank you for your message.", shown.Text, StringComparison.Ordinal);
+        Assert.Contains("<link rel=\"canonical\" href=\"https://www.example.com/en/contact\"", shown.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("aronia_form=", Regex.Match(shown.Text, "<link rel=\"canonical\"[^>]*>").Value, StringComparison.Ordinal);
+
+        // The parameter alone (a shared address) shows only the form, is no-store and is never kept in the page cache.
+        var shared = await host.GetAsync(location1);
+        Assert.Equal((HttpStatusCode.OK, "no-store"), (shared.Status, shared.Header("Cache-Control")));
+        Assert.Null(shared.Header("X-Aronia-Cache"));
+        Assert.DoesNotContain("aronia-form-sent", shared.Text, StringComparison.Ordinal);
+        Assert.Contains("data-aronia-form", shared.Text, StringComparison.Ordinal);
+        // A plain request is still cached as usual.
+        Assert.Equal("miss", (await host.GetAsync("/en/contact")).Header("X-Aronia-Cache"));
+        Assert.Equal("hit", (await host.GetAsync("/en/contact")).Header("X-Aronia-Cache"));
+    }
+
+    [Fact]
+    public async Task Drawing_the_page_again_with_422_429_or_503_logs_nothing()
+    {
+        var logs = new Logged();
+        await using var host = await StartAsync(logs: logs);
+        var reply = await PostFormAsync(host, PlainFields("not an email"));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, reply.Status);
+        Assert.DoesNotContain(logs.Lines, line => line.Contains("Headers are read-only", StringComparison.OrdinalIgnoreCase)
+            || line.Contains("failed", StringComparison.OrdinalIgnoreCase) || line.Contains("Taking a form post", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Lines, line => line.Contains("Ada", StringComparison.Ordinal) || line.Contains("not an email", StringComparison.Ordinal));
+
+        // A site-only host whose CMS answers 429 or 503 draws the page again too, and logs no failure either.
+        await using var cms = await FakeCms.StartAsync();
+        var siteLogs = new Logged();
+        await using var content = await StartAsync(logs: siteLogs);
+        await using var site = await content.StartReplicaAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Roles"] = "site",
+            ["Aronia:Forms:Forward:Url"] = cms.Address.GetLeftPart(UriPartial.Authority),
+            ["Aronia:Forms:Forward:Token"] = "test-token",
+        });
+        foreach (var status in new[] { 429, 503 })
+        {
+            cms.Status = status;
+            while (siteLogs.Lines.TryDequeue(out _))
+            {
+            }
+            var drawn = await PostFormAsync(site, PlainFields());
+            Assert.Equal(status, (int)drawn.Status);
+            Assert.Contains("Something went wrong. Your answers are still here. Please try again.", drawn.Text, StringComparison.Ordinal);
+            Assert.Contains("value=\"Ada\"", drawn.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain(siteLogs.Lines, line => line.Contains("Headers are read-only", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("failed", StringComparison.OrdinalIgnoreCase) || line.Contains("Taking a form post", StringComparison.Ordinal));
+            Assert.DoesNotContain(siteLogs.Lines, line => line.Contains("Ada", StringComparison.Ordinal) || line.Contains("ada@example.com", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task A_page_drawn_on_a_host_that_is_not_the_sites_own_can_be_posted_from()
+    {
+        await using var host = await SiteHost.StartAsync(site: "hosts");
+        await host.SeedAsync(
+            SiteHost.Page("home", "home", null, "Home", site: "hosts"),
+            FormStep("hosts"),
+            $$"""{ "create": "formPage", "key": "{{PageKey}}", "site": "hosts", "parent": { "$key": "home" }, "locale": "en", "fields": { "slug": "contact", "heading": "Contact us", "form": { "$key": "{{FormKey}}" } } }""");
+        const string Away = "http://localhost:8080";
+        var page = await host.GetAsync(Away + "/contact");
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Contains("data-aronia-form", page.Text, StringComparison.Ordinal);
+        Assert.Contains("name=\"page\" value=\"/contact\"", page.Text, StringComparison.Ordinal);
+        var reply = await host.GetAsync(Away + Submit, HttpMethod.Post,
+            new StringContent(Body("/contact").ToJsonString(), Encoding.UTF8, "application/json"),
+            ("Sec-Fetch-Site", "same-origin"));
+        Assert.Equal(HttpStatusCode.OK, reply.Status);
+        Assert.Equal("sent", (string?)JsonNode.Parse(reply.Text)!["status"]);
+        await using var db = await TestDb.OpenAsync(host);
+        Assert.Equal(1, await db.NumberAsync(db.Of("SELECT count(*) FROM aronia.forms_submissions WHERE site_id = 'hosts'", "SELECT count(*) FROM forms_submissions WHERE site_id = 'hosts'")));
+    }
+
+    [Fact]
+    public async Task A_post_without_instance_uses_the_first_form()
+    {
+        await using var host = await StartAsync();
+        var reply = await PostFormAsync(host, PlainFields("not an email", instance: ""));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, reply.Status);
+        Assert.Contains("There are problems with your answers.", reply.Text, StringComparison.Ordinal);
+        Assert.Contains("Enter a valid email address.", reply.Text, StringComparison.Ordinal);
+        Assert.Contains("value=\"Ada\"", reply.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Setting_the_sent_cookie_keeps_earlier_cookies()
+    {
+        await using var host = await StartAsync(more: cms => cms.Services.AddSingleton<IStartupFilter, EarlierCookie>());
+        var reply = await PostFormAsync(host, PlainFields());
+        Assert.Equal(HttpStatusCode.SeeOther, reply.Status);
+        Assert.Contains(reply.Cookies, cookie => cookie.StartsWith("earlier=1", StringComparison.Ordinal));
+        Assert.Contains(reply.Cookies, cookie => cookie.StartsWith(FormSentCookie.Name + "=", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_rate_limit_is_taken_before_the_body_and_after_the_origin_check()
+    {
+        await using var host = await StartAsync(extra: new Dictionary<string, string?>
+        {
+            ["Aronia:RateLimits:Enabled"] = "true",
+            ["Aronia:RateLimits:Forms:PerNetwork"] = "1",
+            ["Aronia:RateLimits:Forms:PerActor"] = "100",
+            ["Aronia:RateLimits:Forms:PerPrefix"] = "100",
+        });
+        host.RemoteAddress = System.Net.IPAddress.Parse("203.0.113.60");
+        Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync(host, Body())).Status);
+        // Another origin is refused before the limit is asked, and the limit before the body is read.
+        var cross = await host.GetAsync(Submit, HttpMethod.Post,
+            new StringContent(Body().ToJsonString(), Encoding.UTF8, "application/json"), ("Origin", "https://evil.example.net"));
+        Assert.Equal(HttpStatusCode.Forbidden, cross.Status);
+        var large = Body();
+        large["answers"] = new JsonObject { ["name"] = new string('a', FormSubmissions.MaxBodyBytes), ["email"] = "ada@example.com", ["agree"] = "true" };
+        var refused = await PostJsonAsync(host, large);
+        Assert.Equal((HttpStatusCode.TooManyRequests, "no-store"), (refused.Status, refused.Header("Cache-Control")));
+        Assert.Equal(1, await SubmissionsAsync(host));
     }
 
     [Fact]

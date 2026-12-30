@@ -25,7 +25,8 @@
     "invalidCharacters": "This text has characters that can't be used.",
     "errorSummary": "There are problems with your answers.",
     "tryAgain": "Something went wrong. Your answers are still here. Please try again.",
-    "preview": "Preview: nothing is sent or stored."
+    "preview": "Preview: nothing is sent or stored.",
+    "requiredIndicator": "Required"
   },
   "nb": {
     "required": "Dette feltet er obligatorisk.",
@@ -52,6 +53,7 @@
     "invalidCharacters": "Denne teksten har tegn som ikke kan brukes.",
     "errorSummary": "Det er feil i svarene dine.",
     "tryAgain": "Noe gikk galt. Svarene dine er fortsatt her. Prøv igjen.",
-    "preview": "Forhåndsvisning: ingenting sendes eller lagres."
+    "preview": "Forhåndsvisning: ingenting sendes eller lagres.",
+    "requiredIndicator": "Må fylles ut"
   }
 }

@@ -64,7 +64,7 @@ it("sends the answers as JSON and puts the message in the form's place", async (
   await load();
   await submit(form);
   expect(sent).toHaveLength(1);
-  expect(new URL(sent[0]!.url, "http://localhost").pathname).toBe("/__aronia/form");
+  expect(sent[0]!.url).toBe("/__aronia/form");
   expect(sent[0]!.body).toMatchObject({
     form: "0195f0e0-0000-7000-8000-000000000001",
     locale: "en",
@@ -136,4 +136,57 @@ it("two forms on one page keep their own errors and summary", async () => {
   expect(second.querySelector(".aronia-form-errors")).not.toBeNull();
   expect(first.querySelector("#email-0")!.getAttribute("aria-invalid")).toBeNull();
   expect(second.querySelector("#email-1")!.getAttribute("aria-invalid")).toBe("true");
+});
+
+it("a form added after the script runs is handled too", async () => {
+  const sent: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    sent.push(url);
+    return new Response(JSON.stringify({ status: "sent", successMessage: "Thanks.", successPage: null }), { status: 200 });
+  });
+  await load();
+  const form = addForm("0");
+  await submit(form);
+  expect(sent).toEqual(["/__aronia/form"]);
+  expect(document.querySelector(".aronia-form-sent")?.textContent).toBe("Thanks.");
+});
+
+it("clears the submission id after a success, so a later send is a new submission", async () => {
+  const ids: string[] = [];
+  const assigned: string[] = [];
+  vi.stubGlobal("location", { assign: (url: string) => assigned.push(url) });
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    ids.push(String((JSON.parse(init.body as string) as Record<string, unknown>)["id"]));
+    return new Response(JSON.stringify({ status: "sent", successMessage: "Thanks.", successPage: "/thanks" }), { status: 200 });
+  });
+  const form = addForm("0");
+  await load();
+  await submit(form);
+  expect(assigned).toEqual(["/thanks"]);
+  expect(form.dataset["aroniaSubmissionId"]).toBeUndefined();
+  await submit(form);
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).not.toBe(ids[0]);
+});
+
+it("a choice group's fieldset carries the help and error text, not each radio", async () => {
+  vi.stubGlobal("fetch", async () =>
+    new Response(JSON.stringify({ status: "problems", problems: { topic: "Choose one of the options." } }), { status: 422 }));
+  const group = `<div class="aronia-form-field" data-aronia-input="topic" data-aronia-label="Topic" data-aronia-error-id="topic-0-error">
+      <fieldset class="aronia-form-choices" id="topic-0-group" aria-describedby="topic-0-help">
+        <legend>Topic</legend>
+        <p id="topic-0-help">Choose a topic.</p>
+        <input type="radio" id="topic-0" name="answers[topic]" value="general" />
+      </fieldset>
+    </div>`;
+  const form = addForm("0", group);
+  await load();
+  await submit(form);
+  const fieldset = form.querySelector("fieldset")!;
+  expect(fieldset.getAttribute("aria-invalid")).toBe("true");
+  expect(fieldset.getAttribute("aria-describedby")).toBe("topic-0-help topic-0-error");
+  expect(form.querySelector("#topic-0-error")?.textContent).toBe("Choose one of the options.");
+  const radio = form.querySelector<HTMLInputElement>("#topic-0")!;
+  expect(radio.getAttribute("aria-describedby")).toBeNull();
+  expect(radio.getAttribute("aria-invalid")).toBeNull();
 });

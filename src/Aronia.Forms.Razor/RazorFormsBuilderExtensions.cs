@@ -39,7 +39,7 @@ public static class FormsRazorBuilderExtensions
         services.TryAddScoped<FormRenderSession>();
         services.TryAddSingleton<FormForwarder>();
         services.TryAddSingleton<FormSiteLimiter>();
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPageCacheBypass, FormSentCookieBypass>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPageCacheBypass, FormSentBypass>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISiteRoute, FormRoutes>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IUnencryptedConnections, FormForwardConnections>());
         return builder;

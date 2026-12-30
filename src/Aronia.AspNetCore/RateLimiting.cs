@@ -316,7 +316,7 @@ public static class RateLimiting
     /// <c>RateLimit-Policy: "authoring.actor";q=1200;w=60</c> and <c>RateLimit: "authoring.actor";r=1187;t=42</c>, one item
     /// per limit that applied (draft-ietf-httpapi-ratelimit-headers).
     /// </summary>
-    public static void WriteHeaders(HttpResponse response, RateLimitDecision decision)
+    internal static void WriteHeaders(HttpResponse response, RateLimitDecision decision)
     {
         if (decision.Limits.Count == 0)
         {

@@ -34,7 +34,7 @@ internal sealed record FormSubmissionBody
 
     public string? PreviewToken { get; init; }
 
-    /// <summary>The form's place on the page, for a page with two forms or the same one twice; null when the body names none.</summary>
+    /// <summary>The form's place on the page, for a page with two forms or the same one twice. Empty or absent means the first form, <c>0</c>.</summary>
     public string? Instance { get; init; }
 }
 
@@ -176,9 +176,11 @@ internal static class FormSubmissionBodies
             Answers = answers,
             Hidden = hidden,
             PreviewToken = previewToken,
-            Instance = instance,
+            Instance = InstanceOf(instance),
         };
     }
+
+    private static string InstanceOf(string? instance) => string.IsNullOrEmpty(instance) ? "0" : instance;
 
     private static FormSubmissionBody ParseForm(string text, bool requireSite, bool requireId)
     {
@@ -267,7 +269,7 @@ internal static class FormSubmissionBodies
             Answers = answers.ToDictionary(pair => pair.Key, pair => new FormAnswer(pair.Value), StringComparer.Ordinal),
             Hidden = hiddenText,
             PreviewToken = previewText,
-            Instance = instanceText,
+            Instance = InstanceOf(instanceText),
         };
     }
 

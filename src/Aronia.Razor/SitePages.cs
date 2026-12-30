@@ -102,6 +102,11 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             await NotFoundAsync(context, request, gone: false).ConfigureAwait(false);
             return;
         }
+        if (_bypass.Any(rule => rule.Bypass(context)))
+        {
+            request.BypassCache = true;
+            request.CacheControl = "no-store";
+        }
         PageRender? render = null;
         if (KeyOf(context, request) is { } key)
         {
@@ -353,7 +358,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         var address = origins.AddressOf(site.Id);
         var target = HostRules.Target(site, address, url is null ? null : origins.Match(url), url,
             preview is null ? null : PreviewRules.RequestedLocale(url ?? Nowhere, Header(context.Request)), preview is not null);
-        if (target.Unknown || target.OffOrigin)
+        if (target.Unknown)
         {
             return null;
         }
@@ -389,7 +394,6 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
                 return;
             }
             await ResolveAndAnswerAsync(context, request, target).ConfigureAwait(false);
-            context.Response.Headers.CacheControl = "no-store";
         }
         catch (Exception exception) when (Handles(context, exception))
         {
@@ -895,6 +899,10 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// </summary>
     private string CacheControlOf(HttpResponse response, SiteRequest request, int status, bool tagged)
     {
+        if (request.BypassCache)
+        {
+            return "no-store";
+        }
         var own = response.Headers.CacheControl.ToString();
         var shared = request.Site.Personal && own.Length > 0 && !IsOneVisitors(own);
         if (shared)
