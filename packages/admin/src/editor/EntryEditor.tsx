@@ -670,7 +670,15 @@ function Editor({
     return (opensInWriteMode(type) && edits !== (mode === "edit")) || (!edits && surface.current?.unfinished() === true);
   });
   const fields = useMemo(() => ({ any: () => anyUnfinished() || surface.current?.unfinished() === true, redrawn }), [anyUnfinished, redrawn]);
-  const leaving = useLeaveCheck(saving, target, frame.pending, fields, takeBack);
+  // The person was asked and stays: neither the page they walked to nor the field they were on their way to is wanted any more.
+  const { arriving } = frame;
+  const stay = useLatest(() => {
+    takeBack();
+    arriving.current = null;
+    arrivedRef.current = null;
+    setArrived(null);
+  });
+  const leaving = useLeaveCheck(saving, target, frame.pending, fields, stay);
   // Back pressed before the other entry was read: this form never went, so nothing else takes the frame back.
   useEffect(() => {
     if (!frame.pending) takeBack();
@@ -822,7 +830,6 @@ function Editor({
   });
   // Come here from a region pressed on another entry's page: its field opens over the page again, once it is known that
   // the page has the stage (where the site's overlay says where regions are, and the drawer doesn't show the fields).
-  const { arriving } = frame;
   const fieldsBeside = drawer.open && drawer.beside && frame.tab === "fields";
   const [arrived, setArrived] = useState<FocusRequest | null>(() => {
     const region = arriving.current;

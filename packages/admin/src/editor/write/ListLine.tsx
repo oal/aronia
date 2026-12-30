@@ -144,7 +144,8 @@ export function ListLine({
         setActive(moved);
         return;
       }
-      if (event.key === "Enter" || event.key === "Tab") {
+      // Tab in a line only tapped moves on, as nothing was typed to choose by.
+      if (event.key === "Enter" || (event.key === "Tab" && text.length > 0)) {
         const item = items[shown];
         if (item) {
           event.preventDefault();

@@ -52,10 +52,10 @@ export function editedIn(entry: Entry): { locale: string | null; status: Entry["
 
 /**
  * Whether the person's unpublished entry is something they write. A file that was only uploaded isn't: it goes live with what
- * uses it, or was replaced. It is while its form is open, and one on the site with edits is unfinished like any other.
+ * uses it, or was replaced. One somebody began to describe is, and so is one on the site with edits.
  */
 export function isWriting(entry: Entry): boolean {
-  return !entry.asset || entry.status !== "unpublished" || (entry.leases?.length ?? 0) > 0;
+  return !entry.asset || entry.asset.described || entry.status !== "unpublished";
 }
 
 /** Whether changesets.get has to be asked before the changeset can be placed. */

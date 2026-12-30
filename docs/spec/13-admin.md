@@ -73,7 +73,7 @@ What needs the person now, and what they were doing. The sections come in this o
 1. **Sent back to you**: their own work with the editor's comment, until they ask again. It opens in Edit.
 2. **Waiting for you**: reviews this person can give, as the core says (`awaitingMyReview`), without those they asked for themselves.
 3. **With an editor**: their own work that waits for someone or is approved. It follows the editor without a reload.
-4. **Carry on writing**: their own unpublished edits in the shared draft and their own open changesets, newest first. A file only uploaded isn't writing.
+4. **Carry on writing**: their own unpublished edits in the shared draft and their own open changesets, newest first. A file nobody described isn't writing.
 5. **In progress**, **Scheduled** (soonest first) and **Published lately**.
 6. The first findings of [Statistics](#statistics), and a link to all changesets.
 

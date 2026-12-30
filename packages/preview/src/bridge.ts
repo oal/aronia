@@ -731,6 +731,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   // Whether the admin offers to edit what is double-clicked meanwhile, and whether it has heard of something to offer.
   let mayOffer = false;
   let offered = false;
+  /** Where the offered text's region was. */
+  let offeredRect: string | null = null;
   const quiet = () => browsing && !pointing;
   const drawBrowsing = () => {
     root.toggleAttribute("data-aronia-browse", quiet());
@@ -859,6 +861,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     const caret = placeAt(isMark(region) ? region.element : region, event.clientX, event.clientY, false);
     if (caret === null) return;
     meant = { ref, region };
+    offeredRect = JSON.stringify(rectOf(region));
     const selection = win.getSelection();
     const word = selection !== null && selection.rangeCount > 0 && !selection.isCollapsed ? selection.getRangeAt(0).getBoundingClientRect?.() : undefined;
     postOffer({
@@ -869,6 +872,10 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     });
   };
   const dropOffer = () => postOffer(null);
+  /** The offer goes when its region did, or moved: the button stands beside where the word was. */
+  const checkOffer = () => {
+    if (offered && (meant === null || !(isMark(meant.region) ? meant.region.element : meant.region).isConnected || JSON.stringify(rectOf(meant.region)) !== offeredRect)) dropOffer();
+  };
   const onOfferKey = (event: KeyboardEvent) => {
     if (event.key === "Escape") dropOffer();
   };
@@ -1423,6 +1430,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   const resizes =
     typeof win.ResizeObserver === "function"
       ? new win.ResizeObserver(() => {
+          checkOffer();
           if (settling === null) return;
           if (Date.now() > settling.until) settling = null;
           else scrollToPosition(settling.target);
@@ -1510,7 +1518,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     win.requestAnimationFrame(() => {
       pending = false;
       if (current !== null) apply(false);
-      if (offered && (meant === null || !(isMark(meant.region) ? meant.region.element : meant.region).isConnected)) dropOffer();
+      checkOffer();
       if (outline !== null) drawOutlines();
       if (hovered !== null && !hovered.element.isConnected) hovered = null;
       refreshHover();

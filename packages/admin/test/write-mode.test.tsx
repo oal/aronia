@@ -224,6 +224,33 @@ describe("text that isn't a value yet", () => {
     await waitFor(() => expect(stage()).toBe("browse"));
   });
 
+  it("staying drops the field that was offered in Browse: a later Edit doesn't go there", async () => {
+    const fake = host({ manifest: withNumber, fields: { minutes: 5 } });
+    renderAt(`/admin/entries/${ID}?locale=en`, fake, { previewUrl: PREVIEW });
+    await waitFor(() => expect(stage()).toBe("browse"));
+    const iframe = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
+    const site = { postMessage: () => {} };
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => site });
+    const say = (data: object) =>
+      act(() => {
+        iframe.focus();
+        window.dispatchEvent(new MessageEvent("message", { data: { version: PREVIEW_PROTOCOL_VERSION, ...data }, origin: "https://www.example.com", source: site as unknown as Window }));
+      });
+    say({ type: "aronia:ready", path: "/news/hello", features: ["browse", "offer"] });
+    const typed = document.querySelector<HTMLInputElement>('[data-path="minutes"] input')!;
+    fireEvent.change(typed, { target: { value: "12x" } });
+    const word = { x: 10, y: 200, width: 50, height: 20 };
+    say({ type: "aronia:offer", offer: { entry: ID, locale: "en", path: "heading", rect: word, word, caret: { text: "Hello", nth: 0, at: 2, from: 0, to: 5 } } });
+    fireEvent.click(await screen.findByTestId("edit-here"));
+    fireEvent.click(within(await screen.findByTestId("unfinished-dialog")).getByRole("button", { name: "Continue editing" }));
+    await waitFor(() => expect(screen.queryByTestId("unfinished-dialog")).toBeNull());
+    fireEvent.click(screen.getByTestId("editor-mode-edit"));
+    fireEvent.click(within(await screen.findByTestId("unfinished-dialog")).getByRole("button", { name: "Discard and leave" }));
+    await waitFor(() => expect(stage()).toBe("edit"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(document.activeElement?.closest('[data-path="heading"]') ?? null).toBeNull();
+  });
+
   it("stays where the fields do: Browse and Translate share the form", async () => {
     const fake = host({ manifest: withNumber, fields: { minutes: 5 } });
     renderAt(`/admin/entries/${ID}?locale=en&mode=translate`, fake, { previewUrl: PREVIEW });
@@ -457,6 +484,12 @@ describe("write mode", () => {
       fireEvent.click(line);
       expect(line.getAttribute("aria-expanded")).toBe("true");
       fireEvent.keyDown(line, { key: "Escape" });
+      expect(line.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(line);
+      // Tab on a keyboard beside the screen moves on, and adds nothing.
+      expect(fireEvent.keyDown(line, { key: "Tab" })).toBe(true);
+      expect(screen.getAllByRole("textbox", { name: "Headline" })).toHaveLength(1);
+      fireEvent.blur(line);
       expect(line.getAttribute("aria-expanded")).toBe("false");
       fireEvent.click(line);
       fireEvent.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /Banner/ }));

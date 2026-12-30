@@ -100,6 +100,24 @@ describe("browsing", () => {
       expect(focuses()).toBe(0);
     });
 
+    it("is taken back when a refresh moves the region, and stands when it doesn't", async () => {
+      const { h1, send, posted } = page();
+      let top = 300;
+      h1.getBoundingClientRect = () => new DOMRect(10, top, 400, 40);
+      doc.caretPositionFromPoint = () => ({ offsetNode: h1.firstChild, offset: 2 });
+      send(on);
+      double(h1);
+      const settled = () => new Promise((resolve) => setTimeout(resolve, 60));
+      const before = document.createElement("p");
+      document.body.prepend(before);
+      await settled();
+      expect(last(posted)?.offer).toMatchObject({ path: "heading" });
+      top = 389;
+      before.textContent = "A longer summary";
+      await settled();
+      expect(last(posted)?.offer).toBeNull();
+    });
+
     it("says nothing to an admin that didn't ask, in Edit, on a link or a button, or where there is no text", () => {
       const { h1, send, posted } = page();
       doc.caretPositionFromPoint = () => ({ offsetNode: h1.firstChild, offset: 2 });
