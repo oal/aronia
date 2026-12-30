@@ -392,7 +392,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         }
         var rows = await ListAsync(
             """
-            SELECT e.id, e.type,
+            SELECT e.id, e.type, e.site_id, e.created_in,
                    coalesce((SELECT group_concat(DISTINCT v.locale)
                              FROM (
                                  SELECT DISTINCT p.locale FROM parts p
@@ -404,8 +404,8 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             FROM entries e
             WHERE e.id IN (SELECT value FROM json_each($1)) AND e.lifecycle = 'active'
             """,
-            r => new EntryVariantsRow(r.GetGuid(0), r.GetString(1),
-                r.GetText(2) is { Length: > 0 } locales ? [.. locales.Split(',', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal)] : []),
+            r => new EntryVariantsRow(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetUuid(3),
+                r.GetText(4) is { Length: > 0 } locales ? [.. locales.Split(',', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal)] : []),
             ct, Sql.UuidArray(ids), Sql.Uuid(layer)).ConfigureAwait(false);
         return rows.ToDictionary(r => r.EntryId);
     }
