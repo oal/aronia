@@ -212,6 +212,7 @@ export const SELECTION_ROWS = [
   [/^src\/Aronia\.Cli\//, ["cli-aot-publish", "e2e-mcp", "e2e-sync"], "CLI"],
   [/^(packages\/aronia-cms|packaging)\//, ["e2e-cli-dist"], "CLI packaging"],
   [/^samples\//, [...ADMIN_STEPS, "e2e-razor", "e2e-testing", "e2e-sqlite"], "samples"],
+  [/^src\/Aronia\.Forms\//, [], "forms package"],
   [/^src\/Aronia\.(Statistics|Search\.Vector|Blobs\.[^/]+|Media\.[^/]+|Testing)\//, [], "no extra E2E"],
   [/^src\/Aronia\//, [], "metapackage"],
   [/^tests\/Aronia\.PropertyTests\//, ["dotnet-test-Aronia.PropertyTests"], "property suite"],

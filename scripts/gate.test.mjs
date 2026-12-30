@@ -276,6 +276,7 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("packaging/homebrew/x", ["e2e-cli-dist"]);
   expect("samples/web/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", "e2e-sqlite"]);
   expect("src/Aronia.Statistics/Aronia.Statistics.csproj");
+  expect("src/Aronia.Forms/X.cs");
   expect("src/Aronia.Core/packages.lock.json", ["e2e-sqlite", "e2e-mcp"]);
   expect("src/Aronia.Statistics/X.cs");
   expect("src/Aronia.Search.Vector/X.cs");

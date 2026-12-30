@@ -1494,6 +1494,43 @@ things to do in the [admin](13-admin.md#statistics). The exact contract is the [
   `.searches`, `.missing`, `.referrers` and `.bots`. All need `statistics.read`.
 - **What it can't see.** Fetches a CDN answers from its own cache, and fully static sites.
 
+## Forms
+
+`Aronia.Forms`, an optional package (`cms.AddForms()`), brings a site's forms as content. It never references
+`Aronia.Razor`, so a site with another front end installs nothing of Razor's and its host can still be published with
+native AOT.
+
+- **The form is an entry.** `FormEntry`, key `form`, has a title, a matched `inputs` list of `IFormInput`, the send
+  button's text, the message after sending, an optional page on the same site to go to after sending, and optional
+  days to keep submissions. Every text a visitor needs is required in every language, including a rich text input's
+  text, an option's label and the message: an untranslated language cannot publish an empty form. The page after
+  sending is on the same site because a site's content security policy may stop a form from leading elsewhere.
+- **Inputs are components.** `ShortTextInput`, `LongTextInput`, `EmailInput`, `PhoneInput`, `NumberInput`,
+  `DateInput`, `ChoiceInput`, `MultipleChoiceInput`, `CheckboxInput` and `RichTextInput` implement `IFormInput`. An
+  input's required flag, its limits and its name for integrations are invariant, shared by every language. Its label,
+  help text and choice labels are per language. A choice is known by its item key, never its label. An input's name for
+  integrations is optional and unique in the form.
+- **Limits.** `MinLength` and `MaxLength` are on the text inputs, `Min` and `Max` on number and date, and `MinChoices`
+  and `MaxChoices` on several choices. Without editor limits, a short text takes at most 500 characters, a long text
+  10 000, an email 254 and a phone 32.
+- **A site's own input** is a record implementing `IFormInput`, with a check in C# that gets the input and the answer
+  and returns a message in English and Norwegian or nothing. The check is the input's `Check` method, or an
+  `IFormInputCheck` registered with `cms.AddFormInputCheck<TCheck>()`. `FormInputChecker` runs the input's own check
+  first and then the site's checks. `FormMessages.InLanguage` chooses the message for the visitor's language.
+- **Checking an answer.** A required input refuses an empty or whitespace-only answer. Text is measured in text
+  elements; email uses the core's email format, refuses line breaks, and is trimmed of outer spaces; phone numbers
+  allow spaces, hyphens, dots, parentheses and a leading plus, with 5 to 15 digits; numbers and dates are read in the
+  invariant culture, dates only as `yyyy-MM-dd`; a choice must be an option's key, and several choices must all be
+  keys and fit the count. A checkbox is checked only when required. Messages are in English and Norwegian.
+- **Publishing a form** checks that it has at least one input, that every required visitor text has words, that
+  integration names are unique, that a smallest length or value is not above the largest, that every choice has
+  options, that several choices' counts fit its options, and that retention days are at least 1. Each problem points
+  at the field, with a title in English and Norwegian and an English detail and hint.
+- **A page refers to a form** with an optional `Ref<FormEntry>?` marked `[RequiresTargetLanguage]`. The page then needs
+  the form's language but not its live state: a required reference would stop the page while the form is not live,
+  and would stop the form from being unpublished or having an end time.
+- **Labels** ship in the package as `Labels.en.resx` and `Labels.nb.resx`; a site's own label wins key by key.
+
 ## Observability
 
 - **OpenTelemetry** traces, metrics and logs:
