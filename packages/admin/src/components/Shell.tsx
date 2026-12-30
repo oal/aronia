@@ -61,6 +61,7 @@ export function Frame({ children }: { children: ReactNode }) {
   useKeyboardRoom();
   const waiting = useWaiting(true);
   const find = useFindKey(panel);
+  const findText = find.ask;
   const assistant = useAssistantIfAny();
   const waits = assistant?.waits ?? null;
   const waitsWords = useWaitsWords(assistant?.waitsUnseen ? waits : null);
@@ -120,7 +121,7 @@ export function Frame({ children }: { children: ReactNode }) {
     requestAnimationFrame(() => (document.getElementById(target ?? "") ?? panelRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus());
   }, []);
   const shownTab = panel.open ? panel.tab : null;
-  const controls = useMemo(() => ({ barSize, setCrumbs, setStaged, setStagedTitle, slots, panel: { shown: shownTab, lend, show, picked, taken, take } }), [barSize, slots, shownTab, lend, show, picked, taken]);
+  const controls = useMemo(() => ({ barSize, setCrumbs, setStaged, setStagedTitle, slots, panel: { shown: shownTab, lend, show, picked, taken, take }, findText }), [barSize, slots, shownTab, lend, show, picked, taken, findText]);
   return (
     <ShellContext.Provider value={controls}>
       <div className="app" data-layer={layer} data-panel={panel.open ? "open" : "closed"} data-pointing={pointing ? "" : undefined}>
@@ -234,8 +235,9 @@ function useMainHeadingFocus(pathname: string | null, firstPath: { current: stri
         timer = setTimeout(focus, 25);
         return;
       }
-      const target = heading ?? main;
-      if (heading && !heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+      // A list come back to has the row that was opened (useCameFrom).
+      const target = main.querySelector<HTMLElement>("[data-came-from]") ?? heading ?? main;
+      if (target === heading && !heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
       target.focus();
     };
     focus();

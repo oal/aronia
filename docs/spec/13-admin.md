@@ -662,14 +662,14 @@ deleted one the tree would hide.
 
 ### Lists
 
-A type's entries and one long level of the tree (`/admin/content?under=<page>`) are the same list on the stage (`entries.find`): the title, the status in each language, who
-edited last and when, and who has the entry open.
+A type's entries and one long level of the tree (`/admin/content?under=<page>`) are the same list on the stage (`entries.find`).
 
 - **The filters are in the panel**, under Find in the place of the site's pages, which are one press away. They are a search in titles, status, language, who edited and the sort,
-  with deleted for a type and the type for a level. They are in the address, so Back, a reload and a link keep them.
+  with deleted for a type and the type for a level. They are in the address, so Back, a reload and a link keep them. How many are set is said right under the list's name, with **Clear filters**.
+- **Where nothing matches**, the filters can be cleared, and the words searched for with Find.
 - **The main action**, New, is in the bar.
-- **Below 1180 px the list comes first**, with **Filters** over it and the number that are set. The panel then has **Show the list**.
-- **A level's order** is the tree's. **Change the order** shows it as a tree to move pages in.
+- **Below 1180 px the list comes first**, with **Search and filter** over it and the number that are set. The panel then has **Show the list**.
+- **A level's order** is the tree's. **Change the order** shows it as a tree to move pages in, and the way back keeps the filters.
 - **The title order follows the language's alphabet**, as `entries.find` does ([06](06-api.md#finding-entries)).
 - **Singletons and menus** open their entry directly (`entries.singleton`). A singleton not made yet is made when it is opened, by a person who may.
 

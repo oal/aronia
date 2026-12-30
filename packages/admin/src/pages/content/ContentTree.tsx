@@ -27,9 +27,9 @@ export function readContentSearch(search: Record<string, unknown>): ContentSearc
   if (truthy(search["deleted"])) return { deleted: true };
   const under = search["under"];
   if (typeof under !== "string" || under.length === 0) return {};
-  if (truthy(search["order"])) return { under, order: true };
   const { origin: _origin, ...filters } = readListSearch(search);
-  return { ...filters, under };
+  // The order view shows every page of the section, and keeps the list's filters for the way back.
+  return { ...filters, under, ...(truthy(search["order"]) ? { order: true } : {}) };
 }
 
 export function ContentTree({
@@ -82,7 +82,7 @@ export function ContentTree({
       <div className="content-toolbar">
         {under !== null ? (
           <>
-            <Link to="/content" search={{ under }} className="text-link">
+            <Link to="/content" search={{ ...search, order: undefined }} className="text-link">
               {t("section.list")}
             </Link>
             <Link to="/content" search={{}} className="text-link">

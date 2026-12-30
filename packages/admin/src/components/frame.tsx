@@ -6,6 +6,9 @@ import { createPortal } from "react-dom";
 import type { PanelTab } from "../model/panel.js";
 import type { SectionPath } from "./sections.js";
 
+/** From this width the panel stands beside the page; below it, it lies over the page. */
+export const PANEL_BESIDE = "(min-width: 1180px)";
+
 /** A step of the bar's address: a section to go back to, or (the last) the page itself. */
 export interface Crumb {
   label: string;
@@ -66,9 +69,11 @@ export interface ShellControls {
   setCrumbs: (crumbs: readonly Crumb[] | null) => void;
   slots: Slots;
   panel: PagePanel;
+  /** Finds these words everywhere: Find takes them, with the focus. */
+  findText: (text: string) => void;
 }
 
-export const ShellContext = createContext<ShellControls>({ barSize: "wide", setStaged: () => {}, setStagedTitle: () => {}, setCrumbs: () => {}, slots: NO_SLOTS, panel: NO_PANEL });
+export const ShellContext = createContext<ShellControls>({ barSize: "wide", setStaged: () => {}, setStagedTitle: () => {}, setCrumbs: () => {}, slots: NO_SLOTS, panel: NO_PANEL, findText: () => {} });
 
 /** The entry on the stage, and apart from it its title, which changes with every keystroke: only what shows it is drawn again. */
 export const StagedContext = createContext<Staged | null>(null);

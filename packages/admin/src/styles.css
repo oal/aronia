@@ -510,7 +510,7 @@ html:has(.bar) {
   z-index: 34;
   background: var(--overlay);
 }
-/* Beside the page, where there is room for both (PANEL_BESIDE in FramePanel.tsx). */
+/* Beside the page, where there is room for both (PANEL_BESIDE in frame.tsx). */
 @media (min-width: 1180px) {
   .app[data-panel="open"] .app-body {
     grid-template-columns: var(--panel-width) minmax(0, 1fr);
@@ -673,20 +673,30 @@ html:has(.bar) {
   display: block;
   color: inherit;
 }
-.list-panel-foot {
+.list-panel-head {
+  display: grid;
+  gap: var(--space-1);
+}
+.list-panel-set {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  min-height: 32px;
+  gap: 0 var(--space-2);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
 }
 .list-panel-count {
   margin: 0;
   color: var(--text-2);
   font-size: var(--text-sm);
 }
-/* Over the page, where the panel hides the list. */
+/* Over the page, where the panel hides the list. What takes the focus stays clear of it. */
+.side-panel-body:has(.list-panel-done),
+.side-panel:has(.list-panel-done) {
+  scroll-padding-bottom: 80px;
+}
 .list-panel-done {
   position: sticky;
   bottom: calc(-1 * var(--space-4));
@@ -2125,6 +2135,13 @@ a.row-title:hover {
 .empty-text {
   color: var(--text-3);
   font-size: var(--text-sm);
+}
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  max-width: 100%;
 }
 
 /* ---------- Fields ---------- */

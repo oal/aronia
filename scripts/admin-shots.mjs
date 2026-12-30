@@ -9094,6 +9094,7 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
     { lang: "en", theme: "light", device: "phone" },
     { lang: "nb", theme: "dark", device: "phone" },
     { lang: "nb", theme: "light", viewport: { width: 320, height: 720 }, label: "nb-light-320" },
+    { lang: "en", theme: "light", viewport: { width: 1024, height: 768 }, label: "en-light-1024" },
   ]) {
     const label = v.label ?? `${v.lang}-${v.theme}-${v.device}`;
     const b = await open(v);
@@ -9117,6 +9118,7 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
       await noSidewaysScroll(b.page, `Redirects, the filters (${label})`);
       await check(b.page, b.errors, `Redirects, the filters (${label})`, { strict: true });
       await shoot(b.page, `filters-${label}`);
+      await tabsInSight(b.page, `Redirects, the filters (${label})`);
       await b.page.getByTestId("redirect-search").press("Enter");
       await b.page.getByTestId("list-panel").waitFor({ state: "hidden", timeout: 5_000 });
       await b.page.getByTestId("address-trace").waitFor({ timeout: 5_000 });
@@ -9125,6 +9127,28 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
   }
   ok(`Redirects is axe and CSP clean in English and Norwegian, light and dark, from 320 px up; ${written.length} screenshots in ${out}`);
   return written;
+}
+
+/** Tab, from a list's search to Show the list and back: what has the focus is never behind that button, which stays at the panel's foot (WCAG 2.4.11). */
+async function tabsInSight(page, what) {
+  await page.locator(".panel-search input").focus();
+  for (const key of ["Tab", "Shift+Tab"]) {
+    let steps = 0;
+    for (; steps < 40; steps++) {
+      const at = await page.evaluate(() => {
+        const el = document.activeElement;
+        const foot = document.querySelector(".list-panel-done");
+        if (foot.contains(el)) return { foot: true };
+        if (el.matches(".panel-search input")) return { search: true };
+        const box = (el.closest("label") ?? el).getBoundingClientRect();
+        return { name: (el.closest("label") ?? el).textContent.trim(), over: Math.round(box.bottom - foot.getBoundingClientRect().top) };
+      });
+      if (at.over > 0) fail(`${what}: ${key} put the focus on ${at.name}, ${at.over} px of it behind Show the list`);
+      if (key === "Tab" ? at.foot : at.search && steps > 0) break;
+      await page.keyboard.press(key);
+    }
+    if (steps < 2 || steps === 40) fail(`${what}: ${key} took ${steps} steps between the search and Show the list`);
+  }
 }
 
 /**
