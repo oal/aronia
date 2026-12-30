@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:163423dc4539168a6f219acc68e6ccf58d8212cc2392de56e547bdeff6ad0800"
+    "x-aronia-catalog-hash": "sha256:b9c2e29157902b96a61713634d02097a2733bc94627c8b7f7c588f770d4cff3f"
   },
   "servers": [
     {
@@ -2849,7 +2849,7 @@
       },
       "get": {
         "operationId": "entries.find",
-        "summary": "Find entries as the Authoring API sees them (drafts included): by type and site, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.",
+        "summary": "Find entries as the Authoring API sees them (drafts included): by type and site, the page they are right under, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.",
         "tags": [
           "entries"
         ],
@@ -2878,6 +2878,19 @@
                 "string",
                 "null"
               ]
+            },
+            "explode": false
+          },
+          {
+            "name": "parent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
             },
             "explode": false
           },
@@ -3104,6 +3117,13 @@
             "value": {
               "status": "changed",
               "locale": "nb",
+              "sort": "title"
+            }
+          },
+          {
+            "summary": "Pages under a page, by title",
+            "value": {
+              "parent": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01",
               "sort": "title"
             }
           },
@@ -33769,6 +33789,13 @@
               "string",
               "null"
             ]
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           },
           "q": {
             "type": [

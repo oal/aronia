@@ -79,6 +79,87 @@ public sealed partial class AdminReadsTests : IDisposable
     }
 
     [Fact]
+    public async Task Entries_find_lists_the_pages_right_under_one_as_the_tree_has_them()
+    {
+        await using var host = await StartAsync();
+        Task<string> PageAsync(string slug, string title, string? parent, bool publish = true)
+        {
+            host.Clock.Advance(TimeSpan.FromMinutes(1));
+            var page = Entries.LandingPage(slug, title, site: "main", parent: parent);
+            return publish ? Entries.CreateAndPublishAsync(host, page) : Entries.CreateAsync(host, page);
+        }
+        var home = await PageAsync("home", "Home", null);
+        var a = await PageAsync("a", "Åse", home);
+        var a1 = await PageAsync("a1", "A1", a);
+        var b = await PageAsync("b", "Bread", home);
+        var c = await PageAsync("c", "Cake", home, publish: false);
+        var d = await PageAsync("d", "Dill", home);
+        await PageAsync("c1", "C1", c, publish: false);
+        (await host.Authoring.PostJson($"entries/{d}/unpublish")).Expect(HttpStatusCode.OK);
+        var gone = await PageAsync("gone", "Gone", home);
+        (await host.Authoring.PostJson($"entries/{gone}/delete")).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        (await Cs.PatchAsync(host, a, null, new JsonObject { ["heading"] = "Åse edited" })).Expect(HttpStatusCode.OK);
+        // An author has no place in the tree, and is no page to list under.
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+
+        // A changeset moves one page in and one out, makes one, and edits another.
+        var view = await Cs.CreateAsync(host, "Restructure");
+        (await host.Authoring.PostJson($"entries/{b}/move", new JsonObject { ["parent"] = a, ["changeset"] = view })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{a1}/move", new JsonObject { ["parent"] = home, ["changeset"] = view })).Expect(HttpStatusCode.OK);
+        var made = Entries.LandingPage("new", "New", site: "main", parent: home);
+        made["changeset"] = view;
+        var created = await Entries.CreateAsync(host, made);
+        (await host.Authoring.PostJson($"entries/{created}/move", new JsonObject { ["parent"] = c, ["changeset"] = view })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, d, view, new JsonObject { ["heading"] = "Dill in the view" })).Expect(HttpStatusCode.OK);
+
+        async Task<List<string>> FindAsync(string query)
+        {
+            var found = new List<string>();
+            string? cursor = null;
+            do
+            {
+                var page = (await host.Authoring.GetJson($"entries?limit=2&{query}{(cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor))}")).Expect(HttpStatusCode.OK).Json;
+                found.AddRange(Ids(page).Select(id => id!));
+                cursor = (string?)page["next"];
+                Assert.True(found.Count < 50, "the pages don't end");
+            }
+            while (cursor is not null);
+            return found;
+        }
+
+        foreach (var layer in new[] { "", $"&changeset={view}" })
+        {
+            foreach (var parent in new[] { home, a, b, c })
+            {
+                var under = (await WalkAsync(host, $"root={parent}&depth=1{layer}")).Nodes.Where(n => n.Depth == 1).Select(n => n.Id).Order(StringComparer.Ordinal).ToList();
+                foreach (var sort in new[] { "createdAt", "-createdAt", "updatedAt", "-updatedAt", "title", "-title" })
+                {
+                    var found = await FindAsync($"parent={parent}&sort={sort}{layer}");
+                    Assert.Equal(under, found.Order(StringComparer.Ordinal));
+                    // The other filters narrow it, in the same order.
+                    foreach (var filter in new[] { "status=draft", "status=published", "status=changed", "locale=en", "editedBy=me", "q=d", "type=landingPage", "site=main", "site=docs" })
+                    {
+                        var everywhere = await FindAsync($"{filter}&sort={sort}{layer}");
+                        Assert.Equal(everywhere.Where(under.Contains), await FindAsync($"parent={parent}&{filter}&sort={sort}{layer}"));
+                    }
+                }
+            }
+        }
+        Assert.Equal([a, b, c, d], (await FindAsync($"parent={home}&sort=createdAt")).ToArray());
+        Assert.Equal([a, a1, c, d], (await FindAsync($"parent={home}&sort=createdAt&changeset={view}")).Order(StringComparer.Ordinal).ToArray());
+
+        // Scheduled: the changeset's pages of the section, once the page its new one goes under is live.
+        (await host.Authoring.PostJson($"entries/{c}/publish")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{view}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddDays(1).ToString("O") })).Expect(HttpStatusCode.OK);
+        Assert.Equal(new[] { b, d }.Order(StringComparer.Ordinal), (await FindAsync($"parent={home}&status=scheduled&sort=title")).Order(StringComparer.Ordinal));
+
+        (await host.Authoring.GetJson($"entries?parent={author}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        (await host.Authoring.GetJson($"entries?parent={Guid.CreateVersion7()}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        (await host.Authoring.GetJson($"entries?parent={home}&deleted=true")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+    }
+
+    [Fact]
     public async Task Sites_tree_walks_the_authoring_structure_depth_first_with_unpublished_pages_at_their_draft_keys()
     {
         await using var host = await StartAsync();

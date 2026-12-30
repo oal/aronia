@@ -414,7 +414,45 @@ internal sealed partial class PostgresContentStore
         {
             parameters.Add(Sql.Jsonb(titleKeys));
         }
+        if (query.Under is { } under)
+        {
+            parameters.Add(Sql.Uuid(under.Parent));
+            parameters.Add(Sql.Text(under.Site));
+        }
         return [.. parameters];
+    }
+
+    /// <summary>
+    /// The pages right under <see cref="EntryFindQuery.Under"/> in the layer, each once: GetTreeChildrenAsync's ranges, with a changeset's
+    /// creates and moves where they put them (a move over a create), as sites.tree reads both. Empty without a parent asked for.
+    /// </summary>
+    private static string UnderCte(EntryFindQuery query)
+    {
+        if (query.Under is null)
+        {
+            return "";
+        }
+        // After FindParameters' own (the title sort has one more).
+        var first = query.Sort == EntrySorts.Title ? 27 : 26;
+        var (parent, site) = ($"${first}::uuid", $"${first + 1}");
+        var here = query.Changeset is not null;
+        string Elsewhere(string id) => here ? $" AND {id} NOT IN (SELECT m.entry_id FROM placed m)" : "";
+        return (here
+            ? """
+              placed AS MATERIALIZED (
+                  SELECT DISTINCT ON (ch.entry_id) ch.entry_id, ch.payload ->> 'parent' AS parent FROM changes ch
+                  WHERE ch.changeset_id = $5 AND ch.kind IN ('create', 'move') ORDER BY ch.entry_id, ch.kind = 'move' DESC
+              ),
+              """
+            : "") + $"""
+            under AS MATERIALIZED (
+                SELECT p.entry_id FROM placements p WHERE p.site_id = {site} AND p.parent_id = {parent}{Elsewhere("p.entry_id")}
+                UNION ALL
+                SELECT k.entry_id FROM entry_find_keys k
+                WHERE k.site_id = {site} AND k.tree_parent = {parent} AND k.lifecycle = 'active'{Elsewhere("k.entry_id")}
+                {(here ? $"UNION ALL SELECT m.entry_id FROM placed m WHERE m.parent = {parent}::text" : "")}
+            ),
+            """;
     }
 
     /// <summary>
@@ -428,8 +466,8 @@ internal sealed partial class PostgresContentStore
         var direction = query.Descending ? "DESC" : "ASC";
         var nulls = title ? " NULLS LAST" : "";
         return $"""
-            WITH {(title ? TitleKeysCte : "")}page AS (
-                {FindWalk(query, "entries e", "e.id, e.created_at, e.created_by")}
+            WITH {(title ? TitleKeysCte : "")}{UnderCte(query)}page AS (
+                {FindWalk(query, query.Under is null ? "entries e" : "under u JOIN entries e ON e.id = u.entry_id", "e.id, e.created_at, e.created_by")}
             )
             SELECT page.id, page.created_at, coalesce(le.at, page.created_at), coalesce(le.by, page.created_by)::text,
                    {(title ? "page.sort_key" : "NULL::text")}, sc.at
@@ -468,6 +506,7 @@ internal sealed partial class PostgresContentStore
             WHERE ($1::text[] IS NULL OR e.type = ANY ($1)) AND ($2::text IS NULL OR e.site_id = $2) AND e.lifecycle = $3
               AND ($23::text[] IS NULL OR e.site_id IS NULL OR e.site_id = ANY ($23))
               AND (e.created_in IS NULL OR e.created_in = $5)
+              {(query.Under is null ? "" : "AND e.id IN (SELECT u.entry_id FROM under u)")}
               AND ($7::text IS NULL OR coalesce($6 IN ('draft', 'published', 'changed'), false)
                    OR EXISTS (SELECT 1 FROM ({FindStatuses}) st WHERE st.present AND {FindLocaleMatch}))
               AND ($6::text IS NULL OR $6 = 'scheduled'
@@ -525,6 +564,10 @@ internal sealed partial class PostgresContentStore
             // A site limit narrows reading (docs/spec/09-security.md#grant-limits-m21): entries of no site stay.
             conditions.Add("(k.site_id IS NULL OR k.site_id = ANY ($23))");
         }
+        if (query.Under is not null && query.Status == "scheduled")
+        {
+            conditions.Add("k.entry_id IN (SELECT u.entry_id FROM under u)");
+        }
         if (byEditor)
         {
             conditions.Add("k.editor = $10");
@@ -566,8 +609,10 @@ internal sealed partial class PostgresContentStore
         var where = string.Join(" AND ", conditions) + "\n" + FindContentFilters("k.entry_id", editedBy: !byEditor, publishUntilFailed: query.PublishUntilFailed);
 
         // Scheduled: the entries scheduled changesets change (few), each looked up in the keys (OFFSET 0 keeps the lateral).
+        // Under a page: the section's pages, looked up the same way, so a page costs the section and never the type.
         var source = query.Status == "scheduled"
             ? "sched CROSS JOIN LATERAL (SELECT k.* FROM entry_find_keys k WHERE k.entry_id = sched.entry_id OFFSET 0) k"
+            : query.Under is not null ? "under CROSS JOIN LATERAL (SELECT k.* FROM entry_find_keys k WHERE k.entry_id = under.entry_id OFFSET 0) k"
             : "entry_find_keys k";
         var with = (query.Status == "scheduled"
             ? """
@@ -588,7 +633,7 @@ internal sealed partial class PostgresContentStore
                   UNION SELECT e.id FROM entries e WHERE e.created_in = $5
               ),
               """
-            : "") + (title ? TitleKeysCte : "");
+            : "") + (title ? TitleKeysCte : "") + UnderCte(query);
 
         string Part(string column, string position) => $"""
             (SELECT {(anyLocale || byEditor ? $"DISTINCT ON ({column}, k.entry_id) " : "")}k.entry_id AS id, {column} AS sort_key

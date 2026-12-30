@@ -139,6 +139,7 @@ internal static class ContentCommands
         var type = new Argument<string?>("type") { Description = "The content type (leave out for every type).", Arity = ArgumentArity.ZeroOrOne };
         var q = new Option<string?>("--q", "-q") { Description = "Text to look for in titles.", HelpName = "text" };
         var site = new Option<string?>("--site") { Description = "Only entries of this site.", HelpName = "site" };
+        var parent = new Option<string?>("--parent") { Description = "Only the pages right under this page (its id), published or not.", HelpName = "id" };
         var locale = new Option<string?>("--locale", "-l") { Description = "Only entries in this locale, each summarised in it.", HelpName = "locale" };
         var changeset = Common.Changeset();
         var deleted = new Option<bool>("--deleted") { Description = "Find deleted entries (to restore one)." };
@@ -150,9 +151,9 @@ internal static class ContentCommands
         var cursor = new Option<string?>("--cursor") { Description = "The next page: meta.next of the previous one.", HelpName = "cursor" };
         var select = new Option<string?>("--select", "-s") { Description = "Only these fields in each summary (comma-separated), or * for all, as entries.get returns them.", HelpName = "fields" };
         var full = Common.Full();
-        var command = new Command("find", "Find entries (entries.find): by type, site, title text, status, locale, editor and media type, newest first or sorted, a page at a time (meta.next).")
+        var command = new Command("find", "Find entries (entries.find): by type, site, parent page, title text, status, locale, editor and media type, newest first or sorted, a page at a time (meta.next).")
         {
-            type, q, site, locale, changeset, deleted, status, editedBy, mediaType, sort, limit, cursor, select, full,
+            type, q, site, parent, locale, changeset, deleted, status, editedBy, mediaType, sort, limit, cursor, select, full,
         };
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
@@ -163,6 +164,7 @@ internal static class ContentCommands
             }
             Put(input, "q", parse.GetValue(q));
             Put(input, "site", parse.GetValue(site));
+            Put(input, "parent", parse.GetValue(parent));
             Put(input, "locale", parse.GetValue(locale));
             Put(input, "changeset", parse.GetValue(changeset));
             if (parse.GetValue(deleted))
