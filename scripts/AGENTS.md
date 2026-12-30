@@ -28,15 +28,15 @@
   - **A test with a tight time bound is a timing test**: `[Trait("Timing", "true")]`, or `[timing]` first in a Vitest name. The full gate runs those one at a time, outside the suites, since a
     busy machine fails them for nothing. Prefer counting (statements, steps, allocations) to measuring time, and give a time that only stops a hang 15 seconds or more.
   - A test the gate calls flaky (it failed, then passed three times alone) gets an issue.
-- CI (`.github/workflows/ci.yml`) runs exactly this with `ContinuousIntegrationBuild=true`: locked restore, build,
-  test, `aronia codegen --check` in `samples/`, `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
-  `build-storybook`, the admin demonstration's screenshots, in a job of its own the
-  suites and the template's E2E on SQLite with `e2e-sqlite.sh`, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`).
+- CI (`.github/workflows/ci.yml`, with `ContinuousIntegrationBuild=true`) has two jobs. The first runs the gate script's tests, a locked restore, build and test, checks that
+  the generated files are current, publishes the CLI with native AOT, then runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
+  `build-storybook`, the admin demonstration's screenshots, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`,
+  `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`). The second runs the suites, `e2e-sqlite.sh`, the Razor starter and `e2e-efcore.sh` on SQLite.
   It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited).
-- `scripts/e2e-m1.sh` is the M1 end-to-end proof (extended with M2-A's references, components and a second locale,
-  M2-D's redirects, M3's tokens, confirm tokens and runs, M4-A's listings, M4-B's preview, batch and search, and M6-A's
-  hero image uploaded through the seed's `$asset`, a WebP preset and a signed revalidation webhook, and G-A's
-  `GET /resolve?url=` by the site's origin, an alias's redirect and `GET /sites`; since M5-B it seeds the site with `aronia login` and `aronia seed` in its own `ARONIA_CONFIG_DIR`): Postgres in Podman, the sample host, content over HTTP, codegen,
+- `scripts/e2e-m1.sh` covers the path from the model to the page: references, components and a second locale,
+  redirects, tokens, confirm tokens and runs, listings, preview, batch and search, a
+  hero image uploaded through the seed's `$asset`, a WebP preset and a signed revalidation webhook, and
+  `GET /resolve?url=` by the site's origin, an alias's redirect and `GET /sites`. It seeds the site with `aronia login` and `aronia seed` in its own `ARONIA_CONFIG_DIR`. It runs Postgres in Podman, the sample host, content over HTTP, codegen,
   the built front end over HTTP, and a C# model change flowing into the TS types. It stops and removes everything it
   starts (only by PID, in a uniquely named container; `ARONIA_E2E_*` variables override ports and the name) and
   changes no tracked file. The batch's full gate runs it; run it by itself on a branch only for a change to the path from the model to the page.
@@ -56,7 +56,7 @@
   globally), driven by `scripts/admin-e2e.mjs` with the virtual WebAuthn authenticator: passkey sign-in from an
   invitation, the approval URL from `request_review`, the rendered diff, step-up, approve, publish, the drop after an
   edit, connections, passkeys, sign-out. The host runs on `http://localhost` (WebAuthn takes no IP address). Ports
-  55434, 5184 and 3291 (`ARONIA_E2E_ADMIN_*`); screenshots in `artifacts/e2e-admin/shots`. Since M14-A it restarts the
+  55434, 5184 and 3291 (`ARONIA_E2E_ADMIN_*`); screenshots in `artifacts/e2e-admin/shots`. It restarts the
   host after the main pass with its preview site on `http://127.0.0.1` (another site) for `crossSiteFlow`;
   `ARONIA_E2E_ADMIN_SHARD=<part>` runs one of six parts (`node scripts/admin-shots.mjs --parts`), each with its own host,
   database and `artifacts/e2e-admin/<part>/`, side by side when each gets its own `ARONIA_E2E_ADMIN_*_PORT`s;
@@ -67,18 +67,18 @@
   The host runs with the sample's demonstration reactions (`Example__Reactions__Enabled=true`: the `demo.published` handler,
   which fails while `Example:Reactions:FailWhile`'s file exists, and the `demo.report` job with input); `m18cFlow` starts
   its own webhook receiver on loopback.
-  Since M15-B its last phase restarts the host with `Aronia:Approvals:FourEyes` (`E2E_PHASE=four-eyes`,
+  Its last phase restarts the host with `Aronia:Approvals:FourEyes` (`E2E_PHASE=four-eyes`,
   `fourEyesFlow`, reusing Ola's and Nora's passkeys saved under the run's work folder), and `m15bFlow` covers People,
   an editor invited in Norwegian going the whole way, a keyboard-only pass (`tabStops`: every stop must show a ring),
   reflow at 320 and 640 px (`noSidewaysScroll`) and reduced motion; new flows build on `flowKit` (`open` with
   passkeys, `check` with axe's `target-size`, a failure only with `strict`, `approve`, `publish`). The fake OIDC
-  "Claude" signs in as kari@example.com, so Kari is already a user there. Since M11-B it lands on
+  "Claude" signs in as kari@example.com, so Kari is already a user there. The run lands on
   Home, seeds realistic content and runs `scripts/admin-shots.mjs` (axe in Chromium, failing on serious and critical
   violations, and any CSP violation, on every page in English and Norwegian, light and dark, desktop and phone; the
-  tour's screenshots in `artifacts/admin-shots/m11-c/`, and since M11-D the host's sign-in, invitation and step-up
-  pages and an invitation email in `artifacts/admin-shots/m11-d/`); `ARONIA_E2E_ADMIN_KEEP=1` keeps the host for running the tour
-  alone. Admin strings go in `src/i18n/en.ts` and `nb.ts` (the types make a missing key a build error). Since M13-B
-  it also builds the sample front end and serves it on `http://localhost:3292` (`ARONIA_E2E_ADMIN_WEB_PORT`) as the
+  tour's screenshots in `artifacts/admin-shots/m16/`, with the host's sign-in, invitation and step-up
+  pages and an invitation email); `ARONIA_E2E_ADMIN_KEEP=1` keeps the host for running the tour
+  alone. Admin strings go in `src/i18n/en.ts` and `nb.ts` (the types make a missing key a build error). The script
+  also builds the sample front end and serves it on `http://localhost:3292` (`ARONIA_E2E_ADMIN_WEB_PORT`) as the
   host's preview site, so the editor's preview pane shows at desktop width in every flow (run `pnpm build` first).
 - `scripts/e2e-sync.sh` is the M10-B proof: Postgres in Podman with three databases and three sample hosts (prod,
   dev with prod as its sync source, staging stamped by a development start): `aronia sync pull --scrub`, a conflict and

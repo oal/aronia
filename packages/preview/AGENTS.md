@@ -1,7 +1,7 @@
 # @aronia-cms/preview: the preview protocol and the overlay
 
-- The preview protocol (`aronia:ready`/`focus`/`highlight`/`patch`, version 2 since M17-B; `aronia:fields`/`edit` since M17-C, the
-  editing in place in `edit.ts`; `aronia:opened`/`region` since M23) is in `@aronia-cms/preview`'s `bridge.ts` and the admin's
+- The preview protocol (`aronia:ready`/`focus`/`highlight`/`patch`, version 2; `aronia:fields`/`edit`, the
+  editing in place in `edit.ts`; `aronia:opened`/`region`) is in `@aronia-cms/preview`'s `bridge.ts` and the admin's
   `editor/preview/link.ts`: a change to one is a change to both and to [07](../../docs/spec/07-frontend.md#editing-on-the-page).
 - An edit from the page goes through the form's
   `set` (`editFromPage` in `EntryEditor.tsx`), never a write of its own; the fields it may take are `onPage` editors in
