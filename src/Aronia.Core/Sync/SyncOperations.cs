@@ -1404,7 +1404,6 @@ internal static class SyncApplier
         {
             return new SyncSettlement(row with { PendingChangeset = null, CaughtUp = false }, [], changeset);
         }
-        using var everySite = ctx.ReadEverySite();
         var (bases, entries) = await PublishedBasesAsync(ctx, row.Name, published, ct).ConfigureAwait(false);
         return new SyncSettlement(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = published.PublishedAt ?? ctx.Now }, bases, published, entries);
     }
@@ -1443,6 +1442,7 @@ internal static class SyncApplier
     private static async ValueTask<(IReadOnlyList<(Guid Entry, SyncBaseRow Base)> Bases, int Entries)> PublishedBasesAsync(OperationContext ctx, string source, ChangesetRow changeset,
         CancellationToken ct)
     {
+        using var everySite = ctx.ReadEverySite();
         var pending = await ctx.Platform.GetSyncPendingBasesAsync(source, changeset.Id, ct).ConfigureAwait(false);
         var versions = (await ctx.Content.GetChangesetPublishedVersionsAsync(changeset.Id, ct).ConfigureAwait(false)).ToLookup(v => v.EntryId);
         var entries = (await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false)).Select(c => c.EntryId)
@@ -1650,22 +1650,21 @@ internal static class SyncApplier
             default:
                 return await WaitingAsync(ctx, row, id, ct).ConfigureAwait(false);
         }
-        // A changeset that waited has the hashes recorded for review: its bases come from those, as a person's publish
-        // does. One that didn't wait records the entries' published state now, since nobody could edit it in between.
-        IReadOnlyList<(Guid Entry, SyncBaseRow Base)> recorded;
-        if (await ctx.Platform.GetSyncPendingBasesAsync(row.Name, id, ct).ConfigureAwait(false) is { Count: > 0 })
+        // The publish is in this transaction, so the entries' state now is what it published. An entry with a pending
+        // hash, recorded when the changeset waited for review, takes that base instead.
+        var pending = await ctx.Platform.GetSyncPendingBasesAsync(row.Name, id, ct).ConfigureAwait(false);
+        IReadOnlyDictionary<Guid, SyncBaseRow> existing = pending.Count > 0
+            ? await ctx.Platform.GetSyncEntriesAsync(row.Name, entries, ct).ConfigureAwait(false)
+            : new Dictionary<Guid, SyncBaseRow>();
+        var recorded = new List<(Guid Entry, SyncBaseRow Base)>();
         {
-            (recorded, _) = await PublishedBasesAsync(ctx, row.Name, changeset, ct).ConfigureAwait(false);
-        }
-        else
-        {
-            var current = new List<(Guid Entry, SyncBaseRow Base)>();
             using var everySite = ctx.ReadEverySite();
             foreach (var entry in entries)
             {
-                current.Add((entry, (await CurrentBaseAsync(ctx, entry, ct).ConfigureAwait(false)).Base));
+                recorded.Add((entry, pending.TryGetValue(entry, out var pendingHash)
+                    ? await PendingBaseAsync(ctx, entry, pendingHash, existing.GetValueOrDefault(entry), ct).ConfigureAwait(false)
+                    : (await CurrentBaseAsync(ctx, entry, ct).ConfigureAwait(false)).Base));
             }
-            recorded = current;
         }
         await ctx.Platform.UpsertSyncEntriesAsync(row.Name, recorded, ctx.Now, ct).ConfigureAwait(false);
         await ctx.Platform.UpsertSyncSourceAsync(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = ctx.Now, UpdatedAt = ctx.Now }, ct).ConfigureAwait(false);

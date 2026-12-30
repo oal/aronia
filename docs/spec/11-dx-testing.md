@@ -922,8 +922,8 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     when it goes to review (and each step it is found waiting), the target records the hash each of its entries will
     have once it publishes, computed as publishing would (`sync_pending_bases`; M10-C1), and the next
     step of that source takes those as the bases, so an edit made here after that publish is a conflict, not the base.
-    For an entry that isn't live, the base keeps the parent and visibility of the base before it and drops the end times
-    the publish took down, since an incoming entry that isn't live carries none of them and the publish clears them.
+    For a non-live entry, the base keeps its earlier parent and visibility and drops the end times the publish took down;
+    without earlier state it is only the hash, since sync sends none of these and an unpublish clears them.
     An entry without a recorded hash (its changeset was published before it went to review, or waited in review from
     before the hashes were recorded) gets the hash of what the changeset published (its versions, `changeset_id`, and its other
     parts as they were published then; M10-C2), so an edit made since is still a conflict and nothing else is. The
