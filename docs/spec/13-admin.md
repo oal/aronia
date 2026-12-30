@@ -693,11 +693,10 @@ The library is **Media** under Also on the site (`/admin/assets`).
 - **The library** is a grid or a list of asset entries on the stage, newest edit first. Its search and filters are in the panel and the address, as in every [list](#lists): kind of
   file, type, status, deleted and who edited. The search is by title, an image's alt text. **Upload** is the main action, in the bar. Unpublished files have thumbnails too (`uploads.file`).
 - **Upload** by choosing files or dropping them in, several at once (`uploads.create`, then an asset entry for each file where the tab's edits go). The type is the first whose
-  `assetKind` matches the file. A refusal shows on its file with the core's reason, and the rest go on. An upload can be
-  cancelled, and then no asset is made. Leaving while files upload asks first.
+  `assetKind` matches the file. A refusal shows on its file with the core's reason; the rest go on. An upload can be
+  cancelled, and then no asset is made. Leaving meanwhile asks first.
 - **An asset type with `[AllowedIn]` needs a site**, by the rule for [new entries](#the-admin-follows-the-chosen-site). The library asks once for all the files that could go to the same sites.
-  In a field, the question belongs to the value the field had when it asked. If the value changes meanwhile, the waiting file is dropped, so an answer never replaces what the
-  person didn't see.
+  In a field, the waiting file is dropped if the field's value changes meanwhile, so an answer never replaces what the person didn't see.
 - **An asset opens** with its file large on the stage, an image with its **focal point picker**, by pointer or keys. Its fields are in the drawer, open beside the file; on a phone the file comes first.
 - **Where used** lists the entries that use it (`entries.whereUsed`), in the form's layer.
 - **The picker** in a field is the library over the editor, which stays as it was. A press chooses an asset, and **Use picture** in its bar puts it in the field. A single file uploaded there is

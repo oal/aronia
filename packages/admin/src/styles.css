@@ -9791,10 +9791,27 @@ tr[data-chosen] {
   }
   .asset-picker-bar .button {
     min-height: 44px;
-    padding-inline: var(--space-3);
   }
   .asset-picker-bar > .bar-slot {
     margin-right: auto;
+  }
+  /* Three buttons on one line at 320 px: Upload in one word, the whole of it for assistive technology. */
+  .asset-picker-bar .button {
+    padding-inline: 10px;
+  }
+  .asset-picker-bar .button .icon {
+    display: none;
+  }
+  .asset-picker-bar .bar-long {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .asset-picker-bar .bar-short {
+    display: inline;
   }
 }
 

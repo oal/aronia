@@ -4208,6 +4208,8 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await small.page.locator('[data-path="hero"]').getByRole("button", { name: "Velg fra biblioteket …" }).click();
   await small.page.getByTestId("entry-picker").getByTestId("asset-card").first().waitFor({ timeout: 15_000 });
   await noSidewaysScroll(small.page, "the asset picker at 320 px");
+  const rows = new Set(await small.page.locator(".asset-picker-bar button").evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().top))));
+  if (rows.size !== 1) fail(`the picker's buttons take ${rows.size} rows at 320 px`);
   await check(small.page, small.errors, "asset picker (nb, dark, 320 px)");
   await shoot(small.page, "picker-nb-dark-320");
   await small.page.getByTestId("list-filters").click();
