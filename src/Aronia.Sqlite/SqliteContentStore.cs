@@ -813,7 +813,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     internal static string ListChangesetsSql(ChangesetListFilter? filter, bool byPublishAt) =>
             $"SELECT {ChangesetColumns} FROM changesets c WHERE ($1 IS NULL OR state IN (SELECT value FROM json_each($1))) AND ($2 IS NULL OR kind = $2) " +
             (byPublishAt
-                ? "AND publish_at IS NOT NULL AND ($4 IS NULL OR (publish_at, id) > ($4, $5)) "
+                ? "AND state IN ('scheduled', 'failed') AND publish_at IS NOT NULL AND ($4 IS NULL OR (publish_at, id) > ($4, $5)) "
                 : "AND ($4 IS NULL OR (updated_at, id) < ($4, $5)) ") +
             "AND ($6 IS NULL OR owner ->> 'id' = $6) " +
             "AND ($7 IS NULL OR EXISTS (SELECT 1 FROM changeset_authors a WHERE a.changeset_id = c.id AND a.actor_id = $7)) " +
@@ -2017,8 +2017,14 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         var layers = await ListAsync(
             $"SELECT entry_id, locale, max(number) FROM versions WHERE entry_id {entries} AND kind = 'published' AND changeset_id IS $2 GROUP BY entry_id, locale",
             r => (r.GetGuid(0), r.GetString(1), r.GetInt32(2)), ct, IdsAndLayer()).ConfigureAwait(false);
-        var placed = await ListAsync($"SELECT {PlacementColumns} FROM placements WHERE entry_id {entries}", MapPlacement, ct,
-            Sql.UuidArray(ids.Concat(placements).Distinct())).ConfigureAwait(false);
+        var placed = await ListAsync(
+            $"""
+             WITH RECURSIVE up(id) AS (
+                 SELECT value FROM json_each($2)
+                 UNION
+                 SELECT p.parent_id FROM up JOIN placements p ON p.entry_id = up.id WHERE p.parent_id IS NOT NULL)
+             SELECT {PlacementColumns} FROM placements WHERE entry_id IN (SELECT value FROM json_each($1) UNION SELECT id FROM up)
+             """, MapPlacement, ct, Sql.UuidArray(ids), Sql.UuidArray(placements)).ConfigureAwait(false);
         var keys = await GetSiblingKeysAsync(some, ids.Count > 0 ? siblings : [], ct).ConfigureAwait(false);
         return new PublishInputs(revisions.ToDictionary(r => r.Item1, r => r.Item2), drafts.ToLookup(d => d.EntryId), stubs.ToLookup(s => s.Entry, s => s.Stub), routes,
             referrers.ToLookup(r => r.ToEntryId), last.ToDictionary(v => (v.Item1, v.Item2), v => v.Item3), checkpoints.ToDictionary(v => (v.EntryId, v.Locale)),

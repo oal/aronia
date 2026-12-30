@@ -109,7 +109,8 @@ public static class UiLanguages
     /// <summary>
     /// The language for a person (the host's pages): their preference when it is one of these, else the first language
     /// of the browser's <c>Accept-Language</c> (by quality, then order) whose primary subtag is one of these (<c>no</c>
-    /// and <c>nn</c> choose <c>nb</c>), else English.
+    /// and <c>nn</c> choose <c>nb</c>), else English. The admin's <c>pickLanguage</c> reads the browser's order the
+    /// same way; tests/fixtures/languages/cases.json, which both test suites run, keeps the two the same.
     /// </summary>
     public static string Negotiate(string? preference, string? acceptLanguage)
     {
@@ -132,7 +133,7 @@ public static class UiLanguages
                     quality = q;
                 }
             }
-            var primary = tag.Split('-')[0].ToLowerInvariant();
+            var primary = tag.Split('-', '_')[0].ToLowerInvariant();
             var language = primary is "no" or "nn" ? NorwegianBokmal : primary;
             if (quality > 0 && All.Contains(language))
             {

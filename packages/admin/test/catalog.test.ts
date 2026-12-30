@@ -79,9 +79,11 @@ describe("pickLanguage", () => {
     expect(pickLanguage(null, ["de-DE", "nb", "en"], shipped)).toBe("nb");
     expect(pickLanguage(null, ["en-GB", "nb"], shipped)).toBe("en");
   });
-  it("reads Norwegian without a written standard, and Nynorsk, as Bokmål when nothing else matches", () => {
+  it("reads Norwegian without a written standard, and Nynorsk, as Bokmål in the browser's order", () => {
     expect(pickLanguage(null, ["no"], shipped)).toBe("nb");
     expect(pickLanguage(null, ["nn-NO", "de"], shipped)).toBe("nb");
+    expect(pickLanguage(null, ["nn", "en"], shipped)).toBe("nb");
+    expect(pickLanguage(null, ["en", "nn"], shipped)).toBe("en");
   });
   it("else English, and never a language the host doesn't ship", () => {
     expect(pickLanguage(null, ["de-DE", "fr"], shipped)).toBe("en");

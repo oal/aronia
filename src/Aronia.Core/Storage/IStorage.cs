@@ -329,7 +329,7 @@ public interface IContentStore
     /// <summary>
     /// What publishing reads about the entries it writes (<see cref="PublishInputs"/>), in one round trip: checkpoints and
     /// layer publish numbers are the layer's (<paramref name="layer"/>, null for the shared drafts), placements those of
-    /// <paramref name="placements"/>, and the sibling keys <paramref name="siblings"/> ask about among the placements of
+    /// the entries, of <paramref name="placements"/> and of every page above those by its parent, and the sibling keys <paramref name="siblings"/> ask about among the placements of
     /// entries other than <paramref name="ids"/>. The checkpoints are locked against versions.prune (FOR KEY SHARE), as
     /// <see cref="GetLatestCheckpointAsync"/> locks one.
     /// </summary>

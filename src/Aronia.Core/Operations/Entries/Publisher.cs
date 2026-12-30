@@ -905,7 +905,8 @@ internal static class Publisher
         var ids = outcomes.Select(o => o.After.Entry.Id).ToList();
         var parents = outcomes.Select(o => o.After.CurrentParent).Concat(outcomes.Select(o => o.Before.CurrentParent)).OfType<Guid>().Distinct().ToList();
         var tree = outcomes.Where(o => o.After.Type.IsTreePage && o.After.Entry.SiteId is not null).ToList();
-        var writes = new PublishWrites(await ctx.Content.GetPublishInputsAsync(ids, changesetId, parents, SiblingProbes(tree), ct).ConfigureAwait(false), [.. ids, .. parents]);
+        var writes = new PublishWrites(await ctx.Content.GetPublishInputsAsync(ids, changesetId, parents, SiblingProbes(tree), ct).ConfigureAwait(false), [.. ids, .. parents],
+            outcomes.Where(o => o.After.Type.IsTreePage).ToDictionary(o => o.After.Entry.Id, o => o.After.CurrentParent));
         foreach (var (id, effective) in await ctx.Content.GetEffectiveVisibilitiesAsync([.. parents.Where(p => !ids.Contains(p))], ct).ConfigureAwait(false))
         {
             writes.Effective[id] = effective;
@@ -1118,9 +1119,11 @@ internal static class Publisher
     /// kept current as they write: revisions and version numbers count up, placements and the last child sort keys of
     /// parents follow what was placed.
     /// </summary>
-    private sealed class PublishWrites(PublishInputs inputs, IEnumerable<Guid> placed)
+    private sealed class PublishWrites(PublishInputs inputs, IEnumerable<Guid> placed, IReadOnlyDictionary<Guid, Guid?> treeParents)
     {
         public PublishInputs Inputs { get; } = inputs;
+
+        private readonly Dictionary<Guid, string?> _futureTreePaths = [];
 
         /// <summary>
         /// The effective visibility of the publish's entries and their parents (read before the first write), kept current
@@ -1137,7 +1140,7 @@ internal static class Publisher
         private readonly Dictionary<Guid, long> _revisions = new(inputs.Revisions);
         private readonly Dictionary<(Guid, string), int> _numbers = new(inputs.LastNumbers);
         // Every entry whose placement was read: those without one have none.
-        private readonly Dictionary<Guid, PlacementRow?> _placements = placed.Distinct().ToDictionary(id => id, id => inputs.Placements.GetValueOrDefault(id));
+        private readonly Dictionary<Guid, PlacementRow?> _placements = placed.Union(inputs.Placements.Keys).ToDictionary(id => id, id => inputs.Placements.GetValueOrDefault(id));
 
         // The entries in _placements below each page, by their tree paths; made when a page's path first changes.
         private Dictionary<Guid, HashSet<Guid>>? _below;
@@ -1164,6 +1167,42 @@ internal static class Publisher
                 Remember(entryId, placement);
             }
             return placement;
+        }
+
+        /// <summary>
+        /// Where a page sits in the tree after this publish, before its own placement is written; null for a page without a
+        /// place. By the parents the pages will have, never by a stored tree path: that may be from before a move of a page
+        /// above it in this publish, or wrong since an earlier one (#926).
+        /// </summary>
+        public async ValueTask<string?> FutureTreePathAsync(OperationContext ctx, Guid entryId, CancellationToken ct)
+        {
+            var climbed = new List<Guid>();
+            var seen = new HashSet<Guid>();
+            string? path = null;
+            for (Guid? next = entryId; next is { } id && !_futureTreePaths.TryGetValue(id, out path);)
+            {
+                if (!seen.Add(id))
+                {
+                    throw new InvalidOperationException($"The parents of entry '{id}' form a cycle while publishing.");
+                }
+                if (!treeParents.TryGetValue(id, out next))
+                {
+                    // Read with the publish's inputs, before its first write, for every page above one of its pages.
+                    if (await PlacementAsync(ctx, id, ct).ConfigureAwait(false) is not { } placement)
+                    {
+                        _futureTreePaths[id] = null;
+                        break;
+                    }
+                    next = placement.ParentId;
+                }
+                climbed.Add(id);
+            }
+            for (var i = climbed.Count - 1; i >= 0; i--)
+            {
+                path = path is null ? climbed[i].ToString() : path + "/" + climbed[i];
+                _futureTreePaths[climbed[i]] = path;
+            }
+            return path;
         }
 
         public async ValueTask UpsertPlacementAsync(OperationContext ctx, PlacementRow placement, PlacementRow? stored, CancellationToken ct)
@@ -1678,7 +1717,7 @@ internal static class Publisher
     {
         var parentId = loaded.CurrentParent;
         var stored = await writes.PlacementAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false);
-        var parentPath = parentId is { } pid ? (await writes.PlacementAsync(ctx, pid, ct).ConfigureAwait(false))?.TreePath : null;
+        var parentPath = parentId is { } pid ? await writes.FutureTreePathAsync(ctx, pid, ct).ConfigureAwait(false) : null;
         var treePath = parentPath is null ? loaded.Entry.Id.ToString() : parentPath + "/" + loaded.Entry.Id;
         var sortKey = writes.Placer.Resolve(siteId, parentId, Request(loaded, stored));
         if (stored is not null && stored.ParentId == parentId && stored.TreePath == treePath && sortKey == stored.SortKey)
