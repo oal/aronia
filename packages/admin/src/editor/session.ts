@@ -7,7 +7,7 @@
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { isAroniaError, type JsonValue } from "@aronia-cms/client";
 import { isObject, type JsonObject } from "../model/diff.js";
-import type { ActorLike } from "../model/review.js";
+import type { ActorLike, ActorRef } from "../model/review.js";
 import {
   applyAsPatch,
   applyChanges,
@@ -209,6 +209,8 @@ export class EditorSession {
   private readonly locate: SessionOptions["locate"];
   private readonly addsLocale: boolean;
   readonly me: string | null;
+  /** Whether someone who wrote is this person in the admin: an agent acting for them isn't (`useIsMe`). */
+  isMe = (actor: ActorRef): boolean => actor.id === this.me;
   readonly lostNote: string | undefined;
   /** Choices whose other text couldn't be kept in the history, by path: chosen again, they go on without it. */
   private readonly unkept = new Map<string, { conflict: FieldConflict; choice: Choice }>();
@@ -527,7 +529,7 @@ export class EditorSession {
     // their name. No draft of the field: theirs was published, and is in the history.
     const { items } = await this.api.call("drafts.list", { entry });
     const draft = items.find((d) => (d.changeset?.id ?? null) === changeset && (d.locale === null || d.locale === locale) && d.changedFields.includes(topOf(c.path)));
-    if (draft !== undefined && draft.updatedBy.id === this.me) await keep({});
+    if (draft !== undefined && this.isMe(draft.updatedBy)) await keep({});
   }
 
   /** Keeps both after a conflict in a text: what is saved, then yours. */

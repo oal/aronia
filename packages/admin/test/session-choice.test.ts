@@ -14,13 +14,13 @@ const problem = (status: number, code: "unavailable" | "conflict", reason: strin
 
 /** A host with one draft: `other` saves as someone else (or as oneself in another window). */
 function site(fields: JsonObject) {
-  const state = { fields, revision: 1, writer: OLA, checkpoints: [] as JsonObject[], fail: 0, before: null as null | (() => void), events: null as null | ((cursor: string | null) => { items: JsonObject[]; next: string | null }) };
+  const state = { fields, revision: 1, writer: OLA, checkpoints: [] as JsonObject[], fail: 0, before: null as null | (() => void), client: null as string | null, events: null as null | ((cursor: string | null) => { items: JsonObject[]; next: string | null }) };
   const read = (): Entry =>
     ({ id: "e1", type: "article", locale: "en", sys: { site: "main", revision: state.revision, status: "changed", title: null, updatedAt: "2026-12-01T10:00:00Z", leases: [] }, fields: structuredClone(state.fields) }) as unknown as Entry;
   const api = {
     call: async (operation: string, input: JsonObject) => {
       if (operation === "entries.get") return read();
-      if (operation === "drafts.list") return { entry: "e1", items: [{ changeset: null, locale: "en", revision: state.revision, changedFields: Object.keys(state.fields), conflicts: 0, updatedBy: { kind: "user", id: state.writer, name: null, client: null }, updatedAt: "2026-12-01T10:00:00Z" }] };
+      if (operation === "drafts.list") return { entry: "e1", items: [{ changeset: null, locale: "en", revision: state.revision, changedFields: Object.keys(state.fields), conflicts: 0, updatedBy: { kind: "user", id: state.writer, name: null, client: state.client }, updatedAt: "2026-12-01T10:00:00Z" }] };
       if (operation === "entries.events" && state.events) return state.events((input["cursor"] as string | undefined) ?? null);
       if (operation === "entries.events") return { items: [{ id: "x", type: "entry.draftSaved", changeset: null, actor: { kind: "user", id: state.writer, name: null, client: null }, at: "2026-12-01T10:00:00Z", payload: { fields: Object.keys(state.fields) } }], next: null };
       if (operation === "drafts.checkpoint") {
@@ -91,6 +91,15 @@ describe("choosing in a conflict", () => {
     expect(session.conflictList()).toMatchObject([{ path: "summary", by: null }]);
     expect(await session.choose("summary", "mine")).toBe(true);
     // The core keeps the draft in its writer's name as it is written over.
+    expect(state.checkpoints).toEqual([]);
+    session.dispose();
+  });
+
+  it("leaves what an agent wrote for the person to the core, which keeps it as the agent's", async () => {
+    const { state, session } = await contested(OLA);
+    session.isMe = (actor) => actor.id === OLA && !actor.client;
+    state.client = "https://claude.ai/oauth";
+    await session.choose("summary", "mine");
     expect(state.checkpoints).toEqual([]);
     session.dispose();
   });

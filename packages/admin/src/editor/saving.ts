@@ -53,6 +53,7 @@ export class FormSaving {
     const { model, session } = this.form;
     const locale = type.localized ? session.target.locale : null;
     const own = new EditorSession(this.api, { entry: entry.id, locale, changeset: session.target.changeset }, entry, { ...sessionOptions(model, type), me: session.me, ...(session.lostNote ? { lostNote: session.lostNote } : {}), addsLocale: true });
+    own.isMe = (actor) => session.isMe(actor);
     const form: PictureForm = { session: own, model, type, path, entered: false };
     this.pictures.set(entry.id, form);
     this.follow(own);
