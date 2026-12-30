@@ -30,7 +30,7 @@ import { MARKED_ATTRIBUTES, MarkIndex, cleanSelectedText, needsCleaning, type Ma
 import { InPlaceEdit, findEditTarget, offers, type EditTarget } from "./edit.js";
 import { PatchMemory, applyPatch, patchAddress } from "./patch.js";
 import type { PreviewSession } from "./server.js";
-import { claimPreviewSlot, installSlotTransport, keepRefreshedCursor, readSlotState, refreshedCursor, reloadPreview, withoutSlotParam } from "./slot.js";
+import { claimPreviewSlot, installSlotTransport, keepRefreshedCursor, readSlotState, refreshedCursor, reloadPreviewUnrecorded, stopReload, withoutSlotParam } from "./slot.js";
 import {
   GESTURE_MS,
   REFERENCE_LINE,
@@ -173,7 +173,8 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
   };
   const expired = () => {
     source.close();
-    (options.onExpired ?? (() => reloadPreview(doc)))();
+    // An expired token's reload is not one an edit in place may stop.
+    (options.onExpired ?? (() => reloadPreviewUnrecorded(doc)))();
   };
   const connect = () => {
     const query = [...(slot !== null ? [`slot=${slot}`] : []), ...(at ? [`since=${encodeURIComponent(at)}`] : [])].join("&");
@@ -297,6 +298,8 @@ function holdOf(doc: Document): RefreshHold {
 export function holdRefreshes(doc: Document): () => void {
   const hold = holdOf(doc);
   hold.count++;
+  // A reload the refresh already started is stopped, and asked for again once the edit ends.
+  if (stopReload(doc)) hold.pending = true;
   let done = false;
   return () => {
     if (done) return;

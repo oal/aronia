@@ -189,16 +189,43 @@ export function withoutSlotParam(pathAndQuery: string): string {
 
 /**
  * Reloads the page so the server renders it anew, naming the frame's slot in the URL (a reload of a URL without it would
- * read whatever the selector cookie names). Outside the admin's pane, a plain reload.
+ * read whatever the selector cookie names). Outside the admin's pane, a plain reload. The reload is remembered per window
+ * so an edit starting while it is under way can stop it (`stopReload`) and have the refresh run after the edit.
  */
 export function reloadPreview(doc: Document | undefined = typeof document === "undefined" ? undefined : document): void {
+  reload(doc, true);
+}
+
+/**
+ * Reloads the page without remembering it as a reload an edit may stop: the preview token expired and the page must go,
+ * whatever is being typed.
+ */
+export function reloadPreviewUnrecorded(doc: Document | undefined = typeof document === "undefined" ? undefined : document): void {
+  reload(doc, false);
+}
+
+function reload(doc: Document | undefined, recorded: boolean): void {
   const win = doc?.defaultView;
   if (!win) return;
   const state = readSlotState(win);
   const slot = state?.slot ?? null;
   const target = slot !== null ? withSlotParam(win.location.href, slot, undefined, state?.locale ?? null) : win.location.href;
+  if (recorded) reloading.add(win);
   if (target === win.location.href) win.location.reload();
   else win.location.replace(target);
+}
+
+const reloading = new WeakSet<Window>();
+
+/**
+ * Stops a preview reload that is under way, for an edit in place that starts meanwhile: the refresh runs again once the
+ * edit ends. Returns whether one was under way. Only `reloadPreview`'s reloads count, never an expired token's.
+ */
+export function stopReload(doc: Document): boolean {
+  const win = doc.defaultView;
+  if (!win || !reloading.delete(win)) return false;
+  win.stop();
+  return true;
 }
 
 interface Transport {
