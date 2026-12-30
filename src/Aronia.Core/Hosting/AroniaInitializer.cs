@@ -36,7 +36,7 @@ public sealed partial class AroniaInitializer(IStorage storage, OperationExecuto
             {
                 // Once, on this host's own compiled model: never on a stored or applied manifest, which another
                 // version may have written with something this one doesn't support (it still runs and reads).
-                Content.StartingContentCheck.Check(Schema.ContentSchema.From(registry.Model), richText);
+                Content.StartingContentCheck.Check(registry.CodeSchema, richText);
             }
             catch (Schema.InvalidManifestException ex)
             {

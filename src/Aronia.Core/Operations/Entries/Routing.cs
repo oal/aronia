@@ -379,8 +379,7 @@ internal static class Routing
         var entry = after.Entry;
         var type = after.Type;
         var route = type.Route!;
-        var values = type.Upgrade(Publishing.PublishedValues(after, valuesLocale));
-        var slug = (string?)values["slug"] ?? "";
+        var slug = (string?)after.PublishedFieldValue(valuesLocale, "slug") ?? "";
         var prefix = site.PathPrefix(locale);
         RouteRow Make(string path) => new(site.Id, locale, path, entry.Id, RouteRow.Canonical, ctx.Now);
 
@@ -420,7 +419,7 @@ internal static class Routing
         }
         else if (route.Reference is { } reference)
         {
-            anchorEntry = RefId(values[reference.Field!]);
+            anchorEntry = RefId(after.PublishedFieldValue(valuesLocale, reference.Field!));
             anchorPath = anchorEntry is { } target ? await ReferencePrefixAsync(ctx, state, site, locale, route.AnchorKey!, target, ct).ConfigureAwait(false) : null;
             if (anchorPath is null)
             {
@@ -443,7 +442,7 @@ internal static class Routing
                     rest.Add(slug);
                     break;
                 case RouteTokenKind.Field:
-                    var segment = Segment(type.FindField(token.Field!), values[token.Field!], token.Format);
+                    var segment = Segment(type.FindField(token.Field!), after.PublishedFieldValue(valuesLocale, token.Field!), token.Format);
                     if (segment is null)
                     {
                         return fallback ? null : throw Fail.Validation(ValidationReason.RequiredMissing, "The entry can't be published",

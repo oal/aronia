@@ -60,6 +60,10 @@ internal sealed class PageDeadline : IDisposable
             return await task.ConfigureAwait(false);
         }
         token.ThrowIfCancellationRequested();
+        if (task.IsCompletedSuccessfully)
+        {
+            return task.Result;
+        }
         try
         {
             return await task.WaitAsync(token).ConfigureAwait(false);

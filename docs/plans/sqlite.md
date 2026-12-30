@@ -74,7 +74,7 @@ worker's loops themselves.
 ## Queries
 
 A field is `doc -> 'fields' ->> 'key'`, and the schema plan indexes the same expression. A statement costs microseconds in the process, so what Postgres does in one large statement to save round
-trips (the tree walk, breadcrumbs, references) is a loop in C# here.
+trips (the tree walk, breadcrumbs) is a loop in C# here; a level's references are read in a fixed number of statements, however many entries they name.
 
 **Nothing runs `ANALYZE`.** Without statistics SQLite takes a site or a locale for something few rows share, so the provider writes what to expect of each index itself
 (`Statistics.cs`), also of a field's index when it is made. Every database gets the same plans. One index more than on Postgres lists the versions that name a file, for the blob collector.

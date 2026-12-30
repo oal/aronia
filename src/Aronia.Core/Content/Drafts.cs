@@ -558,11 +558,17 @@ public static partial class Drafts
     public static JsonObject Overlay(JsonObject baseFields, JsonObject draft, IEnumerable<string> changedFields)
     {
         var result = (JsonObject)baseFields.DeepClone();
+        OverlayInPlace(result, draft, changedFields);
+        return result;
+    }
+
+    /// <summary>Lays the draft's changed fields over an object the caller owns.</summary>
+    public static void OverlayInPlace(JsonObject result, JsonObject draft, IEnumerable<string> changedFields)
+    {
         foreach (var key in changedFields)
         {
             result[key] = draft[key]?.DeepClone();
         }
-        return result;
     }
 
     /// <summary>A patch path with a renamed field's earlier key replaced by its current key (input may still name the old one).</summary>

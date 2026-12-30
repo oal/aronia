@@ -30,9 +30,16 @@ public static class PublishedReads
             {
                 AddNested(schema, field, value, plain, depth);
             }
-            foreach (var earlier in field.RenamedFrom.Where(k => set.FindField(k) is null && !fields.ContainsKey(k)))
+            if (field.RenamedFrom.Count == 0)
             {
-                fields[earlier] = fields[field.Key]?.DeepClone();
+                continue;
+            }
+            foreach (var earlier in field.RenamedFrom)
+            {
+                if (set.FindField(earlier) is null && !fields.ContainsKey(earlier))
+                {
+                    fields[earlier] = fields[field.Key]?.DeepClone();
+                }
             }
         }
     }

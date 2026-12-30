@@ -428,7 +428,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         {
             throw new InvalidOperationException(ex.Errors.ToJsonString());
         }
-        return [.. prepared.Calls.Where(c => c.Run is not null).Select(c => new CompiledField(c.Key, c.Name, c.Select) { Cost = c.Cost })];
+        return [.. prepared.Calls.Where(c => c.Run is not null).Select(c => new CompiledField(c.Key, c.Name, c.Select?.ToString()) { Cost = c.Cost })];
     }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -440,7 +440,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         public JsonArray Errors { get; } = errors;
     }
 
-    private sealed record Call(string Key, string Name, IReadOnlyList<FieldNode> Nodes, string? Site, long Cost, string? Select,
+    private sealed record Call(string Key, string Name, IReadOnlyList<FieldNode> Nodes, string? Site, long Cost, Selection? Select,
         Func<ReadScope, CancellationToken, ValueTask<QueryResult>>? Run, Func<JsonObject, JsonNode?> Project);
 
     private sealed class Prepared
@@ -866,7 +866,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 var select = EntrySelection(operation, Subfields(operation, nodes, "EntryRoute", "entry"), schema.EntryTypes);
                 var path = operation.String(field, "path") ?? "";
                 var locale = operation.String(field, "locale");
-                return new Call(key, root, nodes, site, Cost(schema, select, schema.EntryTypes, 1), select.ToString(),
+                return new Call(key, root, nodes, site, Cost(schema, select, schema.EntryTypes, 1), select,
                     (scope, ct) => _engine.ResolveAsync(scope, path, locale, select, _clock.GetUtcNow(), ct), body => ProjectResolve(operation, nodes, body));
             }
             case "entry":
@@ -878,7 +878,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 }
                 var select = EntrySelection(operation, nodes, schema.EntryTypes);
                 var locale = operation.String(field, "locale");
-                return new Call(key, root, nodes, site, Cost(schema, select, schema.EntryTypes, 1), select.ToString(),
+                return new Call(key, root, nodes, site, Cost(schema, select, schema.EntryTypes, 1), select,
                     (scope, ct) => _engine.EntryAsync(scope, entryId, locale, select, ct), body => ProjectEntry(operation, nodes, body));
             }
             case "entries":
@@ -887,7 +887,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 var candidates = types is null ? schema.EntryTypes : [.. types.Select(t => schema.Content.FindType(t)).OfType<ContentTypeSchema>()];
                 var select = EntrySelection(operation, Subfields(operation, nodes, "EntryConnection", "nodes"), candidates, forceFragments: true);
                 var request = ListingRequest(operation, field, types is null ? null : string.Join(",", types), select, Selects(operation, nodes, "EntryConnection", "totalCount"));
-                return new Call(key, root, nodes, site, Cost(schema, select, candidates, PageSize(request.Limit), request.Count ? QueryCost.Count : 0), select.ToString(),
+                return new Call(key, root, nodes, site, Cost(schema, select, candidates, PageSize(request.Limit), request.Count ? QueryCost.Count : 0), select,
                     (scope, ct) => _engine.EntriesAsync(scope, request, ct), body => ProjectConnection(operation, nodes, "EntryConnection", body));
             }
             case "search":
@@ -911,7 +911,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                     Cursor = operation.String(field, "after"),
                     Selection = select,
                 };
-                return new Call(key, root, nodes, site, Cost(schema, select, candidates, PageSize(request.Limit), QueryCost.Search), select.ToString(),
+                return new Call(key, root, nodes, site, Cost(schema, select, candidates, PageSize(request.Limit), QueryCost.Search), select,
                     (scope, ct) => _engine.SearchAsync(scope, request, ct), body => ProjectConnection(operation, nodes, "SearchConnection", body));
             }
             case "tree":
@@ -929,7 +929,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                     Cursor = operation.String(field, "after"),
                     Selection = select,
                 };
-                return new Call(key, root, nodes, site, Cost(schema, select, treeTypes, PageSize(request.Limit), QueryCost.Tree), select.ToString(),
+                return new Call(key, root, nodes, site, Cost(schema, select, treeTypes, PageSize(request.Limit), QueryCost.Tree), select,
                     async (scope, ct) =>
                     {
                         var result = await _engine.TreeAsync(scope, request, ct).ConfigureAwait(false);
@@ -947,7 +947,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             var connection = schema.TypeName(listing.Key) + "Connection";
             var select = EntrySelection(operation, Subfields(operation, nodes, connection, "nodes"), [listing]);
             var request = ListingRequest(operation, field, listing.Key, select, Selects(operation, nodes, connection, "totalCount"));
-            return new Call(key, root, nodes, site, Cost(schema, select, [listing], PageSize(request.Limit), request.Count ? QueryCost.Count : 0), select.ToString(),
+            return new Call(key, root, nodes, site, Cost(schema, select, [listing], PageSize(request.Limit), request.Count ? QueryCost.Count : 0), select,
                 (scope, ct) => _engine.EntriesAsync(scope, request, ct), body => ProjectConnection(operation, nodes, connection, body));
         }
         if (schema.Counts(root) is { } counted)
@@ -968,7 +968,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             var select = EntrySelection(operation, nodes, [singleton]);
             var singletonKey = operation.String(field, "key");
             var locale = operation.String(field, "locale");
-            return new Call(key, root, nodes, site, Cost(schema, select, [singleton], 1), select.ToString(),
+            return new Call(key, root, nodes, site, Cost(schema, select, [singleton], 1), select,
                 (scope, ct) => _engine.SingletonAsync(scope, singleton.Key, singletonKey, locale, select, ct), body => ProjectEntry(operation, nodes, body));
         }
         throw new GraphQLError($"The root field '{root}' isn't served.", "notSupported").At(field.Location);
@@ -1439,7 +1439,20 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         switch (field.Kind)
         {
             case FieldKind.RichText:
-                return ProjectPlain(operation, nodes, new JsonObject { ["json"] = value.DeepClone() }, "RichText");
+            {
+                var result = new JsonObject();
+                foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Exact("RichText")))
+                {
+                    var name = fields[0].Name.Value;
+                    result[key] = name switch
+                    {
+                        "__typename" => "RichText",
+                        "json" => value.DeepClone(),
+                        _ => null,
+                    };
+                }
+                return result;
+            }
             case FieldKind.Ref or FieldKind.Asset:
                 return value is JsonObject target ? ProjectEntry(operation, nodes, target) : null;
             case FieldKind.Refs:

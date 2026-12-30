@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Operations;
@@ -198,6 +199,38 @@ public sealed class DocumentAssemblyTests
         Rejects(new DocumentAssembly.Sys(null, EntryStatus.Published, "/a", null, Now, Now, Now));
         Rejects(new DocumentAssembly.Sys(VersionId, EntryStatus.Published, "/a", null, Now, null, Now));
         Rejects(new DocumentAssembly.Sys(VersionId, EntryStatus.Published, "/a", null, Now, Now, null));
+    }
+
+    [Fact]
+    public void A_draft_document_serializes_as_the_json_node_tree_did()
+    {
+        var schema = ContentSchema.Parse(Manifest);
+        var ctx = NewContext(schema);
+        var loaded = Loaded(schema, sharedDrafts: false);
+        const string Heading = "Blåbær <b>&'\"</b> 😀";
+        const string Summary = "é\nline";
+        var draftValues = DocumentAssembly.Merge(loaded, "en", draft: true);
+        draftValues.Fields["heading"] = Heading;
+        draftValues.Fields["summary"] = Summary;
+        var publishedValues = DocumentAssembly.Merge(loaded, "en", draft: false);
+        publishedValues.Fields["heading"] = Heading;
+        publishedValues.Fields["summary"] = Summary;
+        var alternates = new Dictionary<string, string>(StringComparer.Ordinal) { ["nb"] = "/nb/café" };
+        var sys = new DocumentAssembly.Sys(VersionId, EntryStatus.Changed, "/café", alternates, Now, Now.AddDays(-1), Now.AddDays(-2));
+        var published = DocumentAssembly.Publish(ctx, loaded, Key, publishedValues, sys, computed: null);
+        var expected = JsonNode.Parse(published.DocumentJson)!.AsObject();
+        var draft = DocumentAssembly.Draft(ctx, loaded, Key, draftValues, sys);
+        Assert.Equal(expected.ToJsonString(), draft.DocumentJson);
+
+        var unpublishedSys = sys with { Version = null, Status = EntryStatus.Unpublished, Url = null, PublishedAt = null, FirstPublishedAt = null };
+        var unpublished = DocumentAssembly.Draft(ctx, loaded, Key, draftValues, unpublishedSys);
+        var expectedUnpublished = expected.DeepClone().AsObject();
+        expectedUnpublished["sys"]!["version"] = null;
+        expectedUnpublished["sys"]!["status"] = "unpublished";
+        expectedUnpublished["sys"]!["url"] = null;
+        expectedUnpublished["sys"]!["publishedAt"] = null;
+        expectedUnpublished["sys"]!["firstPublishedAt"] = null;
+        Assert.Equal(expectedUnpublished.ToJsonString(), unpublished.DocumentJson);
     }
 
     [Fact]

@@ -105,6 +105,71 @@ public static class ValueWalker
     }
 
     /// <summary>
+    /// Every field and the object holding it, without the sites and path strings <see cref="Fields"/> builds: for
+    /// callers that only read field kinds and values.
+    /// </summary>
+    internal static IEnumerable<(FieldSchema Field, JsonObject Parent)> Values(ContentSchema schema, IFieldSet set, JsonObject values)
+    {
+        foreach (var field in set.Fields)
+        {
+            yield return (field, values);
+            switch (field.Kind)
+            {
+                case FieldKind.Objects when values[field.Key] is JsonArray objects && field.Object is { } itemSchema:
+                    for (var i = 0; i < objects.Count; i++)
+                    {
+                        if (objects[i] is JsonObject item && item["fields"] is JsonObject itemFields)
+                        {
+                            foreach (var pair in Values(schema, itemSchema, itemFields))
+                            {
+                                yield return pair;
+                            }
+                        }
+                    }
+                    break;
+                case FieldKind.Object when values[field.Key] is JsonObject obj && field.Object is { } objectSchema:
+                    foreach (var pair in Values(schema, objectSchema, obj))
+                    {
+                        yield return pair;
+                    }
+                    break;
+                case FieldKind.Component when values[field.Key] is JsonObject item:
+                    foreach (var pair in ComponentValues(schema, item))
+                    {
+                        yield return pair;
+                    }
+                    break;
+                case FieldKind.Components when values[field.Key] is JsonArray items:
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (items[i] is JsonObject item)
+                        {
+                            foreach (var pair in ComponentValues(schema, item))
+                            {
+                                yield return pair;
+                            }
+                        }
+                    }
+                    break;
+                case FieldKind.RichText when field.Components.Count > 0 && values[field.Key] is JsonObject doc:
+                    foreach (var (attrs, _, _) in RichTextComponents(doc, ""))
+                    {
+                        foreach (var pair in ComponentValues(schema, attrs))
+                        {
+                            yield return pair;
+                        }
+                    }
+                    break;
+            }
+        }
+    }
+
+    private static IEnumerable<(FieldSchema Field, JsonObject Parent)> ComponentValues(ContentSchema schema, JsonObject item) =>
+        item["fields"] is JsonObject fields && (string?)(item["componentType"] ?? item["type"]) is { } typeKey && schema.FindType(typeKey) is { } type
+            ? Values(schema, type, fields)
+            : [];
+
+    /// <summary>
     /// The component nodes at the top level of a rich-text document: each node's <c>attrs</c> (<c>key</c>,
     /// <c>componentType</c>, <c>fields</c>), its pointer, and its position.
     /// </summary>
@@ -382,30 +447,51 @@ public static class ValueWalker
     /// <summary>Every internal link's <c>ref</c> object in a rich-text document, with its pointer.</summary>
     public static IEnumerable<(JsonObject Ref, string Pointer)> RichTextLinks(JsonObject doc, string pointer)
     {
-        if (doc["content"] is JsonArray content)
+        if (doc["content"] is not JsonArray content)
         {
-            for (var i = 0; i < content.Count; i++)
+            yield break;
+        }
+        // The path is kept as indexes, so a pointer is only built when a link is found.
+        var path = new List<int>();
+        foreach (var found in Links(content, pointer, path))
+        {
+            yield return found;
+        }
+    }
+
+    private static IEnumerable<(JsonObject Ref, string Pointer)> Links(JsonArray content, string pointer, List<int> path)
+    {
+        for (var i = 0; i < content.Count; i++)
+        {
+            if (content[i] is not JsonObject node)
             {
-                if (content[i] is not JsonObject node)
+                continue;
+            }
+            if (node["marks"] is JsonArray marks)
+            {
+                for (var m = 0; m < marks.Count; m++)
                 {
-                    continue;
-                }
-                var nodePointer = $"{pointer}/content/{i}";
-                if (node["marks"] is JsonArray marks)
-                {
-                    for (var m = 0; m < marks.Count; m++)
+                    if (marks[m] is JsonObject mark && (string?)mark["type"] == "link" &&
+                        mark["attrs"] is JsonObject attrs && (string?)attrs["kind"] == "internal" && attrs["ref"] is JsonObject reference)
                     {
-                        if (marks[m] is JsonObject { } mark && (string?)mark["type"] == "link" &&
-                            mark["attrs"] is JsonObject attrs && (string?)attrs["kind"] == "internal" && attrs["ref"] is JsonObject reference)
+                        var where = new System.Text.StringBuilder(pointer);
+                        foreach (var step in path)
                         {
-                            yield return (reference, $"{nodePointer}/marks/{m}/attrs/ref");
+                            where.Append("/content/").Append(step);
                         }
+                        where.Append("/content/").Append(i).Append("/marks/").Append(m).Append("/attrs/ref");
+                        yield return (reference, where.ToString());
                     }
                 }
-                foreach (var inner in RichTextLinks(node, nodePointer))
+            }
+            if (node["content"] is JsonArray inner)
+            {
+                path.Add(i);
+                foreach (var found in Links(inner, pointer, path))
                 {
-                    yield return inner;
+                    yield return found;
                 }
+                path.RemoveAt(path.Count - 1);
             }
         }
     }

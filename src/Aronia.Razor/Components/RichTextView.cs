@@ -56,14 +56,230 @@ public sealed class RichTextView : ComponentBase
         }
         if (Class is null)
         {
-            Blocks(value.Rendered)(builder);
+            RenderBlocks(builder, value.Rendered);
             return;
         }
         builder.OpenElement(0, "div");
         builder.AddAttribute(1, "class", Class);
-        Blocks(value.Rendered)(builder);
+        RenderBlocks(builder, value.Rendered);
         builder.CloseElement();
     }
+
+    private static readonly string[] HeadingNames = ["h1", "h2", "h3", "h4", "h5", "h6"];
+
+    /// <summary>
+    /// Renders a block's children: directly from the JSON when no <see cref="Node"/> or <see cref="Mark"/> replaces the
+    /// default rendering, so no <see cref="RichTextNode"/>, <see cref="RichTextMark"/> or fragment is made per block.
+    /// </summary>
+    private void RenderBlocks(RenderTreeBuilder builder, JsonObject parent)
+    {
+        if (parent["content"] is not JsonArray children)
+        {
+            return;
+        }
+        foreach (var item in children)
+        {
+            if (item is not JsonObject node)
+            {
+                continue;
+            }
+            builder.OpenRegion(2);
+            if (Type(node) == "component")
+            {
+                Component(builder, node);
+            }
+            else if (Node is null && Mark is null)
+            {
+                RenderDefaultBlock(builder, node);
+            }
+            else
+            {
+                Block(builder, node);
+            }
+            builder.CloseRegion();
+        }
+    }
+
+    private void RenderDefaultBlock(RenderTreeBuilder builder, JsonObject node)
+    {
+        switch (Type(node))
+        {
+            case "paragraph":
+                builder.OpenElement(0, "p");
+                RenderInlines(builder, node);
+                builder.CloseElement();
+                break;
+            case "heading" when Number(node, "level") is >= 1 and <= 6 and var level:
+                builder.OpenElement(0, HeadingNames[level - 1]);
+                builder.AddAttribute(1, "id", Text(node, "id") is { Length: > 0 } id ? id : null);
+                RenderInlines(builder, node);
+                builder.CloseElement();
+                break;
+            case "bulletList":
+                builder.OpenElement(0, "ul");
+                RenderListItems(builder, node);
+                builder.CloseElement();
+                break;
+            case "orderedList":
+                builder.OpenElement(0, "ol");
+                builder.AddAttribute(1, "start", Number(node, "start") is { } start and not 1 ? start.ToString(CultureInfo.InvariantCulture) : null);
+                RenderListItems(builder, node);
+                builder.CloseElement();
+                break;
+            case "blockquote":
+                builder.OpenElement(0, "blockquote");
+                RenderBlocks(builder, node);
+                builder.CloseElement();
+                break;
+            case "codeBlock":
+                builder.OpenElement(0, "pre");
+                builder.OpenElement(1, "code");
+                builder.AddAttribute(2, "class", Text(node, "language") is { Length: > 0 } language ? "language-" + language : null);
+                builder.AddContent(3, RichTextNode.TextOf(node));
+                builder.CloseElement();
+                builder.CloseElement();
+                break;
+            case "horizontalRule":
+                builder.OpenElement(0, "hr");
+                builder.CloseElement();
+                break;
+            case "table":
+                builder.OpenElement(0, "table");
+                builder.OpenElement(1, "tbody");
+                if (node["content"] is JsonArray rows)
+                {
+                    foreach (var rowItem in rows)
+                    {
+                        if (rowItem is not JsonObject row)
+                        {
+                            continue;
+                        }
+                        builder.OpenElement(0, "tr");
+                        if (row["content"] is JsonArray cells)
+                        {
+                            foreach (var cellItem in cells)
+                            {
+                                if (cellItem is not JsonObject cell)
+                                {
+                                    continue;
+                                }
+                                builder.OpenElement(1, Type(cell) == "tableHeader" ? "th" : "td");
+                                builder.AddAttribute(2, "colspan", Span(cell, "colspan"));
+                                builder.AddAttribute(3, "rowspan", Span(cell, "rowspan"));
+                                RenderBlocks(builder, cell);
+                                builder.CloseElement();
+                            }
+                        }
+                        builder.CloseElement();
+                    }
+                }
+                builder.CloseElement();
+                builder.CloseElement();
+                break;
+        }
+    }
+
+    private void RenderListItems(RenderTreeBuilder builder, JsonObject list)
+    {
+        if (list["content"] is not JsonArray items)
+        {
+            return;
+        }
+        foreach (var item in items)
+        {
+            if (item is not JsonObject entry)
+            {
+                continue;
+            }
+            builder.OpenElement(0, "li");
+            RenderBlocks(builder, entry);
+            builder.CloseElement();
+        }
+    }
+
+    private void RenderInlines(RenderTreeBuilder builder, JsonObject parent)
+    {
+        if (parent["content"] is not JsonArray children)
+        {
+            return;
+        }
+        foreach (var item in children)
+        {
+            if (item is not JsonObject node)
+            {
+                continue;
+            }
+            builder.OpenRegion(0);
+            if (Type(node) == "hardBreak")
+            {
+                builder.OpenElement(0, "br");
+                builder.CloseElement();
+            }
+            else
+            {
+                RenderDefaultMarks(builder, node, 0);
+            }
+            builder.CloseRegion();
+        }
+    }
+
+    private void RenderDefaultMarks(RenderTreeBuilder builder, JsonObject node, int start)
+    {
+        if (node["marks"] is not JsonArray marks || start >= marks.Count)
+        {
+            builder.AddContent(0, (string?)node["text"]);
+            return;
+        }
+        var index = start;
+        while (index < marks.Count && marks[index] is not JsonObject)
+        {
+            index++;
+        }
+        if (index == marks.Count)
+        {
+            builder.AddContent(0, (string?)node["text"]);
+            return;
+        }
+        var json = (JsonObject)marks[index]!;
+        var name = MarkName(json);
+        if (name is null)
+        {
+            RenderDefaultMarks(builder, node, index + 1);
+            return;
+        }
+        builder.OpenElement(0, name);
+        if (name == "a")
+        {
+            builder.AddAttribute(1, "href", Href(json));
+            if (json["attrs"] is JsonObject attrs && attrs["newTab"] is JsonValue flag && flag.TryGetValue<bool>(out var newTab) && newTab)
+            {
+                builder.AddAttribute(2, "target", "_blank");
+                builder.AddAttribute(3, "rel", "noopener");
+            }
+            builder.AddAttribute(4, "title", Text(json, "title") is { Length: > 0 } title ? title : null);
+        }
+        RenderDefaultMarks(builder, node, index + 1);
+        builder.CloseElement();
+    }
+
+    private string? MarkName(JsonObject mark) => Type(mark) switch
+    {
+        "bold" => "strong",
+        "italic" => "em",
+        "underline" => "u",
+        "strike" => "s",
+        "code" => "code",
+        "subscript" => "sub",
+        "superscript" => "sup",
+        "link" when Href(mark) is not null => "a",
+        _ => null,
+    };
+
+    private static string? Text(JsonObject node, string name) =>
+        (node["attrs"] as JsonObject)?[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    private static int? Number(JsonObject node, string name) =>
+        (node["attrs"] as JsonObject)?[name] is JsonValue value && value.TryGetValue<int>(out var number) ? number : null;
 
     private RenderFragment Blocks(JsonObject parent) => builder =>
     {
