@@ -69,45 +69,142 @@ internal static class Referenced
     public static IReadOnlyList<ReferencedRow> Read(SqliteDb db, ReadSource source, string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
         IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, DocumentFieldCut? fields = null)
     {
-        var wanted = whole?.ToHashSet();
-        var result = new List<ReferencedRow>(ids.Count);
-        foreach (var id in ids)
+        if (ids.Count == 0)
         {
-            var entries = db.List(
-                "SELECT type, site_id, (SELECT json_group_array(json_array(p.locale, p.publish_until)) FROM parts p WHERE p.entry_id = entries.id AND p.publish_until IS NOT NULL) FROM entries WHERE id = $1",
-                r => (Type: r.GetString(0), Site: r.GetText(1), Times: StoredPublishUntil.Parse(r.GetText(2))), Sql.Uuid(id));
-            if (entries.Count == 0)
+            return [];
+        }
+        var wanted = whole?.ToHashSet();
+        var idList = ids as IReadOnlyList<Guid> ?? [.. ids];
+        var parameters = new List<SqliteParameter> { Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales) };
+        if (wanted is not null)
+        {
+            parameters.Add(Sql.UuidArray(wanted));
+        }
+        string Next(SqliteParameter p)
+        {
+            parameters.Add(p);
+            return Sql.ParameterName(parameters.Count);
+        }
+        var wholeExpression = fields is null ? "d.doc" : DocumentCutSql.Expression("d", "d.type", fields, Next);
+        var documentExpression = wanted is null ? wholeExpression
+            : $"CASE WHEN d.entry_id IN (SELECT value FROM json_each($4)) THEN {wholeExpression} ELSE {Cut} END";
+        // The entries, their first document in the locale chain, and the routes of those documents: one statement each,
+        // the same reads Postgres makes together.
+        var entries = new Dictionary<Guid, (string Type, string? Site, IReadOnlyList<(string Locale, DateTimeOffset Until)> Times)>();
+        foreach (var e in db.List(
+            """
+            SELECT e.id, e.type, e.site_id,
+                   (SELECT json_group_array(json_array(p.locale, p.publish_until)) FROM parts p WHERE p.entry_id = e.id AND p.publish_until IS NOT NULL)
+            FROM entries e WHERE e.id IN (SELECT value FROM json_each($1))
+            """,
+            r => (Id: r.GetGuid(0), Type: r.GetString(1), Site: r.GetText(2), Times: StoredPublishUntil.Parse(r.GetText(3))),
+            Sql.UuidArray(ids)))
+        {
+            entries[e.Id] = (e.Type, e.Site, e.Times);
+        }
+        var documents = new Dictionary<Guid, (string Locale, string Json, string? Site, string Visibility)>();
+        foreach (var d in db.List(
+            $"""
+            SELECT entry_id, locale, doc, site_id, visibility FROM (
+                SELECT d.entry_id, d.locale, d.site_id, d.visibility, {documentExpression} AS doc,
+                       row_number() OVER (PARTITION BY d.entry_id ORDER BY chain.key, d.site_id IS NULL) AS rn
+                FROM {PreviewStack.Documents(source)} d JOIN json_each($3) chain ON chain.value = d.locale
+                WHERE d.entry_id IN (SELECT value FROM json_each($1)) AND ($2 IS NULL OR d.site_id = $2 OR d.site_id IS NULL)
+            ) WHERE rn = 1
+            """,
+            r => (Id: r.GetGuid(0), Locale: r.GetString(1), Json: r.GetString(2), Site: r.GetText(3), Visibility: r.GetString(4)),
+            [.. parameters]))
+        {
+            documents[d.Id] = (d.Locale, d.Json, d.Site, d.Visibility);
+        }
+        var canonical = new Dictionary<(Guid Entry, string Site, string Locale), (string Path, Guid? Anchor)>();
+        var withSite = documents.Where(p => p.Value.Site is not null).Select(p => p.Key).ToList();
+        if (withSite.Count > 0)
+        {
+            SqliteParameter[] routeParameters =
+            [
+                Sql.UuidArray(withSite),
+                Sql.TextArray(documents.Values.Select(d => d.Site!).Distinct()),
+                Sql.TextArray(documents.Values.Select(d => d.Locale).Distinct()),
+            ];
+            var rows = source is StackSource
+                ? db.List(
+                    """
+                    SELECT r.entry_id, r.site_id, r.locale, r.path, r.anchor_route_id
+                    FROM stack_routes r
+                    WHERE r.entry_id IN (SELECT value FROM json_each($1)) AND +r.site_id IN (SELECT value FROM json_each($2)) AND r.locale IN (SELECT value FROM json_each($3))
+                    """,
+                    r => (Entry: r.GetGuid(0), Site: r.GetString(1), Locale: r.GetString(2), Path: r.GetString(3), Anchor: r.GetUuid(4)), routeParameters)
+                : db.List(
+                    $"""
+                    SELECT r.entry_id, r.site_id, r.locale, {RouteSql.FullPath}, r.anchor_route_id
+                    FROM routes r LEFT JOIN routes a ON a.id = r.anchor_route_id
+                    WHERE r.kind = 'canonical' AND r.entry_id IN (SELECT value FROM json_each($1)) AND r.site_id IN (SELECT value FROM json_each($2))
+                      AND r.locale IN (SELECT value FROM json_each($3))
+                    """,
+                    r => (Entry: r.GetGuid(0), Site: r.GetString(1), Locale: r.GetString(2), Path: r.GetString(3), Anchor: r.GetUuid(4)), routeParameters);
+            foreach (var row in rows)
+            {
+                canonical[(row.Entry, row.Site, row.Locale)] = (row.Path, row.Anchor);
+            }
+        }
+        var fallbacks = new Dictionary<(Guid Entry, string Site), (string Path, Guid? Anchor)>();
+        if (urls is not null)
+        {
+            var needing = documents.Where(d => d.Value.Site is not null && d.Value.Locale != urls.Locale && Seen(urls.Visibilities, d.Value.Visibility))
+                .Select(d => (d.Key, Site: d.Value.Site!)).ToList();
+            if (needing.Count > 0)
+            {
+                foreach (var row in db.List(
+                    $"""
+                    SELECT r.entry_id, r.site_id, {RouteSql.FullPath}, r.anchor_route_id
+                    FROM routes r LEFT JOIN routes a ON a.id = r.anchor_route_id
+                    WHERE r.kind = 'fallback' AND r.entry_id IN (SELECT value FROM json_each($1)) AND r.site_id IN (SELECT value FROM json_each($2))
+                      AND r.locale = $3
+                    """,
+                    r => (Entry: r.GetGuid(0), Site: r.GetString(1), Path: r.GetString(2), Anchor: r.GetUuid(3)),
+                    Sql.UuidArray(needing.Select(n => n.Key)), Sql.TextArray(needing.Select(n => n.Site).Distinct()), Sql.Text(urls.Locale)))
+                {
+                    fallbacks.TryAdd((row.Entry, row.Site), (row.Path, row.Anchor));
+                }
+            }
+        }
+        var result = new List<ReferencedRow>(ids.Count);
+        foreach (var id in idList)
+        {
+            if (!entries.TryGetValue(id, out var entry))
             {
                 continue;
             }
             var all = wanted is null || wanted.Contains(id);
-            var document = Document(db, source, id, siteId, locales, all, fields);
-            if (document is not { } d)
+            if (!documents.TryGetValue(id, out var document))
             {
-                result.Add(new ReferencedRow(id, entries[0].Type, null, null) { EntrySiteId = entries[0].Site, Whole = all, PublishUntilTimes = entries[0].Times });
+                result.Add(new ReferencedRow(id, entry.Type, null, null) { EntrySiteId = entry.Site, Whole = all, PublishUntilTimes = entry.Times });
                 continue;
             }
-            var own = d.Site is null ? null : RouteSql.Serving(db, source, id, d.Site, d.Locale, d.Locale);
+            (string Path, Guid? Anchor)? own = document.Site is { } ownSite && canonical.TryGetValue((id, ownSite, document.Locale), out var route)
+                ? route : null;
             var url = own?.Path;
             var anchor = own?.Anchor;
-            var urlLocale = d.Locale;
+            var urlLocale = document.Locale;
             var inReadLocale = false;
             string? urlVisibility = null;
-            if (urls is not null && d.Site is not null && d.Locale != urls.Locale && Seen(urls.Visibilities, d.Visibility)
-                && RouteSql.Serving(db, source, id, d.Site, urls.Locale, d.Locale) is { } local)
+            if (urls is not null && document.Site is not null && document.Locale != urls.Locale
+                && Seen(urls.Visibilities, document.Visibility)
+                && fallbacks.TryGetValue((id, document.Site), out var local))
             {
                 url = local.Path;
                 anchor = local.Anchor;
                 urlLocale = urls.Locale;
                 inReadLocale = true;
-                urlVisibility = d.Visibility;
+                urlVisibility = document.Visibility;
             }
-            result.Add(new ReferencedRow(id, entries[0].Type, d.Locale, d.Json)
+            result.Add(new ReferencedRow(id, entry.Type, document.Locale, document.Json)
             {
-                Url = url, AnchorRouteId = anchor, Visibility = d.Visibility,
-                SiteId = d.Site, EntrySiteId = entries[0].Site, UrlLocale = urlLocale,
+                Url = url, AnchorRouteId = anchor, Visibility = document.Visibility,
+                SiteId = document.Site, EntrySiteId = entry.Site, UrlLocale = urlLocale,
                 UrlInReadLocale = inReadLocale, UrlVisibility = urlVisibility, Whole = all,
-                PublishUntilTimes = entries[0].Times,
+                PublishUntilTimes = entry.Times,
             });
         }
         return result;
@@ -122,27 +219,6 @@ internal static class Referenced
     private const string Cut = """
         json_object('sys', json_object('title', d.head -> '$.sys.title', 'url', d.head -> '$.sys.url'), 'fields', d.head -> '$.fields')
         """;
-
-    /// <summary>An entry's document in the first of the locales that has one, in the site or shared: whole (or cut by <paramref name="fields"/>), or cut to what a stub shows.</summary>
-    private static (string Locale, string Json, string? Site, string Visibility)? Document(SqliteDb db, ReadSource source, Guid id, string? siteId, IReadOnlyList<string> locales, bool whole,
-        DocumentFieldCut? fields)
-    {
-        var parameters = new List<SqliteParameter> { Sql.Uuid(id), Sql.Text(siteId), Sql.TextArray(locales) };
-        string Next(SqliteParameter p)
-        {
-            parameters.Add(p);
-            return Sql.ParameterName(parameters.Count);
-        }
-        var expression = whole ? (fields is null ? "d.doc" : DocumentCutSql.Expression("d", "d.type", fields, Next)) : Cut;
-        var rows = db.List(
-            $"""
-            SELECT d.locale, {expression}, d.site_id, d.visibility FROM {PreviewStack.Documents(source)} d JOIN json_each($3) chain ON chain.value = d.locale
-            WHERE d.entry_id = $1 AND ($2 IS NULL OR d.site_id = $2 OR d.site_id IS NULL)
-            ORDER BY chain.key, d.site_id NULLS LAST LIMIT 1
-            """,
-            r => (r.GetString(0), r.GetString(1), r.GetText(2), r.GetString(3)), parameters.ToArray());
-        return rows.Count == 0 ? null : rows[0];
-    }
 
     /// <summary>
     /// An entry's URL on a locale's host: its canonical route there when the first document of the locale's chain is the
