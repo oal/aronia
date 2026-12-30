@@ -2,14 +2,14 @@
 
 - A host publish is portable unless it names its platform: `-p:PublishFor=linux-x64` (restore and publish both) sets
   `RuntimeIdentifier` in the host's project and compiles ahead with ReadyToRun, and the output runs only there (musl and arm64 are
-  other platforms) ([02](../docs/spec/02-architecture.md#starting-faster-readytorun); Razor sample 724 → 493 ms to ready on a quiet machine, [numbers](../docs/perf/v1.md#readytorun)). The samples'
+  other platforms) ([02](../docs/spec/02-architecture.md#starting-faster-readytorun), [numbers](../docs/perf/v1.md#readytorun)). The samples'
   lock files have `linux-x64` and `linux-arm64` sections, so their hosts list both in `RuntimeIdentifiers` (another platform in a
   locked restore must be listed too) and turn runtime pack downloads off without a platform. The template lists none, so a plain
   restore there is as before. A change to these lines is a change to the three projects. `-r` on the command line reaches the
   referenced projects and rewrites their lock files: don't commit that.
 - Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of
   `Microsoft.NET.ILLink.Tasks`/`Microsoft.DotNet.ILCompiler` that hash differently, which
-  broke CI's locked restore. Their versions follow the SDK's runtime (10.0.16 now, the same in CI); after an SDK
+  breaks a locked restore. Their versions follow the SDK's runtime, the same in CI; after an SDK
   update, restore with `--force-evaluate` (and `-p:PublishAot=true` on `src/Aronia.Cli` for its AOT lock file).
 - A model project that uses `JsonElement` on purpose silences `ARN0023` with `NoWarn` (generator diagnostics ignore
   `#pragma`).

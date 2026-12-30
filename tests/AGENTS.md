@@ -10,7 +10,7 @@
   address requests come from (loopback by default; an unknown one isn't loopback).
 - `AroniaTestHost` runs the `web` role only: call `ScheduledPublisher.RunDueAsync` after advancing the fake clock (and
   `RunProcessor.RunPendingAsync` for runs), or pass `Aronia:Roles = web,worker` to run the worker loops.
-- The same goes for M6-A's loops: tests call `JobScheduler.RunPendingAsync` (or `RunDueAsync` after advancing the
+- The same goes for the job and webhook loops: tests call `JobScheduler.RunPendingAsync` (or `RunDueAsync` after advancing the
   clock), `WebhookDispatcher.RunAsync` and `WebhookSender.RunAsync` (webhook tests poll, like event log tests, and use
   `FakeReceiver` on a loopback port). A host that takes uploads needs a blob store: `cms.UseFileSystemBlobs(dir)`, plus
   `UseNetVips()` for dimensions and transforms (the CLI integration tests' hosts share one temp folder

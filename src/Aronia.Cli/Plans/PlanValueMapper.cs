@@ -3,7 +3,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Aronia.Cli.Content;
 using Aronia.Cli.Host;
 using Aronia.Cli.Manifest;
@@ -16,7 +15,7 @@ namespace Aronia.Cli.Plans;
 /// plan's node untouched; otherwise <c>Map</c> goes one level down with the matching parts of the plan's node, and what
 /// has no plan part is written as before.
 /// </summary>
-internal sealed partial class PlanValueMapper
+internal sealed class PlanValueMapper
 {
     private readonly SchemaManifest _schema;
     private readonly PlanRules _rules;
@@ -332,18 +331,10 @@ internal sealed partial class PlanValueMapper
         text.Length >= 6 && text[^6] is '+' or '-' && text[^3] == ':'
         && char.IsAsciiDigit(text[^5]) && char.IsAsciiDigit(text[^4]) && char.IsAsciiDigit(text[^2]) && char.IsAsciiDigit(text[^1]);
 
-    private static JsonNode? NormalizeDecimal(JsonValue value)
-    {
-        var written = value.GetValueKind() == JsonValueKind.String;
-        var text = written ? value.GetValue<string>() : value.ToJsonString();
-        return (!written || DecimalText().IsMatch(text)) && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
-            ? JsonValue.Create(number.ToString("0.############################", CultureInfo.InvariantCulture))
+    private static JsonNode? NormalizeDecimal(JsonValue value) =>
+        FieldDecimal.TryParse(value, out var number) == FieldDecimal.Read.Ok
+            ? JsonValue.Create(FieldDecimal.Format(number))
             : null;
-    }
-
-    // What the host accepts as a decimal's text (FieldValues in Aronia.Core).
-    [GeneratedRegex(@"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\z", RegexOptions.CultureInvariant)]
-    private static partial Regex DecimalText();
 
     private JsonNode? NormalizeEnum(string? name, string value)
     {
@@ -644,6 +635,7 @@ internal sealed partial class PlanValueMapper
                 result[name] = Expand(state, value, null, fromPlan, record);
             }
         }
+        RichTextMarks.Remove(result);
         return (JsonObject)Record(state, result, doc, fromPlan, record);
     }
 
@@ -687,7 +679,8 @@ internal sealed partial class PlanValueMapper
     private JsonNode? MapValue(Call state, JsonNode? stored, JsonNode? expanded, bool sameShape = true)
     {
         if (Equal(state, stored, expanded))
-            return expanded is not null && state.Origin.TryGetValue(expanded, out var origin) ? MergeHostKeys(origin, stored) : expanded?.DeepClone();
+            return expanded is not null && state.Origin.TryGetValue(expanded, out var origin) ? MergeHostKeys(origin, stored)
+                : WriteMain(state, stored);
         if ((stored is not null && state.Json.Contains(stored)) || (expanded is not null && state.Json.Contains(expanded)))
             return WriteMain(state, stored);
         if (expanded is not null && state.Origin.TryGetValue(expanded, out var source) && source is JsonObject directive
@@ -1274,6 +1267,7 @@ internal sealed partial class PlanValueMapper
         {
             return null;
         }
+        RichTextMarks.Remove(parsed.Document);
         if (parsed.Unsupported.Contains("keyLink") || !AllowedBy(parsed.Document, field))
         {
             return null;
@@ -1294,9 +1288,13 @@ internal sealed partial class PlanValueMapper
             {
                 return null;
             }
-            if (body is JsonObject bodyDoc && !AllowedBy(bodyDoc, target))
+            if (body is JsonObject bodyDoc)
             {
-                return null;
+                RichTextMarks.Remove(bodyDoc);
+                if (!AllowedBy(bodyDoc, target))
+                {
+                    return null;
+                }
             }
             if (attrs["fields"] is not JsonObject fields)
             {
@@ -1313,31 +1311,9 @@ internal sealed partial class PlanValueMapper
         return parsed.Document;
     }
 
-    private static bool AllowedBy(JsonObject doc, ManifestField? field)
-    {
-        if (field?.Allow is not { } allow)
-        {
-            return true;
-        }
-        bool AllowedNode(JsonNode? node)
-        {
-            if (node is not JsonObject obj)
-            {
-                return true;
-            }
-            if (Text(obj["type"]) is { } type && type is not ("doc" or "text" or "listItem" or "tableRow" or "tableHeader" or "tableCell" or "component")
-                && allow.Nodes?.Contains(type) != true)
-            {
-                return false;
-            }
-            if (obj["marks"] is JsonArray marks && marks.OfType<JsonObject>().Any(m => Text(m["type"]) is { } mark && allow.Marks?.Contains(mark) != true))
-            {
-                return false;
-            }
-            return obj["content"] is not JsonArray content || content.All(AllowedNode);
-        }
-        return AllowedNode(doc);
-    }
+    private static bool AllowedBy(JsonObject doc, ManifestField? field) =>
+        field?.Allow is not { } allow
+        || RichTextAllowed.FindDisallowed(doc, allow.Nodes ?? [], allow.Marks ?? [], "/fields") is null;
 
     private static JsonObject? ParseHtml(string? html, ManifestField? field)
     {
@@ -1350,6 +1326,7 @@ internal sealed partial class PlanValueMapper
             var allow = field?.Allow is { } declared ? new HtmlAllow(declared.Nodes, declared.Marks) : null;
             // The conversion leaves out most of what the field doesn't allow, but not paragraphs.
             var document = Html.ToRichText(html, allow: allow).Document;
+            RichTextMarks.Remove(document);
             return AllowedBy(document, field) ? document : null;
         }
         catch (HtmlTooLargeException)

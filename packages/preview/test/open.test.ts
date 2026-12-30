@@ -5,7 +5,7 @@
 // presses Escape outside it; on a phone a tap selects a field inside a link and the next one follows it. An admin that
 // doesn't say so gets exactly what it got before.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readFields } from "../src/edit.js";
+import { readFields } from "../src/protocol.js";
 import { PREVIEW_FEATURES, mountPreviewOverlay, readOpened, stegaEncode, type OpenMode, type PreviewSession } from "../src/index.js";
 
 const ADMIN = "https://cms.example.com";

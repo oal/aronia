@@ -31,6 +31,9 @@ internal static class DraftCompletion
 
         public JsonObject? CheckpointBefore { get; init; }
 
+        /// <summary>The part as it stood before any fork into a changeset; a checkpoint is kept only if it had a draft.</summary>
+        public PartState? CheckpointPart { get; init; }
+
         public VariantCreatedPayload? VariantCreated { get; init; }
 
         /// <summary>
@@ -133,7 +136,8 @@ internal static class DraftCompletion
             ctx.Emit(EventTypes.EntryVariantCreated, entryId, target.Layer, created, AroniaJson.Context.VariantCreatedPayload);
         }
         var draft = await EntryWrites.SaveDraftAsync(ctx, part, write.View, parentId, revision, ct, write.ViewChanged,
-            autosave: true, checkpointBeforeRemoval: write.CheckpointBeforeRemoval, checkpointBefore: write.CheckpointBefore).ConfigureAwait(false);
+            autosave: true, checkpointBeforeRemoval: write.CheckpointBeforeRemoval, checkpointBefore: write.CheckpointBefore,
+            checkpointPart: write.CheckpointPart).ConfigureAwait(false);
         var saved = part with { Draft = draft };
         if (write.VariantCreated is { } later && write.VariantCreatedAfterSave)
         {

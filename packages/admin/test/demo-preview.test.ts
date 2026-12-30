@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { describe, expect, it } from "vitest";
 import { ids } from "../demo/content.js";
 import { PreviewChannel, readPreviewMessage } from "../src/editor/preview/link.js";
@@ -36,6 +37,8 @@ function framed() {
 describe("the demonstration's preview page", () => {
   it("says it is ready, naming no feature it doesn't have", () => {
     const { posted } = framed();
+    // The page writes the version out itself.
+    expect(posted).toEqual([expect.objectContaining({ type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION })]);
     // Focus, highlight and compare's outlines and scrolling (M24): a feature named here is one the admin relies on (PreviewChannel.has).
     expect(posted.map(readPreviewMessage)).toEqual([{ kind: "ready", path: "/en/journal/bergen", features: ["compare"] }]);
   });
