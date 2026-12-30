@@ -640,7 +640,7 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   by another that hasn't stored a result answers `conflict`/`concurrentChange` without acting and says the operation may
   already have acted outside Aronia; check there (for a webhook, at its receiver) before confirming again with a new dry
   run. A call whose own failure came after it may have sent says the message was sent or may have been in its answer.
-  Once the first stored its result, a repeat answers it with `repeated: true`.
+  Where the call that used the token named an entry by path or URL, the same call as it was sent is a repeat too, after the path is gone or leads to another page. An unused token goes by the entry the dry run showed.
   A second call with the token can check it before the first commits and then fail on what the first did, so a real call
   with a token that fails looks the token up once more, and answers as a repeat where another call has stored its result.
   The checks are a repeat's, and nothing is recorded for the failure then.

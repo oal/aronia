@@ -39,7 +39,8 @@ public sealed record ConfirmTokenRow(
     DateTimeOffset CreatedAt,
     DateTimeOffset ExpiresAt,
     DateTimeOffset? UsedAt,
-    string? ResultJson);
+    string? ResultJson,
+    string? SentHash);
 
 /// <summary>A run: a long-running operation, applied in chunks from its checkpoint. A plan it applies is stored beside it (<see cref="IOperationStore.GetRunPlanAsync"/>).</summary>
 public sealed record RunRow(
@@ -148,9 +149,10 @@ public interface IOperationStore
 
     /// <summary>
     /// Claims an unused, unexpired token with the call's result, or with none when <paramref name="resultJson"/> is null (an
-    /// operation that acts outside claims before it acts and records its result after); false when it was used (or has expired) meanwhile.
+    /// operation that acts outside claims before it acts and records its result after), and with the input as sent when it named a
+    /// path in <paramref name="sentHash"/>, so a repeat finds its result once the path is gone; false when it was used (or has expired) meanwhile.
     /// </summary>
-    ValueTask<bool> ClaimConfirmTokenAsync(byte[] tokenHash, DateTimeOffset now, string? resultJson, CancellationToken cancellationToken);
+    ValueTask<bool> ClaimConfirmTokenAsync(byte[] tokenHash, DateTimeOffset now, string? resultJson, string? sentHash, CancellationToken cancellationToken);
 
     /// <summary>Records the result of a token claimed without one (an operation that acts outside), if none was recorded yet.</summary>
     ValueTask RecordConfirmTokenResultAsync(byte[] tokenHash, string resultJson, CancellationToken cancellationToken);

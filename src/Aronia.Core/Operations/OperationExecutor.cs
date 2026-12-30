@@ -222,21 +222,19 @@ public sealed partial class OperationExecutor(
     }
 
     /// <summary>
-    /// Binds JSON input as <see cref="BindInputAsync"/> does and runs it: what a surface that takes idempotency keys calls.
-    /// Where the input names an entry by path, the key is looked up before the path is, and compared with the input as sent,
-    /// since the first call may have taken the path away, or another page may have taken it since.
+    /// Binds JSON input as <see cref="BindInputAsync"/> does and runs it: what a surface that takes idempotency keys or
+    /// confirm tokens calls. Where the input names an entry by path, a key or a used token is looked up before the path is,
+    /// and compared with the input as sent, since the first call may have taken the path away, or another page may have taken it since.
     /// </summary>
     public async Task<OperationOutcome> BindAndRunAsync(OperationDescriptor operation, JsonObject input, ExecutionOptions options, CancellationToken cancellationToken = default)
     {
         var sent = AsSent(operation, input, options);
-        // What the two lookups here ask with: the key alone, and no confirm token.
-        var byKey = options with { ConfirmToken = null, SentHash = sent?.Hash };
         if (sent is not null)
         {
             options = options with { SentHash = sent.Hash };
             var started = Stopwatch.GetTimestamp();
             if (await IsStoredAsync(options, cancellationToken).ConfigureAwait(false) &&
-                await ProbeAsync(operation, sent, byKey, cancellationToken).ConfigureAwait(false) is { } replay)
+                await ProbeAsync(operation, sent, options, cancellationToken).ConfigureAwait(false) is { } replay)
             {
                 return Answered(operation, options, replay, started);
             }
@@ -248,10 +246,10 @@ public sealed partial class OperationExecutor(
         }
         catch (Exception ex) when (sent is not null)
         {
-            // Another call with the key may have committed since the lookup, and taken the path away.
+            // Another call with the key or token may have committed since the lookup, and taken the path away.
             var caller = new Caller(options.Actor);
             var started = Stopwatch.GetTimestamp();
-            if (await ReplayAfterFailureAsync(operation, sent.StandIn, byKey, caller, ex, cancellationToken).ConfigureAwait(false) is not { } first)
+            if (await ReplayAfterFailureAsync(operation, sent.StandIn, options, caller, ex, cancellationToken).ConfigureAwait(false) is not { } first)
             {
                 throw;
             }
@@ -262,19 +260,19 @@ public sealed partial class OperationExecutor(
 
     /// <summary>
     /// A write's input as it was sent, for one that names entries by path: <paramref name="Hash"/> is what its idempotency key
-    /// is bound to. <paramref name="StandIn"/> has an id made from each path's text where the path was, so it names no entry
+    /// or used confirm token is bound to. <paramref name="StandIn"/> has an id made from each path's text where the path was, so it names no entry
     /// there is: it is only for the checks of a replay lookup, and never goes to anything that runs, records, logs or answers.
     /// </summary>
     private sealed record SentInput(object StandIn, string Hash);
 
     /// <summary>
-    /// The input as sent, of a real write with an idempotency key that names entries by path: the same text gives the same
+    /// The input as sent, of a real write with an idempotency key or confirm token that names entries by path: the same text gives the same
     /// hash, and another path, or the entry's id, another. Null for every other call, and for input that doesn't bind (which
     /// fails as it would without this).
     /// </summary>
     private SentInput? AsSent(OperationDescriptor operation, JsonObject input, ExecutionOptions options)
     {
-        if (options.DryRun || options.IdempotencyKey is null || operation.Metadata.Effect == Effect.Read)
+        if (options.DryRun || (options.IdempotencyKey is null && options.ConfirmToken is null) || operation.Metadata.Effect == Effect.Read)
         {
             return null;
         }
@@ -326,12 +324,25 @@ public sealed partial class OperationExecutor(
         return replay;
     }
 
-    /// <summary>Whether anything is under the call's idempotency key.</summary>
+    /// <summary>Whether anything is stored for the call: under its idempotency key, or under a used confirm token's sent input.</summary>
     private async Task<bool> IsStoredAsync(ExecutionOptions options, CancellationToken cancellationToken)
     {
-        ValidateKey(options.IdempotencyKey!);
+        if (options.IdempotencyKey is { } key)
+        {
+            ValidateKey(key);
+        }
         await using var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
-        return await session.Operations.GetIdempotencyAsync(options.Actor.Id, options.IdempotencyKey!, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false) is not null;
+        if (options.IdempotencyKey is { } idempotency &&
+            await session.Operations.GetIdempotencyAsync(options.Actor.Id, idempotency, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false) is not null)
+        {
+            return true;
+        }
+        if (options.ConfirmToken is not { } token || options.SentHash is not { } sentHash)
+        {
+            return false;
+        }
+        return await session.Operations.GetConfirmTokenAsync(HashToken(token), cancellationToken).ConfigureAwait(false)
+            is { UsedAt: not null, SentHash: { } sent } && sent == sentHash;
     }
 
     /// <summary>How large each operation's input may be here.</summary>
@@ -1056,7 +1067,7 @@ public sealed partial class OperationExecutor(
                             $"What the dry run of '{operation.Name}' showed has changed since it issued the confirm token.",
                             "Run the dry run again, review what it shows now, and confirm with its new token.");
                     }
-                    if (!await session.Operations.ClaimConfirmTokenAsync(confirm.TokenHash, context.Now, resultJson, cancellationToken).ConfigureAwait(false))
+                    if (!await session.Operations.ClaimConfirmTokenAsync(confirm.TokenHash, context.Now, resultJson, call.Options.SentHash, cancellationToken).ConfigureAwait(false))
                     {
                         // Another call claimed it first (a retry against another replica): its result is the answer.
                         await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
@@ -1229,7 +1240,7 @@ public sealed partial class OperationExecutor(
             }
             if (confirm is not null)
             {
-                if (!await session.Operations.ClaimConfirmTokenAsync(confirm.TokenHash, now, null, cancellationToken).ConfigureAwait(false))
+                if (!await session.Operations.ClaimConfirmTokenAsync(confirm.TokenHash, now, null, call.Options.SentHash, cancellationToken).ConfigureAwait(false))
                 {
                     await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
                     return await ResolveUnclaimedTokenAsync(call, cancellationToken).ConfigureAwait(false);
@@ -1253,7 +1264,7 @@ public sealed partial class OperationExecutor(
     {
         var confirm = call.Confirm!;
         var row = await ReadConfirmTokenAsync(confirm.TokenHash, cancellationToken).ConfigureAwait(false);
-        if (row is null || row.Actor != call.Options.Actor.Id || row.Operation != call.Operation.Name || row.InputHash != call.InputHash)
+        if (row is null || !IsFor(row, call))
         {
             throw Fail.Usage(UsageReason.BadConfirmToken,
                 $"The confirm token wasn't issued for this call of '{call.Operation.Name}' (by this actor, with this input).",
@@ -1348,10 +1359,16 @@ public sealed partial class OperationExecutor(
         }
     }
 
+    /// <summary>A token row that was issued for this call: by this actor and operation, for its resolved input, or for the input as sent once used.</summary>
+    private static bool IsFor(ConfirmTokenRow row, Call call) =>
+        row.Actor == call.Options.Actor.Id && row.Operation == call.Operation.Name &&
+        (row.InputHash == call.InputHash ||
+         (row.UsedAt is not null && row.SentHash is not null && row.SentHash == call.Options.SentHash));
+
     private async Task<ConfirmTokenRow> CheckConfirmTokenAsync(Call call, string token, CancellationToken cancellationToken)
     {
         var row = await ReadConfirmTokenAsync(HashToken(token), cancellationToken).ConfigureAwait(false);
-        if (row is null || row.Actor != call.Options.Actor.Id || row.Operation != call.Operation.Name || row.InputHash != call.InputHash)
+        if (row is null || !IsFor(row, call))
         {
             throw Fail.Usage(UsageReason.BadConfirmToken,
                 $"The confirm token wasn't issued for this call of '{call.Operation.Name}' (by this actor, with this input).",
@@ -1397,7 +1414,7 @@ public sealed partial class OperationExecutor(
         await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
         session.LimitLockWaits();
         await session.Operations.InsertConfirmTokenAsync(
-            new ConfirmTokenRow(HashToken(token), call.Options.Actor.Id, call.Operation.Name, call.InputHash!, stateHash, now, expires, null, null), cancellationToken).ConfigureAwait(false);
+            new ConfirmTokenRow(HashToken(token), call.Options.Actor.Id, call.Operation.Name, call.InputHash!, stateHash, now, expires, null, null, null), cancellationToken).ConfigureAwait(false);
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         return (token, expires);
     }
