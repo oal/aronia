@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { focusManager } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
-import { explainProblem } from "../src/api.js";
+import { errorHint, errorText, explainProblem } from "../src/api.js";
+import { createI18n } from "../src/i18n/i18n.js";
 import { saveIntent, takeIntent } from "../src/pages/ChangesetReview.js";
 import { INTENT_LIFETIME_MS } from "../src/model/intents.js";
 import { stepUpWithResume } from "../src/stepUp.js";
@@ -206,6 +207,18 @@ describe("the changeset review page", () => {
     renderAt(`/admin/changesets/${ID}`, host({ approve: loop }));
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
     expect((await screen.findByRole("link", { name: "Page c" })).getAttribute("href")).toBe(`/admin/entries/${page}?changeset=${ID}`);
+  });
+
+  it("shows a publish check's title in the UI language, and the English message otherwise", () => {
+    const check = { code: "checkFailed", message: "The bio has a forbidden word", title: { en: "The bio has a forbidden word", nb: "Bioen har et forbudt ord" } };
+    expect(errorText(check, createI18n("en"))).toBe("The bio has a forbidden word");
+    expect(errorText(check, createI18n("nb"))).toBe("Bioen har et forbudt ord");
+    expect(errorText({ code: "checkFailed", message: "The English message" }, createI18n("nb"))).toBe("The English message");
+    expect(errorText({ ...check, code: "addressReserved" }, createI18n("nb"))).toBe("Denne adressen tilhører CMS-et eller nettstedet selv. Velg en annen.");
+    expect(errorHint({ hint: "Rewrite the bio." })).toBe("Rewrite the bio.");
+    expect(errorHint({ hint: "One line\nTwo lines" })).toBe("One line\nTwo lines");
+    expect(errorHint({ hint: "One\nTwo\nThree" })).toBeNull();
+    expect(errorHint({})).toBeNull();
   });
 
   it("tells a move under the page's own pages from a loop a changeset makes", () => {

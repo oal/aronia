@@ -1633,7 +1633,7 @@ sent, the detail of an `internal` problem kept on a changeset or a run or of one
 migration's skipped entry), the start of a webhook receiver's answer (`lastResponse`) and what a sync source answered (the detail
 of `syncSourceUnavailable`). A delivery that got a status keeps its `lastError` (`HTTP 500`), which is the core's own.
 A webhook disabled after repeated failures keeps the last attempt's error in its `disabledReason`: the error is withheld there by the
-same rule, and the rest of the reason stays.
+same rule, and the rest of the reason stays. Publish-check text (`checkFailed`) is withheld from such an actor when the type holds personal data; hidden pointers become `/entry`.
 
 Everything else is sent as it is: titles (stored, and read by find, search, the tree and diffs) and slugs may carry
 personal data. A search snippet (`entries.search`) is cut from the other searchable fields: an entry is still found by a
