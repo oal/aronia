@@ -254,6 +254,66 @@ public sealed class MovedRenamedTests
         Assert.Equal(pages[6], await Routes.EntryAtAsync(host, "/p1/p6"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_upgrade_corrects_wrong_stored_paths_so_pages_below_follow_a_rename(bool addressesAreOld)
+    {
+        await using var host = await Routes.StartAsync();
+        var pages = await TreeAsync(host);
+        // Page 1 and all below it but page 2 say they are below page 7: wrong, and agreeing with each other.
+        foreach (var (page, path) in new[] { (1, new[] { -1, 7, 1 }), (6, [-1, 7, 1, 6]), (10, [-1, 7, 1, 10]), (8, [-1, 7, 1, 2, 8]) })
+        {
+            await Database.ExecuteAsync(host, "UPDATE aronia.placements SET tree_path = $2 WHERE entry_id = $1::uuid",
+                Guid.Parse(pages[page]), string.Join('/', path.Select(n => pages[n])));
+        }
+        if (addressesAreOld)
+        {
+            // Page 2 is renamed while page 8's path is wrong, so page 8 keeps its old address.
+            await RenameAndPublishAsync(host, pages[2], "r2");
+            Assert.Equal(pages[8], await Routes.EntryAtAsync(host, "/p1/p2/p8"));
+        }
+
+        await RunPathsMigrationAsync(host);
+        await AssertPlacementsAsync(host, pages, MainParents);
+
+        // A page below is published first, then the one above it is renamed.
+        await ChangeAndPublishAsync(host, pages[6]);
+        await ChangeAndPublishAsync(host, pages[8]);
+        await RenameAndPublishAsync(host, pages[1], "r1");
+
+        var second = addressesAreOld ? "r2" : "p2";
+        await AssertRoutesAsync(host, pages, new Dictionary<int, string>
+        {
+            [1] = "/r1", [2] = $"/r1/{second}", [6] = "/r1/p6", [8] = $"/r1/{second}/p8", [10] = "/r1/p10", [7] = "/p7",
+        });
+        await AssertPlacementsAsync(host, pages, MainParents);
+        await AssertRedirectAsync(host, "/p1/p6", "/r1/p6");
+        await AssertRedirectAsync(host, "/p1/p2/p8", $"/r1/{second}/p8");
+    }
+
+    private static async Task RenameAndPublishAsync(AroniaTestHost host, string page, string slug)
+    {
+        var changeset = await Cs.CreateAsync(host);
+        await RenameAsync(host, page, slug, changeset);
+        await PublishChangesetAsync(host, changeset);
+    }
+
+    private static async Task ChangeAndPublishAsync(AroniaTestHost host, string page)
+    {
+        (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Changed" } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+    }
+
+    private static async Task RunPathsMigrationAsync(AroniaTestHost host)
+    {
+        const string name = "_placement_paths";
+        await using var database = await TestDb.OpenAsync(host);
+        await database.ExecuteAsync(database.Of(
+            "SET search_path TO aronia; " + Postgres.Migrator.Migrations.Single(m => m.Name.EndsWith(name, StringComparison.Ordinal)).Sql,
+            Sqlite.Migration.All.Single(m => m.Name.EndsWith(name, StringComparison.Ordinal)).Sql));
+    }
+
     [Fact]
     public async Task Moving_a_page_under_its_own_descendant_is_refused_and_writes_nothing()
     {
