@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:e394335fa789bf378c562d4a47e8a553f0f6b517801f5bf08e0288c0b45c8d4b"
+    "x-aronia-catalog-hash": "sha256:c89d753942cf5d73004f36a0b7fedddf4eb581579683a8c2ed9778b9cbe57c4b"
   },
   "servers": [
     {
@@ -33097,6 +33097,9 @@
                           "type": "number"
                         }
                       }
+                    },
+                    "described": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -39086,6 +39089,9 @@
                               "type": "number"
                             }
                           }
+                        },
+                        "described": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -44658,6 +44664,9 @@
                               "type": "number"
                             }
                           }
+                        },
+                        "described": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -48117,6 +48126,9 @@
                                   "type": "number"
                                 }
                               }
+                            },
+                            "described": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -49002,6 +49014,9 @@
                               "type": "number"
                             }
                           }
+                        },
+                        "described": {
+                          "type": "boolean"
                         }
                       },
                       "required": [

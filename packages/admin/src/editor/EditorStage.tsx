@@ -14,7 +14,7 @@ import type { DrawerTab } from "../model/drawer.js";
 import type { FormModel } from "../model/form.js";
 import { ModeControl, ModeToggle } from "./EditorBar.js";
 import { DRAWER_TABS, useDrawer, type DrawerState } from "./EditorDrawer.js";
-import { PreviewChannel, type FocusRequest, type PageEdit, type PageFields, type RegionUpdate } from "./preview/link.js";
+import { PreviewChannel, type EditOffer, type FocusRequest, type PageEdit, type PageFields, type RegionUpdate } from "./preview/link.js";
 import { tabIds } from "./preview/layout.js";
 import { PreviewPane, type Away } from "./preview/PreviewPane.js";
 import { TextToolsSlot } from "./richtext/toolsSlot.js";
@@ -62,6 +62,8 @@ export interface PaneSpec {
   onPageLoad: () => void;
   /** Where the region of the field open over the page is, or how the person left it on the page. */
   onRegion: (region: RegionUpdate) => void;
+  /** Text double-clicked while browsing, or null when what was offered for it goes. */
+  onOffer: (offer: EditOffer | null) => void;
   /** The page showed, again after each load; `walked`: another one, which the person went to. */
   onShown: (walked: boolean) => void;
   /** The form's values, for what the person points at for the assistant when it is this entry (M22-C). */
@@ -91,6 +93,7 @@ function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
     a.onEdit === b.onEdit &&
     a.onPageLoad === b.onPageLoad &&
     a.onRegion === b.onRegion &&
+    a.onOffer === b.onOffer &&
     a.onShown === b.onShown &&
     a.pointValues === b.pointValues &&
     a.needs === b.needs &&
@@ -188,7 +191,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
   const [paneMade, setPaneMade] = useState(false);
   if (page && pane !== null && !paneMade) setPaneMade(true);
   const arriving = useRef<FocusRequest | null>(null);
-  // Browse: the page's links lead on, and nothing in it opens a field.
+  // Browse: the page's links lead on, and a click opens no field.
   useEffect(() => channel.browse(page && chrome.mode === "browse"), [channel, page, chrome.mode]);
 
   const [announcement, setAnnouncement] = useState("");
@@ -305,6 +308,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
                     onEdit={pane.onEdit}
                     onPageLoad={pane.onPageLoad}
                     onRegion={pane.onRegion}
+                    onOffer={pane.onOffer}
                     onShown={pane.onShown}
                     pointValues={pane.pointValues}
                     visible={page && !covers && !covered}

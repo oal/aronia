@@ -8554,6 +8554,47 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
   await doc.waitFor({ timeout: 5_000 }).catch(() => fail(`Forward didn't go to the document again (${a.page.url()})`));
   ok("Browse showed the article's page and lasted a reload; Edit brought the document back, and Back and Forward went between them");
 
+  // 7a. In Browse a double-click on the heading selects its word and offers Edit this, which a scroll and Escape take away and
+  // which opens the document with the caret where the click was. History is in the menu, and Insert says where a picture goes.
+  await a.page.getByTestId("editor-mode-browse").click();
+  const site = a.page.frameLocator('[data-testid="preview-frame"]');
+  await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
+  const title = site.locator("h1", { hasText: "Planting garlic in autumn" }).first();
+  await title.click();
+  const here = a.page.getByTestId("edit-here");
+  if (await here.isVisible()) fail("one click in Browse offered to edit");
+  await title.dblclick();
+  await here.waitFor({ timeout: 5_000 }).catch(() => fail("a double-click on the heading in Browse offered nothing"));
+  if ((await title.evaluate(() => getSelection()?.toString().trim())) === "") fail("the double-click selected no word");
+  await check(a.page, a.errors, "Edit this in Browse (en, light, desktop)");
+  await shoot(a.page, "edit-here-en-light-desktop");
+  await a.page.keyboard.press("Escape");
+  await here.waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail("Escape left Edit this standing"));
+  await title.dblclick();
+  await here.waitFor({ timeout: 5_000 });
+  await title.evaluate(() => window.scrollBy(0, 60));
+  await here.waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail("a scroll left Edit this standing"));
+  await title.evaluate(() => window.scrollTo(0, 0));
+  await title.dblclick();
+  await here.click({ timeout: 5_000 });
+  await doc.waitFor({ timeout: 5_000 }).catch(() => fail("Edit this didn't open the document"));
+  await focusIn(a.page, "heading", "Edit this");
+  const at = await a.page.evaluate(() => [document.activeElement.selectionStart, document.activeElement.selectionEnd]);
+  if (at[0] !== at[1] || at[0] === 0 || at[0] >= "Planting garlic in autumn".length) fail(`Edit this didn't put the caret where the click was: ${at}`);
+  await a.page.getByTestId("editor-more").click();
+  await a.page.getByTestId("editor-menu-history").waitFor({ timeout: 5_000 }).catch(() => fail("the menu has no History"));
+  await shoot(a.page, "menu-en-light-desktop");
+  await a.page.keyboard.press("Escape");
+  await a.page.locator('[data-path="body"] .ProseMirror p').first().click();
+  await a.page.getByRole("button", { name: /^Insert/ }).click();
+  const picture = a.page.getByTestId("rt-insert-menu").getByRole("menuitem", { name: /^Picture/ });
+  await picture.waitFor({ timeout: 5_000 }).catch(() => fail("Insert doesn't say where a picture goes"));
+  await check(a.page, a.errors, "Insert in write mode (en, light, desktop)");
+  await shoot(a.page, "insert-en-light-desktop");
+  await picture.click();
+  await focusIn(a.page, "hero", "Picture in Insert");
+  ok("a double-click in Browse offered Edit this, which put the caret there; the menu has History, and Insert leads to the picture's field");
+
   // 7b. Text that isn't a value yet (a web address with nothing in it): Back asks before the document goes, and so does the
   // browser before a reload. Going on keeps it.
   const external = doc.getByRole("radio", { name: "A web address" }).first();
@@ -8599,6 +8640,16 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
     await check(b.page, b.errors, `a chip open (${label})`);
     await shoot(b.page, `chip-${label}`);
     await b.page.keyboard.press("Escape");
+    if (v.device === "phone") {
+      // A tap on the line after the sections opens their types, and the words don't ask for a `/`.
+      const line = b.page.getByRole("combobox", { name: v.lang === "nb" ? /Legg til i (Seksjoner|Sections)/ : /Add to Sections/ });
+      if ((await line.getAttribute("placeholder")).includes("/")) fail(`${label}: the line asks for a / on a phone: ${await line.getAttribute("placeholder")}`);
+      await line.tap();
+      await b.page.getByRole("option", { name: /Banner/ }).first().waitFor({ timeout: 5_000 }).catch(() => fail(`${label}: a tap on the line opened no list`));
+      await check(b.page, b.errors, `the line tapped (${label})`);
+      await shoot(b.page, `line-${label}`);
+      await b.page.keyboard.press("Escape");
+    }
     // The `@` menu in this language, theme and width: its entries, type and address, found by a query with a space.
     await b.page.locator('[data-path="body"] .ProseMirror p').first().click();
     await b.page.keyboard.press("End");
@@ -9473,6 +9524,18 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   if (/[0-9a-f]{8}-[0-9a-f]{4}/.test(await versions.innerText())) fail("History shows a changeset's code");
   await check(i, ingrid.errors, "History with a changeset", { strict: true });
   await shoot(i, "history-changeset-en-light-desktop");
+  // On a phone the words before the changeset's name keep their space.
+  const small = await open({ device: "phone", storageState: await ingrid.context.storageState() });
+  await small.page.goto(i.url());
+  await openDrawer(small.page);
+  await small.page.getByTestId("editor-drawer").getByRole("tab", { name: "History" }).click();
+  const named = small.page.getByTestId("history-changeset").first();
+  await seen(named, "History names no changeset on a phone");
+  const words = await named.evaluate((link) => link.parentElement.innerText);
+  if (!/ When we are open/.test(words)) fail(`History on a phone runs the words and the changeset's name together: ${JSON.stringify(words)}`);
+  await check(small.page, small.errors, "History with a changeset on a phone", { strict: true });
+  await shoot(small.page, "history-changeset-en-light-phone");
+  await small.context.close();
   await i.getByTestId("editor-drawer").getByRole("tab", { name: "Fields" }).click();
   await i.getByTestId("editor-publish").and(i.locator(":enabled")).click({ timeout: 15_000 });
   await dialog.waitFor({ timeout: 10_000 });

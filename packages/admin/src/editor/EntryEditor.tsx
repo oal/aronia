@@ -40,6 +40,7 @@ import { EntryActions, Holders, SaveIndicator, type MainAction } from "./EditorB
 import { DRAWER_TABS, DrawerHead } from "./EditorDrawer.js";
 import { FormNotices, OtherEntryNote, StripNotices } from "./EditorNotices.js";
 import { AddressNeeds } from "./preview/AddressNeeds.js";
+import { EditHere, writable } from "./preview/EditHere.js";
 import { NoEntryHere } from "./preview/NoEntryHere.js";
 import { EditorLayout, useEditorFrame, type PaneSpec, type StageView } from "./EditorStage.js";
 import { EntryPanel } from "./EntryPanel.js";
@@ -53,7 +54,7 @@ import { fieldPathAt, LeaseNotice, useLastWords, useLeased } from "./TakenOver.j
 import { AddLocaleDialog, LocaleItems, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
 import type { CaretPlace } from "./caretPlace.js";
 import { REVEAL_EVENT } from "./lists.js";
-import { previewOrigin, type FocusRequest, type RegionUpdate } from "./preview/link.js";
+import { previewOrigin, type EditOffer, type FocusRequest, type RegionUpdate } from "./preview/link.js";
 import { usePageEdits, useSettledAddress } from "./preview/pageEdits.js";
 import { tabIds, type TabItem } from "./preview/layout.js";
 import { opensInWriteMode } from "../model/writeMode.js";
@@ -669,7 +670,15 @@ function Editor({
     return (opensInWriteMode(type) && edits !== (mode === "edit")) || (!edits && surface.current?.unfinished() === true);
   });
   const fields = useMemo(() => ({ any: () => anyUnfinished() || surface.current?.unfinished() === true, redrawn }), [anyUnfinished, redrawn]);
-  const leaving = useLeaveCheck(saving, target, frame.pending, fields, takeBack);
+  // The person was asked and stays: neither the page they walked to nor the field they were on their way to is wanted any more.
+  const { arriving } = frame;
+  const stay = useLatest(() => {
+    takeBack();
+    arriving.current = null;
+    arrivedRef.current = null;
+    setArrived(null);
+  });
+  const leaving = useLeaveCheck(saving, target, frame.pending, fields, stay);
   // Back pressed before the other entry was read: this form never went, so nothing else takes the frame back.
   useEffect(() => {
     if (!frame.pending) takeBack();
@@ -815,13 +824,12 @@ function Editor({
   // Focus a field named in the address (a problem in another locale linked here, a region clicked in the preview), and
   // outline it in the preview itself: a form that just mounted can focus the field before the listener above is on it
   // (the channel sends the outline again once the overlay is listening).
-  const openAtField = useLatest((path: string) => {
+  const openAtField = useLatest((path: string, caret?: CaretPlace) => {
     if (!formOnStage) drawer.show("fields");
-    revealPath(path);
+    revealPath(path, caret);
   });
   // Come here from a region pressed on another entry's page: its field opens over the page again, once it is known that
   // the page has the stage (where the site's overlay says where regions are, and the drawer doesn't show the fields).
-  const { arriving } = frame;
   const fieldsBeside = drawer.open && drawer.beside && frame.tab === "fields";
   const [arrived, setArrived] = useState<FocusRequest | null>(() => {
     const region = arriving.current;
@@ -850,16 +858,17 @@ function Editor({
     channel.highlight({ entry: target.entry, path: focusField });
     if (arrivedRef.current !== null) return;
     if (decisions.includes(focusField)) decide(focusField);
-    else openAtField(focusField);
+    else openAtField(focusField, arriving.current?.entry === target.entry && arriving.current.path === focusField ? arriving.current.caret : undefined);
   }, [focusField, channel, target.entry, openAtField]);
   useEffect(() => {
-    if (arrived === null || ownStage === null) return;
+    // (Offered in Browse: once the form is in Edit.)
+    if (arrived === null || ownStage === null || (mode === "browse" && modes.includes("edit"))) return;
     arriving.current = null;
     arrivedRef.current = null;
     setArrived(null);
-    if (overPage && nameable(arrived.path)) openOver(arrived);
-    else openAtField(arrived.path);
-  }, [arriving, arrived, ownStage, overPage]);
+    if (overPage && !fieldsBeside && nameable(arrived.path)) openOver(arrived);
+    else openAtField(arrived.path, arrived.caret);
+  }, [arriving, arrived, ownStage, overPage, mode, modes]);
   const [pageReady, setPageReady] = useState(0);
   const openDecision = useLatest((path: string, now: boolean): boolean => {
     if (!overPage || fieldsBeside || !nameable(path)) goToField(path);
@@ -976,6 +985,20 @@ function Editor({
   const editThere = (focus: FocusRequest) => {
     arriving.current = focus;
     void navigate({ to: "/entries/$id", params: { id: focus.entry }, search: { ...(focus.locale ? { locale: focus.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}), mode: "edit", field: focus.path } });
+  };
+  // Text double-clicked in Browse: what it takes to edit it is offered beside it, and nothing changes until that is pressed.
+  const [offer, setOffer] = useState<EditOffer | null>(null);
+  const onOffer = useLatest((next: EditOffer | null) => setOffer(mode === "browse" ? next : null));
+  const dropOffer = useCallback(() => setOffer(null), []);
+  useEffect(dropOffer, [mode, dropOffer]);
+  const isHere = (at: { entry: string; locale: string }) => at.entry === target.entry && (!type.localized || target.locale === null || at.locale === target.locale);
+  const editOffered = ({ entry, locale, path, rect, caret }: EditOffer) => {
+    setOffer(null);
+    const focus: FocusRequest = { entry, locale, path, rect, caret, open: true };
+    if (!isHere(focus)) return editThere(focus);
+    arrivedRef.current = focus;
+    setArrived(focus);
+    frame.onMode("edit");
   };
   const onRegion = useLatest((region: RegionUpdate) => {
     if (field === null || region.entry !== target.entry || region.path !== field.region.path) return;
@@ -1128,11 +1151,12 @@ function Editor({
   const [entryAction, setEntryAction] = useState<EntryAction | null>(null);
 
   const compact = useCompactBar();
+  const mayHistory = mayRun(access.data, "entries.versions");
   // The bar's "…" menu: everything but the drawer and the main action.
   const onSite = sys.status !== "unpublished" && sys.publishedAt !== null ? siteAddress(sites, { site: sys.site, locale: target.locale, path: sys.url }) : null;
   const menu: BarMenuItem[] = [
     ...(onSite !== null ? [{ id: "site", label: t("site.see"), icon: "external" as const, href: onSite }] : []),
-    ...(compact !== null ? [{ id: "history", label: t("history.open"), icon: "history" as const }] : []),
+    ...(mayHistory ? [{ id: "history", label: t("history.open"), icon: "history" as const }] : []),
     { id: "check", label: t("problems.check"), icon: "alert", disabled: check.state === "running" },
     ...(mayRun(access.data, "drafts.checkpoint") ? [{ id: "checkpoint", label: t("editor.saveVersion"), icon: "history" as const, disabled: readOnly }] : []),
     ...(mayRun(access.data, "entries.duplicate") ? [{ id: "duplicate", label: t("content.action.duplicate"), icon: "copy" as const }] : []),
@@ -1217,6 +1241,7 @@ function Editor({
             onEdit: editFromPage,
             onPageLoad: endPageEdit,
             onRegion,
+            onOffer,
             onShown,
             pointValues,
             needs,
@@ -1224,14 +1249,13 @@ function Editor({
             needsRead: readOnly,
           }
         : null,
-    [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, address, title, focusFromPreview, follow, offered, editFromPage, endPageEdit, onRegion, onShown, pointValues, needs, readOnly],
+    [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, address, title, focusFromPreview, follow, offered, editFromPage, endPageEdit, onRegion, onOffer, onShown, pointValues, needs, readOnly],
   );
   const covered = earlier.version !== null;
   const tools = useMemo(() => hasRichText(model, type), [model, type]) && mode !== "browse" && (!readOnly || session.goesOn !== null) && !covered;
   useLayoutEffect(() => setChrome({ stage: ownStage, mode, modes, pane, covered, tools, trouble }), [setChrome, ownStage, mode, modes, pane, covered, tools, trouble]);
 
   const holders = otherLeases.map((l, i) => ({ key: `${l.actor.id}|${l.actor.client ?? ""}|${i}`, name: holderName(l, t, adminClient), agent: throughAgent(l.actor, adminClient) }));
-  const mayHistory = mayRun(access.data, "entries.versions");
   const tabs: readonly TabItem<DrawerTab>[] = [
     ...(frame.stage === "page" || frame.stage === null ? [{ id: "fields" as const, label: t("editor.tab.fields") }] : []),
     { id: "problems", label: t("problems.title"), count: problems.length > 0 ? i18n.number(problems.length) : null },
@@ -1410,6 +1434,17 @@ function Editor({
             needsPlace,
           )
         : null}
+      {offer !== null && mode === "browse" && away === null && !covered && !frame.pending ? (
+        <EditHere
+          offer={offer}
+          channel={channel}
+          changeset={target.changeset}
+          model={model}
+          own={isHere(offer) ? canWrite && modes.includes("edit") && writable(model, type, (at) => session.valueAt(at), offer.path, ctx.readOnlyFields, t) : null}
+          onEdit={() => editOffered(offer)}
+          onClose={dropOffer}
+        />
+      ) : null}
       {field !== null ? (
         <FieldSurface
           key={field.region.path}

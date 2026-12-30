@@ -50,6 +50,14 @@ export function editedIn(entry: Entry): { locale: string | null; status: Entry["
   return entry.statuses?.find((s) => s.status !== "published") ?? { locale: entry.locale, status: entry.status };
 }
 
+/**
+ * Whether the person's unpublished entry is something they write. A file that was only uploaded isn't: it goes live with what
+ * uses it, or was replaced. One somebody began to describe is, and so is one on the site with edits.
+ */
+export function isWriting(entry: Entry): boolean {
+  return !entry.asset || entry.asset.described || entry.status !== "unpublished";
+}
+
 /** Whether changesets.get has to be asked before the changeset can be placed. */
 export function needsDetail(item: Changeset): boolean {
   return item.state === "in_review" || (item.state === "open" && Boolean(item.reviewRequestedAt));

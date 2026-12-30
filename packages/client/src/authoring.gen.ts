@@ -3816,6 +3816,7 @@ export interface EntriesFindResult {
         x?: number;
         y?: number;
       } | null;
+      described?: boolean;
     } | null;
     unplacedChildren?: number | null;
     layer?: "shared" | null;
@@ -4976,6 +4977,7 @@ export interface EntriesSearchResult {
           x?: number;
           y?: number;
         } | null;
+        described?: boolean;
       } | null;
       unplacedChildren?: number | null;
       layer?: "shared" | null;
@@ -6073,6 +6075,7 @@ export interface EntriesWhereUsedResult {
           x?: number;
           y?: number;
         } | null;
+        described?: boolean;
       } | null;
       unplacedChildren?: number | null;
       layer?: "shared" | null;
@@ -6805,6 +6808,7 @@ export interface RedirectsCheckResult {
             x?: number;
             y?: number;
           } | null;
+          described?: boolean;
         } | null;
         unplacedChildren?: number | null;
         layer?: "shared" | null;
@@ -6890,6 +6894,7 @@ export interface RedirectsCheckResult {
             x?: number;
             y?: number;
           } | null;
+          described?: boolean;
         } | null;
         unplacedChildren?: number | null;
         layer?: "shared" | null;
@@ -6988,6 +6993,7 @@ export interface RedirectsListResult {
           x?: number;
           y?: number;
         } | null;
+        described?: boolean;
       } | null;
       unplacedChildren?: number | null;
       layer?: "shared" | null;

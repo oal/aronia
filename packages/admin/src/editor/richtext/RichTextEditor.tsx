@@ -29,7 +29,7 @@ import { useEntryLinkMenu, type EntryLinkEntry } from "./entryLinkMenu.js";
 import { ENTRY_LINK, ENTRY_LINK_PREFIXES, EXTERNAL_CHANGE } from "./entryLinks.js";
 import { chosenBox, chosenNow, ChosenWordsMark, linkChosen, markChosen, unlinkChosen, wordsToLink, type ChosenWords } from "./chosenWords.js";
 import { LinkPicker, type LinkAttrs } from "./LinkPicker.js";
-import { NoPictures, pictureIn } from "./NoPictures.js";
+import { NoPictures, pictureIn, usePictureField } from "./NoPictures.js";
 import { withPastedLists } from "./pastedLists.js";
 import { takeIn } from "./takeIn.js";
 import { allowedOf, richTextExtensions, type ComponentAttrs } from "./schema.js";
@@ -40,6 +40,7 @@ import { useElsewhere, type Elsewhere } from "../elsewhere.js";
 import { filterSlash, SlashMenu, slashMove, slashOptionId, type SlashItem } from "../slash.js";
 import { markdownHint, textSlashItems } from "./slashItems.js";
 import { PLACE_BACK_EVENT } from "./events.js";
+import { revealPath } from "../reveal.js";
 
 /** The `/` menu's plugin (one key: each editor has its own state under it). */
 const SLASH = new PluginKey("aroniaSlash");
@@ -452,6 +453,13 @@ export default function RichTextEditor(p: FieldEditorProps) {
     });
   };
   insertRef.current = insert;
+  // A picture goes in the entry's field for it: as from the `/` menu in write mode, with the way back, else as after a paste.
+  const pictureField = usePictureField();
+  const toPicture = (key: string) => {
+    const place = elsewhere?.items(p.path).find((item) => item.id === `asset:${key}`);
+    if (elsewhere && place) elsewhere.go(place, { path: p.path, restore: () => void (editor.isDestroyed || editor.commands.focus()) });
+    else (ctx.goTo ?? revealPath)(key);
+  };
 
   return (
     <RichTextFieldContext.Provider value={fieldInfo}>
@@ -475,6 +483,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
                 toolbarRef={toolbarRef}
                 onLink={() => openLinkRef.current()}
                 onInsertComponent={insert}
+                picture={pictureField === null ? null : { label: pictureField.label, go: () => toPicture(pictureField.key) }}
                 aside={tools.apart ? <OnSite path={p.path} value={p.value} /> : null}
               />,
             )}

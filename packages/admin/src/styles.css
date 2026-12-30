@@ -955,6 +955,9 @@ html:has(.bar) {
   background: transparent;
   cursor: pointer;
 }
+.bar-panel-menu {
+  display: none;
+}
 .bar-panel:is(:hover, [aria-expanded="true"]) {
   background: var(--bar-2);
 }
@@ -3180,8 +3183,16 @@ table.list tbody tr:hover td {
   .bar-panel {
     grid-area: panel;
     align-self: center;
-    width: 44px;
+    gap: 3px;
+    width: 52px;
     height: 44px;
+    color: var(--bar-ink);
+  }
+  /* The mark alone doesn't say that it is a menu. */
+  .bar-panel-menu {
+    display: block;
+    width: 18px;
+    height: 18px;
   }
   .crumbs {
     grid-area: name;
@@ -7726,6 +7737,42 @@ img.ProseMirror-separator {
   gap: var(--space-2);
 }
 
+/* "Edit this", beside text double-clicked while browsing. */
+.edit-here {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: min(320px, calc(100vw - 24px));
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--accent-solid);
+  border-radius: var(--radius);
+  background: var(--accent-solid);
+  color: var(--on-accent);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  box-shadow: var(--shadow-lg);
+  cursor: pointer;
+}
+.edit-here span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .edit-here {
+    min-height: 44px;
+  }
+  /* The keys that work the menu, which a finger hasn't got. */
+  .slash-foot {
+    display: none;
+  }
+}
 .field-popover {
   position: fixed;
   top: 0;
@@ -11982,10 +12029,9 @@ table.redirect-table th:nth-child(2) {
   .panel-tabs .split-tab {
     min-height: 44px;
   }
+  /* (Not a flex box, which would drop the space before the link.) */
   .history-changeset {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
+    padding-block: 11px;
   }
   :is(.checkbox, .review-entry-row .checkbox) {
     min-height: 44px;

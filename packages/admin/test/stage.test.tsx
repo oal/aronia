@@ -221,6 +221,83 @@ describe("the modes", () => {
   });
 });
 
+describe("text double-clicked in Browse", () => {
+  const caret = { text: "Hello", nth: 0, at: 2, from: 0, to: 5 };
+  const offer = (over: object = {}) => ({ type: "aronia:offer", offer: { entry: ID, locale: "en", path: "heading", rect: { x: 10, y: 200, width: 300, height: 40 }, word: { x: 10, y: 200, width: 50, height: 40 }, caret, ...over } });
+  const features = ["stega", "patch", "edit", "open", "browse", "offer"];
+  const browsing = async (fake = host()) => {
+    await open(fake);
+    const site = await frame();
+    site.say({ type: "aronia:ready", path: "/news/hello", features });
+    return site;
+  };
+
+  it("asks only an overlay that can say it, and offers Edit this, which opens the field there in Edit", async () => {
+    const { say, sent } = await browsing();
+    expect(sent("aronia:browse")).toEqual([{ type: "aronia:browse", version: PREVIEW_PROTOCOL_VERSION, on: true, offer: true }]);
+    say({ type: "aronia:ready", path: "/news/hello", features: ["browse"] });
+    expect(sent("aronia:browse").at(-1)).toEqual({ type: "aronia:browse", version: PREVIEW_PROTOCOL_VERSION, on: true });
+    say({ type: "aronia:ready", path: "/news/hello", features });
+    say(offer());
+    const button = await screen.findByRole("button", { name: "Edit this" });
+    expect(modeOf()).toBe("browse");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(button);
+    await waitFor(() => expect(modeOf()).toBe("edit"));
+    const field = await within(await screen.findByTestId("field-surface")).findByRole<HTMLInputElement>("textbox", { name: /^Heading/ });
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    await waitFor(() => expect([field.selectionStart, field.selectionEnd]).toEqual([2, 2]));
+    expect(screen.queryByTestId("edit-here")).toBeNull();
+  });
+
+  it("goes when the page says so, at a press elsewhere, at Escape and with the mode", async () => {
+    const { say } = await browsing();
+    for (const end of [() => say({ type: "aronia:offer", offer: null }), () => fireEvent.pointerDown(document.body), () => fireEvent.keyDown(document.body, { key: "Escape" }), () => press("edit")]) {
+      say(offer());
+      await screen.findByTestId("edit-here");
+      end();
+      await waitFor(() => expect(screen.queryByTestId("edit-here")).toBeNull());
+    }
+    say(offer());
+    expect(screen.queryByTestId("edit-here")).toBeNull();
+  });
+
+  it("offers nothing where the person may not write, nor for a field the form hasn't got", async () => {
+    const { say } = await browsing();
+    say(offer({ path: "secret" }));
+    expect(screen.queryByTestId("edit-here")).toBeNull();
+    cleanup();
+    const other = await browsing(host({ operations: reader }));
+    other.say(offer());
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.queryByTestId("edit-here")).toBeNull();
+  });
+
+  it("names another entry, and goes to its field there", async () => {
+    const { say } = await browsing();
+    say(offer({ entry: OTHER, caret: { text: "Elsewhere", nth: 0, at: 4, from: 0, to: 9 } }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Elsewhere" }));
+    await waitFor(() => expect(modeOf()).toBe("edit"));
+    const field = await within(await screen.findByTestId("field-surface")).findByRole<HTMLInputElement>("textbox", { name: /^Heading/ });
+    await waitFor(() => expect([field.value, field.selectionStart]).toEqual(["Elsewhere", 4]));
+  });
+});
+
+describe("the menu", () => {
+  it("has the history, for those who may read it", async () => {
+    await open(host({ operations: [...operations, "entries.versions", "entries.events"] }));
+    fireEvent.click(screen.getByTestId("editor-more"));
+    fireEvent.click(await screen.findByTestId("editor-menu-history"));
+    await waitFor(() => expect(drawer().hidden).toBe(false));
+    expect(within(drawer()).getByRole("tab", { name: "History" }).getAttribute("aria-selected")).toBe("true");
+    cleanup();
+    await open();
+    fireEvent.click(screen.getByTestId("editor-more"));
+    await screen.findByTestId("editor-menu-check");
+    expect(screen.queryByTestId("editor-menu-history")).toBeNull();
+  });
+});
+
 describe("leases in Browse", () => {
   const all = [...operations, "drafts.discard", "drafts.checkpoint", "entries.versions", "entries.addLocale"];
   const taken = (fake: ReturnType<typeof host>) => fake.calls.filter((c) => url(c).pathname.endsWith("/leases"));

@@ -21,6 +21,8 @@
 // (`aronia:scrollTo`). A frame loaded static (`static=1` in the link's fragment, kept in its slot state) opens no stream
 // and draws no overlay: a picture of the page. `aronia:browse` from the admin (the `browse` feature) turns the regions off
 // while a person only looks around: the page answers a click as the site does, and nothing is outlined under the pointer.
+// With `offer` in it, a double-click on a field's text also says which field it is (`aronia:offer`), so the admin can offer
+// to edit it, and a scroll, another press or Escape says that the offer goes. The page's own answer to it stays.
 
 import { placeAt } from "./caret.js";
 import { getCommand, parseEditableRef } from "./editable.js";
@@ -55,6 +57,7 @@ import {
   type FieldsMessage,
   type FocusMessage,
   type HighlightMessage,
+  type OfferMessage,
   type OutlineBlock,
   type OutlineMessage,
   type PointMessage,
@@ -725,6 +728,11 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   let pointing = false;
   // Browsing (`aronia:browse`): the regions are off, except while pointing.
   let browsing = false;
+  // Whether the admin offers to edit what is double-clicked meanwhile, and whether it has heard of something to offer.
+  let mayOffer = false;
+  let offered = false;
+  /** Where the offered text's region was. */
+  let offeredRect: string | null = null;
   const quiet = () => browsing && !pointing;
   const drawBrowsing = () => {
     root.toggleAttribute("data-aronia-browse", quiet());
@@ -838,6 +846,39 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     const message: RegionMessage = { type: "aronia:region", version: PREVIEW_PROTOCOL_VERSION, ...opened, rect, ...(ended ? { ended } : {}) };
     win.parent.postMessage(message, adminOrigin);
   };
+  const postOffer = (offer: OfferMessage["offer"]) => {
+    if (offer === null && !offered) return;
+    offered = offer !== null;
+    const message: OfferMessage = { type: "aronia:offer", version: PREVIEW_PROTOCOL_VERSION, offer };
+    win.parent.postMessage(message, adminOrigin!);
+  };
+  /** Text double-clicked while browsing: its field, for the admin to offer. What acts on a press of its own is left alone. */
+  const offerEdit = (element: Element, event: MouseEvent) => {
+    if (!mayOffer || ignored(element) || linkAt(element) !== null || element.closest("button,summary,label,input,select,textarea,[contenteditable],[role=button]") !== null) return;
+    const region = regionAt(element, event);
+    const ref = region === null ? null : isMark(region) ? region.ref : parseEditableRef(region.getAttribute("data-aronia"));
+    if (region === null || !ref) return;
+    const caret = placeAt(isMark(region) ? region.element : region, event.clientX, event.clientY, false);
+    if (caret === null) return;
+    meant = { ref, region };
+    offeredRect = JSON.stringify(rectOf(region));
+    const selection = win.getSelection();
+    const word = selection !== null && selection.rangeCount > 0 && !selection.isCollapsed ? selection.getRangeAt(0).getBoundingClientRect?.() : undefined;
+    postOffer({
+      ...ref,
+      rect: rectOf(region),
+      word: word && word.width > 0 ? { x: word.left, y: word.top, width: word.width, height: word.height } : { x: event.clientX, y: event.clientY, width: 0, height: 0 },
+      caret,
+    });
+  };
+  const dropOffer = () => postOffer(null);
+  /** The offer goes when its region did, or moved: the button stands beside where the word was. */
+  const checkOffer = () => {
+    if (offered && (meant === null || !(isMark(meant.region) ? meant.region.element : meant.region).isConnected || JSON.stringify(rectOf(meant.region)) !== offeredRect)) dropOffer();
+  };
+  const onOfferKey = (event: KeyboardEvent) => {
+    if (event.key === "Escape") dropOffer();
+  };
   /** A double-click or Enter on a region that isn't edited in place: the admin opens its field, where it opens fields. */
   const openRegion = (element: Element, event?: MouseEvent): boolean => {
     if (fields?.open === undefined || ignored(element) || linkAt(element) !== null) return false;
@@ -919,6 +960,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     if (!linked || editing !== null) return;
     const target = event.target as Element | null;
     if (target === null) return;
+    if (quiet()) return offerEdit(target, event);
     const edits = startEdit(target, event);
     if (edits || openRegion(target, event)) {
       // The word a double-click selects isn't what the person is after when the field opens elsewhere.
@@ -1388,6 +1430,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   const resizes =
     typeof win.ResizeObserver === "function"
       ? new win.ResizeObserver(() => {
+          checkOffer();
           if (settling === null) return;
           if (Date.now() > settling.until) settling = null;
           else scrollToPosition(settling.target);
@@ -1415,6 +1458,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     const browse = readBrowse(event.data);
     if (browse) {
       browsing = browse.on;
+      mayOffer = browse.on && browse.offer === true;
+      if (!mayOffer) offered = false;
       if (browsing) cancelEdit();
       drawBrowsing();
       return;
@@ -1473,6 +1518,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     win.requestAnimationFrame(() => {
       pending = false;
       if (current !== null) apply(false);
+      checkOffer();
       if (outline !== null) drawOutlines();
       if (hovered !== null && !hovered.element.isConnected) hovered = null;
       refreshHover();
@@ -1506,6 +1552,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   // Boxes are in page coordinates: a scroll inside the page (or of a fixed element) or a resize moves what they cover.
   const onScroll = (event?: Event) => {
     postRegion();
+    dropOffer();
     // The page's own scrolling (not an element's inside it) is what the other frame follows.
     const target = event?.target as Node | null | undefined;
     const inner = target != null && target.nodeType === 1 && target !== root && target !== doc.body;
@@ -1537,6 +1584,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     // A client-side navigation: the region being edited belongs to the page that was.
     if (posted !== null) cancelEdit();
     opened = meant = tapped = null;
+    offered = false;
     posted = path;
     const ready: ReadyMessage = { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path, features: [...PREVIEW_FEATURES] };
     win.parent.postMessage(ready, adminOrigin);
@@ -1567,6 +1615,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   win.addEventListener("popstate", later);
   for (const type of PRESSES) win.addEventListener(type, onPressWhilePointing, true);
   doc.addEventListener("mousedown", onPressed, true);
+  doc.addEventListener("pointerdown", dropOffer, true);
+  doc.addEventListener("keydown", onOfferKey, true);
   doc.addEventListener("click", onClick, true);
   doc.addEventListener("dblclick", onDoubleClick, true);
   doc.addEventListener("keydown", onTypedAtOnce, true);
@@ -1597,6 +1647,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     editing?.end("cancel");
     for (const type of PRESSES) win.removeEventListener(type, onPressWhilePointing, true);
     doc.removeEventListener("mousedown", onPressed, true);
+    doc.removeEventListener("pointerdown", dropOffer, true);
+    doc.removeEventListener("keydown", onOfferKey, true);
     doc.removeEventListener("click", onClick, true);
     doc.removeEventListener("dblclick", onDoubleClick, true);
     doc.removeEventListener("keydown", onTypedAtOnce, true);

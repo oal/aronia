@@ -186,6 +186,20 @@ describe("Today", () => {
     expect(of(fake.calls, "/changesets").filter((q) => q["finished"] === "false").every((q) => q["site"] === "main")).toBe(true);
   });
 
+  it("leaves a file that was only uploaded out of what the person writes", async () => {
+    const base = libraryHost();
+    const asset = { sha256: "a", name: "hut.jpg", mediaType: "image/jpeg", size: 1, width: 1, height: 1, described: false };
+    const lease = { locale: null, layer: null, actor: { kind: "user", id: "ola", client: null }, name: "Ola", since: ago(1), expiresAt: ago(-1) };
+    const entry = (id: string, status: string, more: Json = {}): Json => ({ id, type: "image", locale: null, title: id, status, site: null, url: null, locales: [], parent: null, updatedAt: ago(1), hasDraftChanges: true, ...(more as object) });
+    const rows: { [status: string]: Json[] } = { draft: [entry("Uploaded", "unpublished", { asset }), entry("Open elsewhere", "unpublished", { asset, leases: [lease] }), entry("Half described", "unpublished", { asset: { ...asset, described: true } }), entry("A page", "unpublished")], changed: [entry("Live, with edits", "changed", { asset })] };
+    renderAt("/admin/changesets", fakeHost((call) => (url(call).pathname === `${BASE}/entries` && url(call).searchParams.get("editedBy") === "me" ? { status: 200, body: { items: rows[url(call).searchParams.get("status")!]!, next: null } } : base(call))));
+    fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
+    const writing = await section("Carry on writing");
+    await waitFor(() => expect(titles(writing)).toEqual(expect.arrayContaining(["Half described", "A page", "Live, with edits"])));
+    expect(titles(writing)).not.toContain("Uploaded");
+    expect(titles(writing)).not.toContain("Open elsewhere");
+  });
+
   it("says what couldn't be read, and shows the rest", async () => {
     const base = libraryHost();
     renderAt("/admin/changesets", fakeHost((call) => (url(call).pathname === `${BASE}/changesets` && url(call).searchParams.get("state") === "scheduled" ? problem(500, "internal", "", "It broke.", "Try again.") : base(call))));
