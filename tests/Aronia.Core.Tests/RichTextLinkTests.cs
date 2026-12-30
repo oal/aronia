@@ -39,11 +39,18 @@ public sealed class RichTextLinkTests
                 new JsonObject { ["type"] = "paragraph" }),
         };
 
-        var withPointers = ValueWalker.RichTextLinks(doc, "").Select(l => l.Ref).ToList();
+        var withPointers = ValueWalker.RichTextLinks(doc, "").ToList();
         var refs = ValueWalker.RichTextLinkRefs(doc);
 
-        Assert.Equal(["1", "2", "3"], withPointers.Select(r => (string?)r["$id"]));
-        Assert.Equal(withPointers.ToHashSet(ReferenceEqualityComparer.Instance), refs.ToHashSet(ReferenceEqualityComparer.Instance));
+        Assert.Equal(["1", "2", "3"], withPointers.Select(l => (string?)l.Ref["$id"]));
+        Assert.Equal(
+            [
+                "/content/0/content/0/marks/0/attrs/ref",
+                "/content/1/content/0/content/0/content/0/marks/1/attrs/ref",
+                "/content/1/content/0/content/0/content/1/marks/0/attrs/ref",
+            ],
+            withPointers.Select(l => l.Pointer));
+        Assert.Equal(withPointers.Select(l => l.Ref).ToHashSet(ReferenceEqualityComparer.Instance), refs.ToHashSet(ReferenceEqualityComparer.Instance));
         Assert.Equal(3, refs.Count);
         Assert.Empty(ValueWalker.RichTextLinkRefs(new JsonObject { ["type"] = "doc" }));
     }

@@ -18,6 +18,8 @@ namespace Aronia.Cli;
 [JsonSerializable(typeof(Host.CredentialFile))]
 [JsonSerializable(typeof(Host.MetaInfo))]
 [JsonSerializable(typeof(Host.CatalogList))]
+[JsonSerializable(typeof(Host.CatalogSummaryList))]
+[JsonSerializable(typeof(Host.CatalogSummary))]
 [JsonSerializable(typeof(Host.CachedCatalog))]
 [JsonSerializable(typeof(Host.CatalogOperation))]
 [JsonSerializable(typeof(string))]

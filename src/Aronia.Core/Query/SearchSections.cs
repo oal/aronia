@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -147,49 +148,56 @@ public static class SearchSections
         }
         var fragmentStart = start < FragmentDelimiter.Length ? 0 : text.LastIndexOf(FragmentDelimiter, start - 1, StringComparison.Ordinal) is var d and >= 0 ? d + FragmentDelimiter.Length : 0;
         var fragmentEnd = text.IndexOf(FragmentDelimiter, end, StringComparison.Ordinal) is var f and >= 0 ? f : text.Length;
-        // The text as ts_headline gives it back (each tag a space), and where each of its characters is in the source.
-        var (seen, removed) = AsHeadlined(source.Text, tags);
-        int? offset = null;
-        // The match with its whole fragment, with some text before it, or alone; the shorter ones only where they are once
-        // in the text, since a match found elsewhere would name the wrong section. A whole fragment that is in the text more
-        // than once is taken where it is first: ts_headline prefers the earliest of fragments that score the same.
-        var tries = new[] { (From: fragmentStart, To: fragmentEnd), (From: Math.Max(fragmentStart, start - Context), To: end), (From: start, To: end) }.Distinct().ToList();
-        for (var i = 0; i < tries.Count && offset is null; i++)
+        // The text as ts_headline gives it back (each tag a space). A rented buffer holds it while it is searched, so a
+        // hit doesn't allocate a copy of the source text.
+        var rented = tags.Count == 0 ? null : ArrayPool<char>.Shared.Rent(source.Text.Length);
+        var seen = rented is null ? source.Text.AsSpan() : AsHeadlined(source.Text, tags, rented);
+        try
         {
-            var needle = text[tries[i].From..tries[i].To];
-            var found = seen.IndexOf(needle, StringComparison.Ordinal);
-            if (found >= 0 && (i == 0 || seen.IndexOf(needle, found + 1, StringComparison.Ordinal) < 0))
+            int? offset = null;
+            // The match with its whole fragment, with some text before it, or alone; the shorter ones only where they are once
+            // in the text, since a match found elsewhere would name the wrong section. A whole fragment that is in the text more
+            // than once is taken where it is first: ts_headline prefers the earliest of fragments that score the same.
+            var tries = new[] { (From: fragmentStart, To: fragmentEnd), (From: Math.Max(fragmentStart, start - Context), To: end), (From: start, To: end) }.Distinct().ToList();
+            for (var i = 0; i < tries.Count && offset is null; i++)
             {
-                var at = found + (start - tries[i].From);
-                offset = at + removed.Where(r => r.At < at).Sum(r => r.Length);
+                var needle = text.AsSpan(tries[i].From, tries[i].To - tries[i].From);
+                var found = seen.IndexOf(needle, StringComparison.Ordinal);
+                if (found >= 0 && (i == 0 || seen[(found + 1)..].IndexOf(needle, StringComparison.Ordinal) < 0))
+                {
+                    var at = found + (start - tries[i].From);
+                    offset = tags.Count == 0 ? at : SourceIndexAt(source.Text, tags, at);
+                }
+            }
+            if (offset is not { } position || source.Outline.LastOrDefault(m => m.Start <= position)?.Section is not { } under)
+            {
+                return null;
+            }
+            var section = new JsonObject { ["field"] = under.Field, ["index"] = under.Index, ["heading"] = under.Heading, ["level"] = under.Level };
+            // The anchor a heading is given where it names one (renderers use it before one made from the text).
+            if (under.Id is not null)
+            {
+                section["id"] = under.Id;
+            }
+            return section;
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<char>.Shared.Return(rented);
             }
         }
-        if (offset is not { } position || source.Outline.LastOrDefault(m => m.Start <= position)?.Section is not { } under)
-        {
-            return null;
-        }
-        var section = new JsonObject { ["field"] = under.Field, ["index"] = under.Index, ["heading"] = under.Heading, ["level"] = under.Level };
-        // The anchor a heading is given where it names one (renderers use it before one made from the text).
-        if (under.Id is not null)
-        {
-            section["id"] = under.Id;
-        }
-        return section;
     }
 
     /// <summary>
-    /// The text with each tag as a space, and how much shorter it is after each of them. The tags are the parser's, in order,
-    /// so each is the next place its text is found.
+    /// Fills <paramref name="into"/> with the text with each tag as a space. The tags are the parser's, in order, so each is
+    /// the next place its text is found.
     /// </summary>
-    private static (string Text, List<(int At, int Length)> Removed) AsHeadlined(string source, IReadOnlyList<string> tags)
+    private static ReadOnlySpan<char> AsHeadlined(string source, IReadOnlyList<string> tags, char[] into)
     {
-        var removed = new List<(int At, int Length)>();
-        if (tags.Count == 0)
-        {
-            return (source, removed);
-        }
-        var text = new StringBuilder(source.Length);
         var at = 0;
+        var length = 0;
         foreach (var tag in tags)
         {
             var found = tag.Length == 0 ? -1 : source.IndexOf(tag, at, StringComparison.Ordinal);
@@ -197,13 +205,45 @@ public static class SearchSections
             {
                 continue;
             }
-            text.Append(source, at, found - at);
-            removed.Add((text.Length, tag.Length - 1));
-            text.Append(' ');
+            source.AsSpan(at, found - at).CopyTo(into.AsSpan(length));
+            length += found - at;
+            into[length++] = ' ';
             at = found + tag.Length;
         }
-        text.Append(source, at, source.Length - at);
-        return (text.ToString(), removed);
+        source.AsSpan(at, source.Length - at).CopyTo(into.AsSpan(length));
+        length += source.Length - at;
+        return into.AsSpan(0, length);
+    }
+
+    /// <summary>
+    /// Where a position in the text with each tag as one space is in the source: a position inside or after a tag moves by
+    /// the characters the tag lost, and the space itself is the tag's first character (as it was counted before).
+    /// </summary>
+    private static int SourceIndexAt(string source, IReadOnlyList<string> tags, int index)
+    {
+        var sourceAt = 0;
+        var headlinedAt = 0;
+        foreach (var tag in tags)
+        {
+            var found = tag.Length == 0 ? -1 : source.IndexOf(tag, sourceAt, StringComparison.Ordinal);
+            if (found < 0)
+            {
+                continue;
+            }
+            var kept = found - sourceAt;
+            if (index < headlinedAt + kept)
+            {
+                return sourceAt + (index - headlinedAt);
+            }
+            headlinedAt += kept;
+            if (index == headlinedAt)
+            {
+                return found;
+            }
+            headlinedAt++;
+            sourceAt = found + tag.Length;
+        }
+        return sourceAt + (index - headlinedAt);
     }
 }
 
