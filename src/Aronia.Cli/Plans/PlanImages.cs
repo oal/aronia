@@ -21,6 +21,9 @@ internal sealed class PlanImages
 
     private PlanExport.Export? _export;
     private PlanValueMapper? _mapper;
+    private PlanRules? _rules;
+
+    private PlanRules Rules => _rules ??= new PlanRules(_export!.Schema);
 
     private readonly Dictionary<string, List<JsonObject>> _values = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<JsonObject, List<string>> _idsByNode = new(ReferenceEqualityComparer.Instance);
@@ -65,6 +68,7 @@ internal sealed class PlanImages
     {
         _export = export;
         _mapper = mapper;
+        _rules = null;
     }
 
     public void Forget(string asset)
@@ -76,7 +80,7 @@ internal sealed class PlanImages
 
     internal sealed record AssetForm(List<string> Shas, List<string> Ids, string? FileReference, string? Name);
 
-    internal sealed record Occurrence(PlanWriters.Writer Writer, AssetForm? Form, JsonObject Step);
+    internal sealed record Occurrence(PlanRules.Writer Writer, AssetForm? Form, JsonObject Step);
 
     private async Task<AssetForm> ReadAsync(JsonObject node)
     {
@@ -193,6 +197,7 @@ internal sealed class PlanImages
 
     public async Task LoadReadsAsync(IEnumerable<string> held, PlanExport.Export export)
     {
+        var rules = new PlanRules(export.Schema);
         foreach (var asset in held.Order(StringComparer.OrdinalIgnoreCase))
         {
             try
@@ -200,7 +205,7 @@ internal sealed class PlanImages
                 var read = (await Exec.RunAsync(_connection, "entries.get", new JsonObject { ["entry"] = asset }, new ExecOptions(), _ct).ConfigureAwait(false)).Data!.AsObject();
                 // An image that has no variant in the site's default locale is read in the first locale it has, as
                 // CollectAsync reads an exported entry: its step's locale and its localized fields follow that read.
-                if (export.Schema.Types.FirstOrDefault(t => t.Key == (string?)read["type"]) is { } type)
+                if (rules.Type((string?)read["type"]) is { } type)
                 {
                     read = (await PlanExport.ReadExistingLocaleAsync(_connection, asset, read, type, export.Schema, _ct).ConfigureAwait(false)).AsObject();
                 }
@@ -242,25 +247,26 @@ internal sealed class PlanImages
         }
     }
 
-    private async Task<JsonObject?> FieldsAtAsync(string asset, JsonObject read, ManifestType type, HashSet<string> computed, string readLocale, string locale)
+    private async Task<JsonObject?> FieldsAtAsync(string asset, JsonObject read, ManifestType type, IReadOnlySet<string> computed, string readLocale, string locale)
     {
         if (_fields.TryGetValue((asset, locale), out var known))
         {
             return known;
         }
+        var rules = Rules;
         JsonObject? fields = null;
         if (locale == readLocale)
         {
-            fields = PlanExport.Fields(read["fields"] as JsonObject, _export!.Schema, type, computed, null, [], _export.ReferenceNodes);
+            fields = PlanExport.Fields(read["fields"] as JsonObject, rules, type, computed, null, [], _export!.ReferenceNodes);
         }
         else if (await LocaleReadAsync(asset, read, locale, readLocale).ConfigureAwait(false) is { } localeRead)
         {
-            fields = PlanExport.Fields(localeRead["fields"] as JsonObject, _export!.Schema, type, computed, null, [], _export.ReferenceNodes);
+            fields = PlanExport.Fields(localeRead["fields"] as JsonObject, rules, type, computed, null, [], _export!.ReferenceNodes);
         }
         return _fields[(asset, locale)] = fields;
     }
 
-    private string DefaultLocale => _export is null ? "en" : PlanWriters.DefaultLocale(_export.Schema, null);
+    private string DefaultLocale => _export is null ? "en" : PlanRules.DefaultLocale(_export.Schema, null);
 
     private async Task EnsureWritersAsync(IReadOnlyList<JsonObject> steps)
     {
@@ -278,13 +284,13 @@ internal sealed class PlanImages
             var locale = PlanWriters.Text(step["locale"]);
             if (step["create"] is not null && _entryOf(step) is { } created)
             {
-                var createWriter = new PlanWriters.Writer(fields, locale, "create:" + (locale ?? ""));
+                var createWriter = new PlanRules.Writer(fields, locale, "create:" + (locale ?? ""));
                 AddWriter(writers, created, new Occurrence(createWriter, null, step));
             }
             foreach (var node in AssetNodesInOrder(fields))
             {
                 var form = await ReadAsync(node).ConfigureAwait(false);
-                var writer = new PlanWriters.Writer(node, locale, "asset", Directives: true);
+                var writer = new PlanRules.Writer(node, locale, "asset", Directives: true);
                 foreach (var id in form.Ids)
                 {
                     AddWriter(writers, id, new Occurrence(writer, form, step));
@@ -292,7 +298,7 @@ internal sealed class PlanImages
             }
             if (_target(step["set"]) is { } target)
             {
-                var writer = new PlanWriters.Writer(fields, locale, "set:" + (locale ?? ""));
+                var writer = new PlanRules.Writer(fields, locale, "set:" + (locale ?? ""));
                 AddWriter(writers, target, new Occurrence(writer, null, step));
             }
         }
@@ -353,9 +359,9 @@ internal sealed class PlanImages
     public async Task<IReadOnlyList<string>> IdsOfAsync(JsonObject node) => (await ReadAsync(node).ConfigureAwait(false)).Ids;
 
     private sealed record ImageState(JsonObject Read, ManifestType Type, PlanWriters Types, string ReadLocale,
-        HashSet<string> Computed, bool HasVariants, List<string> Locales, Dictionary<string, JsonObject?> Stored,
+        IReadOnlySet<string> Computed, bool HasVariants, List<string> Locales, Dictionary<string, JsonObject?> Stored,
         JsonObject? FieldsHere, JsonObject? RawFields, bool HasBlob, List<Occurrence> Occurrences,
-        List<PlanWriters.FieldValue> HostValues);
+        List<PlanRules.FieldValue> HostValues);
 
     private async Task<ImageState?> LoadStateAsync(string asset, IReadOnlyList<JsonObject> steps)
     {
@@ -363,15 +369,15 @@ internal sealed class PlanImages
         {
             return null;
         }
-        var type = _export.Schema.Types.FirstOrDefault(t => t.Key == (string?)read["type"]);
+        var type = Rules.Type((string?)read["type"]);
         if (type is null)
         {
             return null;
         }
         var defaultLocale = DefaultLocale;
-        var types = new PlanWriters(_export.Schema, type, defaultLocale);
-        var readLocale = types.LocaleOf(Text(read["locale"]));
-        var computed = (type.Computed ?? []).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+        var types = new PlanWriters(Rules, type, defaultLocale);
+        var readLocale = PlanRules.LocaleOf(Text(read["locale"]), defaultLocale);
+        var computed = Rules.ComputedKeys(type);
         var occurrences = await OccurrencesAsync(asset, steps).ConfigureAwait(false);
         var fieldsHere = await FieldsAtAsync(asset, read, type, computed, readLocale, readLocale).ConfigureAwait(false);
         var rawFields = read["fields"] as JsonObject;
@@ -389,7 +395,7 @@ internal sealed class PlanImages
             }
             foreach (var occurrence in occurrences)
             {
-                var locale = types.LocaleOf(occurrence.Writer.StepLocale);
+                var locale = PlanRules.LocaleOf(occurrence.Writer.StepLocale, defaultLocale);
                 if (!locales.Contains(locale, StringComparer.Ordinal))
                 {
                     locales.Add(locale);
@@ -401,14 +407,14 @@ internal sealed class PlanImages
         {
             stored[locale] = locale == readLocale ? fieldsHere : await FieldsAtAsync(asset, read, type, computed, readLocale, locale).ConfigureAwait(false);
         }
-        var hostValues = new List<PlanWriters.FieldValue>();
+        var hostValues = new List<PlanRules.FieldValue>();
         foreach (var field in type.Fields.Where(f => !computed.Contains(f.Key) && f.Key != "blob"))
         {
             if (!hasVariants || !field.Localized)
             {
                 if (fieldsHere is not null && fieldsHere.ContainsKey(field.Key))
                 {
-                    hostValues.Add(new PlanWriters.FieldValue(field, null, fieldsHere[field.Key]));
+                    hostValues.Add(new PlanRules.FieldValue(field, null, fieldsHere[field.Key]));
                 }
                 continue;
             }
@@ -417,32 +423,17 @@ internal sealed class PlanImages
                 var here = stored.GetValueOrDefault(locale);
                 if (here is not null && here.ContainsKey(field.Key))
                 {
-                    hostValues.Add(new PlanWriters.FieldValue(field, locale, here[field.Key]));
+                    hostValues.Add(new PlanRules.FieldValue(field, locale, here[field.Key]));
                 }
             }
         }
         return new ImageState(read, type, types, readLocale, computed, hasVariants, locales, stored, fieldsHere, rawFields, hasBlob, occurrences, hostValues);
     }
 
-    private static bool WritesField(ImageState state, Occurrence occurrence, ManifestField field, string? locale)
-    {
-        foreach (var (name, _) in occurrence.Writer.Target)
-        {
-            if (occurrence.Writer.Directives && name is "$asset" or "type")
-            {
-                continue;
-            }
-            if (state.Types.ReadKey(name) is { } key && key.Field.Key == field.Key && state.Types.Locale(key, occurrence.Writer.StepLocale) == locale)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private static Occurrence? FallbackTarget(ImageState state, ManifestField field, string? fieldLocale) =>
         state.HasVariants && field.Localized
-            ? state.Occurrences.LastOrDefault(o => o.Form is not null && string.Equals(state.Types.LocaleOf(o.Writer.StepLocale), fieldLocale, StringComparison.OrdinalIgnoreCase))
+            ? state.Occurrences.LastOrDefault(o => o.Form is not null
+                && string.Equals(PlanRules.LocaleOf(o.Writer.StepLocale, state.Types.DefaultLocale), fieldLocale, StringComparison.OrdinalIgnoreCase))
             : state.Occurrences.LastOrDefault(o => o.Form is not null);
 
     private async Task<bool> CanWriteBlobAsync(JsonObject blob, JsonNode? planBlob)
@@ -475,7 +466,10 @@ internal sealed class PlanImages
         {
             return false;
         }
-        var blobField = state.Type.Fields.First(f => f.Key == "blob");
+        var rules = state.Types.Rules;
+        var type = state.Type;
+        var defaultLocale = state.Types.DefaultLocale;
+        var blobField = type.Fields.First(f => f.Key == "blob");
         if (state.HasBlob)
         {
             if (state.FieldsHere?["blob"] is not JsonObject storedBlobObject)
@@ -483,7 +477,7 @@ internal sealed class PlanImages
                 return true;
             }
             var blob = StoredBlob(storedBlobObject);
-            var blobWriter = state.Occurrences.LastOrDefault(o => o.Form is not null || FindWhole(state.Types, o, blobField, null) is not null);
+            var blobWriter = state.Occurrences.LastOrDefault(o => o.Form is not null || rules.FindWhole(type, defaultLocale, o.Writer, blobField, null) is not null);
             if (blobWriter is null)
             {
                 return true;
@@ -506,7 +500,7 @@ internal sealed class PlanImages
             }
             else
             {
-                if (FindWhole(state.Types, blobWriter, blobField, null) is not { } blobEntry)
+                if (rules.FindWhole(type, defaultLocale, blobWriter.Writer, blobField, null) is not { } blobEntry)
                 {
                     return true;
                 }
@@ -522,8 +516,8 @@ internal sealed class PlanImages
         }
         foreach (var host in state.HostValues)
         {
-            var fieldLocale = state.Types.Locale(host.Field, host.Locale);
-            if (state.Occurrences.Any(occurrence => WritesField(state, occurrence, host.Field, fieldLocale)))
+            var fieldLocale = rules.Locale(type, host.Field, host.Locale, defaultLocale);
+            if (state.Occurrences.Any(occurrence => rules.WritesField(type, defaultLocale, occurrence.Writer, host.Field, fieldLocale)))
             {
                 continue;
             }
@@ -571,11 +565,14 @@ internal sealed class PlanImages
         {
             return;
         }
-        var blobField = state.Type.Fields.First(f => f.Key == "blob");
+        var rules = state.Types.Rules;
+        var type = state.Type;
+        var defaultLocale = state.Types.DefaultLocale;
+        var blobField = type.Fields.First(f => f.Key == "blob");
         if (state.HasBlob && state.FieldsHere?["blob"] is JsonObject storedBlobObject)
         {
             var blob = StoredBlob(storedBlobObject);
-            var blobWriter = state.Occurrences.LastOrDefault(o => o.Form is not null || FindWhole(state.Types, o, blobField, null) is not null);
+            var blobWriter = state.Occurrences.LastOrDefault(o => o.Form is not null || rules.FindWhole(type, defaultLocale, o.Writer, blobField, null) is not null);
             if (blobWriter is not null)
             {
                 if (blobWriter.Form is { } form)
@@ -589,7 +586,7 @@ internal sealed class PlanImages
                         spec["name"] = storedName;
                     }
                 }
-                else if (FindWhole(state.Types, blobWriter, blobField, null) is { } blobEntry)
+                else if (rules.FindWhole(type, defaultLocale, blobWriter.Writer, blobField, null) is { } blobEntry)
                 {
                     var planBlob = blobEntry.Value;
                     var compared = await WithBlobNameAsync(planBlob).ConfigureAwait(false);
@@ -600,7 +597,7 @@ internal sealed class PlanImages
                 }
             }
         }
-        PlanWriters.Writer? Fallback(ManifestField field, string? fieldLocale, JsonNode? hostValue)
+        PlanRules.Writer? Fallback(ManifestField field, string? fieldLocale, JsonNode? hostValue)
         {
             if (_mapper!.IsDefault(hostValue, field, fromPlan: false))
             {
@@ -612,23 +609,6 @@ internal sealed class PlanImages
         {
             InvalidateWriters();
         }
-    }
-
-    private static (PlanWriters.Key Key, JsonNode? Value)? FindWhole(PlanWriters types, Occurrence occurrence, ManifestField field, string? locale)
-    {
-        (PlanWriters.Key Key, JsonNode? Value)? found = null;
-        foreach (var (name, value) in occurrence.Writer.Target)
-        {
-            if (occurrence.Writer.Directives && name is "$asset" or "type")
-            {
-                continue;
-            }
-            if (types.ReadKey(name) is { Whole: true } key && key.Field.Key == field.Key && types.Locale(key, occurrence.Writer.StepLocale) == locale)
-            {
-                found = (key, value);
-            }
-        }
-        return found;
     }
 
     /// <summary>
@@ -708,14 +688,14 @@ internal sealed class PlanImages
     {
         var export = _export ?? throw new InvalidOperationException("No export.");
         var read = _reads[asset];
-        var type = export.Schema.Types.FirstOrDefault(t => t.Key == (string?)read["type"]) ?? throw new InvalidOperationException($"No type for asset {asset}.");
-        var defaultLocale = PlanWriters.DefaultLocale(export.Schema, null);
+        var type = Rules.Type((string?)read["type"]) ?? throw new InvalidOperationException($"No type for asset {asset}.");
+        var defaultLocale = PlanRules.DefaultLocale(export.Schema, null);
         var readLocale = Text(read["locale"]) ?? defaultLocale;
-        var computed = (type.Computed ?? []).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+        var computed = Rules.ComputedKeys(type);
         var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var keep = await WithheldPlanFieldsAsync(asset, steps, type, readLocale, defaultLocale, computed).ConfigureAwait(false);
         var rawFields = read["fields"] as JsonObject;
-        var fields = PlanExport.Fields(rawFields, export.Schema, type, computed, null, references, export.ReferenceNodes);
+        var fields = PlanExport.Fields(rawFields, Rules, type, computed, null, references, export.ReferenceNodes);
         var hasBlob = rawFields?.ContainsKey("blob") == true;
         var rawBlob = rawFields?["blob"] as JsonObject;
         if (!hasBlob)
@@ -778,7 +758,7 @@ internal sealed class PlanImages
             {
                 ["set"] = (string?)read["id"],
                 ["locale"] = other,
-                ["fields"] = PlanExport.Fields(localeRead["fields"] as JsonObject, export.Schema, type, computed, type.Fields.Where(f => f.Localized).Select(f => f.Key).ToHashSet(StringComparer.Ordinal), references, export.ReferenceNodes),
+                ["fields"] = PlanExport.Fields(localeRead["fields"] as JsonObject, Rules, type, computed, Rules.LocalizedKeys(type), references, export.ReferenceNodes),
             });
         }
         if (publishedAt && firstPublished.Count > 0)
@@ -803,10 +783,10 @@ internal sealed class PlanImages
     }
 
     private async Task<List<(string Locale, string Field, JsonNode? Value)>> WithheldPlanFieldsAsync(string asset, IReadOnlyList<JsonObject> steps, ManifestType type,
-        string readLocale, string defaultLocale, HashSet<string> computed)
+        string readLocale, string defaultLocale, IReadOnlySet<string> computed)
     {
         var occurrences = await OccurrencesAsync(asset, steps).ConfigureAwait(false);
-        var types = new PlanWriters(_export!.Schema, type, defaultLocale);
+        var rules = Rules;
         var hasVariants = type.Fields.Any(f => f.Localized);
         var locales = new HashSet<string>(StringComparer.Ordinal) { readLocale };
         if (_reads[asset]["sys"]?["locales"] is JsonArray known)
@@ -818,7 +798,7 @@ internal sealed class PlanImages
         }
         foreach (var occurrence in occurrences)
         {
-            locales.Add(hasVariants ? types.LocaleOf(occurrence.Writer.StepLocale) : defaultLocale);
+            locales.Add(hasVariants ? PlanRules.LocaleOf(occurrence.Writer.StepLocale, defaultLocale) : defaultLocale);
         }
         var stored = new Dictionary<string, JsonObject?>(StringComparer.Ordinal);
         foreach (var locale in locales)
@@ -839,7 +819,7 @@ internal sealed class PlanImages
                 var kept = false;
                 for (var i = occurrences.Count - 1; i >= 0; i--)
                 {
-                    if (FindWhole(types, occurrences[i], field, fieldLocale) is not { } setter)
+                    if (rules.FindWhole(type, defaultLocale, occurrences[i].Writer, field, fieldLocale) is not { } setter)
                     {
                         continue;
                     }
@@ -852,9 +832,10 @@ internal sealed class PlanImages
                 {
                     for (var i = originalValues.Count - 1; i >= 0 && !kept; i--)
                     {
-                        foreach (var (name, value) in originalValues[i])
+                        var assetWriter = new PlanRules.Writer(originalValues[i], null, "asset", Directives: true);
+                        foreach (var (key, value) in rules.Entries(type, assetWriter))
                         {
-                            if (name is not ("$asset" or "type") && types.ReadKey(name) is { Whole: true } key && key.Field.Key == field.Key)
+                            if (key.Whole && key.Field.Key == field.Key)
                             {
                                 keep.Add((readLocale, field.Key, value?.DeepClone()));
                                 _connection.Output.Warnings.Add($"The host didn't give the field '{field.Key}' of the asset {asset}, so the plan's value is kept in the image's own step.");
@@ -871,7 +852,7 @@ internal sealed class PlanImages
 
     private async Task<JsonNode?> KeptBlobAsync(string asset, IReadOnlyList<JsonObject> steps, ManifestType type, string defaultLocale)
     {
-        var types = new PlanWriters(_export!.Schema, type, defaultLocale);
+        var rules = Rules;
         var occurrences = await OccurrencesAsync(asset, steps).ConfigureAwait(false);
         for (var i = occurrences.Count - 1; i >= 0; i--)
         {
@@ -901,7 +882,7 @@ internal sealed class PlanImages
                 return blob.Count > 0 ? blob : null;
             }
             var blobField = type.Fields.First(f => f.Key == "blob");
-            if (FindWhole(types, occurrence, blobField, null) is { } whole)
+            if (rules.FindWhole(type, defaultLocale, occurrence.Writer, blobField, null) is { } whole)
             {
                 return whole.Value?.DeepClone();
             }
