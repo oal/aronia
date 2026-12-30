@@ -292,7 +292,7 @@ public sealed partial class SiteModel : IContentModel;
   by the same rules, ignores its initializer, and compares its own `[Default]` with that default when the base's was read;
   any other getter takes only its own `[Default]` unchecked, is `ARN0045` without one, and keeps the base's default for a
   kind that can't have `[Default]`, except a list of plain objects, `Refs` or `Components`, which is refused and asked
-  for an auto-property with `= []` or `base.X`. A field without source keeps its effective `[Default]`, else
+  for an auto-property with `= []` or `base.X` when the base implements it. A field without source keeps its effective `[Default]`, else
   the C# default or an empty list. An enum
   with no member of value 0 must be required, nullable or marked `[Default]`. For each type that holds fields and each
   of its bases from the package, the build requires only the parameterless constructor the compiler makes, judged by

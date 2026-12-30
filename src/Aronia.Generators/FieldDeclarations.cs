@@ -253,9 +253,20 @@ internal static class FieldDeclarations
         {
             returned = returnedExpression;
         }
-        while (returned is ParenthesizedExpressionSyntax parenthesized)
+        while (returned is { } wrapped)
         {
-            returned = parenthesized.Expression;
+            if (wrapped is ParenthesizedExpressionSyntax parenthesized)
+            {
+                returned = parenthesized.Expression;
+            }
+            else if (wrapped is PostfixUnaryExpressionSyntax unary && unary.IsKind(SyntaxKind.SuppressNullableWarningExpression))
+            {
+                returned = unary.Operand;
+            }
+            else
+            {
+                break;
+            }
         }
         if (returned is FieldExpressionSyntax or IdentifierNameSyntax { Identifier.ValueText: "field" })
         {

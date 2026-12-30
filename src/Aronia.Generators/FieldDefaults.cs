@@ -108,7 +108,7 @@ internal static class FieldDefaults
                     {
                         return Lookup.Unread(null, attributeProblem);
                     }
-                    CompareDefaultWithField(request, initializer, positional, fromAttribute);
+                    CompareDefaultWithField(request, initializer, fromAttribute);
                     return Lookup.Found(fromAttribute);
                 }
                 if (UsesPackageMetadata(property, request.Package, syntax))
@@ -151,8 +151,13 @@ internal static class FieldDefaults
                     {
                         if (request.Kind is "objects" or "refs" or "components")
                         {
+                            var advice = "write it as an auto-property with '= []'";
+                            if (HasConcreteBase(baseField))
+                            {
+                                advice += ", or return base.X";
+                            }
                             return Lookup.Unread(null,
-                                "its getter doesn't only return its own backing field or the base field, so the default can't be read here: write it as an auto-property with '= []', or return base.X");
+                                $"its getter doesn't only return its own backing field or the base field, so the default can't be read here: {advice}");
                         }
                         // The nearest base declaration that has one: a declaration in between may leave it out.
                         var fromBase = Resolve(BaseRequest(request, baseField));
@@ -183,6 +188,19 @@ internal static class FieldDefaults
 
     private static Request BaseRequest(Request request, IPropertySymbol baseField) =>
         request with { Property = baseField, Source = FieldDeclarations.SourceOf(baseField, request.Compilation) };
+
+    /// <summary>Whether <c>base.X</c> reaches an implemented declaration, not an abstract one at any level.</summary>
+    private static bool HasConcreteBase(IPropertySymbol baseField)
+    {
+        for (var current = baseField; current is not null; current = current.OverriddenProperty)
+        {
+            if (current.IsAbstract)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
 
     /// <summary>Resolves a field's default, or adds the diagnostic that it has none and returns null.</summary>
     public static FieldDefault? ResolveField(Request request, bool required, bool clrNullable, Location? location)
@@ -277,18 +295,12 @@ internal static class FieldDefaults
         return null;
     }
 
-    private static void CompareDefaultWithField(Request request, ExpressionSyntax? initializer, bool positional, FieldDefault fromAttribute)
+    private static void CompareDefaultWithField(Request request, ExpressionSyntax? initializer, FieldDefault fromAttribute)
     {
         var property = request.Property;
         if (request.Package is not null || property.ContainingAssembly is not { } ownAssembly ||
             !SymbolEqualityComparer.Default.Equals(ownAssembly, request.Compilation.Assembly))
         {
-            return;
-        }
-        if (positional)
-        {
-            request.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name,
-                "a positional parameter has no place for an initializer: write the field as an ordinary property with an initializer matching [Default(…)]"));
             return;
         }
         if (initializer is not null)
@@ -505,13 +517,23 @@ internal static class FieldDefaults
     private static FieldDefault? ResolveDefaultAttribute(Request request, AttributeData attribute, out string? problem)
     {
         problem = null;
-        if (request.Source.Positional)
+        if (request.Source.Positional && request.Kind is "objects" or "refs" or "components")
         {
-            problem = request.Kind is "objects" or "refs" or "components"
-                ? "a positional parameter has no place for an initializer: remove the attribute and write the field as an ordinary property with '= []'"
-                : "a positional parameter has no place for an initializer: write the field as an ordinary property with an initializer matching [Default(…)]";
+            problem = "a positional parameter has no place for an initializer: remove the attribute and write the field as an ordinary property with '= []'";
             return null;
         }
+        var value = ResolveDefaultAttributeValue(request, attribute, out problem);
+        if (value is not null && request.Source.Positional)
+        {
+            problem = "a positional parameter has no place for an initializer: write the field as an ordinary property with an initializer matching [Default(…)]";
+            return null;
+        }
+        return value;
+    }
+
+    private static FieldDefault? ResolveDefaultAttributeValue(Request request, AttributeData attribute, out string? problem)
+    {
+        problem = null;
         if (request.Kind == "objects" || request.Accessor == "objects")
         {
             problem = "a list of plain objects starts empty: write '= []'";

@@ -856,8 +856,8 @@ them is a concept of its own: the manifest lists each content type with all of i
   compares its own `[Default(…)]` with it (`ARN0045` on a difference), accepted unchecked when the base's default
   wasn't read; any other getter ignores its initializer and an inherited `[Default(…)]`, records its own `[Default(…)]`
   unchecked, and is `ARN0045` without one. A list of plain objects, `Refs` or `Components` is refused too: write an
-  auto-property with `= []` or `base.X`; other kinds without `[Default(…)]` (a plain object, rich text, a date) keep the
-  base's default. Required and nullable fields record none, with no message. A declaration without source (a library
+  auto-property with `= []` or `base.X` if implemented; other kinds without `[Default(…)]` (a plain object, rich text,
+  a date) keep the base's default. Required and nullable fields record none. A declaration without source (a library
   or another project) keeps its effective `[Default(…)]`, else the C# default or an empty list, with no new message; a partial property
   has its getter in the implementation part and its initializer in either. A base's default is read only from its
   `[Default(…)]`, backing-field initializer or C# default: a source-less declaration without `[Default(…)]`, a

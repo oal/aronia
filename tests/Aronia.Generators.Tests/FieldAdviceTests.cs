@@ -147,7 +147,12 @@ public sealed class FieldAdviceTests
         {
             $"public override {type} X {{ get; init; }} = [];",
             $"public override {type} X {{ get => base.X; init => base.X = value; }}",
+            $"public override {type} X {{ get => base.X!; init => base.X = value; }}",
+            $"public override {type} X {{ get => ((base.X))!; init => base.X = value; }}",
+            $"public override {type} X {{ get => (base.X!); init => base.X = value; }}",
+            $"public override {type} X {{ get => ((base.X)!); init => base.X = value; }}",
             $"public override {type} X {{ get => field; init => field = value; }} = [];",
+            $"public override {type} X {{ get => field!; init => field = value; }} = [];",
         })
         {
             var run = Run($$"""
@@ -166,6 +171,94 @@ public sealed class FieldAdviceTests
             Assert.Empty(run.CompileErrors);
             Assert.Contains("\"default\": []", run.Source("aronia.schema.g.cs"), StringComparison.Ordinal);
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(ListKinds))]
+    public void An_override_of_an_abstract_base_property_is_not_told_to_return_base(string kind, string type, string nonEmpty)
+    {
+        _ = kind;
+        string Source(string body) => $$"""
+            {{SharedTypes}}
+            public abstract record BaseThing
+            {
+                [Title] public string? Name { get; init; }
+                public abstract {{type}} X { get; init; }
+            }
+            [Entry("leaf")] public sealed partial record Leaf : BaseThing, IEntry
+            {
+                {{body}}
+            }
+            """;
+
+        var bad = Run(Source($$"""
+            private {{type}} _x = {{nonEmpty}};
+            public override {{type}} X { get => _x; init => _x = value; }
+            """));
+        var diagnostic = Assert.Single(bad.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("auto-property", message, StringComparison.Ordinal);
+        Assert.Contains("'= []'", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("return base.X", message, StringComparison.Ordinal);
+
+        var fixedRun = Run(Source($"public override {type} X {{ get; init; }} = [];"));
+        Assert.Empty(fixedRun.GeneratorDiagnostics);
+        Assert.Empty(fixedRun.CompileErrors);
+    }
+
+    [Theory]
+    [MemberData(nameof(ListKinds))]
+    public void An_abstract_property_further_up_the_chain_is_not_told_to_return_base(string kind, string type, string nonEmpty)
+    {
+        _ = kind;
+        var run = Run($$"""
+            {{SharedTypes}}
+            public abstract record Root
+            {
+                [Title] public string? Name { get; init; }
+                public abstract {{type}} X { get; init; }
+            }
+            public abstract record Middle : Root
+            {
+                public override {{type}} X { get; init; } = [];
+            }
+            [Entry("leaf")] public sealed partial record Leaf : Middle, IEntry
+            {
+                private {{type}} _x = {{nonEmpty}};
+                public override {{type}} X { get => _x; init => _x = value; }
+            }
+            """);
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        Assert.DoesNotContain("return base.X", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(ListKinds))]
+    public void An_implemented_interface_member_is_not_told_to_return_base(string kind, string type, string nonEmpty)
+    {
+        _ = kind;
+        string Source(string body) => $$"""
+            {{SharedTypes}}
+            public interface IHasX { {{type}} X { get; } }
+            [Entry("leaf")] public sealed partial record Leaf : IEntry, IHasX
+            {
+                [Title] public string? Name { get; init; }
+                {{body}}
+            }
+            """;
+
+        var bad = Run(Source($$"""
+            private {{type}} _x = {{nonEmpty}};
+            public {{type}} X { get => _x; init => _x = value; }
+            """));
+        var diagnostic = Assert.Single(bad.GeneratorDiagnostics, d => d.Id == "ARN0012");
+        var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("auto-property", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("return base.X", message, StringComparison.Ordinal);
+
+        var fixedRun = Run(Source($"public {type} X {{ get; init; }} = [];"));
+        Assert.Empty(fixedRun.GeneratorDiagnostics);
+        Assert.Empty(fixedRun.CompileErrors);
     }
 
     [Theory]
@@ -192,6 +285,36 @@ public sealed class FieldAdviceTests
         var fixedRun = Run(Source($"public {type} X {{ get; init; }} = [];"));
         Assert.Empty(fixedRun.GeneratorDiagnostics);
         Assert.Empty(fixedRun.CompileErrors);
+    }
+
+    [Theory]
+    [InlineData("RichText", "Body", "Default(\"x\")", "RichText.Empty")]
+    [InlineData("DateOnly", "Day", "Default(\"2020-01-01\")", "this field kind has no [Default]")]
+    [InlineData("TimeOnly", "Time", "Default(\"12:00\")", "this field kind has no [Default]")]
+    [InlineData("DateTimeOffset", "At", "Default(\"2020-01-01T00:00:00Z\")", "this field kind has no [Default]")]
+    [InlineData("GeoPoint", "Where", "Default(\"x\")", "this field kind has no [Default]")]
+    [InlineData("System.Text.Json.JsonElement", "Extra", "Default(\"x\")", "this field kind has no [Default]")]
+    [InlineData("Link", "Link", "Default(\"x\")", "this field kind has no [Default]")]
+    [InlineData("Setting", "Meta", "Default(1)", "plain objects start from their own fields' defaults")]
+    [InlineData("Ref<Target>", "Other", "Default(\"x\")", "no constant default to give")]
+    [InlineData("Component<Note>", "Note", "Default(\"x\")", "no constant default to give")]
+    [InlineData("IReadOnlyList<DateOnly>", "Dates", "Default(\"2020-01-01\")", "this field kind has no [Default]")]
+    public void A_positional_parameter_whose_kind_cannot_take_Default_keeps_the_kinds_message(string type, string name, string attribute, string expected)
+    {
+        var run = Run($$"""
+            {{SharedTypes}}
+            [Entry("thing")]
+            public sealed partial record Thing([property: {{attribute}}] {{type}} {{name}}) : IEntry
+            {
+                public Thing() : this(default({{type}})) { }
+                [Title] public string? Name { get; init; }
+            }
+            """);
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(expected, message, StringComparison.Ordinal);
+        Assert.DoesNotContain("positional parameter", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("ordinary property", message, StringComparison.Ordinal);
     }
 
     [Theory]
