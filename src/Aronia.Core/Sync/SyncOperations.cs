@@ -1707,7 +1707,7 @@ internal static class SyncApplier
             {
                 var round = new List<SyncConflict>();
                 rounds.Add(round);
-                var queue = new Queue<(Guid Entry, string Detail)>([(bad, ex.Problem.Detail ?? ex.Problem.Title)]);
+                var queue = new Queue<(Guid Entry, string Detail)>([(bad, SetAsideDetail(ex.Problem))]);
                 while (queue.TryDequeue(out var next))
                 {
                     if (!setAside.Add(next.Entry))
@@ -1767,6 +1767,16 @@ internal static class SyncApplier
             AroniaJson.Context.SyncAppliedPayload);
         // The next step publishes the rest (or asks for its review).
         return new SyncResult(row.Name, row.Direction == SyncDirections.Pull ? "pulled" : "pushed", changeset.Id, [], aside, true) { Cursor = row.Cursor, DryRun = ctx.DryRun };
+    }
+
+    /// <summary>
+    /// Why a sync sets an entry aside, and that this entry alone is left out: it comes again when it changes at the source,
+    /// or with <c>--reset</c>.
+    /// </summary>
+    private static string SetAsideDetail(Problem problem)
+    {
+        var why = problem.Code == ProblemCode.Internal ? problem.Title : ProblemText.Detail(problem);
+        return $"{why.TrimEnd('.')}. It was set aside and comes again when it changes at the source or with --reset.";
     }
 
     private static async ValueTask<SyncResult> WaitingAsync(OperationContext ctx, SyncSourceRow row, Guid id, CancellationToken ct)

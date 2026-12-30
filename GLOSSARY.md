@@ -78,6 +78,12 @@ getter falls back to the model); it is trimmed from the returned document, and a
 never named or read as an input.
 _Avoid_: Model-only field
 
+**Publish check**:
+A content type's own C# validation (`IValidator<T>`) that runs in the publish transaction after the core's checks, on
+the typed values a publish makes live (once per live language, or once without a language for a type without variants),
+and refuses with `checkFailed`.
+_Avoid_: Validator (for the core's field rules), hook, schema rule
+
 **Starting content**:
 The field values a new entry of a content type starts with, declared once per type in the model (`StartingContent<T>`)
 and written into the manifest as `types[].startingContent`. `entries.create` applies it to the fields its input

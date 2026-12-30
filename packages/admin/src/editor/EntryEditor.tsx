@@ -27,7 +27,7 @@ import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { actorName } from "../model/review.js";
 import { isObject, topField, type JsonObject } from "../model/diff.js";
 import { fieldLabel, readForm, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
-import { cyclePages, errorText, explainProblem, releaseLeaseOnExit, type CyclePage, type PreviewPlace } from "../api.js";
+import { cyclePages, errorHint, errorText, explainProblem, releaseLeaseOnExit, type CyclePage, type PreviewPlace } from "../api.js";
 import type { EditorSearch } from "./search.js";
 import { getAt, topOf } from "../model/patch.js";
 import { pointerToPath } from "../model/problems.js";
@@ -1500,7 +1500,10 @@ export function ProblemsPanel({ check, model, type, changeset = null, onGo, onCh
               return (
                 <li key={i} className="problem-item" data-code={p.error ? p.error.code : p.notice.code}>
                   {p.error ? (
-                    <p className="problem-message">{errorText(p.error, i18n)}</p>
+                    <>
+                      <p className="problem-message">{errorText(p.error, i18n)}</p>
+                      {errorHint(p.error) ? <p className="notice-hint">{errorHint(p.error)}</p> : null}
+                    </>
                   ) : (
                     <>
                       {p.notice.title !== p.notice.message ? <p className="problem-message">{p.notice.title}</p> : null}

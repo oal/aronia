@@ -437,17 +437,18 @@ restore with `target: "shared"`) is refused where an approval would be needed, s
 
 - **Validation** (`changesets.validate`, and the equivalent for an entry publish) runs automatically before review,
   approval, scheduling and publishing. It checks the resulting published state as a whole:
-  - field validation on every merged result (required fields, constraints, and the component types, reference targets, and
-    rich-text nodes and marks each field allows now), apart from retired fields and everything in them
+  - field validation on every merged result (required fields, constraints, component types, reference targets, and
+    rich-text nodes and marks allowed now), apart from retired fields and everything in them
     ([04](04-schema.md#schema-migrations));
   - required references pointing to entries that will be live;
-  - computed values, of every document an entry will have ([Computed values](#computed-values));
+  - computed values of each document an entry will have ([Computed values](#computed-values));
+  - publish checks (`IValidator<T>`, [04](04-schema.md#validation)) on typed values: per live language, or once without variants;
   - publishing order (`invariantNotPublished`);
   - route uniqueness;
   - unpublishes and deletes of referenced entries (`referenced`);
   - field conflicts;
-  - the actor's publish rights on every change;
-  - whether approval is needed.
+  - the actor's publish rights;
+  - approval.
 
   Validation is in phases: entries first, then routes, then scheduled changesets; a phase runs only when the one
   before it found nothing (an entry that can't publish would make its children and referrers report faults that aren't
@@ -490,12 +491,12 @@ comes due. So scheduled changesets count as part of the **future published state
   ([09](09-security.md#grant-limits-m21)). Taking it off the schedule and rejecting it ask only that
   the actor's grants reach every entry: they stop a publish, so nobody needs `content.delete` everywhere to hold back a delete.
 - A due changeset is validated again when it runs, under the publish lock. It runs as the actor who scheduled it,
-  and that actor's publish rights are checked again at that time. As built (M8-B2), the stored actor itself is checked
-  again too (`StoredActors`): a scheduler who was deleted (or deleted and invited again), disabled, or whose token was
+  and that actor's publish rights are checked again at that time. The stored actor itself is checked again too
+  (`StoredActors`): a scheduler who was deleted (or deleted and invited again), disabled, or whose token was
   revoked can't act, so the changeset fails when due (`changeset.failed`, `unauthenticated`/`tokenRevoked`) instead of
-  publishing; their rights are read from their grants now, narrowed by the scopes they scheduled with.
-- Some failures can't be prevented this way: a schema change, the scheduling actor losing their rights, or a
-  database constraint. Then the changeset moves to `failed` with the problem recorded, emits `changeset.failed`
+  publishing; their rights now come from their grants, narrowed by the scheduled scopes.
+- Some failures can't be prevented: a schema change, the scheduler losing their rights, a check that passes
+  when scheduled but fails when due, or a database constraint. Then the changeset moves to `failed` with the problem recorded, emits `changeset.failed`
   (which webhooks can deliver), and keeps its drafts, so it can be fixed and scheduled again. **Overlapping scheduled
   changesets on the same entry** also fail the second this way: an approval binds to the entry's published base version
   as well as its draft, so the earlier publish makes the later changeset's approval stale (`approvalStale`); unschedule

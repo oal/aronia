@@ -498,14 +498,15 @@ internal static class ChangesetPublishing
     private static ProblemException BreaksScheduled(ChangesetRow changeset, Problem problem, bool plan)
     {
         var at = ScheduledFor(changeset);
+        var cause = ProblemText.Detail(problem);
         var refusal = Fail.Validation(ValidationReason.BreaksScheduled, "The change would break a scheduled changeset",
             plan
-                ? $"With the schema plan's routes, the changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, couldn't publish when it comes due: {problem.Detail}"
-                : $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, would fail when it comes due: {problem.Detail}",
+                ? $"With the schema plan's routes, the changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, couldn't publish when it comes due: {cause}"
+                : $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, would fail when it comes due: {cause}",
             plan
                 ? "Unschedule that changeset and change its pages to fit the new routes, then apply the plan again."
                 : "Unschedule that changeset, or make this change in it instead.",
-            [new ProblemError($"/scheduled/{changeset.Id}", problem.Reason ?? problem.Code.WireName(), problem.Detail ?? problem.Title), .. problem.Errors],
+            [new ProblemError($"/scheduled/{changeset.Id}", problem.Reason ?? problem.Code.WireName(), cause), .. problem.Errors],
             new ProblemFix("changesets.unschedule", new JsonObject { ["changeset"] = changeset.Id.ToString() }),
             new JsonObject
             {
@@ -513,7 +514,8 @@ internal static class ChangesetPublishing
                 ["cause"] = new JsonObject { ["code"] = problem.Code.WireName(), ["reason"] = problem.Reason },
             });
         // It repeats the problem, so who may read it is the problem's too.
-        return problem.EntrySite is { } site ? Routing.InSite(site, refusal) : refusal;
+        var repeated = new ProblemException(refusal.Problem with { EntryType = problem.EntryType, EntrySite = problem.EntrySite }) { Entry = refusal.Entry };
+        return problem.EntrySite is { } site ? Routing.InSite(site, repeated) : repeated;
     }
 
     /// <summary>
@@ -614,7 +616,7 @@ internal static class ChangesetPublishing
     private static ProblemException Hinted(ProblemException ex, int entries, bool publishing)
     {
         const string sentence = "changesets.validate lists every problem.";
-        if (!publishing || entries <= 1 || ex.Problem.Hint?.Contains(sentence, StringComparison.Ordinal) == true)
+        if (!publishing || entries <= 1 || ex.Problem.Code == ProblemCode.Internal || ex.Problem.Hint?.Contains(sentence, StringComparison.Ordinal) == true)
         {
             return ex;
         }
