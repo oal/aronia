@@ -131,7 +131,7 @@ internal static class Exec
     private static async Task<CallResult> CallAsync(Connection connection, string operationName, JsonObject input, ExecOptions options, CancellationToken cancellationToken)
     {
         await connection.SignInAsync(cancellationToken).ConfigureAwait(false);
-        var catalog = await connection.CatalogAsync(cancellationToken).ConfigureAwait(false);
+        var catalog = await connection.DispatchCatalogAsync(cancellationToken).ConfigureAwait(false);
         var operation = catalog.Get(operationName);
         var output = connection.Output;
         var context = connection.Context;
