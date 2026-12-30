@@ -661,15 +661,18 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             """,
             r => (Id: r.GetGuid(0), Size: r.GetInt64(1)), ct, Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales)).ConfigureAwait(false)).ToDictionary(r => r.Id, r => r.Size);
 
-    private const string ReferenceColumns = "from_entry_id, from_locale, from_version_id, from_changeset_id, draft, published, field_path, to_entry_id, kind, required";
+    private const string ReferenceColumns = "from_entry_id, from_locale, from_version_id, from_changeset_id, draft, published, field_path, to_entry_id, kind, required, latest";
 
     /// <summary>The columns with the referring entry's type after them (<see cref="MapTypedReference"/>).</summary>
     private const string TypedReferenceColumns = ReferenceColumns + ", (SELECT t.type FROM entries t WHERE t.id = from_entry_id)";
 
     private static ReferenceRow MapReference(SqliteDataReader r) =>
-        new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetUuid(3), r.GetBoolean(4), r.GetBoolean(5), r.GetString(6), r.GetGuid(7), r.GetString(8), r.GetBoolean(9));
+        new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetUuid(3), r.GetBoolean(4), r.GetBoolean(5), r.GetString(6), r.GetGuid(7), r.GetString(8), r.GetBoolean(9))
+        {
+            Latest = r.GetBoolean(10),
+        };
 
-    private static ReferenceRow MapTypedReference(SqliteDataReader r) => MapReference(r) with { FromType = r.GetString(10) };
+    private static ReferenceRow MapTypedReference(SqliteDataReader r) => MapReference(r) with { FromType = r.GetString(11) };
 
     public async ValueTask ReplaceDraftReferencesAsync(Guid entryId, string locale, Guid? changesetId, IReadOnlyList<ReferenceRow> rows, CancellationToken ct)
     {
@@ -685,17 +688,25 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     {
         foreach (var r in rows)
         {
-            await WriteAsync($"INSERT INTO reference_index ({ReferenceColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)", ct,
+            await WriteAsync($"INSERT INTO reference_index ({ReferenceColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)", ct,
                 Sql.Uuid(r.FromEntryId), Sql.Text(r.FromLocale), Sql.Uuid(r.FromVersionId), Sql.Uuid(r.FromChangesetId), Sql.Bool(r.Draft), Sql.Bool(r.Published),
-                Sql.Text(r.FieldPath), Sql.Uuid(r.ToEntryId), Sql.Text(r.Kind), Sql.Bool(r.Required)).ConfigureAwait(false);
+                Sql.Text(r.FieldPath), Sql.Uuid(r.ToEntryId), Sql.Text(r.Kind), Sql.Bool(r.Required), Sql.Bool(r.Latest)).ConfigureAwait(false);
         }
     }
 
-    public async ValueTask SetPublishedReferencesAsync(Guid entryId, string locale, Guid? versionId, CancellationToken ct) =>
+    /// <summary>Each branch finds its rows by an index of its own: SQLite reads the whole table for an OR of them, and every publish runs this.</summary>
+    internal const string SetPublishedReferencesSql = """
+        UPDATE reference_index SET published = (from_version_id IS NOT DISTINCT FROM $3), latest = (from_version_id IS NOT DISTINCT FROM $4)
+        WHERE NOT draft AND from_entry_id = $1 AND from_locale = $2 AND id IN (
+            SELECT id FROM reference_index WHERE from_entry_id = $1 AND published
+            UNION ALL SELECT id FROM reference_index WHERE from_entry_id = $1 AND latest
+            UNION ALL SELECT id FROM reference_index WHERE from_version_id IN ($3, $4, $5))
+        """;
+
+    public async ValueTask SetPublishedReferencesAsync(Guid entryId, string locale, Guid? publishedVersionId, Guid latestVersionId, Guid? previousVersionId,
+        CancellationToken ct) =>
         await WriteAsync(
-            "UPDATE reference_index SET published = (from_version_id IS NOT DISTINCT FROM $3) " +
-            "WHERE NOT draft AND from_entry_id = $1 AND from_locale = $2 AND (published OR from_version_id = $3)",
-            ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(versionId)).ConfigureAwait(false);
+            SetPublishedReferencesSql, ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(publishedVersionId), Sql.Uuid(latestVersionId), Sql.Uuid(previousVersionId)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesToAsync(Guid entryId, bool publishedOnly, CancellationToken ct) =>
         await ListAsync(
@@ -1963,7 +1974,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         var referrerRows = await ListAsync(
             $"SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, e.site_id FROM reference_index ri JOIN entries e ON e.id = ri.from_entry_id " +
             $"WHERE ri.to_entry_id {entries} AND ri.published ORDER BY ri.to_entry_id, ri.from_entry_id, ri.from_locale, ri.draft, ri.field_path",
-            r => (Reference: MapReference(r), Site: r.GetText(10)), ct, Ids()).ConfigureAwait(false);
+            r => (Reference: MapReference(r), Site: r.GetText(11)), ct, Ids()).ConfigureAwait(false);
         var referrers = referrerRows.Select(r => r.Reference).ToList();
         var referrerSites = new Dictionary<Guid, string?>();
         foreach (var (reference, site) in referrerRows)

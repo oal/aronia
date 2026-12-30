@@ -639,7 +639,7 @@ List a site's redirects (redirects.list): those people made, by address, then th
 
 ## `aronia refs <ref>`
 
-Where an entry is used (entries.whereUsed): the entries that reference it, as the current write target sees them (published, the shared drafts, and the target changeset's drafts).
+Where an entry is used (entries.whereUsed): the entries that reference it, as the current write target sees them (published, the shared drafts, the target changeset's drafts, and an unpublished part's last published version where its draft doesn't change the field).
 
 | Option | Description |
 |---|---|

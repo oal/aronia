@@ -1272,19 +1272,22 @@ published, a slug changed, a page below a rename or a move), read for the whole 
 entries that reference this one) or `out`, `limit` 1 to 200 (default 50) and the `next` cursor. What a page holds is
 what the layer sees: references from published versions, and unless `published` the shared drafts' and the named
 `changeset`'s (other changesets' drafts are their own work; a changeset that doesn't exist is `not_found`), never a
-deleted entry's. The entry is looked up in that layer too (*M14-B2*): one created in the changeset is found there, and
-is `not_found` without it. Each item names its layer (`changeset`, null for the shared draft or a published version)
-and carries the other entry's `summary` as the layer has it (the row `entries.find` would give: title, type, status,
-address, last edit), read in bulk for the page. `required` is as the model has it now, not when the reference was written.
+deleted entry's. For an unpublished part it holds what `entries.get` shows: the last published version's references
+for the fields its draft in the layer doesn't change, and the draft's for the fields it does; an item from that version
+has `published` and `draft` false. The entry is looked up in that layer too (*M14-B2*): one created in the changeset is
+found there, and is `not_found` without it. Each item names its layer (`changeset`, null for the shared draft or a
+published version) and carries the other entry's `summary` as the layer has it (the row `entries.find` would give:
+title, type, status, address, last edit), read in bulk for the page. `required` is as the model has it now, not when
+the reference was written.
 
 Pages follow `(other entry, locale, draft, changeset, path, row)`: the row's identity ends the key,
 since two references can agree on everything else (a rich-text field linking the same entry twice), and a page that
 ended between them skipped one. `next` is signed (HMAC-SHA256 with the system key `authoring.cursor`) and bound to the
 entry, the direction, `published` and the changeset, like the tree's cursors; one that doesn't verify, parse or belong
 to the walk is `badCursor`. Incoming pages walk the partial index `reference_index_to_page` (over the rows that are
-published or drafts) from the cursor, so a page costs its own rows plus the rows the layer leaves out on the way (other
-changesets' drafts, references from deleted entries), not every reference to a widely used entry; outgoing pages sort
-the entry's own references. The CLI's `aronia refs` follows the cursor, in the current write target's layer
+published, latest or drafts) from the cursor, so a page costs its own rows plus the rows the layer leaves out on the way
+(other changesets' drafts, references from deleted entries), not every reference to a widely used entry; outgoing pages
+sort the entry's own references. The CLI's `aronia refs` follows the cursor, in the current write target's layer
 (`--changeset`, `aronia cs use`, or an agent's own changeset; `--shared` for the shared draft's view).
 
 ### Redirects
