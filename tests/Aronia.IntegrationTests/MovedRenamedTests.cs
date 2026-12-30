@@ -81,9 +81,16 @@ public sealed class MovedRenamedTests
         }
     }
 
-    private static readonly Dictionary<int, int?> MovedParents = new() { [1] = 8, [2] = 9 };
+    private static readonly Dictionary<int, int?> MainParents =
+        Enumerable.Range(-1, Parents.Length + 1).ToDictionary(i => i, i => i < 0 ? (int?)null : Parents[i]);
 
-    private static async Task AssertPlacementsAsync(AroniaTestHost host, IReadOnlyDictionary<int, string> pages, IReadOnlyDictionary<int, int?>? parentOverrides = null)
+    private static readonly Dictionary<int, int?> MainMovedParents = new(MainParents) { [1] = 8, [2] = 9 };
+
+    private static readonly Dictionary<int, int?> DocsParents = new() { [-1] = null, [0] = -1, [1] = 0, [2] = 1, [3] = 0, [4] = -1 };
+
+    private static readonly Dictionary<int, int?> DocsMovedParents = new(DocsParents) { [0] = 2, [1] = 4 };
+
+    private static async Task AssertPlacementsAsync(AroniaTestHost host, IReadOnlyDictionary<int, string> pages, IReadOnlyDictionary<int, int?> parents)
     {
         var stored = new Dictionary<Guid, (Guid? Parent, string TreePath)>();
         await using (var connection = await TestDb.OpenAsync(host.ConnectionString))
@@ -96,16 +103,15 @@ public sealed class MovedRenamedTests
             }
         }
         Assert.Equal(pages.Count, stored.Count);
-        int? ParentOf(int page) => parentOverrides?.TryGetValue(page, out var overridden) == true ? overridden : page < 0 ? null : Parents[page];
         foreach (var (page, id) in pages)
         {
             var expected = new List<Guid>();
-            for (int? at = page; at is { } index; at = ParentOf(index))
+            for (int? at = page; at is { } index; at = parents[index])
             {
                 expected.Add(Guid.Parse(pages[index]));
             }
             expected.Reverse();
-            var parent = ParentOf(page) is { } parentIndex ? Guid.Parse(pages[parentIndex]) : (Guid?)null;
+            var parent = parents[page] is { } parentIndex ? Guid.Parse(pages[parentIndex]) : (Guid?)null;
             var actual = stored[Guid.Parse(id)];
             Assert.Equal(parent, actual.Parent);
             Assert.Equal(string.Join("/", expected), actual.TreePath);
@@ -141,14 +147,14 @@ public sealed class MovedRenamedTests
     private static async Task AssertMovedAsync(AroniaTestHost host, IReadOnlyDictionary<int, string> pages)
     {
         await AssertRoutesAsync(host, pages, RoutesAfterRename(renamed: false));
-        await AssertPlacementsAsync(host, pages, MovedParents);
+        await AssertPlacementsAsync(host, pages, MainMovedParents);
         await AssertRedirectAsync(host, "/p1/p6", "/p0/p4/p9/p2/p8/p1/p6");
     }
 
     private static async Task AssertRenamedAsync(AroniaTestHost host, IReadOnlyDictionary<int, string> pages)
     {
         await AssertRoutesAsync(host, pages, RoutesAfterRename());
-        await AssertPlacementsAsync(host, pages, MovedParents);
+        await AssertPlacementsAsync(host, pages, MainMovedParents);
         await AssertRedirectAsync(host, "/p0/p4/p9/p2", "/p0/p4/p9/r2-2");
         await AssertRedirectAsync(host, "/p0/p4/p9/p2/p8/p1/p6", "/p0/p4/p9/r2-2/p8/p1/p6");
     }
@@ -158,6 +164,7 @@ public sealed class MovedRenamedTests
     {
         await using var host = await Routes.StartAsync();
         var pages = await TreeAsync(host);
+        Assert.Equal(pages[6], await Routes.EntryAtAsync(host, "/p1/p6"));
         var first = await Cs.CreateAsync(host);
         await MoveAsync(host, pages[2], pages[9], first);
         await MoveAsync(host, pages[1], pages[8], first);
@@ -216,9 +223,26 @@ public sealed class MovedRenamedTests
             [10] = "/p0/p4/p9/r2-2/p8/r1-1/p10",
         };
         await AssertRoutesAsync(host, pages, expected);
-        await AssertPlacementsAsync(host, pages, MovedParents);
+        await AssertPlacementsAsync(host, pages, MainMovedParents);
         await AssertRedirectAsync(host, "/p1/p6", "/p0/p4/p9/r2-2/p8/r1-1/p6");
         await AssertRedirectAsync(host, "/p1/p10", "/p0/p4/p9/r2-2/p8/r1-1/p10");
+    }
+
+    [Fact]
+    public async Task Moving_a_page_under_its_own_descendant_is_refused_and_writes_nothing()
+    {
+        await using var host = await Routes.StartAsync();
+        var pages = await TreeAsync(host);
+        var before = new Dictionary<int, string>
+        {
+            [-1] = "/", [0] = "/p0", [1] = "/p1", [2] = "/p1/p2", [3] = "/p0/p3", [4] = "/p0/p4",
+            [5] = "/p0/p5", [6] = "/p1/p6", [7] = "/p7", [8] = "/p1/p2/p8", [9] = "/p0/p4/p9", [10] = "/p1/p10",
+        };
+        var changeset = await Cs.CreateAsync(host);
+        var refused = await Routes.MoveAsync(host, pages[1], new JsonObject { ["parent"] = pages[8], ["changeset"] = changeset });
+        refused.Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeCycle");
+        await AssertRoutesAsync(host, pages, before);
+        await AssertPlacementsAsync(host, pages, MainParents);
     }
 
     [Fact]
@@ -262,7 +286,7 @@ public sealed class MovedRenamedTests
             await AssertRoutesAsync(host, pages, new Dictionary<int, string> { [page] = en }, "docs", "en");
             await AssertRoutesAsync(host, pages, new Dictionary<int, string> { [page] = nb }, "docs", "nb");
         }
-        await AssertPlacementsAsync(host, pages, new Dictionary<int, int?> { [0] = 2, [1] = 4 });
+        await AssertPlacementsAsync(host, pages, DocsMovedParents);
         await AssertRedirectAsync(host, "/en/section/leaf", "/en/target/inner/child/section/leaf", "docs");
         await AssertRedirectAsync(host, "/nb/seksjon/blad", "/nb/mal/indre/barn/seksjon/blad", "docs");
 
@@ -282,7 +306,7 @@ public sealed class MovedRenamedTests
             await AssertRoutesAsync(host, pages, new Dictionary<int, string> { [page] = en }, "docs", "en");
             await AssertRoutesAsync(host, pages, new Dictionary<int, string> { [page] = nb }, "docs", "nb");
         }
-        await AssertPlacementsAsync(host, pages, new Dictionary<int, int?> { [0] = 2, [1] = 4 });
+        await AssertPlacementsAsync(host, pages, DocsMovedParents);
         await AssertRedirectAsync(host, "/en/target/inner/child/section/leaf", "/en/target/renamed/child/section/leaf", "docs");
         await AssertRedirectAsync(host, "/nb/mal/indre/barn/seksjon/blad", "/nb/mal/omdopt/barn/seksjon/blad", "docs");
     }
