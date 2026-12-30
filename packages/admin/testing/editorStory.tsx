@@ -7,6 +7,7 @@ import { useApp } from "../src/app.js";
 import { FormContext } from "../src/editor/context.js";
 import { FormSections } from "../src/editor/Form.js";
 import { EditorSession, type EditorTarget, type Entry, type PlacedProblem } from "../src/editor/session.js";
+import { FormSaving } from "../src/editor/saving.js";
 import { sessionOptions, useFormValue } from "../src/editor/useFormValue.js";
 import { useI18n } from "../src/i18n/i18n.js";
 import type { JsonValue } from "@aronia-cms/client";
@@ -89,9 +90,10 @@ export function ScratchForm({ scratch, children }: { scratch: Scratch; children?
   const type = model.types.get("sample")!;
   const target: EditorTarget = useMemo(() => ({ entry: SAMPLE_ID, locale: scratch.localized ? "en" : null, changeset: scratch.changeset ?? null }), [scratch]);
   const [session] = useState(() => new EditorSession(api, target, scratchEntry(scratch), sessionOptions(model, type)));
+  const [saving] = useState(() => new FormSaving(api, { session, model, type }));
   useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
   const checked: PlacedProblem[] = (scratch.checked ?? []).map((c) => ({ path: c.field, warning: { code: "invalid", path: `/fields/${c.field}`, message: c.message } }));
-  const ctx = useFormValue({ session, model, type, target, readOnly: false, announce: () => undefined, checked });
+  const ctx = useFormValue({ session, saving, model, type, target, readOnly: false, announce: () => undefined, checked });
   return (
     <FormContext.Provider value={ctx}>
       {children ? (

@@ -368,6 +368,8 @@ public sealed class MigrationTests : IDisposable
         Tool(Database, "VACUUM");
         Tool(Database, "INSERT INTO search_index (search_index, rank) VALUES ('integrity-check', 1)");
         Tool(Database, "INSERT INTO draft_search_index (draft_search_index, rank) VALUES ('integrity-check', 1)");
+        Tool(Database, "INSERT INTO search_title_index (search_title_index, rank) VALUES ('integrity-check', 1)");
+        Tool(Database, "INSERT INTO draft_search_title_index (draft_search_title_index, rank) VALUES ('integrity-check', 1)");
 
         string[] Rows()
         {

@@ -6,6 +6,7 @@
 // for an entry its type and address. The menu is drawn fixed beside the caret, placed through the CSSOM (the page's CSP
 // allows no `style` attribute).
 import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { stageBottom } from "../components/frame.js";
 import { useI18n } from "../i18n/i18n.js";
 
 /** One thing the menu offers. */
@@ -92,7 +93,7 @@ export function SlashMenu<T extends SlashItem>({
     const width = el.offsetWidth;
     const height = el.offsetHeight;
     const right = document.documentElement.clientWidth || window.innerWidth;
-    const bottom = window.innerHeight;
+    const bottom = stageBottom();
     const left = Math.max(EDGE, Math.min(at.left, right - width - EDGE));
     const below = at.bottom + GAP;
     const top = below + height <= bottom - EDGE || at.top - GAP - height < EDGE ? below : at.top - GAP - height;

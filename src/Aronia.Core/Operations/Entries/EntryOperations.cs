@@ -204,15 +204,48 @@ public sealed record GetEntry : IOperation<EntryView>
     public Guid? Changeset { get; init; }
 }
 
+[Operation("entries.validate", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "Validate what publishing an entry's shared drafts now would put on the site, as entries.publish would, for anyone who may read the entry: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets. It says nothing of who may publish it.")]
+[HttpEndpoint("POST", "entries/{entry}/validate")]
+[OperationExample("Would it publish?", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationReasons(NotFoundReason.Entry)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ValidateEntry : IOperation<EntryValidation>
+{
+    public required EntryRef Entry { get; init; }
+}
+
+/// <summary>
+/// What validating an entry's shared drafts found: valid (also with nothing to publish), or every problem publishing them would
+/// raise, collected as <see cref="Changesets.ChangesetValidation"/> is: <see cref="Problem"/> is the first of
+/// <see cref="Problems"/>, which stops at 100 while <see cref="ProblemCount"/> counts them all.
+/// </summary>
+public sealed record EntryValidation(bool Valid, Problem? Problem) : IWarningResult
+{
+    object IWarningResult.WithWarnings(IReadOnlyList<WriteWarning> warnings) => this with { Warnings = warnings };
+
+    /// <summary>Every problem found, in the order the validation found them (at most 100; empty when valid).</summary>
+    public IReadOnlyList<Changesets.ChangesetProblem> Problems { get; init; } = [];
+
+    /// <summary>How many problems there are in all, even when <see cref="Problems"/> stops at 100.</summary>
+    public int ProblemCount { get; init; }
+
+    /// <summary>What publishing wouldn't refuse and is worth a look: <c>refNotLive</c>, a reference that would lead nowhere.</summary>
+    public IReadOnlyList<WriteWarning> Warnings { get; init; } = [];
+}
+
 [Operation("entries.publish", Effect = Effect.Publish, Scope = Scopes.ContentPublish,
-    Summary = "Publish an entry's shared drafts (the invariant part and the chosen variants) atomically, after validating the result: required fields, constraints, required references, publishing order and routes. Publishing applies exactly the fields the drafts changed.")]
+    Summary = "Publish an entry's shared drafts (the invariant part and the chosen variants) atomically, after validating the result: required fields, constraints, required references, publishing order and routes. Publishing applies exactly the fields the drafts changed. 'with' publishes more entries in the same transaction, judged together.")]
 [HttpEndpoint("POST", "entries/{entry}/publish")]
 [OperationExample("Publish the shared drafts", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
 [OperationExample("Publish one locale", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locales": ["nb"] }""")]
+[OperationExample("Publish a new page together with its new parent", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "with": ["0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f91"] }""")]
 [OperationReasons(ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.TargetLanguageMissing, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.MountNotLive, ValidationReason.FieldInvalid, ValidationReason.CheckFailed, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, ValidationReason.PublishUntilConflict, ValidationReason.PublishUntilPassed, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.MountInUse, UsageReason.BadInput, NotFoundReason.Entry)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record PublishEntry : IOperation<EntryWriteResult>
+public sealed record PublishEntry : IOperation<EntryWriteResult>, IValidatableOperation
 {
+    internal const int MaxWith = 100;
+
     public required EntryRef Entry { get; init; }
 
     /// <summary>
@@ -229,6 +262,27 @@ public sealed record PublishEntry : IOperation<EntryWriteResult>
     /// then on those languages. Later publishes keep it; taking the entry down clears it.
     /// </summary>
     public DateTimeOffset? PublishUntil { get; init; }
+
+    /// <summary>
+    /// More entries to publish from the shared draft in the same transaction: all of them go live, or none does. They are judged
+    /// together, so a page can go live with its new parent, or an entry with one it requires. Each publishes everything its shared
+    /// draft changes (<c>locales</c>, <c>invariant</c> and <c>publishUntil</c> are about <c>entry</c> alone). One with nothing to publish doesn't stop the
+    /// others, and a refusal lists every entry's problems, each error naming its <c>entry</c>. An empty
+    /// list publishes the entry alone and answers in the same way.
+    /// </summary>
+    [MaxItems(MaxWith)]
+    public IReadOnlyList<EntryRef>? With { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        for (var i = 0; i < (With?.Count ?? 0); i++)
+        {
+            if (With![i] is { Version: not null } or { Locale: not null })
+            {
+                yield return new ProblemError($"/with/{i}", "badRef", "'with' takes plain entries: each publishes everything its shared draft changes, not a version or one locale of it");
+            }
+        }
+    }
 }
 
 [McpTool("add_locale", Assistant = true, Title = "Add a locale", Description = "Add a variant of an entry in another locale, optionally starting from an existing locale's values.")]
@@ -414,7 +468,7 @@ public sealed record WhereUsed : IOperation<ReferenceList>, IValidatableOperatio
 }
 
 [Operation("drafts.resolveConflicts", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
-    Summary = "Resolve conflict markers on a draft (the shared draft, or a changeset's): keep yours (mine), take the published value (theirs), or set a new value.")]
+    Summary = "Resolve conflict markers on a draft (the shared draft, or a changeset's): keep yours (mine), take the other value (theirs: the published one, or a changeset's kept by a move out), or set a new value. A field with both kinds is decided in turn, the changeset's first. A matched list's items follow the decision in every language.")]
 [HttpEndpoint("POST", "entries/{entry}/conflicts")]
 [OperationExample("Keep mine for one field, theirs for another", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "resolutions": [ { "field": "heading", "take": "mine" }, { "field": "summary", "take": "theirs" } ] }""")]
 [OperationReasons(NotFoundReason.Entry, ConflictReason.RevisionMismatch, UsageReason.BadInput, ValidationReason.FieldInvalid, RefusedReason.DraftLeased)]

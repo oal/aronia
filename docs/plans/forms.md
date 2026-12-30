@@ -47,7 +47,7 @@ forms don't wait for. Changes in the core go to `main` one by one. The forms pac
 - A time is refused when it is set if something live would stop the unpublish then: a required reference to the entry, or pages below it. A page's reference to a form is
   optional, so a page never stops the form's time.
 - A page isn't taken down with the pages below it. Each needs a time of its own.
-- If the unpublish is refused at its time all the same, the entry stays live, the editor and Home say so, and it is tried again.
+- If the unpublish is refused at its time all the same, the entry stays live, the editor and Today say so, and it is tried again.
 - The time is carried by environment sync with what is published.
 
 ## The form

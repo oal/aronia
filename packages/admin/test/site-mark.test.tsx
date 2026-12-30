@@ -2,14 +2,16 @@
 // favicon looked for once per origin (/favicon.ico, then /favicon.svg) and shown only once it has loaded, and the marks in
 // the site switcher, on Content's site cards and in the changeset site chips.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SiteMark } from "../src/components/SiteMark.js";
 import { faviconsFor, type Favicons } from "../src/model/favicons.js";
 import { markOrigin, SITE_TINTS, siteLetters, siteTint } from "../src/model/siteMark.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { libraryHost } from "../testing/fixtures.js";
-import { axeViolations, fakeHost, renderAt, servicesFor } from "./harness.js";
+import { axeViolations, fakeHost, renderAt, servicesFor, sizeWindow } from "./harness.js";
 
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(() => {
   cleanup();
   sessionStorage.clear();

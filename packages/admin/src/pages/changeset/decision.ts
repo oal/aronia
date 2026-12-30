@@ -1,9 +1,9 @@
-// A changeset's decision, shared by its page and the compare route (M24): its diff read page after page as one, and
+// A changeset's decision, as its review takes it (M24): its diff read page after page as one, and
 // Approve and Reject with what a person reviewed (the content hash they opened, sent with Approve, never a newer one),
 // a comment, and the step-up round trip (what to approve kept in this tab, only a nonce in the return URL). The core
 // decides every call; this holds no rule.
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp } from "../../app.js";
 import { describeProblem, type ProblemView } from "../../api.js";
@@ -27,6 +27,8 @@ export interface LoadedDiff {
   contentHash: string;
   state: Diff["state"];
   review: Diff["review"];
+  /** The review it is compared with; null when nothing in it is known to have been read. */
+  since: Diff["since"];
   entries: EntryDiff[];
   total: number;
   complete: boolean;
@@ -41,6 +43,8 @@ function mergePages(pages: readonly Diff[]): LoadedDiff | undefined {
     contentHash: last.contentHash,
     state: last.state,
     review: last.review,
+    // The first page has the entries taken out since.
+    since: pages[0]?.since ?? null,
     entries: pages.flatMap((p) => p.entries),
     total: last.total,
     complete: consistent && (last.next ?? null) === null,
@@ -99,6 +103,14 @@ export function takeIntent(user: string | null, changeset: string, nonce: string
   return { changeset, nonce, contentHash: kept["contentHash"], comment: typeof kept["comment"] === "string" ? kept["comment"] : "", at: kept.at };
 }
 
+/** An entry's page on the site. */
+export interface PublishedPage {
+  entry: string;
+  site: string;
+  locale: string;
+  path: string;
+}
+
 export interface DecisionOptions {
   id: string;
   /** The whole diff, once every page is in (Approve waits for it); undefined meanwhile. */
@@ -126,7 +138,13 @@ export function useChangesetDecision({ id, view, fetching, resume, onResumed, ba
   const [comment, setComment] = useState("");
   const [rejectComment, setRejectComment] = useState("");
   const [problem, setProblem] = useState<ProblemView | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const [said, setSaid] = useState<{ words: string; about: string | null } | null>(null);
+  /** Where the pages this person published here are on the site. Kept here: the review is drawn anew as a published one's. */
+  const [live, setLive] = useState<readonly PublishedPage[]>([]);
+  /** What was done. `about`: the content hash it left the changeset at, where doing it changed the content. */
+  const setDone = useCallback((words: string | null, about: string | null = null) => setSaid(words === null ? null : { words, about }), []);
+  /** The content changed: what was said of the content before goes. */
+  const outdateDone = useCallback((hash: string) => setSaid((now) => (now?.about === hash ? now : null)), []);
 
   // The content the person opened: Approve sends this hash, never a newer one they haven't looked at. If a refetch
   // brings other content, the page says so and Approve waits until they confirm they reviewed it as it is now.
@@ -160,16 +178,17 @@ export function useChangesetDecision({ id, view, fetching, resume, onResumed, ba
   });
 
   const reject = useMutation({
-    mutationFn: () => api.call("changesets.reject", { changeset: id, comment: rejectComment.trim() }),
+    // With the hash of what they read, so the next review can say what changed since. It isn't kept for content they hadn't.
+    mutationFn: () => api.call("changesets.reject", { changeset: id, comment: rejectComment.trim(), ...(reviewedHash === null ? {} : { contentHash: reviewedHash }) }),
     onSuccess: async () => {
       setProblem(null);
       setRejectComment("");
       setDone(t("review.rejectedDone"));
       await refresh();
     },
-    onError: async (error) => {
+    // Send back's dialog stays open and shows it.
+    onError: async () => {
       setDone(null);
-      setProblem(describeProblem(error, i18n));
       await refresh();
     },
   });
@@ -211,5 +230,5 @@ export function useChangesetDecision({ id, view, fetching, resume, onResumed, ba
   const approveReviewed = () => {
     if (reviewedHash !== null && !changedSince) approve.mutate({ contentHash: reviewedHash, note: comment.trim() });
   };
-  return { comment, setComment, rejectComment, setRejectComment, problem, setProblem, done, setDone, reviewedHash, changedSince, confirmReviewed, approve, approveReviewed, reject };
+  return { comment, setComment, rejectComment, setRejectComment, problem, setProblem, done: said?.words ?? null, setDone, outdateDone, live, setLive, reviewedHash, changedSince, confirmReviewed, approve, approveReviewed, reject };
 }

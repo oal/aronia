@@ -19,6 +19,22 @@ namespace Aronia.AspNetCore;
 public interface IAroniaEndpoints
 {
     void Map(IEndpointRouteBuilder endpoints);
+
+    /// <summary>What it is to someone who has just signed in, so the host's page can offer it (<c>/auth/done</c>).</summary>
+    AroniaEndpointsKind Kind => AroniaEndpointsKind.Other;
+}
+
+/// <summary>What a set of endpoints is to someone who has just signed in.</summary>
+public enum AroniaEndpointsKind
+{
+    /// <summary>Nothing to open or connect.</summary>
+    Other,
+
+    /// <summary>The admin, under <c>/admin/</c>.</summary>
+    Admin,
+
+    /// <summary>The MCP server, at <c>/mcp</c>.</summary>
+    Mcp,
 }
 
 /// <summary>

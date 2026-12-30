@@ -1,10 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { ScratchForm, formHost, type Scratch } from "../../testing/editorStory.js";
-import { ago, inHours, people } from "../../testing/fixtures.js";
+import { ago, ids, inHours, people } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { useI18n } from "../i18n/i18n.js";
-import { EntryPanel, ProblemsPanel, type Check, type FoundProblem } from "./EntryEditor.js";
+import type { Check, FoundProblem } from "./check.js";
+import { EntryPanel } from "./EntryPanel.js";
+import { ProblemsPanel } from "./ProblemsPanel.js";
 import type { Lease } from "./lease.js";
 import { TabBar, tabIds, type TabItem } from "./preview/layout.js";
 
@@ -19,8 +21,8 @@ const scratch: Scratch = {
 };
 
 const problems: FoundProblem[] = [
-  { error: { pointer: "/fields/summary", code: "maxLength", message: "Summary is longer than 300 characters.", entry: "", locale: "en" }, path: "summary", field: "summary", locale: "en" },
-  { error: { pointer: "/fields/place", code: "requiredMissing", message: "Place is required to publish.", entry: "", locale: "nb" }, path: null, field: "place", locale: "nb" },
+  { error: { pointer: "/fields/summary", code: "maxLength", message: "Summary is longer than 300 characters.", entry: "", locale: "en" }, path: "summary", field: "summary", locale: "en", label: null, was: undefined },
+  { error: { pointer: "/fields/place", code: "requiredMissing", message: "Place is required to publish.", entry: "", locale: "nb" }, path: null, field: "place", locale: "nb", label: null, was: undefined },
 ];
 
 const entryProblem: FoundProblem = {
@@ -34,18 +36,20 @@ type Tab = "fields" | "problems" | "details";
 
 interface Props {
   tab: Tab;
-  check: "idle" | "running" | "none" | "found" | "entry";
+  check: "idle" | "running" | "none" | "found" | "entry" | "notLive" | "rechecking" | "recheckFailed";
   others?: boolean;
+  /** It comes off the site at a time: it will, or couldn't. */
+  ends?: "later" | "failed";
 }
 
 const claude: Lease = { locale: "en", layer: null, actor: { kind: "user", id: people.kari.id, client: "Claude" }, name: people.kari.name, since: ago(3), expiresAt: inHours(0.1) } as Lease;
 
-function Inspector({ tab: initial, check: state, others = false }: Props) {
+function Inspector({ tab: initial, check: state, others = false, ends }: Props) {
   const i18n = useI18n();
   const { t } = i18n;
   const [tab, setTab] = useState<Tab>(initial);
   const found = state === "found" ? problems : state === "entry" ? [entryProblem] : [];
-  const check: Check = state === "idle" ? { state: "idle" } : state === "running" ? { state: "running" } : { state: "done", problems: found, other: null };
+  const check: Check = state === "idle" ? { state: "idle" } : state === "running" ? { state: "running" } : { state: "done", problems: found, notLive: state === "notLive" ? [{ entry: ids.gardenTalk, target: ids.volunteer, pointer: "/fields/place", locales: ["en"] }] : [], other: null, ...(state === "rechecking" ? { recheck: "running" as const } : state === "recheckFailed" ? { recheck: "failed" as const } : {}) };
   const tabs: readonly TabItem<Tab>[] = [
     { id: "fields", label: t("editor.tab.fields"), icon: "pencil" },
     { id: "problems", label: t("problems.title"), icon: "alert", count: found.length > 0 ? i18n.number(found.length) : null },
@@ -66,7 +70,7 @@ function Inspector({ tab: initial, check: state, others = false }: Props) {
             </div>
             <div className="inspector-panel" {...panel("details")}>
               <EntryPanel
-                entry={session.sys}
+                entry={ends === undefined ? session.sys : { ...session.sys, publishUntilEntry: "2027-05-01T16:00:00Z", ...(ends === "later" ? { publishUntilLocale: "2027-04-25T16:00:00Z", publishUntilChanged: true } : { publishUntilFailed: { title: "The entry is still used", detail: "Spring opening hours needs this entry." } }) }}
                 target={target}
                 statuses={[
                   { locale: "en", status: "changed" },
@@ -96,6 +100,12 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/** A problem's field was changed: the core is asked again. */
+export const ProblemsRechecking: Story = { args: { check: "rechecking" } };
+
+/** That check got no answer. */
+export const ProblemsRecheckFailed: Story = { args: { check: "recheckFailed" } };
+
 /** The problems panel after a check: each problem, its field and locale, Go to field. */
 export const ProblemsFound: Story = {};
 
@@ -108,8 +118,17 @@ export const ProblemsRunning: Story = { args: { check: "running" } };
 /** Nothing to fix. */
 export const NoProblems: Story = { args: { check: "none" } };
 
+/** Nothing stops it, but something it refers to won't be on the site. */
+export const RefersToWhatIsntLive: Story = { args: { check: "notLive" } };
+
 /** A problem about the entry as a whole that names no field: its own reason and wording, with no field link. */
 export const EntryWideProblem: Story = { args: { check: "entry" } };
 
 /** Details: the variants, who has it open, the last edit, when it was published, its address. */
 export const Details: Story = { args: { tab: "details", check: "idle", others: true } };
+
+/** It comes off the site at a time, sooner in English than as a whole, as this changeset has it. */
+export const EndTime: Story = { args: { tab: "details", check: "idle", ends: "later" } };
+
+/** Its time came and it couldn't be taken down, so it is still published. */
+export const EndTimeRefused: Story = { args: { tab: "details", check: "idle", ends: "failed" } };

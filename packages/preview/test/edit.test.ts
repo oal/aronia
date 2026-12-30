@@ -111,6 +111,41 @@ describe("editing a region in place", () => {
     await vi.waitFor(() => expect(document.getElementById("aronia-live")!.textContent).toBe("Heading endret"));
   });
 
+  it("keeps the typed text and the caret when a refresh that was under way renders the old text", async () => {
+    const { parent, posted } = frame();
+    const { h1 } = page();
+    const node = h1.firstChild as Text;
+    const before = node.data;
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send(fields(), parent);
+    dbl(h1);
+    const caret = () => [document.getSelection()!.anchorNode === node, document.getSelection()!.anchorOffset, document.getSelection()!.focusOffset];
+    document.getSelection()!.collapse(node, 11);
+    document.dispatchEvent(new Event("selectionchange"));
+    node.data = before;
+    document.getSelection()!.collapse(node, 0);
+    await Promise.resolve();
+    expect(node.data).toBe("Hello world");
+    expect(caret()).toEqual([true, 11, 11]);
+    node.data = "Hello world!";
+    document.getSelection()!.collapse(node, 12);
+    h1.dispatchEvent(new Event("input", { bubbles: true }));
+    node.data = before;
+    document.getSelection()!.collapse(node, 0);
+    await Promise.resolve();
+    expect(node.data).toBe("Hello world!");
+    expect(caret()).toEqual([true, 12, 12]);
+    // A listener of the page's own lets the observer run before the overlay hears of the typing.
+    h1.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText" }));
+    node.data = "Hello world!!";
+    await Promise.resolve();
+    expect(node.data).toBe("Hello world!!");
+    h1.dispatchEvent(new Event("input", { bubbles: true }));
+    key(h1, { key: "Enter" });
+    expect(edits(posted)).toEqual(["start:heading:Hello world", "input:heading:Hello world!", "input:heading:Hello world!!", "commit:heading:Hello world!!"]);
+    expect(stegaDecode(node.data)).toBe("e1:en:heading");
+  });
+
   it("cancels on Escape, putting the start value back", async () => {
     const { parent, posted } = frame();
     const { h1 } = page();

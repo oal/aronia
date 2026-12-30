@@ -165,7 +165,7 @@ internal static class ChangesetScheduling
             foreach (var part in loaded.AllParts.Where(p => p.Draft is not null && p.Layer == changeset.Id))
             {
                 var version = await Checkpoints.WriteAsync(ctx, part, CheckpointReasons.Review, comment is { } c ? c[..Math.Min(c.Length, 500)] : null, loaded.CurrentParent,
-                    ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false);
+                    ctx.Actor.ToRef(), ctx.Now, ct, now: loaded).ConfigureAwait(false);
                 ctx.Emit(EventTypes.EntryCheckpointSaved, id, changeset.Id,
                     new CheckpointSavedPayload(part.IsInvariant ? null : part.Locale, version.Id, version.Number, version.Reason!, version.Note), AroniaJson.Context.CheckpointSavedPayload);
             }

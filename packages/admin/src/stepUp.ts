@@ -15,7 +15,7 @@ export function stepUpLink(error: unknown): string | null {
 
 /**
  * The step-up page the problem names, coming back with `?resume=<nonce>` (and nothing else of the intent): to the page
- * the problem names, or to `back` (a path under the host, with its query: the compare route's).
+ * the problem names, or to `back` (a path under the host, with its query: the review's).
  */
 export function stepUpWithResume(stepUp: string, nonce: string, origin: string, back: string | null = null): string {
   const url = new URL(stepUp, origin);

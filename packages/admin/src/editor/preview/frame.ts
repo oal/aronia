@@ -1,4 +1,4 @@
-// What the preview pane and the full-screen preview share (docs/spec/13-admin.md#preview, #full-screen-m22-a): the
+// What the page on an entry's stage, the page at an address and the review's pages share (docs/spec/13-admin.md#preview): the
 // preview token for a layer (made again before it expires), the frame's link (the tab's slot, the admin's origin, the
 // page it shows kept across a renewal), the messages from the site in the frame (`aronia:ready`, `aronia:focus` after a
 // person's gesture there, `aronia:edit` for the fields offered, and since M22-A the region pointed at), the pages the
@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { useApp, useUiLanguage } from "../../app.js";
 import type { PreviewPlace } from "../../api.js";
 import { PREVIEW_SUPPORT, supportKey } from "./support.js";
-import { DEVICE_PIXELS, TAB_SLOT, previewLink, previewOrigin, readPreviewMessage, samePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate, type ScrollPosition } from "./link.js";
+import { TAB_SLOT, previewLink, previewOrigin, readPreviewMessage, samePath, type DeviceWidth, type EditOffer, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate, type ScrollPosition } from "./link.js";
 
 const DEVICE_KEY = "aronia:preview-device";
 
@@ -43,13 +43,13 @@ function renewIn(expiresAt: string | null | undefined): number | false {
 
 /**
  * What a preview token reads: a layer (the shared drafts, or a changeset's stack) or, since M24, what is published now
- * (`published`, the compare route's Before of an open changeset), or a published changeset's version overlay, before or
+ * (`published`, the review's Before of an open changeset), or a published changeset's version overlay, before or
  * after it (`before`, `after`; M24-B2).
  */
 export type PreviewTokenKind = "layer" | "published" | "before" | "after";
 
 /** The preview.createToken input for a kind of token, in the admin's shown language. */
-function tokenInput(site: string, changeset: string | null, kind: PreviewTokenKind, language: string) {
+export function tokenInput(site: string, changeset: string | null, kind: PreviewTokenKind, language: string) {
   if (kind === "published") return { site, published: true, language };
   if ((kind === "before" || kind === "after") && changeset) return { site, versions: { changeset, side: kind }, language };
   return changeset ? { site, changesets: [changeset], language } : { site, shared: true, language };
@@ -58,7 +58,7 @@ function tokenInput(site: string, changeset: string | null, kind: PreviewTokenKi
 /**
  * The preview token for a site's layer (the shared drafts, or a changeset), for what is published now (`published`), or for
  * a published changeset's side (`before`, `after`), made again 45 seconds before it expires. Tokens are kept by kind, so two
- * frames of one site (the compare route's) each have their own.
+ * frames of one site (the review's) each have their own.
  */
 export function usePreviewToken(site: string, changeset: string | null, kind: PreviewTokenKind = "layer") {
   const { api } = useApp();
@@ -114,14 +114,14 @@ export interface PreviewFrameOptions {
   changeset: string | null;
   /** The locale the link names, for a site with a host per locale (its paths name none); else null. */
   linkLocale: string | null;
-  /** The page to open; null while it isn't known (`startPending`) or there is none. */
+  /** The page to open; null while it isn't known or there is none. */
   start: string | null;
-  /** The page to open is still being read: the frame keeps the page it shows meanwhile. */
-  startPending?: boolean;
   /** A region was clicked in the frame (after a person's gesture there). */
   onFocus: (focus: FocusRequest) => void;
   /** The person went to another page inside the frame: its entry in the token's stack. Never for the frame's own loads. */
   onFollow?: (place: PreviewPlace) => void;
+  /** The person went to a page inside the frame that is no entry's, or that couldn't be looked up. */
+  onNowhere?: (path: string) => void;
   /** Every page the frame says it shows (`aronia:ready`): `own` for the first after the frame's own load. */
   onShowing?: (path: string, own: boolean) => void;
   /** The fields the page may edit in place (`aronia:fields`), or null for none. */
@@ -134,7 +134,9 @@ export interface PreviewFrameOptions {
   onPoint?: (focus: FocusRequest | null) => void;
   /** Where the open field's region is (`channel.opened`), or how the person left it on the page (M23). */
   onRegion?: (region: RegionUpdate) => void;
-  /** The frame reads what is published now (a published-only token, the compare route's Before; M24) rather than `changeset`'s layer. */
+  /** Text double-clicked while browsing, which may be offered for editing; null when that goes. */
+  onOffer?: (offer: EditOffer | null) => void;
+  /** The frame reads what is published now (a published-only token, the review's Before; M24) rather than `changeset`'s layer. */
   published?: boolean;
   /**
    * The frame reads `changeset`'s version overlay, before or after it (a published changeset's side, M24-B2). A token the Query API
@@ -143,7 +145,7 @@ export interface PreviewFrameOptions {
   versions?: "before" | "after" | null;
   /**
    * Letters after the tab's slot (`a`, `b`): a frame of its own beside another of the same site in this tab, on a slot of its
-   * own (the compare route's two; M24). The pane and the full screen use the tab's slot itself.
+   * own (the review's two; M24). The stage uses the tab's slot itself.
    */
   slotSuffix?: string;
   /** The person scrolled the page (`aronia:scroll`, from an overlay that compares; M24): where it is now. */
@@ -157,18 +159,21 @@ export interface PreviewFrameOptions {
  * ref the iframe takes, Reload and the link for a new tab. A new token keeps the page the frame shows; a new `start`
  * the frame already shows (the person went there, and the caller followed) keeps the frame as it is.
  */
-export function usePreviewFrame({ channel, template, site, changeset, linkLocale, start, startPending = false, onFocus, onFollow, onShowing, fields = null, onEdit, onPageLoad, onPoint, onRegion, published = false, versions = null, slotSuffix = "", onScroll, compare = false }: PreviewFrameOptions) {
+export function usePreviewFrame({ channel, template, site, changeset, linkLocale, start, onFocus, onFollow, onNowhere, onShowing, fields = null, onEdit, onPageLoad, onPoint, onRegion, onOffer, published = false, versions = null, slotSuffix = "", onScroll, compare = false }: PreviewFrameOptions) {
   const { resolvePreview, checkPreview } = useApp();
   const token = usePreviewToken(site, changeset, versions ?? (published ? "published" : "layer"));
   const [showing, setShowing] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
   const [ready, setReady] = useState(false);
-  // A new token keeps the page the frame shows; the start page otherwise. A start the frame shows already, or one not
-  // known yet, keeps the frame as it is: the same link, so nothing loads again.
+  // A new token keeps the page the frame shows; the start page otherwise. A start the frame shows already
+  // keeps the frame as it is: the same link, so nothing loads again.
   const linkPath = useRef<string | null>(null);
   const opened = useRef<{ secret: string | null; reloads: number; start: string | null }>({ secret: null, reloads: -1, start: null });
   // Back to the page the link names already, from one the person walked to in the frame: the same link, loaded again.
   const returns = useRef(0);
+  const homing = useRef(false);
+  // Another page was asked for and hasn't said it shows: `showing` is the page before it, which a new token never goes back to.
+  const leaving = useRef(false);
   const secret = token.data?.secret ?? null;
   // A version overlay's page that hasn't said it shows a few seconds after its link loaded: its token is asked about (below).
   const [probe, setProbe] = useState(0);
@@ -178,12 +183,14 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
     const sameFrame = secret === opened.current.secret && reloads === opened.current.reloads;
     // Where the frame is: the page it shows, or while a link loads, that link's (the page before it is on its way out).
     const at = ready ? showing : linkPath.current;
-    const keep = fresh && sameFrame && showing !== null && at !== null && linkPath.current !== null && (start === null ? startPending : samePath(start, at));
+    const keep = fresh && sameFrame && showing !== null && at !== null && linkPath.current !== null && start !== null && samePath(start, at);
     if (!keep) {
       const before = linkPath.current;
-      linkPath.current = fresh || showing === null ? start : showing;
+      linkPath.current = fresh || showing === null || homing.current || leaving.current ? start : showing;
+      if (fresh) leaving.current = true;
       if (fresh && sameFrame && showing !== null && before !== null && before === linkPath.current) returns.current++;
     }
+    homing.current = false;
     opened.current = { secret, reloads, start };
   }
   // What the iframe is keyed by: each change of it loads the link anew.
@@ -198,6 +205,8 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
   onFocusRef.current = onFocus;
   const onFollowRef = useRef(onFollow);
   onFollowRef.current = onFollow;
+  const onNowhereRef = useRef(onNowhere);
+  onNowhereRef.current = onNowhere;
   const onShowingRef = useRef(onShowing);
   onShowingRef.current = onShowing;
   const onEditRef = useRef(onEdit);
@@ -206,6 +215,8 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
   onPageLoadRef.current = onPageLoad;
   const onPointRef = useRef(onPoint);
   onPointRef.current = onPoint;
+  const onOfferRef = useRef(onOffer);
+  onOfferRef.current = onOffer;
   const onRegionRef = useRef(onRegion);
   onRegionRef.current = onRegion;
   const onScrollRef = useRef(onScroll);
@@ -238,7 +249,9 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
       const asked = ++follows.current;
       if (bearer === null || onFollowRef.current === undefined) return;
       void resolvePreview(on, path, bearer, inLocale).then((place) => {
-        if (place !== null && asked === follows.current) onFollowRef.current?.(place);
+        if (asked !== follows.current) return;
+        if (place !== null) onFollowRef.current?.(place);
+        else onNowhereRef.current?.(path);
       });
     };
     // A focus waiting out the double-click time (for a field the page can edit).
@@ -251,14 +264,16 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
         ownLoad.current = false;
         const before = showingRef.current;
         showingRef.current = message.path;
+        leaving.current = false;
         setShowing(message.path);
         setReady(true);
-        // Whether the site's overlay keeps two frames of a tab apart: the compare route and the pictures load a second
+        // Whether the site's overlay keeps two frames of a tab apart: the review loads a second
         // frame of the site only once one said so.
         PREVIEW_SUPPORT.set(supportKey(where.current.template, where.current.site), message.features.includes("compare") ? "compares" : "older");
         // Pointing that the new page's overlay can't take ends there, and the pointer hears it.
         if (channel.ready(message.features)) onPointRef.current?.(null);
         onPageLoadRef.current?.();
+        onOfferRef.current?.(null);
         onShowingRef.current?.(message.path, own);
         if (!own && before !== null && !samePath(before, message.path)) follow(message.path);
       } else if (message?.kind === "scroll") {
@@ -267,6 +282,9 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
       } else if (message?.kind === "region") {
         // Only where something is, and how the person left it: at most a field open over the page closes, its changes kept.
         onRegionRef.current?.(message.region);
+      } else if (message?.kind === "offer") {
+        // Text double-clicked while browsing: a button is offered at most, and never by a script in the site alone.
+        if (message.offer === null || activated(channel.element)) onOfferRef.current?.(message.offer);
       } else if (message?.kind === "point") {
         if (!message.on && channel.pointing) {
           channel.pointEnded();
@@ -320,7 +338,13 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
     if (link) window.open(link, "_blank", "noopener,noreferrer");
   };
   const reload = () => setReloads((n) => n + 1);
-  return { token, secret, src, showing, current, ready, nonce, reload, openInTab, frameRef, outdated };
+  /** Back to the page the frame was opened at, from wherever the person went in it. */
+  const home = useCallback(() => {
+    homing.current = true;
+    follows.current++;
+    setReloads((n) => n + 1);
+  }, []);
+  return { token, secret, src, showing, current, ready, nonce, reload, home, openInTab, frameRef, outdated };
 }
 
 /** How long a version overlay's frame may load without saying it shows before its token is asked about (M24-B2). */
@@ -361,10 +385,11 @@ function useOutdated(versions: boolean, site: string, secret: string | null, pro
 /**
  * The site drawn at a device's width and scaled down to fit the stage's width, as tall as the stage (set through the
  * DOM: the page's CSP allows no style attribute). The box around the frame takes the scaled size, so the focus ring it
- * draws lines up. `width` null: the stage's own width, unscaled (the full-screen preview's Desktop). Measured again when
+ * draws lines up. `width` null: the stage's own width, unscaled (a phone's); with `fill`, the stage's own width
+ * where that is `width` or more. Measured again when
  * `layoutKey` changes (the frame's link: the stage is drawn anew).
  */
-export function useDeviceFit(width: number | null, layoutKey: string | null) {
+export function useDeviceFit(width: number | null, layoutKey: string | null, fill = false) {
   const stage = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const sizer = useRef<HTMLDivElement>(null);
@@ -380,7 +405,7 @@ export function useDeviceFit(width: number | null, layoutKey: string | null) {
       const availHeight = outer.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
       // Hidden (a closed sheet) or not laid out yet: measured again when it shows.
       if (availWidth <= 0 || availHeight <= 0) return;
-      const drawn = width ?? Math.floor(availWidth);
+      const drawn = width === null || (fill && availWidth >= width) ? Math.floor(availWidth) : width;
       const scale = Math.min(1, availWidth / drawn);
       frameBox.style.setProperty("--preview-box-width", `${Math.floor(drawn * scale)}px`);
       frameBox.style.setProperty("--preview-box-height", `${Math.floor(availHeight)}px`);
@@ -396,11 +421,6 @@ export function useDeviceFit(width: number | null, layoutKey: string | null) {
     observer.observe(outer);
     return () => observer.disconnect();
     // `layoutKey`: what lays the stage out anew (the frame's link).
-  }, [width, layoutKey]);
+  }, [width, layoutKey, fill]);
   return { stage, box, sizer, shown };
-}
-
-/** The pixels a device is drawn at. */
-export function devicePixels(device: DeviceWidth): number {
-  return DEVICE_PIXELS[device];
 }

@@ -1,9 +1,11 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { keepPeopleIntent, takePeopleIntent } from "../src/pages/peopleIntent.js";
 import { peopleHost as libraryPeople } from "../testing/fixtures.js";
-import { accessOf, axeViolations, fakeHost, problem, renderAt, type Call, type Json } from "./harness.js";
+import { accessOf, axeViolations, fakeHost, problem, renderAt, sizeWindow, type Call, type Json } from "./harness.js";
 
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(cleanup);
 
 const BASE = "/api/authoring/v1";
@@ -149,16 +151,18 @@ describe("People", () => {
 
   it("is in the navigation only for people who manage users (users.list needs it)", async () => {
     renderAt("/admin/", peopleHost(undefined, accessOf({ permissions: ["content.read", "content.write"] })));
-    const nav = await screen.findByRole("navigation", { name: "Sections" });
-    await waitFor(() => expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Home", "Content", "Assets", "Changesets", "Settings"]));
+    const nav = await screen.findByTestId("panel");
+    await waitFor(() => expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toContain("All changesets"));
+    expect(within(nav).queryByRole("link", { name: "People" })).toBeNull();
     cleanup();
     // roles.manage alone: users.list would refuse, so no section (roles are set through the API and CLI).
     renderAt("/admin/", peopleHost(undefined, accessOf({ permissions: ["content.read", "roles.manage"] })));
-    const nav2 = await screen.findByRole("navigation", { name: "Sections" });
-    await waitFor(() => expect(within(nav2).getAllByRole("link").map((a) => a.textContent)).toEqual(["Home", "Content", "Assets", "Changesets", "Settings"]));
+    const nav2 = await screen.findByTestId("panel");
+    await waitFor(() => expect(within(nav2).getAllByRole("link").map((a) => a.textContent)).toContain("All changesets"));
+    expect(within(nav2).queryByRole("link", { name: "People" })).toBeNull();
     cleanup();
     renderAt("/admin/", peopleHost(undefined, accessOf({ permissions: ["content.read", "users.manage"] })));
-    const nav3 = await screen.findByRole("navigation", { name: "Sections" });
+    const nav3 = await screen.findByTestId("panel");
     await waitFor(() => expect(within(nav3).getAllByRole("link").map((a) => a.textContent)).toContain("People"));
   });
 

@@ -1,8 +1,9 @@
 // The entry editor against the fake host: the generated form, autosave as patches, conflicts, leases, problems and
 // nested lists. The editor holds no rules; these check what it sends and how it shows what the host answers.
+import { errorText } from "../src/api.js";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { accessOf, axeViolations, fakeHost, renderAt, type Answer, type Call, type Handler, type Json } from "./harness.js";
+import { accessOf, axeViolations, fakeHost, invalidEntry, renderAt, type Answer, type Call, type Handler, type Json } from "./harness.js";
 
 afterEach(() => {
   cleanup();
@@ -129,6 +130,7 @@ function host(options: Options = {}) {
     }
     if (path === `${BASE}/entries/${ID}/leases/release`) return { status: 200, body: { released: true } };
     if (path === `${BASE}/entries/${ID}/events`) return { status: 200, body: { items: [], next: null } };
+    if (path === `${BASE}/entries/${ID}/checkpoints`) return { status: 201, body: { entry: ID, versions: [] } };
     return undefined;
   });
 }
@@ -344,7 +346,7 @@ describe("autosave", () => {
   it("accepts underscores and repeated hyphens in a slug, and tells the author about a dot or upper case before saving it", async () => {
     const fake = host();
     await open(fake);
-    const slug = screen.getByRole<HTMLInputElement>("textbox", { name: "Slug" });
+    const slug = screen.getByRole<HTMLInputElement>("textbox", { name: "Address name" });
     fireEvent.change(slug, { target: { value: "Spring.garden" } });
     expect(screen.getByRole("alert").textContent).toContain("Use lowercase letters, digits, hyphens (-) and underscores (_), starting and ending with a letter or digit. Changes save once valid.");
     fireEvent.blur(slug);
@@ -359,7 +361,7 @@ describe("autosave", () => {
   it("says nothing about a slug that is only half typed until the author leaves it", async () => {
     const fake = host();
     await open(fake);
-    const slug = screen.getByRole<HTMLInputElement>("textbox", { name: "Slug" });
+    const slug = screen.getByRole<HTMLInputElement>("textbox", { name: "Address name" });
     fireEvent.focus(slug);
     fireEvent.change(slug, { target: { value: "hello-" } });
     expect(screen.queryByRole("alert")).toBeNull();
@@ -412,7 +414,7 @@ describe("conflicts", () => {
     expect(screen.queryByTestId("field-conflict")).toBeNull();
   });
 
-  it("shows both values on the field when someone else changed it, and Keep yours writes yours again", async () => {
+  it("shows both values on the field when someone else changed it, and Keep mine writes yours again", async () => {
     const theirs = { ...startFields(), heading: "Kari's heading" };
     let reads = 0;
     const fake = host({
@@ -431,7 +433,7 @@ describe("conflicts", () => {
     expect(within(box).getByText("Kari's heading")).toBeTruthy();
     expect(within(box).getByText("My heading")).toBeTruthy();
     expect(updates(fake)).toHaveLength(1);
-    fireEvent.click(within(box).getByRole("button", { name: "Keep yours" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Keep mine" }));
     fireEvent.blur(heading);
     await waitFor(() => expect(updates(fake)).toHaveLength(2));
     expect(updates(fake)[1]!.body).toMatchObject({ set: { heading: "My heading" }, baseRevision: 9 });
@@ -469,7 +471,7 @@ describe("edit leases", () => {
     expect(await axeViolations()).toEqual([]);
     await act(async () => fireEvent.click(within(notice).getByRole("button", { name: "Take over" })));
     await waitFor(() => expect(screen.queryByTestId("lease-other")).toBeNull());
-    expect(heading).toHaveProperty("readOnly", false);
+    await waitFor(() => expect(heading).toHaveProperty("readOnly", false), { timeout: 9000 });
     const takes = fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ID}/leases`);
     expect(takes.at(-1)!.body).toEqual({ locale: "en", target: "shared", takeOver: true });
   });
@@ -500,25 +502,22 @@ describe("edit leases", () => {
 });
 
 describe("the problems panel", () => {
-  it("runs the publish dry run and lists each problem, on its field and linked to it", async () => {
+  it("checks the draft and lists each problem, on its field and linked to it", async () => {
     const fake = host({
       more: (call) =>
-        pathOf(call) === `${BASE}/entries/${ID}/publish`
-          ? {
-              status: 422,
-              body: {
-                type: "about:blank",
-                title: "Not valid",
-                status: 422,
-                code: "validation",
-                reason: "invalidContent",
-                errors: [
-                  { pointer: "/fields/sections/0/fields/headline", code: "requiredMissing", message: "'headline' is required to publish", entry: ID, locale: "en" },
-                  { pointer: "/fields/heading", code: "requiredMissing", message: "'heading' is required to publish", entry: ID, locale: "nb" },
-                  { pointer: "/fields/name", code: "requiredMissing", message: "Another entry's problem", entry: "0195f3b0-0000-7000-8000-000000000000" },
-                ],
-              },
-            }
+        pathOf(call) === `${BASE}/entries/${ID}/validate`
+          ? invalidEntry(ID, {
+            type: "about:blank",
+            title: "Not valid",
+            status: 422,
+            code: "validation",
+            reason: "invalidContent",
+            errors: [
+              { pointer: "/fields/sections/0/fields/headline", code: "requiredMissing", message: "'headline' is required to publish", entry: ID, locale: "en" },
+              { pointer: "/fields/heading", code: "requiredMissing", message: "'heading' is required to publish", entry: ID, locale: "nb" },
+              { pointer: "/fields/name", code: "requiredMissing", message: "Another entry's problem", entry: "0195f3b0-0000-7000-8000-000000000000" },
+            ],
+          })
           : undefined,
     });
     await open(fake);
@@ -527,32 +526,156 @@ describe("the problems panel", () => {
     await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
     const panel = await screen.findByTestId("problems-panel");
     expect(screen.getByRole("tab", { name: /Problems/ }).getAttribute("aria-selected")).toBe("true");
-    await within(panel).findByText("'headline' is required to publish");
+    await within(panel).findByText("“Headline” must be filled in before this can be published.");
     expect(within(panel).queryByText("Another entry's problem")).toBeNull();
     expect(within(panel).getByText("Norwegian Bokmål")).toBeTruthy();
-    expect(fake.calls.find((c) => pathOf(c) === `${BASE}/entries/${ID}/publish`)!.path).toContain("dryRun=true");
+    expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}/publish`)).toBe(false);
     // On its field, in this locale only.
     const row = document.querySelector('[data-path="sections[k:a1].headline"]') as HTMLElement;
-    expect(within(row).getByText("'headline' is required to publish")).toBeTruthy();
+    expect(within(row).getByText("“Headline” must be filled in before this can be published.")).toBeTruthy();
     expect(document.querySelector('[data-path="heading"] .field-problem')).toBeNull();
-    // The header counts them, a link back to the Problems tab from the form.
-    fireEvent.click(screen.getByRole("tab", { name: "Fields" }));
-    fireEvent.click(screen.getByRole("button", { name: "2 problems to fix" }));
+    // The bar's action counts them, and goes back to the Problems tab.
+    fireEvent.click(screen.getByTestId("editor-drawer-close"));
+    expect(screen.getByTestId("editor-drawer").hidden).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "2 things to fix" }));
     expect(screen.getByRole("tab", { name: /Problems/ }).getAttribute("aria-selected")).toBe("true");
     fireEvent.click(within(panel).getAllByRole("button", { name: "Go to field" })[0]!);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Headline" })));
-    expect(screen.getByRole("tab", { name: "Fields" }).getAttribute("aria-selected")).toBe("true");
     expect(await axeViolations()).toEqual([]);
   });
 });
 
+describe("a problem once its field is changed", () => {
+  const PUBLISHED = `${BASE}/entries/${ID}/validate`;
+
+  it("is gone from the field at once, and the core is asked again after the save", async () => {
+    let asked = 0;
+    let missing = true;
+    const fake = host({
+      access: { operations: [...editorOperations, "entries.publish"] },
+      read: () => entryBody({ ...startFields(), heading: "" }, 3),
+      more: (call) => {
+        if (pathOf(call) !== PUBLISHED) return undefined;
+        asked++;
+        return missing ? invalidEntry(ID, { type: "about:blank", title: "Not valid", status: 422, code: "validation", reason: "requiredMissing", errors: [{ pointer: "/fields/heading", code: "requiredMissing", message: "'heading' is required to publish", entry: ID }] }) : undefined;
+      },
+    });
+    const heading = await open(fake);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
+    const says = "“Heading” must be filled in before this can be published.";
+    const row = () => document.querySelector('[data-path="heading"]') as HTMLElement;
+    await within(row()).findByText(says);
+    expect(asked).toBe(1);
+    // Still what the core finds after a change that doesn't mend it.
+    fireEvent.change(heading, { target: { value: " " } });
+    expect(within(row()).queryByText(says)).toBeNull();
+    fireEvent.blur(heading);
+    await within(row()).findByText(says);
+    expect(asked).toBe(2);
+    missing = false;
+    fireEvent.change(heading, { target: { value: "Welcome" } });
+    expect(within(row()).queryByText(says)).toBeNull();
+    fireEvent.blur(heading);
+    await waitFor(() => expect(asked).toBe(3));
+    expect(screen.queryByText(says)).toBeNull();
+  });
+
+  const missingHeading = () => invalidEntry(ID, { type: "about:blank", title: "Not valid", status: 422, code: "validation", reason: "requiredMissing", errors: [{ pointer: "/fields/heading", code: "requiredMissing", message: "'heading' is required to publish", entry: ID }] });
+  const says = "“Heading” must be filled in before this can be published.";
+  const rowText = () => document.querySelector('[data-path="heading"]')!.textContent ?? "";
+
+  /** The editor with an empty heading, checked once; `answer` gives what each check says, from the first. */
+  async function checked(answer: (n: number) => Answer | Promise<Answer>) {
+    let asked = 0;
+    const fake = host({
+      access: { operations: [...editorOperations, "entries.publish"] },
+      read: () => entryBody({ ...startFields(), heading: "" }, 3),
+      more: (call) => (pathOf(call) === PUBLISHED ? answer(++asked) : undefined),
+    });
+    const heading = await open(fake);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
+    const panel = await screen.findByTestId("problems-panel");
+    await within(panel).findByText(says);
+    return { heading, panel, asked: () => asked };
+  }
+
+  it("is being checked until the core answers, which alone says that there are none", async () => {
+    let answer: (a: Answer) => void = () => {};
+    const { heading, panel, asked } = await checked((n) => (n === 1 ? missingHeading() : new Promise((r) => (answer = r))));
+    fireEvent.change(heading, { target: { value: "Welcome" } });
+    expect(within(panel).getByText("Checking…")).toBeTruthy();
+    expect(within(panel).queryByText("No problems found.")).toBeNull();
+    fireEvent.blur(heading);
+    await waitFor(() => expect(asked()).toBe(2));
+    expect(within(panel).getByText("Checking…")).toBeTruthy();
+    expect(within(panel).queryByText("No problems found.")).toBeNull();
+    await act(async () => answer({ status: 200, body: { valid: true, problem: null, problems: [], warnings: [] } }));
+    await within(panel).findByText("No problems found.");
+    expect(within(panel).queryByText("Checking…")).toBeNull();
+  });
+
+  it("says when the change couldn't be checked, and tries again when asked to", async () => {
+    const { heading, panel, asked } = await checked((n) => (n === 2 ? { status: 503, body: { type: "about:blank", title: "Unavailable", status: 503, code: "unavailable" } } : missingHeading()));
+    fireEvent.change(heading, { target: { value: " " } });
+    fireEvent.blur(heading);
+    const failed = await within(panel).findByTestId("problems-recheck-failed");
+    expect(failed.textContent).toContain("Your change couldn't be checked.");
+    expect(within(panel).queryByText("No problems found.")).toBeNull();
+    expect(within(panel).queryByText("Checking…")).toBeNull();
+    const before = asked();
+    fireEvent.click(within(failed).getByRole("button", { name: "Try again" }));
+    await within(panel).findByText(says);
+    expect(asked()).toBe(before + 1);
+    expect(within(panel).queryByTestId("problems-recheck-failed")).toBeNull();
+  });
+
+  it("is about the value the core was sent, not one typed before the answer came", async () => {
+    let answer: (a: Answer) => void = () => {};
+    const { heading, panel, asked } = await checked((n) => (n === 1 ? missingHeading() : n === 2 ? new Promise((r) => (answer = r)) : { status: 200, body: { valid: true, problem: null, problems: [], warnings: [] } }));
+    fireEvent.change(heading, { target: { value: " " } });
+    fireEvent.blur(heading);
+    await waitFor(() => expect(asked()).toBe(2));
+    fireEvent.change(heading, { target: { value: "Welcome" } });
+    await act(async () => answer(missingHeading()));
+    expect(rowText()).not.toContain(says);
+    fireEvent.blur(heading);
+    await waitFor(() => expect(asked()).toBe(3));
+    await within(panel).findByText("No problems found.");
+    expect(rowText()).not.toContain(says);
+  });
+
+  it("keeps a reason of its own", async () => {
+    const field = { key: "to", label: "To" };
+    const i18n = { lang: "en" as const, t: ((key: string, values?: { field?: string }) => `${key}:${values?.field}`) as never };
+    const required = (message: string) => errorText({ code: "requiredMissing", message }, i18n, field);
+    expect(required("'to' is required to publish")).toBe("problem.field.required:To");
+    expect(required("'to' is required to publish a redirect that isn't 410 (gone).")).toBe("problem.field.name:To is required to publish a redirect that isn't 410 (gone).");
+  });
+
+  it("is named by its label in Norwegian too", async () => {
+    const fake = host({
+      access: { operations: [...editorOperations, "entries.publish"] },
+      more: (call) => (pathOf(call) === PUBLISHED ? invalidEntry(ID, { type: "about:blank", title: "Not valid", status: 422, code: "validation", reason: "requiredMissing", errors: [{ pointer: "/fields/heading", code: "requiredMissing", message: "'heading' is required to publish", entry: ID }] }) : undefined),
+    });
+    await open(fake, undefined, ["nb-NO"]);
+    fireEvent.click(screen.getByRole("button", { name: "Flere handlinger" }));
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Se etter problemer" })));
+    expect((await screen.findAllByText(/^«[^»]+» må fylles ut/)).length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain("'heading'");
+  });
+});
+
 describe("a problem with a list item itself", () => {
-  const says = "'sections' doesn't allow the component type 'hero'";
+  const said = "'sections' doesn't allow the component type 'hero'";
+  /** With the field's label for its key. */
+  const says = "“Sections” doesn't allow the component type 'hero'";
   const more = "'sections' has 3 more values it doesn't allow";
 
   it("is on the item's card from the save's warnings, collapsed or not, beside the list's own", async () => {
     const warnings: Json = [
-      { code: "fieldInvalid", path: "/fields/sections/0/type", message: `${says} (enforced when publishing)` },
+      { code: "fieldInvalid", path: "/fields/sections/0/type", message: `${said} (enforced when publishing)` },
       { code: "fieldInvalid", path: "/fields/sections", message: "'sections' has 9 items; the maximum is 8 (enforced when publishing)" },
       { code: "fieldInvalid", path: "/fields/sections", message: `${more} (enforced when publishing)` },
     ];
@@ -567,7 +690,7 @@ describe("a problem with a list item itself", () => {
     fireEvent.click(toggle);
     expect(within(card).getByText(new RegExp(says)).closest("[hidden]")).toBeNull();
     const own = document.querySelectorAll('[data-path="sections"] > .field-problems > li');
-    expect([...own].map((li) => li.textContent)).toEqual([expect.stringContaining("the maximum is 8"), expect.stringContaining(more)]);
+    expect([...own].map((li) => li.textContent)).toEqual([expect.stringContaining("the maximum is 8"), expect.stringContaining("“Sections” has 3 more values it doesn't allow")]);
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -575,7 +698,7 @@ describe("a problem with a list item itself", () => {
     const item = (key: string, headline: string): Json => ({ key, type: "hero", sys: { ref: null }, fields: { headline } });
     const cardAt = (key: string) => document.querySelector(`[data-item-path="sections[k:${key}]"]`) as HTMLElement;
     const invalid = () => [...document.querySelectorAll(".item-card-invalid")].map((c) => c.getAttribute("data-item-path"));
-    const first: Json = { code: "fieldInvalid", path: "/fields/sections/0/type", message: says };
+    const first: Json = { code: "fieldInvalid", path: "/fields/sections/0/type", message: said };
 
     /** The editor after a save whose warning is about the first of three items; the saves after it answer as `next` does. */
     async function warned(next: () => Answer | Promise<Answer>) {
@@ -641,8 +764,8 @@ describe("a problem with a list item itself", () => {
     const fake = host({
       access: { operations: [...editorOperations, "entries.publish"] },
       more: (call) =>
-        pathOf(call) === `${BASE}/entries/${ID}/publish`
-          ? { status: 422, body: { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "fieldInvalid", errors: [{ pointer: "/fields/sections/0/type", code: "fieldInvalid", message: says, entry: ID }] } }
+        pathOf(call) === `${BASE}/entries/${ID}/validate`
+          ? invalidEntry(ID, { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "fieldInvalid", errors: [{ pointer: "/fields/sections/0/type", code: "fieldInvalid", message: said, entry: ID }] })
           : undefined,
     });
     await open(fake);

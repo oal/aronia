@@ -30,7 +30,7 @@ import {
 export { MAX_OUTLINE_BLOCKS };
 export { readPreviewMessage } from "@aronia-cms/preview/protocol";
 export type { FocusRequest, OutlineBlock, PageEdit, ScrollPosition };
-export type { RegionRect, RegionUpdate } from "@aronia-cms/preview/protocol";
+export type { EditOffer, RegionRect, RegionUpdate } from "@aronia-cms/preview/protocol";
 
 /** The devices the pane shows the site as: a desktop, a tablet or a phone. */
 export type DeviceWidth = "desktop" | "tablet" | "phone";
@@ -314,8 +314,8 @@ export interface PageFields {
    * that holds a field (a plain click follows the link; Alt-click reaches the field). */
   messages: { start: string; startMultiLine: string; commit: string; cancel: string; linkHint: string; followHint?: string };
   /**
-   * The admin opens fields over the page (the full-screen preview, M23): `double`, on a double-click, Enter or Alt-click;
-   * `tap`, on a phone, where a tap selects and nothing is edited in place. An overlay that doesn't do it (`features`
+   * The admin opens fields over the page (M23), and is told where their regions are: `double`, where text is edited in
+   * place on a double-click; `tap`, on a phone, where a tap opens its field and nothing is edited in place. An overlay that doesn't do it (`features`
    * without `open`) is sent the fields without this, and edits plain text in place on a phone as before.
    */
   open?: OpenMode;
@@ -349,6 +349,7 @@ export class PreviewChannel {
   private isPointing = false;
   private openedRef: Pick<FocusRequest, "entry" | "locale" | "path"> | null = null;
   private outlined: OutlineSet | null = null;
+  private isBrowsing = false;
 
   /** The origin of the preview route the frame loads (its site's), which messages go to and come from. */
   private frameOrigin: string | null;
@@ -403,6 +404,7 @@ export class PreviewChannel {
     this.shown.clear();
     this.fieldsJson = null;
     if (this.fieldsSent !== null) this.fields(this.fieldsSent);
+    if (this.isBrowsing) this.browse(true);
     // The open field before the highlight, as when it opens: the page doesn't scroll to a region that shows.
     if (this.openedRef !== null) this.opened(this.openedRef);
     if (this.last !== null) this.post(this.highlightMessage(this.last));
@@ -424,6 +426,18 @@ export class PreviewChannel {
     this.isPointing = on && can;
     if (can && (on || was)) this.post({ type: "aronia:point", version: PROTOCOL_VERSION, on });
     return can;
+  }
+
+  /**
+   * Browsing: the page is the person's, as on the site, so the overlay outlines nothing under the pointer and a click on
+   * a region is the page's own (`aronia:browse`); again after every load. Sent only to an overlay that names `browse`: an
+   * older one goes on saying which region was clicked, and whoever browses leaves that unread. One that names `offer` is asked
+   * to say which text is double-clicked (`aronia:offer`).
+   */
+  browse(on: boolean): void {
+    const was = this.isBrowsing;
+    this.isBrowsing = on;
+    if (this.has("browse") && (on || was)) this.post({ type: "aronia:browse", version: PROTOCOL_VERSION, on, ...(on && this.has("offer") ? { offer: true as const } : {}) });
   }
 
   /** Whether the admin asked the overlay to point and it hasn't picked a region yet. */

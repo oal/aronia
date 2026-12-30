@@ -7,6 +7,7 @@ import {
   MAX_ANCHORS,
   MAX_BLOCKS,
   PREVIEW_PROTOCOL_VERSION,
+  readBrowse,
   readFields,
   readHighlight,
   readOpened,
@@ -16,10 +17,12 @@ import {
   readPreviewMessage,
   readScrollTo,
   type AdminMessage,
+  type BrowseMessage,
   type EditMessage,
   type FieldsMessage,
   type FocusMessage,
   type HighlightMessage,
+  type OfferMessage,
   type OpenedMessage,
   type OutlineMessage,
   type PatchMessage,
@@ -37,6 +40,8 @@ const rect = { x: 1, y: -2, width: 30, height: 4.5 };
 const anchor = { entry: "e1", path: "body", occurrence: 2, text: "Second block", offset: -40, height: 120 };
 const block = { path: "body", text: "Second block", occurrence: 1 };
 
+const caret = { text: "Second block", nth: 0, at: 8, from: 7, to: 12, select: true as const };
+
 /** A message as `postMessage` delivers it. */
 const sent = (message: object): unknown => structuredClone(message);
 
@@ -52,6 +57,7 @@ const fields: FieldsMessage = {
 };
 const patch: PatchMessage = { type: "aronia:patch", version, entry: "e1", locale: null, path: "title", previous: "", value: "Hi" };
 const point: PointMessage = { type: "aronia:point", version, on: true };
+const browse: BrowseMessage = { type: "aronia:browse", version, on: true, offer: true };
 const opened: OpenedMessage = { type: "aronia:opened", version, ref };
 const outline: OutlineMessage = {
   type: "aronia:outline",
@@ -67,25 +73,29 @@ const readers: Record<AdminMessage["type"], (data: unknown) => AdminMessage | nu
   "aronia:fields": readFields,
   "aronia:patch": readPatch,
   "aronia:point": readPoint,
+  "aronia:browse": readBrowse,
   "aronia:opened": readOpened,
   "aronia:outline": readOutline,
   "aronia:scrollTo": readScrollTo,
 };
-const fromAdmin: AdminMessage[] = [highlight, fields, patch, point, opened, outline, scrollTo];
+const fromAdmin: AdminMessage[] = [highlight, fields, patch, point, browse, opened, outline, scrollTo];
 
 const ready: ReadyMessage = { type: "aronia:ready", version, path: "/news", features: ["stega", "patch"] };
-const focus: FocusMessage = { type: "aronia:focus", version, ...ref, rect, open: true };
+const focus: FocusMessage = { type: "aronia:focus", version, ...ref, rect, open: true, caret };
 const edit: EditMessage = { type: "aronia:edit", version, ...ref, value: "Hello", phase: "input" };
 const region: RegionMessage = { type: "aronia:region", version, ...ref, rect, ended: "away" };
 const scroll: ScrollMessage = { type: "aronia:scroll", version, anchors: [anchor], ratio: 0.4 };
+const offer: OfferMessage = { type: "aronia:offer", version, offer: { ...ref, rect, word: rect, caret } };
 const pointEnded: PointMessage = { type: "aronia:point", version, on: false };
 const fromPage: [{ type: string }, PreviewMessage][] = [
   [ready, { kind: "ready", path: "/news", features: ["stega", "patch"] }],
-  [focus, { kind: "focus", focus: { ...ref, rect, open: true } }],
+  [focus, { kind: "focus", focus: { ...ref, rect, open: true, caret } }],
   [edit, { kind: "edit", edit: { ...ref, value: "Hello", phase: "input" } }],
   [region, { kind: "region", region: { entry: ref.entry, path: ref.path, rect, ended: "away" } }],
   [scroll, { kind: "scroll", scroll: { anchors: [anchor], ratio: 0.4 } }],
   [pointEnded, { kind: "point", on: false }],
+  [offer, { kind: "offer", offer: { ...ref, rect, word: rect, caret } }],
+  [{ type: "aronia:offer", version, offer: null } as { type: string }, { kind: "offer", offer: null }],
 ];
 
 describe("the protocol module", () => {

@@ -402,6 +402,7 @@ internal static class PlanRuns
                 {
                     // The atomic step: everything the run wrote goes live in one transaction, or nothing does.
                     await ctx.StepAsync(new PublishChangesetHandler(), new PublishChangeset { Changeset = changesetId }, token).ConfigureAwait(false);
+                    resultWarnings.AddRange(ctx.Warnings.Where(w => w.Code == "refNotLive"));
                     published = true;
                 }
                 if (migration is not null && hasContent)

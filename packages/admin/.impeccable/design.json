@@ -123,33 +123,82 @@
         "dark": "#ccd0f7",
         "cssVar": "--accent-soft-text"
       },
-      "rail": {
+      "bar": {
         "role": "primary",
-        "displayName": "Midnight Rail",
+        "displayName": "Midnight Bar",
         "canonical": "#0b0920",
         "dark": "#080716",
-        "cssVar": "--rail"
+        "cssVar": "--bar"
       },
-      "rail-2": {
+      "bar-2": {
         "role": "primary",
-        "displayName": "Rail, current",
+        "displayName": "Bar, hovered or open",
         "canonical": "#252050",
         "dark": "#1f1b40",
-        "cssVar": "--rail-2"
+        "cssVar": "--bar-2"
       },
-      "rail-ink": {
+      "bar-ink": {
         "role": "primary",
-        "displayName": "Rail Ink",
+        "displayName": "Bar Ink",
         "canonical": "#f1f2fb",
         "dark": "#f1f2fb",
-        "cssVar": "--rail-ink"
+        "cssVar": "--bar-ink"
       },
-      "rail-dim": {
+      "bar-dim": {
         "role": "primary",
-        "displayName": "Rail Dim",
+        "displayName": "Bar Dim",
         "canonical": "#b6badc",
         "dark": "#b6badc",
-        "cssVar": "--rail-dim"
+        "cssVar": "--bar-dim"
+      },
+      "bar-line": {
+        "role": "primary",
+        "displayName": "Bar Line",
+        "canonical": "#6c66a6",
+        "dark": "#6c66a6",
+        "cssVar": "--bar-line"
+      },
+      "bar-cs": {
+        "role": "primary",
+        "displayName": "Changeset Teal on the Bar",
+        "canonical": "#5cc2b9",
+        "dark": "#5cc2b9",
+        "cssVar": "--bar-cs"
+      },
+      "bar-cs-soft": {
+        "role": "primary",
+        "displayName": "Changeset Fill on the Bar",
+        "canonical": "#0f4a48",
+        "dark": "#0f4a48",
+        "cssVar": "--bar-cs-soft"
+      },
+      "bar-cs-ink": {
+        "role": "primary",
+        "displayName": "Changeset Ink on the Bar",
+        "canonical": "#c9efeb",
+        "dark": "#c9efeb",
+        "cssVar": "--bar-cs-ink"
+      },
+      "bar-attn": {
+        "role": "primary",
+        "displayName": "Attention on the Bar",
+        "canonical": "#f3cf8d",
+        "dark": "#f3cf8d",
+        "cssVar": "--bar-attn"
+      },
+      "bar-attn-soft": {
+        "role": "primary",
+        "displayName": "Attention Fill on the Bar",
+        "canonical": "#4a3310",
+        "dark": "#4a3310",
+        "cssVar": "--bar-attn-soft"
+      },
+      "bar-attn-ink": {
+        "role": "primary",
+        "displayName": "Attention Ink on the Bar",
+        "canonical": "#fbe6bf",
+        "dark": "#fbe6bf",
+        "cssVar": "--bar-attn-ink"
       },
       "changeset": {
         "role": "secondary",
@@ -235,13 +284,6 @@
         "dark": "#b9d6f7",
         "cssVar": "--site-1-ink"
       },
-      "site-1-rail": {
-        "role": "site",
-        "displayName": "Site Blue on the Sidebar",
-        "canonical": "#6ea6e6",
-        "dark": "#6ea6e6",
-        "cssVar": "--site-1-rail"
-      },
       "site-2-soft": {
         "role": "site",
         "displayName": "Site Green (a site's letter tile)",
@@ -255,13 +297,6 @@
         "canonical": "#3d5a1e",
         "dark": "#c6e3a6",
         "cssVar": "--site-2-ink"
-      },
-      "site-2-rail": {
-        "role": "site",
-        "displayName": "Site Green on the Sidebar",
-        "canonical": "#8fc25b",
-        "dark": "#8fc25b",
-        "cssVar": "--site-2-rail"
       },
       "site-3-soft": {
         "role": "site",
@@ -277,13 +312,6 @@
         "dark": "#f0dc95",
         "cssVar": "--site-3-ink"
       },
-      "site-3-rail": {
-        "role": "site",
-        "displayName": "Site Ochre on the Sidebar",
-        "canonical": "#d6b23c",
-        "dark": "#d6b23c",
-        "cssVar": "--site-3-rail"
-      },
       "site-4-soft": {
         "role": "site",
         "displayName": "Site Slate (a site's letter tile)",
@@ -297,13 +325,6 @@
         "canonical": "#364156",
         "dark": "#cfd6e6",
         "cssVar": "--site-4-ink"
-      },
-      "site-4-rail": {
-        "role": "site",
-        "displayName": "Site Slate on the Sidebar",
-        "canonical": "#8e9ab3",
-        "dark": "#8e9ab3",
-        "cssVar": "--site-4-rail"
       },
       "site-5-soft": {
         "role": "site",
@@ -319,13 +340,6 @@
         "dark": "#f6c3a6",
         "cssVar": "--site-5-ink"
       },
-      "site-5-rail": {
-        "role": "site",
-        "displayName": "Site Orange on the Sidebar",
-        "canonical": "#e3895a",
-        "dark": "#e3895a",
-        "cssVar": "--site-5-rail"
-      },
       "site-6-soft": {
         "role": "site",
         "displayName": "Site Purple (a site's letter tile)",
@@ -339,13 +353,6 @@
         "canonical": "#6a2c80",
         "dark": "#e5c2f0",
         "cssVar": "--site-6-ink"
-      },
-      "site-6-rail": {
-        "role": "site",
-        "displayName": "Site Purple on the Sidebar",
-        "canonical": "#c58ad9",
-        "dark": "#c58ad9",
-        "cssVar": "--site-6-rail"
       },
       "site-7-soft": {
         "role": "site",
@@ -361,13 +368,6 @@
         "dark": "#f6bfc8",
         "cssVar": "--site-7-ink"
       },
-      "site-7-rail": {
-        "role": "site",
-        "displayName": "Site Rose on the Sidebar",
-        "canonical": "#e47a8c",
-        "dark": "#e47a8c",
-        "cssVar": "--site-7-rail"
-      },
       "site-8-soft": {
         "role": "site",
         "displayName": "Site Brown (a site's letter tile)",
@@ -381,13 +381,6 @@
         "canonical": "#69401f",
         "dark": "#ecd3bb",
         "cssVar": "--site-8-ink"
-      },
-      "site-8-rail": {
-        "role": "site",
-        "displayName": "Site Brown on the Sidebar",
-        "canonical": "#c9a07a",
-        "dark": "#c9a07a",
-        "cssVar": "--site-8-rail"
       },
       "attention": {
         "role": "state",
@@ -507,18 +500,18 @@
         "name": "shadow-lg",
         "value": "0 12px 40px rgb(29 36 34 / 0.18), 0 2px 8px rgb(29 36 34 / 0.08)",
         "dark": "0 16px 48px rgb(0 0 0 / 0.55)",
-        "purpose": "What floats: popovers, menus, dialogs, the preview sheet."
+        "purpose": "What floats: popovers, menus, dialogs."
       },
       {
         "name": "overlay",
         "value": "rgb(16 22 20 / 0.4)",
         "dark": "rgb(0 0 0 / 0.6)",
-        "purpose": "The scrim under modals and the sheet."
+        "purpose": "The scrim under modals and the panel."
       },
       {
         "name": "focus-ring",
         "value": "outline: 2px solid var(--focus); outline-offset: 2px",
-        "purpose": "Every focus-visible element; --rail-focus (white) on the sidebar."
+        "purpose": "Every focus-visible element; --bar-focus (white) on the bar."
       },
       {
         "name": "field-focus",
@@ -527,8 +520,8 @@
       },
       {
         "name": "changeset-edge",
-        "value": "inset 0 3px 0 var(--cs)",
-        "purpose": "The top line while the tab works in a changeset (amber --attn once it is closed)."
+        "value": "inset 0 3px 0 var(--bar-cs)",
+        "purpose": "The bar while the tab works in a changeset (amber --bar-attn once it is closed)."
       }
     ],
     "motion": [
@@ -543,11 +536,6 @@
         "purpose": "Drag handles and reordering."
       },
       {
-        "name": "sheet-in",
-        "value": "translateX(24px) and opacity 0 to rest, 240ms cubic-bezier(0.16, 1, 0.3, 1)",
-        "purpose": "The narrow editor's preview sheet."
-      },
-      {
         "name": "spinner",
         "value": "rotate 0.8s linear infinite",
         "purpose": "Pending buttons and loading."
@@ -560,9 +548,9 @@
     ],
     "breakpoints": [
       {
-        "name": "canvas",
+        "name": "panel-beside",
         "value": "1180px",
-        "purpose": "The editor's Canvas layout from here up."
+        "purpose": "The panel beside the page, from here up."
       },
       {
         "name": "wide",
@@ -575,7 +563,7 @@
       {
         "name": "phone",
         "value": "820px",
-        "purpose": "Bottom tab bar, stacked list rows, the sheet full screen."
+        "purpose": "The panel over the whole page, the bar's short form, stacked list rows, the entry's drawer over its page."
       },
       {
         "name": "small",
@@ -587,14 +575,12 @@
       }
     ],
     "layout": {
-      "navWidth": "248px",
-      "railFolded": "76px",
-      "headerHeight": "63px",
+      "panelWidth": "340px",
+      "barHeight": "60px",
       "contentWidth": "1160px",
-      "inspectorWidth": "460px",
+      "drawerWidth": "clamp(380px, 36%, 460px)",
       "narrowForm": "780px",
       "translatingForm": "1080px",
-      "sheet": "min(1120px, 100vw)",
       "previewWidths": [
         "1280px",
         "768px",
@@ -639,25 +625,33 @@
       "name": "Working-in Switch",
       "kind": "custom",
       "refersTo": "working-in-changeset",
-      "description": "Edits go to {layer}: neutral for the shared draft, filled indigo in a changeset.",
+      "description": "Edits go to {layer}: on the bar; an edge for the shared draft, filled teal in a changeset.",
       "html": "<button class=\"ds-working\">Edits go to <b>Shared draft</b></button> <button class=\"ds-working ds-working-cs\">Edits go to <b>Opening hours</b></button>",
-      "css": ".ds-working{display:inline-flex;align-items:center;gap:6px;height:38px;padding:0 12px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text);font:inherit;font-size:.90625rem;cursor:pointer}.ds-working:hover{background:var(--hover)}.ds-working-cs{border-color:var(--cs);background:var(--cs);color:var(--on-cs)}.ds-working:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
+      "css": ".ds-working{display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 12px;border:1px solid var(--bar-line);border-radius:6px;background:var(--bar);color:var(--bar-ink);font:inherit;font-size:.90625rem;cursor:pointer}.ds-working:hover{background:var(--bar-2)}.ds-working-cs{border-color:var(--bar-cs);background:var(--bar-cs-soft);color:var(--bar-cs-ink)}.ds-working:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
     },
     {
       "name": "Panel",
       "kind": "card",
       "refersTo": "panel",
-      "description": "A white panel with a hairline on the warm ground; never nested.",
-      "html": "<section class=\"ds-panel\"><header class=\"ds-panel-h\">Recent entries</header><div class=\"ds-panel-b\">Opening hours · Page</div></section>",
+      "description": "A white panel with a hairline on the cool ground; never nested.",
+      "html": "<section class=\"ds-panel\"><header class=\"ds-panel-h\">Used on</header><div class=\"ds-panel-b\">Opening hours · Page</div></section>",
       "css": ".ds-panel{background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow)}.ds-panel-h{padding:16px 20px;border-bottom:1px solid var(--border);font-weight:600}.ds-panel-b{padding:16px 20px;color:var(--text-2)}"
     },
     {
-      "name": "Sidebar Navigation",
+      "name": "Panel Navigation",
       "kind": "nav",
       "refersTo": "nav-link-current",
-      "description": "The deep teal rail with its sections.",
-      "html": "<nav class=\"ds-rail\"><a class=\"ds-nav\" aria-current=\"page\" href=\"#\">Content</a><a class=\"ds-nav\" href=\"#\">Assets</a></nav>",
-      "css": ".ds-rail{display:grid;gap:2px;width:220px;padding:14px;background:var(--rail)}.ds-nav{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:6px;color:var(--rail-dim);text-decoration:none;font-weight:500}.ds-nav:hover{background:rgb(255 255 255 / .07);color:var(--rail-ink)}.ds-nav[aria-current=page]{background:var(--rail-2);color:var(--rail-ink);font-weight:600}.ds-nav:focus-visible{outline:2px solid var(--rail-focus);outline-offset:2px}"
+      "description": "The panel's links; the current section is filled.",
+      "html": "<nav class=\"ds-side\"><a class=\"ds-nav\" aria-current=\"page\" href=\"#\">Content</a><a class=\"ds-nav\" href=\"#\">Assets</a></nav>",
+      "css": ".ds-side{display:grid;gap:2px;width:220px;padding:8px;background:var(--surface);border:1px solid var(--border)}.ds-nav{display:flex;align-items:center;min-height:40px;padding:0 12px;border-radius:6px;color:var(--text);text-decoration:none;font-weight:500}.ds-nav:hover{background:var(--hover)}.ds-nav[aria-current=page]{background:var(--accent-solid);color:var(--on-accent);font-weight:600}.ds-nav:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
+    },
+    {
+      "name": "Page Tree Row",
+      "kind": "nav",
+      "refersTo": "nav-link-current",
+      "description": "A page in the panel's tree: one 36 px line, a guide line for each level above it, bold where it holds other pages, a mark at its end for an edit, and the open page filled.",
+      "html": "<div class=\"ds-tree\"><div class=\"ds-row ds-holds\">Visit us</div><div class=\"ds-under\"><div class=\"ds-row\">Opening hours</div><div class=\"ds-row\" aria-current=\"page\">Getting here</div></div></div>",
+      "css": ".ds-tree{width:320px;padding:8px;background:var(--surface);color:var(--text)}.ds-row{display:flex;align-items:center;min-height:36px;padding:0 10px;border-radius:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ds-holds{font-weight:600}.ds-under{margin-left:14px;padding-left:6px;border-left:1px solid var(--control-border)}.ds-row:hover{background:var(--hover)}.ds-row[aria-current=page]{background:var(--accent-solid);color:var(--on-accent)}"
     },
     {
       "name": "Attention Notice",
@@ -671,7 +665,7 @@
       "name": "Field Over The Page",
       "kind": "custom",
       "refersTo": "field-popover",
-      "description": "The full-screen preview's popover: the field's name, the form's own row, the save state, Undo changes and Done. A drawer from the bottom on a phone.",
+      "description": "A field over the page on the stage, as a popover: the field's name, the form's own row, the save state, Undo changes and Done. A drawer from the bottom on a phone.",
       "html": "<div class=\"ds-field\"><div class=\"ds-field-h\">Summary</div><div class=\"ds-field-b\"><input aria-label=\"Summary\" value=\"Three layers for every season.\"></div><div class=\"ds-field-f\"><span>Saved</span><button>Done</button></div></div>",
       "css": ".ds-field{width:360px;background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:10px;box-shadow:var(--shadow-lg)}.ds-field-h{padding:12px 16px 8px;font-weight:700}.ds-field-b{padding:4px 16px 16px}.ds-field-b input{box-sizing:border-box;width:100%;padding:8px 12px;border:1px solid var(--control-border);border-radius:6px;background:var(--surface);color:var(--text);font:inherit}.ds-field-f{display:flex;align-items:center;gap:8px;padding:8px 16px;border-top:1px solid var(--border);color:var(--text-2)}.ds-field-f span{flex:1}.ds-field-f button{min-height:32px;padding:0 12px;border:0;border-radius:6px;background:var(--accent);color:var(--on-accent);font:inherit}"
     },
@@ -710,7 +704,7 @@
   ],
   "narrative": {
     "northStar": "Enamel",
-    "overview": "Calm, the content leading. A cool off-white ground, white panels with hairline borders, ink greys, and a few colours that each have one job, all in the marketing site's midnight berry: blue-violet neutrals, the site's night for the frame, the berry for the mark. The frame is a midnight sidebar beside a light top line; pages are quiet lists and forms. The entry editor is the Canvas: on a wide screen the site's preview is the main area and the form an inspector column beside it, so the person edits the page they will publish rather than a form about it.\n\nDensity is that of a working tool: 15 px body text, 16 px in fields, 38–44 px targets, 4 px grid. Nothing decorates; state is said in words, with colour as a second channel.",
+    "overview": "Calm, the content leading. A cool off-white ground, white panels with hairline borders, ink greys, and a few colours that each have one job, all in the marketing site's midnight berry: blue-violet neutrals, the site's night for the frame, the berry for the mark. The frame is a light panel on the left and a midnight bar along the foot of the window; pages are quiet lists and forms. The entry editor is the Canvas: on a wide screen the site's preview is the main area and the form an inspector column beside it, so the person edits the page they will publish rather than a form about it.\n\nDensity is that of a working tool: 15 px body text, 16 px in fields, 38–44 px targets, 4 px grid. Nothing decorates; state is said in words, with colour as a second channel.",
     "keyCharacteristics": [
       "Few colours, one job each: violet acts, teal means \"in a changeset\", amber asks for attention.",
       "Where edits go is always visible in the frame, never only in a banner.",
@@ -749,7 +743,7 @@
     "dos": [
       "**Do** take every colour, space, radius and shadow from the tokens in `styles.css`; add a token (in both dark blocks, and in `pages.css` if the host's pages draw it) before using a new value.",
       "**Do** add a new ink/ground pair to `test/tokens.test.ts` (text 4.5:1; control edges and focus 3:1, both themes).",
-      "**Do** show focus with the 2 px `--focus` outline at 2 px offset (`--rail-focus` on the sidebar); every Tab stop shows a ring and is on screen.",
+      "**Do** show focus with the 2 px `--focus` outline at 2 px offset (`--bar-focus` on the bar); every Tab stop shows a ring and is on screen.",
       "**Do** keep targets at least 24 px (WCAG 2.5.8); the whole label of a checkbox is its target.",
       "**Do** give motion a reduced form: `prefers-reduced-motion` cuts every transition and animation to 0.01 ms and stops the spinners.",
       "**Do** set computed geometry from JS as custom properties through the CSSOM (`el.style.setProperty(\"--fx\", …)`, as the focal point and the preview's scale do), read by rules in `styles.css`.",

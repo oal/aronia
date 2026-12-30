@@ -2,7 +2,7 @@
 // in one of eight tints (`--site-1` … `--site-8` in styles.css), picked from the site's id so a site has the same colour
 // in every tab and on every machine.
 
-/** The number of site tints (`--site-N-soft`, `--site-N-ink` and `--site-N-rail` in styles.css). */
+/** The number of site tints (`--site-N-soft` and `--site-N-ink` in styles.css). */
 export const SITE_TINTS = 8;
 
 /** A site's tint, 1 to 8, from its id (FNV-1a over its UTF-16 code units). */

@@ -76,7 +76,7 @@ export function publishedPlace(entry: ComparedEntry): PublishedPlace | null {
 }
 
 /** A part's field changes, before to after, as entries.diff reads them (from nothing where the changeset created the part). */
-export function usePublishedDiff(entry: ComparedEntry | null): { diff: EntryDiff | null; pending: boolean } {
+export function usePublishedDiff(entry: ComparedEntry | null): { diff: EntryDiff | null; pending: boolean; /** Reads the parts that couldn't be read again; null when none failed. */ retry: (() => void) | null } {
   const { api } = useApp();
   const parts = entry === null ? [] : entry.parts.filter((p) => p.after !== null);
   const reads = useQueries({
@@ -102,7 +102,8 @@ export function usePublishedDiff(entry: ComparedEntry | null): { diff: EntryDiff
     const read = reads.flatMap((r) => r.data?.parts ?? []).map((p) => ({ locale: p.locale, changes: p.changes, conflicts: [] }));
     return { entry: entry.entry, type: entry.type, title: entry.title, created: entry.kind === "created", parts: read, changes, visibility: null };
   }, [entry, stamp]);
-  return { diff, pending };
+  const failed = reads.filter((r) => r.isError);
+  return { diff, pending, retry: failed.length > 0 ? () => failed.forEach((r) => void r.refetch()) : null };
 }
 
 /** The changed paths of an entry's parts, each once (its outline's); none for an entry whose changes aren't read. */

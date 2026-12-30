@@ -103,6 +103,8 @@ public sealed class StaleStatisticsTests(ITestOutputHelper output)
                 ("the routes of one page are read", PostgresContentStore.EntryDraftRoutesSql, [one, shared], 1, 20),
                 ("the canonical routes of all pages are read", PostgresContentStore.CanonicalDraftRoutesSql, [new[] { shared }, pages], Pages, 20),
                 ("the canonical route of one page is read", PostgresContentStore.CanonicalDraftRoutesSql, [new[] { shared }, one], 1, 20),
+                ("the addresses of all pages are read", PostgresContentStore.PageAddressesSql, [shared, pages], Pages, 60),
+                ("the address of one page is read", PostgresContentStore.PageAddressesSql, [shared, one], 1, 60),
                 ("redirects at the paths of all pages are deleted", PostgresContentStore.DeleteHistoryRedirectsSql, ["main", "en", paths], Pages, 20),
                 ("history redirects a publish replaces or a live fallback supersedes are deleted", PostgresContentStore.DeleteHistoryRedirectsForWriteSql,
                     [sites, locales, paths, replaces, Prefixes()], Pages, 20),

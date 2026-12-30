@@ -26,7 +26,7 @@ describe("the protocol on the wire", () => {
     c.outline(set);
     c.reveal("a1");
     expect(sent.map((m) => [m.type, m.version])).toEqual([["aronia:highlight", 2], ["aronia:point", 2], ["aronia:opened", 2], ["aronia:outline", 2], ["aronia:scrollTo", 2]]);
-    expect(readPreviewMessage({ type: "aronia:ready", version: 2, path: "/" })).toEqual({ kind: "ready", path: "/", features: [] });
+    expect(readPreviewMessage({ type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/" })).toEqual({ kind: "ready", path: "/", features: [] });
     expect(readPreviewMessage({ type: "aronia:ready", version: 3, path: "/" })).toBeNull();
   });
 });

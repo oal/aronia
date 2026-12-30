@@ -1,7 +1,8 @@
 // The last line of a component list written in place (docs/spec/13-admin.md#write-mode): `/` there opens the list's
 // types (then the entry's other places), filtered as the person types; plain text starts an item of the list's
 // text-like type when it has exactly one (a component whose only field is text), with the text moved into it; otherwise
-// typing filters the menu. A combobox: the line keeps focus and drives the menu (`aria-activedescendant`).
+// typing filters the menu. Where a finger is the pointer a tap on the line opens
+// the same menu. A combobox: the line keeps focus and drives the menu (`aria-activedescendant`).
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { Icon } from "../../components/icons.js";
@@ -10,6 +11,7 @@ import { typeDescription, typeLabel, type FieldDef } from "../../model/form.js";
 import { isObject, type JsonObject } from "../../model/diff.js";
 import { itemPath } from "../../model/patch.js";
 import { textLikeType } from "../../model/writeMode.js";
+import { useMediaQuery } from "../preview/layout.js";
 import { focusInto } from "./focus.js";
 import { useForm } from "../context.js";
 import { useElsewhere } from "../elsewhere.js";
@@ -52,7 +54,10 @@ export function ListLine({
   // fast typist doesn't start an item per key.
   const typing = useRef<{ text: string; set: (value: JsonValue) => void } | null>(null);
   const slash = text.startsWith("/");
-  const open = slash || (text.length > 0 && textType === null);
+  // Under a finger there is no `/` at hand: a tap opens the menu, until something is chosen, typed or left.
+  const finger = useMediaQuery("(pointer: coarse)");
+  const [tapped, setTapped] = useState(false);
+  const open = slash || (text.length > 0 && textType === null) || (tapped && text.length === 0);
   const own: LineItem[] = allowed.map((type) => ({
     id: `type:${type}`,
     group: t("write.inList", { label }),
@@ -82,8 +87,25 @@ export function ListLine({
     wasOpen.current = open;
   }, [open, items.length, announce, t]);
 
+  // The keyboard and a scroll move the line: the menu stays beside it.
+  const [, moved] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    const onMove = () => moved((n) => n + 1);
+    const view = window.visualViewport;
+    document.addEventListener("scroll", onMove, { capture: true, passive: true });
+    view?.addEventListener("resize", onMove);
+    view?.addEventListener("scroll", onMove);
+    return () => {
+      document.removeEventListener("scroll", onMove, { capture: true });
+      view?.removeEventListener("resize", onMove);
+      view?.removeEventListener("scroll", onMove);
+    };
+  }, [open]);
+
   /** What the line holds now: plain text on a list with a text-like type makes an item of it (the text in it). */
   const take = (next: string) => {
+    setTapped(false);
     if (!textType) {
       setText(next);
       setActive(0);
@@ -108,6 +130,7 @@ export function ListLine({
   };
 
   const choose = (item: LineItem) => {
+    setTapped(false);
     setText("");
     setActive(0);
     item.run();
@@ -121,7 +144,8 @@ export function ListLine({
         setActive(moved);
         return;
       }
-      if (event.key === "Enter" || event.key === "Tab") {
+      // Tab in a line only tapped moves on, as nothing was typed to choose by.
+      if (event.key === "Enter" || (event.key === "Tab" && text.length > 0)) {
         const item = items[shown];
         if (item) {
           event.preventDefault();
@@ -133,6 +157,7 @@ export function ListLine({
         // Taken here, so Escape doesn't also go back to where the person was.
         event.preventDefault();
         event.stopPropagation();
+        setTapped(false);
         setText("");
         return;
       }
@@ -149,7 +174,7 @@ export function ListLine({
     }
   };
 
-  const hint = textType ? t("write.line.text", { label }) : t("write.line", { label });
+  const hint = finger ? t(textType ? "write.line.tap.text" : "write.line.tap", { label }) : t(textType ? "write.line.text" : "write.line", { label });
   return (
     <div className="write-line" data-slash-open={open ? "" : undefined}>
       <input
@@ -176,7 +201,9 @@ export function ListLine({
         }}
         onCompositionEnd={(event) => take(event.currentTarget.value)}
         onKeyDown={onKeyDown}
+        onClick={() => (finger ? setTapped(true) : undefined)}
         onBlur={() => {
+          setTapped(false);
           typing.current = null;
           if (slash) setText("");
         }}

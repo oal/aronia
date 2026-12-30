@@ -10,7 +10,7 @@ import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, EntryStatusBadge } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { fieldLabel, typeLabel, type FormModel } from "../model/form.js";
-import { usesByEntry } from "../model/uses.js";
+import { addressOf, usesByEntry } from "../model/uses.js";
 import type { EditorTarget } from "./session.js";
 
 interface UseRow {
@@ -55,7 +55,7 @@ export function WhereUsedPanel({ target, usesLocale = null, model }: { target: E
       title: item.summary?.title ?? item.from.sys.title,
       status: item.summary?.status ?? (item.published ? "published" : "unpublished"),
       locale: item.summary?.locale ?? item.locale,
-      url: item.summary?.url ?? item.from.sys.url,
+      url: addressOf(item),
       fields: fields.get(id) ?? [],
     });
   }

@@ -32,6 +32,9 @@ public sealed record SectionOp(int? Slot, int Entry, string Op, string Key, stri
 /// <summary>entries.publish of an entry's shared drafts.</summary>
 public sealed record PublishEntry(int Entry) : Command;
 
+/// <summary>entries.publish of an entry <c>with</c> two others, in one transaction (any of the three may be the same), optionally setting the first one's end time (seconds from the clock).</summary>
+public sealed record PublishTogether(int Entry, int Second, int Third, int? Offset) : Command;
+
 /// <summary>changesets.publish; the slot then gets a fresh changeset.</summary>
 public sealed record PublishChangeset(int Slot) : Command;
 
@@ -94,6 +97,9 @@ public sealed record RenameChangeset(int Slot) : Command;
 
 /// <summary>changesets.addEntry with move: the shared draft's parts fork into the changeset and the shared draft is discarded.</summary>
 public sealed record MoveIn(int Slot, int Entry) : Command;
+
+/// <summary>changesets.removeEntry with move: what the changeset has of the entry goes into the shared draft, merged with it.</summary>
+public sealed record MoveOut(int Slot, int Entry) : Command;
 
 /// <summary>
 /// entries.create of a throwaway note in a changeset (outside the model's entries: it only rides along), so abandoning
@@ -178,6 +184,8 @@ public static class Programs
 
     private static readonly Gen<Command> MoveCommand = Gen.Select(Slot, Entry, (c, e) => (Command)new MoveIn(c, e));
 
+    private static readonly Gen<Command> MoveOutCommand = Gen.Select(Slot, Entry, (c, e) => (Command)new MoveOut(c, e));
+
     private static readonly Gen<Command> RenameCommand = Slot.Select(c => (Command)new RenameChangeset(c));
 
     /// <summary>Mostly the other editor, so the writer's writes meet their leases; sometimes the writer's user through another client.</summary>
@@ -212,6 +220,10 @@ public static class Programs
         Gen.Select(Layer, Entry, Variant, Gen.Int[0, Texts.Length], Gen.Int[0, Texts.Length], Gen.Int[0, Texts.Length], (c, e, p, tagline, heading, summary) =>
             (Command)new SetMany(c, e, p, tagline < Texts.Length ? Texts[tagline] : "Welcome", heading < Texts.Length ? Texts[heading] : null, summary < Texts.Length ? Texts[summary] : null));
 
+    private static readonly Gen<Command> TogetherCommand =
+        Gen.Select(Entry, Entry, Entry, Gen.Frequency((3, Gen.Const((int?)null)), (1, Gen.Const((int?)600)), (1, Gen.Const((int?)3000)), (1, Gen.Const((int?)-60))),
+            (a, b, c, o) => (Command)new PublishTogether(a, b, c, o));
+
     private static readonly string[] SectionKeys = ["f1", "f2", "f3"];
 
     /// <summary>Mostly an insert, half of the time at the end; the others name an item by its key.</summary>
@@ -225,6 +237,7 @@ public static class Programs
         (3, SectionOps(Layer, Entry)),
         (3, SetManyCommand),
         (3, Entry.Select(e => (Command)new PublishEntry(e))),
+        (2, TogetherCommand),
         (3, SetPublishUntilCommand),
         (2, PublishEntryUntilCommand),
         (3, SetTargetCommand),
@@ -250,6 +263,7 @@ public static class Programs
         (2, Gen.Select(Layer, Entry, Part, Gen.Int[0, 7], (c, e, p, i) => (Command)new RestoreVersion(c, e, p, i))),
         (2, DiscardCommand),
         (2, MoveCommand),
+        (2, MoveOutCommand),
         (2, CheckpointCommand),
         (1, RenameCommand),
         (2, Slot.Select(c => (Command)new CreateIn(c))),
@@ -282,6 +296,22 @@ public static class Programs
             .. t.Item4 ? [new Set(t.Item1, t.Item2, 2, "summary", Texts[0])] : Array.Empty<Command>(),
             .. ops,
         ]));
+
+    /// <summary>
+    /// An entry written in every layer, moved out of the changesets one after another, with publishes, edits and decisions in between: where
+    /// several values of a field meet.
+    /// </summary>
+    private static readonly Gen<Command[]> SeveralChangesets = Gen.Select(Entry, Part).SelectMany(t =>
+    {
+        var write = Gen.Select(Layer, FieldValue(t.Item2)).Select((layer, f) => (Command)new Set(layer, t.Item1, t.Item2, f.Field, f.Value));
+        return Gen.Frequency(
+            (6, write),
+            (4, Slot.Select(c => (Command)new MoveOut(c, t.Item1))),
+            (1, Slot.Select(c => (Command)new MoveIn(c, t.Item1))),
+            (2, Slot.Select(c => (Command)new PublishChangeset(c))),
+            (1, Gen.Const((Command)new PublishEntry(t.Item1))),
+            (1, Gen.Select(Layer, Gen.Bool, (c, mine) => (Command)new ResolveAll(c, t.Item1, t.Item2, mine)))).Array[6, 20];
+    });
 
     /// <summary>
     /// Short sequences that reach the end-time rules and the worker: a real end on the target of the other note, a
@@ -494,6 +524,7 @@ public static class Programs
     public static readonly Gen<Command[]> Program = Gen.Select(DirectScenario,
         Gen.Frequency(
             (6, Command.Array[0, 16]),
+            (4, SeveralChangesets),
             (1, Gen.Select(UnshownList, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])),
             (2, Gen.Select(UnwrittenPart, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])),
             (8, Gen.Select(UntilScenario, Command.Array[0, 14], (start, rest) => (Command[])[.. start, .. rest]))),
@@ -516,6 +547,7 @@ public static class Programs
         (1, PublishEntryUntilCommand),
         (1, SetTargetCommand),
         (3, Entry.Select(e => (Command)new PublishEntry(e))),
+        (2, TogetherCommand),
         (2, Slot.Select(c => (Command)new PublishChangeset(c))),
         (1, Slot.Select(c => (Command)new AbandonChangeset(c))),
         (1, Entry.Select(e => (Command)new Unpublish(e))),
@@ -528,6 +560,7 @@ public static class Programs
         (1, Slot.Select(c => (Command)new Unschedule(c))),
         (1, DiscardCommand),
         (1, MoveCommand),
+        (1, MoveOutCommand),
         (1, CheckpointCommand),
         (1, RenameCommand),
         (1, Slot.Select(c => (Command)new CreateIn(c))));
