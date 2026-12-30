@@ -83,6 +83,6 @@
   draft write. `AdminReadsBenchmark` (`ARONIA_PERF=1`) measures `entries.search` and `sites.tree` at size,
   `EntryFindBenchmark` `entries.find` (`editedBy` included).
   A published document's search document keeps the text its snippets are excerpted from ([10](../../../docs/spec/10-platform.md#search)): `SearchSections.SourceOf`
-  makes it, and both storages call it on the document when none is kept. A change to that text or its outline raises
+  makes it, and both storages call it on the document when none is kept (`SearchSnippetTests` compare the two). A change to that text or its outline raises
   `SearchSections.Version` and has the index built again (a Postgres migration that deletes `search.fts`; SQLite's `SearchText.Version`). A kept text is read only with the etag and
   fields it was made by: a new read of it goes through `Kept` (both storages' `SearchSql`), and a write that changes a published document but not its texts carries `snippet_etag` along, as a move does.

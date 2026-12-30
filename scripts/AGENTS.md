@@ -29,7 +29,7 @@
     busy machine fails them for nothing. Prefer counting (statements, steps, allocations) to measuring time, and give a time that only stops a hang 15 seconds or more.
   - A test the gate calls flaky (it failed, then passed three times alone) gets an issue.
 - CI (`.github/workflows/ci.yml`, with `ContinuousIntegrationBuild=true`) has two jobs. The first runs the gate script's tests, a locked restore, build and test, checks that
-  the generated files are current, publishes the CLI with native AOT, then runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
+  the OpenAPI document and the CLI reference are current, publishes the CLI with native AOT, checks the types (`aronia codegen --check` in `samples/`), then runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
   `build-storybook`, the admin demonstration's screenshots, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`,
   `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`). The second runs the suites, `e2e-sqlite.sh`, the Razor starter and `e2e-efcore.sh` on SQLite.
   It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited).
