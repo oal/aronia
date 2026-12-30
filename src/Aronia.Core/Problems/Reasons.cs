@@ -328,6 +328,9 @@ public enum ValidationReason
     /// <summary>A required reference points to an entry that won't be live.</summary>
     RequiredRefNotLive,
 
+    /// <summary>A reference marked <c>[RequiresTargetLanguage]</c> points to an entry with no variant in a language the publishing entry will be live in.</summary>
+    TargetLanguageMissing,
+
     /// <summary>Published content requires the entry (a required reference), so it can't be unpublished or deleted.</summary>
     Referenced,
 

@@ -1055,48 +1055,49 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
 
 ## References
 
-- `Ref<T>` points to one entry, and `Refs<T>` to an ordered list. `T` is a content type or an interface, and
-  `Ref<IEntry>` accepts any entry.
-- `Link` is either an internal reference (with an optional anchor and query) or an external URL. Menus, calls to
-  action and rich-text links all use `Link`, so internal links survive moves and renames.
-- **The reference index** records every reference from every published version and every draft, with its field
-  path. It is maintained in the same transaction as the write. It serves:
-  - where-used;
-  - delete and unpublish safety;
-  - cache tags;
-  - route recomputation (patterns that use a referenced entry's path);
-  - the reference closure of plan exports;
-  - preview overlays.
-- **Required means required, in published content too.** A required reference can't point to an entry that isn't live. The
-  validation refuses an unpublish or delete of an entry that published required references point to, unless the
-  same publish also changes those referrers. There is no force flag for required references. Optional references
-  to an entry that isn't live, or that the caller isn't allowed to see (its visibility), are returned as `null`, and their
-  generated TS type says `| null`.
-- *As built (M20-A):* **a required reference's target is readable by everyone who can read the referrer.** Publishing
-  refuses a required reference to an entry with a narrower effective visibility than the referrer's
-  (`validation`/`referenceRestricted`), so a reader never gets `null` where the type promises a value
-  ([09](09-security.md#visibility-m20)). It is checked both ways: publishing the referrer, and narrowing a target that
-  live referrers require (the problem names them). A type's new minimum visibility in a schema plan is the exception: it
-  narrows at once, and the referrers meet the rule when they are next published ([04](04-schema.md)). A step that makes
-  a reference required (or a retired field holding one writable again) lists the published entries whose reference
-  publishing would then refuse, judging the visibilities as the plan leaves them.
-- **As built:** a reference is *required* when its field is required (each item of a required `Refs<T>`, the internal
-  target of a required `Link`), but never inside a retired field, and always for a shared component, in a retired field too. That is as the model has it now:
-  a field retired, made writable again or made required counts so for what was published before, without publishing it again (such a plan
-  lists the published entries whose required reference publishing would then refuse: its target isn't live, or has fewer readers
-  than the entry that holds it, [04](04-schema.md#schema-migrations); the
-  index's own `required` is as of when its row was written, [05](05-storage.md#tables-sketch)). A value stored under a key that is one
-  field's own and another's earlier one counts for both, where nothing says whose it is. While hosts on two models run beside each other, one
-  on the older model keeps live what either model requires; one on the applied model goes by its own. A required reference from a document in locale L
-  is satisfied when its target is live somewhere in L's ordinary fallback chain (not its wider reading chain); a manual redirect's `to` is checked against
-  the locale its from-path is among and that locale's fallback chain while the redirect isn't 410 (gone). Rich-text links and optional references are
-  never required; one whose target isn't live comes back `null` (dropped from lists), and a rich-text link keeps its
-  text with a `null` URL. References are checked when written: the target must exist, not be deleted, and have an
-  allowed type. **Sites:** a site-scoped entry may point to entries of its own site and to shared entries; a shared
-  entry is served in every site, so it may point to a site-scoped entry only with an optional reference or a link
-  (which resolves only where that site is read), never a required one (a required field's reference or a shared
-  component). Anything else is refused when written (`validation`/`crossSite`); the hint for a shared entry names the target's site and says to set `site`, and suggests pointing to a shared entry only when the target's type can be shared. The reference index (`reference_index`) holds rows for every version and for each shared draft's
-  changed fields; `entries.whereUsed` reads it in both directions. A tree page with live children can't stop being
+- `Ref<T>` points to one entry, and `Refs<T>` to an ordered list. `T` is a content type or an interface; `Ref<IEntry>`
+  accepts any entry.
+- `Link` is an internal reference (optional anchor and query) or an external URL. Menus, calls to action and rich-text
+  links use it, so internal links survive moves and renames.
+- **The reference index** records every reference from every published version and draft, with its field path, in the
+  write's transaction. It serves where-used, delete and unpublish safety, cache tags, route recomputation from a
+  referenced entry's path, plan exports' reference closure and preview overlays.
+- **Required means required in published content too.** A required reference can't point to an entry that isn't live:
+  unpublishing or deleting an entry that published required references point to is refused unless the same publish
+  changes those referrers. No flag forces it. Optional references to an entry that isn't live, or that the caller
+  may not see, are `null`; their generated TS type is `| null`.
+- **A reference marked `[RequiresTargetLanguage]` requires each target to have a variant in every language the entry is
+  published in.** It may be a draft, unpublished or ended by its time; fallback doesn't count. It is judged in the published
+  layer: published state and shared drafts, plus a changeset's own variants, never another changeset's alone.
+  It holds inside components, lists (nested and matched) and shared components. A target
+  whose type has no localized fields or an empty reference passes (the mark is separate from `required`); a deleted
+  target reads as deleted. Unpublishing a target is never refused by it. A refusal is
+  `validation`/`targetLanguageMissing`, names each field, target and language with a pointer each, and offers
+  `entries.addLocale` on the target. Adding or removing the mark stores nothing and refuses nothing until the next
+  publish checks every live language.
+- **A required reference's target is readable by everyone who can read the referrer.** Publishing refuses one with a
+  narrower effective visibility (`validation`/`referenceRestricted`), so a reader never gets `null` where the type
+  promises a value ([09](09-security.md#visibility-m20)). Checked when publishing the referrer and when narrowing a
+  target live referrers require (the problem names them). A schema plan's new minimum visibility narrows at once;
+  referrers meet the rule at their next publish ([04](04-schema.md)). A plan that makes a reference required, or a
+  retired field holding one writable again, lists published entries whose publishing would then refuse, under the
+  plan's visibilities.
+- **A reference is *required* when its field is required** (each item of a required `Refs<T>`, a required `Link`'s
+  internal target), never inside a retired field, and always in a shared component, even in a retired field. A field
+  retired, made writable again or made required counts for content published before, without republishing: a plan lists
+  entries whose required reference publishing would then refuse (its target isn't live, or has fewer readers,
+  [04](04-schema.md#schema-migrations)); the index's `required` is as of when its row was written
+  ([05](05-storage.md#tables-sketch)). Stored under a key one field owns and another owned earlier counts
+  for both where nothing says whose it is. Beside a host on another model, the older keeps live what either requires;
+  the applied goes by its own. A required reference in locale L is satisfied when its target is live in L's ordinary
+  fallback chain (not its wider reading chain); a manual redirect's `to` in its from-path's locale and chain while
+  not 410. Rich-text links and optional references are never required; an unlive target gives `null` (dropped
+  from lists), and a rich-text link keeps its text with a `null` URL. References are checked when written: the target
+  must exist, not be deleted, and have an allowed type. **Sites:** a site-scoped entry may point to its own site's
+  entries and shared entries; a shared entry serves every site and points to a site-scoped entry only with an optional
+  reference or link (resolved only there), never a required one (a field's or a shared component).
+  Anything else is refused on write (`validation`/`crossSite`); the hint names the target's site, says to set `site`,
+  and suggests a shared target only if its type may be shared. A tree page with live children can't stop being
   live in their locale (`liveChildren`).
 
 ## Terms

@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:58ec9f1a9ac0c31484d395a27069a645588361f17d19f18a858775055d57634f"
+    "x-aronia-catalog-hash": "sha256:720fdff21c334a15f92b446e21a306af56603ade48ab6648f42865a11c8fc83e"
   },
   "servers": [
     {
@@ -1343,6 +1343,7 @@
           "validation/fieldInvalid",
           "validation/invariantNotPublished",
           "validation/requiredRefNotLive",
+          "validation/targetLanguageMissing",
           "validation/parentNotLive",
           "validation/notUnique",
           "validation/breaksScheduled",
@@ -1577,6 +1578,7 @@
           "validation/requiredMissing",
           "validation/fieldInvalid",
           "validation/requiredRefNotLive",
+          "validation/targetLanguageMissing",
           "validation/invariantNotPublished",
           "validation/breaksScheduled",
           "validation/checkFailed"
@@ -1704,6 +1706,7 @@
           "validation/fieldInvalid",
           "validation/invariantNotPublished",
           "validation/requiredRefNotLive",
+          "validation/targetLanguageMissing",
           "validation/parentNotLive",
           "validation/notUnique",
           "validation/breaksScheduled",
@@ -5198,6 +5201,7 @@
           "validation/requiredMissing",
           "validation/invariantNotPublished",
           "validation/requiredRefNotLive",
+          "validation/targetLanguageMissing",
           "validation/parentNotLive",
           "validation/notUnique",
           "validation/breaksScheduled",
@@ -7458,6 +7462,7 @@
           "validation/requiredMissing",
           "validation/invariantNotPublished",
           "validation/requiredRefNotLive",
+          "validation/targetLanguageMissing",
           "validation/parentNotLive",
           "validation/notUnique",
           "validation/breaksScheduled",
@@ -7956,6 +7961,7 @@
           "validation/requiredMissing",
           "validation/invariantNotPublished",
           "validation/requiredRefNotLive",
+          "validation/targetLanguageMissing",
           "validation/parentNotLive",
           "validation/notUnique",
           "validation/breaksScheduled",
@@ -53062,6 +53068,7 @@
               "syncSource",
               "syncSourceChanged",
               "syncSourceUnavailable",
+              "targetLanguageMissing",
               "token",
               "tokenExpired",
               "tokenRevoked",
@@ -53869,6 +53876,12 @@
             "reason": "requiredRefNotLive",
             "description": "A required reference points to an entry that won't be live.",
             "hint": "Publish the referenced entry first, or with it."
+          },
+          {
+            "code": "validation",
+            "reason": "targetLanguageMissing",
+            "description": "A reference marked [RequiresTargetLanguage] points to an entry with no variant in a language the publishing entry will be live in.",
+            "hint": "Add the language to the referenced entry (entries.addLocale); the variant needn't be published."
           },
           {
             "code": "validation",

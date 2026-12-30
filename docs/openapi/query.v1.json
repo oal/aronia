@@ -3130,6 +3130,7 @@
               "syncSource",
               "syncSourceChanged",
               "syncSourceUnavailable",
+              "targetLanguageMissing",
               "token",
               "tokenExpired",
               "tokenRevoked",
@@ -3937,6 +3938,12 @@
             "reason": "requiredRefNotLive",
             "description": "A required reference points to an entry that won't be live.",
             "hint": "Publish the referenced entry first, or with it."
+          },
+          {
+            "code": "validation",
+            "reason": "targetLanguageMissing",
+            "description": "A reference marked [RequiresTargetLanguage] points to an entry with no variant in a language the publishing entry will be live in.",
+            "hint": "Add the language to the referenced entry (entries.addLocale); the variant needn't be published."
           },
           {
             "code": "validation",

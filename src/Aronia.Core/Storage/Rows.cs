@@ -384,6 +384,12 @@ public sealed record BreadcrumbRow(Guid EntryId, string Type, string? Title, str
 public sealed record EntryHead(Guid Id, string Type, string? SiteId, string Lifecycle, Guid? CreatedIn = null);
 
 /// <summary>
+/// An active entry's type and the locale variants it has in a layer (<see cref="IContentStore.GetEntryVariantsAsync"/>):
+/// a published variant, a shared draft, or a draft in that changeset (none for the shared layer).
+/// </summary>
+public sealed record EntryVariantsRow(Guid EntryId, string Type, IReadOnlyList<string> Locales);
+
+/// <summary>
 /// A row of the reference index: one reference from a version (<see cref="FromVersionId"/>) or from a draft (the
 /// draft's entry, locale and changeset) to an entry, with its field path. <see cref="Required"/> is as the model had it when the row
 /// was written: a rule goes by <see cref="Aronia.Operations.Entries.RequiredReferences"/>.

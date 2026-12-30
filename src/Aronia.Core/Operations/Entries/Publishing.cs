@@ -100,6 +100,67 @@ internal static class Publishing
             new ProblemFix("entries.publish", new JsonObject { ["entry"] = first.Target.ToString() }));
     }
 
+    /// <summary>The references in marked fields of the content an entry will be live with, by where it will be.</summary>
+    public static IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> TargetLanguageReferences(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live)
+    {
+        var marked = new List<(DocumentKey Key, ReferenceOccurrence Ref)>();
+        foreach (var key in live)
+        {
+            var values = after.Type.UpgradeTaking(PublishedValues(after, key.Locale));
+            foreach (var reference in ValueWalker.References(ctx.Schema, after.Type, values))
+            {
+                if (reference.RequiresTargetLanguage)
+                {
+                    marked.Add((key, reference));
+                }
+            }
+        }
+        return marked;
+    }
+
+    /// <summary>
+    /// A reference marked <c>[RequiresTargetLanguage]</c> requires each target to have a variant in every language the entry
+    /// will be live in. The variant needn't be live, and a fallback language doesn't count. What exists is judged in the
+    /// layer that is published: published state, shared drafts, and for a changeset also the variants it adds. A target
+    /// whose type has no localized fields passes; a deleted target is treated as a reference to a deleted entry, which
+    /// reads as absent.
+    /// </summary>
+    public static void CheckTargetLanguages(OperationContext ctx, FutureState state, LoadedEntry after,
+        IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> marked, Guid? layer, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var missing = new List<(string Locale, ReferenceOccurrence Ref)>();
+        foreach (var (key, reference) in marked)
+        {
+            if (state.TargetVariants(reference.Target, layer) is not { } target ||
+                ctx.Schema.FindTypeOrAlias(target.Type) is not { HasVariants: true } ||
+                target.Locales.Contains(key.Locale, StringComparer.Ordinal))
+            {
+                continue;
+            }
+            if (!missing.Any(m => m.Locale == key.Locale && m.Ref.Pointer == reference.Pointer && m.Ref.Target == reference.Target))
+            {
+                missing.Add((key.Locale, reference));
+            }
+        }
+        if (missing.Count == 0)
+        {
+            return;
+        }
+        var first = missing[0];
+        throw Fail.Validation(ValidationReason.TargetLanguageMissing, "The entry can't be published",
+            string.Join(" ", missing.Select(m => $"'{m.Ref.Path}' of '{after.Entry.Id}' points to '{m.Ref.Target}', which has no '{m.Locale}' variant.")),
+            "Add the language to the referenced entry with entries.addLocale. The variant doesn't have to be published.",
+            [.. missing.Select(m => new ProblemError(m.Ref.Pointer, "targetLanguageMissing",
+                $"'{m.Ref.Path}' points to '{m.Ref.Target}', which has no '{m.Locale}' variant")
+            {
+                Entry = after.Entry.Id,
+                Locale = m.Locale,
+                Target = m.Ref.Target,
+            })],
+            new ProblemFix("entries.addLocale", new JsonObject { ["entry"] = first.Ref.Target.ToString(), ["locale"] = first.Locale }));
+    }
+
     /// <summary>
     /// A required reference's target must be readable by everyone who can read the referrer (docs/spec/09-security.md#visibility):
     /// in this state, the referrer's effective visibility implies the target's. Checked both ways: the entry's own
