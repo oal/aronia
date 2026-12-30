@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
@@ -68,6 +69,23 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
         var current = working.CurrentFields(locale);
         var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
         var outcome = await EntryWrites.PatchAsync(ctx, working, current, set, null, rights, ct, stored: published).ConfigureAwait(false);
+        IReadOnlyList<ChangeRow>? entryChanges = null;
+        if (type.HasMatchedList && target.Changeset is not null)
+        {
+            entryChanges = ctx.PlanEntries is { } planned
+                ? await planned.ChangesAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false)
+                : await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+        }
+        // Resolving a conflict on a matched list carries its item change to the other languages (rule 9); a carried
+        // change leaves an existing conflict marker of another language as it is.
+        var carryPlan = MatchedWrites.CarryPlan.None;
+        if (type.HasMatchedList && resolved.TryGetValue(locale ?? "", out var writerResolutions))
+        {
+            var touched = writerResolutions.Select(r => r.Field).Where(f => type.FindField(f) is { } field && field.IsMatchedList(MatchedContext.Entry))
+                .ToHashSet(StringComparer.Ordinal);
+            carryPlan = new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx)
+                .Plan(locale, current, outcome.Snapshot, touched);
+        }
         var completed = await DraftCompletion.CompleteAsync(ctx, target, loaded.Entry.Id, _ =>
         {
             var writes = new List<DraftCompletion.PartWrite>();
@@ -75,12 +93,12 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
             {
                 var part = working.AllParts.First(p => p.Locale == partLocale);
                 var viewChanged = outcome.ChangedFields.Where(f => part.Schema.FindField(f) is not null).ToList();
-                writes.Add(new DraftCompletion.PartWrite(part, outcome.Snapshot, viewChanged, resolved[partLocale].Select(r => r.Field))
+                writes.Add(carryPlan.WriterCheckpoint(new DraftCompletion.PartWrite(part, outcome.Snapshot, viewChanged, resolved[partLocale].Select(r => r.Field))
                 {
                     RowFields = viewChanged,
-                });
+                }, part.Schema, current));
             }
-            return new ValueTask<DraftCompletion.Plan>(new DraftCompletion.Plan(working, working.CurrentParent, writes, DraftLocale: locale));
+            return new ValueTask<DraftCompletion.Plan>(new DraftCompletion.Plan(working, working.CurrentParent, writes, carryPlan, DraftLocale: locale));
         }, ct).ConfigureAwait(false);
         var after = completed.Loaded;
         var resultDraft = completed.Draft;
@@ -90,6 +108,7 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
             Target = target.ToResult(),
             Draft = resultDraft,
             Changes = outcome.Changes,
+            OtherLocales = completed.OtherLocales,
             Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, outcome.Snapshot, ct).ConfigureAwait(false), .. outcome.Notes],
             Links = new WriteLinks(null, null, null),
             Undo = null,

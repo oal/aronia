@@ -14,11 +14,14 @@ internal sealed record OptionModel(string Key, string? Value, string? Text)
 {
     public List<OptionModel> Options { get; set; } = [];
 
+    public OptionModel? Child { get; set; }
+
     public ExtraModel? Extra { get; set; }
 
     public OptionModel Copy() => this with
     {
         Options = [.. Options.Select(o => o.Copy())],
+        Child = Child?.Copy(),
         Extra = Extra is null ? null : Extra with { },
     };
 
@@ -28,6 +31,13 @@ internal sealed record OptionModel(string Key, string? Value, string? Text)
         foreach (var option in Options)
         {
             foreach (var key in option.Keys())
+            {
+                yield return key;
+            }
+        }
+        if (Child is { } child)
+        {
+            foreach (var key in child.Keys())
             {
                 yield return key;
             }
@@ -44,6 +54,13 @@ internal sealed record OptionModel(string Key, string? Value, string? Text)
         foreach (var option in Options)
         {
             foreach (var text in option.Texts())
+            {
+                yield return text;
+            }
+        }
+        if (Child is { } single)
+        {
+            foreach (var text in single.Texts())
             {
                 yield return text;
             }
@@ -213,6 +230,27 @@ internal sealed record MoveOptionCase(int Actor, bool Changeset, int Locale, int
 internal sealed record ResendKeys(int Actor, bool Changeset, int Locale, int BaseAgo, bool PathOnly) : MatchedCommand(Actor, Changeset, Locale, BaseAgo)
 {
     public override string Kind => PathOnly ? "set-nested-list-keyless" : "resend-list-keyless";
+}
+
+/// <summary>Moves an option from a list into the single child field of a newly added option.</summary>
+internal sealed record MoveOptionToNewChild(int Actor, bool Changeset, int Locale, int BaseAgo, string SourceKey, string NewKey, string? Text)
+    : MatchedCommand(Actor, Changeset, Locale, BaseAgo)
+{
+    public override string Kind => "move-option-to-new-child";
+}
+
+/// <summary>Moves an input's extra single component into a newly added input's extra field.</summary>
+internal sealed record MoveExtraToNewInput(int Actor, bool Changeset, int Locale, int BaseAgo, string SourceKey, string NewKey, string? Label, string? Name)
+    : MatchedCommand(Actor, Changeset, Locale, BaseAgo)
+{
+    public override string Kind => "move-extra-to-new-input";
+}
+
+/// <summary>Sends the whole inputs list without keys and sets one label by path in the same patch.</summary>
+internal sealed record WholeListWithPath(int Actor, bool Changeset, int Locale, int BaseAgo, string ItemKey, string? Label)
+    : MatchedCommand(Actor, Changeset, Locale, BaseAgo)
+{
+    public override string Kind => "whole-list-with-path";
 }
 
 /// <summary>Inserts an input with an op on the outer matched list and sets a nested options list without keys in the same patch.</summary>
@@ -498,7 +536,7 @@ internal sealed class MatchedModel
         var writerBefore = replaceExisting ? SharedView(Fr) : WriterView(command.Changeset, command.Locale);
         var writerAfter = replaceExisting ? new FieldsModel { Title = "Formular", Summary = null, Inputs = [] } : writerBefore.Clone();
         var reason = replaceExisting ? null : Apply(writerAfter, command);
-        if (command is MoveOptionCase or ResendKeys)
+        if (command is MoveOptionCase or ResendKeys or MoveOptionToNewChild or MoveExtraToNewInput)
         {
             _lastWriterInputs = InputsJson(writerAfter.Inputs);
         }
@@ -610,7 +648,7 @@ internal sealed class MatchedModel
         {
             writerLost = [.. writerLost.Union(ChangedTexts(writerBefore, writerAfter))];
         }
-        if (writerLost.Count > 0)
+        if (writerLost.Count > 0 && (!command.Changeset || writerHadDraft))
         {
             outcome.Lost.Add(new LostTexts(command.Changeset, command.Locale, writerLost));
         }
@@ -629,7 +667,7 @@ internal sealed class MatchedModel
             UpdateDraft(command.Changeset, locale, after);
             Stamps(command.Changeset, locale)["inputs"] = stamp;
             var allLost = hadDraft ? [.. lost.Union(ChangedTexts(before, after))] : lost;
-            if (allLost.Count > 0)
+            if (allLost.Count > 0 && (!command.Changeset || hadDraft))
             {
                 outcome.Lost.Add(new LostTexts(command.Changeset, locale, allLost));
             }
@@ -874,6 +912,12 @@ internal sealed class MatchedModel
                 {
                     return "unknownField";
                 }
+                if (!extra.Clear)
+                {
+                    var newKey = "x" + extra.ItemKey;
+                    var used = fields.Inputs.SelectMany(i => i.Keys()).Count(k => k == newKey);
+                    if (used > (input.Extra?.Key == newKey ? 1 : 0)) return "fieldInvalid";
+                }
                 input.Extra = extra.Clear ? null : new ExtraModel("x" + extra.ItemKey, extra.Note, extra.Code);
                 return null;
             }
@@ -929,9 +973,60 @@ internal sealed class MatchedModel
                 fields.Inputs[index] = new InputModel { Key = input.Key, Type = "formNote", NoteText = change.Text, NoteCode = change.Code };
                 return null;
             }
+            case MoveOptionToNewChild move:
+            {
+                var lists = new List<(OptionModel Option, List<OptionModel> Parent)>();
+                CollectOptionLists(fields.Inputs, lists);
+                var found = lists.FirstOrDefault(f => f.Option.Key == move.SourceKey);
+                if (found.Option is null) return null;
+                if (AllKeys(fields).Contains(move.NewKey)) return null;
+                var targetInput = fields.Inputs.FirstOrDefault(i => i.Type == "formInput");
+                if (targetInput is null) return null;
+                found.Parent.Remove(found.Option);
+                targetInput.Options.Add(new OptionModel(move.NewKey, "nv", move.Text) { Child = found.Option });
+                return ValidOptionDepths(fields) ? null : "fieldInvalid";
+            }
+            case MoveExtraToNewInput move:
+            {
+                var source = fields.Inputs.FirstOrDefault(i => i.Extra is not null);
+                if (source?.Extra is not { } extra) return null;
+                if (fields.Inputs.SelectMany(i => i.Keys()).Where(k => k != extra.Key).Contains(move.NewKey)) return null;
+                source.Extra = null;
+                fields.Inputs.Add(new InputModel { Key = move.NewKey, Label = move.Label, Name = move.Name, Extra = extra });
+                return null;
+            }
+            case WholeListWithPath path:
+            {
+                var input = fields.Inputs.FirstOrDefault(i => i.Key == path.ItemKey);
+                if (input is null) return "badPath";
+                if (input.Type != "formInput") return "unknownField";
+                input.Label = path.Label;
+                return null;
+            }
             default:
                 return "badInput";
         }
+    }
+
+    private static void CollectOptionLists(List<InputModel> inputs, List<(OptionModel Option, List<OptionModel> Parent)> found)
+    {
+        foreach (var input in inputs) CollectOptionLists(input.Options, found);
+    }
+
+    private static void CollectOptionLists(List<OptionModel> options, List<(OptionModel Option, List<OptionModel> Parent)> found)
+    {
+        foreach (var option in options)
+        {
+            found.Add((option, options));
+            CollectOptionLists(option.Options, found);
+            if (option.Child is { } child) CollectChildLists(child, found);
+        }
+    }
+
+    private static void CollectChildLists(OptionModel option, List<(OptionModel Option, List<OptionModel> Parent)> found)
+    {
+        CollectOptionLists(option.Options, found);
+        if (option.Child is { } child) CollectChildLists(child, found);
     }
 
     private string? ApplyMoveOption(FieldsModel fields, MoveOptionCase move)
@@ -1006,7 +1101,9 @@ internal sealed class MatchedModel
     }
 
     private static bool ValidOptionDepth(OptionModel option, int depth) =>
-        depth < 4 && (option.Extra is null || depth + 1 < 4) && option.Options.All(child => ValidOptionDepth(child, depth + 1));
+        depth < 4 && (option.Extra is null || depth + 1 < 4) &&
+        option.Options.All(child => ValidOptionDepth(child, depth + 1)) &&
+        (option.Child is null || ValidOptionDepth(option.Child, depth + 1));
 
     private static void CollectOptions(List<InputModel> inputs, List<(OptionModel Option, List<OptionModel> Parent)> found)
     {
@@ -1141,7 +1238,9 @@ internal sealed class MatchedModel
             var b = before[i];
             var a = after[i];
             if (b.Key != a.Key || b.Value != a.Value || (b.Extra is null) != (a.Extra is null) || b.Extra?.Key != a.Extra?.Key ||
-                b.Extra?.Code != a.Extra?.Code || HasOptionCarriage(b.Options, a.Options))
+                b.Extra?.Code != a.Extra?.Code || (b.Child is null) != (a.Child is null) ||
+                (b.Child is not null && a.Child is not null && HasOptionCarriage([b.Child], [a.Child])) ||
+                HasOptionCarriage(b.Options, a.Options))
             {
                 return true;
             }
@@ -1177,6 +1276,7 @@ internal sealed class MatchedModel
     private static OptionModel NewOptionFrom(OptionModel option) => new(option.Key, option.Value, null)
     {
         Options = [.. option.Options.Select(NewOptionFrom)],
+        Child = option.Child is null ? null : NewOptionFrom(option.Child),
         Extra = option.Extra is null ? null : new ExtraModel(option.Extra.Key, null, option.Extra.Code),
     };
 
@@ -1191,26 +1291,30 @@ internal sealed class MatchedModel
         public Dictionary<string, ChoiceModel> PriorChoices { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, ChoiceModel> AfterChoices { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, ChoiceModel> OtherChoices { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, ExtraModel> PriorExtras { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, ExtraModel> AfterExtras { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, ExtraModel> OtherExtras { get; } = new(StringComparer.Ordinal);
         public HashSet<string> Consumed { get; } = new(StringComparer.Ordinal);
 
-        public bool AfterHas(string key) => AfterInputs.ContainsKey(key) || AfterOptions.ContainsKey(key) || AfterChoices.ContainsKey(key);
+        public bool AfterHas(string key) => AfterInputs.ContainsKey(key) || AfterOptions.ContainsKey(key) || AfterChoices.ContainsKey(key) || AfterExtras.ContainsKey(key);
 
-        public bool BeforeHas(string key) => PriorInputs.ContainsKey(key) || PriorOptions.ContainsKey(key) || PriorChoices.ContainsKey(key);
+        public bool BeforeHas(string key) => PriorInputs.ContainsKey(key) || PriorOptions.ContainsKey(key) || PriorChoices.ContainsKey(key) || PriorExtras.ContainsKey(key);
 
         public CarryState(List<InputModel> before, List<InputModel> after, List<InputModel> other)
         {
-            Index(before, PriorInputs, PriorOptions, PriorChoices);
-            Index(after, AfterInputs, AfterOptions, AfterChoices);
-            Index(other, OtherInputs, OtherOptions, OtherChoices);
+            Index(before, PriorInputs, PriorOptions, PriorChoices, PriorExtras);
+            Index(after, AfterInputs, AfterOptions, AfterChoices, AfterExtras);
+            Index(other, OtherInputs, OtherOptions, OtherChoices, OtherExtras);
         }
 
         private static void Index(List<InputModel> inputs, Dictionary<string, InputModel> inputMap, Dictionary<string, OptionModel> optionMap,
-            Dictionary<string, ChoiceModel> choiceMap)
+            Dictionary<string, ChoiceModel> choiceMap, Dictionary<string, ExtraModel> extraMap)
         {
             foreach (var input in inputs)
             {
                 inputMap[input.Key] = input;
-                IndexOptions(input.Options, optionMap);
+                if (input.Extra is { } inputExtra) extraMap[inputExtra.Key] = inputExtra;
+                IndexOptions(input.Options, optionMap, extraMap);
                 foreach (var choice in input.Choices)
                 {
                     choiceMap[choice.Key] = choice;
@@ -1218,12 +1322,14 @@ internal sealed class MatchedModel
             }
         }
 
-        private static void IndexOptions(List<OptionModel> options, Dictionary<string, OptionModel> optionMap)
+        private static void IndexOptions(List<OptionModel> options, Dictionary<string, OptionModel> optionMap, Dictionary<string, ExtraModel> extraMap)
         {
             foreach (var option in options)
             {
                 optionMap[option.Key] = option;
-                IndexOptions(option.Options, optionMap);
+                if (option.Extra is { } extra) extraMap[extra.Key] = extra;
+                IndexOptions(option.Options, optionMap, extraMap);
+                if (option.Child is { } child) IndexOptions([child], optionMap, extraMap);
             }
         }
     }
@@ -1274,10 +1380,34 @@ internal sealed class MatchedModel
             }
             var copy = option.Copy();
             copy.Options = KeepLeftoverOptions(option.Options, state);
+            copy.Child = option.Child is not null &&
+                !(state.Consumed.Contains(option.Child.Key) || state.AfterHas(option.Child.Key) || state.BeforeHas(option.Child.Key))
+                ? KeepLeftoverOption(option.Child, state)
+                : null;
+            copy.Extra = option.Extra is not null &&
+                !(state.Consumed.Contains(option.Extra.Key) || state.AfterHas(option.Extra.Key) || state.BeforeHas(option.Extra.Key))
+                ? option.Extra with { }
+                : null;
             result.Add(copy);
             state.Consumed.Add(option.Key);
         }
         return result;
+    }
+
+    private static OptionModel KeepLeftoverOption(OptionModel option, CarryState state)
+    {
+        var copy = option.Copy();
+        copy.Options = KeepLeftoverOptions(option.Options, state);
+        copy.Child = option.Child is not null &&
+            !(state.Consumed.Contains(option.Child.Key) || state.AfterHas(option.Child.Key) || state.BeforeHas(option.Child.Key))
+            ? KeepLeftoverOption(option.Child, state)
+            : null;
+        copy.Extra = option.Extra is not null &&
+            !(state.Consumed.Contains(option.Extra.Key) || state.AfterHas(option.Extra.Key) || state.BeforeHas(option.Extra.Key))
+            ? option.Extra with { }
+            : null;
+        state.Consumed.Add(option.Key);
+        return copy;
     }
 
     private static List<ChoiceModel> KeepLeftoverChoices(List<ChoiceModel> choices, CarryState state)
@@ -1314,7 +1444,7 @@ internal sealed class MatchedModel
             Label = theirs?.Label,
             Name = theirs is null || old is null || old.Name != item.Name ? item.Name : theirs.Name,
             Detail = CarryDetail(old?.Detail, item.Detail, theirs?.Detail, old is not null, theirs is not null),
-            Extra = CarryExtra(old?.Extra, item.Extra, theirs?.Extra, old is not null, theirs is not null),
+            Extra = CarryExtra(old?.Extra, item.Extra, theirs?.Extra, old is not null, theirs is not null, state),
         };
         carried.Options = CarryOptions(item.Options, theirs?.Options ?? [], state);
         carried.Choices = CarryChoices(item.Choices, theirs?.Choices ?? [], state);
@@ -1330,16 +1460,7 @@ internal sealed class MatchedModel
         foreach (var item in writer)
         {
             state.Consumed.Add(item.Key);
-            var old = state.PriorOptions.GetValueOrDefault(item.Key);
-            var theirs = state.OtherOptions.GetValueOrDefault(item.Key);
-            var carried = new OptionModel(item.Key,
-                theirs is null || old is null || old.Value != item.Value ? item.Value : theirs.Value,
-                theirs?.Text)
-            {
-                Options = CarryOptions(item.Options, theirs?.Options ?? [], state),
-                Extra = CarryExtra(old?.Extra, item.Extra, theirs?.Extra, old is not null, theirs is not null),
-            };
-            result.Add(carried);
+            result.Add(CarryOption(state, item));
         }
         foreach (var theirsItem in otherParent)
         {
@@ -1347,12 +1468,24 @@ internal sealed class MatchedModel
             {
                 continue;
             }
-            var copy = theirsItem.Copy();
-            copy.Options = KeepLeftoverOptions(theirsItem.Options, state);
-            result.Add(copy);
-            state.Consumed.Add(theirsItem.Key);
+            result.Add(KeepLeftoverOption(theirsItem, state));
         }
         return result;
+    }
+
+    private static OptionModel CarryOption(CarryState state, OptionModel item)
+    {
+        state.Consumed.Add(item.Key);
+        var old = state.PriorOptions.GetValueOrDefault(item.Key);
+        var theirs = state.OtherOptions.GetValueOrDefault(item.Key);
+        return new OptionModel(item.Key,
+            theirs is null || old is null || old.Value != item.Value ? item.Value : theirs.Value,
+            theirs?.Text)
+        {
+            Options = CarryOptions(item.Options, theirs?.Options ?? [], state),
+            Child = item.Child is null ? null : CarryOption(state, item.Child),
+            Extra = CarryExtra(old?.Extra, item.Extra, theirs?.Extra, old is not null, theirs is not null, state),
+        };
     }
 
     private static List<ChoiceModel> CarryChoices(List<ChoiceModel> writer, List<ChoiceModel> otherParent, CarryState state)
@@ -1409,33 +1542,19 @@ internal sealed class MatchedModel
         return new DetailModel(beforeW.Value != afterW.Value ? afterW.Value : other.Value, other.Text);
     }
 
-    private static ExtraModel? CarryExtra(ExtraModel? beforeW, ExtraModel? afterW, ExtraModel? other, bool hadPrior, bool hasOther)
+    private static ExtraModel? CarryExtra(ExtraModel? beforeW, ExtraModel? afterW, ExtraModel? other, bool hadPrior, bool hasOther, CarryState state)
     {
-        if (!hasOther)
-        {
-            return afterW is null ? null : new ExtraModel(afterW.Key, null, afterW.Code);
-        }
-        if (!hadPrior)
-        {
-            return afterW is null ? other : new ExtraModel(afterW.Key, other?.Note, afterW.Code);
-        }
-        if (beforeW is null && afterW is null)
-        {
-            return other;
-        }
         if (afterW is null)
         {
+            if (beforeW is not null) return null;
+            if (other is not null && !state.AfterHas(other.Key) && !state.BeforeHas(other.Key)) return other with { };
             return null;
         }
-        if (beforeW is null)
-        {
-            return new ExtraModel(afterW.Key, null, afterW.Code);
-        }
-        if (other is null)
-        {
-            return null;
-        }
-        return new ExtraModel(afterW.Key, other.Note, beforeW.Code != afterW.Code ? afterW.Code : other.Code);
+        var old = state.PriorExtras.GetValueOrDefault(afterW.Key) ?? beforeW;
+        var theirs = state.OtherExtras.GetValueOrDefault(afterW.Key) ?? other;
+        if (theirs is null) return new ExtraModel(afterW.Key, null, afterW.Code);
+        var code = old is null || old.Code != afterW.Code ? afterW.Code : theirs.Code;
+        return new ExtraModel(afterW.Key, theirs.Note, code);
     }
 
     private static List<string> LostTexts(FieldsModel before, FieldsModel after) => LostTexts(before.Inputs, after.Inputs, isOther: false);
@@ -1446,12 +1565,15 @@ internal sealed class MatchedModel
     {
         var result = new Dictionary<string, object>(StringComparer.Ordinal);
         var lost = new List<string>();
+        var resultExtras = new Dictionary<string, ExtraModel>(StringComparer.Ordinal);
         void AddResultOptions(List<OptionModel> options)
         {
             foreach (var option in options)
             {
                 result[ItemId("O", option.Key, "formOption")] = option;
+                if (option.Extra is { } extra) resultExtras[extra.Key] = extra;
                 AddResultOptions(option.Options);
+                if (option.Child is { } child) AddResultOptions([child]);
             }
         }
         foreach (var input in after)
@@ -1459,6 +1581,7 @@ internal sealed class MatchedModel
             result[ItemId("I", input.Key, input.Type)] = input;
             if (input.Type == "formInput")
             {
+                if (input.Extra is { } inputExtra) resultExtras[inputExtra.Key] = inputExtra;
                 AddResultOptions(input.Options);
                 foreach (var choice in input.Choices)
                 {
@@ -1489,7 +1612,8 @@ internal sealed class MatchedModel
             {
                 if (result.TryGetValue(ItemId("O", option.Key, "formOption"), out var now) && now is OptionModel current)
                 {
-                    if (option.Extra is { Note: { Length: > 0 } note } && (current.Extra is null || (isOther && current.Extra.Note != note)))
+                    if (option.Extra is { Note: { Length: > 0 } note } &&
+                        (!resultExtras.TryGetValue(option.Extra.Key, out var nowExtra) || (isOther && nowExtra.Note != note)))
                     {
                         lost.Add(note);
                     }
@@ -1500,6 +1624,7 @@ internal sealed class MatchedModel
                     AddText(option.Extra?.Note);
                 }
                 WalkOptions(option.Options);
+                if (option.Child is { } child) WalkOptions([child]);
             }
         }
         foreach (var input in before)
@@ -1508,7 +1633,8 @@ internal sealed class MatchedModel
             {
                 if (input.Type == "formInput")
                 {
-                    if (input.Extra is { Note: { Length: > 0 } note } && (current.Extra is null || (isOther && current.Extra.Note != note)))
+                    if (input.Extra is { Note: { Length: > 0 } note } &&
+                        (!resultExtras.TryGetValue(input.Extra.Key, out var nowExtra) || (isOther && nowExtra.Note != note)))
                     {
                         lost.Add(note);
                     }
@@ -1568,6 +1694,14 @@ internal sealed class MatchedModel
             return fields.Inputs.FirstOrDefault(i => i.Type == "formInput") is { } target
                 ? new JsonObject { ["inputs[k:" + target.Key + "].options"] = StripOptionKeys(target.Options) }
                 : new JsonObject();
+        }
+        if (command is WholeListWithPath path)
+        {
+            return new JsonObject
+            {
+                ["inputs"] = StripInputKeys(fields.Inputs),
+                ["inputs[k:" + path.ItemKey + "].label"] = path.Label,
+            };
         }
         if (command is ResendKeys resend && resend.PathOnly && fields.Inputs.FirstOrDefault(i => i.Type == "formInput") is { } first)
         {
@@ -1648,6 +1782,7 @@ internal sealed class MatchedModel
             ["value"] = option.Value,
             ["text"] = option.Text,
             ["options"] = OptionsJson(option.Options),
+            ["child"] = option.Child is null ? null : OptionJson(option.Child),
             ["extra"] = ExtraJson(option.Extra),
         },
     };
@@ -1687,19 +1822,21 @@ internal sealed class MatchedModel
         };
     }
 
-    private static JsonArray StripOptionKeys(List<OptionModel> options) =>
-        new([.. options.Select(option =>
+    private static JsonObject StripOption(JsonObject option)
+    {
+        var copy = (JsonObject)option.DeepClone();
+        copy.Remove("key");
+        if (copy["fields"] is JsonObject fields)
         {
-            var item = OptionJson(option);
-            item.Remove("key");
-            var fields = item["fields"]!.AsObject();
-            fields["options"] = StripOptionKeys(option.Options);
-            if (fields["extra"] is JsonObject extra)
-            {
-                extra.Remove("key");
-            }
-            return (JsonNode)item;
-        })]);
+            if (fields["options"] is JsonArray nested) fields["options"] = StripOptionArrayKeys(nested);
+            if (fields["child"] is JsonObject child) fields["child"] = StripOption(child);
+            if (fields["extra"] is JsonObject extra) extra.Remove("key");
+        }
+        return copy;
+    }
+
+    private static JsonArray StripOptionKeys(List<OptionModel> options) =>
+        new([.. options.Select(option => (JsonNode)StripOption(OptionJson(option)))]);
 
     private static JsonArray StripInputKeys(List<InputModel> inputs) =>
         new([.. inputs.Select(input =>
@@ -1709,23 +1846,7 @@ internal sealed class MatchedModel
             {
                 if (fields["options"] is JsonArray options)
                 {
-                    fields["options"] = new JsonArray([.. options.Select(option =>
-                    {
-                        var copy = (JsonObject)option!.DeepClone();
-                        copy.Remove("key");
-                        if (copy["fields"] is JsonObject inner)
-                        {
-                            if (inner["options"] is JsonArray nested)
-                            {
-                                inner["options"] = StripOptionArrayKeys(nested);
-                            }
-                            if (inner["extra"] is JsonObject extra)
-                            {
-                                extra.Remove("key");
-                            }
-                        }
-                        return (JsonNode)copy;
-                    })]);
+                    fields["options"] = StripOptionArrayKeys(options);
                 }
                 foreach (var list in new[] { "choices", "fixed" })
                 {
@@ -1745,23 +1866,8 @@ internal sealed class MatchedModel
             return (JsonNode)item;
         })]);
 
-    private static JsonArray StripOptionArrayKeys(JsonArray options) => new([.. options.Select(option =>
-    {
-        var copy = (JsonObject)option!.DeepClone();
-        copy.Remove("key");
-        if (copy["fields"] is JsonObject fields)
-        {
-            if (fields["options"] is JsonArray nested)
-            {
-                fields["options"] = StripOptionArrayKeys(nested);
-            }
-            if (fields["extra"] is JsonObject extra)
-            {
-                extra.Remove("key");
-            }
-        }
-        return (JsonNode)copy;
-    })]);
+    private static JsonArray StripOptionArrayKeys(JsonArray options) =>
+        new([.. options.OfType<JsonObject>().Select(option => (JsonNode)StripOption(option))]);
 
     public static string Canon(JsonNode? node) => node switch
     {
