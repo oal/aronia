@@ -6,8 +6,8 @@ namespace Aronia.Forms;
 
 /// <summary>
 /// The one entry point for checking a visitor's answer to a form input: it checks a required input's answer first,
-/// then calls the input's own <see cref="IFormInput.Check"/>, and gives the finished message in the visitor's language
-/// or null when the answer is acceptable.
+/// refuses NUL and unpaired surrogates, then calls the input's own <see cref="IFormInput.Check"/>, and gives the
+/// finished message in the visitor's language or null when the answer is acceptable.
 /// </summary>
 public sealed class FormInputChecker
 {
@@ -43,7 +43,44 @@ public sealed class FormInputChecker
         {
             return context.Messages.Required;
         }
+        if (HasUnusableCharacters(answer.Values))
+        {
+            return context.Messages.InvalidCharacters;
+        }
         return input.Check(answer, context);
+    }
+
+    /// <summary>Whether any value holds NUL (U+0000) or an unpaired UTF-16 surrogate.</summary>
+    internal static bool HasUnusableCharacters(IReadOnlyList<string> values)
+    {
+        foreach (var value in values)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                continue;
+            }
+            for (var i = 0; i < value.Length; i++)
+            {
+                var c = value[i];
+                if (c == '\0')
+                {
+                    return true;
+                }
+                if (char.IsHighSurrogate(c))
+                {
+                    if (i + 1 >= value.Length || !char.IsLowSurrogate(value[i + 1]))
+                    {
+                        return true;
+                    }
+                    i++;
+                }
+                else if (char.IsLowSurrogate(c))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 }
 
@@ -288,9 +325,9 @@ internal static class FormInputRules
             ? FormMessages.Format(context.Messages.TooShort, min.Value)
             : null;
 
-    private static string? MaxLengthProblem(int? max, int defaultMax, string text, FormCheckContext context)
+    private static string? MaxLengthProblem(int? max, int hardMax, string text, FormCheckContext context)
     {
-        var limit = max is > 0 ? max.Value : defaultMax;
+        var limit = Math.Min(max is > 0 ? max.Value : hardMax, hardMax);
         return new StringInfo(text).LengthInTextElements > limit
             ? FormMessages.Format(context.Messages.TooLong, limit)
             : null;
@@ -310,7 +347,7 @@ internal static class FormInputRules
             {
                 continue;
             }
-            else if (c is ' ' or '-' or '.' or '(' or ')')
+            else if (char.IsWhiteSpace(c) || c is '/' or '.' or '(' or ')' or '-' || c is >= '\u2010' and <= '\u2013')
             {
                 continue;
             }

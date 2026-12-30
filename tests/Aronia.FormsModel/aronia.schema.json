@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:3313fe46c1430a9bce04b9834f67113fda4eec3975275d1c75de3ae7ef47ed59",
+  "hash": "sha256:d88a5fc0a68b0766acc4e610af1a511eb9b8e20945eca38d49262cd056da5ad9",
   "sites": [
     {
       "id": "main",
@@ -70,8 +70,8 @@
           "key": "successMessage",
           "kind": "text",
           "format": null,
-          "required": true,
-          "nullable": false,
+          "required": false,
+          "nullable": true,
           "localized": true,
           "default": null,
           "constraints": {},

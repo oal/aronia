@@ -130,6 +130,10 @@ public sealed class FormInputChecksTests
         var limited = new EmailInput { Label = "Email", MaxLength = 10 };
         Assert.Null(limited.Check(FormAnswer.FromText("a@b.no"), context));
         Assert.NotNull(limited.Check(FormAnswer.FromText("a@b.example"), context));
+
+        // An editor cannot widen the built-in maximum of 254.
+        var widened = new EmailInput { Label = "Email", MaxLength = 300 };
+        Assert.NotNull(widened.Check(FormAnswer.FromText(longest + "a"), context));
     }
 
     [Fact]
@@ -142,11 +146,19 @@ public sealed class FormInputChecksTests
         Assert.Null(input.Check(FormAnswer.FromText("+1 (555) 123-4567"), context));
         Assert.Null(input.Check(FormAnswer.FromText("(555) 123-4567"), context));
         Assert.Null(input.Check(FormAnswer.FromText("0047.123.456.78"), context));
+        Assert.Null(input.Check(FormAnswer.FromText("+47\u00A0123\u00A045\u00A0678"), context));
+        Assert.Null(input.Check(FormAnswer.FromText("+47\u202F123\u202F45\u202F678"), context));
+        Assert.Null(input.Check(FormAnswer.FromText("123/456/789"), context));
+        Assert.Null(input.Check(FormAnswer.FromText("123\u2010456\u2010456\u20104567"), context));
+        Assert.Null(input.Check(FormAnswer.FromText("123\u2011456\u2011456\u20114567"), context));
+        Assert.Null(input.Check(FormAnswer.FromText("123\u2012456\u2012456\u20124567"), context));
+        Assert.Null(input.Check(FormAnswer.FromText("123\u2013456\u2013456\u20134567"), context));
         Assert.Null(input.Check(FormAnswer.FromText("12345"), context));
         Assert.NotNull(input.Check(FormAnswer.FromText("1234"), context));
         Assert.NotNull(input.Check(FormAnswer.FromText("abc 12345"), context));
         Assert.NotNull(input.Check(FormAnswer.FromText("++47 12345678"), context));
         Assert.NotNull(input.Check(FormAnswer.FromText("+47 123 45 678\n"), context));
+        Assert.NotNull(input.Check(FormAnswer.FromText("+47\t123\t45\t678"), context));
         Assert.NotNull(input.Check(FormAnswer.FromText("1234567890123456"), context));
         Assert.NotNull(input.Check(FormAnswer.FromText("   "), context));
 
@@ -337,6 +349,88 @@ public sealed class FormInputChecksTests
         Assert.Equal("Dette feltet er obligatorisk.", checker.Check(input, FormAnswer.FromText(""), "nb"));
         Assert.Equal("SITE:CD:en", checker.Check(input, FormAnswer.FromText("CD"), "en"));
         Assert.Equal("SITE:CD:sv", checker.Check(input, FormAnswer.FromText("CD"), "sv"));
+    }
+
+    [Fact]
+    public void Form_messages_replace_only_literal_placeholders_and_never_throw()
+    {
+        Assert.Equal("Max {max}!", FormMessages.Format("Max {max}!", 2));
+        Assert.Equal("{1}", FormMessages.Format("{1}", 2));
+        Assert.Equal("2 and 3", FormMessages.Format("{0} and {1}", 2, 3));
+        Assert.Equal("2", FormMessages.Format("{0}", 2));
+        Assert.Equal("Count {1}", FormMessages.Format("Count {0}", "{1}"));
+        var input = new ShortTextInput { Label = "Name", MaxLength = 2 };
+        Assert.Equal("Max {max}!", input.Check(FormAnswer.FromText("abc"), Context("sv", new FormMessages { TooLong = "Max {max}!" })));
+        Assert.Equal("{1}!", input.Check(FormAnswer.FromText("abc"), Context("sv", new FormMessages { TooLong = "{1}!" })));
+        Assert.Equal("Max 2!", input.Check(FormAnswer.FromText("abc"), Context("sv", new FormMessages { TooLong = "Max {0}!" })));
+    }
+
+    [Fact]
+    public void Add_messages_refuses_null_blank_and_unavailable_placeholders()
+    {
+        var options = new FormsOptions();
+        Assert.Throws<ArgumentNullException>(() => options.AddMessages("sv", null!));
+        var blank = Assert.Throws<ArgumentException>(() => options.AddMessages("sv", new FormMessages { Required = " " }));
+        Assert.Contains("sv", blank.Message, StringComparison.Ordinal);
+        Assert.Contains("Required", blank.Message, StringComparison.Ordinal);
+        var nullText = Assert.Throws<ArgumentException>(() => options.AddMessages("sv", new FormMessages { Required = null! }));
+        Assert.Contains("sv", nullText.Message, StringComparison.Ordinal);
+        Assert.Contains("Required", nullText.Message, StringComparison.Ordinal);
+        var unknown = Assert.Throws<ArgumentException>(() => options.AddMessages("sv", new FormMessages { TooLong = "Max {max}!" }));
+        Assert.Contains("sv", unknown.Message, StringComparison.Ordinal);
+        Assert.Contains("TooLong", unknown.Message, StringComparison.Ordinal);
+        Assert.Contains("{max}", unknown.Message, StringComparison.Ordinal);
+        var tooMany = Assert.Throws<ArgumentException>(() => options.AddMessages("sv", new FormMessages { TooLong = "{1} too long" }));
+        Assert.Contains("sv", tooMany.Message, StringComparison.Ordinal);
+        Assert.Contains("TooLong", tooMany.Message, StringComparison.Ordinal);
+        Assert.Contains("{1}", tooMany.Message, StringComparison.Ordinal);
+        var none = Assert.Throws<ArgumentException>(() => options.AddMessages("sv", new FormMessages { Required = "{0}" }));
+        Assert.Contains("sv", none.Message, StringComparison.Ordinal);
+        Assert.Contains("Required", none.Message, StringComparison.Ordinal);
+        var valid = new FormsOptions()
+            .AddMessages("sv", new FormMessages { TooLong = "Max {0}!", NumberRange = "{1} to {0}" });
+        var registry = new FormMessagesRegistry(valid);
+        Assert.Equal("Max {0}!", registry.For("sv").TooLong);
+        Assert.Equal("Max 2!", FormMessages.Format(registry.For("sv").TooLong, 2));
+        Assert.Equal("10 to 1", FormMessages.Format(registry.For("sv").NumberRange, 1, 10));
+    }
+
+    [Fact]
+    public void Invalid_characters_are_refused_for_every_input_before_its_own_check()
+    {
+        var checker = new FormInputChecker();
+        IFormInput[] inputs =
+        [
+            new ShortTextInput { Label = "Short" },
+            new LongTextInput { Label = "Long" },
+            new EmailInput { Label = "Email" },
+            new PhoneInput { Label = "Phone" },
+            new NumberInput { Label = "Number" },
+            new DateInput { Label = "Date" },
+            new ChoiceInput { Label = "Choice", Options = Options(("a", "A")) },
+            new MultipleChoiceInput { Label = "Choices", Options = Options(("a", "A")) },
+            new CheckboxInput { Label = "Checkbox" },
+            new RichTextInput { Text = RichText.Empty },
+            new SiteInput(),
+        ];
+        foreach (var input in inputs)
+        {
+            Assert.Equal(FormMessages.English.InvalidCharacters, checker.Check(input, FormAnswer.FromText("a\0b"), "en"));
+            Assert.Equal(FormMessages.English.InvalidCharacters, checker.Check(input, FormAnswer.FromText("\uD800"), "en"));
+            Assert.Equal(FormMessages.English.InvalidCharacters, checker.Check(input, FormAnswer.FromText("\uDC00"), "en"));
+            Assert.Equal(FormMessages.Norwegian.InvalidCharacters, checker.Check(input, FormAnswer.FromValues("ok", "x\0"), "nb"));
+            Assert.Equal(FormMessages.English.InvalidCharacters, checker.Check(input, FormAnswer.FromText("x\uD83D"), "en"));
+        }
+        // A valid surrogate pair is not unpaired, and the input's own check then runs.
+        Assert.Null(checker.Check(new ShortTextInput { Label = "Short" }, FormAnswer.FromText("😀"), "en"));
+        Assert.Equal("SITE:x:en", checker.Check(new SiteInput(), FormAnswer.FromText("x"), "en"));
+    }
+
+    [Fact]
+    public void Form_messages_have_the_sent_text()
+    {
+        Assert.Equal("Thank you. Your answers have been sent.", FormMessages.English.Sent);
+        Assert.Equal("Takk. Svarene dine er sendt.", FormMessages.Norwegian.Sent);
     }
 
     private sealed record SiteInput : IFormInput

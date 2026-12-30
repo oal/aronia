@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Aronia.Hosting;
 using Aronia.Operations.Users;
 using Aronia.Schema;
 using Aronia.Webhooks;
@@ -10,7 +12,8 @@ namespace Aronia.Forms;
 /// <summary>
 /// The visitor's messages one form uses. English and Norwegian are built in as <see cref="English"/> and
 /// <see cref="Norwegian"/>; a site adds another language through <see cref="FormsOptions.AddMessages"/>.
-/// Properties with limits take <c>{0}</c> and <c>{1}</c> as format placeholders.
+/// Properties with limits take <c>{0}</c> and <c>{1}</c> as placeholders, and only those literal placeholders are
+/// replaced.
 /// </summary>
 public sealed record FormMessages
 {
@@ -56,6 +59,12 @@ public sealed record FormMessages
 
     public string Checkbox { get; init; } = "You must tick this box.";
 
+    /// <summary>The visitor's message after a submission was sent, used when no page after sending is live.</summary>
+    public string Sent { get; init; } = "Thank you. Your answers have been sent.";
+
+    /// <summary>The message for a text with NUL or an unpaired surrogate.</summary>
+    public string InvalidCharacters { get; init; } = "This text has characters that can't be used.";
+
     /// <summary>The built-in English messages.</summary>
     public static FormMessages English { get; } = new();
 
@@ -81,10 +90,86 @@ public sealed record FormMessages
         TooFewChoices = "Velg minst {0}.",
         TooManyChoices = "Velg høyst {0}.",
         Checkbox = "Du må krysse av dette feltet.",
+        Sent = "Takk. Svarene dine er sendt.",
+        InvalidCharacters = "Denne teksten har tegn som ikke kan brukes.",
     };
 
-    internal static string Format(string template, params object?[] args) =>
-        args.Length == 0 ? template : string.Format(CultureInfo.InvariantCulture, template, args);
+    /// <summary>Replaces only the literal <c>{0}</c> and <c>{1}</c> placeholders, leaving other braces and extra placeholders alone.</summary>
+    internal static string Format(string template, params object?[] args)
+    {
+        if (args.Length == 0 || string.IsNullOrEmpty(template))
+        {
+            return template;
+        }
+        var result = new StringBuilder(template.Length + 8);
+        for (var i = 0; i < template.Length; i++)
+        {
+            if (template[i] == '{' && i + 2 < template.Length && template[i + 2] == '}' && template[i + 1] is >= '0' and <= '9')
+            {
+                var index = template[i + 1] - '0';
+                if (index < args.Length)
+                {
+                    result.Append(Convert.ToString(args[index], CultureInfo.InvariantCulture));
+                    i += 2;
+                    continue;
+                }
+            }
+            result.Append(template[i]);
+        }
+        return result.ToString();
+    }
+
+    /// <summary>Every message property with its text and how many placeholders it accepts.</summary>
+    internal IEnumerable<(string Name, string? Text, int Placeholders)> Fields()
+    {
+        yield return (nameof(Required), Required, 0);
+        yield return (nameof(OneValue), OneValue, 0);
+        yield return (nameof(TooShort), TooShort, 1);
+        yield return (nameof(TooLong), TooLong, 1);
+        yield return (nameof(Email), Email, 0);
+        yield return (nameof(Phone), Phone, 0);
+        yield return (nameof(Number), Number, 0);
+        yield return (nameof(NumberRange), NumberRange, 2);
+        yield return (nameof(NumberMin), NumberMin, 1);
+        yield return (nameof(NumberMax), NumberMax, 1);
+        yield return (nameof(Date), Date, 0);
+        yield return (nameof(DateRange), DateRange, 2);
+        yield return (nameof(DateMin), DateMin, 1);
+        yield return (nameof(DateMax), DateMax, 1);
+        yield return (nameof(Choice), Choice, 0);
+        yield return (nameof(Choices), Choices, 0);
+        yield return (nameof(TooFewChoices), TooFewChoices, 1);
+        yield return (nameof(TooManyChoices), TooManyChoices, 1);
+        yield return (nameof(Checkbox), Checkbox, 0);
+        yield return (nameof(Sent), Sent, 0);
+        yield return (nameof(InvalidCharacters), InvalidCharacters, 0);
+    }
+
+    /// <summary>The first placeholder in a template that the message doesn't accept, or null.</summary>
+    internal static string? PlaceholderProblem(string text, int placeholders)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] != '{')
+            {
+                continue;
+            }
+            var end = text.IndexOf('}', i + 1);
+            if (end < 0)
+            {
+                return text[i..];
+            }
+            var token = text[i..(end + 1)];
+            var allowed = token.Length == 3 && token[0] == '{' && token[2] == '}'
+                && token[1] is >= '0' and <= '9' && token[1] - '0' < placeholders;
+            if (!allowed)
+            {
+                return token;
+            }
+            i = end;
+        }
+        return null;
+    }
 }
 
 /// <summary>
@@ -128,13 +213,28 @@ public sealed class FormsOptions
 
     /// <summary>
     /// Adds the messages for a language, such as <c>sv</c> or <c>pt-BR</c>. An unknown language falls back to
-    /// English. A language added here wins over the built-in English and Norwegian.
+    /// English. A language added here wins over the built-in English and Norwegian. A message that is null or blank,
+    /// or a placeholder the message doesn't have, is refused.
     /// </summary>
     public FormsOptions AddMessages(string locale, FormMessages messages)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(locale);
         ArgumentNullException.ThrowIfNull(messages);
-        _messages[locale.Trim()] = messages;
+        var language = locale.Trim();
+        foreach (var (name, text, placeholders) in messages.Fields())
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                throw new ArgumentException($"The form messages for '{language}' have no text for the message {name}.", nameof(messages));
+            }
+            if (FormMessages.PlaceholderProblem(text, placeholders) is { } token)
+            {
+                throw new ArgumentException(
+                    $"The form messages for '{language}' use the placeholder '{token}' in the message {name} (\"{text}\"), which it doesn't have.",
+                    nameof(messages));
+            }
+        }
+        _messages[language] = messages;
         return this;
     }
 }
@@ -217,21 +317,57 @@ public sealed class FormMessagesRegistry
 }
 
 /// <summary>
-/// Warns at startup for each locale of the host's sites that has no messages, so a site knows its visitors get
-/// English instead.
+/// Checks the forms model at startup and warns for each locale of the host's sites that has no messages.
 /// </summary>
 internal sealed partial class FormMessagesStartup(FormMessagesRegistry messages, SchemaRegistry schema, ILogger<FormMessagesStartup> logger) : IAroniaStartupTask
 {
     public Task RunAsync(CancellationToken cancellationToken)
     {
-        Warn();
+        Start();
         return Task.CompletedTask;
     }
 
     public Task RunSiteOnlyAsync(CancellationToken cancellationToken)
     {
-        Warn();
+        Start();
         return Task.CompletedTask;
+    }
+
+    private void Start()
+    {
+        CheckInputSchema(schema.CodeSchema);
+        Warn();
+    }
+
+    /// <summary>
+    /// A site's own input is an item of a matched list, so its Required and Name are per language unless they are
+    /// marked [Invariant]. Refuse to start when the schema has one without it.
+    /// </summary>
+    internal static void CheckInputSchema(ContentSchema schema)
+    {
+        var inputs = schema.FindType("form")?.FindField("inputs");
+        if (inputs is null)
+        {
+            return;
+        }
+        foreach (var key in inputs.Components)
+        {
+            var type = schema.FindType(key);
+            if (type is null)
+            {
+                continue;
+            }
+            foreach (var fieldKey in new[] { "required", "name" })
+            {
+                if (type.FindField(fieldKey) is not { MatchedInvariant: false })
+                {
+                    continue;
+                }
+                var property = fieldKey == "required" ? "Required" : "Name";
+                throw new AroniaStartupException(
+                    $"Aronia.Forms: the input type '{type.Manifest.Name}' (key '{type.Key}') has the property '{property}' ({fieldKey}) without [Invariant]. Add [Invariant] to {type.Manifest.Name}.{property} so it is the same in every language.");
+            }
+        }
     }
 
     private void Warn()
