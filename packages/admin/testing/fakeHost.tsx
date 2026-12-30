@@ -42,6 +42,12 @@ export type TurnStep = { event: string; data: Json } | { wait: Promise<unknown> 
  */
 export type Answer = { status: number; body: Json; headers?: { [name: string]: string } } | { status: 200; events: readonly TurnStep[]; body?: never } | { status: 200; file: string; body?: never } | undefined;
 
+/** `entries.find`'s and `entries.search`'s `q` in the easy cases: every word somewhere in the text, in any order. */
+export const hasWords = (text: string | null | undefined, q: string): boolean => {
+  const within = (text ?? "").toLowerCase();
+  return q.toLowerCase().split(/\s+/).every((word) => within.includes(word));
+};
+
 /** Answers a call, now or later (a promise lets a test hold a response back). */
 export type Handler = (call: Call) => Answer | Promise<Answer>;
 

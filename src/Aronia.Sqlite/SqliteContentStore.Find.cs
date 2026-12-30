@@ -96,10 +96,13 @@ internal sealed partial class SqliteContentStore
         var titleKeysParam = title && changeset is not null ? Param(Sql.Text(titleKeysJson)) : null;
         var direction = query.Descending ? "DESC" : "ASC";
         var limit = Param(Sql.Int(query.Limit));
+        // The entries the search index finds, read once: the walk asks this list, not the index for each row.
+        var worded = Session.Read(db => SearchSql.Worded(db, query, Param), ct);
 
         // The filters both kinds of rows share, on the entry's columns under an alias.
         string Entry(string row)
         {
+            var id = row == "e" ? "e.id" : $"{row}.entry_id";
             var conditions = new List<string> { $"{row}.lifecycle = {Param(Sql.Text(query.Deleted ? "deleted" : "active"))}" };
             if (query.Types is { } types)
             {
@@ -115,11 +118,11 @@ internal sealed partial class SqliteContentStore
             }
             if (query.Under is not null)
             {
-                conditions.Add($"{(row == "e" ? "e.id" : $"{row}.entry_id")} IN (SELECT u.entry_id FROM under u)");
+                conditions.Add($"{id} IN (SELECT u.entry_id FROM under u)");
             }
             if (query.PublishUntilFailed is { } failed)
             {
-                conditions.Add($"{(failed ? "" : "NOT ")}EXISTS (SELECT 1 FROM parts fp WHERE fp.entry_id = {row}.entry_id AND fp.publish_until IS NOT NULL AND fp.publish_until_failure IS NOT NULL)");
+                conditions.Add($"{(failed ? "" : "NOT ")}EXISTS (SELECT 1 FROM parts fp WHERE fp.entry_id = {id} AND fp.publish_until IS NOT NULL AND fp.publish_until_failure IS NOT NULL)");
             }
             return string.Join(" AND ", conditions);
         }
@@ -131,12 +134,14 @@ internal sealed partial class SqliteContentStore
             }
             // One parameter for all of them: a condition for each would make an expression deeper than SQLite takes.
             var list = Param(Sql.TextArray(patterns));
-            string Like(string text) => $"EXISTS (SELECT 1 FROM json_each({list}) tp WHERE fold({text}) LIKE fold(tp.value) ESCAPE '\\')";
+            string Like(string text) => query.EveryPattern
+                ? $"NOT EXISTS (SELECT 1 FROM json_each({list}) tp WHERE coalesce(fold({text}) NOT LIKE fold(tp.value) ESCAPE '\\', true))"
+                : $"EXISTS (SELECT 1 FROM json_each({list}) tp WHERE fold({text}) LIKE fold(tp.value) ESCAPE '\\')";
             var sharedLayer = Param(Sql.Uuid(SharedLayer));
             var directLayer = changeset ?? sharedLayer;
             const string title = "coalesce(d.head -> 'sys' ->> 'title', '')";
             return $"""
-                (EXISTS (SELECT 1 FROM draft_documents d
+                ({(worded is null ? "" : $"{id} IN (SELECT w.entry_id FROM worded w) OR ")}EXISTS (SELECT 1 FROM draft_documents d
                          WHERE d.entry_id = {id} AND d.layer_id = {directLayer} AND NOT d.tombstone AND {Like(title)})
                  OR EXISTS (SELECT 1 FROM published_documents d
                             WHERE d.entry_id = {id} AND {Like(title)}
@@ -264,7 +269,8 @@ internal sealed partial class SqliteContentStore
         }
         return await ListAsync(
             $"""
-            WITH {ofScheduled}
+            WITH {(worded is null ? "" : $"worded AS MATERIALIZED ({worded}),")}
+            {ofScheduled}
             {ofParent}
             {with}
             page AS ({page})

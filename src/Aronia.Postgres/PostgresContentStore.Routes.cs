@@ -198,8 +198,8 @@ internal sealed partial class PostgresContentStore
         """;
 
     /// <summary>Whether a part the changeset drafts of an entry is titled so (<c>$4</c>) without a draft document there: as draft documents are matched, in any of its locales.</summary>
-    private static readonly string FindUnprojectedMatch = $"""
-        EXISTS (SELECT 1 FROM drafts ud WHERE ud.entry_id = e.id AND ud.changeset_id = $5 AND ({FindUnprojectedTitle("ud.locale")}) ILIKE ANY ($4))
+    private static string FindUnprojectedMatch(EntryFindQuery query) => $"""
+        EXISTS (SELECT 1 FROM drafts ud WHERE ud.entry_id = e.id AND ud.changeset_id = $5 AND ({FindUnprojectedTitle("ud.locale")}) ILIKE {(query.EveryPattern ? "ALL" : "ANY")} ($4))
         """;
 
     /// <summary>
@@ -252,19 +252,22 @@ internal sealed partial class PostgresContentStore
     /// A title text is looked for in the documents titles are read from (<see cref="FindTitleKey"/>). What is asked about a document names
     /// that document's entry, never <paramref name="id"/>: Postgres can then hash the documents once instead of looking them up for each entry.
     /// </summary>
-    private static string FindContentFilters(string id, bool editedBy = true, string unprojected = "false", bool? publishUntilFailed = null) => $"""
-        AND ($4::text[] IS NULL
+    private static string FindContentFilters(EntryFindQuery query, string id, bool editedBy = true, string unprojected = "false")
+    {
+        var some = query.EveryPattern ? "ALL" : "ANY";
+        return $"""
+        AND ($4::text[] IS NULL{(query.Words is null ? "" : $" OR {id} IN (SELECT w.entry_id FROM worded w)")}
              OR EXISTS (SELECT 1 FROM draft_documents d
                         WHERE d.entry_id = {id} AND d.layer_id = coalesce($5, $21) AND NOT d.tombstone
-                          AND coalesce(d.head -> 'sys' ->> 'title', '') ILIKE ANY ($4))
+                          AND coalesce(d.head -> 'sys' ->> 'title', '') ILIKE {some} ($4))
              OR EXISTS (SELECT 1 FROM published_documents d
                         WHERE d.entry_id = {id}
-                          AND coalesce(d.head -> 'sys' ->> 'title', '') ILIKE ANY ($4)
+                          AND coalesce(d.head -> 'sys' ->> 'title', '') ILIKE {some} ($4)
                           AND NOT EXISTS (SELECT 1 FROM draft_documents x
                                           WHERE x.entry_id = d.entry_id AND x.layer_id = coalesce($5, $21) AND x.locale = d.locale AND NOT x.tombstone))
              OR EXISTS (SELECT 1 FROM draft_documents d
                         WHERE d.entry_id = {id} AND d.layer_id = $21 AND NOT d.tombstone AND {FindReadsShared("d.entry_id")}
-                          AND coalesce(d.head -> 'sys' ->> 'title', '') ILIKE ANY ($4)
+                          AND coalesce(d.head -> 'sys' ->> 'title', '') ILIKE {some} ($4)
                           AND NOT EXISTS (SELECT 1 FROM draft_documents x
                                           WHERE x.entry_id = d.entry_id AND x.layer_id = $5 AND x.locale = d.locale AND NOT x.tombstone)
                           AND NOT EXISTS (SELECT 1 FROM published_documents x WHERE x.entry_id = d.entry_id AND x.locale = d.locale))
@@ -284,11 +287,12 @@ internal sealed partial class PostgresContentStore
                           AND lower((CASE WHEN sd.entry_id IS NOT NULL THEN sd.data
                                           WHEN d.entry_id IS NOT NULL AND (v.id IS NULL OR bf.key = ANY (d.changed_fields)) THEN d.data ELSE v.data END)
                                     -> bf.key ->> 'mediaType') LIKE $12))
-        {(publishUntilFailed is null ? "" : $"""
-        AND {(publishUntilFailed == true ? "" : "NOT ")}EXISTS (SELECT 1 FROM parts p
+        {(query.PublishUntilFailed is null ? "" : $"""
+        AND {(query.PublishUntilFailed == true ? "" : "NOT ")}EXISTS (SELECT 1 FROM parts p
                     WHERE p.entry_id = {id} AND p.publish_until IS NOT NULL AND p.publish_until_failure IS NOT NULL)
         """)}
         """;
+    }
 
     /// <summary>The earliest publish of a scheduled changeset that changes the entry <paramref name="entry"/>.</summary>
     private static string FindScheduledAt(string entry) => $"""
@@ -419,6 +423,11 @@ internal sealed partial class PostgresContentStore
             parameters.Add(Sql.Uuid(under.Parent));
             parameters.Add(Sql.Text(under.Site));
         }
+        if (query.Words is { } words)
+        {
+            parameters.Add(Sql.Text(words.Text));
+            parameters.AddRange(words.Locales.Select(l => Sql.Text(l)));
+        }
         return [.. parameters];
     }
 
@@ -456,6 +465,35 @@ internal sealed partial class PostgresContentStore
     }
 
     /// <summary>
+    /// The entries entries.search finds for <see cref="EntryFindQuery.Words"/> in the layer, all of them: the page's own filters and sort
+    /// choose among them. Read once, by the text index, so that the walk asks a hashed list and not the index for each row.
+    /// </summary>
+    private static string WordedCte(EntryFindQuery query)
+    {
+        if (query.Words is not { } words)
+        {
+            return "";
+        }
+        // After FindParameters' own (the title sort has one more, a parent asked for two).
+        var text = (query.Sort == EntrySorts.Title ? 27 : 26) + (query.Under is null ? 0 : 2);
+        var only = (query.Types is null ? "" : " AND s.type = ANY ($1)") + (query.ReadableSites is null ? "" : " AND (s.site_id IS NULL OR s.site_id = ANY ($23))");
+        var (layer, shared) = query.Changeset is null ? ("$21", null) : ("$5", "$21");
+        var sides = words.Locales.SelectMany((_, i) => SearchSides(layer, shared).Select(side =>
+        {
+            var code = $"${text + 1 + i}";
+            var matches = $"FROM {side.From} WHERE s.locale = {code} AND s.tsv @@ websearch_to_tsquery({SearchSql.Config(code)}, ${text}){only}";
+            // Every match is read here, not the newest as in entries.search: taking the layer's drafts away as a set costs less than
+            // looking one up for each match, and sorts them where work_mem is too small to hash them.
+            return side.Drafted ? $"SELECT s.entry_id {matches} AND {side.Where}" : $"""
+                SELECT x.entry_id FROM (
+                    SELECT s.entry_id, s.locale, s.site_id {matches}
+                    EXCEPT SELECT dd.entry_id, dd.locale, dd.site_id FROM draft_documents dd WHERE dd.layer_id = {layer}) x
+                """;
+        }));
+        return $"worded AS MATERIALIZED ({string.Join("\nUNION ALL\n", sides)}),\n";
+    }
+
+    /// <summary>
     /// The walk over entries: newest or oldest first (entries_created), with sort keys computed per entry. Sorted by last
     /// edit or title it walks only a changeset's own entries (<see cref="FindByKeysSql"/>); tests compare that walk with
     /// this one over every entry.
@@ -466,7 +504,7 @@ internal sealed partial class PostgresContentStore
         var direction = query.Descending ? "DESC" : "ASC";
         var nulls = title ? " NULLS LAST" : "";
         return $"""
-            WITH {(title ? TitleKeysCte : "")}{UnderCte(query)}page AS (
+            WITH {(title ? TitleKeysCte : "")}{UnderCte(query)}{WordedCte(query)}page AS (
                 {FindWalk(query, query.Under is null ? "entries e" : "under u JOIN entries e ON e.id = u.entry_id", "e.id, e.created_at, e.created_by")}
             )
             SELECT page.id, page.created_at, coalesce(le.at, page.created_at), coalesce(le.by, page.created_by)::text,
@@ -517,7 +555,7 @@ internal sealed partial class PostgresContentStore
                               WHERE d.entry_id = e.id AND c.state = 'scheduled' AND ($7::text IS NULL OR d.locale IN ($7, '')))
                    OR EXISTS (SELECT 1 FROM changes ch JOIN changesets c ON c.id = ch.changeset_id
                               WHERE ch.entry_id = e.id AND c.state = 'scheduled' AND ($7::text IS NULL OR ch.locale IS NULL OR ch.locale = $7)))
-              {FindContentFilters("e.id", unprojected: FindUnprojectedMatch, publishUntilFailed: query.PublishUntilFailed)}
+              {FindContentFilters(query, "e.id", unprojected: FindUnprojectedMatch(query))}
               AND {position}
             ORDER BY {key} {direction}{nulls}, e.id {direction}
             LIMIT $16
@@ -606,7 +644,7 @@ internal sealed partial class PostgresContentStore
         }
         // The editor's rows are who last wrote each part in the view: the same rule as the editedBy filter over entries,
         // which isn't checked again here (the changeset's own entries, walked apart, check it).
-        var where = string.Join(" AND ", conditions) + "\n" + FindContentFilters("k.entry_id", editedBy: !byEditor, publishUntilFailed: query.PublishUntilFailed);
+        var where = string.Join(" AND ", conditions) + "\n" + FindContentFilters(query, "k.entry_id", editedBy: !byEditor);
 
         // Scheduled: the entries scheduled changesets change (few), each looked up in the keys (OFFSET 0 keeps the lateral).
         // Under a page: the section's pages, looked up the same way, so a page costs the section and never the type.
@@ -633,7 +671,7 @@ internal sealed partial class PostgresContentStore
                   UNION SELECT e.id FROM entries e WHERE e.created_in = $5
               ),
               """
-            : "") + (title ? TitleKeysCte : "") + UnderCte(query);
+            : "") + (title ? TitleKeysCte : "") + UnderCte(query) + WordedCte(query);
 
         string Part(string column, string position) => $"""
             (SELECT {(anyLocale || byEditor ? $"DISTINCT ON ({column}, k.entry_id) " : "")}k.entry_id AS id, {column} AS sort_key
