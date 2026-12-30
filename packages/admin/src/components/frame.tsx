@@ -6,6 +6,9 @@ import { createPortal } from "react-dom";
 import type { PanelTab } from "../model/panel.js";
 import type { SectionPath } from "./sections.js";
 
+/** From this width the panel stands beside the page; below it, it lies over the page. */
+export const PANEL_BESIDE = "(min-width: 1180px)";
+
 /** A step of the bar's address: a section to go back to, or (the last) the page itself. */
 export interface Crumb {
   label: string;

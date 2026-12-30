@@ -18,11 +18,13 @@ export interface ListPanelProps {
   onClear: () => void;
   /** How many the list shows, said as it changes; null while it is read. */
   count: string | null;
+  /** A panel with nothing else in it (the asset picker's): no way back to the site's pages. */
+  alone?: boolean;
   children: ReactNode;
 }
 
 /** The filters of the list on the stage, drawn in the panel while its page shows. */
-export function ListPanel({ name, active, onClear, count, children }: ListPanelProps) {
+export function ListPanel({ name, active, onClear, count, alone = false, children }: ListPanelProps) {
   const { t } = useI18n();
   const panel = useLentPanel("site");
   const { take, taken } = panel;
@@ -46,16 +48,18 @@ export function ListPanel({ name, active, onClear, count, children }: ListPanelP
     <PanelSlot place="site">
       {taken ? (
         <section className="list-panel" aria-labelledby={TITLE} data-testid="list-panel">
-          <AriaButton
-            className="nav-link list-panel-back"
-            onPress={() => {
-              back.current = true;
-              take(false);
-            }}
-          >
-            <Icon name="arrowLeft" />
-            <span>{t("content.tree.label")}</span>
-          </AriaButton>
+          {alone ? null : (
+            <AriaButton
+              className="nav-link list-panel-back"
+              onPress={() => {
+                back.current = true;
+                take(false);
+              }}
+            >
+              <Icon name="arrowLeft" />
+              <span>{t("content.tree.label")}</span>
+            </AriaButton>
+          )}
           <h2 id={TITLE} className="list-panel-title" tabIndex={-1}>
             {name}
           </h2>

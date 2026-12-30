@@ -327,6 +327,7 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
 - **The entry on the stage** (`editor/EditorStage.tsx`, `EditorDrawer.tsx`, `EditorBar.tsx`): the page fills the window down to the
   bar, with no border, header or toolbar. `data-stage` says what is there:
   - **page**: the site's own page on `--canvas`.
+  - **file**: an asset's file on `--canvas`, as large as fits, its focal point's controls under it.
   - **document**: write mode on `--surface`, centred, with lines of at most 640 px and text of 1.125rem.
   - **form**: a centred column of 780 px (1080 px beside another language) under the page's `h1`.
 - **The drawer** (`.editor-drawer`) is `clamp(380px, 36%, 460px)` on `--surface` with a hairline, beside the stage from 821 px and over it
@@ -437,6 +438,11 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   `--accent-solid` is for what is on the stage. The other filters are selects and check boxes as wide as the panel.
 - **Under them** is how many the list shows, a live region, and Clear filters while one is set.
 - **Over the page**, Show the list sticks to the panel's foot. On the stage, a secondary **Filters** button with the number set shows whenever the panel doesn't have them.
+
+### The asset library and its picker
+- **Cards** (`.asset-card`) are 196 px or wider, two in a row on a phone: the thumbnail at 4:3, the name, the file's facts, the status. Grid or list is an icon pair at the head's end.
+- **The picker** (`.asset-picker`) covers the window with the library, its filters and a bar of its own: what the asset is for over what is chosen, Upload, Cancel, and **Use picture** as the
+  one filled button. A chosen card has a 2 px `--accent` line and its text on `--accent-soft`. On a phone the bar's words are over its buttons.
 
 ### Inputs / Fields
 - **Style:** 40 px, 6 px, 1 px `--control-border`, white, 16 px text; label 15 px/600 above, description in `--text-2`,

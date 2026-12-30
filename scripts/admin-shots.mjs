@@ -666,7 +666,7 @@ export async function sectionsTour({ browser, host, storageState, out, dev, open
       if (shot.picker) {
         await formReady(page);
         await page.locator('[data-path="hero"]').getByRole("button", { name: shot.picker[v.lang] }).click();
-        await page.getByTestId("entry-picker").getByTestId("picker-grid").waitFor({ timeout: 15_000 }).catch(() => fail(`${label}: the asset picker's grid didn't show`));
+        await page.getByTestId("entry-picker").getByTestId("asset-grid").waitFor({ timeout: 15_000 }).catch(() => fail(`${label}: the asset picker's grid didn't show`));
       }
       await page.waitForLoadState("networkidle").catch(() => {});
       await page.waitForTimeout(300);
@@ -3962,8 +3962,8 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   const olaToken = await sessionToken(freshPage);
   const asOla = caller(host, olaToken);
   await fresh.close();
-  const open = async ({ lang = "en", theme = "light", device = "desktop", working = null } = {}) => {
-    const context = await browser.newContext({ ...VIEWPORTS[device], colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
+  const open = async ({ lang = "en", theme = "light", device = "desktop", working = null, viewport = null } = {}) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], ...(viewport ? { viewport } : {}), colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
     await watch(context);
     if (working) await context.addInitScript((id) => sessionStorage.setItem("aronia:working-in", id), working);
     const page = await context.newPage();
@@ -4024,8 +4024,11 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   // 1. The library, English, light: the unpublished image among the published ones, a thumbnail cropped at its focal point.
   const a = await open();
   await library(a.page);
+  // The library's filters have the place of the site's pages, where Media is marked.
+  await a.page.getByRole("button", { name: "The site's pages" }).click();
   const also = a.page.getByTestId("also-on-site");
   if ((await also.getByRole("link", { name: "Media" }).getAttribute("aria-current")) !== "page") fail("Media isn't marked in the panel in the library");
+  await a.page.getByTestId("list-filters-back").click();
   const draftCard = a.page.getByTestId("asset-card").filter({ hasText: "The new greenhouse (not published yet)" });
   await draftCard.getByText("Draft", { exact: true }).waitFor({ timeout: 10_000 }).catch(() => fail("the unpublished image doesn't say it is a draft"));
   if (!(await draftCard.locator("img").getAttribute("src"))?.startsWith("data:image/")) fail("the unpublished image's thumbnail isn't a data URL");
@@ -4179,16 +4182,41 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await formReady(f.page);
   await f.page.locator('[data-path="hero"]').getByRole("button", { name: "Choose from the library…" }).click();
   const picker = f.page.getByTestId("entry-picker");
-  await picker.getByTestId("picker-grid").waitFor({ timeout: 15_000 });
-  await until("the picker's thumbnails didn't load", async () => (await picker.locator(".picker-tile img").count()) >= 4);
-  await picker.locator(".picker-tile img").first().evaluate((img) => img.decode().catch(() => {}));
-  if (!(await picker.getByTestId("picker-upload").isVisible())) fail("the asset picker has no Upload");
+  await picker.getByTestId("asset-grid").waitFor({ timeout: 15_000 });
+  await until("the picker's thumbnails didn't load", async () => (await picker.locator(".asset-card img").count()) >= 4);
+  await picker.locator(".asset-card img").first().evaluate((img) => img.decode().catch(() => {}));
+  if (!(await picker.getByTestId("asset-upload").isVisible())) fail("the asset picker has no Upload");
   if (await picker.getByTestId("picker-create").count()) fail("the asset picker offers Create new");
   await check(f.page, f.errors, "asset picker (en, light, desktop)");
+  // Use picture waits for a choice, and the bar says what is chosen. The form behind keeps what it has.
+  const usePicture = picker.getByRole("button", { name: "Use picture" });
+  if (await usePicture.isEnabled()) fail("Use picture can be pressed with nothing chosen");
+  await picker.getByTestId("asset-search").fill("blossom");
+  await until("searching in the picker didn't narrow it to the apple blossom", async () => (await picker.getByTestId("asset-card").count()) === 1);
+  await picker.getByTestId("asset-card").first().click();
+  await picker.getByTestId("picker-chosen").filter({ hasText: "Apple blossom" }).waitFor({ timeout: 5_000 }).catch(() => fail("the bar doesn't say which picture is chosen"));
+  await check(f.page, f.errors, "asset picker with a choice (en, light, desktop)");
   await shoot(f.page, "picker-en-light-desktop");
-  await picker.getByRole("button", { name: "Cancel" }).click();
+  await usePicture.click();
+  await picker.waitFor({ state: "detached", timeout: 5_000 });
+  await f.page.locator('[data-path="hero"] .ref-title', { hasText: "Apple blossom" }).waitFor({ timeout: 10_000 }).catch(() => fail("Use picture didn't put the picture in the field"));
+  await f.page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 }).catch(() => fail("the chosen picture wasn't saved"));
+  // A phone in Norwegian and dark: the pictures first, the filters over them, and the bar's buttons within the window.
+  const small = await open({ lang: "nb", theme: "dark", viewport: { width: 320, height: 640 } });
+  await small.page.goto(`${host}/admin/entries/${article}?locale=en&mode=edit`);
+  await formReady(small.page);
+  await small.page.locator('[data-path="hero"]').getByRole("button", { name: "Velg fra biblioteket …" }).click();
+  await small.page.getByTestId("entry-picker").getByTestId("asset-card").first().waitFor({ timeout: 15_000 });
+  await noSidewaysScroll(small.page, "the asset picker at 320 px");
+  await check(small.page, small.errors, "asset picker (nb, dark, 320 px)");
+  await shoot(small.page, "picker-nb-dark-320");
+  await small.page.getByTestId("list-filters").click();
+  await small.page.getByTestId("asset-search").waitFor({ timeout: 5_000 });
+  await check(small.page, small.errors, "asset picker's filters (nb, dark, 320 px)");
+  await shoot(small.page, "picker-filters-nb-dark-320");
+  await small.context.close();
   await f.context.close();
-  ok("the asset picker shows the assets as thumbnails with Upload");
+  ok("the asset picker is the library with Upload, searches, and Use picture puts the chosen one in the field");
 
   // 6. Global search: Ctrl-K, a search in the shared draft, then a pasted path that opens the page published there.
   const top = (await asDev("GET", "sites/main/tree?depth=0&limit=20")).items;
@@ -8721,6 +8749,9 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
     await check(b.page, b.errors, label);
     // The same field in the drawer, and the asset's own page.
     await b.page.goto(`${host}/admin/entries/${image}?locale=en&mode=edit`);
+    await b.page.getByRole("slider").first().waitFor({ timeout: 15_000 });
+    await noSidewaysScroll(b.page, `the image on the stage at ${width} px (${lang})`);
+    await openDrawer(b.page);
     await b.page.getByTestId("blob-editor").locator(".blob-facts, [data-testid=blob-facts]").first().waitFor({ timeout: 15_000 });
     await noSidewaysScroll(b.page, `the image's own page at ${width} px (${lang})`);
     await inside(b.page, `the image's own page at ${width} px (${lang})`);
@@ -10931,16 +10962,20 @@ export async function phoneFlow({ browser, host, storageState, out, dev, passkey
   await openField(site.locator("figure.lead-image"), "Lead image");
   await surface.getByRole("button", { name: /^(Change|Choose|Replace)/ }).first().tap();
   const picker = page.getByTestId("entry-picker");
-  await picker.getByTestId("picker-grid").waitFor({ timeout: 15_000 });
-  await picker.locator('input[type="search"], [role="searchbox"]').first().tap();
+  await picker.getByTestId("asset-grid").waitFor({ timeout: 15_000 });
+  await picker.getByTestId("list-filters").tap();
+  await picker.getByTestId("asset-search").tap();
   await keyboard(page, KEYS);
-  await picker.locator('input[type="search"], [role="searchbox"]').first().fill(`evening ${tag}`);
-  const choice = picker.getByTestId("picker-grid").getByRole("button", { name: new RegExp(`evening ${tag}`) }).first();
+  await picker.getByTestId("asset-search").fill(`evening ${tag}`);
+  await picker.getByTestId("asset-search").press("Enter");
+  const choice = picker.getByTestId("asset-grid").getByRole("button", { name: new RegExp(`evening ${tag}`) }).first();
   await choice.waitFor({ timeout: 15_000 }).catch(() => fail("the picker on a phone didn't find the picture"));
   await until("the picker isn't over the keyboard", () => picker.evaluate((el) => el.getBoundingClientRect().bottom <= visualViewport.height + 1), 20);
   await thumbs(page, "the picture's picker");
   await shoot(page, "picture-keyboard-en-light");
   await choice.tap();
+  await seen(page, picker.getByTestId("picker-use"), "Use picture over the keyboard");
+  await picker.getByTestId("picker-use").tap();
   await keyboard(page, 0);
   await until("the picture chosen on the phone was never saved", async () => (await read()).fields.hero?.id === evening);
   await page.getByTestId("field-surface-done").tap();
@@ -11125,10 +11160,13 @@ export async function phoneFlow({ browser, host, storageState, out, dev, passkey
   await page.getByTestId("panel").getByRole("link", { name: "Media" }).tap();
   await page.waitForURL(/\/admin\/assets/, { timeout: 15_000 });
   await panelGone(page, "Media was picked");
-  const search = page.getByTestId("asset-search").or(page.locator('.asset-library input[type="search"]')).first();
+  await page.getByTestId("list-filters").tap();
+  const search = page.getByTestId("asset-search");
   await search.tap();
   await keyboard(page, KEYS);
   await search.fill(`morning ${tag}`);
+  await search.press("Enter");
+  await panelGone(page, "Enter in the library's search");
   const card = page.getByTestId("asset-card").filter({ hasText: `morning ${tag}` }).first();
   await card.waitFor({ timeout: 15_000 });
   await keyboard(page, 0);

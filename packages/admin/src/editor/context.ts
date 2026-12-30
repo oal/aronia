@@ -208,3 +208,6 @@ export function useFormValueAt(path: string | null): JsonValue | undefined {
   const read = () => (path === null ? undefined : ctx.valueAt(path));
   return useSyncExternalStore(subscribe, read, read);
 }
+
+/** Where the open asset's file is drawn large, on the stage, while its field is in the drawer; null elsewhere. The path and entry say which field it is. */
+export const FileStageContext = createContext<{ entry: string; path: string; place: HTMLElement } | null>(null);

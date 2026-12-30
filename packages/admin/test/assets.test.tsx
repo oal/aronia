@@ -154,6 +154,8 @@ describe("the media library", () => {
   it("is a section of its own, a grid of the asset types' entries in the tab's layer with thumbnails, status and facts", async () => {
     const h = host();
     const grid = await openLibrary(h);
+    // The filters have the place of the site's pages, which are a press away.
+    fireEvent.click(await screen.findByRole("button", { name: "The site's pages" }));
     const nav = await screen.findByTestId("also-on-site");
     expect(within(nav).getByRole("link", { name: "Media" }).getAttribute("aria-current")).toBe("page");
     const find = url(finds(h)[0]!).searchParams;
@@ -230,6 +232,7 @@ describe("the media library", () => {
     const h = host();
     await openLibrary(h, "/admin/assets", ["nb-NO"]);
     expect(screen.getByRole("heading", { level: 1, name: "Filer" })).toBeTruthy();
+    fireEvent.click(document.querySelector(".list-panel-back")!);
     expect(within(await screen.findByTestId("also-on-site")).getByRole("link", { name: "Medier" })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
@@ -447,6 +450,16 @@ describe("an asset's form", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("has the file on the stage and its fields open in the drawer", async () => {
+    renderAt(`/admin/entries/${IMG}`, editorHost());
+    const marker = await screen.findByRole("slider", { name: "Part to keep in view" });
+    expect(screen.getByTestId("editor-stage").contains(marker)).toBe(true);
+    const drawer = screen.getByTestId("editor-drawer");
+    await waitFor(() => expect(within(drawer).getByRole("textbox", { name: "Alt text" })).toBeTruthy());
+    expect(within(drawer).getByRole("button", { name: "Replace…" })).toBeTruthy();
+    expect(within(drawer).getByTestId("blob-facts")).toBeTruthy();
+  });
+
   it("updates the image's alt text as the title is typed, through the memoised blob row", async () => {
     const h = editorHost();
     renderAt(`/admin/entries/${IMG}`, h);
@@ -597,23 +610,73 @@ function pickerBase(): Handler {
 }
 
 describe("the asset picker", () => {
-  it("shows the assets as thumbnails and picks one", async () => {
+  it("is the library over the editor: an asset is chosen, then used, and the form behind it stays", async () => {
     const h = pickerHost();
     renderAt(`/admin/entries/${ARTICLE}`, h);
     const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
     fireEvent.click(within(field).getByRole("button", { name: "Choose from the library…" }));
     const picker = await screen.findByTestId("entry-picker");
-    const grid = await within(picker).findByTestId("picker-grid");
+    const grid = await within(picker).findByTestId("asset-grid");
     const find = url(finds(h).at(-1)!).searchParams;
     expect(find.getAll("type")).toEqual(["image"]);
     const tiles = within(grid).getAllByRole("button");
-    expect(tiles.map((b) => b.querySelector(".picker-tile-title")?.textContent)).toEqual(["A lake at dawn", "draft-photo.png", "Annual report"]);
-    expect(within(picker).getByTestId("picker-upload")).toBeTruthy();
+    expect(tiles.map((b) => b.querySelector(".asset-card-title")?.textContent)).toEqual(["A lake at dawn", "draft-photo.png", "Annual report"]);
+    expect(within(picker).getByTestId("asset-upload")).toBeTruthy();
     expect(within(picker).queryByTestId("picker-create")).toBeNull();
     expect(await axeViolations()).toEqual([]);
+    // The bar says what is chosen; another choice takes its place, and nothing is written yet.
+    const useIt = within(picker).getByTestId("picker-use");
+    expect(useIt.textContent).toBe("Use picture");
+    expect(useIt.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(tiles[1]!);
     fireEvent.click(tiles[0]!);
+    expect(tiles.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
+    expect(within(picker).getByTestId("picker-chosen").textContent).toBe("A lake at dawn");
+    expect(field.isConnected).toBe(true);
+    expect(h.calls.some((c) => c.method === "PATCH")).toBe(false);
+    fireEvent.click(useIt);
     await waitFor(() => expect(screen.queryByTestId("entry-picker")).toBeNull());
     await waitFor(() => expect(field.querySelector(".ref-title")?.textContent).toBe("A lake at dawn"));
+  });
+
+  it("searches and filters beside the pictures, leaves the page's address and closes without a change", async () => {
+    const h = pickerHost();
+    renderAt(`/admin/entries/${ARTICLE}`, h);
+    const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
+    const opener = within(field).getByRole("button", { name: "Choose from the library…" });
+    act(() => opener.focus());
+    fireEvent.click(opener);
+    const picker = await screen.findByTestId("entry-picker");
+    const search = await within(picker).findByRole("searchbox", { name: "Search assets" });
+    await waitFor(() => expect(document.activeElement).toBe(search));
+    // Only pictures fit the field, and a deleted one can't be chosen: neither is asked about.
+    expect(within(picker).queryByRole("radio", { name: "Images" })).toBeNull();
+    expect(within(picker).queryByText("The site's pages")).toBeNull();
+    const address = window.location.href;
+    fireEvent.change(search, { target: { value: "lake" } });
+    await waitFor(() => expect(finds(h).some((c) => url(c).searchParams.get("q") === "lake")).toBe(true));
+    expect(window.location.href).toBe(address);
+    fireEvent.keyDown(search, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("entry-picker")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    expect(h.calls.some((c) => c.method === "PATCH")).toBe(false);
+  });
+
+  it("shows the pictures first where the window is narrow, with the filters over them", async () => {
+    sizeWindow(390, 844);
+    const h = pickerHost();
+    renderAt(`/admin/entries/${ARTICLE}?mode=edit`, h);
+    const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
+    fireEvent.click(within(field).getByRole("button", { name: "Choose from the library…" }));
+    const picker = await screen.findByTestId("entry-picker");
+    await within(picker).findByTestId("asset-grid");
+    expect(within(picker).queryByRole("searchbox")).toBeNull();
+    fireEvent.click(within(picker).getByTestId("list-filters"));
+    const search = await within(picker).findByRole("searchbox", { name: "Search assets" });
+    // Escape puts the filters away first, then the picker.
+    fireEvent.keyDown(search, { key: "Escape" });
+    await waitFor(() => expect(within(picker).queryByRole("searchbox")).toBeNull());
+    expect(screen.getByTestId("entry-picker")).toBeTruthy();
   });
 
   it("uploads from within the picker into a new asset where the form writes, and picks it", async () => {
@@ -622,9 +685,9 @@ describe("the asset picker", () => {
     const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
     fireEvent.click(within(field).getByRole("button", { name: "Choose from the library…" }));
     const picker = await screen.findByTestId("entry-picker");
-    await within(picker).findByTestId("picker-grid");
-    expect(within(picker).getByTestId("picker-file-input").getAttribute("accept")).toBe("image/*");
-    fireEvent.change(within(picker).getByTestId("picker-file-input"), { target: { files: [new File(["x"], "pier.jpg", { type: "image/jpeg" })] } });
+    await within(picker).findByTestId("asset-grid");
+    expect(within(picker).getByTestId("asset-file-input").getAttribute("accept")).toBe("image/*");
+    fireEvent.change(within(picker).getByTestId("asset-file-input"), { target: { files: [new File(["x"], "pier.jpg", { type: "image/jpeg" })] } });
     await waitFor(() => expect(screen.queryByTestId("entry-picker")).toBeNull());
     const create = h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")!;
     expect(create.body).toEqual({ type: "image", locale: null, target: "shared", fields: { blob: { sha256: "11".repeat(32), name: "pier.jpg" } } });
@@ -731,8 +794,9 @@ describe("uploads of an asset type limited to sites", () => {
 describe("an upload in an asset field that asks for its site", () => {
   const choose = async (field: HTMLElement, tile: RegExp) => {
     fireEvent.click(within(field).getByRole("button", { name: "Choose from the library…" }));
-    const grid = await within(await screen.findByTestId("entry-picker")).findByTestId("picker-grid");
+    const grid = await within(await screen.findByTestId("entry-picker")).findByTestId("asset-grid");
     fireEvent.click(within(grid).getByRole("button", { name: tile }));
+    fireEvent.click(screen.getByTestId("picker-use"));
     await waitFor(() => expect(screen.queryByTestId("entry-picker")).toBeNull());
   };
   const pick = (field: HTMLElement) => fireEvent.change(field.querySelector('input[type="file"]')!, { target: { files: [new File(["x"], "face.jpg", { type: "image/jpeg" })] } });

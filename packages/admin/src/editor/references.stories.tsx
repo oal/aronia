@@ -1,4 +1,4 @@
-// Covers: references.tsx (the reference editors builtins.ts registers, through the scratch form)
+// Covers: AssetPicker.tsx, references.tsx (the reference editors builtins.ts registers, through the scratch form)
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import type { Json } from "../../testing/fakeHost.js";
@@ -7,6 +7,7 @@ import { ids } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { CreatedForm } from "./CreatedForm.js";
 import { CreateStep } from "./CreateEntry.js";
+import { AssetPicker } from "./AssetPicker.js";
 import { EntryPicker } from "./Picker.js";
 import { PictureText } from "./PictureText.js";
 import type { Entry } from "./session.js";
@@ -91,22 +92,17 @@ const scratch: Scratch = { fields: [{ key: "speaker", kind: "ref", targets: ["au
 
 function PickerOpen({ assets }: { assets?: boolean }) {
   const [open, setOpen] = useState(true);
+  const shared = { isOpen: open, onOpenChange: setOpen, changeset: null, onPick: () => setOpen(false) };
   return (
     <StoryRouter path="/entries/sample">
       <ScratchForm scratch={scratch}>
-        {({ model }) => (
-          <EntryPicker
-            isOpen={open}
-            onOpenChange={setOpen}
-            targets={assets ? ["image"] : ["author", "article"]}
-            model={model}
-            changeset={null}
-            title={assets ? "Choose an image" : "Choose a speaker"}
-            onPick={() => setOpen(false)}
-            exclude={[]}
-            assets={assets ? { site: "main", locale: "en" } : undefined}
-          />
-        )}
+        {({ model }) =>
+          assets ? (
+            <AssetPicker {...shared} model={model} types={["image"]} title="Choose an asset for Image" place={{ from: "reference", site: "main", locale: "en", required: false }} />
+          ) : (
+            <EntryPicker {...shared} model={model} targets={["author", "article"]} title="Choose a speaker" />
+          )
+        }
       </ScratchForm>
     </StoryRouter>
   );
@@ -119,12 +115,15 @@ export const EntryPickerDialog: Story = {
   parameters: { fakeHost: formHost(scratch) },
 };
 
-/** The asset picker: thumbnails, and Upload, which makes the asset where the form writes. */
+/** The asset picker: the media library, with Use picture in the bar, and Upload, which makes the asset where the form writes. */
 export const AssetPickerDialog: Story = {
   args: Asset.args!,
   render: () => <PickerOpen assets />,
   parameters: { fakeHost: formHost(scratch) },
 };
+
+/** The same on a phone: the pictures first, the filters a press away. */
+export const AssetPickerPhone: Story = { ...AssetPickerDialog, globals: { viewport: { value: "mobile1", isRotated: false } } };
 
 /** Create new, from the picker: the type, title, slug and parent. */
 export const CreateNew: Story = {

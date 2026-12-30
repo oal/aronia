@@ -4,7 +4,8 @@
 // type's own blob. Thumbnails of unpublished files come through the Authoring API (uploads.file) as data URLs, which
 // the page's CSP allows.
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { describeProblem } from "../api.js";
 import { AssetThumb, createAssetEntry, useThumbnail } from "../components/assets.js";
 import { uploadTarget } from "../model/create.js";
@@ -20,7 +21,8 @@ import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { isObject, isReference, type JsonObject } from "../model/diff.js";
 import { typeLabel } from "../model/form.js";
-import { useForm, useFormValueAt, type EntryTitle } from "./context.js";
+import { FileStageContext, useForm, useFormValueAt, type EntryTitle } from "./context.js";
+import { AssetPicker } from "./AssetPicker.js";
 import { EntryPicker, type Picked } from "./Picker.js";
 import { PictureText } from "./PictureText.js";
 import type { FieldEditorProps } from "./registry.js";
@@ -579,15 +581,14 @@ export function AssetEditor(p: FieldEditorProps) {
           }}
         />
       ) : null}
-      <EntryPicker
+      <AssetPicker
         isOpen={open}
         onOpenChange={setOpen}
-        targets={assetTypes}
+        types={assetTypes}
         model={ctx.model}
         changeset={ctx.changeset}
-        reference={{ site: ctx.site, required: p.field.required }}
+        place={{ from: "reference", site: ctx.site, locale: ctx.locale, required: p.field.required }}
         title={t("editor.asset.pickTitle", { label: p.label })}
-        assets={{ site: ctx.site, locale: ctx.locale }}
         onPick={(entry) => {
           setAsking(null);
           ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
@@ -599,7 +600,7 @@ export function AssetEditor(p: FieldEditorProps) {
   );
 }
 
-/** An asset type's file: a large preview with the focal point picker for an image, its details, and Replace. */
+/** An asset type's file: large, with the focal point picker for an image (on the stage where the asset is open there), its details, and Replace. */
 export function BlobEditor(p: FieldEditorProps) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -636,15 +637,18 @@ export function BlobEditor(p: FieldEditorProps) {
     if (!blob) return;
     p.onChange({ sha256: blob.sha256, ...(blob.name ? { name: blob.name } : {}), ...(point ? { focalPoint: { x: point.x, y: point.y } } : {}) });
   };
+  const stage = useContext(FileStageContext);
+  const onStage = stage !== null && stage.path === p.path && stage.entry === ctx.session.target.entry ? stage.place : null;
+  const shown = !blob ? null : image && large.data ? (
+    <FocalPointPicker src={large.data} alt={alt} value={blob.focalPoint} readOnly={p.readOnly} onChange={setFocal} onCommit={p.onBlur} describedBy={p.describedBy} />
+  ) : (
+    <AssetThumb file={blob} alt={alt} width={1080} className="blob-preview" />
+  );
   return (
     <div className="asset-editor blob-editor" id={p.id} aria-describedby={p.describedBy} aria-busy={busy !== null} data-testid="blob-editor">
+      {onStage ? createPortal(shown ?? <p className="muted">{t("editor.blob.none")}</p>, onStage) : shown}
       {blob ? (
         <>
-          {image && large.data ? (
-            <FocalPointPicker src={large.data} alt={alt} value={blob.focalPoint} readOnly={p.readOnly} onChange={setFocal} onCommit={p.onBlur} describedBy={p.describedBy} />
-          ) : (
-            <AssetThumb file={blob} alt={alt} width={1080} className="blob-preview" />
-          )}
           <div className="asset-meta blob-meta">
             <span className="ref-title">{blob.name ?? blob.sha256.slice(0, 12)}</span>
             <span className="muted" data-testid="blob-facts">
