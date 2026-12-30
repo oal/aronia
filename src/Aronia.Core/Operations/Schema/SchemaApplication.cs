@@ -1590,13 +1590,18 @@ internal static class SchemaApplication
             }
         }
         // The published versions keep their stored values (history), but what they reference now is what they read as.
+        // The last published versions of unpublished parts are read by where-used too, so they are rewritten as well.
         var parts = await ctx.Content.GetPartsAsync(id, ct).ConfigureAwait(false);
-        var published = parts.Where(p => p.PublishedVersionId is not null).ToDictionary(p => p.PublishedVersionId!.Value, p => p.Locale);
-        foreach (var version in await ctx.Content.GetVersionsAsync(published.Keys, ct).ConfigureAwait(false))
+        var published = parts.Where(p => p.PublishedVersionId is not null).Select(p => p.PublishedVersionId!.Value).ToHashSet();
+        var unpublished = parts.Where(p => p.PublishedVersionId is null && p.FirstPublishedAt is not null).Select(p => p.Locale).ToList();
+        var last = await ctx.Content.GetLastVersionsAsync(id, unpublished, ct).ConfigureAwait(false);
+        var versions = await ctx.Content.GetVersionsAsync([.. published.Concat(last.Select(v => v.Id))], ct).ConfigureAwait(false);
+        foreach (var version in versions)
         {
             var part = type.Part(version.Locale == PartRow.Invariant);
             var data = ctx.Schema.History.Rekey(type, version.Data, version.SchemaHash);
-            var rows = EntryWrites.VersionReferences(ctx.Schema, part, id, version.Locale, version.Id, data).Select(r => r with { Published = true }).ToList();
+            var rows = EntryWrites.VersionReferences(ctx.Schema, part, id, version.Locale, version.Id, data)
+                .Select(r => r with { Published = published.Contains(version.Id), Latest = true }).ToList();
             await ctx.Content.ReplaceVersionReferencesAsync(version.Id, rows, ct).ConfigureAwait(false);
         }
     }

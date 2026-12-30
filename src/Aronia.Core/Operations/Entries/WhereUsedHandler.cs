@@ -7,10 +7,11 @@ namespace Aronia.Operations.Entries;
 /// <summary>
 /// Where-used from the reference index: the references to an entry, or from it, a page at a time
 /// (docs/spec/06-api.md#the-operation-catalog). Published references, and unless <c>published</c> the layer's drafts'
-/// (the shared drafts' and the named changeset's; other changesets' drafts are their own work); references whose other
-/// entry is deleted are left out, and so are those whose other entry is in a site a site limit leaves out (a page can
-/// then hold fewer items than the limit; the cursor still follows). Each item carries the other entry's summary as the layer has it, read in bulk for the
-/// page.
+/// (the shared drafts' and the named changeset's; other changesets' drafts are their own work), and an unpublished
+/// part's last published version for the fields its draft doesn't change (an item from it has <c>published</c> and
+/// <c>draft</c> false); references whose other entry is deleted are left out, and so are those whose other entry is in a
+/// site a site limit leaves out (a page can then hold fewer items than the limit; the cursor still follows). Each item
+/// carries the other entry's summary as the layer has it, read in bulk for the page.
 /// </summary>
 internal sealed class WhereUsedHandler(IStorage storage) : IOperationHandler<WhereUsed, ReferenceList>
 {
@@ -29,9 +30,20 @@ internal sealed class WhereUsedHandler(IStorage storage) : IOperationHandler<Whe
         var after = op.Cursor is { Length: > 0 } cursor
             ? WhereUsedCursor.Decode(cursor, fingerprint, await WhereUsedCursor.KeyAsync(storage, ct).ConfigureAwait(false))
             : null;
+        // A draft that changes a field overrides its last version's rows under every key that field goes by: versions keep
+        // the key they were written with after a rename. Not under a key another field has taken: those rows are the other field's.
+        var fieldKeys = ctx.Schema.Types.Where(t => t.CanBeEntry)
+            .SelectMany(type => type.Fields.SelectMany(field =>
+            {
+                var keys = field.ReadKeys.Distinct(StringComparer.Ordinal).ToList();
+                return keys.Count < 2
+                    ? []
+                    : keys.SelectMany(key => keys.Select(versionKey => new ReferenceFieldKey(type.Key, key, versionKey)));
+            })).ToList();
         var found = await ctx.Content.GetReferencePageAsync(new ReferencePageQuery(entryId, incoming, op.Published == true, op.Changeset, limit + 1)
         {
             After = after,
+            FieldKeys = fieldKeys,
         }, ct).ConfigureAwait(false);
         var rows = found.Select(r => r.Reference).ToList();
         var page = await RequiredReferences.AsNowAsync(ctx, [.. rows.Take(limit)], ct).ConfigureAwait(false);

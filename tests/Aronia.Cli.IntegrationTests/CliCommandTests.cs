@@ -153,6 +153,10 @@ public sealed class CliCommandTests
         var found = (await cli.RunAsync("find", "article", "--q", "layering")).Ok();
         var article = (string)found.Data!["items"]![0]!["id"]!;
         Assert.Equal("Layering for autumn hikes", (string?)found.Data["items"]![0]!["title"]);
+        Assert.Null(found.Data["items"]![0]!["fields"]);
+        var withFields = (await cli.RunAsync("find", "article", "--q", "layering", "--select", "heading,summary")).Ok();
+        Assert.Equal(["heading", "summary"], withFields.Data!["items"]![0]!["fields"]!.AsObject().Select(p => p.Key));
+        Assert.Equal("Layering for autumn hikes", (string?)withFields.Data["items"]![0]!["fields"]!["heading"]);
         var read = (await cli.RunAsync("get", article)).Ok();
         Assert.Equal("guide", (string?)read.Data!["fields"]!["kind"]);
         Assert.Equal("Three layers, three jobs", (string?)(await cli.RunAsync("get", article, "--path", "body")).Data!["content"]![1]!["content"]![0]!["text"]);
