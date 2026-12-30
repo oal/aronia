@@ -195,7 +195,7 @@ public static class RichTextValidator
     /// Markdown's conversion) and is normalised in place and returned rather than copied.
     /// </summary>
     internal static JsonNode Validate(string fieldKey, JsonNode value, string basePath, Action<JsonObject, string>? internalLink, Func<JsonObject, string, JsonObject>? component,
-        RichTextBudget budget, bool copy)
+        RichTextBudget budget, bool copy, string? budgetPointer = null)
     {
         if (value is not JsonObject original)
         {
@@ -204,7 +204,7 @@ public static class RichTextValidator
         var (deep, nodes) = Measure(original, basePath, budget.Remaining);
         if (nodes > budget.Remaining)
         {
-            throw budget.Exceeded(fieldKey, basePath);
+            throw budget.Exceeded(fieldKey, budgetPointer ?? basePath);
         }
         if (deep is not null)
         {

@@ -219,6 +219,25 @@ public sealed class MarkdownInputTests
     }
 
     [Fact]
+    public async Task A_plan_markdown_over_the_node_budget_points_at_the_markdown()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:RichText:MaxNodes"] = "201" });
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        // The key link makes the plan's key-link scan parse this Markdown, which the write then reuses.
+        var markdown = string.Concat(Enumerable.Repeat("#\n", 300)) + "[home](aronia:$home)";
+        var plan = new JsonObject
+        {
+            ["plan"] = JsonNode.Parse($$"""
+                { "version": 1, "namespace": "6f1c2a7e-6c2e-4f1a-9a55-0f4f0f6d2b11", "changeset": { "title": "Seed" }, "publish": true,
+                  "steps": [ { "create": "landingPage", "key": "about", "site": "main", "parent": { "path": "/" },
+                               "fields": { "slug": "about", "heading": "About", "publishedOn": "2027-03-01", "body": { "$markdown": {{JsonValue.Create(markdown)!.ToJsonString()}} } } } ] }
+                """),
+        };
+        var problem = (await host.Authoring.PostJson("plans/apply", plan)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.Equal("/fields/body/$markdown", (string?)problem["errors"]![0]!["pointer"]);
+    }
+
+    [Fact]
     public async Task Markdown_nesting_size_and_depth_are_bounded_with_typed_problems()
     {
         await using var host = await Hosts.StartAsync();
