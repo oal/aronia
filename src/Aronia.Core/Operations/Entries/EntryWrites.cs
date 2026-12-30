@@ -25,7 +25,7 @@ internal static class EntryWrites
         HeldValues? held = null, IReadOnlySet<string>? freshKeysInFields = null)
     {
         var unknown = UnknownFields.For(ctx.Schema, type, current, stored);
-        var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes, MarkdownKeys = ctx.MarkdownKeys, Unknown = unknown, KeepsLeftOut = rights.Keeps };
+        var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes, MarkdownKeys = ctx.MarkdownKeys, ParsedMarkdown = ctx.ParsedMarkdown, Unknown = unknown, KeepsLeftOut = rights.Keeps };
         var prepared = Drafts.Prepare(type, current, set, unset, normalizer, freshKeysInFields);
         // A whole value written without a retired field it holds keeps that field's value (it is read-only).
         RetiredFields.Carry(ctx.Schema, current, prepared);

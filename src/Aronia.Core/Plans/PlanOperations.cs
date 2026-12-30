@@ -292,6 +292,8 @@ internal static class PlanExecutor
             var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
             // Markdown's key links (aronia:$routes) name the plan's entries as $key does.
             ctx.MarkdownKeys = key => IdOf(key);
+            ctx.ParsedMarkdown = new Dictionary<string, Aronia.Content.MarkdownResult>(StringComparer.Ordinal);
+            names.ParsedMarkdown = ctx.ParsedMarkdown;
             for (var index = 0; index < plan.Steps.Count; index++)
             {
                 var step = plan.Steps[index];
@@ -313,6 +315,8 @@ internal static class PlanExecutor
         finally
         {
             ctx.MarkdownKeys = null;
+            ctx.ParsedMarkdown = null;
+            names.ParsedMarkdown = null;
             ctx.PlanEntries = null;
         }
 
@@ -490,6 +494,8 @@ internal static class PlanExecutor
         {
             var created = await CreateFirstAsync(ctx, plan, offset, chunk.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
             ctx.MarkdownKeys = key => IdOf(key);
+            ctx.ParsedMarkdown = new Dictionary<string, Aronia.Content.MarkdownResult>(StringComparer.Ordinal);
+            names.ParsedMarkdown = ctx.ParsedMarkdown;
             for (var i = 0; i < chunk.Steps.Count; i++)
             {
                 var step = chunk.Steps[i];
@@ -510,6 +516,8 @@ internal static class PlanExecutor
         finally
         {
             ctx.MarkdownKeys = null;
+            ctx.ParsedMarkdown = null;
+            names.ParsedMarkdown = null;
             ctx.PlanEntries = null;
         }
         return (results, warnings);
@@ -1930,6 +1938,12 @@ internal sealed partial class PlanNames
     /// <summary>The entries and keys each <c>$markdown</c> value's key links name, parsed once per apply (planning and the steps share it).</summary>
     private readonly Dictionary<string, (Guid[] Ids, string[] Keys)> _keyLinks = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// While applying: the Markdown parsed for key links, kept for the write of the same apply
+    /// (<see cref="OperationContext.ParsedMarkdown"/>). Null when nothing writes yet (a plan check).
+    /// </summary>
+    public Dictionary<string, Aronia.Content.MarkdownResult>? ParsedMarkdown { get; set; }
+
     [System.Text.RegularExpressions.GeneratedRegex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
     private static partial System.Text.RegularExpressions.Regex GuidPattern();
 
@@ -1986,6 +2000,7 @@ internal sealed partial class PlanNames
             throw Fail.Usage(UsageReason.BadInput, $"'{field}' has a key link{place} that can't name a key.",
                 $"A key link is {Markdown.KeyLinkPrefix}<key> (with an optional #anchor), and its key has no whitespace, control characters, or any of #<>\\()[]`|. Link to such an entry by {Markdown.InternalLinkScheme}<id>.");
         }
+        ParsedMarkdown?[text] = parsed;
         var cached = (ids.ToArray(), found.ToArray());
         _keyLinks[text] = cached;
         return cached.Item1;
