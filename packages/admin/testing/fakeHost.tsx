@@ -8,6 +8,7 @@ import { AppProvider, AppRoot, type AppServices } from "../src/app.js";
 import { assistantClientFor, type AssistantConfig } from "../src/assistant/wire.js";
 import type { UiLanguage } from "../src/i18n/i18n.js";
 import { faviconsFor, type Favicons } from "../src/model/favicons.js";
+import { publishingTogether } from "./publishTogether.js";
 import { Session, type SessionEnvironment } from "../src/session.js";
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
@@ -24,6 +25,8 @@ export interface Call {
   file: string | null;
   /** The Aronia-Confirm-Token header, when the call sent one. */
   confirmToken: string | null;
+  /** The request outlives the page that makes it. */
+  keepalive?: true;
 }
 
 /**
@@ -44,10 +47,13 @@ export type Handler = (call: Call) => Answer | Promise<Answer>;
 
 const BASE = "/api/authoring/v1";
 
+/** The client of the admin's own sessions, as the host names it (AuthorizationServer.SessionClientName): what a person does here has it. */
+export const ADMIN_CLIENT = "aronia-admin";
+
 /** access.mine as the fake host answers by default: Ola, a person who may approve, with no language chosen. */
 export function accessOf(overrides: { [key: string]: Json } = {}): { [key: string]: Json } {
   return {
-    actor: { kind: "user", id: "ola@example.com", name: "Ola Nordmann", client: null, agent: false },
+    actor: { kind: "user", id: "ola@example.com", name: "Ola Nordmann", client: ADMIN_CLIENT, agent: false },
     scopes: ["content:read", "content:write", "content:publish", "admin"],
     permissions: ["content.read", "content.write", "content.publish", "content.visibility", "changesets.approve", "tokens.manage", "users.manage"],
     publishDirectly: true,
@@ -60,9 +66,11 @@ export function accessOf(overrides: { [key: string]: Json } = {}): { [key: strin
   };
 }
 
-/** What the fake host answers when the test's handler doesn't: access.mine, sites.list and empty lists. */
+/** What the fake host answers when the test's handler doesn't: access.mine, sites.list, checkpoints and empty lists. */
 function defaults(call: Call): Answer {
   const url = new URL(call.path, "https://cms.example.com");
+  // A checkpoint, which a conflict's choice makes of the text that isn't chosen.
+  if (call.method === "POST" && /\/entries\/[^/]+\/checkpoints$/.test(url.pathname)) return { status: 201, body: { versions: [], dryRun: false } };
   switch (url.pathname) {
     case `${BASE}/access`:
       return { status: 200, body: accessOf() };
@@ -87,8 +95,17 @@ export interface SignedIn {
   signedIn?: Promise<unknown>;
 }
 
+/** Entries and summaries with an address where the handler gives none: the one they are published at, as a page whose drafts don't move it has. */
+export function withAddresses(body: Json): Json {
+  if (Array.isArray(body)) return body.map(withAddresses);
+  if (body === null || typeof body !== "object") return body;
+  const out = Object.fromEntries(Object.entries(body).map(([key, value]) => [key, withAddresses(value)]));
+  return "url" in out && "locales" in out && "title" in out && !("address" in out) && !("depth" in out) ? { ...out, address: out["url"]! } : out;
+}
+
 /** A fake Aronia host: the session token endpoint, sign-out, and Authoring API routes answered by `handle` (then defaults). */
-export function fakeHost(handle: Handler, { user = OLA, signedIn }: SignedIn = {}) {
+export function fakeHost(answers: Handler, { user = OLA, signedIn }: SignedIn = {}) {
+  const handle = publishingTogether(answers);
   const calls: Call[] = [];
   const navigated: string[] = [];
   let tokens = 0;
@@ -103,6 +120,7 @@ export function fakeHost(handle: Handler, { user = OLA, signedIn }: SignedIn = {
       idempotencyKey: new Headers(init?.headers).get("idempotency-key"),
       file: init?.body instanceof FormData ? ((init.body.get("file") as File | null)?.name ?? null) : null,
       confirmToken: new Headers(init?.headers).get("aronia-confirm-token"),
+      ...(init?.keepalive ? { keepalive: true as const } : {}),
     };
     calls.push(call);
     if (url.pathname === "/auth/session/token") {
@@ -120,7 +138,7 @@ export function fakeHost(handle: Handler, { user = OLA, signedIn }: SignedIn = {
     const answer = (await handle(call)) ?? defaults(call);
     if (answer && "events" in answer) return stream(answer.events, init?.signal ?? null);
     if (answer && "file" in answer) return fetch(answer.file, { signal: init?.signal ?? null });
-    return answer ? json(answer.status, answer.body, answer.headers) : json(404, { code: "not_found", title: "Not found", status: 404, reason: "operation" });
+    return answer ? json(answer.status, withAddresses(answer.body), answer.headers) : json(404, { code: "not_found", title: "Not found", status: 404, reason: "operation" });
   };
   const env: SessionEnvironment = {
     fetch: fetchImpl,

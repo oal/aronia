@@ -11,7 +11,6 @@ import { Icon } from "../../components/icons.js";
 import { SiteMark } from "../../components/SiteMark.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Badge, Button, EmptyState, PageHeader } from "../../components/ui.js";
-import { useMediaQuery } from "../../editor/preview/layout.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { hostOf, siteLabel } from "../../model/site.js";
 
@@ -37,13 +36,11 @@ export function SitesOverview({ onOpen }: { onOpen?: () => void }) {
   const { t } = useI18n();
   const access = useAccess();
   const sites = useReadableSites();
-  // On a phone the index is the Content menu above the page, not beside it.
-  const phone = useMediaQuery("(max-width: 760px)");
   useDocumentTitle(t("content.sites.nav"));
   useBreadcrumbs([{ label: t("nav.content"), to: "/content" }, { label: t("content.sites.nav") }]);
   return (
     <div className="sites-overview" data-testid="sites-overview">
-      <PageHeader title={t("content.sites.title")} lede={phone ? t("content.sites.ledePhone") : t("content.sites.lede")} />
+      <PageHeader title={t("content.sites.title")} lede={t("content.sites.lede")} />
       {access.isError ? (
         <ProblemNotice error={access.error} />
       ) : sites === null ? (
@@ -83,7 +80,7 @@ function SiteCard({ site, onOpen }: { site: Site; onOpen?: () => void }) {
     enabled: !checking,
     queryFn: () => api.call("sites.tree", { site: site.id, depth: 0, limit: 1, ...(site.defaultLocale ? { locale: site.defaultLocale } : {}), ...(changeset ? { changeset } : {}) }),
   });
-  // Waiting for review: the changesets in review that touch the site (as Home's and the Changesets list's `site`).
+  // Waiting for review: the changesets in review that touch the site (as the Today tab's and the Changesets list's `site`).
   const review = useQuery({
     queryKey: ["changesets", "sites-overview", site.id],
     // One more than it counts: the core gives a cursor whenever a page is full, so only a 21st says there are more.

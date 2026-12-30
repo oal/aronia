@@ -8,6 +8,7 @@ import { assistantWorld, libraryWorld, sceneOf } from "../demo/scenes.js";
 import { ids as journal, SITE as journalSite } from "../demo/content.js";
 import { assistantChangeset } from "../testing/assistantFixtures.js";
 import { fakeHost, type Handler, type Json } from "../testing/fakeHost.js";
+import { publishingTogether } from "../testing/publishTogether.js";
 import { assetIds, changesetRecords, changesets, ids } from "../testing/fixtures.js";
 
 type Body = { [key: string]: Json };
@@ -38,8 +39,8 @@ async function photoOf(host: Handler, sha: string): Promise<Response> {
 describe("the demonstration's scenes", () => {
   it("opens only the scenes it names", () => {
     expect(sceneOf("?scene=media")?.path).toBe("/assets");
-    // The compare route (M24) opens in the journal world, whose preview page draws both sides.
-    expect(sceneOf("?scene=compare")).toEqual({ world: "journal", path: `/changesets/${journal.springIssue}/compare` });
+    // A review with its pages (M24) opens in the journal world, whose preview page draws both sides.
+    expect(sceneOf("?scene=compare")).toEqual({ world: "journal", path: `/changesets/${journal.springIssue}` });
     expect(sceneOf("?scene=toString")).toBeNull();
     expect(sceneOf("")).toBeNull();
   });
@@ -116,6 +117,68 @@ describe("the demonstration's scenes", () => {
     expect((draft["sys"] as Body)["status"]).toBe("changed");
     await ask(host, "POST", `/entries/${id}/publish`, { locale });
     expect(((await ask(host, "GET", at))["sys"] as Body)["status"]).toBe("published");
+  });
+
+  it.each([
+    ["the journal", () => demoHost().handler],
+    ["the library", libraryWorld],
+  ])("publishes several of %s's edits together, sends one for approval and schedules one", async (_, world) => {
+    const host = world();
+    expect((await ask(host, "GET", "/access"))["operations"]).toEqual(expect.arrayContaining(["changesets.create", "changesets.addEntry", "changesets.requestReview", "changesets.schedule", "changesets.publish", "changesets.abandon"]));
+    const edits = async () => (await ask(host, "GET", "/entries?status=changed&sort=-updatedAt&limit=20"))["items"] as Body[];
+    const before = await edits();
+    expect(before.length).toBeGreaterThan(1);
+    const [first, second] = before.map((e) => String(e["id"]));
+    const make = async (entries: string[]) => {
+      const { body } = await send(host, "POST", "/changesets", { title: "Together" });
+      const id = String(body["id"]);
+      for (const entry of entries) {
+        expect(((await ask(host, "POST", `/entries/${entry}/publish?dryRun=true`, {}))["changes"] as Json[]).length).toBeGreaterThan(0);
+        await ask(host, "POST", `/changesets/${id}/entries?dryRun=true`, { entry, move: true });
+        await ask(host, "POST", `/changesets/${id}/entries`, { entry, move: true });
+      }
+      expect(((await ask(host, "GET", `/changesets/${id}`))["entries"] as Body[]).map((e) => e["id"]).sort()).toEqual([...entries].sort());
+      return id;
+    };
+    const asked = await make([first!]);
+    expect((await edits()).map((e) => e["id"])).not.toContain(first);
+    expect((await ask(host, "POST", `/changesets/${asked}/request-review`, {}))["state"]).toBe("in_review");
+    const both = await make([second!]);
+    await ask(host, "POST", `/changesets/${both}/schedule?dryRun=true`, { publishAt: "2027-03-01T08:00:00Z" });
+    expect(((await ask(host, "POST", `/changesets/${both}/schedule`, { publishAt: "2027-03-01T08:00:00Z" }))["changeset"] as Body)["state"]).toBe("scheduled");
+    await ask(host, "POST", `/changesets/${both}/unschedule`, {});
+    expect(((await ask(host, "POST", `/changesets/${both}/publish`, {}))["changeset"] as Body)["state"]).toBe("published");
+    expect(((await ask(host, "GET", `/entries/${second}`))["sys"] as Body)["status"]).toBe("published");
+    expect((await ask(host, "POST", `/entries/${second}/publish?dryRun=true`, {}))["warnings"]).toMatchObject([{ code: "nothingToPublish" }]);
+  });
+
+  it("takes an entry out of the library's scheduled changeset, and schedules the rest for the same time", async () => {
+    const host = libraryWorld();
+    const at = `/changesets/${changesets.summer}`;
+    const before = await ask(host, "GET", at);
+    const [first, ...rest] = (before["entries"] as Body[]).map((e) => e["id"]);
+    const off = await ask(host, "POST", `${at}/unschedule`, { version: before["version"] ?? null });
+    expect(off).toMatchObject({ state: "open", publishAt: null, version: Number(before["version"]) + 1 });
+    await ask(host, "POST", `${at}/entries/${String(first)}/remove?dryRun=true`, {});
+    await ask(host, "POST", `${at}/entries/${String(first)}/remove`, {});
+    const out = await ask(host, "GET", at);
+    expect((out["entries"] as Body[]).map((e) => e["id"])).toEqual(rest);
+    expect(((await ask(host, "GET", `${at}/diff`))["entries"] as Body[]).map((e) => e["entry"])).not.toContain(first);
+    await ask(host, "POST", `${at}/schedule`, { publishAt: before["publishAt"] ?? null, contentHash: out["contentHash"] ?? null });
+    expect(await ask(host, "GET", at)).toMatchObject({ state: "scheduled", publishAt: before["publishAt"], entries: rest.map((id) => ({ id })) });
+  });
+
+  it("takes one of the journal's entries out of a scheduled changeset", async () => {
+    const host = demoHost().handler;
+    const edits = (await ask(host, "GET", "/entries?status=changed&sort=-updatedAt&limit=20"))["items"] as Body[];
+    const id = String((await send(host, "POST", "/changesets", { title: "Together" })).body["id"]);
+    const [first, second] = edits.map((e) => String(e["id"]));
+    for (const entry of [first, second]) await ask(host, "POST", `/changesets/${id}/entries`, { entry: entry!, move: true });
+    await ask(host, "POST", `/changesets/${id}/schedule`, { publishAt: "2027-03-01T08:00:00Z" });
+    expect((await ask(host, "POST", `/changesets/${id}/unschedule`, {}))["state"]).toBe("open");
+    expect(((await ask(host, "POST", `/changesets/${id}/entries/${first}/remove?dryRun=true`, {}))["entries"] as Body[]).length).toBe(1);
+    expect(((await ask(host, "POST", `/changesets/${id}/entries/${first}/remove`, {}))["entries"] as Body[]).map((e) => e["id"])).toEqual([second]);
+    expect(((await ask(host, "POST", `/changesets/${id}/schedule`, { publishAt: "2027-03-01T08:00:00Z" }))["changeset"] as Body)["entries"]).toHaveLength(1);
   });
 
   it("names the section a grant is limited to", async () => {
@@ -198,6 +261,9 @@ describe("the demonstration's scenes", () => {
     expect((moved["entry"] as Body)["id"]).toBe(ids.contact);
     const children = await ask(host, "GET", `/sites/main/tree?root=${ids.gardenTalk}`);
     expect((children["items"] as Body[]).map((i) => i["id"])).toContain(ids.contact);
+    // The page by itself, which the panel's tree asks for to find where the page on the stage is.
+    const itself = await ask(host, "GET", `/sites/main/tree?root=${ids.contact}&depth=0&limit=1`);
+    expect((itself["items"] as Body[]).map((i) => [i["id"], i["parent"]])).toEqual([[ids.contact, ids.gardenTalk]]);
 
     const upload = await host({ method: "POST", path: `${BASE}/uploads`, body: null, authorization: null, idempotencyKey: null, file: "harbour.png", confirmToken: null });
     expect(upload?.status).toBe(201);
@@ -214,6 +280,19 @@ describe("the demonstration's scenes", () => {
     expect(made?.status).toBe(201);
     const assets = await ask(host, "GET", "/entries?type=image&type=document");
     expect((assets["items"] as Body[]).some((a) => (a["asset"] as Body | undefined)?.["name"] === "harbour.png")).toBe(true);
+  });
+
+  it("publishes several edits together, as the publish dialog asks", async () => {
+    const host = publishingTogether(libraryWorld());
+    await ask(host, "PATCH", `/entries/${ids.about}`, { locale: "en", set: { title: "About the library" } });
+    const input = { with: [ids.contact] };
+    const dry = await ask(host, "POST", `/entries/${ids.about}/publish?dryRun=true`, input);
+    expect(dry["published"]).not.toBeNull();
+    expect((dry["with"] as Body[]).map((w) => w["entry"])).toEqual([ids.contact]);
+    const done = await ask(host, "POST", `/entries/${ids.about}/publish`, input);
+    expect(done["dryRun"]).toBe(false);
+    expect(done["published"]).not.toBeNull();
+    expect((await ask(host, "GET", `/entries/${ids.about}?locale=en`))["sys"]).toMatchObject({ status: "published" });
   });
 
   it("shows the seeded media as the starter blog's real photos", async () => {
@@ -252,7 +331,7 @@ describe("the demonstration's unsupported features", () => {
     const host = offlineDemo(libraryWorld());
     const answer = await host({
       method: "POST",
-      path: `${BASE}/changesets/${changesets.newsletter}/entries/${ids.gardenTalk}/remove`,
+      path: `${BASE}/sites/main/export`,
       body: {},
       authorization: null,
       idempotencyKey: null,

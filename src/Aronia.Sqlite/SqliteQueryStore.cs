@@ -588,14 +588,16 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
 
     public async ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(SearchRules fields, DateTimeOffset now, CancellationToken ct)
     {
-        var (configurations, built, wordless) = await ReadUnlimitedAsync(db => (
+        var (configurations, built, wordless, titleless) = await ReadUnlimitedAsync(db => (
             SearchText.Version + ":" + SearchSections.Stamp(fields) + ":" + string.Join(',', db.List("SELECT code || '=' || fts_config FROM locales ORDER BY code", r => r.GetString(0))),
             db.List("SELECT value FROM system_keys WHERE name = 'search.fts'", r => r.GetBytes(0)).FirstOrDefault(),
             // A language with stems has its words as written beside them; a search document without those can't be searched as someone types.
             db.List("SELECT DISTINCT l.fts_config FROM locales l WHERE EXISTS (SELECT 1 FROM search_documents s WHERE s.words IS NULL AND s.locale = l.code)",
-                r => r.GetString(0)).Exists(WordForms.Has)), ct).ConfigureAwait(false);
+                r => r.GetString(0)).Exists(WordForms.Has),
+            // Written by a host from before titles were kept.
+            db.List("SELECT EXISTS (SELECT 1 FROM search_documents WHERE title IS NULL) OR EXISTS (SELECT 1 FROM draft_search_documents WHERE title IS NULL)", r => r.GetBoolean(0))[0]), ct).ConfigureAwait(false);
         var current = System.Text.Encoding.UTF8.GetBytes(configurations);
-        if (!wordless && built is not null && built.AsSpan().SequenceEqual(current))
+        if (!wordless && !titleless && built is not null && built.AsSpan().SequenceEqual(current))
         {
             return false;
         }

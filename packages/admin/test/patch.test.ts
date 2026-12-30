@@ -1,3 +1,4 @@
+import type { JsonValue } from "@aronia-cms/client";
 import { describe, expect, it } from "vitest";
 import { applyAsPatch, EditBuffer, formatPath, getAt, identityOf, parsePath, pathOf, rebase, setAt, toPatch, type Change, type FieldShape, type Shape } from "../src/model/patch.js";
 import { merge } from "../src/model/undo.js";
@@ -41,6 +42,22 @@ describe("the edit buffer", () => {
     expect(batch.changes.find((c) => c.kind === "set" && c.path === "heading")).toMatchObject({ base: "Hello" });
     expect(buffer.retry()).toBe(batch);
     expect(buffer.take()).toBeNull();
+  });
+
+  it("leaves a text in the field the person writes in, and never a component they put where someone else put one", () => {
+    const shape: Shape = { root: { type: "article" }, field: (_, key) => ({ kind: key === "factBox" ? "component" : "text", object: null }) };
+    const buffer = new EditBuffer({ heading: "Hello", factBox: null }, 1, keys, shape);
+    buffer.writingAt = () => true;
+    buffer.set("heading", "Mine");
+    buffer.set("factBox", { type: "factBox", fields: { title: "" } });
+    const theirs = { type: "factBox", fields: { title: "Ingrid's facts" } };
+    const conflicts = buffer.conflicted({ heading: "Theirs", factBox: theirs }, 2);
+    expect(conflicts.map((c) => [c.path, c.stays === true]).sort()).toEqual([
+      ["factBox", false],
+      ["heading", true],
+    ]);
+    // The form shows theirs, which is what typing in it changes.
+    expect(buffer.local()).toMatchObject({ heading: "Mine", factBox: theirs });
   });
 
   it("sends at most what one call takes, the rest in the batches after it, in order", () => {
@@ -623,5 +640,98 @@ describe("references compared by identity", () => {
     // Someone else saved; the read has the author's new title and the shared component's new fields.
     expect(buffer.conflicted({ heading: "H", summary: "Kari's", author: stub("Ann Berg"), sections: [shared("New")] }, 2)).toEqual([]);
     expect(toPatch(buffer.take()!.changes)).toEqual({ set: { author: { id: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e09", type: "author" }, heading: "Mine" }, ops: [{ op: "remove", path: "sections", key: "s3" }] });
+  });
+});
+
+describe("what isn't saved, made on another draft", () => {
+  const list = (...keys: string[]) => keys.map((key) => ({ key, type: "hero", fields: { headline: key } }));
+  const over = (buffer: EditBuffer, fields: { [key: string]: JsonValue }) => {
+    const conflicts = buffer.takeUp(JSON.parse(JSON.stringify(buffer.unsavedChanges())) as Change[], fields, 1);
+    return { conflicts, shown: buffer.local() };
+  };
+
+  it("goes on with what was sent, typed since, and refused, whatever the revision", () => {
+    const buffer = new EditBuffer({ heading: "A", summary: "S", sections: list("a", "b") }, 40, () => "n");
+    buffer.set("summary", "Refused");
+    buffer.take();
+    buffer.refuse(new Set(), () => ({ code: "conflict", reason: "changesetNotOpen", message: "Closed." }));
+    buffer.set("heading", "Sent");
+    buffer.op({ op: "insert", path: "sections", value: list("new")[0]!, after: "a" });
+    buffer.take();
+    buffer.set("heading", "Typed since");
+    buffer.set("sections[k:new].headline", "In the new one");
+    const shown = buffer.local();
+    const { conflicts, shown: there } = over(buffer, { heading: "A", summary: "S", sections: list("a", "b") });
+    expect(conflicts).toEqual([]);
+    expect(there).toEqual(shown);
+    expect(buffer.revision).toBe(1);
+    expect(buffer.held).toEqual([]);
+    expect(buffer.inflight).toBeNull();
+  });
+
+  it("makes an item once when it was saved after all", () => {
+    const buffer = new EditBuffer({ sections: list("a") }, 4, () => "n");
+    buffer.op({ op: "insert", path: "sections", value: list("new")[0]!, after: "a" });
+    buffer.take();
+    const { shown } = over(buffer, { sections: list("a", "new") });
+    expect(shown).toEqual({ sections: list("a", "new") });
+    expect(buffer.unsaved).toBe(false);
+  });
+
+  it("asks again about a choice that wasn't made, unless the draft holds the person's text", () => {
+    const waiting = () => {
+      const buffer = new EditBuffer({ heading: "Start" }, 4, () => "n");
+      buffer.set("heading", "Mine");
+      buffer.refresh({ heading: "Theirs" }, 5);
+      expect(buffer.conflicts.size).toBe(1);
+      return buffer;
+    };
+    expect(over(waiting(), { heading: "Theirs" }).conflicts).toMatchObject([{ path: "heading", mine: "Mine", theirs: "Theirs" }]);
+    expect(over(waiting(), { heading: "Mine" }).conflicts).toEqual([]);
+  });
+});
+
+describe("text kept over a reload", () => {
+  const insert = { op: "insert" as const, path: "sections", value: { key: "n", type: "quote", fields: { text: "A" } } };
+  /** A component put in and on its way, and typed on in; then the page is loaded again over the draft as it is. */
+  const reloaded = (text: string | null) => {
+    const before = new EditBuffer(fields(), 1, keys);
+    before.op(insert);
+    before.take();
+    before.set("sections[k:n].text", "A, and more");
+    const kept = JSON.parse(JSON.stringify(before.unsavedChanges())) as Change[];
+    const now = text === null ? fields() : { ...fields(), sections: [...fields().sections, { key: "n", type: "quote", fields: { text } }] };
+    const after = new EditBuffer(now, 2, keys);
+    return { after, conflicts: after.takeUp(kept, now, 2) };
+  };
+
+  it("has the words typed in a new component, when it was saved and its answer never came", () => {
+    const { after, conflicts } = reloaded("A");
+    expect(conflicts).toEqual([]);
+    expect(getAt(after.local(), "sections[k:n].text")).toBe("A, and more");
+    expect(toPatch(after.take()!.changes)).toEqual({ set: { "sections[k:n].text": "A, and more" } });
+  });
+
+  it("asks where someone else wrote in it since", () => {
+    const { after, conflicts } = reloaded("Theirs");
+    expect(conflicts).toMatchObject([{ path: "sections[k:n].text", mine: "A, and more", theirs: "Theirs" }]);
+    expect(after.pending).toEqual([]);
+  });
+
+  it("puts it in with all its words, when it wasn't saved", () => {
+    const { after, conflicts } = reloaded(null);
+    expect(conflicts).toEqual([]);
+    expect(toPatch(after.take()!.changes)).toEqual({ ops: [{ ...insert, value: { ...insert.value, fields: { text: "A, and more" } } }] });
+  });
+
+  it("goes on from a value that was saved and its answer never came", () => {
+    const before = new EditBuffer(fields(), 1, keys);
+    before.set("heading", "Hi");
+    before.take();
+    before.set("heading", "Hi there");
+    const now = { ...fields(), heading: "Hi" };
+    const after = new EditBuffer(now, 2, keys);
+    expect(after.takeUp(before.unsavedChanges(), now, 2)).toEqual([]);
+    expect(toPatch(after.take()!.changes)).toEqual({ set: { heading: "Hi there" } });
   });
 });

@@ -36,28 +36,28 @@ const WIDTHS = [800, 1280, 1600];
 const shots = {
   home: {
     scene: "home",
-    alt: "The admin's home page: the sections in the sidebar, what waits for your review, your changesets and what you edited recently.",
-    pins: { sections: 'nav[aria-label="Sections"]', workingIn: "button:has-text('Edits go to')", search: "button:has-text('Search')" },
+    alt: "The admin as it opens: Today in the panel, with what waits for your review, what you were writing and the changesets in progress, beside the site's first page.",
+    pins: { sections: '[data-testid="panel"]', workingIn: "button:has-text('Edits go to')", search: '[data-testid="panel-tab-site"]' },
   },
   tree: {
     scene: "tree",
-    alt: "The page tree: the site's pages nested under Home, with their languages, whether they're on the site and who has them open.",
-    click: '[aria-label="Show the pages under"]',
-    pins: { types: 'nav[aria-label="Content"]', newPage: "button:has-text('New page')", drag: '[aria-label="Drag Home"]', actions: '[aria-label="Actions for Home"]' },
+    alt: "The site's pages in the panel, and beside it the page tree to organise them in, with their languages, whether they're on the site and who has them open.",
+    click: '[data-testid="content-tree"] [role="row"][aria-label="News"] .tree-chevron',
+    pins: { types: '[data-testid="also-on-site"]', newPage: '[data-testid="new-page"]', drag: '[data-testid="content-tree"] [aria-label="Drag Home"]', actions: '[data-testid="content-tree"] [aria-label="Actions for Home"]' },
   },
   editor: {
     scene: "editor",
-    alt: "The entry editor on the article “A weekend in Bergen” in the changeset Spring issue, with the live preview beside the form.",
-    pins: { workingIn: "button:has-text('Edits go to')", preview: 'section:has(button[aria-label="Reload the preview"])', fields: '[aria-label="Fields, problems and details"]', history: "header button:has-text('History')", publish: "header button:has-text('Publish changeset')" },
+    alt: "The article “A weekend in Bergen” in the changeset Spring issue: the page on the stage, every field in the drawer beside it, and the bar with the modes, the changeset and Publish.",
+    pins: { workingIn: "button:has-text('Edits go to')", modes: '[data-testid="editor-mode"]', preview: '[data-testid="editor-canvas"]', fields: '[role="tablist"][aria-label="Fields, problems and details"]', history: '[data-testid="editor-inspector-tab-history"]', publish: '[data-testid="editor-publish"]' },
   },
   write: {
     scene: "write",
-    alt: "The article “A weekend in Bergen” in write mode: its heading, summary and text as one document, its slug and author as chips under the heading, and the preview beside it.",
-    pins: { title: '[data-testid="write-document"] .form-field-title', chips: '[data-testid="write-chips"]', arrangement: '[data-testid="editor-arrangement"]', side: '[role="tablist"][aria-label="Preview, problems and details"]' },
+    alt: "The article “A weekend in Bergen” in write mode: its heading, summary and text as one document, its slug and author as chips under the heading, and Edit chosen in the bar.",
+    pins: { title: '[data-testid="write-document"] .form-field-title', chips: '[data-testid="write-chips"]', modes: '[data-testid="editor-mode"]', details: '[data-testid="editor-drawer-toggle"]' },
   },
   compare: {
     scene: "compare",
-    alt: "A changeset compared on its pages: the changed text of the article leading, word by word with the current change marked, beside the page with the changes outlined and the next entry to review in the toolbar.",
+    alt: "A changeset compared on its pages: the changed text of the article leading, word by word with the current change marked, beside the page with the changes outlined and the entries to review in the panel.",
     pins: { rail: '[data-testid="compare-rail"]', diff: '[data-testid="compare-diff"]', after: '[data-testid="compare-frame-after"]', next: '[data-testid="compare-next-reviewed"]' },
   },
   changesets: {
@@ -67,8 +67,8 @@ const shots = {
   },
   review: {
     scene: "review",
-    alt: "A changeset in review: its entries, each with what publishing it changes field by field, and the reviewer's approve and reject.",
-    pins: { entries: "[data-testid='changeset-entries'] > .section-head-row", diff: "[data-testid='changeset-entries'] li.cs-entry >> nth=0 >> .entry-changes", decision: "h2:text-is('Your decision')", publish: "button:has-text('Publish…')" },
+    alt: "A changeset in review: its entries with their changes in the panel, what publishing changes on the stage, and Approve in the bar.",
+    pins: { entries: '[data-testid="compare-rail"]', diff: '[data-testid="compare-diff"]', decision: '[data-testid="compare-approve"]', publish: '[data-testid="review-more"]' },
   },
   media: {
     scene: "media",
@@ -83,13 +83,13 @@ const shots = {
   asset: {
     scene: "asset",
     alt: "An image in the asset editor: its alt text, and its focal point set on the picture.",
-    pins: { altText: "main input[type=text]", focal: '[aria-label="Focal point"]', publish: "header button:has-text('Publish')" },
+    pins: { altText: "main input[type=text]", focal: '[aria-label="Part to keep in view"]', publish: '[data-testid="editor-nothing"]' },
   },
   redirects: {
     scene: "redirects",
     alt: "The Redirects view with an address looked up: the two redirects on the way to the page it ends at, above the list of the site's redirects that match.",
     steps: [{ fill: '[data-testid="redirect-search"]', text: "/when-open" }, { wait: '[data-testid="address-trace"]' }],
-    pins: { search: '[data-testid="redirect-search"]', trace: '[data-testid="address-trace"]', chain: '[data-testid="redirect-chain"]', add: "header button:has-text('New redirect')", list: '[data-testid="redirect-list"]' },
+    pins: { search: '[data-testid="redirect-search"]', trace: '[data-testid="address-trace"]', chain: '[data-testid="redirect-chain"]', add: "button:has-text('New redirect')", list: '[data-testid="redirect-list"]' },
   },
   people: {
     scene: "people",
@@ -125,7 +125,7 @@ const shots = {
     scene: "assistant",
     alt: "The assistant panel after a turn: the message sent, the steps it took, its answer, and the changeset created on its first write.",
     steps: [
-      { click: '[data-testid="assistant-button"]' },
+      { click: '[data-testid="panel-tab-assistant"]' },
       { fill: '[data-testid="assistant-box"]', text: "Make the intro of the spring hours story shorter" },
       { click: '[data-testid="assistant-send"]' },
       { wait: '[data-testid="assistant-changeset"]' },
@@ -134,8 +134,8 @@ const shots = {
   },
   preview: {
     scene: "preview",
-    alt: "The full-screen preview: the site in the window, with the admin reduced to a bar along the bottom.",
-    pins: { bar: '[data-testid="fs-bar"]', devices: '[data-testid="preview-device-desktop"]', edit: '[data-testid="fs-edit"]', exit: '[data-testid="fs-exit"]' },
+    alt: "A page opened by its address: the site on the stage in Browse, with its links working, over the bar with the modes, the save state and what there is to publish.",
+    pins: { page: '[data-testid="editor-canvas"]', modes: '[data-testid="editor-mode"]', view: '[data-testid="preview-view"]', panel: '[data-testid="panel-toggle"]' },
   },
 };
 
@@ -167,20 +167,23 @@ process.on("exit", () => rmSync(out, { recursive: true, force: true }));
 const browser = await chromium.launch();
 const manifest = { version: 1, shots: {} };
 try {
-  const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: SCALE, reducedMotion: "reduce", colorScheme: "light", locale: "en-GB", timezoneId: "Europe/Oslo" });
   for (const [name, shot] of Object.entries(shots)) {
+    // A context each: the panel remembers its tab, and a scene shows what a first visit does.
+    const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: SCALE, reducedMotion: "reduce", colorScheme: "light", locale: "en-GB", timezoneId: "Europe/Oslo" });
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.clock.setFixedTime(NOW);
     await page.goto(`${origin}/index.html?scene=${shot.scene}`);
-    await page.locator("main h1").first().waitFor();
+    await page.locator("main h1").first().waitFor({ state: "attached" });
     if (shot.click) await page.locator(shot.click).first().click();
     for (const step of shot.steps ?? []) {
       if (step.click) await page.locator(step.click).first().click();
       else if (step.fill) await page.locator(step.fill).first().fill(step.text);
       else if (step.wait) await page.locator(step.wait).first().waitFor();
     }
+    // On a busy machine the last of a scene may be drawn after the requests are done. (`boxOf` says what never came.)
+    for (const selector of [shot.clip, ...Object.values(shot.pins)]) if (selector) await page.locator(selector).filter({ visible: true }).first().waitFor({ timeout: 15_000 }).catch(() => {});
     await settle(page);
     if (errors.length > 0) fail(`${name}: the page threw: ${errors.join("; ")}`);
 
@@ -205,7 +208,7 @@ try {
     }
     manifest.shots[name] = { src, scene: shot.scene, width: Math.round(box.width), height: Math.round(box.height), alt: shot.alt, sources, pins };
     console.log(`  ${name}: ${Object.keys(pins).join(", ")}`);
-    await page.close();
+    await context.close();
   }
 } finally {
   await browser.close();

@@ -17,6 +17,8 @@ internal static class BulkSeeds
                    coalesce((SELECT pd.doc -> 'fields' FROM published_documents pd WHERE pd.entry_id = s.id ORDER BY pd.locale LIMIT 1), '{}'),
                    (SELECT schema_hash FROM versions WHERE entry_id = '{{root}}' LIMIT 1), (SELECT created_by FROM entries WHERE id = '{{root}}'), now()
             FROM ({{ids}}) s(id) WHERE NOT EXISTS (SELECT 1 FROM versions v WHERE v.entry_id = s.id);
+        -- In one transaction with what wrote them the tables have no statistics, and the update compares every part with every version.
+        ANALYZE parts, versions;
         UPDATE parts p SET published_version_id = v.id, published_at = v.created_at, first_published_at = v.created_at, published_revision = 1
             FROM versions v WHERE v.entry_id = p.entry_id AND v.locale = p.locale AND p.locale = '' AND p.published_version_id IS NULL
               AND p.entry_id IN ({{ids}});

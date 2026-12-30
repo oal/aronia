@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { problem, type Handler } from "../../../testing/fakeHost.js";
 import { SAMPLE_ID, ScratchForm, formHost, type Scratch } from "../../../testing/editorStory.js";
 import { ago, changesetRecords, changesets, ids, inHours } from "../../../testing/fixtures.js";
@@ -62,13 +62,16 @@ function Pane({ routed, closed = false }: { routed: boolean; closed?: boolean })
   const template = usePreviewTemplate("main") ?? "";
   const origin = previewOrigin(template);
   const channel = useMemo(() => (origin ? new PreviewChannel(origin) : null), [origin]);
+  const [view, setView] = useState<HTMLElement | null>(null);
   return (
     <StoryRouter path="/entries/sample">
       <ScratchForm scratch={closed ? closedScratch : scratch}>
         {({ model, target }) =>
           channel ? (
             <div className="editor-canvas story-canvas">
-              <PreviewPane channel={channel} template={template} site="main" target={target} model={model} routed={routed} url={routed ? "/garden-talk-in-april" : null} title="Garden talk in April" onFocus={() => undefined} headingId="story-preview-heading" />
+              {/* The bar's place for the view menu. */}
+              <div className="bar" ref={setView} />
+              <PreviewPane channel={channel} template={template} site="main" target={target} model={model} routed={routed} url={routed ? "/garden-talk-in-april" : null} title="Garden talk in April" onFocus={() => undefined} onFields={() => undefined} viewSlot={view} />
             </div>
           ) : null
         }
@@ -77,10 +80,13 @@ function Pane({ routed, closed = false }: { routed: boolean; closed?: boolean })
   );
 }
 
+// Covers: ViewMenu.tsx, NoEntryHere.tsx (Pages/Page by its address shows it in the bar)
+
 /**
- * The preview: the site in a frame through a preview token for the form's layer, drawn at a real device width (Desktop
- * 1280, Tablet 768, Phone 390) and scaled to fit, with the scale said beside the control. Reload, open in a new tab,
- * and for an entry without a page of its own, the pages that use it. The frame here is a static sample page.
+ * The page on the stage: the site in a frame through a preview token for the form's layer, at the stage's own width where
+ * that is a desktop's, else drawn at a real device width (Desktop 1280, Tablet 768, Phone 390) and scaled to fit. The bar's
+ * button has the width, Reload, open in a new tab, and for an entry without a page of its own, the pages
+ * that use it. The frame here is a static sample page, which never answers: the stage says it is opening.
  */
 const meta = {
   title: "Editor/Preview pane",
@@ -92,10 +98,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** An event page, at Desktop width scaled to the canvas. */
+/** An event page. */
 export const Page: Story = {};
 
-/** An author (no page of its own), previewed through the page that uses it. */
+/** An author (no page of its own), shown on the one page that uses it. */
 export const ThroughAPageThatUsesIt: Story = { args: { routed: false } };
 
 /**

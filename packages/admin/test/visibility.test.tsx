@@ -162,6 +162,55 @@ describe("the editor's visibility panel", () => {
     expect(setCalls(host)[1]!.confirmToken).toBe("ct_visibility");
   });
 
+  describe("when the changeset is sent with the dialog open", () => {
+    /** The changeset is open until `send`, and never has the page: after that a change would go to the shared draft, on the site at once. */
+    const openInChangeset = async (choice: RegExp) => {
+      const sent = { now: false };
+      const base = visibilityHost({ changeset: changesets.april });
+      const host = fakeHost(async (call) => {
+        if (pathOf(call) !== `${BASE}/changesets/${changesets.april}`) return base(call);
+        const answer = await base(call);
+        const body = answer!.body as { [key: string]: Json };
+        return { ...answer!, body: { ...body, state: sent.now ? "in_review" : "open", entries: [], review: null } as Json };
+      });
+      render(
+        <FakeAdmin services={servicesFor(host)} queries={testQueryClient()}>
+          <Panel changeset={changesets.april} />
+        </FakeAdmin>,
+      );
+      fireEvent.click(await screen.findByTestId("visibility-change"));
+      const dialog = await screen.findByTestId("visibility-dialog");
+      fireEvent.click(within(dialog).getByRole("radio", { name: choice }));
+      return { host, send: () => void (sent.now = true), save: () => fireEvent.click(screen.getByTestId("visibility-save")) };
+    };
+    const real = (host: ReturnType<typeof fakeHost>) => setCalls(host).filter((c) => !dryRun(c));
+
+    it("changes nothing on the site before the person says so again, for a narrowing", async () => {
+      const { host, send, save } = await openInChangeset(/Signed-in/);
+      send();
+      save();
+      expect((await screen.findByTestId("visibility-moved")).textContent).toContain("on the site at once");
+      expect(setCalls(host)).toEqual([]);
+      save();
+      await waitFor(() => expect(real(host).map((c) => c.body)).toEqual([{ visibility: ["signedIn"], target: "shared" }]));
+    });
+
+    it("asks again for a widening it had asked about, for where the change goes now", async () => {
+      const { host, send, save } = await openInChangeset(/Everyone/);
+      save();
+      const confirm = await screen.findByTestId("visibility-confirm");
+      send();
+      fireEvent.click(confirm);
+      await screen.findByTestId("visibility-moved");
+      expect(real(host)).toEqual([]);
+      save();
+      expect((await screen.findByRole("alertdialog")).textContent).toContain("It applies on the site at once.");
+      expect(real(host)).toEqual([]);
+      fireEvent.click(screen.getByTestId("visibility-confirm"));
+      await waitFor(() => expect(real(host).map((c) => c.body)).toEqual([{ visibility: ["public"], target: "shared" }]));
+    });
+  });
+
   it("is read-only without content.visibility", async () => {
     renderPanel({ readOnly: true });
     expect((await screen.findByTestId("visibility-readonly")).textContent).toContain("permission");
@@ -185,7 +234,7 @@ describe("the changeset review's visibility row", () => {
       );
       return { ...answer, body: { ...body, entries } as Json };
     });
-    renderAt(`/admin/changesets/${changesets.april}`, host);
+    renderAt(`/admin/changesets/${changesets.april}?entry=${ids.board}`, host);
     const row = await screen.findByTestId("review-visibility");
     expect(row.textContent).toContain("Its new place changes who may read it");
     expect(row.textContent).not.toContain("→");

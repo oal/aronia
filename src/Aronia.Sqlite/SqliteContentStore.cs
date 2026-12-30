@@ -470,13 +470,14 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         (await ListAsync("SELECT 1 FROM parts WHERE published_version_id IS NOT NULL AND publish_until IS NOT NULL AND publish_until <= $1 " +
             "AND (publish_until_retry_at IS NULL OR publish_until_retry_at <= $1) LIMIT 1", r => r.GetInt32(0), ct, Sql.Time(now)).ConfigureAwait(false)).Count > 0;
 
-    private const string DraftColumns = "entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions";
+    private const string DraftColumns = "entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions, beside";
 
     private static DraftRow MapDraft(SqliteDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetInt64(3), r.GetObject(4), r.GetUuid(5),
             r.GetTexts(6), r.GetObject(7), r.GetArray(8), r.GetActor(9), r.GetTime(10))
         {
             FieldRevisions = r.IsDBNull(11) ? null : r.GetObject(11),
+            Beside = r.IsDBNull(12) ? null : r.GetObject(12),
         };
 
     public async ValueTask<IReadOnlyList<DraftRow>> GetSharedDraftsAsync(Guid entryId, CancellationToken ct) =>
@@ -502,7 +503,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         await ListAsync($"SELECT {ChangedDraftColumns} FROM drafts WHERE changeset_id IN (SELECT value FROM json_each($1)) ORDER BY changeset_id, entry_id, locale", MapDraft, ct,
             Sql.UuidArray(changesetIds)).ConfigureAwait(false);
 
-    private const string VersionColumns = "id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility";
+    private const string VersionColumns = "id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility, draft_revision, beside";
 
     private static VersionRow MapVersion(SqliteDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetObject(5), r.GetUuid(6), r.GetString(7),
@@ -511,6 +512,8 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             Reason = r.GetText(12),
             Note = r.GetText(13),
             Visibility = r.GetText(14),
+            DraftRevision = r.IsDBNull(15) ? null : r.GetInt64(15),
+            Beside = r.IsDBNull(16) ? null : r.GetObject(16),
         };
 
     public async ValueTask<IReadOnlyList<VersionRow>> ListVersionsAsync(Guid entryId, string? locale, string? kind, Guid? layer, (DateTimeOffset CreatedAt, int Number, Guid Id)? after, int limit,
@@ -611,12 +614,28 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                 revision = EXCLUDED.revision, data = EXCLUDED.data, parent_id = EXCLUDED.parent_id,
                 changed_fields = EXCLUDED.changed_fields, bases = EXCLUDED.bases,
                 conflicts = EXCLUDED.conflicts, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at,
-                field_revisions = EXCLUDED.field_revisions
+                field_revisions = EXCLUDED.field_revisions, beside = NULL
             """,
             ct, Sql.Uuid(draft.EntryId), Sql.Text(draft.Locale), Sql.Long(draft.Revision), Sql.Jsonb(draft.Data), Sql.Uuid(draft.ParentId),
             Sql.TextArray(draft.ChangedFields), Sql.Jsonb(draft.Bases), Sql.Jsonb(draft.Conflicts),
             Sql.Actor(draft.UpdatedBy), Sql.Time(draft.UpdatedAt), Sql.Uuid(draft.ChangesetId), Sql.NullableJsonb(draft.FieldRevisions)).ConfigureAwait(false);
     }
+
+    public async ValueTask RecordBesideAsync(Guid entryId, Guid? changesetId, long revision, CancellationToken ct) =>
+        await WriteAsync(
+            """
+            UPDATE drafts AS d SET beside = (SELECT json_group_object(p.locale, coalesce(o.revision, p.published_version_id,
+                    (SELECT v.id FROM versions v WHERE v.entry_id = p.entry_id AND v.locale = p.locale AND v.kind = 'published' ORDER BY v.number DESC LIMIT 1)))
+                FROM parts p LEFT JOIN drafts o ON o.entry_id = p.entry_id AND o.locale = p.locale AND o.changeset_id IS $2
+                WHERE p.entry_id = $1 AND p.locale <> d.locale AND (p.locale = '' OR d.locale = ''))
+            WHERE d.entry_id = $1 AND d.changeset_id IS $2 AND d.revision = $3
+            """,
+            ct, Sql.Uuid(entryId), Sql.Uuid(changesetId), Sql.Long(revision)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<VersionRow>> GetCheckpointsOfDraftsAsync(Guid entryId, IReadOnlyCollection<long> revisions, CancellationToken ct) =>
+        revisions.Count == 0 ? [] : await ListAsync(
+            $"SELECT {VersionColumns.Replace("data", "'{}'", StringComparison.Ordinal)} FROM versions WHERE entry_id = $1 AND kind = 'checkpoint' AND draft_revision IN (SELECT value FROM json_each($2)) ORDER BY number DESC",
+            MapVersion, ct, Sql.Uuid(entryId), Sql.LongArray(revisions)).ConfigureAwait(false);
 
     public async ValueTask DeleteDraftAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken ct)
     {
@@ -633,12 +652,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     public async ValueTask InsertVersionAsync(VersionRow version, CancellationToken ct) =>
         await WriteAsync(
-            "INSERT INTO versions (id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility) " +
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+            "INSERT INTO versions (id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility, draft_revision, beside) " +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
             ct, Sql.Uuid(version.Id), Sql.Uuid(version.EntryId), Sql.Text(version.Locale), Sql.Int(version.Number), Sql.Text(version.Kind),
             Sql.Jsonb(version.Data), Sql.Uuid(version.ParentId), Sql.Text(version.SchemaHash), Sql.UuidArray(version.ParentVersionIds),
             Sql.Uuid(version.ChangesetId), Sql.Actor(version.Actor), Sql.Time(version.CreatedAt), Sql.Text(version.Reason), Sql.Text(version.Note),
-            Sql.Text(version.Visibility)).ConfigureAwait(false);
+            Sql.Text(version.Visibility), Sql.NullableLong(version.DraftRevision), Sql.NullableJsonb(version.Beside)).ConfigureAwait(false);
 
     public async ValueTask UpsertPublishedDocumentAsync(PublishedDocumentRow document, CancellationToken ct)
     {
@@ -873,6 +892,10 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     public async ValueTask<IReadOnlyList<ChangesetReviewRow>> GetReviewsAsync(Guid changesetId, CancellationToken ct) =>
         await ListAsync($"SELECT {ReviewSelect} FROM changeset_reviews WHERE changeset_id = $1 ORDER BY seq", MapReview, ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+
+    public ValueTask<ChangesetReviewRow?> GetLastSeenReviewAsync(Guid changesetId, CancellationToken ct) =>
+        SingleAsync($"SELECT {ReviewSelect}, seen FROM changeset_reviews WHERE changeset_id = $1 AND seen IS NOT NULL ORDER BY seq DESC LIMIT 1",
+            r => MapReview(r) with { Seen = r.GetArray(9) }, ct, Sql.Uuid(changesetId));
 
     public async ValueTask<IReadOnlyList<ChangesetReviewRow>> GetReviewsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
         await ListAsync($"SELECT {ReviewSelect} FROM changeset_reviews WHERE changeset_id IN (SELECT value FROM json_each($1)) ORDER BY changeset_id, seq", MapReview, ct, Sql.UuidArray(changesetIds)).ConfigureAwait(false);
@@ -1113,6 +1136,21 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             Sql.Uuid(after is { Group: 2 } ? after.EntryId : null), Sql.UuidArray(excluded), Sql.Int(limit), Sql.Int(keyedAfter?.Group ?? 0)).ConfigureAwait(false);
         var complete = rows.GroupBy(r => r.Range).All(g => g.Count() < limit);
         return new TreeChildPage([.. rows.Select(r => r.Row)], complete);
+    }
+
+    public async ValueTask<int> CountTreeChildrenAsync(string siteId, Guid? parentId, IReadOnlyCollection<Guid> excluded, int limit, CancellationToken ct)
+    {
+        // GetTreeChildrenAsync's ranges, with nothing read beside the indexes while nothing is excluded.
+        string Without(string id) => excluded.Count == 0 ? "" : $"AND {id} NOT IN (SELECT value FROM json_each($3))";
+        var rows = await ListAsync(
+            $"""
+            SELECT (SELECT count(*) FROM (SELECT 1 FROM placements p
+                     WHERE p.site_id = $1 AND {(parentId is null ? "p.parent_id IS NULL" : "p.parent_id = $2")} {Without("p.entry_id")} LIMIT $4) placed)
+                 + (SELECT count(*) FROM (SELECT 1 FROM entry_find_keys k
+                     WHERE k.site_id = $1 AND k.tree_parent = coalesce($2, '00000000-0000-0000-0000-000000000000') AND k.lifecycle = 'active' {Without("k.entry_id")} LIMIT $4) unplaced)
+            """,
+            r => r.GetInt32(0), ct, Sql.Text(siteId), Sql.Uuid(parentId), Sql.UuidArray(excluded), Sql.Int(limit)).ConfigureAwait(false);
+        return rows[0];
     }
 
     public async ValueTask<IReadOnlyList<PlacementRow>> GetDraftChildrenAsync(string siteId, Guid? parentId, CancellationToken ct) =>
@@ -1836,6 +1874,28 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         };
 
     private const string DraftRouteColumns = "layer_id, site_id, locale, path, entry_id, kind, created_at, anchor_key, anchor_entry_id, derived_from";
+
+    /// <summary>What <c>stack_routes</c> (<see cref="PreviewStack"/>) reads of a stack of one layer, for some entries and beside their published paths: 0 is the published path, 1 a document in the layer, 2 the draft route there.</summary>
+    internal const string PageAddressesSql = """
+        SELECT entry_id, site_id, locale, max(path) FILTER (WHERE source = 0),
+               CASE max(source) WHEN 2 THEN nullif(max(path) FILTER (WHERE source = 2), '') WHEN 0 THEN max(path) END
+        FROM (
+            SELECT r.entry_id, r.site_id, r.locale, CASE WHEN a.id IS NULL THEN r.path WHEN a.path = '/' THEN '/' || r.path ELSE a.path || '/' || r.path END AS path, 0 AS source
+            FROM routes r LEFT JOIN routes a ON a.id = r.anchor_route_id WHERE r.entry_id IN (SELECT value FROM json_each($2)) AND r.kind = 'canonical'
+            UNION ALL
+            SELECT entry_id, site_id, locale, path, 2 FROM (
+                SELECT r.*, row_number() OVER (PARTITION BY r.site_id, r.locale, r.entry_id ORDER BY r.derived_from IS NOT NULL, r.rowid DESC) AS n
+                FROM draft_routes r WHERE r.entry_id IN (SELECT value FROM json_each($2)) AND +r.layer_id = $1 AND r.kind = 'canonical') WHERE n = 1
+            UNION ALL
+            SELECT x.entry_id, x.site_id, x.locale, NULL, 1 FROM draft_documents x WHERE x.entry_id IN (SELECT value FROM json_each($2)) AND x.layer_id = $1 AND x.site_id IS NOT NULL
+        ) p
+        GROUP BY entry_id, site_id, locale
+        ORDER BY entry_id, site_id, locale
+        """;
+
+    public async ValueTask<IReadOnlyList<PageAddressRow>> GetPageAddressesAsync(Guid layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0 ? [] : await ListAsync(PageAddressesSql,
+            r => new PageAddressRow(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetText(3), r.GetText(4)), ct, Sql.Uuid(layerId), Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<DraftRouteRow>> GetEntryDraftRoutesAsync(Guid? layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 ? [] : await ListAsync(

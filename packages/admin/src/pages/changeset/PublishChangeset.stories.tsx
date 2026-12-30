@@ -37,5 +37,8 @@ export const NeedsApproval: Story = { args: { id: changesets.april }, parameters
 /** Many entries: the list scrolls and the buttons stay in sight under it. */
 export const ManyEntries: Story = { parameters: { fakeHost: changesetHost(changesets.newsletter, { state: "approved", approved: true, long: 25 }) } };
 
+/** Something it refers to won't be on the site: named before the button. */
+export const RefersToWhatIsntLive: Story = { parameters: { fakeHost: changesetHost(changesets.newsletter, { state: "approved", approved: true, notLive: true }) } };
+
 /** Refused: the problems publishing hit, by entry and field. */
 export const Refused: Story = { parameters: { fakeHost: changesetHost(changesets.newsletter, { invalid: true }) } };

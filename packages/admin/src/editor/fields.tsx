@@ -14,7 +14,7 @@ import { useI18n } from "../i18n/i18n.js";
 import { canonical, isObject, isReference, isRichText, referencedIds } from "../model/diff.js";
 import { enumLabel, typeLabel, type FieldDef, type FormModel } from "../model/form.js";
 import { isValidSlug, slugify } from "../model/slug.js";
-import { useUnfinished } from "./unfinished.js";
+import { useNewer, useUnfinished } from "./unfinished.js";
 import { hostOf, originOf } from "../model/site.js";
 import { useForm, useFormValueAt, type FormContextValue } from "./context.js";
 import type { FieldEditorProps } from "./registry.js";
@@ -31,17 +31,11 @@ function emptyText(field: FieldDef, text: string): JsonValue {
 
 /**
  * Text the input holds while it isn't a value yet (a half-typed number, unparsed JSON), kept until the value from
- * outside changes (a write's answer, someone else's change taken).
+ * outside changes (a write's answer, someone else's change taken). `whole`: the whole value, for a part of one.
  */
-function useDraftText(outside: string): [string, (text: string) => void] {
+function useDraftText(outside: string, whole = outside): [string, (text: string) => void] {
   const [text, setText] = useState(outside);
-  const last = useRef(outside);
-  useEffect(() => {
-    if (outside !== last.current) {
-      last.current = outside;
-      setText(outside);
-    }
-  }, [outside]);
+  useNewer(whole, () => setText(outside));
   return [
     text,
     (next: string) => {
@@ -63,20 +57,37 @@ function inputProps(p: FieldEditorProps) {
 
 const INPUT_TYPES: { readonly [format: string]: string } = { email: "email", url: "url", tel: "tel", uri: "url" };
 
+/**
+ * Takes the line breaks out of a textarea whose value is one line, however they came in (pasted, dropped, Shift+Enter): one
+ * between words becomes a space, and one where the typing goes on is left out, as an input does. In the textarea itself,
+ * so that it already holds what React gives it and the caret stays where the person is writing.
+ */
+function onOneLine(el: HTMLTextAreaElement): string {
+  if (/[\r\n]/.test(el.value)) {
+    const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, " ");
+    const before = oneLine(el.value.slice(0, el.selectionEnd).replace(/[\r\n]+$/, ""));
+    el.value = before + oneLine(el.value.slice(el.selectionEnd));
+    el.setSelectionRange(before.length, before.length);
+  }
+  return el.value;
+}
+
 export function TextEditor(p: FieldEditorProps) {
   const text = textOf(p.value);
   const props = inputProps(p);
   const max = p.field.constraints.maxLength;
   // A value with line breaks gets a textarea even without [MultiLine]: an input shows its lines run together and drops
   // the breaks on the next keystroke.
-  if (p.field.multiLine || text.includes("\n")) {
+  // The title of write mode gets one too, so a long title wraps on a phone. It still holds one line.
+  const lines = p.field.multiLine || text.includes("\n");
+  if (lines || (p.appearance === "title" && !p.field.format)) {
     return (
       <textarea
         {...props}
         className="input textarea"
         rows={p.appearance === "lede" || p.appearance === "title" ? 1 : Math.min(8, Math.max(3, Math.ceil((max ?? 200) / 100)))}
         value={text}
-        onChange={(e) => p.onChange(emptyText(p.field, e.target.value))}
+        onChange={(e) => p.onChange(emptyText(p.field, lines ? e.target.value : onOneLine(e.target)))}
       />
     );
   }
@@ -312,7 +323,7 @@ export function SlugEditor(p: FieldEditorProps) {
     setDraft(value);
     p.onChange(value);
   };
-  const prefix = useSlugPrefix(ctx.site, ctx.session.sys.url, ctx.session.target.locale ?? null);
+  const prefix = useSlugPrefix(ctx.site, ctx.session.sys.address ?? null, ctx.session.target.locale ?? null);
   return (
     <div className="slug-editor">
       <div className={`slug-box${p.readOnly ? " slug-box-readonly" : ""}${p.invalid || bad ? " slug-box-invalid" : ""}`}>
@@ -561,8 +572,9 @@ export function ListEditor(p: FieldEditorProps) {
 export function GeoEditor(p: FieldEditorProps) {
   const { t } = useI18n();
   const point = isObject(p.value) ? p.value : null;
-  const [lat, setLat] = useDraftText(typeof point?.["lat"] === "number" ? String(point["lat"]) : "");
-  const [lng, setLng] = useDraftText(typeof point?.["lng"] === "number" ? String(point["lng"]) : "");
+  const outside = [point?.["lat"], point?.["lng"]].map((n) => (typeof n === "number" ? String(n) : "")) as [string, string];
+  const [lat, setLat] = useDraftText(outside[0], outside.join());
+  const [lng, setLng] = useDraftText(outside[1], outside.join());
   const errorId = useId();
   const lngId = `${p.id}-lng`;
   const parse = (text: string, limit: number): number | null | undefined => {
@@ -628,12 +640,24 @@ export function GeoEditor(p: FieldEditorProps) {
   );
 }
 
+/** Why a text isn't JSON; null for JSON, and for none. */
+function jsonError(text: string): string | null {
+  if (text.trim().length === 0) return null;
+  try {
+    JSON.parse(text);
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
 /** JSON in a code textarea, sent once it parses. */
 export function JsonEditor(p: FieldEditorProps) {
   const { t } = useI18n();
   const outside = p.value === null || p.value === undefined ? "" : JSON.stringify(p.value, null, 2);
   const [text, setText] = useDraftText(outside);
-  const [error, setError] = useState<string | null>(null);
+  // Read from the text, so it goes when a newer value replaces that.
+  const error = useMemo(() => jsonError(text), [text]);
   useUnfinished(error !== null);
   const errorId = useId();
   return (
@@ -649,18 +673,7 @@ export function JsonEditor(p: FieldEditorProps) {
         onChange={(e) => {
           const next = e.target.value;
           setText(next);
-          if (next.trim().length === 0) {
-            setError(null);
-            p.onChange(null);
-            return;
-          }
-          try {
-            const parsed = JSON.parse(next) as JsonValue;
-            setError(null);
-            p.onChange(parsed);
-          } catch (err) {
-            setError(err instanceof Error ? err.message : String(err));
-          }
+          if (jsonError(next) === null) p.onChange(next.trim().length === 0 ? null : (JSON.parse(next) as JsonValue));
         }}
       />
       {error ? <InputError id={errorId}>{t("editor.json.invalid", { message: error })}</InputError> : null}

@@ -55,7 +55,7 @@ internal sealed class WhereUsedHandler(IStorage storage) : IOperationHandler<Whe
         // The other ends as the layer has them (draft titles, statuses, addresses), in bulk: a few reads for the page.
         var others = page.Select(r => incoming ? r.FromEntryId : r.ToEntryId).Distinct().ToList();
         var inputs = await EntryLoader.SummaryInputsAsync(ctx, others, ct).ConfigureAwait(false);
-        var routes = (await ctx.Content.GetCanonicalRoutesAsync(others, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
+        var addresses = (await ctx.Content.GetPageAddressesAsync(op.Changeset ?? ChangesetRules.SharedLayer, others, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
         var views = new Dictionary<Guid, (LoadedEntry Loaded, bool Shared)>();
         foreach (var id in others)
         {
@@ -81,7 +81,7 @@ internal sealed class WhereUsedHandler(IStorage storage) : IOperationHandler<Whe
             }
             var (other, shared) = view;
             var wanted = row.FromLocale.Length > 0 && incoming ? row.FromLocale : locale;
-            return FindEntriesHandler.Summarize(ctx, other, FindEntriesHandler.LocaleFor(ctx, other, wanted), routes[id]) with
+            return FindEntriesHandler.Summarize(ctx, other, FindEntriesHandler.LocaleFor(ctx, other, wanted), addresses[id]) with
             {
                 Layer = shared ? FindEntriesHandler.SharedLayerName : null,
             };

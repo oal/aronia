@@ -33,7 +33,7 @@ remains is the human step: a real site in production on Aronia, its editors work
 | M20 | Members-only content ([09](09-security.md#visibility-m20)) |
 | M21 | Grant limits ([09](09-security.md#grant-limits-m21)) |
 | M22 | The full-screen preview and the admin's assistant ([08](08-agents.md#the-admin-assistant-m22), [13](13-admin.md#the-assistant-m22)) |
-| M23 | Editing any field in full screen ([13](13-admin.md#editing-fields-in-full-screen)) |
+| M23 | Editing any field in full screen ([13](13-admin.md#fields-over-the-page)) |
 | M24 | Comparing a changeset on its pages ([13](13-admin.md#comparing-on-the-pages-m24)) |
 
 Built since, without a number: SQLite storage, statistics, write mode and the Redirects view.
@@ -77,6 +77,12 @@ Open decisions, deferred until a site needs them:
 Done ([10](10-platform.md#statistics), [ADR 0039](../adr/0039-people-are-counted-in-the-browser-bots-on-the-server.md)). Later, when asked for: fully static
 sites, and checking bots by their operators' published addresses.
 
+## The admin on one stage
+
+Under way ([plan](../plans/admin-redesign.md), [ADR 0045](../adr/0045-one-stage-for-browsing-editing-and-reviewing.md)): the
+site's own page fills the admin, with one panel to pick in and one bar for the place and the action, in place of three editors and two
+reviews. Decided after fifteen rounds of prototypes. It adds no operation and no rule. [13](13-admin.md) describes it.
+
 ## Forms
 
 Planned, not started: an optional package for forms that editors build ([plan](../plans/forms.md)). Two larger changes in the core come first, both useful without it: content
@@ -102,7 +108,7 @@ a reply-to in email, and a reference whose target must have every language that 
 | Native binaries for macOS on Intel (osx-x64) | `dotnet tool install -g Aronia.Cli`; GitHub's Intel macOS runners are being retired |
 | Validation hooks: changeset validators (`IChangesetValidator`) and `IBeforeSave<T>` with its `sideEffects` ([04](04-schema.md#validation), [10](10-platform.md#modules)) | Type validators (`IValidator<T>`) at publish; the declarative attributes; a rule they can't express in a module operation; `sideEffects` is always empty |
 | Agent guidance with `[AiInstructions("…")]` in `describe_schema` and tool hints ([04](04-schema.md#editor-and-query-metadata)) | `[Display]`'s descriptions in the manifest, which `describe_schema` returns, and `Aronia:Mcp:Instructions` |
-| Admin extensions: plugin field editors (`[Editor("key")]`), then modules' pages, panels and palette actions, on a public versioned API ([13](13-admin.md#later)) | The admin's own editors; modules' operations reach the admin through the catalog and the System section; the assistant's UI is the admin's own (M22) |
+| Admin extensions: plugin field editors (`[Editor("key")]`), then modules' pages, panels and actions in Find, on a public versioned API ([13](13-admin.md#later)) | The admin's own editors; modules' operations reach the admin through the catalog and the System section; the assistant's UI is the admin's own (M22) |
 | The module model API: `IAroniaModule` and `AddModule<T>()`, `ConfigureModel<T>(t => t.AllowChild<…>())`, content types, field types and migrations from a module ([10](10-platform.md#modules)) | `cms.AddOperations`, `cms.AddJob`, `IAroniaEndpoints`, a startup task for a module's own tables, and a builder extension method that bundles them; one content model per host with the built-in field kinds |
 
 Not cut from v1, though they look like extras:

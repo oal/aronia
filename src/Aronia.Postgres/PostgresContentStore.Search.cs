@@ -70,7 +70,7 @@ internal sealed partial class PostgresContentStore
             }
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                var (entry, site, locale, drafted, rank) = (reader.GetGuid(0), reader.GetText(1), reader.GetString(2), reader.GetBoolean(3), reader.GetString(4));
+                var (entry, site, locale, drafted, rank, inTitle) = (reader.GetGuid(0), reader.GetText(1), reader.GetString(2), reader.GetBoolean(3), reader.GetString(4), reader.GetBoolean(9));
                 var snippet = reader.GetText(5) ?? "";
                 if (reader.GetBoolean(6))
                 {
@@ -78,7 +78,7 @@ internal sealed partial class PostgresContentStore
                     fallback.Add((locale, source.Text));
                     fallbackAt.Add(rows.Count);
                 }
-                rows.Add(new EntrySearchRow(entry, site, locale, drafted, rank, snippet));
+                rows.Add(new EntrySearchRow(entry, site, locale, drafted, inTitle, rank, snippet));
             }
         }
         if (fallback.Count > 0)
@@ -116,46 +116,58 @@ internal sealed partial class PostgresContentStore
         // A site limit narrows reading (docs/spec/09-security.md#grant-limits-m21): entries of no site stay.
         site += query.ReadableSites is null ? "" : $" AND (s.site_id IS NULL OR s.site_id = ANY ({Param(Sql.TextArray(query.ReadableSites))}))";
         var types = query.Types is { Count: > 0 } list ? $" AND s.type = ANY ({Param(Sql.TextArray(list))})" : "";
-        // One branch per locale, each naming its text-search configuration once (a constant for the planner: the GIN
-        // indexes apply). In each, the layer's drafted documents through their draft search documents, the rest
-        // through the published ones, each side its newest MaxCandidates matches (ids are UUIDv7: creation order).
-        var branches = query.Locales.Select(locale =>
+        // Each locale names its text-search configuration once (a constant for the planner: the GIN indexes apply). In each, the
+        // layer's drafted documents through their draft search documents, the rest through the published ones. Each side is its
+        // newest MaxCandidates matches (ids are UUIDv7: creation order) and its newest MaxCandidates titles that match. The
+        // titles are only looked up when the matches were cut and not all of them were titles: otherwise they are among them.
+        var sides = new List<string>();
+        void Side(string code, string config, bool drafted, string from, string where)
+        {
+            var tsquery = $"websearch_to_tsquery({config}, {text})";
+            string Newest(string matches) => $"""
+                SELECT x.entry_id, x.site_id, x.locale, {(drafted ? "true" : "false")} AS drafted, ts_rank_cd(x.tsv, {tsquery}) AS rank, coalesce(x.title @@ {tsquery}, false) AS in_title
+                FROM (SELECT s.entry_id, s.site_id, s.locale, s.tsv, s.title FROM {from}
+                      WHERE s.locale = {code} AND {matches}{site}{types} AND {where}
+                      ORDER BY s.entry_id DESC LIMIT {candidates}) x
+                """;
+            var name = $"side{sides.Count}";
+            // A title can match and its text not: "rain -hood" with a hood in the text. The planner isn't to look that up by the
+            // text's index, so it is asked as a condition no index has.
+            var also = query.Text.Contains('-', StringComparison.Ordinal) ? $" AND (s.tsv @@ {tsquery}) IS TRUE" : "";
+            sides.Add($"{name} AS MATERIALIZED ({Newest($"s.tsv @@ {tsquery}")})");
+            sides.Add($"{name}_titles AS MATERIALIZED ({Newest($"s.title @@ {tsquery}{also} AND (SELECT count(*) = {candidates} AND NOT bool_and(m.in_title) FROM {name} m)")})");
+        }
+        const string Drafts = """
+            draft_search_documents s JOIN draft_documents dd ON dd.layer_id = s.layer_id AND dd.entry_id = s.entry_id AND dd.locale = s.locale
+                AND dd.site_id IS NOT DISTINCT FROM s.site_id AND NOT dd.tombstone
+            """;
+        foreach (var locale in query.Locales)
         {
             var code = Param(Sql.Text(locale));
-            var tsquery = $"websearch_to_tsquery(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = {code}), 'simple'::regconfig), {text})";
-            return $"""
-                SELECT x.entry_id, x.site_id, x.locale, x.drafted, ts_rank_cd(x.tsv, {tsquery}) AS rank FROM (
-                    (SELECT s.entry_id, s.site_id, s.locale, false AS drafted, s.tsv FROM search_documents s
-                     WHERE s.locale = {code} AND s.tsv @@ {tsquery}{site}{types}
-                       AND NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = {layer} AND dd.entry_id = s.entry_id AND dd.locale = s.locale
-                                       AND dd.site_id IS NOT DISTINCT FROM s.site_id)
-                     ORDER BY s.entry_id DESC LIMIT {candidates})
-                    UNION ALL
-                    (SELECT s.entry_id, s.site_id, s.locale, true, s.tsv FROM draft_search_documents s
-                     JOIN draft_documents dd ON dd.layer_id = s.layer_id AND dd.entry_id = s.entry_id AND dd.locale = s.locale
-                                            AND dd.site_id IS NOT DISTINCT FROM s.site_id AND NOT dd.tombstone
-                     WHERE s.layer_id = {layer} AND s.locale = {code} AND s.tsv @@ {tsquery}{site}{types}
-                     ORDER BY s.entry_id DESC LIMIT {candidates}){(changeset ? $"""
-
-                    UNION ALL
-                    (SELECT s.entry_id, s.site_id, s.locale, true, s.tsv FROM draft_search_documents s
-                     JOIN draft_documents dd ON dd.layer_id = s.layer_id AND dd.entry_id = s.entry_id AND dd.locale = s.locale
-                                            AND dd.site_id IS NOT DISTINCT FROM s.site_id AND NOT dd.tombstone
-                     WHERE s.layer_id = {shared} AND s.locale = {code} AND s.tsv @@ {tsquery}{site}{types}
-                       AND NOT EXISTS (SELECT 1 FROM drafts x WHERE x.entry_id = s.entry_id AND x.changeset_id = {layer})
-                       AND NOT EXISTS (SELECT 1 FROM changes xc WHERE xc.entry_id = s.entry_id AND xc.changeset_id = {layer} AND xc.kind IN ('delete', 'unpublish'))
-                       AND EXISTS (SELECT 1 FROM parts pi WHERE pi.entry_id = s.entry_id AND pi.locale = '' AND pi.first_published_at IS NULL)
-                     ORDER BY s.entry_id DESC LIMIT {candidates})
-                    """ : "")}
-                ) x
-                """;
-        }).ToList();
+            var config = SearchSql.Config(code);
+            Side(code, config, false, "search_documents s", $"""
+                NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = {layer} AND dd.entry_id = s.entry_id AND dd.locale = s.locale
+                            AND dd.site_id IS NOT DISTINCT FROM s.site_id)
+                """);
+            Side(code, config, true, Drafts, $"s.layer_id = {layer}");
+            if (changeset)
+            {
+                Side(code, config, true, Drafts, $"""
+                    s.layer_id = {shared}
+                    AND NOT EXISTS (SELECT 1 FROM drafts x WHERE x.entry_id = s.entry_id AND x.changeset_id = {layer})
+                    AND NOT EXISTS (SELECT 1 FROM changes xc WHERE xc.entry_id = s.entry_id AND xc.changeset_id = {layer} AND xc.kind IN ('delete', 'unpublish'))
+                    AND EXISTS (SELECT 1 FROM parts pi WHERE pi.entry_id = s.entry_id AND pi.locale = '' AND pi.first_published_at IS NULL)
+                    """);
+            }
+        }
+        var hits = string.Join(" UNION ALL ", sides.Select(s => "SELECT * FROM " + s[..s.IndexOf(' ', StringComparison.Ordinal)]));
         var keyset = "true";
         if (query.After is { } after)
         {
             var rank = Param(new NpgsqlParameter { Value = after.Rank, NpgsqlDbType = NpgsqlDbType.Text }) + "::real";
             var id = Param(Sql.Uuid(after.Id));
-            keyset = $"(b.rank < {rank} OR (b.rank = {rank} AND b.entry_id > {id}))";
+            var last = Param(Sql.Bool(after.InTitle));
+            keyset = $"(b.in_title < {last} OR (b.in_title = {last} AND (b.rank < {rank} OR (b.rank = {rank} AND b.entry_id > {id}))))";
         }
         var limit = Param(Sql.Int(query.Limit + 1));
         // The row past the page only says there is another: it needs no snippet.
@@ -167,18 +179,20 @@ internal sealed partial class PostgresContentStore
         // The best document of each live entry, ranked; snippets only for the page's rows, from the document matched (a published
         // one's text is kept with its search document, a drafted one's is built from it in C# and headlined after).
         var sql = $"""
-            WITH hits AS ({string.Join("\nUNION ALL\n", branches)}),
+            WITH {string.Join(",\n", sides)},
+            hits AS ({hits}),
             best AS (
                 SELECT DISTINCT ON (h.entry_id) h.* FROM hits h
                 JOIN entries e ON e.id = h.entry_id AND e.lifecycle = 'active' AND (e.created_in IS NULL OR e.created_in = {layer})
-                ORDER BY h.entry_id, h.rank DESC, h.drafted DESC, h.locale
+                ORDER BY h.entry_id, h.in_title DESC, h.rank DESC, h.drafted DESC, h.locale
             ),
-            page AS (SELECT *, row_number() OVER (ORDER BY b.rank DESC, b.entry_id) AS n FROM best b WHERE {keyset} ORDER BY b.rank DESC, b.entry_id LIMIT {limit})
+            page AS (SELECT *, row_number() OVER (ORDER BY b.in_title DESC, b.rank DESC, b.entry_id) AS n FROM best b WHERE {keyset} ORDER BY b.in_title DESC, b.rank DESC, b.entry_id LIMIT {limit})
             SELECT p.entry_id, p.site_id, p.locale, p.drafted, p.rank::text,
                    CASE WHEN p.n > {shown} THEN '' WHEN k.text IS NULL THEN NULL ELSE ts_headline(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = p.locale), 'simple'::regconfig),
                        k.text, websearch_to_tsquery(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = p.locale), 'simple'::regconfig), {text}), {options}) END,
                    (p.n <= {shown} AND k.text IS NULL), d.type,
-                   CASE WHEN p.n <= {shown} AND k.text IS NULL THEN {sourceDocument} ELSE NULL END
+                   CASE WHEN p.n <= {shown} AND k.text IS NULL THEN {sourceDocument} ELSE NULL END,
+                   p.in_title
             FROM page p
             CROSS JOIN LATERAL (
                 SELECT dd.doc, dd.head, dd.type FROM draft_documents dd
@@ -193,7 +207,7 @@ internal sealed partial class PostgresContentStore
                 LIMIT 1
             ) d
             LEFT JOIN LATERAL {SearchSql.Kept("p", stamp)} k ON NOT p.drafted AND p.n <= {shown}
-            ORDER BY p.rank DESC, p.entry_id
+            ORDER BY p.in_title DESC, p.rank DESC, p.entry_id
             """;
         return (sql, [.. parameters]);
     }

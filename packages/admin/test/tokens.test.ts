@@ -27,8 +27,10 @@ describe.each([
 it("has a light and a dark tile for every site tint", () => {
   const { light, dark } = themes(admin);
   for (let i = 1; i <= SITE_TINTS; i++) {
-    for (const name of [`site-${i}-soft`, `site-${i}-ink`, `site-${i}-rail`]) expect(light.has(name), name).toBe(true);
-    for (const name of [`site-${i}-soft`, `site-${i}-ink`]) expect(admin.dark.has(name), `dark ${name}`).toBe(true);
+    for (const name of [`site-${i}-soft`, `site-${i}-ink`]) {
+      expect(light.has(name), name).toBe(true);
+      expect(admin.dark.has(name), `dark ${name}`).toBe(true);
+    }
     expect(dark.get(`site-${i}-soft`)).not.toBe(light.get(`site-${i}-soft`));
   }
 });
@@ -78,20 +80,23 @@ const TEXT: [string, string][] = [
   ["text", "added"],
   ["text", "removed"],
   ["text-2", "cs-shared-soft"],
-  ["rail-ink", "rail"],
-  ["rail-dim", "rail"],
-  ["rail-ink", "rail-2"],
-  ["rail-dim", "rail-2"],
-  // Sites' letter tiles: on cards and in lists, and on the sidebar (the tile brighter, the letters the sidebar's dark).
-  ...Array.from({ length: SITE_TINTS }, (_, i): [string, string][] => [
-    [`site-${i + 1}-ink`, `site-${i + 1}-soft`],
-    ["rail", `site-${i + 1}-rail`],
-  ]).flat(),
+  // The bar: its text, what is chosen on it, and where edits go in a changeset and in one that is closed.
+  ["bar-ink", "bar"],
+  ["bar-dim", "bar"],
+  ["bar-ink", "bar-2"],
+  ["bar-dim", "bar-2"],
+  ["bar-cs-ink", "bar-cs-soft"],
+  ["bar-attn-ink", "bar-attn-soft"],
+  // Sites' letter tiles.
+  ...Array.from({ length: SITE_TINTS }, (_, i): [string, string] => [`site-${i + 1}-ink`, `site-${i + 1}-soft`]),
 ];
 const EDGES: [string, string][] = [
   ...["control-border", "focus"].flatMap((edge): [string, string][] => grounds.map((g) => [edge, g])),
   ["focus", "accent-soft"],
-  ["rail-focus", "rail"],
+  ["bar-focus", "bar"],
+  ["bar-line", "bar"],
+  ["bar-cs", "bar"],
+  ["bar-attn", "bar"],
   ["accent-solid", "surface"],
   ["cs", "surface"],
   ["cs", "bg"],
@@ -117,14 +122,14 @@ it("styles compare diffs safely: auto tables scroll in their own focusable box, 
   expect(cells).toContain("min-width: 9rem");
   expect(css).toContain(".diff-table-scroll:focus-visible");
   // The current table row is outlined, not filled, so the removed/added colours stay visible.
-  const currentRow = /\.compare tr\[data-change-current\][^{]*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const currentRow = /:is\(\.review-text, \.review-wording\) tr\[data-change-current\][^{]*\{([^}]*)\}/.exec(css)?.[1] ?? "";
   expect(currentRow).toContain("outline");
   expect(currentRow).not.toContain("background");
-  expect(css).not.toContain(".compare tr[data-change-current] > *");
+  expect(css).not.toContain("tr[data-change-current] > *");
   expect(css).not.toContain(".diff-table-row-removed");
   expect(css).not.toContain("--accent-soft-hover");
   // The text view gives every field the same padding, so the ring has room and nothing shifts when it moves.
-  const padded = /\.compare-diff-body \.field-diff \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const padded = /:is\(\.review-text, \.review-wording\) \.field-diff \{([^}]*)\}/.exec(css)?.[1] ?? "";
   expect(padded).toContain("padding:");
   expect(css).toContain(".diff-mark-change");
   expect(css).toContain(".diff-change-note");

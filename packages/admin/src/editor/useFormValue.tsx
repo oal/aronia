@@ -7,13 +7,17 @@ import type { JsonValue } from "@aronia-cms/client";
 import { useAccess, useApp } from "../app.js";
 import { shapeOf, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../model/form.js";
 import { getAt, isWithin, reachable, topOf } from "../model/patch.js";
-import { pointerToPath } from "../model/problems.js";
-import { rightsFor, writesShared } from "../model/rights.js";
+import { errorText } from "../api.js";
+import { builtInLabel } from "../components/fieldLabels.js";
+import { useI18n } from "../i18n/i18n.js";
+import { pointerLabel, pointerToPath } from "../model/problems.js";
+import { readOnlyFieldsOf } from "../model/rights.js";
 import { slugify } from "../model/slug.js";
 import { builtInEditors } from "./builtins.js";
 import type { ChangedFields, EntryTitle, FormContextValue, TranslationView, UploadedBlob } from "./context.js";
 import { FieldRow } from "./Form.js";
 import type { Appearance, EditorRegistry } from "./registry.js";
+import type { FormSaving } from "./saving.js";
 import type { EditorSession, EditorTarget, PlacedProblem, Warning } from "./session.js";
 
 /** A text standing for every warning on every field: equal only when the same warnings show at the same paths. */
@@ -32,6 +36,7 @@ export function editorRegistry(): EditorRegistry {
 
 export function useFormValue({
   session,
+  saving,
   model,
   type,
   target,
@@ -43,9 +48,11 @@ export function useFormValue({
   changed = null,
   patchPage,
   syncPage,
+  goTo,
   onPage = null,
 }: {
   session: EditorSession;
+  saving: FormSaving;
   model: FormModel;
   type: TypeDef;
   target: EditorTarget;
@@ -62,10 +69,14 @@ export function useFormValue({
   patchPage?: (path: string, previous: string, value: string) => void;
   /** The page set back to the form's value of a plain text field (see FormContextValue.syncPage). */
   syncPage?: (path: string, value: string) => void;
+  /** Goes to a field (see FormContextValue.goTo). */
+  goTo?: (path: string) => void;
   /** The field the page is editing in place (M17-C). */
   onPage?: string | null;
 }): FormContextValue {
   const { api, upload } = useApp();
+  const i18n = useI18n();
+  const { t } = i18n;
   const access = useAccess();
   const titles = useRef(new Map<string, EntryTitle>());
   const titlesApi = useMemo(
@@ -111,12 +122,15 @@ export function useFormValue({
       byPath.set(path, list);
     };
     // One answer may have several for a place (two references of a list, a list's own and how many more items).
-    for (const p of session.placedWarnings) add(p, () => false);
+    for (const p of session.placedWarnings) {
+      const label = pointerLabel(model, type, session.buffer.server, p.warning.path, builtInLabel(t));
+      add({ ...p, warning: { ...p.warning, message: errorText(p.warning, i18n, label) } }, () => false);
+    }
     // The write's warning and the check's problem for the same reason say the same thing: show it once.
     const written = new Set([...byPath.values()].flat());
     for (const p of checked) add(p, (x) => written.has(x) && x.code === p.warning.code);
     return byPath;
-  }, [session.placedWarnings, checked, session, values]);
+  }, [session.placedWarnings, checked, session, values, model, type, i18n, t]);
 
   const services = useMemo(
     () => ({
@@ -140,12 +154,7 @@ export function useFormValue({
   // Fields whose permission the actor lacks: kept while the access and the entry are the same, so a row's memo compare
   // sees the same set.
   const readOnlyFields = useMemo(
-    () =>
-      new Set([
-        ...(access.data?.sites.find((s) => s.site === sys.site)?.types.find((ty) => ty.type === type.key)?.readOnlyFields ?? []),
-        // A grant limited to locales writes the variant, not the fields every locale shares.
-        ...(type.localized && !writesShared(rightsFor(access.data, sys.site, type.key, sys.rights)) ? type.fields.filter((f) => !f.localized).map((f) => f.key) : []),
-      ]),
+    () => readOnlyFieldsOf(access.data, type, sys.site, sys.rights),
     [access.data, type, sys.site, sys.rights],
   );
 
@@ -155,19 +164,20 @@ export function useFormValue({
   const conflicts =
     session.buffer.conflicts.size === 0
       ? ""
-      : JSON.stringify(session.conflictList().map((c) => [c.path, c.mine, c.theirs ?? null, c.gone === true, c.unset === true, c.by ?? null]));
+      : JSON.stringify(session.conflictList().map((c) => [c.path, c.mine, c.theirs ?? null, c.typed !== undefined, c.gone === true, c.unset === true, c.by ?? null]));
 
   const resolveMarker = useCallback(
     async (field: string, take: "mine" | "theirs") => {
-      await session.serverWrite((baseRevision) =>
-        api.call("drafts.resolveConflicts", {
+      await session.serverWrite(async (baseRevision) => {
+        await api.call("drafts.resolveConflicts", {
           entry: target.entry,
           locale: target.locale,
           ...(target.changeset ? { changeset: target.changeset } : {}),
           resolutions: [{ field, take }],
           baseRevision,
-        }),
-      );
+        });
+        session.decided.add(field);
+      });
     },
     [api, session, target.entry, target.locale, target.changeset],
   );
@@ -176,9 +186,13 @@ export function useFormValue({
   patchPageRef.current = patchPage;
   const syncPageRef = useRef(syncPage);
   syncPageRef.current = syncPage;
+  const goToRef = useRef(goTo);
+  goToRef.current = goTo;
   const patchPageStable = useCallback((path: string, previous: string, value: string) => patchPageRef.current?.(path, previous, value), []);
+  const goToStable = useCallback((path: string) => goToRef.current?.(path), []);
   const syncPageStable = useCallback((path: string, value: string) => syncPageRef.current?.(path, value), []);
   const hasPatchPage = patchPage !== undefined;
+  const hasGoTo = goTo !== undefined;
   const hasSyncPage = syncPage !== undefined;
 
   // One context object while the form's shared state is the same: a key press changes no shared state, so context
@@ -187,6 +201,7 @@ export function useFormValue({
   return useMemo((): FormContextValue => ({
     model,
     session,
+    saving,
     registry: editorRegistry(),
     entryType: type.key,
     site: sys.site,
@@ -195,6 +210,7 @@ export function useFormValue({
     localized: type.localized,
     sharedHint: type.localized && sharedHint,
     readOnly,
+    goesOn: session.goesOn,
     readOnlyFields,
     valueAt,
     set,
@@ -215,18 +231,21 @@ export function useFormValue({
     markerAt: (field) => session.markers.find((m) => m.field === field && (m.locale === null || target.locale === null || m.locale === target.locale)),
     resolveMarker,
     ...(hasPatchPage ? { patchPage: patchPageStable } : {}),
+    ...(hasGoTo ? { goTo: goToStable } : {}),
     ...(hasSyncPage ? { syncPage: syncPageStable } : {}),
     onPage,
     reactive: { problems, conflicts, held: session.buffer.held, markers: session.markers, sys },
   }), [
     model,
     session,
+    saving,
     type,
     sys,
     target.locale,
     target.changeset,
     sharedHint,
     readOnly,
+    session.goesOn,
     readOnlyFields,
     valueAt,
     set,
@@ -238,6 +257,8 @@ export function useFormValue({
     onPage,
     patchPageStable,
     syncPageStable,
+    goToStable,
+    hasGoTo,
     hasPatchPage,
     hasSyncPage,
     resolveMarker,

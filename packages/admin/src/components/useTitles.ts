@@ -4,7 +4,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { isAroniaError, type JsonValue } from "@aronia-cms/client";
 import { useApp } from "../app.js";
-import type { AuthoringClient, EntriesGetResult } from "@aronia-cms/client/authoring";
+import type { AuthoringClient } from "@aronia-cms/client/authoring";
 import { referencedIds } from "../model/diff.js";
 import type { EntryTitle, Titles } from "./FieldDiff.js";
 
@@ -27,23 +27,10 @@ export function entryTitleQuery(api: AuthoringClient, entry: string, changeset: 
       const within = changeset ? await get(changeset) : null;
       const read = within ?? (await get(null));
       if (read === null) return null;
-      return { title: read.sys.title, type: read.type, url: within && changeset ? await addressWithin(api, changeset, within) : read.sys.url };
+      return { title: read.sys.title, type: read.type, url: read.sys.address ?? null };
     },
     staleTime: 60_000,
   };
-}
-
-/** An entry's address in a changeset: its page's in the changeset's tree (entries.get has the published one), else its own. */
-async function addressWithin(api: AuthoringClient, changeset: string, read: EntriesGetResult): Promise<string | null> {
-  const { site } = read.sys;
-  if (!site) return read.sys.url;
-  try {
-    const tree = await api.call("sites.tree", { site, root: read.id, depth: 0, changeset, locale: read.locale, limit: 1 });
-    return tree.items.find((node) => node.id === read.id)?.url ?? null;
-  } catch (error) {
-    // Not a page of the tree: its own. Not answered: none, so its id is shown instead of an address it may not have.
-    return cannotRead(error) ? read.sys.url : null;
-  }
 }
 
 /** The entries the values reference, as `changeset` has them (null: as they are). */

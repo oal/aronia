@@ -64,6 +64,10 @@ internal static class Sql
     public static NpgsqlParameter TextArray(string[] values) =>
         new() { Value = values, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text };
 
+    public static NpgsqlParameter NullableLong(long? value) => new() { Value = value is { } v ? v : DBNull.Value, NpgsqlDbType = NpgsqlDbType.Bigint };
+
+    public static NpgsqlParameter LongArray(IEnumerable<long> values) => new() { Value = values.ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bigint };
+
     public static NpgsqlParameter TextArray(IEnumerable<string> values) => TextArray(values.ToArray());
 
     public static NpgsqlParameter UuidArray(Guid[] values) =>

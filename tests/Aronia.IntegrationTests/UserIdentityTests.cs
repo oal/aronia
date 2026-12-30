@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Admin;
 using Aronia.AspNetCore;
 using Aronia.Email;
 using Aronia.Identity;
@@ -92,6 +93,41 @@ public sealed partial class RemoteMcpTests
             await host.Services.GetRequiredService<Jobs.JobScheduler>().RunPendingAsync(Ct);
         }
         return html;
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task The_page_after_a_first_sign_in_opens_the_admin_and_folds_the_rest_away(bool admin, bool mcp)
+    {
+        await using var setup = await StartAsync(configure: c =>
+        {
+            if (admin)
+            {
+                c.AddAdmin();
+            }
+            if (mcp)
+            {
+                c.AddMcp();
+            }
+        });
+        await InviteAsync(setup, "ingrid@example.com", "Ingrid", "editor");
+        using var browser = new SignInBrowser();
+        await browser.RegisterPasskeyAsync(LinkIn(LastTo(setup, "ingrid@example.com"), "invitation"), cancellationToken: Ct);
+        var html = browser.Html!;
+        if (admin)
+        {
+            Assert.Matches("<a class=\"button primary\" href=\"/admin/\">Open the editor</a>.*<details>.*aronia login --env", html);
+            Assert.DoesNotContain("close this tab", html, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.DoesNotContain("/admin", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("<details>", html, StringComparison.Ordinal);
+            Assert.Contains("close this tab", html, StringComparison.Ordinal);
+        }
+        Assert.Equal(mcp, html.Contains("/mcp</span>", StringComparison.Ordinal));
     }
 
     [Fact]

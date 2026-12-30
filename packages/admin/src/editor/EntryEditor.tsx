@@ -1,67 +1,95 @@
-// The entry editor (docs/spec/13-admin.md#the-entry-editor): an entry's form in one locale and one layer (the shared
-// draft, or a changeset's drafts with `?changeset=`, which follows the working-in switch), generated from the model;
-// autosave as patches; the core's problems on their fields and in the problems panel; the edit lease and who else has
-// the entry open; the locale switcher with Add locale, translation mode, the history with Restore, Discard, and the
-// conflict markers publishes left, and the preview pane beside the form (M13-B: focus and highlight between the form
-// and the site's `editable()` regions), and since M15-A Publish (the shared draft's, or in a changeset the changeset's,
-// each after a dry run; Request review where publishing needs approval). The editor's frame (`EditorLayout`: the
-// arrangement, the header and inspector slots, the preview canvas) outlives the entry: switching to another entry (a
-// page navigated to in the preview, which the editor follows) keeps the preview's frame where it is, and the previous
-// form stays until the next entry is read. This page holds no rule.
+// The entry editor (docs/spec/13-admin.md#the-entry-editor): an entry in one locale and one layer (the shared draft, or a
+// changeset's drafts with `?changeset=`, which follows the working-in switch), on the stage: its page, its write document
+// or its form (EditorStage.tsx), with the drawer beside it (EditorDrawer.tsx) and its modes, its save state and its main
+// action in the bar (EditorBar.tsx). The page reads the model and the entry; the editor holds the session (autosave as
+// patches, leases, conflicts), decides what has the stage in each mode, and wires the page's regions, the problems and the
+// links to fields. This page holds no rule.
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
-import { isAroniaError, type ProblemError } from "@aronia-cms/client";
-import { useApp, useAccess, useAdminClient, useAnyPreview, useHasPreview, useSessionInfo, useWorkingIn, useSite, usePreviewTemplate, mayRun, throughAgent } from "../app.js";
+import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import { useApp, useAccess, useAdminClient, useAnyPreview, useHasPreview, useSessionInfo, useWorkingIn, useSite, usePreviewTemplate, mayRun, throughAgent, type ChangesetRecord } from "../app.js";
+import type { BarMenuItem, BarMenuPage } from "../components/BarMenu.js";
+import { BarSlot, useBreadcrumbs, useCompactBar, useOnStage } from "../components/frame.js";
 import { Icon } from "../components/icons.js";
-import { CyclePages } from "../components/CyclePages.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
-import { Button, EntryStatusBadge, Notice, RelativeTime, SelectField } from "../components/ui.js";
-import { useBreadcrumbs, useFoldedRail } from "../components/frame.js";
-import { useWorkingState } from "../components/WorkingIn.js";
-import { isMac } from "../components/CommandPalette.js";
+import { Button, Notice, SelectField } from "../components/ui.js";
+import { useReadChangeset, useWorkingChangeset, useWorkingState } from "../components/WorkingIn.js";
 import { EntryActionDialog, type EntryAction } from "../pages/content/EntryActions.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
-import { actorName } from "../model/review.js";
 import { isObject, topField, type JsonObject } from "../model/diff.js";
+import type { DrawerTab } from "../model/drawer.js";
+import { builtInLabel } from "../components/fieldLabels.js";
 import { fieldLabel, readForm, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
-import { cyclePages, errorHint, errorText, explainProblem, releaseLeaseOnExit, type CyclePage, type PreviewPlace } from "../api.js";
-import type { EditorSearch } from "./search.js";
-import { getAt, topOf } from "../model/patch.js";
-import { pointerToPath } from "../model/problems.js";
+import { describeProblem, errorText, releaseLeaseOnExit, type PreviewPlace } from "../api.js";
+import { getAt, isWithin, pathOf, same } from "../model/patch.js";
 import { titleOf } from "../model/title.js";
+import { hasRichText, placeToWrite } from "../model/writing.js";
+import { useEntryCheck, type FoundProblem } from "./check.js";
+import type { CameFrom } from "../model/keptText.js";
+import { readAgain, useCarryOn } from "./carryOn.js";
+import { TakeBackDialog, type TakingBack } from "./TakeBackDialog.js";
+import { CheckpointDialog } from "./CheckpointDialog.js";
 import { FormContext, type ChangedFields, type TranslationView } from "./context.js";
-import { EditorHeader, type HeaderAction } from "./EditorHeader.js";
+import { useCaretWish, writeAt } from "./caret.js";
+import { takeCreated } from "./created.js";
+import { decisionsOf } from "./decisions.js";
 import { DiscardDialog } from "./Discard.js";
-import { UnsavedNotice, useLeaveCheck, WaitingNotice } from "./leave.js";
-import { FormSections, idFor } from "./Form.js";
-import { HistoryDrawer } from "./History.js";
-import { holderName, othersLeases, useLease, type Lease } from "./lease.js";
-import { AddLocaleDialog, LocaleSwitcher, useLocaleStatuses, useSiteLocales, type LocaleStatus } from "./locales.js";
-import { MarkersNotice } from "./markers.js";
+import { EntryActions, Holders, SaveIndicator, type MainAction } from "./EditorBar.js";
+import { DRAWER_TABS, DrawerHead } from "./EditorDrawer.js";
+import { FormNotices, OtherEntryNote, StripNotices } from "./EditorNotices.js";
+import { AddressNeeds } from "./preview/AddressNeeds.js";
+import { EditHere, writable } from "./preview/EditHere.js";
+import { NoEntryHere } from "./preview/NoEntryHere.js";
+import { EditorLayout, useEditorFrame, type PaneSpec, type StageView } from "./EditorStage.js";
+import { EntryPanel } from "./EntryPanel.js";
+import { useLeaveCheck } from "./leave.js";
+import { FormSections } from "./Form.js";
+import { HistoryPanel } from "./History.js";
+import { EarlierVersion } from "./versions/EarlierVersion.js";
+import { useEarlier } from "./versions/useEarlier.js";
+import { holderName, othersLeases, useLease, type LeaseState } from "./lease.js";
+import { fieldPathAt, LeaseNotice, useLastWords, useLeased } from "./TakenOver.js";
+import { AddLocaleDialog, LocaleItems, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
+import type { CaretPlace } from "./caretPlace.js";
 import { REVEAL_EVENT } from "./lists.js";
-import { parentPath, PreviewChannel, previewOrigin, type FocusRequest, type PageEdit, type PageFields } from "./preview/link.js";
-import { usePageEdits } from "./preview/pageEdits.js";
-import { CANVAS_QUERY, editorArrangement, readWriteChoice, storeWriteChoice, tabIds, TabBar, useMediaQuery, type Arrangement, type TabItem, type WriteChoice } from "./preview/layout.js";
+import { previewOrigin, type EditOffer, type FocusRequest, type RegionUpdate } from "./preview/link.js";
+import { usePageEdits, useSettledAddress } from "./preview/pageEdits.js";
+import { tabIds, type TabItem } from "./preview/layout.js";
 import { opensInWriteMode } from "../model/writeMode.js";
 import { WriteDocument } from "./write/WriteDocument.js";
-import { PreviewPane, usePreviewPages } from "./preview/PreviewPane.js";
-import { handedOver, partKey, received, waitingFor } from "./handOver.js";
-import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type PlacedProblem, type SaveState } from "./session.js";
-import { editorRegistry, sessionOptions, useFormValue } from "./useFormValue.js";
+import { usePreviewPages } from "./preview/PreviewPane.js";
+import { PublishedValues } from "./onSite.js";
+import { ViewItems } from "./preview/ViewMenu.js";
+import { ProblemsPanel } from "./ProblemsPanel.js";
+import { ToolsInField } from "./richtext/toolsSlot.js";
+import { revealPath } from "./reveal.js";
+import type { EditorMode, EditorSearch } from "./search.js";
+import { FormSaving } from "./saving.js";
+import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type PlacedProblem } from "./session.js";
+import { fieldWords, placeField } from "./surface/fieldPlace.js";
+import { FieldSurface, useFieldDrawer, type OpenField, type SurfaceControl } from "./surface/FieldSurface.js";
+import { useSecondPress } from "./surface/secondPress.js";
+import { UnfinishedContext, useUnfinishedIn } from "./unfinished.js";
+import { sessionOptions, useFormValue } from "./useFormValue.js";
 import { EntryStatisticsPanel } from "../pages/statistics/PagePanel.js";
+import { ApprovalNote, ApprovalSays, SENT_WORDS, SentNotes, useApproval, useSentWork } from "./WaitingForApproval.js";
 import { WhereUsedPanel } from "./WhereUsed.js";
 import { VisibilityPanel } from "./VisibilityPanel.js";
-import { PublishEntryDialog, publishActionFor } from "./PublishEntry.js";
+import { PublishEntryDialog, publishActionFor, publishesDirectly, type Released } from "./PublishEntry.js";
+import { useReleasedToast } from "./publish/released.js";
+import { refreshAfterChange } from "../components/refresh.js";
+import { Toast } from "../components/Toast.js";
 import { rightsFor, writes } from "../model/rights.js";
-import { siteLabelOf } from "../model/site.js";
-import { focusTarget } from "./focusTarget.js";
+import { RequestReviewDialog } from "../pages/changeset/ChangesetActions.js";
+import { isTransient, neverPublished, noEntry, whereIs, type Layer } from "../model/onlyIn.js";
+import { changesEntry, changesetTitle, takesEntry } from "../model/review.js";
+import { FINISHED_STATES } from "../model/workingIn.js";
+import { siteAddress } from "../model/site.js";
 import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
-import { rememberRecent } from "../model/recent.js";
-import { builtInLabel } from "../components/fieldLabels.js";
-import { useAssistantLink } from "../assistant/AssistantProvider.js";
+import { dropRecent, rememberRecent } from "../model/recent.js";
+import { useAssistantLink, useAssistantPage } from "../assistant/AssistantProvider.js";
 import type { PointedSession } from "../assistant/pointing.js";
 
 /** The page: reads the model and the entry, then opens the form for its locale and layer. */
@@ -75,22 +103,44 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   const schema = useQuery({ queryKey: ["schema"], queryFn: () => api.call("schema.get"), staleTime: 5 * 60_000 });
   const model = useMemo(() => readForm(schema.data?.manifest, i18n.lang), [schema.data, i18n.lang]);
   const changeset = search.changeset ?? null;
+  // Made just now: it opens in Edit, whichever page made it.
+  useLayoutEffect(() => {
+    if (takeCreated(id)) void navigate({ to: "/entries/$id", params: { id }, search: { ...search, mode: "edit" }, replace: true });
+  }, [id, search, navigate]);
+  // Another mode is a step of its own in the browser's history: Back goes to the mode before.
+  const setMode = useCallback(
+    (mode: EditorMode) => void navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), ...(changeset ? { changeset } : {}), mode } }),
+    [navigate, id, search.locale, changeset],
+  );
+  /** The entry and changeset whose form is open, or was found to be right there. */
+  const admitted = useRef<string | null>(null);
+  // The open form went on in another layer (its changeset closed, or the entry moved): the same form, while the address follows it there.
+  const [carried, setCarried] = useState<{ id: string; locale: string | null; from: Layer; to: Layer; key: string; generation: number; now: Entry } | null>(null);
   // The address and the working-in switch agree: opening an entry while the tab works in a changeset opens it there; a
   // link into a changeset (a review's) makes the tab work in it; switching in the header moves the form.
   const seen = useRef<{ url: string | null; working: string | null } | null>(null);
+  const openId = useRef<string | null>(null);
   useEffect(() => {
     const before = seen.current;
     seen.current = { url: changeset, working: working.changeset };
-    const go = (to: string | null, field?: string) =>
-      void navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), ...(to ? { changeset: to } : {}), ...(field ? { field } : {}) }, replace: true });
+    // (A form that went on in another layer by itself stays as it is, in its mode.)
+    const go = (to: string | null, kept: { field?: string | undefined; mode?: EditorMode | undefined } = carried !== null ? { mode: search.mode } : {}) =>
+      void navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), ...(to ? { changeset: to } : {}), ...(kept.mode ? { mode: kept.mode } : {}), ...(kept.field ? { field: kept.field } : {}) }, replace: true });
     // The address leading: the open form already let it go (navigating asks it first), so the tab follows unasked. The
     // switch leading: it asked the open form before it switched (`useWorkingIn().guard`), so the form follows.
     if (before === null) {
       if (changeset !== null && changeset !== working.changeset) working.follow(changeset);
-      else if (changeset === null && working.changeset !== null) go(working.changeset, search.field);
-    } else if (before.working !== working.changeset && working.changeset !== changeset) go(working.changeset);
+      else if (changeset === null && working.changeset !== null) go(working.changeset, search);
+    } else if (before.working !== working.changeset && working.changeset !== changeset) {
+      // Not let in: the entry opens in the shared draft as it was asked for.
+      const opening = changeset !== null && admitted.current !== `${id}|${changeset}`;
+      // The person chose the changeset with this page open.
+      const choice = working.chosen.current;
+      if (choice !== null && choice.changeset === working.changeset && choice.entry === null) choice.entry = openId.current;
+      go(working.changeset, opening ? search : undefined);
+    }
     else if (before.url !== changeset && changeset !== working.changeset) working.follow(changeset);
-  }, [changeset, working, navigate, id, search.locale, search.field]);
+  }, [changeset, working, navigate, id, search.locale, search.field, search.mode, carried]);
   // A changeset the tab came to without choosing it here (restored, or this address) is read before the form opens in
   // it: a finished one sends the tab back to the shared draft (`useWorkingIn().checking`).
   const settled = changeset === working.changeset && !working.checking;
@@ -102,6 +152,80 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     refetchOnWindowFocus: false,
     gcTime: 0,
   });
+  useLayoutEffect(() => {
+    if (entry.data) openId.current = entry.data.id;
+  }, [entry.data]);
+  // An entry opened in a changeset that was sent, and that isn't in it, opens in the shared draft instead: typing never adds
+  // to what an editor was asked about. What was read before is read again before the tab leaves for it. Where the changeset
+  // can't be read, nothing opens in it. (An answer from before that lets it in is checked again before the first write.)
+  const { data: sent, isError: unread, refetch: readSent } = useWorkingChangeset();
+  const readChangeset = useReadChangeset();
+  const { stepOut, chosen } = working;
+  const userId = useSessionInfo()?.user.id ?? null;
+  const access = useAccess();
+  const openedId = settled ? (entry.data?.id ?? null) : null;
+  const layerKey = `${id}|${changeset}`;
+  // A never published entry opens in the layer that has it, never as the empty stand-in another one answers with.
+  const missing = entry.isError && noEntry(entry.error);
+  const maybeElsewhere = settled && (entry.data !== undefined ? neverPublished(entry.data) : missing);
+  const where = useQuery({
+    queryKey: ["editor-where", id, search.locale ?? null, changeset, entry.dataUpdatedAt, entry.errorUpdatedAt],
+    queryFn: async (): Promise<{ at: Layer; title: string | null; open: boolean }> => {
+      const read = entry.data ?? null;
+      const at = await whereIs(api, { entry: read?.id ?? id, locale: read?.locale ?? search.locale ?? null, changeset }, read);
+      if (at === changeset || at === null) return { at, title: null, open: read !== null };
+      try {
+        const now = await readChangeset(at);
+        return { at, title: changesetTitle(now, i18n), open: !FINISHED_STATES.includes(now.state) && (read !== null || changesEntry(now, id)) };
+      } catch (error) {
+        if (isTransient(error)) throw error;
+        return { at, title: null, open: false };
+      }
+    },
+    enabled: maybeElsewhere,
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
+    retry: false,
+    refetchInterval: (query) => (query.state.status === "error" ? REFRESH_MS / 6 : false),
+  });
+  const found = maybeElsewhere ? where.data : undefined;
+  const elsewhere = found?.open === true && found.at !== changeset ? found : null;
+  const isHere = !maybeElsewhere || (found?.open === true && found.at === changeset);
+  const belongs = isHere && (changeset === null || admitted.current === layerKey || (sent !== undefined && openedId !== null && takesEntry(sent, openedId, chosen.current)));
+  /** What the form says as it opens, where the entry brought the tab to another layer than the one it was in. */
+  const arrival = useRef<{ id: string; at: Layer; from: CameFrom } | null>(null);
+  useEffect(() => {
+    if (elsewhere === null) return;
+    dropRecent(userId, openedId ?? id, changeset);
+    if (changeset !== null) arrival.current = { id, at: elsewhere.at, from: { id: elsewhere.at ?? "", title: elsewhere.title, by: elsewhere.at === null ? "onlyShared" : "only" } };
+    const { changeset: _, ...rest } = search;
+    const to = elsewhere.at === null ? rest : { ...rest, changeset: elsewhere.at };
+    void navigate({ to: "/entries/$id", params: { id }, search: to, replace: true });
+  }, [elsewhere]);
+  const [, setRead] = useState(0);
+  useEffect(() => {
+    if (openedId === null || changeset === null || !isHere) return;
+    if (belongs) {
+      admitted.current = layerKey;
+      return;
+    }
+    if (sent === undefined) return;
+    let live = true;
+    void readChangeset(changeset).then(
+      (now) => {
+        if (!live) return;
+        if (takesEntry(now, openedId, chosen.current)) {
+          admitted.current = layerKey;
+          setRead((n) => n + 1);
+        } else stepOut(now);
+      },
+      // Sent when it was read last.
+      () => (live ? stepOut(sent) : undefined),
+    );
+    return () => {
+      live = false;
+    };
+  }, [readChangeset, openedId, changeset, isHere, belongs, layerKey, sent === undefined, stepOut, chosen]);
   const [generation, setGeneration] = useState(0);
   // After a discard: the draft as it is now, in a new form (what the old one held is gone with the draft).
   const reload = useCallback(async () => {
@@ -115,23 +239,134 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     await queries.invalidateQueries({ queryKey: ["editor", id] });
     setGeneration((g) => g + 1);
   }, [api, queries, navigate, id, search.locale, changeset]);
-  useDocumentTitle(entry.data?.sys.title ?? (entry.isPending ? null : t("editor.title")));
+  // After the publish dialog: an entry that waits for approval stays open where its edits are, in its changeset, and what goes
+  // live later leaves the person in the shared draft. A line over the bar says what waits for approval, and a toast the rest.
+  const toast = useReleasedToast();
+  const { close: closeToast } = toast;
+  useEffect(closeToast, [id, closeToast]);
+  // While the form goes from one draft to the next it takes no text: the old one's would go to a draft that is gone. Which
+  // form that is stays known, since more may be read before the next one is drawn.
+  const [handed, setHanded] = useState<{ form: string | null; busy: boolean }>({ form: null, busy: false });
+  const here = useRef<string | null>(null);
+  useEffect(() => {
+    here.current = id;
+    return () => {
+      here.current = null;
+    };
+  }, [id]);
+  const onReleased = useLatest(async (released: Released, pictures: boolean) => {
+    if (released.kind !== "asked") toast.say(released);
+    const own = released.entries.includes(entry.data?.id ?? id);
+    if (!own && !pictures) return void (await sayAsked(released));
+    setHanded({ form: last.current?.key ?? null, busy: true });
+    try {
+      // What the form's pictures were read as before: their edits are elsewhere now.
+      queries.removeQueries({ queryKey: ["asset-file"] });
+      // Where only a picture described here went, the entry's own draft is where it was.
+      await (own ? handOver(released) : reload());
+      // Its own page says so itself.
+      if (!own) await sayAsked(released);
+    } finally {
+      setHanded((h) => ({ ...h, busy: false }));
+    }
+  });
+  const handOver = async (released: Released) => {
+    if (released.kind === "published") await reload();
+    else if (released.kind === "scheduled") {
+      // It takes no more edits, so what is typed next goes to the shared draft. One that was never on the site has nothing left
+      // there to go on from: its changeset shows it.
+      const locale = search.locale ?? null;
+      const now = await readAgain(() => api.call("entries.get", { entry: id, locale, changeset: null }), () => here.current === id);
+      if (here.current !== id) return;
+      if (now?.sys.publishedAt) {
+        queries.setQueryData(["editor", id, locale, null], now);
+        setGeneration((g) => g + 1);
+      } else await navigate({ to: "/changesets/$id", params: { id: released.changeset.id }, search: {} });
+    } else {
+      // Where its edits are now. Sent for approval, there is nothing more to do but look at it; else the person goes on as they were.
+      const asked = released.kind === "asked";
+      const mode = asked ? ("browse" as const) : search.mode;
+      // One that was never on the site is only there now.
+      if (entry.data && neverPublished(entry.data)) dropRecent(userId, entry.data.id, changeset);
+      await navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), changeset: released.changeset.id, ...(mode ? { mode } : {}) }, replace: asked });
+    }
+  };
+  /** The line that says what waits for approval, wherever the person is by now. */
+  const sayAsked = async (released: Released) => {
+    if (released.kind !== "asked") return;
+    try {
+      if (!stepOut(await readChangeset(released.changeset.id))) toast.say(released);
+    } catch {
+      toast.say(released);
+    }
+  };
+  // Taking an entry back from a request. The dialog is this page's, not the form's: it stays while the entry goes to another
+  // draft, and says what is left when a later step fails.
+  const [takingBack, setTakingBack] = useState<TakingBack | null>(null);
+  const onTakeBack = useLatest((asked: TakingBack) => setTakingBack(asked));
+  useEffect(() => setTakingBack(null), [id]);
+  // The entry is out: the person goes on in the shared draft, which has the edits again.
+  const onOut = async (from: string) => {
+    setHanded({ form: last.current?.key ?? null, busy: true });
+    try {
+      queries.removeQueries({ queryKey: ["asset-file"] });
+      dropRecent(userId, openedId ?? id, from);
+      if (here.current === id) await navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), mode: "edit" }, replace: true });
+      await refreshAfterChange(queries, from);
+    } finally {
+      setHanded((h) => ({ ...h, busy: false }));
+    }
+  };
+  const { goShared, follow } = working;
+  const onCarried = useLatest((now: Entry, to: Layer) => {
+    const locale = search.locale ?? null;
+    if (last.current === null || changeset === to) return;
+    queries.setQueryData(["editor", id, locale, to], now);
+    setCarried({ id, locale, from: changeset, to, key: last.current.key, generation, now });
+    if (to === null) goShared();
+    else follow(to);
+  });
+  const { sites } = useSite();
+  const onChangesetPublished = useLatest((result: AuthoringResult<"changesets.publish">) => {
+    // The tab went back to the shared draft before this, which may still be on its way: the form shown last says which.
+    const shown = entry.data ?? last.current?.initial;
+    const own = result.entries.find((e) => e.entry === shown?.id);
+    const at = own?.routes ?? [];
+    const route = at.find((r) => r.locale === shown?.locale) ?? at[0];
+    toast.say({ kind: "published", entries: result.entries.map((e) => e.entry), live: result.entries.length, pages: result.entries.every((e) => e.routes.length > 0), page: route ? siteAddress(sites, route) : null });
+  });
+  useDocumentTitle((isHere ? entry.data?.sys.title : null) ?? (entry.isPending ? null : t("editor.title")));
   // The palette's Recent group: the entries this person opened last in this browser, each in its layer.
-  const opened = entry.data;
-  const userId = useSessionInfo()?.user.id ?? null;
+  const opened = belongs ? entry.data : undefined;
   useEffect(() => {
     if (opened) rememberRecent(userId, { id: opened.id, title: opened.sys.title, type: opened.type, locale: search.locale ?? null, changeset });
   }, [opened, search.locale, changeset, userId]);
   // The form last opened: kept on screen (its frame and preview with it) while the next entry is read.
   const last = useRef<ShownEntry | null>(null);
-  const loaded = settled && !schema.isPending && !entry.isPending && !entry.isFetching;
+  const goesOn =
+    carried !== null &&
+    carried.id === id &&
+    carried.locale === (search.locale ?? null) &&
+    carried.generation === generation &&
+    carried.key === last.current?.key &&
+    (changeset === carried.to || (working.changeset === carried.to && changeset === carried.from));
+  const loaded = goesOn || (settled && belongs && !schema.isPending && !entry.isPending && !entry.isFetching);
   if (schema.isError) return <ProblemNotice error={schema.error} />;
-  if (entry.isError) {
+  if (settled && !goesOn && found !== undefined && !found.open) {
+    return (
+      <div className="page-stack" data-testid="entry-unavailable">
+        <Notice tone="warning" role="alert" title={t("editor.unavailable.title")}>
+          <p>{t("editor.unavailable.text")}</p>
+        </Notice>
+        <p>
+          <Link to="/">{t("notFound.home")}</Link>
+        </p>
+      </div>
+    );
+  }
+  if (entry.isError && !missing && !goesOn) {
     return (
       <div className="page-stack">
-        {waitingFor(id, null).map((form) => (
-          <WaitingNotice key={partKey(form.session.target)} form={form} />
-        ))}
         <ProblemNotice error={entry.error} />
         <p>
           <Link to="/">{t("notFound.home")}</Link>
@@ -139,24 +374,53 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
       </div>
     );
   }
+  const unreadable = settled && !goesOn && !belongs && (isHere ? changeset !== null && unread && sent === undefined : maybeElsewhere && where.isError);
+  if (unreadable) {
+    return (
+      <div className="page-stack" data-testid="layer-unread">
+        <Notice tone="warning" role="alert" title={t(!isHere ? "editor.unread.title" : "editor.unread.changeset")}>
+          <p>{t("editor.unread.text")}</p>
+        </Notice>
+        <div className="buttons">
+          <Button variant="primary" onPress={() => void (!isHere ? where.refetch() : readSent())}>
+            {t("common.retry")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
   let shown = last.current;
-  if (loaded) {
-    const type = model.types.get(entry.data.type);
-    if (!type) return <ProblemNotice error={new Error(t("editor.unknownType", { type: entry.data.type }))} />;
-    const locale = type.localized ? (entry.data.locale ?? search.locale ?? null) : null;
-    const target: EditorTarget = { entry: entry.data.id, locale, changeset };
-    shown = { key: `${target.entry}|${locale ?? ""}|${changeset ?? ""}|${generation}`, initial: entry.data, type, target, focusField: search.field ?? null, locale: search.locale ?? null };
+  const read = goesOn ? carried.now : entry.data;
+  if (loaded && read) {
+    const type = model.types.get(read.type);
+    if (!type) return <ProblemNotice error={new Error(t("editor.unknownType", { type: read.type }))} />;
+    const locale = type.localized ? (read.locale ?? search.locale ?? null) : null;
+    const target: EditorTarget = { entry: read.id, locale, changeset: goesOn ? carried.to : changeset };
+    shown = { key: goesOn ? carried.key : `${target.entry}|${locale ?? ""}|${changeset ?? ""}|${generation}`, initial: read, type, target, focusField: search.field ?? null, locale: search.locale ?? null };
     last.current = shown;
   }
   if (shown === null) return <Loading label={t("common.loading")} />;
   return (
     <>
-      {loaded
-        ? waitingFor(shown.target.entry, shown.target).map((form) => <WaitingNotice key={partKey(form.session.target)} form={form} />)
-        : null}
-      <EditorLayout pending={!loaded} editorKey={shown.key}>
-        <EditorForEntry key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} openedIn={shown.locale} onReload={reload} />
+      <EditorLayout pending={!loaded || handed.busy} editorKey={shown.key} onMode={setMode}>
+        <EditorForEntry key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} asked={search.mode ?? null} openedIn={shown.locale} handing={handed.form === shown.key && (handed.busy || !loaded)} onReload={reload} onReleased={onReleased} onTakeBack={onTakeBack} onChangesetPublished={onChangesetPublished} onCarried={onCarried} arrival={arrival} />
       </EditorLayout>
+      {takingBack !== null ? (
+        <TakeBackDialog
+          key={`${takingBack.changeset}|${takingBack.entry}`}
+          {...takingBack}
+          model={model}
+          onOut={async () => {
+            takingBack.handOver();
+            await onOut(takingBack.changeset);
+          }}
+          onClose={(says) => {
+            setTakingBack(null);
+            if (says !== null) toast.tell(says);
+          }}
+        />
+      ) : null}
+      <Toast message={toast.message} onClose={toast.close} />
     </>
   );
 }
@@ -172,309 +436,13 @@ interface ShownEntry {
   locale: string | null;
 }
 
-/** What the form tells the frame around it: its arrangement, translation mode and what the preview shows. */
-interface EditorChrome {
-  /** Null while it can't tell yet (the pages that use an entry without a page of its own are being read): kept. */
-  layout: Arrangement | null;
-  translating: boolean;
-  pane: PaneSpec | null;
-  /** The write arrangement's side column: closed, or open on the preview or on one of the entry's panels. */
-  side?: SideState;
-}
+const NO_FIELDS: readonly string[] = [];
 
-/** What the write arrangement's side column shows (its preview tab is the canvas itself). */
-export type SideState = "closed" | "preview" | "panel";
+/** How long a field to decide waits for the page to say whether it can show it. */
+const DECIDE_WAIT_MS = 4000;
 
-/** The preview pane's part that is the form's: what it previews, and what a region clicked or a page followed does. */
-interface PaneSpec {
-  site: string;
-  /** The site's preview address (sites.list), with `{token}`. */
-  template: string;
-  target: EditorTarget;
-  usesLocale: string | null;
-  model: FormModel;
-  routed: boolean;
-  url: string | null;
-  title: string;
-  onFocus: (focus: FocusRequest) => void;
-  onFollow: (place: PreviewPlace) => void;
-  /** The form's fields the page may edit in place (M17-C), and what an edit from the page does. */
-  fields: PageFields | null;
-  onEdit: (edit: PageEdit, active: boolean) => void;
-  /** The pane's page loaded again, or its frame went away: an edit open on the page ends there. */
-  onPageLoad: () => void;
-  /** The form's values, for what the person points at for the assistant when it is this entry (M22-C). */
-  pointValues: (entry: string, locale: string | null) => PointedSession | null;
-}
-
-function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
-  if (a === null || b === null) return a === b;
-  return (
-    a.site === b.site &&
-    a.template === b.template &&
-    a.target.entry === b.target.entry &&
-    a.target.locale === b.target.locale &&
-    a.target.changeset === b.target.changeset &&
-    a.usesLocale === b.usesLocale &&
-    a.model === b.model &&
-    a.routed === b.routed &&
-    a.url === b.url &&
-    a.title === b.title &&
-    a.onFocus === b.onFocus &&
-    a.onFollow === b.onFollow &&
-    a.fields === b.fields &&
-    a.onEdit === b.onEdit &&
-    a.onPageLoad === b.onPageLoad &&
-    a.pointValues === b.pointValues
-  );
-}
-
-/** The frame around the form, which outlives it: its slots, the preview's channel and sheet, and the announcer. */
-interface EditorFrame {
-  header: HTMLElement;
-  inspector: HTMLElement;
-  /** The write arrangement's side column, for its tabs and the entry's panels (the preview is the canvas below it). */
-  side: HTMLElement;
-  channel: PreviewChannel | null;
-  /** The arrangement in effect. */
-  layout: Arrangement;
-  /** The next entry is being read: the form shows that instead of its fields. */
-  pending: boolean;
-  sheetOpen: boolean;
-  openSheet: () => void;
-  closeSheet: (returnFocus: boolean) => void;
-  previewButton: RefObject<HTMLButtonElement | null>;
-  announce: (message: string) => void;
-  setChrome: (chrome: EditorChrome) => void;
-}
-
-const EditorFrameContext = createContext<EditorFrame | null>(null);
-
-function useEditorFrame(): EditorFrame {
-  const frame = useContext(EditorFrameContext);
-  if (frame === null) throw new Error("The editor needs its EditorLayout.");
-  return frame;
-}
-
-/**
- * The editor's frame (docs/spec/13-admin.md#layout): the `.editor` element with its arrangement, a slot for the header
- * and the inspector (the form renders into them through portals), the preview canvas with its pane, the sheet's scrim
- * and the announcer. Not keyed by the entry, so switching entries keeps the preview's iframe in place (a moved or
- * remounted iframe loads its page again).
- */
-function EditorLayout({ pending, editorKey, children }: { pending: boolean; editorKey: string; children: ReactNode }) {
-  const { t } = useI18n();
-  const [chrome, setChromeState] = useState<{ layout: Arrangement; translating: boolean; pane: PaneSpec | null; side: SideState }>({ layout: "plain", translating: false, pane: null, side: "preview" });
-  // One channel for the frame's life, whatever site it shows: the pane gives it each frame's origin (its site's preview
-  // address), so an entry of another site, or another locale's host, keeps the frame's state (pointing, the fields).
-  const channel = useMemo(() => new PreviewChannel(), []);
-  const setChrome = useCallback((next: EditorChrome) => {
-    setChromeState((before) => {
-      const layout = next.layout ?? before.layout;
-      const side = next.side ?? before.side;
-      if (layout === before.layout && next.translating === before.translating && side === before.side && samePane(before.pane, next.pane)) return before;
-      return { layout, translating: next.translating, pane: next.pane, side };
-    });
-  }, []);
-  const layout = chrome.layout;
-  const sheet = layout === "narrow";
-  const write = layout === "write";
-  // In the write arrangement the preview is one of the side column's tabs: drawn while that column shows it.
-  const sidePreview = write && chrome.side === "preview";
-  useFoldedRail(layout === "canvas" || write);
-  // The narrow arrangement's preview sheet: the pane is made the first time it shows, then kept (closed, it is hidden,
-  // so the site isn't loaded again each time it opens). Following a page in it keeps it open on that page.
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [paneMade, setPaneMade] = useState(false);
-  useEffect(() => {
-    if (layout === "canvas" || sidePreview || sheetOpen) setPaneMade(true);
-    if (layout !== "narrow") setSheetOpen(false);
-  }, [layout, sidePreview, sheetOpen]);
-  const previewButton = useRef<HTMLButtonElement>(null);
-  const canvasRef = useRef<HTMLDivElement>(null);
-  // Widened past the sheet's width with focus in it (on its close button, which goes): focus to the Fields tab (the
-  // write arrangement's: its side column's tab shown) rather than the page's body.
-  const lastLayout = useRef(layout);
-  useEffect(() => {
-    const before = lastLayout.current;
-    lastLayout.current = layout;
-    if (before !== "narrow" || layout === "narrow") return;
-    const frame = requestAnimationFrame(() => {
-      const active = document.activeElement;
-      if (active === null || active === document.body || canvasRef.current?.contains(active)) {
-        const target = layout === "write" ? document.querySelector<HTMLElement>('.editor-side [role="tab"][aria-selected="true"]') : document.getElementById(tabIds("editor-inspector", "fields").tab);
-        target?.focus();
-      }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [layout]);
-  const closeSheet = useCallback((returnFocus: boolean) => {
-    setSheetOpen(false);
-    // Back to Preview once the page behind the sheet takes focus again (no longer inert).
-    const back = (tries: number) => {
-      const button = previewButton.current;
-      button?.focus();
-      if (button && document.activeElement !== button && tries > 0) requestAnimationFrame(() => back(tries - 1));
-    };
-    if (returnFocus) requestAnimationFrame(() => back(30));
-  }, []);
-  const openSheet = useCallback(() => setSheetOpen(true), []);
-  useSheet(sheet && sheetOpen, canvasRef, () => closeSheet(true));
-
-  const [announcement, setAnnouncement] = useState("");
-  const announce = useCallback((message: string) => {
-    setAnnouncement("");
-    requestAnimationFrame(() => setAnnouncement(message));
-  }, []);
-
-  const [header, setHeader] = useState<HTMLElement | null>(null);
-  const [inspector, setInspector] = useState<HTMLElement | null>(null);
-  const [side, setSide] = useState<HTMLElement | null>(null);
-  // Another entry's form replaced the last one: focus that was in the old form (gone with it) goes to the new title,
-  // rather than the page's body. Focus elsewhere (the preview's frame, where the person navigated) stays.
-  const lastKey = useRef(editorKey);
-  useLayoutEffect(() => {
-    if (lastKey.current === editorKey) return;
-    lastKey.current = editorKey;
-    const active = document.activeElement;
-    if (active !== null && active !== document.body) return;
-    const heading = header?.querySelector<HTMLElement>("h1");
-    if (!heading || heading.closest("[inert]")) return;
-    if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
-    heading.focus();
-  }, [editorKey, header]);
-
-  const value = useMemo(
-    (): EditorFrame | null =>
-      header && inspector && side ? { header, inspector, side, channel, layout, pending, sheetOpen, openSheet, closeSheet, previewButton, announce, setChrome } : null,
-    [header, inspector, side, channel, layout, pending, sheetOpen, openSheet, closeSheet, announce, setChrome],
-  );
-  const pane = chrome.pane;
-  const showPane = pane !== null && channel !== null && layout !== "plain";
-  return (
-    <>
-      <div
-        className={`editor editor-${layout}${chrome.translating ? " editor-translating" : ""}`}
-        data-testid="entry-editor"
-        data-layout={layout}
-        data-sheet={sheet ? (sheetOpen ? "open" : "closed") : undefined}
-        data-side={write ? chrome.side : undefined}
-      >
-        <div className="editor-slot" ref={setHeader} />
-        <div className="editor-body">
-          <div className="editor-inspector" data-testid="editor-inspector" aria-busy={pending ? true : undefined} ref={setInspector} />
-          {/* Before the canvas, always there: the write arrangement's side column fills it, the others leave it empty. */}
-          <div className="editor-side" data-testid="editor-side" hidden={!write || chrome.side === "closed"} ref={setSide} />
-          {showPane ? (
-            <div
-              ref={canvasRef}
-              className="editor-canvas"
-              data-testid="editor-canvas"
-              hidden={(sheet && !sheetOpen) || (write && !sidePreview)}
-              {...(sheet && sheetOpen ? { role: "dialog", "aria-modal": true, "aria-labelledby": "editor-preview-heading" } : {})}
-              {...(write ? { role: "tabpanel", id: tabIds("editor-side", "preview").panel, "aria-labelledby": tabIds("editor-side", "preview").tab } : {})}
-            >
-              {paneMade || layout === "canvas" || sidePreview ? (
-                <PreviewPane
-                  channel={channel}
-                  template={pane.template}
-                  site={pane.site}
-                  target={pane.target}
-                  usesLocale={pane.usesLocale}
-                  model={pane.model}
-                  routed={pane.routed}
-                  url={pane.url}
-                  title={pane.title}
-                  onFocus={pane.onFocus}
-                  onFollow={pane.onFollow}
-                  fields={pane.fields}
-                  onEdit={pane.onEdit}
-                  onPageLoad={pane.onPageLoad}
-                  pointValues={pane.pointValues}
-                  visible={!(sheet && !sheetOpen) && !(write && !sidePreview)}
-                  headingId="editor-preview-heading"
-                  end={sheet ? <Button size="sm" variant="quiet" icon="close" aria-label={t("preview.close")} onPress={() => closeSheet(true)} data-testid="preview-close" /> : null}
-                />
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-        {sheet && sheetOpen ? <div className="editor-scrim" aria-hidden="true" onClick={() => closeSheet(true)} /> : null}
-        <div className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
-          {announcement}
-        </div>
-      </div>
-      {value ? <EditorFrameContext.Provider value={value}>{children}</EditorFrameContext.Provider> : null}
-    </>
-  );
-}
-
-/** A problem about the entry as a whole, when its validation problem names no field. */
-export interface EntryProblem {
-  /** The problem's reason when it has one, else its code; never a field error code. */
-  code: string;
-  title: string;
-  message: string;
-  hint: string | null;
-  /** The pages of a loop this page is in (`treeCycle`). */
-  pages?: readonly CyclePage[];
-}
-
-/** The part of a found problem that locates it in the form. */
-interface FoundProblemBase {
-  /** The form path in this locale, or null when the problem names no field here. */
-  path: string | null;
-  /** The top field (for a problem in another locale). */
-  field: string | null;
-  locale: string | null;
-}
-
-/** Problems a check found, for this entry: a field error, or a problem about the entry as a whole. */
-export type FoundProblem =
-  | (FoundProblemBase & { error: ProblemError; notice?: undefined })
-  | (FoundProblemBase & { error?: undefined; notice: EntryProblem });
-
-export type Check =
-  | { state: "idle" }
-  | { state: "running" }
-  | { state: "done"; problems: FoundProblem[]; other: unknown; elsewhere?: { changeset: string; count: number } | null };
-
-export function SaveIndicator({ state, savedAt, onRetry }: { state: SaveState; savedAt: string | null; onRetry: () => void }) {
-  const { t } = useI18n();
-  return (
-    <span className={`save-state save-state-${state}`} data-testid="save-state" data-state={state}>
-      {state === "saving" ? (
-        <span>{t("editor.save.saving")}</span>
-      ) : state === "attention" ? (
-        <>
-          <Icon name="alert" />
-          <span>{t("editor.save.attention")}</span>
-        </>
-      ) : state === "unsaved" ? (
-        <>
-          <Icon name="alert" />
-          <span>{t("editor.save.unsaved")}</span>
-          <Button size="sm" onPress={onRetry}>
-            {t("editor.save.retry")}
-          </Button>
-        </>
-      ) : (
-        <>
-          <Icon name="check" />
-          <span>{savedAt ? t("editor.save.savedAt", { time: new Date(savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }) : t("editor.save.saved")}</span>
-        </>
-      )}
-    </span>
-  );
-}
-
+/** The language Translate last showed beside the form, for this tab. */
 const TRANSLATION_KEY = "aronia:translation";
-
-/**
- * The inspector's tabs: the form (or write mode's document), what the last check found, and the entry's details. In the
- * write arrangement the document isn't a tab: the side column's tabs are the preview and the same two panels.
- */
-type InspectorTab = "fields" | "preview" | "problems" | "details";
 
 function readStored(key: string): string | null {
   try {
@@ -510,17 +478,37 @@ function Editor({
   model,
   target,
   focusField,
+  asked,
   openedIn,
+  handing,
   onReload,
+  onReleased,
+  onTakeBack,
+  onChangesetPublished,
+  onCarried,
+  arrival,
 }: {
   initial: Entry;
   type: TypeDef;
   model: FormModel;
   target: EditorTarget;
   focusField: string | null;
+  /** The mode the address names, or null for the one the entry opens in. */
+  asked: EditorMode | null;
   /** The locale the address names, which an entry without locales keeps only for the pages it is shown on. */
   openedIn: string | null;
+  /** Another form of this entry is on its way: this one takes no more text. */
+  handing: boolean;
   onReload: () => Promise<void>;
+  /** Told what the publish dialog did. */
+  onReleased: (released: Released, pictures: boolean) => Promise<void>;
+  /** Asks what to take back from the request the entry is in. */
+  onTakeBack: (asked: TakingBack) => void;
+  onChangesetPublished: (result: AuthoringResult<"changesets.publish">) => void;
+  /** This form went on in another layer (as read then): its changeset closed with something unsaved here, or the entry moved. */
+  onCarried: (now: Entry, to: Layer) => void;
+  /** What brought the tab to this layer, told once by the form that opens. */
+  arrival: { current: { id: string; at: Layer; from: CameFrom } | null };
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -531,16 +519,12 @@ function Editor({
   const adminClient = useAdminClient();
   const navigate = useNavigate();
   const working = useWorkingIn();
+  const readChangeset = useReadChangeset();
   const frame = useEditorFrame();
-  const { channel, announce, sheetOpen, closeSheet, setChrome } = frame;
-  // A session the full-screen preview handed over (an edit on the page that couldn't be saved) goes on here, with what
-  // was typed held or in conflict as it was, over the draft as it is now.
-  const [session] = useState(() => handedOver(target) ?? new EditorSession(api, target, initial, sessionOptions(model, type)));
-  useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
-  useEffect(() => {
-    if (received(session)) session.refreshed(initial);
-    // Once, as the form opens.
-  }, [session]);
+  const { channel, announce, setChrome, drawer, away } = frame;
+  const [session] = useState(() => new EditorSession(api, target, initial, { ...sessionOptions(model, type), opened: true, takes: async (changeset, id) => takesEntry(await readChangeset(changeset), id, id === target.entry ? working.chosen.current : null), me: auth.info?.user.id ?? null, lostNote: t("conflict.lostNote"), takenNote: t("lease.words.note") }));
+  const [saving] = useState(() => new FormSaving(api, { session, model, type }));
+  useSyncExternalStore(saving.subscribe, saving.getVersion, saving.getVersion);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
   // What the actor may do with this entry where the layer has it: the core's answer under grant limits, else access.mine's.
   const rights = rightsFor(access.data, session.sys.site, type.key, session.sys.rights);
@@ -548,66 +532,163 @@ function Editor({
   // Outside the actor's grant limits (a subtree, types, locales, own entries): read-only, saying why.
   const outsideLimits = mayUpdate && !writes(rights);
   const canWrite = mayUpdate && !outsideLimits;
-  // A lease only for a form that can write: one held by a reader would hold back those who write.
-  const lease = useLease(api, canWrite ? target : null, release);
-  const readOnly = !canWrite || lease.status === "other" || lease.status === "takenOver";
-  const [check, setCheck] = useState<Check>({ state: "idle" });
+  const { mode, modes, modeFor, stage: ownStage, pages, usesLocale, noPreviewOn } = useStage({ asked, target, type, sys: session.sys, openedIn, canWrite: canWrite || access.isPending });
+  // The field open over the page on the stage (M23), in Edit: its rows write to this session, as the form's do.
+  const [openField, setOpenField] = useState<OpenField | null>(null);
+  const overPage = mode === "edit" && ownStage === "page";
+  const field = overPage && !frame.pending ? openField : null;
+  // A lease only while the person edits: one held by a reader, or by someone looking around the site with the drawer open,
+  // would hold back those who write. In Browse that is from the first field they go into or change in the drawer until the
+  // fields are put away, or from taking over.
+  const [inFields, setInFields] = useState(false);
+  const [tookOver, setTookOver] = useState(false);
+  // In the fields its address needs, drawn where the page would show: a field, or a button beside one.
+  const [atNeed, setAtNeed] = useState<"field" | "button" | null>(null);
+  const editing = canWrite && (field !== null || atNeed !== null || (away === null && (mode !== "browse" || ownStage === "form" || ownStage === "document" || tookOver || (inFields && drawer.open && frame.tab === "fields"))));
+  const own = useLease(api, editing ? target : null, release);
+  // Who else edits is known without asking for the lease: the entry's reads say so.
+  const otherLeases = othersLeases(session.sys.leases, target, me?.user.id ?? null, adminClient);
+  const holder = me === null ? undefined : otherLeases.find((l) => l.locale === target.locale);
+  const known: LeaseState = own.status === "pending" && canWrite && holder ? { status: "other", holder } : own;
+  // What was typed is written as the person stops editing, and who edits now is read.
+  const { forget } = own;
+  const edited = useRef(false);
+  useEffect(() => {
+    if (editing) {
+      edited.current = true;
+      return;
+    }
+    setInFields(false);
+    setTookOver(false);
+    if (!edited.current) return;
+    edited.current = false;
+    let still = true;
+    void session
+      .flush()
+      .then(() => session.reread())
+      .finally(() => {
+        if (still) forget();
+      });
+    return () => {
+      still = false;
+    };
+  }, [editing, session, forget]);
+  // (A form made in the picker is over this one, with a lease of its own.)
+  const { readOnly, lease, takeOver: take } = useLeased(session, { ...known, asks: own.asks, check: own.check, takeOver: own.takeOver }, !canWrite || handing, (at) => (at.closest(".create-form") === null ? fieldPathAt(at) : null));
   const [checkpointOpen, setCheckpointOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
-  // A review request that moved the shared draft into a changeset and then stopped (its review not sent, the dialog
-  // closed): the form shows the shared draft, which no longer has that work, so a notice links to where it is.
-  const [movedTo, setMovedTo] = useState<{ id: string; title: string } | null>(null);
-  useEffect(() => setMovedTo(null), [target.entry, target.changeset]);
   const { site: chosenSite, scope, sites } = useSite();
-  const anyPreview = useAnyPreview();
-  const hasPreview = useHasPreview();
 
-  useEffect(() => session.setReadOnly(readOnly), [session, readOnly]);
-  useEffect(
-    () => () => {
-      void session.flush().finally(() => session.dispose());
-    },
-    [session],
-  );
+  useEffect(() => () => saving.close(), [saving]);
 
-  // Written at once when the tab is hidden (switching away, closing): the timer may not get its second.
-  useEffect(() => {
-    const onHide = () => {
-      if (document.visibilityState === "hidden") void session.flush();
-    };
-    document.addEventListener("visibilitychange", onHide);
-    return () => document.removeEventListener("visibilitychange", onHide);
-  }, [session]);
+  useLastWords(saving);
 
-  // Read again now and then: another editor's saved changes show (an answer older than what the form has is ignored).
+  // Read again now and then: another editor's saved changes show (an answer older than what the form has is ignored). A
+  // save that didn't arrive is tried again, then and when the connection comes back.
   const reread = useCallback(() => session.reread(), [session]);
   useEffect(() => {
+    const retry = () => {
+      if (saving.state === "unsaved") void saving.retry();
+    };
     const timer = setInterval(() => {
-      if (document.visibilityState === "hidden" || session.dirty) return;
-      void reread();
+      if (document.visibilityState === "hidden") return;
+      retry();
+      void saving.refresh();
     }, REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [session, reread]);
+    window.addEventListener("online", retry);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("online", retry);
+    };
+  }, [saving]);
   // The assistant (M22): the form's entry goes into each turn's context, and its writes to this entry at this layer make
   // the form read the draft again (what is typed is kept and rebased, as for a colleague's changes).
-  useAssistantLink({ entry: target.entry, type: type.key, locale: target.locale, changeset: target.changeset }, () => void reread());
+  useAssistantLink(away !== null ? null : { entry: target.entry, type: type.key, locale: target.locale, changeset: target.changeset }, () => void reread());
   // Taking over (or back): the other person may have written meanwhile, so the form reads the draft again first.
-  const takeOver = useCallback(() => lease.takeOver().then(reread), [lease, reread]);
-
-  // A write refused because the changeset no longer takes edits: the banner says so, with the way back.
-  const { noteClosed } = working;
-  const closedRefusal = target.changeset !== null && session.heldAt().some((h) => h.refusal.reason === "changesetNotOpen");
+  const takeOver = useCallback(() => {
+    setTookOver(true);
+    return take().then(reread);
+  }, [take, reread]);
   useEffect(() => {
-    if (closedRefusal && target.changeset) {
-      noteClosed(target.changeset);
-      void queries.invalidateQueries({ queryKey: ["changeset", target.changeset] });
-    }
-  }, [closedRefusal, target.changeset, noteClosed, queries]);
+    if (tookOver && own.status === "mine") void reread();
+  }, [tookOver, own.status, reread]);
 
-  const leaving = useLeaveCheck(session, target, model, type, frame.pending);
+  // A write refused because the changeset no longer takes edits: the form goes on in the shared draft with what isn't saved.
+  const { carried, carrying, dismiss: dismissCarried } = useCarryOn(saving, session, target, initial, handing, onCarried);
+  const [came, setCame] = useState(() => (arrival.current !== null && arrival.current.at === target.changeset ? { from: arrival.current.from, fresh: false } : null));
+  useEffect(() => {
+    arrival.current = null;
+  }, [arrival]);
+
+  // An earlier version of the entry has the stage, over its page or its form, until the person goes back to the draft.
+  const earlier = useEarlier({ session, target, type, model, title: session.sys.title ?? t("entry.untitled"), mayBringBack: !readOnly && mayRun(access.data, "entries.restoreVersion") });
+  const { close: closeEarlier } = earlier;
+  useEffect(() => {
+    if (away !== null) closeEarlier();
+  }, [away]);
+  // Back to the draft: the buttons over the version go with it, so the keyboard goes on where the version was chosen, or at
+  // the drawer's button where that is closed.
+  const shownVersion = earlier.version?.id ?? null;
+  const lastVersion = useRef(shownVersion);
+  useEffect(() => {
+    const was = lastVersion.current;
+    lastVersion.current = shownVersion;
+    if (was === null || shownVersion !== null) return;
+    requestAnimationFrame(() => {
+      if (document.activeElement !== null && document.activeElement !== document.body) return;
+      const row = document.querySelector<HTMLElement>(`#editor-drawer:not([hidden]) .history-pick[data-version="${CSS.escape(was)}"]`);
+      (row !== null && row.closest("[hidden], [inert]") === null ? row : frame.drawerButton.current)?.focus();
+    });
+  }, [shownVersion]);
+
+  const surface = useRef<SurfaceControl | null>(null);
+  const fieldDrawer = useFieldDrawer();
+  const awaitSecondPress = useSecondPress();
+  // Whether it may close for something else: over what isn't finished in it, it asks, and it may not.
+  const mayLeaveField = useCallback(() => surface.current?.mayLeave() ?? true, []);
+  // Another entry's region pressed on the page: whose it is, and the way to edit it there.
+  const [elsewhere, setElsewhere] = useState<FocusRequest | null>(null);
+  useEffect(() => {
+    if (overPage) return;
+    setOpenField(null);
+    setElsewhere(null);
+  }, [overPage]);
+
+  // The way back to the entry's page in the frame, once the person walked to another entry's: taken when they stay here.
+  const walkedOff = useRef<(() => void) | null>(null);
+  const takeBack = useCallback(() => {
+    walkedOff.current?.();
+    walkedOff.current = null;
+  }, []);
+  // What is typed and isn't a value yet goes with the form, with a mode that draws the fields anew (a `[WriteMode]` type's
+  // document and its form each draw them in their way), and with the field open over the page.
+  const { add: addUnfinished, any: anyUnfinished } = useUnfinishedIn(() => frame.form);
+  const redrawn = useLatest((next: EditorMode | null) => {
+    const edits = modeFor(next) === "edit";
+    return (opensInWriteMode(type) && edits !== (mode === "edit")) || (!edits && surface.current?.unfinished() === true);
+  });
+  const fields = useMemo(() => ({ any: () => anyUnfinished() || surface.current?.unfinished() === true, redrawn }), [anyUnfinished, redrawn]);
+  // The person was asked and stays: neither the page they walked to nor the field they were on their way to is wanted any more.
+  const { arriving } = frame;
+  const stay = useLatest(() => {
+    takeBack();
+    arriving.current = null;
+    arrivedRef.current = null;
+    setArrived(null);
+  });
+  const leaving = useLeaveCheck(saving, target, frame.pending, fields, stay);
+  // Back pressed before the other entry was read: this form never went, so nothing else takes the frame back.
+  useEffect(() => {
+    if (!frame.pending) takeBack();
+  }, [frame.pending, takeBack]);
+  // An address without an entry: nothing is left that could ask, so the open field does.
+  useEffect(() => {
+    if (away === null) return;
+    if (mayLeaveField()) setOpenField(null);
+    setElsewhere(null);
+  }, [away, mayLeaveField]);
 
   const values = session.values;
   const sys = session.sys;
@@ -623,13 +704,15 @@ function Editor({
   const previousKey = `aronia:locale:${target.entry}`;
   const [previous] = useState(() => readStored(previousKey));
   useEffect(() => writeStored(previousKey, target.locale), [previousKey, target.locale]);
-  const [translating, setTranslating] = useState(() => type.localized && readStored(TRANSLATION_KEY) !== null);
+  const translating = mode === "translate";
   const [compareWith, setCompareWith] = useState<string | null>(() => {
     const stored = readStored(TRANSLATION_KEY);
     return stored && stored !== target.locale && existing.includes(stored) ? stored : defaultCompare(target.locale, existing, defaultLocale, previous);
   });
   const compare = compareWith && existing.includes(compareWith) && compareWith !== target.locale ? compareWith : defaultCompare(target.locale, existing, defaultLocale, previous);
-  useEffect(() => writeStored(TRANSLATION_KEY, translating && compare ? compare : null), [translating, compare]);
+  useEffect(() => {
+    if (translating && compare) writeStored(TRANSLATION_KEY, compare);
+  }, [translating, compare]);
   const other = useQuery({
     queryKey: ["editor-other", target.entry, compare, target.changeset],
     enabled: translating && compare !== null,
@@ -642,13 +725,14 @@ function Editor({
     return { locale: compare, language: i18n.languageName(compare), loading: other.isPending, valueAt: (path) => getAt(fields, path, session.buffer.shape) };
   }, [translating, compare, other.data, other.isPending, i18n, session]);
 
+  const { check, runCheck: startCheck, problems, current: checkCurrent } = useEntryCheck({ session, target, model, type, announce });
   // What the last check found in this locale, on its fields.
   const checked = useMemo(
     (): PlacedProblem[] =>
       check.state === "done"
         ? check.problems.flatMap((p) =>
             p.error && p.path !== null && (p.locale === null || p.locale === target.locale)
-              ? [{ path: p.path, warning: { code: p.error.code, path: p.error.pointer, message: errorText(p.error, i18n) } }]
+              ? [{ path: p.path, warning: { code: p.error.code, path: p.error.pointer, message: errorText(p.error, i18n, p.label) } }]
               : [],
           )
         : [],
@@ -658,6 +742,7 @@ function Editor({
   const [onPage, setOnPage] = useState<string | null>(null);
   const pageLocale = type.localized ? target.locale : null;
   const ctx = useFormValue({
+    saving,
     onPage,
     session,
     model,
@@ -670,18 +755,16 @@ function Editor({
     sharedHint: target.locale !== null && defaultLocale !== null && target.locale !== defaultLocale,
     // The page in the pane follows a plain text field as the editor types (M17-B): only to an overlay that takes
     // patches (the channel checks), for this entry; an entry without variants names no locale.
-    ...(channel
-      ? {
-          patchPage: (path: string, previous: string, value: string) => channel.patch({ entry: target.entry, locale: pageLocale, path, previous, value }),
-          syncPage: (path: string, value: string) => channel.sync({ entry: target.entry, locale: pageLocale, path, value }),
-        }
-      : {}),
+    patchPage: (path: string, previous: string, value: string) => channel.patch({ entry: target.entry, locale: pageLocale, path, previous, value }),
+    syncPage: (path: string, value: string) => channel.sync({ entry: target.entry, locale: pageLocale, path, value }),
+    goTo: (path: string) => goToField(path),
   });
 
+  const formRef = useRef<HTMLFormElement>(null);
   // The form's fields the pane's page may edit in place (M17-C) and the one edit open there (M17-C2), in
   // `usePageEdits`: an edit from the page sets the field through the form as typing in it does, and its row is marked
   // (and shown, its list item opened, without taking the focus from the page) while the page has it.
-  const { fields: pageFields, onEdit: editFromPage, endEdit: endPageEdit } = usePageEdits({
+  const { fields: pageFields, onEdit: editFromPage, endEdit: endPageEdit, editing: editingOnPage } = usePageEdits({
     session,
     model,
     type,
@@ -692,197 +775,362 @@ function Editor({
     channel,
     onStart: ({ path }) => {
       setOnPage(path);
+      setElsewhere(null);
+      // One place at a time: the field open over the page gives way to the one edited in place.
+      if (mayLeaveField()) setOpenField(null);
       document.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: path }));
-      requestAnimationFrame(() => document.querySelector(`.form-field[data-path="${CSS.escape(path)}"]`)?.scrollIntoView?.({ block: "nearest" }));
+      requestAnimationFrame(() => formRef.current?.querySelector(`.form-field[data-path="${CSS.escape(path)}"]`)?.scrollIntoView?.({ block: "nearest" }));
     },
     onEnd: () => setOnPage(null),
   });
 
-  // The preview: the main area of the Canvas layout on a wide screen, a sheet over the page otherwise; only with a
-  // preview route, a site, the right to make a preview token, and a page to show (the entry's own, or one using it).
-  // An entry outside any site (an author, a tag) previews through the pages that use it, on one site: the one the
-  // switcher has chosen when its pages use it, else (All sites, or none of its pages there) the first site in sites.list's
-  // order whose pages use it and that has a preview address. An entry of a site previews on its own.
-  const mayPreview = mayRun(access.data, "preview.createToken") && anyPreview;
-  const defaultLocaleOf = (site: string | null) => sites.find((s) => s.id === site)?.defaultLocale ?? null;
-  // An entry without locales is shown on pages in the locale it was opened from, else the site's default.
-  const firstLocale = openedIn ?? defaultLocaleOf(sys.site ?? chosenSite);
-  const { uses, pages: usedOnAll } = usePreviewPages(target, firstLocale, mayPreview && !type.hasRoute);
-  const pageSites = sites.map((s) => s.id).filter((id) => usedOnAll.some((p) => p.site === id));
-  const previewSite = sys.site ?? (scope !== null && pageSites.includes(scope) ? scope : (pageSites.find(hasPreview) ?? pageSites[0] ?? chosenSite));
-  const usesLocale = openedIn ?? defaultLocaleOf(previewSite);
-  const usedOn = usedOnAll.filter((p) => p.site === null || p.site === previewSite);
-  // The site's preview address (a host per locale: the locale's); a site without one here says so.
-  const template = usePreviewTemplate(previewSite, target.locale ?? usesLocale);
-  const origin = template ? previewOrigin(template) : null;
-  const previewable = template !== null && origin !== null && previewSite !== null && mayRun(access.data, "preview.createToken");
-  const noPreviewOn = mayRun(access.data, "preview.createToken") && previewSite !== null && template === null && (type.hasRoute || usedOn.length > 0) ? previewSite : null;
-  const wide = useMediaQuery(CANVAS_QUERY);
-  // Write mode (a `[WriteMode]` type): Write or Canvas, as the person last chose for the type; never while translating,
-  // which compares the form's fields side by side.
-  const userId = me?.user.id ?? null;
-  const [choice, setChoice] = useState<WriteChoice>(() => readWriteChoice(userId, type.key));
-  // The person is known a moment after the form opens: their choice is read again then.
-  useEffect(() => setChoice(readWriteChoice(userId, type.key)), [userId, type.key]);
-  const writing = opensInWriteMode(type) && !translating && choice === "write";
-  const choose = (next: WriteChoice) => {
-    setChoice(next);
-    storeWriteChoice(userId, type.key, next);
-    announce(next === "write" ? t("write.switched.write") : t("write.switched.canvas"));
-  };
-  // An asset's form keeps the column at any width: its file (the focal point picker) is what it is about, large; the
-  // pages that use it are behind Preview. Undecided while the pages that use an entry without a page are read (the
-  // frame keeps the arrangement it has, and with it the preview).
-  const ownLayout = previewable && !type.hasRoute && uses.isPending ? null : editorArrangement({ preview: previewable && (type.hasRoute || usedOn.length > 0), wide: wide && type.assetKind === null, translating, write: writing });
-  // The arrangement in effect (the frame's).
-  const layout = frame.layout;
-  useBreadcrumbs([type.assetKind === null ? { label: t("nav.content"), to: "/content" } : { label: t("nav.assets"), to: "/assets" }, { label: liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled") }]);
-  // Every form opens on Fields (the problems found and the details are the entry's own); the write arrangement's side
-  // column on the preview, open.
-  const [tab, setTab] = useState<InspectorTab>("fields");
-  const [sideOpen, setSideOpen] = useState(true);
-  const writeWide = layout === "write";
-  // The tab in effect: Fields is the side column's Preview in the write arrangement, and Preview is Fields elsewhere.
-  const shownTab: InspectorTab = writeWide ? (tab === "fields" ? "preview" : tab) : tab === "preview" ? "fields" : tab;
-  const side: SideState = !sideOpen ? "closed" : shownTab === "preview" ? "preview" : "panel";
-  // Shows the form (or the document) before a field in it is focused: a hidden panel's inputs take no focus. The write
-  // arrangement's document is always shown.
-  const showForm = () => {
-    if (!writeWide) flushSync(() => setTab("fields"));
-  };
-  const showTab = (next: InspectorTab) => {
-    setTab(next);
-    if (writeWide) setSideOpen(true);
-  };
-  // The sheet makes way for the field it points at (focus goes to the field, not back to Preview), once the page behind
-  // it is no longer inert.
-  const reveal = (path: string) => {
-    if (sheetOpen) {
-      closeSheet(false);
-      requestAnimationFrame(() => revealPath(path));
-    } else revealPath(path);
-  };
-  const formRef = useRef<HTMLFormElement>(null);
+  const title = liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled");
+  useAssistantPage(pages?.site ?? null, away?.path ?? null, target.locale, target.changeset);
+  useBreadcrumbs([type.assetKind === null ? { label: t("nav.content"), to: "/content" } : { label: t("nav.assets"), to: "/assets" }, { label: away?.path ?? title }]);
+  useOnStage(away !== null ? null : { id: target.entry, type: type.key, site: sys.site, locale: target.locale, status: sys.status, title: sys.title }, away !== null ? null : title);
+  // Shows the form before a field in it is focused: on the stage already, or in the drawer (a hidden panel's inputs take no
+  // focus; one the drawer hasn't drawn yet is looked for again).
+  const formOnStage = ownStage === "document" || ownStage === "form";
 
   // A field focused in the form outlines its regions in the preview.
   useEffect(() => {
     const form = formRef.current;
-    if (!form || !channel) return;
+    if (!form) return;
+    // A field gone into or changed in Browse: the person edits from now on.
+    const onEdit = (event: Event) => {
+      const at = event.target as Element | null;
+      if (form.contains(at) && at?.closest?.("[data-item-path], [data-path]")) setInFields(true);
+    };
     const onFocusIn = (event: FocusEvent) => {
+      onEdit(event);
       const at = (event.target as Element | null)?.closest?.("[data-item-path], [data-path]");
       const path = at?.getAttribute("data-path") ?? at?.getAttribute("data-item-path");
       if (path) channel.highlight({ entry: target.entry, path });
     };
     form.addEventListener("focusin", onFocusIn);
-    return () => form.removeEventListener("focusin", onFocusIn);
+    // On the document, after React: a state set below its root is drawn before React sees the key, and a field that is drawn
+    // with the text from before it loses the letter.
+    document.addEventListener("input", onEdit);
+    document.addEventListener("change", onEdit);
+    return () => {
+      form.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("input", onEdit);
+      document.removeEventListener("change", onEdit);
+    };
   }, [channel, target.entry]);
+  // Another mode starts anew: still in a field, or only looking.
+  useEffect(() => {
+    setTookOver(false);
+    setInFields(formRef.current?.contains(document.activeElement) === true);
+  }, [mode]);
 
   // Focus a field named in the address (a problem in another locale linked here, a region clicked in the preview), and
   // outline it in the preview itself: a form that just mounted can focus the field before the listener above is on it
-  // (the channel sends the outline again once the overlay is listening). The form is shown first: its tab, and the sheet
-  // the region was clicked in makes way.
-  const openAtField = useLatest((path: string) => {
-    if (!writeWide) setTab("fields");
-    reveal(path);
+  // (the channel sends the outline again once the overlay is listening).
+  const openAtField = useLatest((path: string, caret?: CaretPlace) => {
+    if (!formOnStage) drawer.show("fields");
+    revealPath(path, caret);
+  });
+  // Come here from a region pressed on another entry's page: its field opens over the page again, once it is known that
+  // the page has the stage (where the site's overlay says where regions are, and the drawer doesn't show the fields).
+  const fieldsBeside = drawer.open && drawer.beside && frame.tab === "fields";
+  const [arrived, setArrived] = useState<FocusRequest | null>(() => {
+    const region = arriving.current;
+    return region !== null && region.rect !== undefined && !fieldsBeside && region.entry === target.entry && region.path === focusField ? region : null;
+  });
+  const arrivedRef = useRef(arrived);
+  // A field that waits for a decision, on its way to being opened: over the page once the page can say where it is.
+  const [deciding, setDeciding] = useState<string | null>(null);
+  // The one the person was led to: the next follows once it is decided.
+  const led = useRef<string | null>(null);
+  // A picture's description is decided where the picture is chosen.
+  const pictures = saving.pictureForms;
+  const decisions = [...new Set([...decisionsOf(session, type), ...pictures.filter((p) => p.session.conflictList().length > 0).map((p) => p.path)])];
+  const decisionKey = decisions.join("\n");
+  /** Goes to a field that waits for a decision, in Edit: Browse opens no field. */
+  const decide = useLatest((path: string) => {
+    if (!mayLeaveField()) return;
+    led.current = path;
+    session.decided.delete(path);
+    setDeciding(path);
+    if (mode === "browse" && modes.includes("edit"))
+      void navigate({ to: "/entries/$id", params: { id: target.entry }, search: { ...(target.locale ? { locale: target.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}), mode: "edit" } });
   });
   useEffect(() => {
     if (!focusField) return;
-    channel?.highlight({ entry: target.entry, path: focusField });
-    openAtField(focusField);
+    channel.highlight({ entry: target.entry, path: focusField });
+    if (arrivedRef.current !== null) return;
+    if (decisions.includes(focusField)) decide(focusField);
+    else openAtField(focusField, arriving.current?.entry === target.entry && arriving.current.path === focusField ? arriving.current.caret : undefined);
   }, [focusField, channel, target.entry, openAtField]);
-
-  // A region clicked in the preview: its field focused here (another locale's or another entry's form opened at it).
-  const focusFromPreview = useLatest((focus: FocusRequest) => {
-    const search = (locale: string | null) => ({ ...(locale ? { locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}), field: focus.path });
-    if (focus.entry !== target.entry) {
-      void navigate({ to: "/entries/$id", params: { id: focus.entry }, search: search(focus.locale) });
-      return;
-    }
-    if (type.localized && target.locale !== null && focus.locale !== target.locale) {
-      void navigate({ to: "/entries/$id", params: { id: target.entry }, search: search(focus.locale) });
-      return;
-    }
-    showForm();
-    reveal(focus.path);
+  useEffect(() => {
+    // (Offered in Browse: once the form is in Edit.)
+    if (arrived === null || ownStage === null || (mode === "browse" && modes.includes("edit"))) return;
+    arriving.current = null;
+    arrivedRef.current = null;
+    setArrived(null);
+    if (overPage && !fieldsBeside && nameable(arrived.path)) openOver(arrived);
+    else openAtField(arrived.path, arrived.caret);
+  }, [arriving, arrived, ownStage, overPage, mode, modes]);
+  const [pageReady, setPageReady] = useState(0);
+  const openDecision = useLatest((path: string, now: boolean): boolean => {
+    if (!overPage || fieldsBeside || !nameable(path)) goToField(path);
+    else if (channel.has("open")) setOpenField((before) => ({ path, region: { path, locale: target.locale ?? usesLocale ?? "", rect: null }, switched: before !== null, decide: true }));
+    else if (now) goToField(path);
+    else return false;
+    return true;
   });
+  useEffect(() => {
+    if (deciding === null || ownStage === null || mode === "browse" || frame.pending) return;
+    if (openDecision(deciding, false)) {
+      setDeciding(null);
+      return;
+    }
+    // A page that says nothing (an older one, or none that answers): the field opens among all the others.
+    const timer = setTimeout(() => {
+      openDecision(deciding, true);
+      setDeciding(null);
+    }, DECIDE_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [deciding, ownStage, mode, frame.pending, pageReady, openDecision]);
+  // Decided by a button: the next one opens. After the last the field stays open, so the text can still be changed. Typing
+  // decides nothing, and one that went by itself moves nobody on.
+  const onDecided = useLatest(() => {
+    const was = led.current;
+    if (was === null || decisions.includes(was) || !session.decided.has(was)) return;
+    led.current = null;
+    if (readOnly) return;
+    if (decisions[0] !== undefined) return decide(decisions[0]);
+    announce(t("decide.done"));
+    // The button pressed went with the choice: the keyboard goes on in the field.
+    requestAnimationFrame(() => {
+      if (document.activeElement !== null && document.activeElement !== document.body) return;
+      if (surface.current !== null) surface.current.focus();
+      else revealPath(was);
+    });
+  });
+  useEffect(() => onDecided(), [decisionKey, onDecided]);
+  /** Goes to a field after a press, unless the one open over the page asks: the drawer is drawn first, so the focus lands in the same turn. */
+  const goToField = (path: string, caret?: CaretPlace) => {
+    if (!mayLeaveField()) return;
+    flushSync(() => {
+      setOpenField(null);
+      closeEarlier();
+      if (!formOnStage) drawer.show("fields");
+    });
+    revealPath(path, caret);
+  };
+  /** Whether a path has rows of its own here (not a hidden field's, or a shared component's). */
+  const nameable = (path: string) => placeField(model, type, (at) => session.valueAt(at), path, fieldWords(model, t)) !== null;
+  /** Opens a field over the page beside its region, in place of the one open. */
+  const openOver = (focus: FocusRequest) => setOpenField((before) => ({ path: focus.path, region: { path: focus.path, locale: focus.locale, rect: focus.rect ?? null }, switched: before !== null, press: { caret: focus.caret } }));
+  /** The person goes on elsewhere (the drawer, a dialog): the open field closes first, unless it asks. */
+  const leaveField = (go: () => void) => {
+    if (!mayLeaveField()) return;
+    setOpenField(null);
+    go();
+  };
+  /** All fields, from the bar: with a field open over the page, that field in view. */
+  const toggleDrawer = () => {
+    if (field === null || drawer.open) frame.toggleDrawer();
+    else if (mayLeaveField()) {
+      const { path } = field;
+      drawer.choose({ open: true, tab: "fields" });
+      goToField(path);
+    }
+  };
+
+  // Asked to go on writing here, or just made: the caret goes where the writing does.
+  const startWriting = useLatest((where: "end" | "empty") => {
+    const place = placeToWrite(model, type, session.values, where, ctx.readOnlyFields);
+    writeAt(place, (path) => {
+      if (!formOnStage) drawer.show("fields");
+      document.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: path }));
+    });
+  });
+  // Not where it can only be read, over an earlier version, or where the person was led to a field.
+  const elsewhereBound = away !== null || earlier.version !== null || focusField !== null || deciding !== null || field !== null;
+  const caretState = access.isPending ? "wait" : elsewhereBound || mode !== "edit" || readOnly ? "no" : ownStage === null || frame.pending ? "wait" : "ready";
+  useCaretWish(target.entry, [target.entry, target.locale, mode].join("|"), caretState, startWriting);
+
+  // A problem's link in the publish dialog, to a field the address names already: nothing changes there, so it is opened here.
+  const onFollow = (to: URL) => {
+    const locale = to.searchParams.get("locale");
+    if (focusField !== null && to.searchParams.get("field") === focusField && to.pathname.endsWith(`/entries/${target.entry}`) && (locale === null || locale === target.locale)) openAtField(focusField);
+  };
+
+  // A region pressed on the page: its field opens over the page beside it; in the drawer, where the person has the fields
+  // open beside the page, or the site's overlay is older than fields over the page. Another entry's says whose it is
+  // first; this entry's in another language opens there.
+  const focusFromPreview = useLatest((focus: FocusRequest) => {
+    // Browse opens no field, whatever an older overlay sends.
+    if (mode === "browse") return;
+    const own = focus.entry === target.entry;
+    const here = own && (!type.localized || target.locale === null || focus.locale === target.locale);
+    // The one open: a press on its own region puts the keyboard back in it, which the page took with the press.
+    if (field !== null && here && focus.path === field.region.path) {
+      setOpenField((open) => (open?.region.path === focus.path ? { ...open, press: { caret: focus.caret } } : open));
+      return;
+    }
+    if (!mayLeaveField()) return;
+    led.current = null;
+    setElsewhere(own ? null : focus);
+    awaitSecondPress(channel.element, focus.rect ?? null, () =>
+      setOpenField((open) => (open?.press?.caret && open.region.path === focus.path ? { ...open, press: { caret: { ...open.press.caret, select: true } } } : open)),
+    );
+    if (!here) {
+      setOpenField(null);
+      if (own) editThere(focus);
+    } else if (channel.has("open") && !fieldsBeside && nameable(focus.path)) openOver(focus);
+    else goToField(focus.path, focus.caret);
+  });
+  /** The entry a region belongs to, in Edit, with the region's field open over the page. */
+  const editThere = (focus: FocusRequest) => {
+    arriving.current = focus;
+    void navigate({ to: "/entries/$id", params: { id: focus.entry }, search: { ...(focus.locale ? { locale: focus.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}), mode: "edit", field: focus.path } });
+  };
+  // Text double-clicked in Browse: what it takes to edit it is offered beside it, and nothing changes until that is pressed.
+  const [offer, setOffer] = useState<EditOffer | null>(null);
+  const onOffer = useLatest((next: EditOffer | null) => setOffer(mode === "browse" ? next : null));
+  const dropOffer = useCallback(() => setOffer(null), []);
+  useEffect(dropOffer, [mode, dropOffer]);
+  const isHere = (at: { entry: string; locale: string }) => at.entry === target.entry && (!type.localized || target.locale === null || at.locale === target.locale);
+  const editOffered = ({ entry, locale, path, rect, caret }: EditOffer) => {
+    setOffer(null);
+    const focus: FocusRequest = { entry, locale, path, rect, caret, open: true };
+    if (!isHere(focus)) return editThere(focus);
+    arrivedRef.current = focus;
+    setArrived(focus);
+    frame.onMode("edit");
+  };
+  const onRegion = useLatest((region: RegionUpdate) => {
+    if (field === null || region.entry !== target.entry || region.path !== field.region.path) return;
+    if (region.ended === "escape") surface.current?.escape();
+    else if (region.ended === "away") {
+      // A tap beside the fields on a phone may be meant for the page: there the drawer closes by its own means.
+      if (!fieldDrawer && mayLeaveField()) setOpenField((open) => (open?.region.path === region.path ? null : open));
+    }
+    // A field to decide that the page doesn't show: it opens among all the others.
+    else if (field.decide === true && region.rect === null && field.region.rect === null) goToField(field.path);
+    // The region moved: only that, of the field open now (it may have closed since this was drawn).
+    else setOpenField((open) => (open?.region.path === region.path ? { ...open, region: { ...open.region, rect: region.rect } } : open));
+  });
+  // The page showed, or loaded again: the site renders what is saved, so text that isn't (refused, on its way) is drawn on
+  // it again, and the draft is read again, so what is typed there is based on what the page shows.
+  const onShown = useLatest((walked: boolean) => {
+    setPageReady((n) => n + 1);
+    if (walked) {
+      // Over what isn't finished in it the open field stays: going to the page's entry asks about it.
+      if (surface.current?.unfinished() !== true) setOpenField(null);
+      setElsewhere(null);
+    }
+    for (const { path } of pageFields.editable) {
+      const saved = getAt(session.buffer.server, path, session.buffer.shape);
+      const typed = session.valueAt(path);
+      if (same(typed, saved)) continue;
+      channel.patch({ entry: target.entry, locale: pageLocale, path, previous: typeof saved === "string" ? saved : "", value: typeof typed === "string" ? typed : "" });
+    }
+    if (!session.dirty) void reread();
+  });
+  /** The field closed: the page has the focus again, where nothing else took it. */
+  const closeField = useCallback(() => {
+    led.current = null;
+    setOpenField(null);
+    requestAnimationFrame(() => {
+      const at = document.activeElement;
+      if (at === null || at === document.body || at === document.documentElement) channel.element?.focus();
+    });
+  }, [channel]);
+
+  // Done in a field: a third text typed there since it opened is the choice between the two, and the next one follows
+  // where the person was led to this one. What can't be saved keeps the field open, with why.
+  const [doneProblem, setDoneProblem] = useState<unknown>(null);
+  useEffect(() => setDoneProblem(null), [field?.path]);
+  const finishing = useRef(false);
+  const onDone = async (path: string, edited: boolean) => {
+    if (finishing.current) return;
+    const conflicts = session.conflictList().filter((c) => isWithin(c.path, path));
+    const typed = conflicts.filter((c) => c.typed && !c.gone);
+    // Nothing typed over one of them: it is still to be decided.
+    const chose = edited && typed.length === conflicts.length;
+    const marked = chose && session.markers.some((m) => m.field === path);
+    const wasLed = led.current === path && chose;
+    led.current = null;
+    const third = [
+      ...typed.map((c) => ({ session, path: c.path })),
+      ...pictures.filter((p) => isWithin(p.path, path)).flatMap((p) => p.session.conflictList().flatMap((c) => (c.typed && !c.gone ? [{ session: p.session, path: c.path }] : []))),
+    ];
+    if (third.length > 0) {
+      finishing.current = true;
+      setDoneProblem(null);
+      try {
+        const chosen = await Promise.all(third.map((c) => c.session.choose(c.path, "typed")));
+        // Changed again in the meantime: the field stays open with the texts as they are now.
+        if (chosen.includes(false)) return;
+      } catch (err) {
+        setDoneProblem(err);
+        return;
+      } finally {
+        finishing.current = false;
+      }
+    }
+    if (marked) {
+      finishing.current = true;
+      setDoneProblem(null);
+      try {
+        await session.flush();
+        if (session.unsavedAt(path)) {
+          if (wasLed) led.current = path;
+          return;
+        }
+        if (session.markers.some((m) => m.field === path)) await form.resolveMarker(path, "mine");
+      } catch (err) {
+        setDoneProblem(err);
+        if (wasLed) led.current = path;
+        return;
+      } finally {
+        finishing.current = false;
+      }
+    } else void saving.flush();
+    const next = decisionsOf(session, type)[0];
+    if (wasLed && next !== undefined && next !== path) return decide(next);
+    if (wasLed && next === undefined) announce(t("decide.done"));
+    closeField();
+  };
 
   // A page the person navigated to in the preview: its entry (or this entry's other locale) opened, in this layer. The
   // router asks the open form first, as any navigation does; the frame stays on the page.
-  const follow = useLatest((place: PreviewPlace) => {
+  const follow = useLatest((place: PreviewPlace, back: () => void) => {
     if (place.entry === target.entry && (!type.localized || place.locale === null || place.locale === target.locale)) return;
+    walkedOff.current = back;
     void navigate({ to: "/entries/$id", params: { id: place.entry }, search: { ...(place.locale ? { locale: place.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}) } });
   });
 
-  // Status changes said aloud: a write that didn't arrive, a lease taken over.
-  const lastState = useRef(session.state);
+  // Something typed isn't saved, or waits for the person, until all of it is saved (trying again doesn't end it): the bar
+  // shows then, and each kind is said once. A conflict's own box says itself.
+  const held = saving.forms.reduce((n, f) => n + f.session.heldAt().length, 0);
+  const troubled = canWrite && (saving.state === "unsaved" || saving.state === "attention" || decisions.length > 0);
+  const [trouble, setTrouble] = useState(false);
+  if (troubled !== trouble && (troubled || saving.state === "saved")) setTrouble(troubled);
+  // A save that didn't arrive, until one does. Leaving the text saves too, so Try again stays while that is on its way:
+  // it would be gone from under the finger that presses it.
+  const [failed, setFailed] = useState(false);
+  const failing = saving.state === "unsaved" || (failed && saving.state === "saving");
+  if (failing !== failed) setFailed(failing);
+  const saidOf = useRef({ unsaved: false, held: 0 });
   useEffect(() => {
-    if (session.state === "unsaved" && lastState.current !== "unsaved") announce(t("editor.save.unsavedAnnounce"));
-    lastState.current = session.state;
-  }, [session.state, announce, t]);
+    if (!trouble) saidOf.current = { unsaved: false, held: 0 };
+    const was = saidOf.current;
+    if (saving.state === "unsaved" && !was.unsaved) {
+      was.unsaved = true;
+      announce(t("editor.save.unsavedAnnounce"));
+    } else if (held > was.held) announce(t("refused.summary", { count: held }));
+    was.held = held;
+  }, [trouble, saving.state, held, announce, t]);
 
-  const runCheck = async () => {
-    setCheck({ state: "running" });
-    showTab("problems");
-    await session.flush();
-    try {
-      let errors: ProblemError[] = [];
-      const notices: EntryProblem[] = [];
-      let other: unknown = null;
-      let elsewhere: { changeset: string; count: number } | null = null;
-      if (target.changeset) {
-        const result = await api.call("changesets.validate", { changeset: target.changeset });
-        const all = result.problems ?? [];
-        const items = all.length > 0 ? all : result.problem ? [{ entry: null, problem: result.problem }] : [];
-        for (const item of items) {
-          const listed = (item.problem.errors ?? []) as ProblemError[];
-          if (item.entry === target.entry) {
-            const pages = cyclePages(item.problem.reason, item.problem.extensions);
-            const explained = explainProblem(item.problem.reason, item.problem.extensions, i18n);
-            if (listed.length > 0 && pages.length === 0) {
-              errors.push(...listed);
-            } else {
-              // A problem about the entry as a whole: keep the problem's own reason/code, never a made-up field error.
-              const code = item.problem.reason ?? (typeof item.problem.code === "string" ? item.problem.code : "problem");
-              notices.push({
-                code,
-                title: explained?.title ?? item.problem.title,
-                message: explained?.message ?? item.problem.detail ?? item.problem.title,
-                hint: explained?.hint ?? item.problem.hint ?? null,
-                pages,
-              });
-            }
-          } else if (item.entry === null) {
-            errors.push(...listed.filter((e) => e.entry === target.entry));
-          }
-        }
-        if (!result.valid && errors.length === 0 && notices.length === 0) {
-          const count = result.problemCount ?? 0;
-          elsewhere = { changeset: target.changeset, count: count > 0 ? count : items.length };
-        }
-      } else {
-        try {
-          await api.call("entries.publish", { entry: target.entry }, { dryRun: true });
-        } catch (error) {
-          if (isAroniaError(error) && error.fieldErrors.length > 0) errors = error.fieldErrors;
-          else other = error;
-        }
-      }
-      const mine = errors.filter((e) => e.entry === undefined || e.entry === target.entry);
-      const problems: FoundProblem[] = [
-        ...mine.map((error): FoundProblem => {
-          const locale = error.locale ?? null;
-          const here = locale === null || locale === target.locale;
-          const path = here ? pointerToPath(model, type.fields, session.values, error.pointer) : null;
-          const field = error.pointer.startsWith("/fields/") ? (error.pointer.split("/")[2] ?? null) : null;
-          return { error, path, field, locale };
-        }),
-        ...notices.map((notice): FoundProblem => ({ notice, path: null, field: null, locale: null })),
-      ];
-      setCheck({ state: "done", problems, other, elsewhere });
-      announce(problems.length === 0 && !other && !elsewhere ? t("problems.none") : problems.length === 0 && elsewhere ? t("problems.elsewhere") : t("problems.found", { count: problems.length }));
-    } catch (error) {
-      setCheck({ state: "done", problems: [], other: error });
-    }
+  const runCheck = () => {
+    frame.openTab("problems");
+    void startCheck();
   };
 
   const goTo = (p: FoundProblem) => {
@@ -894,26 +1142,24 @@ function Editor({
       });
       return;
     }
-    if (p.path) {
-      // The Fields panel is shown before its field is focused (a hidden panel's inputs take no focus).
-      showForm();
-      revealPath(p.path);
-    }
+    if (p.path) goToField(p.path);
   };
 
-  const otherLeases = othersLeases(sys.leases, target, me?.user.id ?? null, adminClient);
   const typeName = typeLabel(model, type.key);
-  const leasedBy = session.warnings.filter((w) => w.code === "leasedBy");
   const canDiscard = mayRun(access.data, "drafts.discard") && !readOnly;
   const mayPublishHere = rights.variant.includes("content.publish");
   // Publish: the changeset's in a changeset; the shared draft's, or Request review where it needs approval.
   const publishAction = publishActionFor(access.data, { changeset: target.changeset, site: sys.site, type: type.key, rights });
   const compareOptions = existing.filter((l) => l !== target.locale).map((l) => ({ id: l, label: i18n.languageName(l) }));
-  const title = liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled");
   const [entryAction, setEntryAction] = useState<EntryAction | null>(null);
 
-  // The header's "…" menu: everything but History and the primary action.
-  const menu: HeaderAction[] = [
+  const compact = useCompactBar();
+  const mayHistory = mayRun(access.data, "entries.versions");
+  // The bar's "…" menu: everything but the drawer and the main action.
+  const onSite = sys.status !== "unpublished" && sys.publishedAt !== null ? siteAddress(sites, { site: sys.site, locale: target.locale, path: sys.url }) : null;
+  const menu: BarMenuItem[] = [
+    ...(onSite !== null ? [{ id: "site", label: t("site.see"), icon: "external" as const, href: onSite }] : []),
+    ...(mayHistory ? [{ id: "history", label: t("history.open"), icon: "history" as const }] : []),
     { id: "check", label: t("problems.check"), icon: "alert", disabled: check.state === "running" },
     ...(mayRun(access.data, "drafts.checkpoint") ? [{ id: "checkpoint", label: t("editor.saveVersion"), icon: "history" as const, disabled: readOnly }] : []),
     ...(mayRun(access.data, "entries.duplicate") ? [{ id: "duplicate", label: t("content.action.duplicate"), icon: "copy" as const }] : []),
@@ -922,7 +1168,8 @@ function Editor({
     ...(mayRun(access.data, "entries.delete") && rights.invariant.includes("content.delete") ? [{ id: "delete", label: t("content.action.delete"), icon: "trash" as const, danger: true, apart: true }] : []),
   ];
   const onMenu = (id: string) => {
-    if (id === "check") void runCheck();
+    if (id === "history") frame.openTab("history");
+    else if (id === "check") runCheck();
     else if (id === "checkpoint") setCheckpointOpen(true);
     else if (id === "discard") setDiscardOpen(true);
     else if (id === "duplicate" || id === "unpublish" || id === "delete") {
@@ -931,6 +1178,13 @@ function Editor({
     }
   };
   const workingState = useWorkingState();
+  // On a phone the menu has the language and the page's view too, each as a list of its own.
+  const localeProps = { target, statuses, canAdd: mayRun(access.data, "entries.addLocale") && canWrite && !readOnly, onAdd: setAdding };
+  const localized = target.locale !== null && type.localized;
+  const morePages: BarMenuPage[] = [
+    ...(localized ? [{ id: "language", label: t("locales.switcher", { language: i18n.languageName(target.locale ?? "") }), icon: "globe" as const, testId: "locale-switcher", items: () => <LocaleItems {...localeProps} /> }] : []),
+    ...(frame.stage === "page" ? [{ id: "view", label: t("preview.viewMenu"), icon: "phone" as const, testId: "preview-view", items: () => (frame.view.current ? <ViewItems {...frame.view.current} /> : null) }] : []),
+  ];
 
   // Fields the working changeset changes: the entry's draft there against what is published (entries.diff), marked
   // in the changeset colour. An entry never published has nothing to compare with: nothing is marked.
@@ -955,117 +1209,266 @@ function Editor({
   const pointValues = useCallback(
     (entry: string, locale: string | null): PointedSession | null =>
       entry === target.entry && (locale === null || target.locale === null || locale === target.locale)
-        ? { type: type.key, values: session.values, title: titleOf(type, session.values) ?? sys.title ?? null, flush: () => session.saved() }
+        ? { type: type.key, values: session.values, title: titleOf(type, session.values) ?? sys.title ?? null, flush: () => saving.saved() }
         : null,
-    [session, target.entry, target.locale, type, sys.title],
+    [session, saving, target.entry, target.locale, type, sys.title],
   );
-  // What the frame around the form shows: the arrangement, translation mode and the preview of this entry.
+  // Its fields open over the page: on a phone at a tap, and nothing is typed in place there.
+  const offered = useMemo(() => ({ ...pageFields, open: fieldDrawer ? ("tap" as const) : ("double" as const) }), [pageFields, fieldDrawer]);
+  const address = useSettledAddress(sys.address ?? null, !editingOnPage && atNeed !== "field" && field === null && session.state === "saved" && !session.unsaved);
+  // The fields the address still needs, by the core's own account of the draft. One filled in stays till the page shows, as the
+  // person may not be done with it.
+  const needed = useRef<readonly string[]>([]);
+  const lacks = sys.addressNeeds ?? [];
+  needed.current = address !== null || !type.hasRoute ? NO_FIELDS : lacks.every((key) => needed.current.includes(key)) ? needed.current : [...needed.current, ...lacks.filter((key) => !needed.current.includes(key))];
+  const neededNow = needed.current;
+  const needFields = useMemo(() => neededNow.flatMap((key) => type.fields.find((f) => f.key === key && !f.hidden) ?? []), [neededNow, type]);
+  const needs = useMemo(() => needFields.map((def) => fieldLabel(model, { type: type.key }, def, builtInLabel(t))), [needFields, model, type, t]);
+  const [needsPlace, setNeedsPlace] = useState<HTMLElement | null>(null);
+  // What the frame around the form shows: what has the stage, the modes and the page of this entry.
   const pane = useMemo(
     (): PaneSpec | null =>
-      previewable && previewSite !== null && template !== null
+      pages !== null
         ? {
-            site: previewSite,
-            template,
+            site: pages.site,
+            template: pages.template,
             target: { entry: target.entry, locale: target.locale, changeset: target.changeset },
-            usesLocale,
+            usesLocale: pages.usesLocale,
             model,
             routed: type.hasRoute,
-            url: sys.url,
+            url: address,
             title,
             onFocus: focusFromPreview,
             onFollow: follow,
-            fields: pageFields,
+            fields: mode === "browse" ? null : offered,
             onEdit: editFromPage,
             onPageLoad: endPageEdit,
+            onRegion,
+            onOffer,
+            onShown,
             pointValues,
+            needs,
+            onNeeds: setNeedsPlace,
+            needsRead: readOnly,
           }
         : null,
-    [previewable, previewSite, template, target.entry, target.locale, target.changeset, usesLocale, model, type.hasRoute, sys.url, title, focusFromPreview, follow, pageFields, editFromPage, endPageEdit, pointValues],
+    [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, address, title, focusFromPreview, follow, offered, editFromPage, endPageEdit, onRegion, onOffer, onShown, pointValues, needs, readOnly],
   );
-  useLayoutEffect(() => setChrome({ layout: ownLayout, translating, pane, side }), [setChrome, ownLayout, translating, pane, side]);
+  const covered = earlier.version !== null;
+  const tools = useMemo(() => hasRichText(model, type), [model, type]) && mode !== "browse" && (!readOnly || session.goesOn !== null) && !covered;
+  useLayoutEffect(() => setChrome({ stage: ownStage, mode, modes, pane, covered, tools, trouble }), [setChrome, ownStage, mode, modes, pane, covered, tools, trouble]);
 
-  const problemsPanel = <ProblemsPanel check={check} model={model} type={type} onGo={goTo} changeset={target.changeset} onCheck={() => void runCheck()} />;
-  const problemCount = check.state === "done" && check.problems.length > 0 ? i18n.number(check.problems.length) : null;
-  const tabs: readonly TabItem<InspectorTab>[] = [
-    writing ? { id: "fields", label: t("write.tab"), icon: "pencil" } : { id: "fields", label: t("editor.tab.fields"), icon: "pencil" },
-    { id: "problems", label: t("problems.title"), icon: "alert", count: problemCount },
-    { id: "details", label: t("editor.details"), icon: "info" },
-  ];
-  const sideTabs: readonly TabItem<InspectorTab>[] = [
-    { id: "preview", label: t("preview.title"), icon: "preview" },
-    { id: "problems", label: t("problems.title"), icon: "alert", count: problemCount },
-    { id: "details", label: t("editor.details"), icon: "info" },
-  ];
-  const sheet = layout === "narrow";
-  const tabsOf = writeWide ? "editor-side" : "editor-inspector";
-  const panel = (id: InspectorTab) => ({ role: "tabpanel", id: tabIds(tabsOf, id).panel, "aria-labelledby": tabIds(tabsOf, id).tab, hidden: frame.pending || shownTab !== id });
   const holders = otherLeases.map((l, i) => ({ key: `${l.actor.id}|${l.actor.client ?? ""}|${i}`, name: holderName(l, t, adminClient), agent: throughAgent(l.actor, adminClient) }));
-  const leaseHolderAgent = lease.holder ? throughAgent(lease.holder.actor, adminClient) : false;
+  const tabs: readonly TabItem<DrawerTab>[] = [
+    ...(frame.stage === "page" || frame.stage === null ? [{ id: "fields" as const, label: t("editor.tab.fields") }] : []),
+    { id: "problems", label: t("problems.title"), count: problems.length > 0 ? i18n.number(problems.length) : null },
+    { id: "details", label: t("editor.details") },
+    ...(mayHistory ? [{ id: "history" as const, label: t("history.open") }] : []),
+  ];
+  const tab: DrawerTab = tabs.some((item) => item.id === frame.tab) ? frame.tab : "details";
+  // Drawn when first shown, then kept: the history reads versions nobody may ask for.
+  const [historyMade, setHistoryMade] = useState(false);
+  if (drawer.open && tab === "history" && !historyMade) setHistoryMade(true);
+  const panel = (id: DrawerTab) => ({ className: "editor-drawer-panel", role: "tabpanel", id: tabIds(DRAWER_TABS, id).panel, "aria-labelledby": tabIds(DRAWER_TABS, id).tab, hidden: frame.pending || tab !== id });
+
+  // The main action: what stops the entry from publishing first (two texts to choose between, then the rest), then publishing, and nothing where nothing is new. A
+  // check's problems count until the draft is saved again.
+  const waits = [...session.heldAt().map((h) => pathOf(h.change)), ...pictures.flatMap((p) => p.session.heldAt().map(() => p.path))];
+  const toFix = waits.length + (checkCurrent ? problems.length : 0);
+  const nothing =
+    target.changeset === null && !session.dirty && !saving.picturesChanged && sys.visibilityChanged !== true && (type.localized && statuses.length > 0 ? statuses.every((s) => s.status === null || s.status === "published") && sys.status === "published" : sys.status === "published");
+  // With an editor: what the person asked is a step from here, unless they can publish without being approved.
+  const approval = useApproval(target.changeset);
+  // In the shared draft: what is on its way to the site from a changeset.
+  const sentWork = useSentWork(target);
+  const sentHere = sentWork.find((w) => w.elsewhere.length === 0);
+  const theirRequest = approval?.mine === true && approval.state !== "returned" && (publishAction === null || (approval.state === "waiting" && !publishesDirectly(access.data, sys.site, type.key)));
+  // In a changeset nobody is asked about yet, or that was sent back: asking is what is left for someone who can't publish it.
+  const asks =
+    target.changeset !== null && canWrite && workingState.state === "open" && mayRun(access.data, "changesets.requestReview") && (publishAction === null || (approval?.state === "returned" && !publishesDirectly(access.data, sys.site, type.key)));
+  const askWords = approval?.state === "returned" ? ("approval.askAgain" as const) : ("publish.request.open" as const);
+  const [asking, setAsking] = useState<ChangesetRecord | null>(null);
+  const askNow = async () => {
+    if (!target.changeset || !(await saving.saved())) return;
+    // As it is now: what was just typed made it another version.
+    try {
+      setAsking(await queries.fetchQuery({ queryKey: ["changeset", target.changeset, "get"], queryFn: () => api.call("changesets.get", { changeset: target.changeset! }), staleTime: 0 }));
+    } catch (error) {
+      announce(describeProblem(error, i18n).message);
+    }
+  };
+  // An edit after the approval drops it (the core's rule): the changeset is read again once, rather than half a minute later.
+  const approvedAt = useRef<number | null>(null);
+  const isApproved = approval?.state === "approved";
+  useEffect(() => {
+    const before = approvedAt.current;
+    approvedAt.current = isApproved ? sys.revision : null;
+    if (isApproved && before !== null && before !== sys.revision) void queries.invalidateQueries({ queryKey: ["changeset", target.changeset, "get"] });
+  }, [isApproved, sys.revision, queries, target.changeset]);
+  const main: MainAction | null =
+    compact !== null && failing && canWrite
+      ? { kind: "retry" }
+      : decisions.length > 0 && !readOnly
+        ? { kind: "decide", count: decisions.length }
+        : toFix > 0 && !readOnly
+          ? { kind: "fix", count: toFix }
+          : theirRequest && target.changeset
+            ? { kind: "nothing", says: SENT_WORDS[approval.state === "approved" ? "approved" : "in_review"] }
+            : asks
+              ? { kind: "publish", label: t(askWords), short: t("publish.request.short"), icon: "review", disabled: saving.state === "unsaved" }
+            : publishAction === null
+              ? null
+              : nothing
+                ? { kind: "nothing", ...(sentHere ? { says: SENT_WORDS[sentHere.state] } : {}) }
+                : {
+                    kind: "publish",
+                    label: publishAction === "changeset" ? t("publish.changeset.open") : publishAction === "request" ? t("publish.request.open") : t("publish.entry.open"),
+                    short: publishAction === "request" ? t("publish.request.short") : t("publish.entry.open"),
+                    icon: publishAction === "request" ? "review" : "check",
+                    disabled: saving.state === "unsaved",
+                  };
+  // The text last written in, which has the caret again after a press on Try again, or when that button goes while it has the focus.
+  const writtenIn = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const onFocus = ({ target }: FocusEvent) => {
+      if (target instanceof HTMLElement && target.closest(".editor-form") !== null) writtenIn.current = target;
+      else if (!(target instanceof Element) || target.closest(".bar") === null) writtenIn.current = null;
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => document.removeEventListener("focusin", onFocus);
+  }, []);
+  const writeOn = () => {
+    if (writtenIn.current?.isConnected) writtenIn.current.focus({ preventScroll: true });
+  };
+  useLayoutEffect(() => {
+    if (!failing && document.activeElement === document.body) writeOn();
+  }, [failing]);
+  const retry = () => {
+    void saving.retry();
+    writeOn();
+  };
+  const onMain = () => (main?.kind === "retry" ? retry() : leaveField(goMain));
+  const goMain = () => {
+    if (main?.kind === "decide") decide(decisions[0]!);
+    else if (main?.kind === "publish" && asks) void askNow();
+    else if (main?.kind === "publish") {
+      void saving.flush();
+      setPublishing(true);
+    } else if (waits[0] !== undefined) goToField(waits[0]);
+    else frame.openTab("problems");
+  };
 
   return (
     <FormContext.Provider value={form}>
-      {createPortal(
-        <EditorHeader
-          title={title}
-          typeName={typeName}
-          layer={{ changeset: target.changeset, name: target.changeset ? workingState.title : t("working.shared"), agent: target.changeset ? workingState.agent : false }}
-          save={<SaveIndicator state={session.state} savedAt={session.savedAt} onRetry={() => void session.retry()} />}
-          locales={target.locale && type.localized ? <LocaleSwitcher target={target} statuses={statuses} canAdd={mayRun(access.data, "entries.addLocale") && !readOnly} onAdd={setAdding} /> : null}
-          translate={type.localized && target.locale ? { on: translating, onChange: setTranslating } : null}
-          others={holders}
-          problems={check.state === "done" ? check.problems.length : null}
-          onProblems={() => {
-            showTab("problems");
-            requestAnimationFrame(() => document.getElementById(tabIds(tabsOf, "problems").tab)?.focus());
-          }}
-          onHistory={mayRun(access.data, "entries.versions") ? () => setHistoryOpen(true) : null}
-          primary={
-            publishAction
-              ? {
-                  label: publishAction === "changeset" ? t("publish.changeset.open") : publishAction === "request" ? t("publish.request.open") : t("publish.entry.open"),
-                  icon: publishAction === "request" ? "review" : "check",
-                  disabled: session.state === "unsaved",
-                  onPress: () => {
-                    void session.flush();
-                    setPublishing(true);
-                  },
-                }
-              : null
-          }
-          menu={menu}
-          onMenu={onMenu}
-          preview={
-            sheet
-              ? { open: sheetOpen, onOpen: frame.openSheet, ref: frame.previewButton }
-              : writeWide
-                ? {
-                    open: side === "preview",
-                    toggle: true,
-                    ref: frame.previewButton,
-                    onOpen: () => {
-                      if (side === "preview") setSideOpen(false);
-                      else {
-                        setTab("preview");
-                        setSideOpen(true);
-                      }
-                    },
-                  }
-                : null
-          }
-          arrangement={opensInWriteMode(type) && !translating ? { value: choice, onChange: choose } : null}
-        />,
-        frame.header,
+      {createPortal(<h1 className={formOnStage && ownStage === "form" ? "editor-title" : "visually-hidden"}>{away?.path ?? title}</h1>, frame.heading)}
+      {away === null && !covered && compact === null && localized && frame.localeSlot
+        ? createPortal(<LocaleSwitcher {...localeProps} />, frame.localeSlot)
+        : null}
+      {away !== null ? (
+        <>
+          <BarSlot place="state">
+            <NoEntryHere />
+          </BarSlot>
+          <BarSlot place="action">
+            <Button icon="arrowLeft" onPress={away.back}>
+              {t("bar.backTo", { title })}
+            </Button>
+          </BarSlot>
+        </>
+      ) : (
+        <>
+          <BarSlot place="state">
+            <Holders others={holders} />
+            {canWrite ? (
+              <SaveIndicator state={saving.state} savedAt={saving.savedAt} onRetry={compact === null && failing ? retry : null} />
+            ) : access.isPending ? null : (
+              <span className="bar-state" data-testid="read-only-state">
+                <Icon name="lock" />
+                <span>{t("editor.readOnly")}</span>
+              </span>
+            )}
+          </BarSlot>
+          {earlier.version !== null ? (
+            <EarlierVersion
+              earlier={{ ...earlier, version: earlier.version }}
+              target={target}
+              type={type}
+              model={model}
+              title={title}
+              site={type.hasRoute ? (pages?.site ?? null) : null}
+              paned={frame.paned}
+              stage={frame.cover}
+              strip={frame.strip}
+              drawer={{ open: drawer.open, label: t("history.open"), onToggle: toggleDrawer, ref: frame.drawerButton }}
+              compact={compact !== null}
+            />
+          ) : (
+            <BarSlot place="action">
+              <EntryActions
+                drawer={{ open: drawer.open, label: formOnStage ? t("editor.details") : t("drawer.fields"), onToggle: toggleDrawer, ref: frame.drawerButton }}
+                main={main}
+                onMain={onMain}
+                menu={menu}
+                onMenu={(id) => leaveField(() => onMenu(id))}
+                busy={frame.pending}
+                compact={compact === null ? null : { modes: compact.modes || modes.length < 2 ? null : { modes, mode, onChange: frame.onMode }, pages: morePages }}
+              />
+            </BarSlot>
+          )}
+          {createPortal(
+            <>
+              {elsewhere !== null ? <OtherEntryNote region={elsewhere} changeset={target.changeset} onEdit={() => editThere(elsewhere)} onClose={() => setElsewhere(null)} /> : null}
+              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried ?? came} carrying={carrying} covered={field !== null} mayWrite={canWrite} onSite={onSite} onDismissFrom={carried === null ? () => setCame(null) : dismissCarried} />
+              {target.changeset === null ? <SentNotes work={sentWork} target={target} title={title} canWrite={canWrite} /> : <><ApprovalSays changeset={target.changeset} /><ApprovalNote changeset={target.changeset} canWrite={canWrite} onTakeBack={canWrite && !readOnly && mayRun(access.data, "changesets.removeEntry") ? () => leaveField(() => onTakeBack({ changeset: target.changeset!, entry: target.entry, title, neverLive: neverPublished({ sys }), saved: () => saving.saved(), handOver: () => saving.handOver() })) : null} /></>}
+            </>,
+            frame.strip,
+          )}
+        </>
       )}
+      {needsPlace !== null && away === null && needFields.length > 0
+        ? createPortal(
+            <AddressNeeds
+              type={type.key}
+              fields={needFields}
+              ready={atNeed === "field" && lacks.length === 0 && (sys.address ?? null) !== null}
+              onAt={setAtNeed}
+              onGone={() => requestAnimationFrame(() => (document.activeElement === null || document.activeElement === document.body ? channel.element?.focus() : undefined))}
+            />,
+            needsPlace,
+          )
+        : null}
+      {offer !== null && mode === "browse" && away === null && !covered && !frame.pending ? (
+        <EditHere
+          offer={offer}
+          channel={channel}
+          changeset={target.changeset}
+          model={model}
+          own={isHere(offer) ? canWrite && modes.includes("edit") && writable(model, type, (at) => session.valueAt(at), offer.path, ctx.readOnlyFields, t) : null}
+          onEdit={() => editOffered(offer)}
+          onClose={dropOffer}
+        />
+      ) : null}
+      {field !== null ? (
+        <FieldSurface
+          key={field.region.path}
+          open={field}
+          type={type}
+          target={target}
+          channel={channel}
+          why={null}
+          notice={<LeaseNotice lease={lease} form={{ session, model, type }} onTakeOver={() => void takeOver()} testId="field-surface-lease" />}
+          control={surface}
+          onWiden={(path) => setOpenField((open) => (open === null ? null : { ...open, path }))}
+          onFields={() => goToField(field.path)}
+          onClose={closeField}
+          onDone={(path, changed) => void onDone(path, changed)}
+          problem={doneProblem}
+        />
+      ) : null}
       {createPortal(
         <>
-          {/* One form in every arrangement, never one per arrangement: they change under an open form (the sites or the
-              pages that use an entry read, the window resized), and its focus and caret stay. In the write arrangement
-              it is the main area, with nothing to switch to (its side column has the rest). */}
-          {frame.pending ? <Loading label={t("common.loading")} /> : writeWide ? null : <TabBar label={t("editor.inspector")} prefix="editor-inspector" tabs={tabs} selected={shownTab} onSelect={setTab} className="inspector-tabs" />}
-          <div
-            className={`inspector-panel${writeWide ? "" : " inspector-fields"}${writeWide || writing ? " write-panel" : ""}`}
-            {...(writeWide ? { "data-testid": "write-panel", hidden: frame.pending } : panel("fields"))}
-          >
+          {frame.pending ? <Loading label={t("common.loading")} /> : null}
+          <div className="editor-form-body" hidden={frame.pending}>
             {translating ? (
               <div className="translation-bar" data-testid="translation-bar">
                 {compare === null ? (
@@ -1075,77 +1478,7 @@ function Editor({
                 )}
               </div>
             ) : null}
-
-            {lease.status === "other" && lease.holder ? (
-              <EditorNote
-                agent={leaseHolderAgent}
-                testId="lease-other"
-                title={t("lease.other.title", { name: holderName(lease.holder, t, adminClient) })}
-                text={t("lease.other.text")}
-                action={
-                  <Button variant="primary" size="sm" onPress={() => void takeOver()}>
-                    {t("lease.takeOver")}
-                  </Button>
-                }
-              />
-            ) : null}
-            {lease.status === "takenOver" ? (
-              <EditorNote
-                agent={leaseHolderAgent}
-                testId="lease-taken"
-                title={t("lease.taken.title", { name: lease.holder ? holderName(lease.holder, t, adminClient) : t("lease.someone") })}
-                text={t("lease.taken.text")}
-                action={
-                  <Button variant="primary" size="sm" onPress={() => void takeOver()}>
-                    {t("lease.takeBack")}
-                  </Button>
-                }
-              />
-            ) : null}
-            {movedTo ? (
-              <Notice tone="info" role="status" testId="editor-moved" title={t("editor.moved.title")}>
-                <p>
-                  {i18n.rich("editor.moved.text", {
-                    changeset: (
-                      <Link to="/changesets/$id" params={{ id: movedTo.id }} search={{}}>
-                        {movedTo.title}
-                      </Link>
-                    ),
-                  })}
-                </p>
-                <div className="buttons">
-                  <Button onPress={() => setMovedTo(null)} data-testid="editor-moved-dismiss">
-                    {t("editor.moved.dismiss")}
-                  </Button>
-                </div>
-              </Notice>
-            ) : null}
-            {outsideLimits && sys.site === null ? (
-              // A shared entry the person's grants don't cover (a grant limited to a site never does): sys.rights says so.
-              <Notice tone="info" title={t("editor.sharedReadOnly")} testId="editor-shared-read-only">
-                <p>{t("editor.sharedReadOnlyText")}</p>
-              </Notice>
-            ) : outsideLimits ? (
-              <Notice tone="info" title={t("editor.outsideLimits")} testId="editor-outside-limits">
-                <p>{t("editor.outsideLimitsText")}</p>
-              </Notice>
-            ) : !canWrite ? (
-              <Notice tone="info" title={t("editor.noWrite")} />
-            ) : null}
-            {leasedBy.length > 0 && lease.status === "mine" ? (
-              <Notice tone="warning" testId="leased-by">
-                {leasedBy.map((w, i) => (
-                  <p key={i}>{w.message}</p>
-                ))}
-              </Notice>
-            ) : null}
-            {noPreviewOn !== null ? (
-              <Notice tone="info" title={t("editor.noPreview", { site: siteLabelOf(sites, noPreviewOn, i18n.lang) })} testId="editor-no-preview">
-                <p>{t("editor.noPreviewText", { site: siteLabelOf(sites, noPreviewOn, i18n.lang), key: `Aronia:Sites:${noPreviewOn}:PreviewUrl` })}</p>
-              </Notice>
-            ) : null}
-            <MarkersNotice count={session.markers.length} />
-            <UnsavedNotice session={session} model={model} type={type} />
+            <FormNotices reads={canWrite || access.isPending ? null : !outsideLimits ? "none" : sys.site === null ? "shared" : "outside"} noPreviewOn={noPreviewOn} />
             <form
               ref={formRef}
               className="editor-form"
@@ -1155,47 +1488,23 @@ function Editor({
                 void session.flush();
               }}
             >
-              {writing ? <WriteDocument type={type} /> : <FormSections fields={type.fields} owner={{ type: type.key }} />}
+              <UnfinishedContext.Provider value={addUnfinished}>
+                <PublishedValues on={tools && formOnStage} target={target} sys={sys} type={type} shape={session.buffer.shape}>
+                  <ToolsInField when={!formOnStage}>{ownStage === "document" ? <WriteDocument type={type} /> : <FormSections fields={type.fields} owner={{ type: type.key }} />}</ToolsInField>
+                </PublishedValues>
+              </UnfinishedContext.Provider>
             </form>
           </div>
-          {writeWide ? null : (
-            <>
-              <div className="inspector-panel" {...panel("problems")}>
-                {problemsPanel}
-              </div>
-              <div className="inspector-panel" {...panel("details")}>
-                <EntryPanel entry={sys} target={target} statuses={statuses} others={otherLeases} />
-                <VisibilityPanel
-                  sys={sys}
-                  target={target}
-                  model={model}
-                  type={type}
-                  onChanged={(message) => {
-                    announce(message);
-                    // The entry's sys read again (its own visibility, and whether the changeset changes it), in the form
-                    // as it is: nothing in the draft changed, so the form and its tab stay.
-                    void api
-                      .call("entries.get", { entry: target.entry, locale: target.locale, changeset: target.changeset })
-                      .then((now) => session.refreshed(now))
-                      .catch(() => undefined);
-                  }}
-                />
-                {type.assetKind !== null ? <WhereUsedPanel target={target} usesLocale={usesLocale} model={model} /> : null}
-                {(type.kind === "page" || type.hasRoute) && sys.status !== "unpublished" ? <EntryStatisticsPanel site={sys.site ?? scope ?? chosenSite} entry={target.entry} locale={target.locale} /> : null}
-              </div>
-            </>
-          )}
         </>,
-        frame.inspector,
+        frame.form,
       )}
-      {writeWide
-        ? createPortal(
-            <>
-              {frame.pending ? null : <TabBar label={t("write.side")} prefix="editor-side" tabs={sideTabs} selected={shownTab} onSelect={showTab} className="inspector-tabs" />}
-          <div className="inspector-panel" {...panel("problems")}>
-            {problemsPanel}
+      {createPortal(<DrawerHead title={title} typeName={typeName} tabs={tabs} tab={tab} onTab={(next) => drawer.choose({ open: true, tab: next })} onClose={frame.closeDrawer} />, frame.drawerHead)}
+      {createPortal(
+        <>
+          <div {...panel("problems")}>
+            <ProblemsPanel check={check} model={model} type={type} onGo={goTo} changeset={target.changeset} onCheck={runCheck} />
           </div>
-          <div className="inspector-panel" {...panel("details")}>
+          <div {...panel("details")}>
             <EntryPanel entry={sys} target={target} statuses={statuses} others={otherLeases} />
             <VisibilityPanel
               sys={sys}
@@ -1206,30 +1515,35 @@ function Editor({
                 announce(message);
                 // The entry's sys read again (its own visibility, and whether the changeset changes it), in the form
                 // as it is: nothing in the draft changed, so the form and its tab stay.
-                void api
-                  .call("entries.get", { entry: target.entry, locale: target.locale, changeset: target.changeset })
-                  .then((now) => session.refreshed(now))
-                  .catch(() => undefined);
+                void session.reread();
               }}
             />
             {type.assetKind !== null ? <WhereUsedPanel target={target} usesLocale={usesLocale} model={model} /> : null}
             {(type.kind === "page" || type.hasRoute) && sys.status !== "unpublished" ? <EntryStatisticsPanel site={sys.site ?? scope ?? chosenSite} entry={target.entry} locale={target.locale} /> : null}
           </div>
-            </>,
-            frame.side,
-          )
-        : null}
+          {mayHistory ? (
+            <div {...panel("history")}>
+              {historyMade ? (
+                <HistoryPanel
+                  target={target}
+                  entryType={type.key}
+                  model={model}
+                  session={session}
+                  earlier={earlier}
+                  onChoose={(version, versions) =>
+                    leaveField(() => {
+                      earlier.choose(version, versions);
+                      drawer.uncover();
+                    })
+                  }
+                />
+              ) : null}
+            </div>
+          ) : null}
+        </>,
+        frame.drawerPanels,
+      )}
       <CheckpointDialog isOpen={checkpointOpen} onOpenChange={setCheckpointOpen} session={session} onDone={() => announce(t("editor.versionSaved"))} />
-      <HistoryDrawer
-        isOpen={historyOpen}
-        onOpenChange={setHistoryOpen}
-        target={target}
-        entryType={type.key}
-        session={session}
-        readOnly={readOnly}
-        onRestored={(v) => announce(t("history.restored", { number: v.number }))}
-        onReread={() => void reread()}
-      />
       {canDiscard ? (
         <DiscardDialog
           isOpen={discardOpen}
@@ -1251,35 +1565,38 @@ function Editor({
         changeset={target.changeset}
         page={type.hasRoute}
         onClose={() => setEntryAction(null)}
-        onDone={(action, result) => {
+        onDone={(action, result, into) => {
           announce(t("content.action.done", { title }));
-          if (action === "duplicate") void navigate({ to: "/entries/$id", params: { id: result.entry.id }, search: { ...(target.locale ? { locale: target.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}) } });
+          if (action === "duplicate") void navigate({ to: "/entries/$id", params: { id: result.entry.id }, search: { ...(target.locale ? { locale: target.locale } : {}), ...(into ? { changeset: into } : {}), mode: "edit" } });
           else if (action === "delete") void navigate({ to: "/content" });
           else void onReload();
         }}
       />
       <AddLocaleDialog locale={adding} onClose={() => setAdding(null)} target={target} session={session} existing={existing} />
       {publishAction === "changeset" && target.changeset ? (
-        <PublishChangesetDialog changeset={target.changeset} isOpen={publishing} onOpenChange={setPublishing} onPublished={() => announce(t("publish.changeset.done"))} />
+        <PublishChangesetDialog changeset={target.changeset} isOpen={publishing} onOpenChange={setPublishing} onPublished={onChangesetPublished} />
       ) : publishAction === "entry" || publishAction === "request" ? (
         <PublishEntryDialog
           isOpen={publishing}
           onOpenChange={setPublishing}
-          session={session}
+          session={saving}
+          pictures={saving.usedPictures}
           target={target}
           model={model}
           type={type}
           title={title}
-          onPublished={() => {
-            announce(t("publish.entry.done"));
-            void onReload();
+          site={sys.site}
+          onReleased={(released) => {
+            // At once: the dialog is gone before this form is drawn again.
+            const pictures = saving.usedPictures.some((p) => released.entries.includes(p));
+            if (pictures || released.entries.includes(target.entry)) saving.handOver();
+            return onReleased(released, pictures);
           }}
-          onMoved={(changeset) => {
-            setMovedTo(changeset);
-            void onReload();
-          }}
+          onFollow={onFollow}
         />
       ) : null}
+      {asking !== null ? <RequestReviewDialog view={asking} isOpen onClose={() => setAsking(null)} onAsked={async () => {}} onFollow={onFollow} onDone={() => announce(t("manage.reviewRequested"))} /> : null}
+      <Toast message={earlier.message} onClose={earlier.closeMessage} />
       {leaving}
     </FormContext.Provider>
   );
@@ -1298,13 +1615,19 @@ const EditorForEntry = memo(Editor, function sameEditor(a, b) {
     a.target.locale === b.target.locale &&
     a.target.changeset === b.target.changeset &&
     a.focusField === b.focusField &&
+    a.asked === b.asked &&
     a.openedIn === b.openedIn &&
-    a.onReload === b.onReload
+    a.handing === b.handing &&
+    a.onReload === b.onReload &&
+    a.onReleased === b.onReleased &&
+    a.onTakeBack === b.onTakeBack &&
+    a.onChangesetPublished === b.onChangesetPublished &&
+    a.onCarried === b.onCarried
   );
 });
 
 /** A stable callback that always runs the latest `fn` (what the frame holds keeps working as the form re-renders). */
-function useLatest<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {
+function useLatest<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
   const ref = useRef(fn);
   useLayoutEffect(() => {
     ref.current = fn;
@@ -1312,372 +1635,59 @@ function useLatest<A extends unknown[]>(fn: (...args: A) => void): (...args: A) 
   return useCallback((...args: A) => ref.current(...args), []);
 }
 
-/**
- * The narrow arrangement's preview sheet is a modal dialog while it is open: focus moves into it (its close button),
- * everything outside it is inert (so Tab, a screen reader's browse mode and a click stay in it), and Escape closes it;
- * the editor puts focus back on Preview.
- */
-function useSheet(open: boolean, ref: { current: HTMLElement | null }, onClose: () => void) {
-  const close = useRef(onClose);
-  close.current = onClose;
-  useEffect(() => {
-    const sheet = ref.current;
-    if (!open || !sheet) return;
-    const made: Element[] = [];
-    for (let node: Element = sheet; node.parentElement && node !== document.body; node = node.parentElement) {
-      for (const sibling of node.parentElement.children) {
-        // The editor's announcer stays live: what it says while the sheet is open (a save that didn't arrive) is heard.
-        if (sibling === node || sibling.hasAttribute("inert") || sibling.classList.contains("editor-scrim") || sibling.hasAttribute("aria-live")) continue;
-        sibling.setAttribute("inert", "");
-        made.push(sibling);
-      }
-    }
-    // Focus to Close once it is drawn (the pane is made on the first opening, its toolbar a moment later).
-    let frame = 0;
-    const focusClose = (tries: number) => {
-      const button = sheet.querySelector<HTMLElement>("[data-testid='preview-close']");
-      if (button) button.focus();
-      else if (tries > 0) frame = requestAnimationFrame(() => focusClose(tries - 1));
-    };
-    frame = requestAnimationFrame(() => focusClose(60));
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      close.current();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => {
-      cancelAnimationFrame(frame);
-      document.removeEventListener("keydown", onKey);
-      for (const element of made) element.removeAttribute("inert");
-    };
-  }, [open, ref]);
+interface EntryStage {
+  mode: EditorMode;
+  modes: readonly EditorMode[];
+  /** The mode an address gives that names this one, or none. */
+  modeFor: (asked: EditorMode | null) => EditorMode;
+  /** What has the stage, or null while it isn't known yet. */
+  stage: StageView | null;
+  /** Where the entry's page, or the pages that use it, are shown; null where there is none to show. */
+  pages: { site: string; template: string; usesLocale: string | null } | null;
+  usesLocale: string | null;
+  /** The site the page would be on, which has no preview address here. */
+  noPreviewOn: string | null;
 }
 
 /**
- * A note above the form about someone else's work here (their lease, taken over): a person's as an attention notice;
- * an agent's neutral, its spark and name carrying it (13, Look and layout).
+ * The entry's modes and what has the stage in each (docs/spec/13-admin.md#modes). The page shows with a preview route, a
+ * site, the right to make a preview token, and a page to show: the entry's own, or one using it. An entry outside any site
+ * (an author, a tag) shows on the pages that use it, on one site: the one the switcher has chosen when its pages use it,
+ * else (All sites, or none of its pages there) the first site in sites.list's order whose pages use it and that has a
+ * preview address. An entry of a site shows on its own. Without a page the form has the stage, and Browse goes.
  */
-function EditorNote({ agent, title, text, action, testId }: { agent: boolean; title: string; text: string; action: ReactNode; testId: string }) {
-  if (!agent) {
-    return (
-      <Notice tone="warning" role="alert" testId={testId} title={title}>
-        <p>{text}</p>
-        <div className="buttons">{action}</div>
-      </Notice>
-    );
-  }
-  return (
-    <div className="editor-note" role="alert" data-testid={testId}>
-      <Icon name="spark" className="agent-spark" />
-      <div className="editor-note-text">
-        <p className="editor-note-title">{title}</p>
-        <p>{text}</p>
-      </div>
-      {action}
-    </div>
-  );
-}
+function useStage({ asked, target, type, sys, openedIn, canWrite }: { asked: EditorMode | null; target: EditorTarget; type: TypeDef; sys: Entry["sys"]; openedIn: string | null; canWrite: boolean }): EntryStage {
+  const access = useAccess();
+  const { site: chosenSite, scope, sites, ready } = useSite();
+  const anyPreview = useAnyPreview();
+  const hasPreview = useHasPreview();
+  const mayPreview = mayRun(access.data, "preview.createToken");
+  const defaultLocaleOf = (site: string | null) => sites.find((s) => s.id === site)?.defaultLocale ?? null;
+  // An entry without locales is shown on pages in the locale it was opened from, else the site's default.
+  const firstLocale = openedIn ?? defaultLocaleOf(sys.site ?? chosenSite);
+  const { uses, pages: usedOnAll } = usePreviewPages(target, firstLocale, mayPreview && anyPreview && !type.hasRoute);
+  const pageSites = sites.map((s) => s.id).filter((id) => usedOnAll.some((p) => p.site === id));
+  const site = sys.site ?? (scope !== null && pageSites.includes(scope) ? scope : (pageSites.find(hasPreview) ?? pageSites[0] ?? chosenSite));
+  const usesLocale = openedIn ?? defaultLocaleOf(site);
+  const usedOn = usedOnAll.filter((p) => p.site === null || p.site === site);
+  // The site's preview address (a host per locale: the locale's); a site without one here says so.
+  const template = usePreviewTemplate(site, target.locale ?? usesLocale);
+  const pages = mayPreview && template !== null && previewOrigin(template) !== null && site !== null ? { site, template, usesLocale } : null;
+  const noPreviewOn = mayPreview && site !== null && template === null && (type.hasRoute || usedOn.length > 0) ? site : null;
 
-/** A field's row in the form, or a list item's card, if it is there. */
-function rowOf(path: string): HTMLElement | null {
-  const at = CSS.escape(path);
-  return document.querySelector<HTMLElement>(`.editor-form [data-path="${at}"]`) ?? document.querySelector<HTMLElement>(`.editor-form [data-item-path="${at}"]`) ?? document.getElementById(idFor(path));
-}
-
-/**
- * Marks the field (or list item) reached from the preview or the Problems tab (the violet edge, `[data-target]`) until focus
- * or a click goes somewhere outside it.
- */
-export function markTarget(row: HTMLElement) {
-  for (const other of document.querySelectorAll(".form-field[data-target], .item-card[data-target]")) other.removeAttribute("data-target");
-  row.setAttribute("data-target", "");
-  const clear = (event: Event) => {
-    if (event.target instanceof Node && row.contains(event.target)) return;
-    row.removeAttribute("data-target");
-    document.removeEventListener("focusin", clear, true);
-    document.removeEventListener("pointerdown", clear, true);
+  const undecided = access.isPending || !ready || (pages !== null && !type.hasRoute && uses.isPending);
+  const shows = undecided ? null : pages !== null && (type.hasRoute || usedOn.length > 0);
+  const translates = canWrite && type.localized && target.locale !== null;
+  const modes = useMemo((): readonly EditorMode[] => [...(shows !== false ? (["browse"] as const) : []), ...(canWrite ? (["edit"] as const) : []), ...(translates ? (["translate"] as const) : [])], [shows, canWrite, translates]);
+  // An asset opens on its form: its file, and the point its pictures are cropped around, are what it is about.
+  const modeFor = (named: EditorMode | null): EditorMode => {
+    const wanted = named ?? (type.assetKind === null ? "browse" : "edit");
+    return modes.includes(wanted) ? wanted : canWrite ? "edit" : "browse";
   };
-  // After this turn: the focus this reveal moves isn't a move away.
-  setTimeout(() => {
-    document.addEventListener("focusin", clear, true);
-    document.addEventListener("pointerdown", clear, true);
-  });
-}
-
-/** Moves focus to a field (and scrolls it into view), and marks it. */
-function focusRow(row: HTMLElement) {
-  const focus = () => {
-    row.scrollIntoView({ block: "center" });
-    markTarget(row);
-    focusTarget(row).focus();
-  };
-  // Shown already: focused at once. Otherwise (collapsed list items around it, which open first, or the form's tab
-  // being switched to) once the change is drawn.
-  if (row.closest("[hidden]") === null) {
-    focus();
-    return;
-  }
-  for (let body = row.closest<HTMLElement>(".item-body[hidden]"); body; body = body.parentElement?.closest<HTMLElement>(".item-body[hidden]") ?? null) {
-    body.closest(".item-card")?.querySelector<HTMLButtonElement>(":scope > .item-head .item-toggle")?.click();
-  }
-  requestAnimationFrame(focus);
-}
-
-/** The reveal still looking for its field. */
-let revealing: ReturnType<typeof setTimeout> | undefined;
-
-/**
- * Focuses the field at a path: the field itself once it is drawn (a rich-text component's fields come with its editor's
- * chunk, so a missing row is looked for again for a moment), else the closest field it sits in. The last one asked for
- * counts: one still looking gives up.
- */
-function revealPath(path: string, attempt = 0) {
-  clearTimeout(revealing);
-  // Open the collapsed items it is in; their bodies are hidden until they render open.
-  document.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: path }));
-  const found = rowOf(path);
-  const row = found && !found.closest("[hidden], [inert]") ? found : null;
-  if (row) {
-    focusRow(row);
-    return;
-  }
-  if (attempt < 15) {
-    revealing = setTimeout(() => revealPath(path, attempt + 1), 100);
-    return;
-  }
-  for (let up = parentPath(path); up !== null; up = parentPath(up)) {
-    const found = rowOf(up);
-    if (found) {
-      focusRow(found);
-      return;
-    }
-  }
-}
-
-export function ProblemsPanel({ check, model, type, changeset = null, onGo, onCheck }: { check: Check; model: FormModel; type: TypeDef; changeset?: string | null; onGo: (p: FoundProblem) => void; onCheck?: () => void }) {
-  const i18n = useI18n();
-  const { t } = i18n;
-  const label = (p: FoundProblem): string | null => {
-    const key = p.path ? topOf(p.path) : p.field;
-    const def = key ? type.fields.find((f) => f.key === key) : undefined;
-    return def ? fieldLabel(model, { type: type.key }, def, builtInLabel(t)) : null;
-  };
-  return (
-    <section className="panel editor-problems" aria-labelledby="editor-problems-title" data-testid="problems-panel">
-      <header className="panel-header">
-        <h2 id="editor-problems-title" className="panel-title">
-          {t("problems.title")}
-        </h2>
-        {check.state === "done" && check.problems.length > 0 ? <span className="panel-count">{i18n.number(check.problems.length)}</span> : null}
-        {onCheck ? (
-          <Button size="sm" className="problems-check" onPress={onCheck} isDisabled={check.state === "running"} data-testid="problems-check">
-            {check.state === "done" ? t("problems.checkAgain") : t("problems.check")}
-          </Button>
-        ) : null}
-      </header>
-      <div className="panel-body">
-        {check.state === "idle" ? <p className="muted">{t("problems.idle")}</p> : null}
-        {check.state === "running" ? <Loading label={t("problems.running")} /> : null}
-        {check.state === "done" && check.other ? <ProblemNotice error={check.other} /> : null}
-        {check.state === "done" && check.elsewhere ? (
-          <Notice tone="warning" role="alert" testId="problems-elsewhere">
-            <p>{t("problems.elsewhere")}</p>
-            <Link to="/changesets/$id" params={{ id: check.elsewhere.changeset }} className="text-link" data-testid="problems-elsewhere-link">
-              {t("problems.openChangeset")}
-            </Link>
-          </Notice>
-        ) : null}
-        {check.state === "done" && check.problems.length === 0 && !check.other && !check.elsewhere ? (
-          <p className="problems-none">
-            <Icon name="check" /> {t("problems.none")}
-          </p>
-        ) : null}
-        {check.state === "done" && check.problems.length > 0 ? (
-          <ul className="problems-list">
-            {check.problems.map((p, i) => {
-              const field = label(p);
-              return (
-                <li key={i} className="problem-item" data-code={p.error ? p.error.code : p.notice.code}>
-                  {p.error ? (
-                    <>
-                      <p className="problem-message">{errorText(p.error, i18n)}</p>
-                      {errorHint(p.error) ? <p className="notice-hint">{errorHint(p.error)}</p> : null}
-                    </>
-                  ) : (
-                    <>
-                      {p.notice.title !== p.notice.message ? <p className="problem-message">{p.notice.title}</p> : null}
-                      <p className="problem-message">{p.notice.message}</p>
-                      <CyclePages pages={p.notice.pages ?? []} changeset={changeset} />
-                      {p.notice.hint ? <p className="notice-hint">{p.notice.hint}</p> : null}
-                    </>
-                  )}
-                  <p className="problem-where">
-                    {field ? <span>{field}</span> : null}
-                    {p.locale ? <span className="chip">{i18n.languageName(p.locale)}</span> : null}
-                    {p.path || p.field ? (
-                      <Button size="sm" variant="quiet" onPress={() => onGo(p)}>
-                        {t("problems.goTo")}
-                      </Button>
-                    ) : null}
-                  </p>
-                </li>
-              );
-            })}
-          </ul>
-        ) : null}
-      </div>
-    </section>
-  );
-}
-
-export function EntryPanel({ entry, target, statuses, others }: { entry: Entry["sys"]; target: EditorTarget; statuses: readonly LocaleStatus[]; others: readonly Lease[] }) {
-  const i18n = useI18n();
-  const { t } = i18n;
-  const { api } = useApp();
-  const adminClient = useAdminClient();
-  const present = statuses.filter((s) => s.status !== null);
-  const events = useQuery({
-    queryKey: ["editor-last-edit", target.entry, entry.revision],
-    queryFn: () => api.call("entries.events", { entry: target.entry, limit: 10 }),
-  });
-  const lastEdit = events.data?.items.find((e) => e.type === "entry.draftSaved" || e.type === "entry.published" || e.type === "entry.created");
-  return (
-    <section className="panel editor-entry" aria-labelledby="editor-entry-title">
-      <header className="panel-header">
-        <h2 id="editor-entry-title" className="panel-title">
-          {t("editor.entry")}
-        </h2>
-      </header>
-      <div className="panel-body">
-        <dl className="facts">
-          {present.length > 0 ? (
-            <div>
-              <dt>{t("editor.locales")}</dt>
-              <dd>
-                <ul className="locale-list">
-                  {present.map(({ locale, status }) => {
-                    const current = locale === target.locale;
-                    return (
-                      <li key={locale}>
-                        <Link
-                          to="/entries/$id"
-                          params={{ id: target.entry }}
-                          search={{ locale, ...(target.changeset ? { changeset: target.changeset } : {}) }}
-                          aria-current={current ? "page" : undefined}
-                          className={`locale-link${current ? " locale-link-current" : ""}`}
-                        >
-                          {i18n.languageName(locale)}
-                        </Link>
-                        {status && status !== "unknown" ? <EntryStatusBadge status={status} /> : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </dd>
-            </div>
-          ) : (
-            <div>
-              <dt>{t("editor.status")}</dt>
-              <dd>
-                <EntryStatusBadge status={entry.status} />
-              </dd>
-            </div>
-          )}
-          <div>
-            <dt>{t("editor.openNow")}</dt>
-            <dd data-testid="open-now">{others.length > 0 ? i18n.list(others.map((l) => holderName(l, t, adminClient))) : t("editor.onlyYou")}</dd>
-          </div>
-          <div>
-            <dt>{t("editor.lastEdit")}</dt>
-            <dd>
-              {lastEdit ? (
-                <>
-                  {actorName(lastEdit.actor, i18n)}, <RelativeTime value={lastEdit.at} />
-                </>
-              ) : (
-                <RelativeTime value={entry.updatedAt} />
-              )}
-            </dd>
-          </div>
-          {entry.publishedAt ? (
-            <div>
-              <dt>{t("editor.published")}</dt>
-              <dd>
-                <RelativeTime value={entry.publishedAt} />
-              </dd>
-            </div>
-          ) : null}
-          {entry.url ? (
-            <div>
-              <dt>{t("editor.url")}</dt>
-              <dd className="mono">{entry.url}</dd>
-            </div>
-          ) : null}
-        </dl>
-      </div>
-    </section>
-  );
-}
-
-export function CheckpointDialog({ isOpen, onOpenChange, session, onDone }: { isOpen: boolean; onOpenChange: (open: boolean) => void; session: EditorSession; onDone: () => void }) {
-  const { t } = useI18n();
-  const { api } = useApp();
-  const [note, setNote] = useState("");
-  const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
-  return (
-    <ModalOverlay className="modal-overlay" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>
-      <Modal className="modal">
-        <Dialog className="dialog">
-          {({ close }) => (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                setBusy(true);
-                setError(null);
-                void session
-                  .flush()
-                  .then(() =>
-                    api.call("drafts.checkpoint", {
-                      entry: session.target.entry,
-                      locale: session.target.locale,
-                      ...(session.target.changeset ? { changeset: session.target.changeset } : { target: "shared" }),
-                      ...(note.trim() ? { note: note.trim() } : {}),
-                    }),
-                  )
-                  .then(() => {
-                    setNote("");
-                    close();
-                    onDone();
-                  })
-                  .catch((err: unknown) => setError(err))
-                  .finally(() => setBusy(false));
-              }}
-            >
-              <Heading slot="title" className="dialog-title">
-                {t("editor.saveVersion")}
-              </Heading>
-              <div className="dialog-body">
-                <p>{t("editor.checkpoint.text")}</p>
-                <div className="field">
-                  <label className="field-label" htmlFor="checkpoint-note">
-                    {t("editor.checkpoint.note")}
-                  </label>
-                  <input id="checkpoint-note" className="input" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
-                </div>
-                {error ? <ProblemNotice error={error} /> : null}
-              </div>
-              <div className="dialog-actions">
-                <Button onPress={close}>{t("common.cancel")}</Button>
-                <Button variant="primary" type="submit" isDisabled={busy}>
-                  {t("editor.saveVersion")}
-                </Button>
-              </div>
-            </form>
-          )}
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
-  );
+  const mode = modeFor(asked);
+  const writes = opensInWriteMode(type);
+  const form = writes ? "document" : "form";
+  const stage: StageView | null =
+    mode === "translate" ? "form" : mode === "edit" && (writes || type.assetKind !== null) ? form : shows === null ? null : shows ? "page" : form;
+  return { mode, modes, modeFor, stage, pages, usesLocale, noPreviewOn };
 }

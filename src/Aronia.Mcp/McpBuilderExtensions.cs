@@ -180,6 +180,8 @@ public static class McpBuilderExtensions
 /// </summary>
 internal sealed class McpEndpoints : IAroniaEndpoints
 {
+    public AroniaEndpointsKind Kind => AroniaEndpointsKind.Mcp;
+
     public void Map(IEndpointRouteBuilder endpoints) => MapServer(endpoints);
 
     public static IEndpointConventionBuilder MapServer(IEndpointRouteBuilder endpoints)

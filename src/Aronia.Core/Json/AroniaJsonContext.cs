@@ -55,6 +55,8 @@ namespace Aronia.Json;
 [JsonSerializable(typeof(RemoveChangesetEntry))]
 [JsonSerializable(typeof(DiffChangeset))]
 [JsonSerializable(typeof(ValidateChangeset))]
+[JsonSerializable(typeof(ValidateEntry))]
+[JsonSerializable(typeof(EntryValidation))]
 [JsonSerializable(typeof(PublishChangeset))]
 [JsonSerializable(typeof(ScheduleChangeset))]
 [JsonSerializable(typeof(UpdateScheduledChangeset))]
