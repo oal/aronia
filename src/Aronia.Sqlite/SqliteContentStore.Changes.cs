@@ -552,6 +552,9 @@ internal sealed partial class SqliteContentStore
                 WHERE ri.from_entry_id = $1 AND ri.latest AND {visible}
                 UNION ALL
                 SELECT {branchColumns} FROM reference_index ri CROSS JOIN entries e ON e.id = ri.to_entry_id AND e.lifecycle = 'active'
+                WHERE ri.from_entry_id = $1 AND ri.published AND NOT ri.latest
+                UNION ALL
+                SELECT {branchColumns} FROM reference_index ri CROSS JOIN entries e ON e.id = ri.to_entry_id AND e.lifecycle = 'active'
                 WHERE ri.from_entry_id = $1 AND ri.draft AND NOT $2 AND {Layer}
             ) w
             {(after is null ? "" : $"WHERE ({outgoingKey}) > ($4, $5, $6, $7, $8, $10)")}

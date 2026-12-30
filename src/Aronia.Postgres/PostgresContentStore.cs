@@ -1009,7 +1009,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, (SELECT t.type FROM entries t WHERE t.id = ri.from_entry_id), ri.id
             FROM reference_index ri JOIN entries e ON e.id = ri.{other} AND e.lifecycle = 'active'
             WHERE ri.{self} = $1
-              AND (ri.latest OR ri.draft)
+              AND (ri.published OR ri.latest OR ri.draft)
               AND (ri.published OR (NOT $2 AND (ri.draft OR (ri.latest AND NOT EXISTS (
                   SELECT 1 FROM drafts d
                   WHERE d.entry_id = ri.from_entry_id AND d.locale = ri.from_locale

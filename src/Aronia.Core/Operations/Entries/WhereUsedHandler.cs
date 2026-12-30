@@ -31,11 +31,11 @@ internal sealed class WhereUsedHandler(IStorage storage) : IOperationHandler<Whe
             ? WhereUsedCursor.Decode(cursor, fingerprint, await WhereUsedCursor.KeyAsync(storage, ct).ConfigureAwait(false))
             : null;
         // A draft that changes a field overrides its last version's rows under every key that field goes by: versions keep
-        // the key they were written with after a rename.
+        // the key they were written with after a rename. Not under a key another field has taken: those rows are the other field's.
         var fieldKeys = ctx.Schema.Types.Where(t => t.CanBeEntry)
             .SelectMany(type => type.Fields.SelectMany(field =>
             {
-                var keys = field.VersionKeys.Distinct(StringComparer.Ordinal).ToList();
+                var keys = field.ReadKeys.Distinct(StringComparer.Ordinal).ToList();
                 return keys.Count < 2
                     ? []
                     : keys.SelectMany(key => keys.Select(versionKey => new ReferenceFieldKey(type.Key, key, versionKey)));

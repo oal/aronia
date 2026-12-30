@@ -646,13 +646,19 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         }
     }
 
+    /// <summary>Each branch finds its rows by an index of its own: SQLite reads the whole table for an OR of them, and every publish runs this.</summary>
+    internal const string SetPublishedReferencesSql = """
+        UPDATE reference_index SET published = (from_version_id IS NOT DISTINCT FROM $3), latest = (from_version_id IS NOT DISTINCT FROM $4)
+        WHERE NOT draft AND from_entry_id = $1 AND from_locale = $2 AND id IN (
+            SELECT id FROM reference_index WHERE from_entry_id = $1 AND published
+            UNION ALL SELECT id FROM reference_index WHERE from_entry_id = $1 AND latest
+            UNION ALL SELECT id FROM reference_index WHERE from_version_id IN ($3, $4, $5))
+        """;
+
     public async ValueTask SetPublishedReferencesAsync(Guid entryId, string locale, Guid? publishedVersionId, Guid latestVersionId, Guid? previousVersionId,
         CancellationToken ct) =>
         await WriteAsync(
-            "UPDATE reference_index SET published = (from_version_id IS NOT DISTINCT FROM $3), latest = (from_version_id IS NOT DISTINCT FROM $4) " +
-            "WHERE NOT draft AND from_entry_id = $1 AND from_locale = $2 " +
-            "AND (published OR latest OR from_version_id = $3 OR from_version_id = $4 OR from_version_id = $5)",
-            ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(publishedVersionId), Sql.Uuid(latestVersionId), Sql.Uuid(previousVersionId)).ConfigureAwait(false);
+            SetPublishedReferencesSql, ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(publishedVersionId), Sql.Uuid(latestVersionId), Sql.Uuid(previousVersionId)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesToAsync(Guid entryId, bool publishedOnly, CancellationToken ct) =>
         await ListAsync(

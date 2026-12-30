@@ -252,33 +252,95 @@ public sealed class WhereUsedUnpublishedTests
     }
 
     [Fact]
-    public async Task Plan_of_an_outgoing_page()
+    public async Task A_new_field_with_a_renamed_fields_old_name_leaves_its_references_alone()
     {
         await using var host = await Hosts.StartAsync();
         var kari = await Entries.CreateAndPublishAsync(host, Entries.Author("Karin"));
+        var ola = await Entries.CreateAndPublishAsync(host, Entries.Author("Olav"));
+        var tag = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "One" } });
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("guide", "Guide", kari));
+        (await host.Authoring.PostJson($"entries/{article}/unpublish")).Expect(HttpStatusCode.OK);
+
+        // Revision 1 called today's author 'tags', revision 2 renamed it, and the code adds a new field 'tags'.
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            foreach (var table in new[] { "versions", "drafts" })
+            {
+                var hash = table == "versions" ? ", schema_hash = 'sha256:r1'" : "";
+                await db.ExecuteAsync(db.Of(
+                    $"UPDATE aronia.{table} SET data = (data - 'tags' - 'author') || jsonb_build_object('tags', data -> 'author'){hash} WHERE entry_id = $1::uuid AND data ? 'author'",
+                    $"UPDATE {table} SET data = json_set(json_remove(data, '$.author', '$.tags'), '$.tags', data -> 'author'){hash} WHERE entry_id = $1 AND json_type(data, '$.author') IS NOT NULL"),
+                    Guid.Parse(article));
+            }
+        }
+        await Database.ExecuteAsync(host, "UPDATE aronia.reference_index SET field_path = 'tags' WHERE from_entry_id = $1::uuid AND field_path = 'author'", Guid.Parse(article));
+        var (history, applied) = (new SchemaHistoryData(), (ContentSchema?)null);
+        foreach (var number in new[] { 1, 2 })
+        {
+            var manifest = JsonNode.Parse(TestModel.TestModel.ManifestJson)!.AsObject();
+            var fields = SchemaPlanTests.Type(manifest, "article")["fields"]!.AsArray();
+            JsonObject Field(string key) => (JsonObject)fields.Single(f => (string?)f!["key"] == key)!;
+            fields.Remove(Field("tags"));
+            if (number == 1)
+            {
+                Field("author")["key"] = "tags";
+            }
+            else
+            {
+                Field("author")["renamedFrom"] = new JsonArray("tags");
+            }
+            manifest["hash"] = $"sha256:r{number}";
+            var model = ContentSchema.Parse(manifest.ToJsonString());
+            history = SchemaHistory.Fold(history, applied, model, number);
+            applied = model;
+            await Database.ExecuteAsync(host, number == 1
+                ? "UPDATE aronia.schema_revisions SET number = $1, hash = $2, manifest = $3::jsonb, history = $4::jsonb"
+                : "INSERT INTO aronia.schema_revisions (id, number, hash, manifest, plan, applied_at, applied_by, history) SELECT gen_random_uuid(), $1, $2, $3::jsonb, plan, applied_at, applied_by, $4::jsonb FROM aronia.schema_revisions WHERE number = 1",
+                number, model.Hash, model.Json, new SchemaHistory(history, new Dictionary<string, int>()).Serialize());
+        }
+        await SchemaPlanTests.ApplyAsync(host);
+
+        async Task SetAsync(string field, JsonNode value) =>
+            (await host.Authoring.PatchJson($"entries/{article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { [field] = value } })).Expect(HttpStatusCode.OK);
+        await SetAsync("tags", new JsonArray(tag));
+        Assert.Equal(kari, (string?)(await Cs.EntryAsync(host, article, null, "en"))["fields"]!["author"]!["id"]);
+        Assert.Single(await ReferencesAsync(host, kari));
+        Assert.Single(await ReferencesAsync(host, tag));
+
+        (await host.Authoring.PostJson($"entries/{article}/publish")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{article}/unpublish")).Expect(HttpStatusCode.OK);
+        await SetAsync("author", ola);
+        Assert.Empty(await ReferencesAsync(host, kari));
+        Assert.Single(await ReferencesAsync(host, tag));
+    }
+
+    [Fact]
+    public async Task Plan_of_an_outgoing_page()
+    {
+        await using var host = await Hosts.StartAsync();
         await using var db = await TestDb.OpenAsync(host);
         if (db.IsSqlite)
         {
-            await db.ExecuteAsync($$"""
+            await db.ExecuteAsync("""
                 /* sqlite */ CREATE TEMP TABLE g AS WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 30000)
                     SELECT lower(printf('%08x-0000-7000-8000-000000000001', n)) e, lower(printf('%08x-0000-7000-8000-000000000002', n)) v, n FROM s;
                 INSERT INTO entries (id, type, created_at, created_by) SELECT e, 'author', '2027-01-01', '{}' FROM g;
                 INSERT INTO parts (entry_id, locale, first_published_at, created_at, updated_at) SELECT e, '', '2027-01-01', '2027-01-01', '2027-01-01' FROM g;
                 INSERT INTO versions (id, entry_id, locale, number, kind, data, schema_hash, actor, created_at) SELECT v, e, '', 1, 'published', '{}', 'x', '{}', '2027-01-01' FROM g;
                 INSERT INTO reference_index (from_entry_id, from_locale, from_version_id, draft, published, latest, field_path, to_entry_id, kind, required)
-                    SELECT e, '', v, 0, 1, 1, 'author', '{{kari}}', 'ref', 1 FROM g;
+                    SELECT e, '', v, 0, 1, 1, 'author', e, 'ref', 1 FROM g;
                 """);
         }
         else
         {
-            await db.ExecuteAsync($$"""
+            await db.ExecuteAsync("""
                 SET search_path TO aronia;
                 CREATE TEMP TABLE g AS SELECT gen_random_uuid() e, gen_random_uuid() v, n FROM generate_series(1, 30000) n;
                 INSERT INTO entries (id, type, created_at, created_by) SELECT e, 'author', now(), '{}' FROM g;
                 INSERT INTO parts (entry_id, locale, first_published_at, created_at, updated_at) SELECT e, '', now(), now(), now() FROM g;
                 INSERT INTO versions (id, entry_id, locale, number, kind, data, schema_hash, actor, created_at) SELECT v, e, '', 1, 'published', '{}', 'x', '{}', now() FROM g;
                 INSERT INTO reference_index (from_entry_id, from_locale, from_version_id, draft, published, latest, field_path, to_entry_id, kind, required)
-                    SELECT g.e, '', g.v, false, true, true, 'author', '{{kari}}'::uuid, 'ref', true FROM g;
+                    SELECT g.e, '', g.v, false, true, true, 'author', g.e, 'ref', true FROM g;
                 ANALYZE entries; ANALYZE reference_index;
                 """);
         }
@@ -290,6 +352,9 @@ public sealed class WhereUsedUnpublishedTests
             var (sql, parameters) = SqliteContentStore.ReferencePageSql(query);
             await using var session = (SqliteSession)await TestDb.StorageOf(host.Services).BeginReadAsync(TestContext.Current.CancellationToken);
             plan = session.Db.List("EXPLAIN QUERY PLAN " + sql, r => r.GetString(3), parameters);
+            // What every publish and unpublish runs for each part.
+            var update = session.Db.List("EXPLAIN QUERY PLAN " + SqliteContentStore.SetPublishedReferencesSql, r => r.GetString(3), parameters[..5]);
+            Assert.DoesNotContain(update, line => line.StartsWith("SCAN", StringComparison.Ordinal));
         }
         else
         {
@@ -330,6 +395,10 @@ public sealed class WhereUsedUnpublishedTests
         // What the older version's statements leave: they don't know latest, so v1 keeps it and v2 has the default.
         await Database.ExecuteAsync(host, "UPDATE aronia.reference_index SET latest = (from_version_id = $2::uuid) WHERE NOT draft AND from_locale = '' AND from_entry_id = $1::uuid", Guid.Parse(article), v1!);
         Assert.Single(await ReferencesAsync(host, kari));
+        // What is published is listed all the same.
+        Assert.True((bool)Assert.Single(await ReferencesAsync(host, ola))!["published"]!);
+        Assert.Single(await ReferencesAsync(host, ola, "?published=true"));
+        Assert.Contains(await ReferencesAsync(host, article, "?direction=out"), r => (string?)r!["to"]!["id"] == ola);
 
         var tag = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "One" } });
         (await host.Authoring.PatchJson($"entries/{article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["tags"] = new JsonArray(tag) } })).Expect(HttpStatusCode.OK);
