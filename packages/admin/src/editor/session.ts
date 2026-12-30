@@ -248,6 +248,10 @@ export class EditorSession {
   private waitingSince: number | null = null;
   /** When a write last went. */
   private sentAt = Number.NEGATIVE_INFINITY;
+  /** Until when nothing is written, as a write's answer said that someone else took over: the form is about to hear it. */
+  private yieldsUntil = 0;
+  /** The host refuses what is written under someone else's lease: nothing comes after a takeover. */
+  refusesOthers = false;
   private keepTimer: ReturnType<typeof setTimeout> | undefined;
   /** What became of each text that went to the history, and what is on its way there. */
   private readonly fates = new Map<string, "kept" | "refused">();
@@ -291,7 +295,7 @@ export class EditorSession {
   private earlier: JsonObject[] = [];
 
   constructor(
-    private readonly api: AuthoringClient,
+    readonly api: AuthoringClient,
     /** Where the form reads and writes: another layer once its changeset closed (`moveTo`). */
     public target: EditorTarget,
     entry: Entry,
@@ -871,6 +875,7 @@ export class EditorSession {
     if (this.readOnly === readOnly && this.takenOver === taken) return;
     this.readOnly = readOnly;
     this.takenOver = taken;
+    this.yieldsUntil = 0;
     this.turn++;
     this.goesOn = !taken ? null : this.place !== null && !this.place.closed ? this.place.path : lost.at;
     this.changed(null);
@@ -900,7 +905,7 @@ export class EditorSession {
     const now = Date.now();
     this.waitingSince ??= now;
     const latest = Math.max(this.waitingSince + FIRST_WAIT * this.delay, this.sentAt + LONGEST_WAIT * this.delay);
-    this.timer = setTimeout(() => void this.flush(true), Math.max(0, Math.min(this.delay, latest - now)));
+    this.timer = setTimeout(() => void this.flush(true), Math.max(0, this.yieldsUntil - now, Math.min(this.delay, latest - now)));
   }
 
   /**
@@ -1006,7 +1011,9 @@ export class EditorSession {
 
   private async run(byItself = false): Promise<void> {
     let theirs = false;
+    let last = false;
     for (let rounds = 0; rounds < 8; rounds++) {
+      if (!this.takenOver && !this.leaving && Date.now() < this.yieldsUntil) break;
       const again = this.buffer.retry();
       const batch = again ?? this.buffer.take();
       if (batch === null) break;
@@ -1100,8 +1107,15 @@ export class EditorSession {
         this.savedAt = result.entry.sys.updatedAt;
         // More than one batch takes: the ones that follow aren't new rounds.
         if (more) rounds--;
-        // (Under someone else's lease these are the last words they wait for: they go at once.)
-        else if (byItself && !this.leaving && !result.warnings.some((w) => w.code === "leasedBy")) break;
+        else if (this.leaving) continue;
+        else if (result.warnings.some((w) => w.code === "leasedBy")) {
+          // Someone else took over, and waits for the last words: what was typed meanwhile goes too, once, and then nothing.
+          if (last || this.buffer.pending.length === 0) {
+            this.wroteLast();
+            break;
+          }
+          last = true;
+        } else if (byItself) break;
       } catch (error) {
         // (Someone else made the variant first: theirs is read, and written to.)
         if (isConflict(error) && (await this.takenOut())) {
@@ -1144,6 +1158,15 @@ export class EditorSession {
     this.changed();
   }
 
+  /**
+   * Tells whoever took over that nothing more comes: the draft is kept in the history as this form wrote it, as their first
+   * write would do. `useLeased` looks for that.
+   */
+  private wroteLast(): void {
+    this.yieldsUntil = Date.now() + LONGEST_WAIT * this.delay;
+    void this.checkpoint({ asWritten: true }).catch(() => undefined);
+  }
+
   /** Why the last write isn't saved, while the state is `unsaved`: nothing answered (not that the host failed). */
   offline = false;
 
@@ -1163,6 +1186,7 @@ export class EditorSession {
     const code = isAroniaError(error) ? error.code : "error";
     const reason = isAroniaError(error) ? (error.reason ?? null) : null;
     const detail = error instanceof Error ? error.message : String(error);
+    if (reason === LEASED) this.refusesOthers = true;
     // The core counts an index-based pointer's items in the draft with the batch applied (ops first, then values, outer
     // paths first), so that is the view its positions are read against.
     const sentView = applyAsPatch(this.buffer.server, changes, this.buffer.shape);

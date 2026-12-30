@@ -708,8 +708,20 @@ export class EditBuffer {
   private overConflict(path: string): FieldConflict | null {
     const c = this.conflicts.get(path);
     if (!c || c.gone || c.op) return null;
+    return this.holdsOthers(path) ? null : c;
+  }
+
+  /** Whether what is at a path has places of its own inside it: a component, an object, or a list or an item of them. */
+  private holdsOthers(path: string): boolean {
     const { kind } = locate(this.server, path, this.shape).field ?? {};
-    return kind === "component" || kind === "components" || kind === "object" || kind === "objects" ? null : c;
+    return kind === "component" || kind === "components" || kind === "object" || kind === "objects";
+  }
+
+  /** Whether a conflict leaves the person's text in the field: only a text they are writing, never what has other fields in it. */
+  private staysAt(c: FieldConflict): boolean {
+    if (c.gone || c.op || !this.writingAt?.(c.path) || this.holdsOthers(c.path)) return false;
+    const isText = (value: JsonValue | undefined) => typeof value === "string" || (isObject(value) && value["type"] === "doc");
+    return isText(c.mine) || isText(c.theirs);
   }
 
   /** What the form shows but for the refused changes. */
@@ -858,7 +870,7 @@ export class EditBuffer {
       if (!c.gone && !c.op && !same(theirs, c.theirs)) this.conflicts.set(path, { ...c, theirs });
     }
     const byPath = new Map<string, FieldConflict>();
-    for (const c of conflicts) byPath.set(c.path, !c.gone && !c.op && this.writingAt?.(c.path) ? { ...c, stays: true } : c);
+    for (const c of conflicts) byPath.set(c.path, this.staysAt(c) ? { ...c, stays: true } : c);
     for (const c of byPath.values()) this.conflicts.set(c.path, c);
     return [...byPath.values()];
   }

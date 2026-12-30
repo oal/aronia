@@ -9,7 +9,7 @@ import { WRITABLE, useReadChangeset, useWorkingChangeset } from "../components/W
 import { useI18n } from "../i18n/i18n.js";
 import { dropText, keepText, readText, type CameFrom, type ClosedBy } from "../model/keptText.js";
 import { isTransient, whereIs, type Layer } from "../model/onlyIn.js";
-import { changesEntry, changesetTitle, sameId, takesEntry } from "../model/review.js";
+import { changesetTitle, sameId, takesEntry } from "../model/review.js";
 import type { Carried } from "./EditorNotices.js";
 import type { FormSaving } from "./saving.js";
 import { CLOSED_REASONS, type EditorSession, type EditorTarget, type Entry } from "./session.js";
@@ -32,6 +32,16 @@ export async function readAgain<T>(read: () => Promise<T>, wanted: () => boolean
 }
 
 const CLOSED_BY: { readonly [state: string]: ClosedBy | undefined } = { published: "published", publishing: "published", scheduled: "scheduled", failed: "scheduled", abandoned: "abandoned" };
+
+/** Whether what the site shows of the entry was published by this changeset. (A published changeset no longer names what it had.) */
+async function publishedBy(api: AuthoringClient, { entry, locale }: { entry: string; locale: string | null }, changeset: string): Promise<boolean> {
+  try {
+    const { items } = await api.call("entries.versions", { entry, kind: "published", limit: 20 });
+    return items.some((v) => sameId(v.changeset, changeset) && (v.locale === null || v.locale === locale));
+  } catch {
+    return false;
+  }
+}
 
 /** How often a changeset that is being published is asked for until it is: the shared draft has its text only then. */
 const PUBLISHING_MS = 1000;
@@ -234,7 +244,9 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
       if (typed) setFrom(came);
       await session.moveTo(null, now);
       if (!here.current) return;
-      const isLive = changesEntry(out, entry) && now.sys.publishedAt !== null && (now.sys.status === "published" || now.sys.status === "changed");
+      const onSite = now.sys.publishedAt !== null && (now.sys.status === "published" || now.sys.status === "changed");
+      const isLive = !typed && onSite && (await publishedBy(api, { entry, locale }, out.id));
+      if (!here.current) return;
       if (typed) setCarried({ from: came, fresh: now.sys.status !== "changed" });
       else if (isLive) setCarried({ from: { id: out.id, title: now.sys.title, by: "live" }, fresh: false });
       onCarried(now, null);
