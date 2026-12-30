@@ -1238,7 +1238,7 @@ admin's own, useful without the assistant.
   bar's last control. The frame is titled as in the pane.
   Axe runs on the bar in both languages and themes, as elsewhere.
 - **Pointing** (for the assistant): the admin posts `aronia:point` (admin to preview, a new feature of protocol
-  version 2: the overlay names `point` in `aronia:ready`'s `features`; in `bridge.ts`, `link.ts` and
+  version 2: the overlay names `point` in `aronia:ready`'s `features`; in `@aronia-cms/preview/protocol` and
   [07](07-frontend.md#editing-on-the-page)); the overlay then outlines regions under the pointer and takes the next
   click or Enter on one as an `aronia:focus` without following a link or starting an edit; Escape or `aronia:point` with
   `off` ends it. With an overlay that doesn't name the feature, the panel says the page can't be pointed at.

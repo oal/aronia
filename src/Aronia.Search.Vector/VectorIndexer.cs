@@ -410,37 +410,11 @@ public sealed partial class VectorStartup(VectorStore store, VectorState state, 
 public sealed class VectorIndexService(VectorIndexer indexer, VectorSearchOptions options, TimeProvider clock, IWakeSignals signals, IStorage storage,
     ILogger<VectorIndexService> logger, HostInfo? host = null) : BackgroundService
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        if (host is not null && !host.Roles.Contains("worker"))
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        new Aronia.Hosting.WorkerLoop("The vector indexer", storage, clock, logger)
         {
-            return;
-        }
-        var log = new Aronia.Hosting.LoopLog("The vector indexer", logger, storage, clock);
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            try
-            {
-                await indexer.RunAsync(stoppingToken).ConfigureAwait(false);
-                log.Succeeded();
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception ex)
-            {
-                log.Failed(ex);
-            }
-            using var wait = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-            try
-            {
-                await Task.WhenAny(Task.Delay(options.IndexInterval, clock, wait.Token), signals.WaitAsync(WakeChannels.Events, wait.Token)).ConfigureAwait(false);
-            }
-            finally
-            {
-                await wait.CancelAsync().ConfigureAwait(false);
-            }
-        }
-    }
+            Enabled = host is null || host.Roles.Contains("worker"),
+            Interval = () => options.IndexInterval,
+            Wake = (signals, WakeChannels.Events),
+        }.RunAsync(indexer.RunAsync, stoppingToken);
 }

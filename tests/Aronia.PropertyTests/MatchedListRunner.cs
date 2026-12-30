@@ -509,6 +509,9 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
                 break;
             case MoveOptionCase:
             case ResendKeys:
+            case MoveOptionToNewChild:
+            case MoveExtraToNewInput:
+            case WholeListWithPath:
                 body["set"] = model.SetBodyFor(command);
                 break;
         }
@@ -668,7 +671,7 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
             "insert-choice", "move-choice", "remove-choice", "set-whole", "set-extra", "clear-extra",
             "set-detail", "clear-detail", "set-fixed", "change-type", "lease", "release-lease", "add-locale", "replace-part",
             "move-option-0", "move-option-1", "move-option-2", "move-option-3", "set-nested-list-keyless", "resend-list-keyless",
-            "insert-input-keyless-options",
+            "insert-input-keyless-options", "whole-list-with-path", "move-option-to-new-child", "move-extra-to-new-input",
         ];
         var missing = kinds.Where(k => !_kinds.ContainsKey(k)).ToList();
         if (missing.Count > 0)

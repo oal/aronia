@@ -36,6 +36,9 @@ For the rest: [GLOSSARY.md](GLOSSARY.md) has the domain's words, [docs/adr](docs
 the intended behaviour. The spec is large: search it for your area and read that section, never whole pages. Milestones named in code and spec (M8; M22-A is
 a phase of M22) are listed in the [roadmap](docs/spec/12-roadmap.md#milestones).
 
+These notes win over a skill or template that your tool or a plugin brings: "Pull requests" for how one is described, "What to write down, and where" for
+what becomes a file here.
+
 ## Ground rules
 
 - **Rules live in the domain core.** Never enforce a content rule only in an API endpoint, the CLI, the MCP layer or the admin. If a rule must hold for one
@@ -91,8 +94,8 @@ Each of these has several implementations on purpose, held together by shared ca
 
 ## Build and test
 
-- `dotnet build Aronia.slnx` must finish with zero warnings (warnings are errors). `dotnet test Aronia.slnx` runs
-  unit, generator snapshot and integration tests.
+- `dotnet build Aronia.slnx` must finish with zero warnings (warnings are errors). `dotnet test Aronia.slnx` runs the
+  unit, generator snapshot and integration tests; on a branch, run only the ones you touch (the gate, below).
 - `dotnet build` needs Node (22.13 or later) and pnpm: `src/Aronia.Admin` embeds the build of `packages/admin`, and `src/Aronia.Razor` the
   build of `packages/razor`. `src/EmbeddedUi.targets` makes both, only when the package's `dist` is missing or older than the sources
   under `packages/`, and through `scripts/build-embedded-ui.mjs`, whose lock makes builds that run at once take turns over pnpm.
@@ -114,9 +117,9 @@ Each of these has several implementations on purpose, held together by shared ca
 **The local gate is `scripts/gate.sh`** ([scripts](scripts/AGENTS.md) has the rest):
 
 - **While working**, run the tests you touch (`dotnet test tests/X --filter …`, one Vitest file).
-- **One branch:** commit, then run `scripts/gate.sh` once. That is all it needs before its review. Never run a full gate, a whole suite by hand or every E2E
-  script for one. A change to one flow runs that flow (`E2E_ONLY=… scripts/e2e-admin.sh`).
-- **A review** starts on the quick check's result (`scripts/gate.sh --plan`) and runs only its own probing tests.
+- **Before its review, a branch runs no gate:** the solution builds, the tests of what it changed pass, and the pull request says which ran. Never run
+  `scripts/gate.sh`, a whole suite by hand or every E2E script for it. A change to one flow runs that flow (`E2E_ONLY=… scripts/e2e-admin.sh`).
+- **A review** relies on those tests and runs only its own probing tests.
 - **Approved branches** get one full gate together, in `gate/<name>`, run by whoever coordinates, never by an implementer or a reviewer. Nothing goes to
   `main` before it.
 - **Never write a gate script or a lock of your own**, and never rename a branch to `gate/…` to get a full gate on it.

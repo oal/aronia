@@ -1,8 +1,10 @@
 # @aronia-cms/preview: the preview protocol and the overlay
 
-- The preview protocol (`aronia:ready`/`focus`/`highlight`/`patch`, version 2 since M17-B; `aronia:fields`/`edit` since M17-C, the
-  editing in place in `edit.ts`; `aronia:opened`/`region` since M23) is in `@aronia-cms/preview`'s `bridge.ts` and the admin's
-  `editor/preview/link.ts`: a change to one is a change to both and to [07](../../docs/spec/07-frontend.md#editing-on-the-page).
+- The preview protocol (its version, features, limits, message types and readers) is `protocol.ts`, for the overlay and the admin
+  (`@aronia-cms/preview/protocol`): change it there and in [07](../../docs/spec/07-frontend.md#the-admin-preview-pane), never in a copy. It
+  imports nothing and touches no DOM. `bridge.ts` and the admin's `editor/preview/link.ts` send the messages. A deployed site's overlay
+  can be older or newer than the admin: keep version 2 and the shapes, and name a new ability in `PREVIEW_FEATURES`. The admin
+  demonstration's `demo/public/preview/article.js` writes the version out itself.
 - An edit from the page goes through the form's
   `set` (`editFromPage` in `EntryEditor.tsx`), never a write of its own; the fields it may take are `onPage` editors in
   `builtins.ts` (`onPageFields`).
