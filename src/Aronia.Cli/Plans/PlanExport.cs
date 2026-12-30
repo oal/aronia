@@ -691,6 +691,11 @@ internal static class PlanExport
                     // A shared component: its entry is a reference like any other (a plan's { $key } where it has one), and the
                     // fields read with it are that entry's, so they're left out (with the locale they were read in).
                     references.Add(sharedId);
+                    if (types is not null && (Text(obj["componentType"]) ?? Text(obj["type"])) is { Length: > 0 } sharedType)
+                    {
+                        // Read as a plain id: the component's own type is the entry's.
+                        types[ReferenceRules.NormalizeId(sharedId)] = sharedType;
+                    }
                     var sharedRef = JsonValue.Create(sharedId);
                     nodes.Add(sharedRef);
                     return new JsonObject(obj.Where(p => p.Key != "fields")

@@ -301,7 +301,7 @@ internal static class ConstructorAssignmentChecker
                 }
                 passed[parameter.Name!] = value;
                 if (primary && IsStoredProperty(targetConstructor.ContainingType, parameter.Name!, out var property, out var field)
-                    && property.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is ParameterSyntax))
+                    && TakesParameter(property, parameter.Name!))
                 {
                     if (!FieldDefaults.Matches(field, property, value, argument?.Value, compilation))
                     {
@@ -315,6 +315,18 @@ internal static class ConstructorAssignmentChecker
                 ProcessConstructor(targetConstructor, passed, depth + 1);
             }
         }
+
+        /// <summary>
+        /// Whether a primary constructor's parameter is the property's value: a positional record's own property, or one
+        /// written out that is initialised with the parameter. Another property of that name keeps its own initializer.
+        /// </summary>
+        private static bool TakesParameter(IPropertySymbol property, string parameter) =>
+            property.DeclaringSyntaxReferences.Any(r => r.GetSyntax() switch
+            {
+                ParameterSyntax => true,
+                PropertyDeclarationSyntax { Initializer.Value: IdentifierNameSyntax value } => value.Identifier.ValueText == parameter,
+                _ => false,
+            });
 
         private ResolvedValue DefaultArgumentValue(IParameterSymbol parameter, IArgumentOperation argument, IReadOnlyDictionary<string, ResolvedValue> callerParameters)
         {

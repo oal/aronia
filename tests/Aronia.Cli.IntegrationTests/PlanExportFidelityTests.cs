@@ -2978,7 +2978,7 @@ public sealed class PlanExportFidelityTests
             + ArticleFields($"{{ $key: kari, type: wrong }}", "[ { $key: t1, id: null } ]",
                 $"{{ id: {frontId}, type: landingPage }}", $"{{ id: {kariIdWithoutHyphens}, type: wrong }}",
                 $"{{ id: {kariId}, type: wrong }}", $"{{ id: {kariId}, type: wrong }}", $"{{ id: {sharedHeroId}, type: wrong }}",
-                "{ $key: kari, note: x }")));
+                "{ $key: kari, id: null }")));
         var refused = await cli.RunAsync("apply", plan, "--dry-run");
         Assert.NotEqual(0, refused.Exit);
 
@@ -3004,7 +3004,7 @@ public sealed class PlanExportFidelityTests
         var sections = fields["sections"]!.AsArray().OfType<JsonObject>().ToDictionary(s => (string)s["key"]!, s => s);
         Assert.True(JsonNode.DeepEquals(new JsonObject { ["$key"] = "kari" }, sections["h1"]["fields"]!["by"]), sections["h1"].ToJsonString());
         Assert.True(JsonNode.DeepEquals(new JsonObject { ["$key"] = "shared-hero" }, sections["h2"]["sys"]!["ref"]), sections["h2"].ToJsonString());
-        Assert.True(JsonNode.DeepEquals(new JsonObject { ["$key"] = "kari", ["note"] = "x" }, sections["h3"]["fields"]!["by"]), sections["h3"].ToJsonString());
+        Assert.True(JsonNode.DeepEquals(new JsonObject { ["$key"] = "kari" }, sections["h3"]["fields"]!["by"]), sections["h3"].ToJsonString());
 
         (await cli.RunAsync("apply", plan, "--dry-run")).Ok();
         await NothingChangesAsync(cli, plan);
@@ -3019,12 +3019,14 @@ public sealed class PlanExportFidelityTests
         const string Front = "  - create: landingPage\n    key: front\n    site: main\n    fields: { slug: front, heading: Front, publishedOn: 2026-01-01 }\n";
         var seed = await WriteAsync(folder, "plan.yaml", Plan(
             "  - create: author\n    key: kari\n    fields: { name: Kari }\n"
+            + "  - create: hero\n    key: shared-hero\n    fields: { headline: Shared }\n"
             + Front
             + "  - create: article\n    key: art\n    site: main\n    parent: { $key: front }\n    fields:\n"
             + "      slug: art\n      heading: Art\n      publishedOn: 2026-01-02\n"
             + "      author: { $key: kari }\n"
             + "      related: { $key: front }\n"
-            + "      callToAction: { kind: internal, ref: { $key: kari } }\n"));
+            + "      callToAction: { kind: internal, ref: { $key: kari } }\n"
+            + "      sections: [ { type: hero, key: h2, sys: { ref: { $key: shared-hero } } } ]\n"));
         await ApplyAndPublishAsync(cli, seed);
 
         var plan = await WriteAsync(folder, "plan.yaml", Plan(
@@ -3032,7 +3034,8 @@ public sealed class PlanExportFidelityTests
             + "      slug: art\n      heading: Art\n      publishedOn: 2026-01-02\n"
             + $"      author: {{ id: {Id("kari")}, type: wrong }}\n"
             + $"      related: {{ id: {Id("front")}, type: article }}\n"
-            + $"      callToAction: {{ kind: internal, ref: {{ id: {Id("kari")}, type: wrong }} }}\n"));
+            + $"      callToAction: {{ kind: internal, ref: {{ id: {Id("kari")}, type: wrong }} }}\n"
+            + $"      sections: [ {{ type: hero, key: h2, sys: {{ ref: {{ id: {Id("shared-hero")}, type: wrong }} }} }} ]\n"));
         var refused = await cli.RunAsync("apply", plan, "--dry-run");
         Assert.NotEqual(0, refused.Exit);
 
@@ -3043,8 +3046,36 @@ public sealed class PlanExportFidelityTests
         Assert.Equal(Id("kari"), (string?)fields["author"]);
         Assert.Equal(Id("front"), (string?)fields["related"]);
         Assert.Equal(Id("kari"), (string?)fields["callToAction"]!["ref"]);
+        Assert.Equal(Id("shared-hero"), (string?)fields["sections"]![0]!["sys"]!["ref"]);
 
         (await cli.RunAsync("apply", plan, "--dry-run")).Ok();
+    }
+
+    [Fact]
+    public async Task A_name_this_version_does_not_know_beside_a_key_stays_in_the_plan_and_apply_refuses_it()
+    {
+        await using var host = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        static string Steps(string author, string link) => Plan(
+            "  - create: author\n    key: kari\n    fields: { name: Kari }\n"
+            + "  - create: landingPage\n    key: front\n    site: main\n    fields: { slug: front, heading: Front, publishedOn: 2026-01-01 }\n"
+            + "  - create: article\n    key: art\n    site: main\n    parent: { $key: front }\n    fields:\n"
+            + "      slug: art\n      heading: Art\n      publishedOn: 2026-01-02\n"
+            + $"      author: {author}\n      callToAction: {{ kind: internal, ref: {link} }}\n");
+        await ApplyAndPublishAsync(cli, await WriteAsync(folder, "plan.yaml", Steps("{ $key: kari }", "{ $key: front }")));
+
+        // An anchor written inside the ref instead of beside it: refused, never dropped.
+        foreach (var (author, link) in new[] { ("{ $key: kari, note: x }", "{ $key: front }"), ("{ $key: kari }", "{ $key: front, anchor: team }") })
+        {
+            var plan = await WriteAsync(folder, "plan.yaml", Steps(author, link));
+            Assert.NotEqual(0, (await cli.RunAsync("apply", plan, "--dry-run")).Exit);
+            (await cli.RunAsync("export", "--into", plan)).Ok();
+            var fields = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+            var changed = link.Contains("anchor", StringComparison.Ordinal) ? fields["callToAction"]!["ref"]! : fields["author"]!;
+            Assert.Equal(2, changed.AsObject().Count);
+            Assert.NotEqual(0, (await cli.RunAsync("apply", plan, "--dry-run")).Exit);
+        }
     }
 
     [Fact]

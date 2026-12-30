@@ -1420,6 +1420,29 @@ public sealed class OverriddenFieldsTests
     }
 
     [Theory]
+    [InlineData("record", "public sealed record Thing() : Above(\"z\"), IEntry;")]
+    [InlineData("record", "public sealed record Thing : Middle, IEntry; public abstract record Middle() : Above(\"z\");")]
+    [InlineData("class", "public sealed class Thing() : Above(\"z\"), IEntry;")]
+    public void A_property_initialised_with_the_primary_constructor_parameter_takes_the_argument(string kind, string thing)
+    {
+        var run = Run($$"""
+            public abstract {{kind}} Above(string? X)
+            {
+                [Title] public string? Name { get; init; }
+                public string? X { get; init; } = X;
+            }
+            [Entry("thing")] {{thing}}
+            public static class Probe
+            {
+                public static string Run() => new Thing().X!;
+            }
+            """);
+        Assert.Equal("z", RunProbe(run, "Sample.Model.Probe", "Run"));
+        var warning = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+        Assert.Contains("X", warning.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("""protected Above(params string[] v) { } protected Above(int v = 1) { X = "z"; }""", "z", true)]
     [InlineData("""protected Above(params string[] v) { X = "z"; } protected Above(int v = 1) { }""", "y", false)]
     [InlineData("""private Above() { X = "z"; } protected Above(int v = 1) { }""", "y", false)]

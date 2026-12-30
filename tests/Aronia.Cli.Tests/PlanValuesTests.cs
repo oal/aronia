@@ -226,11 +226,14 @@ public sealed class PlanValuesTests
     private static string? AuthorType(string id) => id == EntryId ? "author" : null;
 
     [Fact]
-    public void Reference_rules_refuse_known_or_directive_names_and_keep_unknown_names()
+    public void Reference_rules_refuse_any_name_beside_a_key_and_export_keeps_unknown_ones()
     {
         var kept = new JsonObject { ["$key"] = "home", ["note"] = "x" };
-        Assert.False(ReferenceRules.Refuses(kept));
-        Assert.Equal("home", ReferenceRules.Key(kept));
+        Assert.True(ReferenceRules.Refuses(kept));
+        Assert.Null(ReferenceRules.Key(kept));
+        Assert.True(ReferenceRules.KeptBesideKey("note"));
+        Assert.False(ReferenceRules.KeptBesideKey("type"));
+        Assert.False(ReferenceRules.KeptBesideKey("$foo"));
         Assert.True(ReferenceRules.Refuses(new JsonObject { ["$key"] = "home", ["type"] = "author" }));
         Assert.True(ReferenceRules.Refuses(new JsonObject { ["$key"] = "home", ["$foo"] = 1 }));
         Assert.True(ReferenceRules.Refuses(new JsonObject { ["id"] = EntryId, ["$foo"] = 1 }));

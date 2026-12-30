@@ -10,7 +10,7 @@ namespace Aronia.Content;
 
 /// <summary>
 /// The shapes a reference takes in a value or a plan: an id, <c>{ id, type? }</c>, or <c>{ $key }</c>. A plan's
-/// key reference has no other known reference property or directive; a type, when written, names the target's type.
+/// key reference has no other properties; a type, when written, names the target's type.
 /// </summary>
 internal static class ReferenceRules
 {
@@ -23,20 +23,16 @@ internal static class ReferenceRules
 
     public static bool ContainsKey(JsonObject reference) => reference.ContainsKey(KeyName);
 
-    /// <summary>
-    /// The key of a key reference, which must be a string; names the core doesn't know may sit beside it for a newer
-    /// host, but known reference names and other <c>$</c> directives may not. Null otherwise.
-    /// </summary>
+    /// <summary>The key of a key reference, which must be the object's only property and a string; null otherwise.</summary>
     public static string? Key(JsonObject reference) =>
-        reference[KeyName] is JsonValue key && key.GetValueKind() == JsonValueKind.String
-        && !reference.Any(p => p.Key != KeyName && RefusesName(p.Key))
+        reference.Count == 1 && reference[KeyName] is JsonValue key && key.GetValueKind() == JsonValueKind.String
             ? key.GetValue<string>()
             : null;
 
-    /// <summary>Whether a property name beside <c>$key</c> is one the core knows or refuses: a known reference name or a directive.</summary>
-    private static bool RefusesName(string name) => !KeptBesideKey(name);
-
-    /// <summary>Whether a name beside a reference's <c>$key</c> is an unknown name from a newer host, which export keeps.</summary>
+    /// <summary>
+    /// Whether export keeps a name beside a reference's <c>$key</c>: one this version doesn't know, since a newer host
+    /// may take it. This host refuses it, as it does any name there.
+    /// </summary>
     public static bool KeptBesideKey(string name) =>
         !name.StartsWith('$') && !Names.Contains(name, StringComparer.Ordinal);
 
@@ -54,8 +50,8 @@ internal static class ReferenceRules
         Type(reference) is { } type && targetType is not null && !string.Equals(type, targetType, StringComparison.Ordinal);
 
     /// <summary>
-    /// Whether applying a plan refuses the reference: a <c>$key</c> beside a known reference name or another directive,
-    /// a directive name beside an id, an id that is missing or not a string, or a type that is not the target's.
+    /// Whether applying a plan refuses the reference: a <c>$key</c> that is not its only property, a directive
+    /// name beside an id, an id that is missing or not a string, or a type that is not the target's.
     /// Without the target's type, a written type the field does not allow is refused.
     /// </summary>
     public static bool Refuses(JsonObject reference, string? targetType = null, IReadOnlyList<string>? allowedTypes = null)
