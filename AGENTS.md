@@ -32,11 +32,12 @@ it when they read a file in that folder. A shell command (`cat`, `rg`, `sed`) ne
 | The project template and starters | [templates](templates/AGENTS.md) |
 | The samples, and running one | [samples](samples/AGENTS.md) |
 
-These notes win over a skill or template that your tool or a plugin brings: for how a pull request is described, and for writing findings to files here.
-
 For the rest: [GLOSSARY.md](GLOSSARY.md) has the domain's words, [docs/adr](docs/adr/) why hard-to-reverse decisions were made, and [docs/spec](docs/spec/)
 the intended behaviour. The spec is large: search it for your area and read that section, never whole pages. Milestones named in code and spec (M8; M22-A is
 a phase of M22) are listed in the [roadmap](docs/spec/12-roadmap.md#milestones).
+
+These notes win over a skill or template that your tool or a plugin brings: "Pull requests" for how one is described, "What to write down, and where" for
+what becomes a file here.
 
 ## Ground rules
 

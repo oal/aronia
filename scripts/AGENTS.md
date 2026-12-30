@@ -32,7 +32,7 @@
   the OpenAPI document, the CLI reference and the sample's skill are current, publishes the CLI with native AOT, checks the types (`aronia codegen --check` in `samples/`), then runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
   `build-storybook`, the admin demonstration's screenshots, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`,
   `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`). The second runs the suites, `e2e-sqlite.sh`, the Razor starter and `e2e-efcore.sh` on SQLite.
-  It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited).
+  The workflow runs only when started by hand (`workflow_dispatch`; Actions minutes are limited).
 - `scripts/e2e-m1.sh` covers the path from the model to the page: references, components and a second locale,
   redirects, tokens, confirm tokens and runs, listings, preview, batch and search, a
   hero image uploaded through the seed's `$asset`, a WebP preset and a signed revalidation webhook, and
@@ -67,7 +67,7 @@
   The host runs with the sample's demonstration reactions (`Example__Reactions__Enabled=true`: the `demo.published` handler,
   which fails while `Example:Reactions:FailWhile`'s file exists, and the `demo.report` job with input); `m18cFlow` starts
   its own webhook receiver on loopback.
-  Its last phase restarts the host with `Aronia:Approvals:FourEyes` (`E2E_PHASE=four-eyes`,
+  A later phase restarts the host with `Aronia:Approvals:FourEyes` (`E2E_PHASE=four-eyes`,
   `fourEyesFlow`, reusing Ola's and Nora's passkeys saved under the run's work folder), and `m15bFlow` covers People,
   an editor invited in Norwegian going the whole way, a keyboard-only pass (`tabStops`: every stop must show a ring),
   reflow at 320 and 640 px (`noSidewaysScroll`) and reduced motion; new flows build on `flowKit` (`open` with
