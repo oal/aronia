@@ -324,7 +324,7 @@ describe("a picture's description is saved as the form's own text is", () => {
       }
       if (path === `${BASE}/entries/${image}/drafts`) {
         const by = own ? people.ola : people.nora;
-        return { status: 200, body: { entry: image, items: state.writes.length > 0 ? [{ changeset: null, locale: "en", revision: state.revision, changedFields: ["alt"], conflicts: 0, updatedBy: by, updatedAt: "2026-11-02T08:00:00Z" }] : [] } };
+        return { status: 200, body: { entry: image, items: state.writes.length > 0 ? [{ changeset: null, locale: "en", revision: state.revision, changedFields: ["alt"], conflicts: 0, updatedBy: by, updatedAt: "2026-11-02T08:00:00Z" }] : [], changes: [] } };
       }
       // Asked of each entry on its own: the fake host puts the answers together (publishTogether).
       const [, published] = /\/entries\/([^/]+)\/publish$/.exec(path) ?? [];

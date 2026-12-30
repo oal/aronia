@@ -1818,7 +1818,7 @@ async function writeTogether(commands: readonly TextCommand[]): Promise<{ joined
   const api = {
     call: (operation: string, input: { [key: string]: JsonValue }, options?: { idempotencyKey?: string }) => {
       if (operation === "entries.events") return Promise.resolve({ items: [], next: null });
-      if (operation === "drafts.list") return Promise.resolve({ entry: "e1", items: [] });
+      if (operation === "drafts.list") return Promise.resolve({ entry: "e1", items: [], changes: [] });
       if (operation === "drafts.checkpoint") return Promise.resolve({ versions: [], dryRun: false });
       return new Promise((resolve, reject) => queue.push({ operation, input, key: options?.idempotencyKey ?? null, batch: [], resolve, reject }));
     },

@@ -543,6 +543,34 @@ public sealed class IdentityTests
         });
     }
 
+    [Fact]
+    public async Task Deleting_a_user_pseudonymizes_clients_they_registered_and_leaves_others()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        const string Ola = "ola@example.com";
+        const string Pseudonym = "deleted-user:1";
+        await InSessionAsync(host, async s =>
+        {
+            await s.InsertUserAsync(User(Kari), Ct);
+            await s.InsertClientAsync(new ClientRow("svc_kari", "service", "Kari's pipeline", [], ["editor"], ["content:read"], Now,
+                new ActorRef(ActorKind.User, Kari, Kari + "'s laptop")), Ct);
+            await s.InsertClientAsync(new ClientRow("svc_ola", "service", "Ola's pipeline", [], ["editor"], ["content:read"], Now,
+                new ActorRef(ActorKind.User, Ola, Ola + "'s laptop")), Ct);
+            await s.InsertClientAsync(new ClientRow("dcr_app", "dynamic", "An app", [], [], [], Now, null), Ct);
+        });
+
+        await InSessionAsync(host, s => s.DeleteUserAsync(Kari, Pseudonym, Ct));
+
+        await InSessionAsync(host, async s =>
+        {
+            var own = (await s.GetClientAsync("svc_kari", Ct))!;
+            Assert.Equal(Pseudonym, own.CreatedBy!.Id);
+            Assert.Equal(Pseudonym + "'s laptop", own.CreatedBy.Client);
+            Assert.Equal(new ActorRef(ActorKind.User, Ola, Ola + "'s laptop"), (await s.GetClientAsync("svc_ola", Ct))!.CreatedBy);
+            Assert.Null((await s.GetClientAsync("dcr_app", Ct))!.CreatedBy);
+        });
+    }
+
     // --- Who somebody is
 
     [Fact]

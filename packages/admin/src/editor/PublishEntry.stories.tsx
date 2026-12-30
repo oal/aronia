@@ -82,9 +82,9 @@ function publishHost({ opened, ends, lacks = [], leased, fails }: Options = {}):
         },
       };
     }
-    if (path === `/entries/${ids.news}/drafts`) return { status: 200, body: { entry: ids.news, items: [{ changeset: { id: CHANGESET, title: "Norwegian news", kind: "named", state: "open", owner: people.nora }, locale: "nb", revision: 4, changedFields: ["title"], conflicts: 0, updatedBy: people.nora, updatedAt: ago(90) }] } };
-    if (path === `/entries/${ids.volunteer}/drafts`) return { status: 200, body: { entry: ids.volunteer, items: [{ changeset: null, locale: "en", revision: 1, changedFields: ["title"], conflicts: 0, updatedBy: people.nora, updatedAt: ago(180) }] } };
-    if (/^\/entries\/[^/]+\/drafts$/.test(path)) return { status: 200, body: { entry: path.split("/")[2]!, items: [{ changeset: null, locale: "en", revision: 1, changedFields: ["title"], conflicts: 0, updatedBy: people.ola, updatedAt: ago(5) }] } };
+    if (path === `/entries/${ids.news}/drafts`) return { status: 200, body: { entry: ids.news, items: [{ changeset: { id: CHANGESET, title: "Norwegian news", kind: "named", state: "open", owner: people.nora }, locale: "nb", revision: 4, changedFields: ["title"], conflicts: 0, updatedBy: people.nora, updatedAt: ago(90) }], changes: [] } };
+    if (path === `/entries/${ids.volunteer}/drafts`) return { status: 200, body: { entry: ids.volunteer, items: [{ changeset: null, locale: "en", revision: 1, changedFields: ["title"], conflicts: 0, updatedBy: people.nora, updatedAt: ago(180) }], changes: [] } };
+    if (/^\/entries\/[^/]+\/drafts$/.test(path)) return { status: 200, body: { entry: path.split("/")[2]!, items: [{ changeset: null, locale: "en", revision: 1, changedFields: ["title"], conflicts: 0, updatedBy: people.ola, updatedAt: ago(5) }], changes: [] } };
     if (path === `/entries/${ids.news}`) return { status: 200, body: { id: ids.news, type: "landingPage", locale: "en", sys: { site: "main", title: "News", status: "published", url: null, locales: ["en"], leases: [] }, fields: { title: "News" } } };
     const read = rows.find((r) => path === `/entries/${r.id}`);
     if (read && call.method === "GET")
