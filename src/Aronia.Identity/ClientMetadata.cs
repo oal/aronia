@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Aronia.Content;
 using Aronia.Json;
 using Aronia.Localization;
@@ -56,9 +58,11 @@ public sealed class OAuthClientException : Exception
 /// redirect URIs, and it is a public client) and cached in <c>client_metadata_cache</c> as its Cache-Control allows
 /// (five minutes to a day).
 /// </summary>
-public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock, Microsoft.Extensions.Options.IOptions<AroniaIdentityOptions> identity,
-    Aronia.RateLimits.RateLimiter? limiter = null)
+public sealed partial class ClientMetadataResolver(IStorage storage, TimeProvider clock, Microsoft.Extensions.Options.IOptions<AroniaIdentityOptions> identity,
+    Aronia.RateLimits.RateLimiter? limiter = null, ILogger<ClientMetadataResolver>? logger = null)
 {
+    private readonly ILogger _logger = logger ?? NullLogger<ClientMetadataResolver>.Instance;
+
     public const int MaxDocumentBytes = 16 * 1024;
 
     private static readonly TimeSpan DefaultLifetime = TimeSpan.FromHours(1);
@@ -364,13 +368,17 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
-            throw new OAuthClientException("invalid_client", $"The client's metadata document couldn't be fetched: {ex.Message}");
+            LogFetchFailed(_logger, uri.OriginalString, ex);
+            throw new OAuthClientException("invalid_client", "The client's metadata document couldn't be fetched.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             throw new OAuthClientException("invalid_client", "Fetching the client's metadata document timed out.");
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Fetching the client metadata document for {ClientId} failed")]
+    private static partial void LogFetchFailed(ILogger logger, string clientId, Exception exception);
 
     private static OAuthClient Validate(Uri uri, JsonObject document)
     {

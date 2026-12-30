@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Aronia.Mcp;
 using Aronia.Storage;
 using Aronia.Testing;
 
@@ -229,5 +232,62 @@ public sealed partial class RemoteMcpTests
             await session.CommitAsync(Ct);
         }
         Assert.Equal(0, await Database.ScalarAsync(setup.Host, "SELECT count(*) FROM aronia.client_metadata_cache"));
+    }
+
+    [Fact]
+    public async Task A_client_metadata_fetch_failure_shows_one_message_and_logs_the_cause()
+    {
+        var logs = new FetchLogs();
+        await using var setup = await StartAsync(configure: cms =>
+        {
+            cms.AddMcp();
+            cms.Services.AddSingleton<ILoggerProvider>(logs);
+        });
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var clientId = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/client.json";
+        using var browser = new Browser();
+        var fetching = browser.GetAsync(new Uri(setup.Host.Address!,
+            $"/oauth/authorize?response_type=code&client_id={Uri.EscapeDataString(clientId)}&redirect_uri={Uri.EscapeDataString(setup.RedirectUri)}"));
+        using var connection = await listener.AcceptTcpClientAsync(Ct);
+        await connection.GetStream().WriteAsync("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{"u8.ToArray(), Ct);
+        connection.Client.Shutdown(System.Net.Sockets.SocketShutdown.Send);
+        using var page = await fetching;
+        Assert.Equal(HttpStatusCode.BadRequest, page.StatusCode);
+        var html = WebUtility.HtmlDecode(await page.Content.ReadAsStringAsync(Ct));
+        Assert.Contains("The client's metadata document couldn't be fetched.", html, StringComparison.Ordinal);
+        var entry = Assert.Single(logs.Entries, e => e.Category.Contains("ClientMetadataResolver", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains(clientId, entry.Message, StringComparison.Ordinal);
+        Assert.NotNull(entry.Exception);
+        var exception = entry.Exception!;
+        Assert.False(string.IsNullOrEmpty(exception.Message));
+        Assert.DoesNotContain(exception.Message, html, StringComparison.Ordinal);
+    }
+
+    private sealed class FetchLogs : ILoggerProvider
+    {
+        public ConcurrentQueue<(LogLevel Level, string Category, string Message, Exception? Exception)> Entries { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => new Logger(this, categoryName);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Logger(FetchLogs owner, string category) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                if (IsEnabled(logLevel))
+                {
+                    owner.Entries.Enqueue((logLevel, category, formatter(state, exception), exception));
+                }
+            }
+        }
     }
 }
