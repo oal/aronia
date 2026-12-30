@@ -188,7 +188,7 @@ read can only go back to the shared draft.
 - **New content goes there too**, unless its parent or original is only in the changeset. The dialog says so.
 - **A never published entry opens, and is written, only in the layer that has it.** When it moves to another, the open form follows with
   what is typed, and says so.
-- **In the shared draft, an entry says that changes of its wait or go live later**, or when it is taken down.
+- **In the shared draft, an entry says that changes of its, or its taking down, wait or go live later.**
 - The admin reads a changeset before it starts in one or follows an address into it. From a finished one the tab goes to the shared draft, and a line says so once.
 
 **An entry that exists only as a shared draft** is marked **Only in the draft** in a changeset's view, with **Add to the request**. A picker adds

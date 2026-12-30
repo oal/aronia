@@ -395,4 +395,63 @@ public sealed class M10DFixTests
             await host.DisposeAsync();
         }
     }
+
+    [Fact]
+    public async Task A_local_developer_grant_that_does_nothing_outside_development_doesnt_block_acting_on_the_user()
+    {
+        var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddIdentity());
+        try
+        {
+            // On a development host the local developer invites three people as editors; their only grants are stamped local_developer.
+            foreach (var email in new[] { "reinvite@example.com", "disable@example.com", "delete@example.com" })
+            {
+                (await host.Authoring.PostJson("users", new JsonObject { ["email"] = email, ["roles"] = new JsonArray("editor") })).Expect(HttpStatusCode.Created);
+            }
+            // The development database restored on a staging host, whose people administrator lacks the editor's permissions.
+            host = await host.RestartAsync(new Dictionary<string, string?>
+            {
+                ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null, ["Aronia:Identity:Issuer"] = "https://cms.example.com",
+                ["Aronia:Access:Roles:people:0"] = "users.manage",
+                ["Aronia:Access:Roles:people:1"] = "content.read",
+                ["Aronia:Access:Grants:ops@example.com:Roles:0"] = "people",
+            });
+            var token = await host.Services.IssueUserTokenAsync("ops@example.com", "People administrator", ["admin"], Ct);
+            using var ops = host.CreateAuthoringClient(token);
+
+            (await ops.PostConfirmed("users", new JsonObject { ["email"] = "reinvite@example.com", ["delivery"] = "link" })).Expect(HttpStatusCode.Created);
+            (await ops.PostJson("users/disable@example.com/disable")).Expect(HttpStatusCode.OK);
+            (await ops.PostJson("users/delete@example.com/delete")).Expect(HttpStatusCode.OK);
+            Assert.Equal(HttpStatusCode.NotFound, (await ops.GetJson("users/delete@example.com")).Status);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_grant_that_applies_outside_development_still_blocks_acting_on_the_user()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddIdentity(),
+            configuration: new Dictionary<string, string?>
+            {
+                ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null, ["Aronia:Identity:Issuer"] = "https://cms.example.com",
+                ["Aronia:Access:Roles:people:0"] = "users.manage",
+                ["Aronia:Access:Roles:people:1"] = "content.read",
+                ["Aronia:Access:Grants:ops@example.com:Roles:0"] = "people",
+                ["Aronia:Access:Grants:boss@example.com:Roles:0"] = "admin",
+            });
+        var boss = await host.Services.IssueUserTokenAsync("boss@example.com", "Administrator", ["admin"], Ct);
+        using var admin = host.CreateAuthoringClient(boss);
+        foreach (var email in new[] { "reinvite@example.com", "disable@example.com", "delete@example.com" })
+        {
+            (await admin.PostConfirmed("users", new JsonObject { ["email"] = email, ["roles"] = new JsonArray("editor"), ["delivery"] = "link" })).Expect(HttpStatusCode.Created);
+        }
+        var token = await host.Services.IssueUserTokenAsync("ops@example.com", "People administrator", ["admin"], Ct);
+        using var ops = host.CreateAuthoringClient(token);
+
+        (await ops.PostJson("users", new JsonObject { ["email"] = "reinvite@example.com", ["delivery"] = "link" })).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        (await ops.PostJson("users/disable@example.com/disable")).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        (await ops.PostJson("users/delete@example.com/delete")).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+    }
 }

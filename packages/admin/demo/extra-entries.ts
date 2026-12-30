@@ -455,7 +455,7 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
         const draft = entry.fields.get(keyOf("shared", locale));
         return draft === undefined ? [] : [{ changeset: null, locale, revision: entry.revision.get(keyOf("shared", locale)) ?? 2, changedFields: fieldChanges(publishedOf(entry, locale), draft).map((c) => c.path), conflicts: 0 }];
       });
-      return ok({ entry: entry.id, items } as unknown as Json);
+      return ok({ entry: entry.id, items, changes: [] } as unknown as Json);
     }
     if (rest === "/events") return ok({ items: [], next: null });
     if (rest === "/versions" && call.method === "GET") {

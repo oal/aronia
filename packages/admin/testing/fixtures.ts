@@ -790,7 +790,7 @@ export function editorHost(options: EditorOptions = {}): Handler {
     }
     if (path === `${BASE}/preview-tokens`) return { status: 201, body: previewToken() };
     if (path.startsWith(`${BASE}/entries/`) && path.endsWith("/references")) return ok({ items: [], next: null });
-    if (path.startsWith(`${BASE}/entries/`) && path.endsWith("/drafts")) return ok({ entry: path.split("/").at(-2)!, items: [] });
+    if (path.startsWith(`${BASE}/entries/`) && path.endsWith("/drafts")) return ok({ entry: path.split("/").at(-2)!, items: [], changes: [] });
     if (path.startsWith(`${BASE}/entries/`) && call.method === "GET" && path.split("/").length === 6) {
       const id = path.split("/")[5]!;
       const titles: { [id: string]: [string, string] } = { "0195f3b0-0000-7000-8000-0000000000a2": ["author", "Ingrid Berg"], "0195f3b0-0000-7000-8000-0000000003a1": ["image", "Snow on a mountain ridge under moving clouds"], [ids.hours]: ["landingPage", "Opening hours"] };

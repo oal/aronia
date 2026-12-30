@@ -104,7 +104,7 @@ function hostOf(w: World, more?: (step: string, dry: boolean, call: Call) => Ans
       return { status: 200, body: { changeset: CS, contentHash: view["contentHash"]!, state: w.state, review: view["review"]!, total: w.entries.length, next: null, entries: w.entries.map((e) => ({ entry: e.id, type: "article", title: e.title, created: e.created, visibility: null, parts: [{ locale: "en", changes: [{ path: "heading", before: null, after: "New", component: null }], conflicts: [] }], changes: [] })) } };
     }
     if (path === `${cs}/validate`) return { status: 200, body: { valid: true, problem: null, contentHash: "h" } };
-    if (path.endsWith("/drafts")) return { status: 200, body: { entry: E1, items: w.shared.length > 0 ? [{ changeset: null, locale: "en", revision: 9, changedFields: w.shared, conflicts: 0, updatedBy: ola, updatedAt: "2026-11-29T09:00:00Z" }] : [] } };
+    if (path.endsWith("/drafts")) return { status: 200, body: { entry: E1, items: w.shared.length > 0 ? [{ changeset: null, locale: "en", revision: 9, changedFields: w.shared, conflicts: 0, updatedBy: ola, updatedAt: "2026-11-29T09:00:00Z" }] : [], changes: [] } };
     const target = /\/entries\/([^/]+)\/references$/.exec(path)?.[1];
     // Bulbs for autumn is what the others may refer to.
     if (target) return { status: 200, body: { items: (target === E2 ? [...w.usedBy, ...Object.keys(w.refersTo).filter((id) => w.refersTo[id] === target)] : []).map((id) => ({ from: { id, type: "article", sys: { title: null, url: null } }, locale: "en", path: "body", published: false })), next: null } };
@@ -228,7 +228,7 @@ describe("taking an entry out of a scheduled changeset", () => {
     const marker: Json = { field: "heading", base: null, published: null, theirs: "Theirs", mine: null, at: null, locale: "en", changeset: CS };
     const host = hostOf(world({ shared: ["heading"] }), (_, __, call) => {
       const path = new URL(call.path, "https://cms.example.com").pathname;
-      if (path.endsWith("/drafts")) return { status: 200, body: { entry: E1, items: [{ changeset: null, locale: "en", revision: 9, changedFields: ["heading"], conflicts: 1, updatedBy: ola, updatedAt: "2026-11-29T09:00:00Z" }] } };
+      if (path.endsWith("/drafts")) return { status: 200, body: { entry: E1, items: [{ changeset: null, locale: "en", revision: 9, changedFields: ["heading"], conflicts: 1, updatedBy: ola, updatedAt: "2026-11-29T09:00:00Z" }], changes: [] } };
       if (path.endsWith(`/entries/${E1}`)) return { status: 200, body: { id: E1, type: "article", locale: "en", sys: { title: null, url: null, status: "changed", parent: null, conflicts: [marker] }, fields: {} } };
       return undefined;
     });
