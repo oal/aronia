@@ -130,7 +130,7 @@ The catalog today:
 |---|---|---|
 | `entries.create` | Write | `POST /entries` (201, `Location`; a tree page takes `after` or `before`, a sibling, for its place, else it goes last; in the shared draft too, as its draft sort key, [03](03-content-model.md#entries); `publishedAt`, an imported entry's [original publish time](03-content-model.md#original-publish-time), which its first publish records, not later than now and needing `content.backdate`; issue 242: fields left out of `fields` take the type's starting content, written as this call's own input, [03](03-content-model.md#starting-content)) |
 | `entries.get` | Read | `GET /entries/{entry}` (`sys.conflicts`, the conflict markers on the drafts the read shows, `{ field, base, published, theirs, mine, at, locale }` as write results' `draft.conflicts`, with references in `theirs` and `mine` expanded to stubs as the fields are; empty when none) |
-| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries; `select` adds each summary's `fields`, [below](#finding-entries)). `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter; `publishUntilFailed` ([below](#finding-entries)) |
+| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (words, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries; `select` adds each summary's `fields`, [below](#finding-entries)). `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter; `publishUntilFailed` ([below](#finding-entries)) |
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
@@ -1174,7 +1174,7 @@ Each entry gets its own version and `entry.published` event. The command line ha
 ### Finding entries
 
 `entries.find` (`GET /entries`) is the Authoring API's listing: entries as a layer has them (the shared drafts, or a
-changeset's with `changeset`), drafts included, a page at a time. *As built*:
+changeset's with `changeset`), drafts included, a page at a time:
 
 - **Statuses.** An entry's status in a locale is the one `entries.get` reports there: `unpublished` (not live: never
   published, or unpublished), `published` (live, with no draft changes in the layer) or `changed` (live, with draft
@@ -1182,7 +1182,7 @@ changeset's with `changeset`), drafts included, a page at a time. *As built*:
   changes are a draft of the invariant part or of that variant with changed fields. Each row carries `status` (its
   summary locale's) and `statuses` (`[{ locale, status }]`: each variant the entry has, published or drafted, or one
   with a null locale for a type without variants).
-- **Filters.** `type`, `site`, `q` (title text in the source document the entry's title comes from: the layer's draft document when it exists, else the published one, and the shared draft for a shared-draft entry in a changeset; a document whose title is null or empty matches nothing, and does not fall back to an older published title);
+- **Filters.** `type`, `site`, `q` (every word somewhere in one title, in any order, or what `entries.search` finds by the same words in the layer, in any locale and without its cut at 1 000 matches; deleted entries by title alone. A title is read from the document the entry's title comes from: the layer's draft document when it exists, else the published one, and the shared draft for a shared-draft entry in a changeset; a document whose title is null or empty matches nothing, and does not fall back to an older published title);
   `locale` (entries with a variant in it, or of a type without variants whose site has it; it is also the summary's
   locale, and a locale no site has is `badInput`; it means that with every status, `scheduled` included);
   `status`: `draft` (some locale, or `locale`, is `unpublished`), `published`, `changed` (likewise), `scheduled` (a
@@ -1204,8 +1204,7 @@ changeset's with `changeset`), drafts included, a page at a time. *As built*:
   asset without one goes by its file's name, M14-B2; a cleared title is untitled). The entry id, in the same direction, breaks ties. The cursor
   (`next`) belongs to its sort and carries the key as well as the id: one passed with another sort, with an older
   key version (the tag is `title{SortKeys.Version}`, so a cursor from before #497 or another version is `badInput`),
-  or with a key that isn't one (`SortKeys.IsKey`) is `badInput`. Cursors from before M11-A still read as
-  `-createdAt`'s.
+  or with a key that isn't one (`SortKeys.IsKey`) is `badInput`.
 - **Rows** add `lastEdit: { at, by }` (the newest of the entry's drafts in the layer and its parts' published
   versions, its creation when it has neither), `scheduledAt` (when the earliest scheduled changeset that changes it
   publishes) and `deleted` (true for a deleted entry). an asset's row carries `asset` (its blob field's file as
@@ -1226,8 +1225,7 @@ changeset's with `changeset`), drafts included, a page at a time. *As built*:
   changed them, else those last published;
   `mediaType` reads the shared draft's file, and
   `q` searches the shared draft document's title for such an entry when no changeset draft document exists. A title
-  sort reads those titles first in one statement and makes their keys in C# before the page's statement, so such an
-  entry sorts by the key of the title its row shows. Once the changeset holds a draft of the entry
+  sort goes by the title such an entry's row shows. Once the changeset holds a draft of the entry
   (`changesets.addEntry`, or a write there), the row is the changeset's own and `layer` is absent. `entries.search`,
   `sites.tree` and where used summarise such entries the same way (below). The admin marks them "Shared draft only"
   with **Add to changeset** ([13](13-admin.md#changesets)). Locale and status filters still read the changeset's view
@@ -1259,11 +1257,11 @@ changeset's with `changeset`), drafts included, a page at a time. *As built*:
   part an entry has, in two views: as the shared drafts have it, and as published (its status there, its title in the
   part's locale and in the locale the entry is summarised in, the entry's last edit). For one type, with or without `status`
   (`draft`, `published`, `changed`) and `locale`, a page is an index range read in the sort's order until the page is
-  full, so its cost is the page plus the rows it steps over, not the type's entries (about 1 ms a statement and 3 ms an operation at 100 000 entries, flat from 10 000). In a changeset's view
+  full, so its cost is the page plus the rows it steps over, not the type's entries. In a changeset's view
   (`changeset`) the entries the changeset doesn't touch are read from the published view the same way, and the
   changeset's own entries (its drafts, structural changes and draft documents, and the entries made in it) are walked
   with their sort keys computed as the changeset has them, so the cost is bounded by the page plus the changeset's
-  entries (about 2–3 ms a statement with 100 entries in it, 5–11 ms with 1 000). What the keys don't hold is checked on
+  entries. What the keys don't hold is checked on
   the rows walked: `site`, `q`, `editedBy`, `mediaType`, and `locale` for a type without variants (its site's
   locales); a filter that matches few of a type's entries steps over the rest. `scheduled` starts from the scheduled
   changesets' entries, so it costs those. Newest or oldest first walks the entries' creation index (`entries_created`)

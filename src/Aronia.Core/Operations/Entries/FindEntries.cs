@@ -10,11 +10,11 @@ using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
 
-[McpTool("find_entries", Assistant = true, Title = "Find entries", Description = "Find entries by type, site, a text in their title (drafts included), status (draft, published, changed, scheduled, deleted), locale, who last edited them (editedBy: me) or an asset's media type; newest first, or sorted by title or last edit. Returns summaries (id, title, status per locale, URL, last edit); with select, each summary also carries its fields as get_entry returns them. Page with cursor = next.")]
+[McpTool("find_entries", Assistant = true, Title = "Find entries", Description = "Find entries by type, site, words (q: all of them in the title, in any order and as parts of words, or in the searchable text as the search tool finds them; drafts included), status (draft, published, changed, scheduled, deleted), locale, who last edited them (editedBy: me) or an asset's media type; newest first, or sorted by title or last edit. Returns summaries (id, title, status per locale, URL, last edit); with select, each summary also carries its fields as get_entry returns them. Page with cursor = next.")]
 [Operation("entries.find", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "Find entries as the Authoring API sees them (drafts included): by type and site, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.")]
+    Summary = "Find entries as the Authoring API sees them (drafts included): by type and site, words in their title or searchable text, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.")]
 [HttpEndpoint("GET", "entries")]
-[OperationExample("Articles whose title mentions spring", """{ "type": ["article"], "q": "spring" }""")]
+[OperationExample("Articles with spring in their title or searchable text", """{ "type": ["article"], "q": "spring" }""")]
 [OperationExample("Everything in a site, 50 at a time", """{ "site": "main", "limit": 50 }""")]
 [OperationExample("Articles as a changeset has them", """{ "type": ["article"], "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("What I edited, most recent first", """{ "editedBy": "me", "sort": "-updatedAt" }""")]
@@ -31,7 +31,11 @@ public sealed record FindEntries : IOperation<EntryList>, IValidatableOperation
     /// <summary>Only entries of this site (shared entries have none).</summary>
     public string? Site { get; init; }
 
-    /// <summary>Text to look for in the entry's title (in any locale, published or drafted), case-insensitively.</summary>
+    /// <summary>
+    /// Words to find: an entry matches when one of its titles (in any locale, published or drafted) has them all, in any order, in any
+    /// case and as parts of words, or when <c>entries.search</c> finds it by them in its <c>[Searchable]</c> fields (up to 200 characters;
+    /// quoted phrases, <c>or</c> and <c>-word</c> as there; a new draft after the search indexer's interval). Deleted entries match by title alone.
+    /// </summary>
     public string? Q { get; init; }
 
     /// <summary>
@@ -276,14 +280,17 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
                 "Leave out 'select', or find entries that aren't deleted.", [new ProblemError("/select", "badInput", "select can't be used with deleted entries")]);
         }
         var selection = op.Select is null ? null : ParseSelect(ctx, op.Select, types);
-        var pattern = op.Q is { Length: > 0 } q ? "%" + Escape(q) + "%" : null;
+        var patterns = op.Q is { } q ? TitlePatterns(q) : [];
         var query = new EntryFindQuery(op.Changeset, limit + 1)
         {
             Types = types,
             SiteId = op.Site,
             ReadableSites = ctx.Actor.ReadableSites,
             Deleted = deleted,
-            TitlePatterns = pattern is null ? null : [pattern],
+            TitlePatterns = patterns.Count == 0 ? null : patterns,
+            EveryPattern = true,
+            // The search index has no deleted entries, and entries.search takes no longer text.
+            Words = patterns.Count > 0 && !deleted && op.Q!.Trim() is { Length: <= SearchEntries.MaxQuery } text ? (text, ctx.Schema.AllLocales) : null,
             Status = op.Status is EntryFindStatuses.Deleted ? null : op.Status,
             Locale = op.Locale,
             VariantTypes = [.. ctx.Schema.Types.Where(t => t.HasVariants).Select(t => t.Key)],
@@ -338,6 +345,29 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
         }
         var next = rows.Count > limit ? EncodeCursor(sort, descending, page[^1]) : null;
         return new EntryList(items, next);
+    }
+
+    /// <summary>
+    /// What a title must have to be found by <paramref name="q"/>: each of its words somewhere, and a quoted phrase in one piece, as
+    /// LIKE patterns. A word with a hyphen before it, which the search index reads as one to leave out, must begin where the title has a space. Nothing without words.
+    /// </summary>
+    private static List<string> TitlePatterns(string q)
+    {
+        var patterns = new List<string>();
+        var quoted = false;
+        foreach (var part in q.Split('"'))
+        {
+            foreach (var word in quoted ? [part.Trim()] : part.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (word.Length > 0)
+                {
+                    patterns.Add((!quoted && patterns.Count > 0 && word.Length > 1 && word[0] == '-' ? "% " : "%") + Escape(word) + "%");
+                }
+            }
+            quoted = !quoted;
+        }
+        // The longest first: the fewest titles have it, and the others are only looked for in those.
+        return [.. patterns.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(p => p.Length)];
     }
 
     /// <summary>
