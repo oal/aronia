@@ -69,6 +69,7 @@ internal static class PublishFinalization
         var published = ChangesetRules.Touch(ctx, changeset) with
         {
             State = ChangesetStates.Published,
+            PublishAt = null,
             PublishedAt = ctx.Now,
             ContentHash = hash,
             Failure = null,

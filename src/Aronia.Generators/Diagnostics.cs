@@ -207,6 +207,11 @@ internal static class Diagnostics
         "A constructor of '{0}' assigns the stored field '{1}.{2}', {3}, or add ARN0052 to NoWarn in the model project if a constructor value is meant",
         Model, DiagnosticSeverity.Warning, true);
 
+    public static readonly DiagnosticDescriptor TargetLanguageMisuse = new(
+        "ARN0053", "Target language mark doesn't apply",
+        "[RequiresTargetLanguage] doesn't apply to '{0}': {1}",
+        Model, DiagnosticSeverity.Error, true);
+
     public static readonly DiagnosticDescriptor MissingHandler = new(
         "ARN0101", "Operation has no handler", "The operation '{0}' ({1}) has no IOperationHandler implementation",
         Catalog, DiagnosticSeverity.Error, true);

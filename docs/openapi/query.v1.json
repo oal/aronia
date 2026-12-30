@@ -3130,6 +3130,7 @@
               "syncSource",
               "syncSourceChanged",
               "syncSourceUnavailable",
+              "targetLanguageMissing",
               "token",
               "tokenExpired",
               "tokenRevoked",
@@ -3239,6 +3240,11 @@
                 "locale": {
                   "type": "string",
                   "description": "Publishing's field problems: the variant's locale (none for a field of the invariant part)."
+                },
+                "target": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "The entry a reference problem points to: the target that must be live for requiredRefNotLive, or the target that must get the language for targetLanguageMissing."
                 }
               }
             }
@@ -3937,6 +3943,12 @@
             "reason": "requiredRefNotLive",
             "description": "A required reference points to an entry that won't be live.",
             "hint": "Publish the referenced entry first, or with it."
+          },
+          {
+            "code": "validation",
+            "reason": "targetLanguageMissing",
+            "description": "A reference marked [RequiresTargetLanguage] points to an entry with no variant in a language the publishing entry will be live in.",
+            "hint": "Add the language to the referenced entry (entries.addLocale), or point the reference to an entry that has it; the variant needn't be published."
           },
           {
             "code": "validation",

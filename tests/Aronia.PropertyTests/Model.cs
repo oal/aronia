@@ -5,9 +5,11 @@ namespace Aronia.PropertyTests;
 /// <c>linkedNote</c> entries, each with an invariant <c>target</c> required reference. A part has its invariant fields
 /// (<c>tagline</c>, the component list <c>sections</c>, <c>target</c>) and variants in <c>en</c> and <c>nb</c>
 /// (<c>heading</c>, required, and <c>summary</c>). The model covers the shared draft, changesets (forking, field-level
-/// merge, conflict markers, abandoning), publishing order, required fields and required references, unpublish (drafts
-/// stay based on the last published version), delete and restore, end times (rules 7 and 8, refused worker takedowns and
-/// their retry), and scheduled changesets as future published state (<c>breaksScheduled</c>, failing when due). Every
+/// merge, conflict markers, abandoning), publishing order, required fields and required references, the target-language
+/// mark on the target reference (each target needs a variant in every language the entry is live in, judged in the layer's
+/// published state and drafts), unpublish (drafts stay based on the last published version), delete and restore, end times
+/// (rules 7 and 8, refused worker takedowns and their retry), and scheduled changesets as future published state
+/// (<c>breaksScheduled</c>, failing when due). Every
 /// operation is "validate, then apply": it returns the problem reason Aronia must refuse with, or null. It knows nothing
 /// about storage; the runner checks Aronia agrees with it.
 /// </summary>
@@ -206,10 +208,10 @@ public sealed class NoteModel
 
     private const string Limited = "missingPermission";
 
-    /// <summary>Whether a changeset holds a foreign entry: a draft of one of its parts, or a recorded delete or restore.</summary>
+    /// <summary>Whether a changeset holds a foreign entry: a draft or end-time change of one of its parts, or a recorded delete or restore.</summary>
     private bool HoldsForeign(int slot) =>
-        Foreign.Any(e => Entries[e].Parts.Any(p => p.Changesets.ContainsKey(slot)) || Entries[e].DeletedIn.Contains(slot) || Entries[e].RestoredIn.Contains(slot)
-            || Entries[e].UnpublishedIn.Contains(slot));
+        Foreign.Any(e => Entries[e].Parts.Any(p => p.Changesets.ContainsKey(slot) || p.PublishUntilIn.ContainsKey(slot))
+            || Entries[e].DeletedIn.Contains(slot) || Entries[e].RestoredIn.Contains(slot) || Entries[e].UnpublishedIn.Contains(slot));
 
     // Edit leases (docs/spec/13-admin.md#edit-leases). Actor 0 is the writer (every write command is its); actor 1 is
     // another editor, who only takes, renews, takes over and releases leases on a variant (part 1 or 2) in a layer; actor 2
@@ -406,7 +408,10 @@ public sealed class NoteModel
     }
 
     /// <summary>The invariant part's required reference target of an entry, when published: a note index.</summary>
-    private int? TargetOf(int entry) => Entries[entry].Parts[0].Published?.GetValueOrDefault("target") is { } value ? int.Parse(value) : null;
+    private int? TargetOf(int entry) => TargetOf(this, entry);
+
+    private static int? TargetOf(NoteModel state, int entry) =>
+        state.Entries[entry].Parts[0].Published?.GetValueOrDefault("target") is { } value ? int.Parse(value) : null;
 
     /// <summary>Whether an entry is live in a language part (1: en, 2: nb) here.</summary>
     private bool LiveIn(int entry, int part) => !Entries[entry].Deleted && PublishedIn(entry, part) is not null;
@@ -465,6 +470,29 @@ public sealed class NoteModel
             if (LiveIn(entry, part) && !Available(target, part))
             {
                 return "requiredRefNotLive";
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// [RequiresTargetLanguage] on the target reference: in each language the entry is live in, the target must have a
+    /// variant in the published state or a shared draft (or, for a changeset, a variant the changeset adds, which its trial
+    /// state has applied as published). A deleted target passes.
+    /// </summary>
+    private static string? TargetLanguageProblem(NoteModel state, int entry)
+    {
+        var live = Enumerable.Range(1, 2).Where(part => state.LiveIn(entry, part)).ToList();
+        if (live.Count == 0 || TargetOf(state, entry) is not { } target || target == entry || state.Entries[target].Deleted)
+        {
+            return null;
+        }
+        foreach (var part in live)
+        {
+            var variant = state.Entries[target].Parts[part];
+            if (variant.Published is null && variant.Shared is null)
+            {
+                return "targetLanguageMissing";
             }
         }
         return null;
@@ -902,7 +930,7 @@ public sealed class NoteModel
     /// entry id order, or null. With <paramref name="timeline"/> the validation is the scheduled simulation at its
     /// <paramref name="at"/>: end times at or before it have ended their content there, so they aren't live for the checks.
     /// </summary>
-    public string? ValidateChangeset(int slot, int? at = null, bool timeline = false)
+    public string? ValidateChangeset(int slot, int? at = null, bool timeline = false, NoteModel? beforeDue = null)
     {
         var publishAt = at ?? Now;
         var trial = Clone();
@@ -927,7 +955,10 @@ public sealed class NoteModel
             {
                 return problem;
             }
-            var wasLive = Enumerable.Range(1, 2).Any(part => LiveIn(entry, part));
+            // At a due moment the state may already have lost the entry's last variant to an end time that a live
+            // referrer refuses; a changeset that takes the entry down on the stored state still can't.
+            var wasLive = Enumerable.Range(1, 2).Any(part => LiveIn(entry, part))
+                || (beforeDue is not null && Enumerable.Range(1, 2).Any(part => beforeDue.LiveIn(entry, part)));
             if (wasLive && !Enumerable.Range(1, 2).Any(part => trial.LiveIn(entry, part)) && trial.ReferrerProblem(trial, entry) is { } lost)
             {
                 return lost;
@@ -935,6 +966,11 @@ public sealed class NoteModel
             if (trial.RequiredReferenceProblem(entry) is { } required)
             {
                 return required;
+            }
+            if (ChangesetPending(entry, slot).Count > 0 && TargetLanguageProblem(trial, entry) is { } targetLanguage)
+            {
+                AddCount(targetLanguage);
+                return targetLanguage;
             }
             foreach (var part in Enumerable.Range(0, 3))
             {
@@ -1235,11 +1271,20 @@ public sealed class NoteModel
             return false;
         }
         var restored = false;
-        if (Entries[target].Parts[0].Published is null && due.Contains((target, 0)))
+        if (due.Contains((target, 0)) && original.Parts[0].Published is not null)
         {
-            Entries[target].Parts[0] = original.Parts[0].Clone();
-            refused[(target, 0)] = "referenced";
-            restored = true;
+            if (Entries[target].Parts[0].Published is null)
+            {
+                Entries[target].Parts[0] = original.Parts[0].Clone();
+                refused[(target, 0)] = "referenced";
+                restored = true;
+            }
+            else
+            {
+                // A changeset published the part at the same moment while content still needs the entry: the old end
+                // time still stands, so the changeset fails publishUntilPassed as the publisher does.
+                KeepEnd(Entries[target].Parts[0], original.Parts[0]);
+            }
         }
         if (!chain.Any(i => Entries[target].Parts[i].Published is not null))
         {
@@ -1254,7 +1299,25 @@ public sealed class NoteModel
                 }
             }
         }
+        else
+        {
+            foreach (var i in chain.Where(i => due.Contains((target, i))))
+            {
+                KeepEnd(Entries[target].Parts[i], original.Parts[i]);
+            }
+        }
         return restored;
+
+        static void KeepEnd(Part current, Part original)
+        {
+            if (current.Published is not null && current.PublishUntil is null && original.PublishUntil is { } until)
+            {
+                current.PublishUntil = until;
+                current.PublishUntilFailure = original.PublishUntilFailure;
+                current.PublishUntilAttempts = original.PublishUntilAttempts;
+                current.PublishUntilRetryAt = original.PublishUntilRetryAt;
+            }
+        }
     }
 
     private static int BackoffSeconds(int attempts) => Math.Min(3600, 30 * (1 << Math.Min(10, Math.Max(0, attempts - 1))));
@@ -1285,9 +1348,9 @@ public sealed class NoteModel
                 {
                     continue;
                 }
-                foreach (var part in Entries[e].Parts)
+                for (var i = 0; i < Entries[e].Parts.Length; i++)
                 {
-                    if (DueMoment(part, now) is { } moment && moment <= now && moment > last)
+                    if (!refusedAt.ContainsKey((e, i)) && DueMoment(Entries[e].Parts[i], now) is { } moment && moment <= now && moment > last)
                     {
                         candidates.Add(moment);
                     }
@@ -1326,8 +1389,12 @@ public sealed class NoteModel
 
     private void ProcessMoment(int moment, int now, Dictionary<(int Entry, int Part), string> refusedAt)
     {
-        var rawRows = DueRowsAt(moment, now);
         var slots = Enumerable.Range(0, Slots.Length).Where(s => Slots[s].State == SlotState.Scheduled && Slots[s].DueTime == moment).OrderBy(s => s).ToList();
+        // A part refused earlier in this run stays up at later moments with no changeset due, so its past end time is
+        // still seen. A changeset due at the moment considers all due parts again, as the worker's joint moment does.
+        var rawRows = DueRowsAt(moment, now)
+            .Where(row => slots.Count > 0 || !refusedAt.ContainsKey((row.Entry, Array.IndexOf(PartLocales, row.Locale))))
+            .ToList();
         var allDue = ExpandDueRows(rawRows);
         var dueEntries = allDue.Select(k => k.Entry).Distinct().ToList();
         if (dueEntries.Count > 1)
@@ -1371,7 +1438,7 @@ public sealed class NoteModel
                     continue;
                 }
                 var touched = Enumerable.Range(0, Entries.Length).Where(e => work.ChangesetTouches(e, slot)).ToList();
-                if (work.ValidateChangeset(slot, moment) is null)
+                if (work.ValidateChangeset(slot, moment, beforeDue: original) is null)
                 {
                     work.ApplyChangeset(slot);
                     succeeded.Add(slot);
@@ -1511,7 +1578,7 @@ public sealed class NoteModel
             part.PublishUntilAttempts = 0;
             part.PublishUntilRetryAt = null;
         }
-        var problem = CheckPublishedChange(after, entry, until is not null ? 0 : null, until);
+        var problem = CheckPublishedChange(after, entry, until is not null ? 0 : null, until, publishing: pending.Count > 0);
         if (problem is not null)
         {
             AddCount(problem);
@@ -1533,12 +1600,16 @@ public sealed class NoteModel
         return null;
     }
 
-    /// <summary>Rules 7 and 8 for a change applied now: required references, the time set at its moment, then end relations.</summary>
-    private string? CheckPublishedChange(NoteModel after, int entry, int? timePart, int? time)
+    /// <summary>Rules 7 and 8 for a change applied now: required references, the target-language mark when parts publish, the time set at its moment, then end relations.</summary>
+    private string? CheckPublishedChange(NoteModel after, int entry, int? timePart, int? time, bool publishing = false)
     {
         if (after.RequiredReferenceProblem(entry) is { } required)
         {
             return required;
+        }
+        if (publishing && TargetLanguageProblem(after, entry) is { } targetLanguage)
+        {
+            return targetLanguage;
         }
         if (timePart is { } part && time is { } at && after.EndSetProblem(entry, part, at) is { } endSet)
         {
@@ -1718,6 +1789,7 @@ public sealed class NoteModel
             "publishUntilConflict" => "rule8PublishUntilConflict",
             "breaksScheduled" => "breaksScheduled",
             "requiredRefNotLive" => "requiredRefNotLive",
+            "targetLanguageMissing" => "targetLanguageMissing",
             "publishUntilPassed" => "publishUntilPassed",
             _ => null,
         };
@@ -2001,6 +2073,191 @@ public sealed class NoteModel
         }
         Slots[slot].State = SlotState.Open;
         return null;
+    }
+
+    /// <summary>One entry part taken in by changesets.updateScheduled.</summary>
+    public sealed record UpdateScheduledTaken(int Entry, int Part, IReadOnlyList<string> Fields, IReadOnlyList<string> Replaced);
+
+    /// <summary>The refusal (or null) and the entry parts taken in.</summary>
+    public sealed record UpdateScheduledOutcome(string? Reason, IReadOnlyList<UpdateScheduledTaken> Taken);
+
+    /// <summary>
+    /// changesets.updateScheduled: the shared drafts of the selected entries that differ enter the changeset (shared
+    /// changed fields winning) for the languages the changeset already has, or the named locales, and leave the shared
+    /// drafts; the changeset is validated as scheduling at the same time validates it, and its time stays. Returns what
+    /// was taken and which fields replaced a changed value of the changeset's.
+    /// </summary>
+    public UpdateScheduledOutcome UpdateScheduled(int slot, int? entry, IReadOnlyList<string>? locales = null)
+    {
+        UpdateScheduledOutcome Fail(string reason) => new(reason, []);
+        if (Slots[slot].State != SlotState.Scheduled)
+        {
+            return Fail("changesetNotOpen");
+        }
+        if (Slots[slot].DueTime <= Now)
+        {
+            return Fail("badInput");
+        }
+        if (locales is { Count: 0 })
+        {
+            return Fail("badInput");
+        }
+        var inChangeset = Enumerable.Range(0, Entries.Length).Where(e => ChangesetTouches(e, slot)).ToList();
+        List<int> selected;
+        if (entry is { } one)
+        {
+            if (!inChangeset.Contains(one))
+            {
+                return Fail("badInput");
+            }
+            selected = [one];
+        }
+        else
+        {
+            selected = inChangeset;
+        }
+        if (HoldsForeign(slot))
+        {
+            return Fail(Limited);
+        }
+        HashSet<int>? requested = null;
+        if (locales is not null)
+        {
+            requested = [];
+            foreach (var locale in locales)
+            {
+                if (locale == "invariant")
+                {
+                    requested.Add(0);
+                }
+                else if (Array.IndexOf(Locales, locale) is var index and >= 0)
+                {
+                    requested.Add(index + 1);
+                }
+                else
+                {
+                    return Fail("badInput");
+                }
+            }
+        }
+        var takes = new List<(int Entry, int Part, Draft Merged, List<string> Taken, List<string> Replaced)>();
+        foreach (var e in selected)
+        {
+            foreach (var part in new[] { 0, 1, 2 })
+            {
+                var p = Entries[e].Parts[part];
+                var shared = p.Shared;
+                if (shared is null || (shared.Changed.Count == 0 && shared.Conflicts.Count == 0))
+                {
+                    continue;
+                }
+                var cs = p.Changesets.GetValueOrDefault(slot);
+                var allowed = requested is not null ? requested.Contains(part) : cs is not null;
+                if (allowed && (shared.Conflicts.Count > 0 || (cs is not null && cs.Conflicts.Count > 0)))
+                {
+                    return Fail("fieldConflict");
+                }
+                var merged = cs is null ? shared.Clone() : cs.Clone();
+                if (cs is not null)
+                {
+                    foreach (var (field, value) in shared.Changed)
+                    {
+                        merged.Changed[field] = value;
+                    }
+                }
+                var before = View(e, part, slot);
+                var differs = merged.Changed.Any(pair => before.GetValueOrDefault(pair.Key) != pair.Value);
+                if (!differs && shared.Conflicts.Count == 0)
+                {
+                    continue;
+                }
+                if (Entries[e].DeletedIn.Contains(slot) || Entries[e].UnpublishedIn.Contains(slot))
+                {
+                    if (entry is not null)
+                    {
+                        return Fail("badInput");
+                    }
+                    continue;
+                }
+                if (!allowed || !differs)
+                {
+                    continue;
+                }
+                var taken = FieldsOf(part).Where(f => shared.Changed.ContainsKey(f) && before.GetValueOrDefault(f) != merged.Changed.GetValueOrDefault(f)).ToList();
+                var replaced = cs is null ? [] : taken.Where(f => cs.Changed.ContainsKey(f)).ToList();
+                takes.Add((e, part, merged, taken, replaced));
+            }
+        }
+        if (takes.Count == 0)
+        {
+            return new UpdateScheduledOutcome(null, []);
+        }
+        foreach (var (e, part, _, _, _) in takes)
+        {
+            Wrote(e, part, null);
+            Wrote(e, part, slot);
+        }
+        if (Blocking && _writes is not null && _writes.Any(LeasedByOther))
+        {
+            return Fail("draftLeased");
+        }
+        var after = Clone();
+        foreach (var (e, part, merged, _, _) in takes)
+        {
+            var p = after.Entries[e].Parts[part];
+            p.Changesets[slot] = merged.Clone();
+            p.Shared = p.Published is null ? new Draft() : null;
+        }
+        var dueTime = after.Slots[slot].DueTime;
+        NoteModel Timeline(NoteModel source)
+        {
+            var future = source.Clone();
+            foreach (var earlier in source.ScheduledInOrder().TakeWhile(s => s != slot))
+            {
+                future.EndTimesAt(future.Slots[earlier].DueTime, earlier);
+                if (future.ValidateChangeset(earlier, future.Slots[earlier].DueTime, timeline: true) is null)
+                {
+                    future.ApplyChangeset(earlier);
+                }
+            }
+            future.EndTimesAt(dueTime, slot);
+            return future;
+        }
+        var oldFuture = Timeline(this);
+        var future = Timeline(after);
+        foreach (var e in future.Entries)
+        {
+            foreach (var part in e.Parts)
+            {
+                if (part.PublishUntilIn.TryGetValue(slot, out var until) && until is { } at && at <= dueTime)
+                {
+                    return Fail("badInput");
+                }
+            }
+        }
+        if (future.ValidateChangeset(slot, dueTime, timeline: true) is { } problem)
+        {
+            return Fail(problem);
+        }
+        var with = future.Clone();
+        with.ApplyChangeset(slot);
+        var without = oldFuture.Clone();
+        if (oldFuture.ValidateChangeset(slot, dueTime, timeline: true) is null)
+        {
+            without.ApplyChangeset(slot);
+        }
+        var later = after.ScheduledInOrder().SkipWhile(s => s != slot).Skip(1).ToList();
+        if (later.Count > 0 && Guard(later, with, without) is { } broken)
+        {
+            return Fail(broken);
+        }
+        foreach (var (e, part, merged, _, _) in takes)
+        {
+            var p = Entries[e].Parts[part];
+            p.Changesets[slot] = merged;
+            p.Shared = p.Published is null ? new Draft() : null;
+        }
+        return new UpdateScheduledOutcome(null, [.. takes.Select(t => new UpdateScheduledTaken(t.Entry, t.Part, t.Taken, t.Replaced))]);
     }
 
     /// <summary>The worker: all due work at or before the advanced clock, moments in time order.</summary>
