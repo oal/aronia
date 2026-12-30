@@ -703,12 +703,12 @@ internal sealed class MatchedModel
         }
         var deBase = new FieldsModel();
         var enBase = Published[En];
-        var enChanged = HasCarriage(enBase.Inputs, source.Inputs);
         var deChanged = HasCarriage(deBase.Inputs, target.Inputs);
-        if (enChanged)
+        var mergedDe = MergeEnteringDiff(target.Inputs, enBase.Inputs, source.Inputs);
+        if (!SameInputs(target.Inputs, mergedDe))
         {
             var deUpdated = target.Clone();
-            deUpdated.Inputs = CarryInputs(enBase.Inputs, source.Inputs, target.Inputs);
+            deUpdated.Inputs = mergedDe;
             Store(true, De, deUpdated);
         }
         if (deChanged)
@@ -722,7 +722,7 @@ internal sealed class MatchedModel
                     outcome.Reason = "draftLeased";
                     return;
                 }
-                if (leased)
+                if (leased && !outcome.OtherLocales.Contains(LocaleCodes[En]))
                 {
                     outcome.LeasedBy++;
                 }
@@ -736,6 +736,24 @@ internal sealed class MatchedModel
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Applies the changeset language's difference from its base onto the entering draft, keeping the entering
+    /// draft's own item structure where the changeset changed nothing.
+    /// </summary>
+    private static List<InputModel> MergeEnteringDiff(List<InputModel> target, List<InputModel> baseList, List<InputModel> source)
+    {
+        var union = CarryInputs(baseList, source, [.. target.Select(i => i.Clone())]);
+        union = CarryInputs([], target.Select(i => i.Clone()).ToList(), union);
+        foreach (var old in baseList)
+        {
+            if (source.All(i => i.Key != old.Key))
+            {
+                union.RemoveAll(i => i.Key == old.Key);
+            }
+        }
+        return union;
     }
 
     private void RunLease(LeaseCommand command, MatchedOutcome outcome)
@@ -1593,7 +1611,7 @@ internal sealed class MatchedModel
         }
         if (beforeW is null)
         {
-            return new DetailModel(afterW.Value, null);
+            return new DetailModel(afterW.Value, other?.Text);
         }
         if (other is null)
         {

@@ -331,6 +331,11 @@ internal static class MatchedWrites
             return (loaded, []);
         }
         var states = drafted.ToDictionary(p => p.Locale, p => (Part: p, Base: p.BaseFields, Current: p.CurrentFields), StringComparer.Ordinal);
+        // The canonical language is the first entered drafted one, else the first drafted: its invariants
+        // and order lead the union, and the other drafts' item differences apply to it.
+        var canonical = drafted.Select(p => p.Locale).FirstOrDefault(enteredSet.Contains) ?? drafted[0].Locale;
+        var ordered = drafted.Select(p => p.Locale).Where(l => l != canonical).OrderBy(l => enteredSet.Contains(l) ? 1 : 0).ThenBy(l => l, StringComparer.Ordinal).ToList();
+        ordered.Add(canonical);
         var changedList = new List<OtherLocale>();
         foreach (var targetPart in drafted)
         {
@@ -338,17 +343,17 @@ internal static class MatchedWrites
             var targetBefore = targetPart.CurrentFields;
             var targetAfter = (JsonObject)targetBefore.DeepClone();
             var changedFields = new List<string>();
-            var lostFields = new List<string>();
-            var sources = drafted.Select(p => p.Locale)
-                .Where(l => l != targetLocale)
-                .OrderBy(l => enteredSet.Contains(l) ? 1 : 0)
-                .ThenBy(l => l, StringComparer.Ordinal)
-                .ToList();
-            foreach (var sourceLocale in sources)
+            foreach (var field in fields)
             {
-                var source = states[sourceLocale];
-                foreach (var field in fields)
+                // The union of every drafted language's current items, led by the canonical language.
+                var unionList = states[canonical].Current[field.Key] is JsonArray canonicalList
+                    ? (JsonArray)canonicalList.DeepClone()
+                    : new JsonArray();
+                // First the other drafted languages' differences from their bases,
+                // then the canonical one's, so its invariant changes win.
+                foreach (var sourceLocale in ordered)
                 {
+                    var source = states[sourceLocale];
                     var oldList = source.Base[field.Key] as JsonArray;
                     var newList = source.Current[field.Key] as JsonArray;
                     if (JsonNode.DeepEquals(oldList, newList) ||
@@ -356,26 +361,59 @@ internal static class MatchedWrites
                     {
                         continue;
                     }
-                    var carried = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, oldList, newList, targetAfter[field.Key] as JsonArray);
-                    if (!carried.Changed)
+                    unionList = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, oldList, newList, unionList).List;
+                }
+                // Keys only another drafted language has (unchanged from its base) join the union too.
+                var present = MatchedLists.IndexItems(ctx.Schema, field, MatchedContext.Entry, unionList).Keys.ToHashSet(StringComparer.Ordinal);
+                foreach (var locale in drafted.Select(p => p.Locale))
+                {
+                    if (states[locale].Current[field.Key] is not JsonArray list)
                     {
                         continue;
                     }
-                    targetAfter[field.Key] = carried.List;
-                    if (!changedFields.Contains(field.Key, StringComparer.Ordinal))
+                    foreach (var node in list)
                     {
-                        changedFields.Add(field.Key);
+                        if (node is JsonObject item && item["key"] is JsonValue keyValue &&
+                            keyValue.GetValueKind() == System.Text.Json.JsonValueKind.String &&
+                            keyValue.GetValue<string>() is { } key && present.Add(key))
+                        {
+                            unionList.Add(item.DeepClone());
+                        }
                     }
-                    if (carried.OtherLostTexts && !lostFields.Contains(field.Key, StringComparer.Ordinal))
+                }
+                // A key any drafted language removed from its base is removed from every language: removal wins.
+                var removed = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var state in states.Values)
+                {
+                    var baseKeys = MatchedLists.IndexItems(ctx.Schema, field, MatchedContext.Entry, state.Base[field.Key] as JsonArray);
+                    var currentKeys = MatchedLists.IndexItems(ctx.Schema, field, MatchedContext.Entry, state.Current[field.Key] as JsonArray);
+                    foreach (var key in baseKeys.Keys)
                     {
-                        lostFields.Add(field.Key);
+                        if (!currentKeys.ContainsKey(key))
+                        {
+                            removed.Add(key);
+                        }
                     }
+                }
+                if (removed.Count > 0)
+                {
+                    unionList = (MatchedLists.PruneKeys(ctx.Schema, field, MatchedContext.Entry, unionList, removed.Contains) as JsonArray) ?? unionList;
+                }
+                var targetAfterList = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry,
+                    targetBefore[field.Key] as JsonArray, unionList, targetBefore[field.Key] as JsonArray).List;
+                if (!JsonNode.DeepEquals(targetBefore[field.Key] as JsonArray, targetAfterList))
+                {
+                    targetAfter[field.Key] = targetAfterList;
+                    changedFields.Add(field.Key);
                 }
             }
             if (changedFields.Count == 0)
             {
                 continue;
             }
+            var lostFields = fields.Where(f => changedFields.Contains(f.Key, StringComparer.Ordinal) &&
+                MatchedLists.FindLostTexts(ctx.Schema, f, MatchedContext.Entry, targetBefore[f.Key] as JsonArray, targetAfter[f.Key] as JsonArray))
+                .Select(f => f.Key).ToList();
             if (ComponentKeys.FindDuplicate(ctx.Schema, type.Variant, targetAfter) is { } duplicate)
             {
                 throw Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid",

@@ -241,11 +241,9 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         {
             var carryContext = matched ?? new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx);
             carryPlan = carryContext.Plan(locale, writerBefore, outcome.Snapshot, TouchedFields(type, op).Select(f => f.Key).ToHashSet(StringComparer.Ordinal));
-            // A language forked into a changeset by this write takes the item structure of the changeset's other
-            // languages, keeping its own texts (rule 4 and rule 13's changeset side).
-            var entering = loaded.Variant(locale);
-            if (target.Changeset is not null && type.HasVariants && locale is not null && !ctx.MatchedCarryDisabled
-                && (entering is null || entering is { Draft: null, Published: null, SharedDraft: not null }))
+            // Keep a changeset's drafted matched lists alike: an entering draft is an edit and carries its own
+            // difference, and each draft aligns only with what the other drafted languages changed.
+            if (target.Changeset is not null && type.HasVariants && locale is not null && !ctx.MatchedCarryDisabled)
             {
                 carryPlan = carryPlan with { Entered = [locale] };
             }
