@@ -28,6 +28,8 @@
   and a batch, a GraphQL request and a `SiteReader` give all their reads the same one. A cache of something worked out from a schema is keyed by it
   (`SiteReaders.ModelOf`). A new worker loop takes new work only while `SchemaRegistry.AcceptsWork`, and leaves what it holds for another host when that
   ends; what it makes for every host from documents goes by `SchemaView.StoredSchema`. `RunningHostTests` (two hosts with two models) and `OlderSiteHostTests` hold it.
+- A background loop is a `WorkerLoop` (`Hosting/`): give it the pass, the guard, the interval and the wake channel, and never write the wait or the failure handling again. `SchemaFollowService`
+  (waits before its pass, says a refusal once) and the statistics module's loops (log a failure's kind only, flush on stop) are apart on purpose. `WorkerLoopTests` hold it.
 - An event's `tx_id` is its server's. After a restore on another one, `MovedEventLog` (in the migrator, at startup) numbers the log again
   ([ADR 0022](../../docs/adr/0022-event-consumers-read-in-transaction-order.md#another-servers-ids-413)). A new column that stores a transaction id or an event cursor joins its statement, and a
   cursor given to someone outside is checked with `IEventLog.KnowsAsync` when it comes back. `MovedServerTests` move a real dump between two servers.

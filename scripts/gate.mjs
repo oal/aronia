@@ -49,7 +49,7 @@ function parseArgs(argv) {
   return o;
 }
 const usage = `Usage: scripts/gate.sh [options]
-Without an option it is the quick check, which every branch passes before its review.
+Without an option it is the quick check, for a batch of approved branches after a fix. A branch before its review needs no gate.
   --quick           the quick check: build, unit tests, the suites on SQLite and pnpm test, by the files changed against
                     origin/main (the merge base); no E2E scripts and no timing tests
   --full            the full gate, once for approved branches merged together in a gate/<name> branch: every suite on both

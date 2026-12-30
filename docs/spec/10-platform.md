@@ -436,7 +436,8 @@ A small scheduler kept in the database, with no external dependency.
   production started on a laptop never empties a recycle bin or sends emails. Local copies need the scheduler off for exactly this reason.
 - As built (M6-A): schedules are five-field cron in UTC (`*`, lists, ranges, steps) or intervals (`30s`, `5m`, `2h`,
   `1d`). The jobs loop (the worker role's `JobService`, with `Aronia:Jobs:Enabled`, default on) turns every
-  `Aronia:Jobs:Interval` (default 15 s), when a run is queued, or when a running run ends. Each turn moves each due
+  `Aronia:Jobs:Interval` (default 15 s), when a run is queued, or when a running run ends. After a failed turn, or one
+  that finds a run whose outcome couldn't be written, only the interval counts. Each turn moves each due
   job's `jobs.next_run_at` to its next time with one conditional update (so one replica takes each slot and queues
   the run), then claims queued runs with `FOR UPDATE SKIP LOCKED` while a slot is free, without waiting for the runs it
   started, up to `Aronia:Jobs:MaxConcurrent` (default 4) in the whole process. Each job runs on the thread pool, so

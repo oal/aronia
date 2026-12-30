@@ -2617,6 +2617,62 @@ public sealed class PlanExportFidelityTests
         }
     }
 
+    [Theory]
+    [InlineData("inline")]
+    [InlineData("file")]
+    [InlineData("html")]
+    [InlineData("plain")]
+    [InlineData("bold")]
+    [InlineData("link-title")]
+    [InlineData("component")]
+    public async Task Rich_text_with_preview_marks_keeps_the_plans_text_byte_for_byte(string form)
+    {
+        await using var source = await SampleHost.StartAsync<RichNoteModel>();
+        await using var target = await SampleHost.StartAsync<RichNoteModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var mark = Aronia.Content.Stega.Encode("00000000-0000-0000-0000-000000000001:en:body");
+        string Marked(string text) => text + mark;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        var fileText = $"Hello {Marked("world")}\n";
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "body.md"), fileText, Ct);
+        var body = form switch
+        {
+            "inline" => new JsonObject { ["$markdown"] = $"Hello {Marked("world")}" },
+            "file" => new JsonObject { ["$markdown"] = "@texts/body.md" },
+            "html" => new JsonObject { ["$html"] = $"<p>Hello {Marked("world")}</p>" },
+            "plain" => new JsonObject
+            {
+                ["type"] = "doc",
+                ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+                ["content"] = new JsonArray(new JsonObject
+                {
+                    ["type"] = "paragraph",
+                    ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = $"Hello {Marked("world")}" }),
+                }),
+            },
+            "bold" => new JsonObject { ["$markdown"] = $"Hello **{Marked("bold")}** and **bold**{mark}" },
+            "link-title" => new JsonObject { ["$markdown"] = $"[text](https://example.org \"title{mark}\")" },
+            "component" => new JsonObject { ["$markdown"] = $":::quote{{#q1 text=\"Hello {Marked("note")}\"}}\nHello {Marked("body")}\n:::" },
+            _ => throw new ArgumentOutOfRangeException(nameof(form)),
+        };
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: article\n    key: art\n    site: main\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02, body: " + body.ToJsonString() + " }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var before = await File.ReadAllTextAsync(plan, Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        Assert.Equal(fileText, await File.ReadAllTextAsync(Path.Combine(folder, "texts", "body.md"), Ct));
+        await NothingChangesAsync(cli, plan);
+        var (to, _) = await SessionAsync(target);
+        using var toSession = to;
+        await ApplyAndPublishAsync(to, plan);
+        Assert.Equal((await GetAsync(cli, Id("art")))["fields"]!.ToJsonString(), (await GetAsync(to, Id("art")))["fields"]!.ToJsonString());
+    }
+
     private sealed class RefusingAliasReads(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

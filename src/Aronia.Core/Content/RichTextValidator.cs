@@ -195,7 +195,7 @@ public static class RichTextValidator
     /// Markdown's conversion) and is normalised in place and returned rather than copied.
     /// </summary>
     internal static JsonNode Validate(string fieldKey, JsonNode value, string basePath, Action<JsonObject, string>? internalLink, Func<JsonObject, string, JsonObject>? component,
-        RichTextBudget budget, bool copy)
+        RichTextBudget budget, bool copy, string? budgetPointer = null)
     {
         if (value is not JsonObject original)
         {
@@ -204,7 +204,7 @@ public static class RichTextValidator
         var (deep, nodes) = Measure(original, basePath, budget.Remaining);
         if (nodes > budget.Remaining)
         {
-            throw budget.Exceeded(fieldKey, basePath);
+            throw budget.Exceeded(fieldKey, budgetPointer ?? basePath);
         }
         if (deep is not null)
         {
@@ -223,7 +223,7 @@ public static class RichTextValidator
         {
             throw Invalid(fieldKey, basePath, "takes HTML only as { \"$html\": \"…\" } with nothing beside it; otherwise send the ProseMirror-shaped document");
         }
-        if ((string?)doc["type"] != "doc")
+        if (RichTextMarks.TypeOf(doc) != "doc")
         {
             throw Invalid(fieldKey, basePath + "/type", "must have \"type\": \"doc\" at the top");
         }
@@ -238,7 +238,7 @@ public static class RichTextValidator
         {
             for (var i = 0; i < blocks.Count; i++)
             {
-                if (blocks[i] is JsonObject node && (string?)node["type"] == "component")
+                if (blocks[i] is JsonObject node && RichTextMarks.TypeOf(node) == "component")
                 {
                     if (component is null)
                     {
@@ -256,9 +256,6 @@ public static class RichTextValidator
         return doc;
     }
 
-    /// <summary>The nodes that come with their parents, whatever a field allows.</summary>
-    private static readonly HashSet<string> ImpliedNodes = ["text", "listItem", "tableRow", "tableHeader", "tableCell", "component"];
-
     /// <summary>
     /// Refuses nodes and marks a field doesn't allow (<c>[RichText(Allow = …)]</c>), with a pointer to the first one.
     /// Returns the document unchanged.
@@ -271,83 +268,10 @@ public static class RichTextValidator
     /// <see cref="CheckAllowed"/> refuses in a write and <see cref="FieldValues.Check"/> in a publish. Component nodes aren't
     /// looked at: which types a field takes is <see cref="FieldValues.DisallowedComponent"/>'s.
     /// </summary>
-    internal static (string Path, string Message)? FindDisallowed(Schema.FieldSchema field, JsonNode doc, string basePath)
-    {
-        if (field.Manifest.Allow is not { } allow || Allowed(doc))
-        {
-            return null;
-        }
-        // Something isn't allowed: the same walk with pointers finds it.
-        return Walk(doc, basePath);
-
-        bool AllowedNode(string type) => type == "doc" || ImpliedNodes.Contains(type) || allow.Nodes.Contains(type);
-
-        bool Allowed(JsonNode? node)
-        {
-            if (node is not JsonObject obj)
-            {
-                return true;
-            }
-            if ((string?)obj["type"] is { } type && !AllowedNode(type))
-            {
-                return false;
-            }
-            if (obj["marks"] is JsonArray marks)
-            {
-                for (var i = 0; i < marks.Count; i++)
-                {
-                    if ((string?)marks[i]?["type"] is { } mark && !allow.Marks.Contains(mark))
-                    {
-                        return false;
-                    }
-                }
-            }
-            if (obj["content"] is JsonArray content)
-            {
-                for (var i = 0; i < content.Count; i++)
-                {
-                    if (!Allowed(content[i]))
-                    {
-                        return false;
-                    }
-                }
-            }
-            return true;
-        }
-
-        (string Path, string Message)? Walk(JsonNode? node, string path)
-        {
-            if (node is not JsonObject obj)
-            {
-                return null;
-            }
-            if ((string?)obj["type"] is { } type && !AllowedNode(type))
-            {
-                return (path, $"can't contain '{type}' nodes; the field allows {(allow.Nodes.Count == 0 ? "no block nodes" : string.Join(", ", allow.Nodes))}");
-            }
-            if (obj["marks"] is JsonArray marks)
-            {
-                for (var i = 0; i < marks.Count; i++)
-                {
-                    if ((string?)marks[i]?["type"] is { } mark && !allow.Marks.Contains(mark))
-                    {
-                        return ($"{path}/marks/{i}", $"can't contain '{mark}' marks; the field allows {(allow.Marks.Count == 0 ? "no marks" : string.Join(", ", allow.Marks))}");
-                    }
-                }
-            }
-            if (obj["content"] is JsonArray content)
-            {
-                for (var i = 0; i < content.Count; i++)
-                {
-                    if (Walk(content[i], $"{path}/content/{i}") is { } found)
-                    {
-                        return found;
-                    }
-                }
-            }
-            return null;
-        }
-    }
+    internal static (string Path, string Message)? FindDisallowed(Schema.FieldSchema field, JsonNode doc, string basePath) =>
+        field.Manifest.Allow is { } allow
+            ? RichTextAllowed.FindDisallowed(doc, allow.Nodes, allow.Marks, basePath)
+            : null;
 
     /// <summary>Whether a string anywhere in <paramref name="node"/> holds U+0000 (<see cref="FindNul"/> then says where).</summary>
     private static bool HasNul(JsonNode? node)
@@ -456,11 +380,7 @@ public static class RichTextValidator
         {
             CheckKeys(fieldKey, path, obj, TextKeys);
             // Stega marks (07) brought along from the preview pane are dropped, never stored (the node is the copy's).
-            if (obj["text"] is JsonValue marked && marked.GetValueKind() == JsonValueKind.String && marked.GetValue<string>() is var raw &&
-                raw.Contains(Stega.Delimiter, StringComparison.Ordinal))
-            {
-                obj["text"] = Stega.Unmark(raw);
-            }
+            RichTextMarks.UnmarkText(obj);
             if (obj["text"] is not JsonValue text || text.GetValueKind() != JsonValueKind.String || text.GetValue<string>().Length == 0)
             {
                 throw Invalid(fieldKey, path.With("/text"), "has a text node without text (text nodes must not be empty)");
@@ -498,7 +418,7 @@ public static class RichTextValidator
         {
             throw Invalid(fieldKey, path.With("/content"), "must be a list of nodes");
         }
-        DropMarkOnlyText(items);
+        RichTextMarks.DropMarkOnlyText(items);
         if (atLeastOne && items.Count == 0)
         {
             throw Invalid(fieldKey, path.With("/content"), $"needs at least one {Describe(expected)}");
@@ -511,45 +431,6 @@ public static class RichTextValidator
             path.Pop();
         }
         path.Pop();
-    }
-
-    /// <summary>
-    /// Text nodes that held nothing but stega marks (07) brought along from the preview pane (<c>**Kari**</c> followed by
-    /// a mark is a bold text and a text of only the mark) are dropped rather than refused as empty, and the neighbours
-    /// they stood between are joined when they carry the same marks. A text node that was empty to begin with is left
-    /// for <see cref="CheckNode"/> to refuse. Free for content without U+2064.
-    /// </summary>
-    private static void DropMarkOnlyText(JsonArray items)
-    {
-        for (var i = 0; i < items.Count; i++)
-        {
-            if (items[i] is not JsonObject node || (string?)node["type"] != "text" || node["text"] is not JsonValue value ||
-                value.GetValueKind() != JsonValueKind.String || value.GetValue<string>() is not { Length: > 0 } raw ||
-                !raw.Contains(Stega.Delimiter, StringComparison.Ordinal) || Stega.Unmark(raw).Length > 0)
-            {
-                continue;
-            }
-            items.RemoveAt(i);
-            if (i > 0 && i < items.Count && items[i - 1] is JsonObject before && items[i] is JsonObject after && Joinable(before, after))
-            {
-                before["text"] = (string?)before["text"] + (string?)after["text"];
-                items.RemoveAt(i);
-            }
-            i--;
-        }
-    }
-
-    /// <summary>Two text nodes with the same marks (none, or equal lists), which read as one.</summary>
-    private static bool Joinable(JsonObject a, JsonObject b)
-    {
-        if ((string?)a["type"] != "text" || (string?)b["type"] != "text" || a["text"] is not JsonValue ta || b["text"] is not JsonValue tb ||
-            ta.GetValueKind() != JsonValueKind.String || tb.GetValueKind() != JsonValueKind.String)
-        {
-            return false;
-        }
-        var ma = a["marks"] is JsonArray { Count: > 0 } x ? x : null;
-        var mb = b["marks"] is JsonArray { Count: > 0 } y ? y : null;
-        return (ma is null && mb is null) || (ma is not null && mb is not null && JsonNode.DeepEquals(ma, mb));
     }
 
     private static void CheckAttrs(string fieldKey, Pointer path, string type, JsonNode? attrs, IReadOnlyDictionary<string, AttrRule> rules)
@@ -574,7 +455,7 @@ public static class RichTextValidator
             {
                 throw Invalid(fieldKey, path.With($"/attrs/{key}"), $"has the attribute '{key}' on a '{type}' node, which the rich-text schema doesn't allow");
             }
-            Unmark(obj, key);
+            RichTextMarks.Unmark(obj, key);
             if (!rule.IsValid(value))
             {
                 throw Invalid(fieldKey, path.With($"/attrs/{key}"), $"has '{key}' on a '{type}' node that isn't {rule.Expected}");
@@ -667,11 +548,11 @@ public static class RichTextValidator
                 obj.Remove("newTab");
             }
         }
-        if (Unmark(obj, "title") && (string?)obj["title"] == "")
+        if (RichTextMarks.Unmark(obj, "title") && (string?)obj["title"] == "")
         {
             obj.Remove("title");
         }
-        Unmark(obj, "href");
+        RichTextMarks.Unmark(obj, "href");
         if (kind == "internal")
         {
             // Servers fill in url beside ref when they read; it is never stored.
@@ -704,18 +585,6 @@ public static class RichTextValidator
         {
             throw Invalid(fieldKey, path.With("/href"), "must have an href with a safe scheme (https, http, mailto, tel) or a relative path");
         }
-    }
-
-    /// <summary>Drops the stega marks (07) a string attribute brought along from the preview pane, as text's are; true when it had any. The node is the copy's.</summary>
-    private static bool Unmark(JsonObject attrs, string name)
-    {
-        if (attrs[name] is not JsonValue value || value.GetValueKind() != JsonValueKind.String || value.GetValue<string>() is not { } raw ||
-            !raw.Contains(Stega.Delimiter, StringComparison.Ordinal))
-        {
-            return false;
-        }
-        attrs[name] = Stega.Unmark(raw);
-        return true;
     }
 
     private static void NormalizeLinkText(string fieldKey, Pointer path, JsonObject attrs, string name, char prefix)

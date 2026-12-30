@@ -409,11 +409,11 @@ its route still works, and editing it to leave those characters out and publishi
 
 ### The local gate
 
-There are two gates, because a full one takes long and many at once take longer than all of them in turn:
+Only approved work gets a gate: one before the review has to run again after it. There are two, because a full one takes long and many at once take longer than all of them in turn:
 
 | | Quick check (`scripts/gate.sh`) | Full gate (`--full`, `--all`, `--nightly`) |
 |---|---|---|
-| For | one branch, before its review | approved branches merged into `gate/<name>`, a `release/*` branch, or `main` |
+| For | a batch of approved branches, after a fix in it | approved branches merged into `gate/<name>`, a `release/*` branch, or `main` |
 | Runs | build, unit tests, the suites on SQLite, `pnpm test`, by the changed paths | every suite on both storages, the timing tests, the E2E scripts (side by side) |
 | At once | as the slots allow | one in the clone; the next waits and is told who has it |
 

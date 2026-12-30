@@ -1,6 +1,6 @@
 # GraphQL
 
-- GraphQL (`src/Aronia.GraphQL`, served since M9-B1) is a second syntax for the same engine: `GraphQLExecutor` parses and
+- GraphQL (`src/Aronia.GraphQL`) is a second syntax for the same engine: `GraphQLExecutor` parses and
   validates with Hot Chocolate (`HotChocolate.Language`, `HotChocolate.Validation`, `HotChocolate.Types.Mutable` for the
   SDL model; never its executor or `HotChocolate.Types`), compiles each root field to the engine call REST makes with a
   `Selection` (unchecked, a field's sub-selection sits in both `Expand` and `Nested`, as `SelectParser.Parse` leaves it),
