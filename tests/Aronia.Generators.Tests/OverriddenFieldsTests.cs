@@ -1408,7 +1408,7 @@ public sealed class OverriddenFieldsTests
             public sealed record Leaf : BaseThing, IEntry
             {
                 public override Meta Obj { get => base.Obj ?? new(); init => base.Obj = value; }
-                public override Refs<Thing> R { get => base.R ?? []; init => base.R = value; }
+                public override Refs<Thing> R { get => base.R; init => base.R = value; }
             }
             public static class Probe
             {
@@ -2156,8 +2156,6 @@ public sealed class OverriddenFieldsTests
 
     [Theory]
     [InlineData("RichText", "RichText.Empty")]
-    [InlineData("Refs<Thing>", "[]")]
-    [InlineData("Components<IComponent>", "[]")]
     [InlineData("Settings", "new()")]
     public void A_kind_without_a_constant_default_keeps_the_nearest_base_default_and_gets_no_Default_advice(string type, string empty)
     {
@@ -2370,8 +2368,7 @@ public sealed class OverriddenFieldsTests
             [Entry("other")]
             public sealed record Other : BaseThing, IEntry
             {
-                private IReadOnlyList<Setting> _settings = [];
-                public override IReadOnlyList<Setting> Settings { get => _settings; init => _settings = value; }
+                public override IReadOnlyList<Setting> Settings { get => field; init => field = value; } = [];
             }
             """);
         Assert.Empty(run.GeneratorDiagnostics);

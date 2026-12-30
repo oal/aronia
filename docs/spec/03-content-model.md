@@ -852,11 +852,12 @@ them is a concept of its own: the manifest lists each content type with all of i
   declaration that isn't a field can't hide or override a base field. A field's default follows its getter: one returning
   its own backing field (`get;`, `get => field;`, `get { return field; }`, a positional record parameter) records its
   initializer, else the C# default, and its own or an inherited `[Default(…)]` must agree (`ARN0045`); one returning
-  only `base.X` records the base declaration's default by these rules through every level, ignores its initializer, and
-  compares its own `[Default(…)]` with that default (`ARN0045` on a difference), accepted unchecked when the base's
-  default wasn't read; any other getter ignores its initializer and an inherited `[Default(…)]`, records its own
-  `[Default(…)]` unchecked, and is `ARN0045` without one. A kind that can't have `[Default(…)]` (a plain object, `Refs`,
-  rich text or a date, say) keeps the base's default; required and nullable fields record none, without a message. A declaration without source (a library
+  only `base.X` records the base declaration's default the same way through every level, ignores its initializer, and
+  compares its own `[Default(…)]` with it (`ARN0045` on a difference), accepted unchecked when the base's default
+  wasn't read; any other getter ignores its initializer and an inherited `[Default(…)]`, records its own `[Default(…)]`
+  unchecked, and is `ARN0045` without one. A list of plain objects, `Refs` or `Components` is refused too: write an
+  auto-property with `= []` or `base.X`; other kinds without `[Default(…)]` (a plain object, rich text, a date) keep the
+  base's default. Required and nullable fields record none, with no message. A declaration without source (a library
   or another project) keeps its effective `[Default(…)]`, else the C# default or an empty list, with no new message; a partial property
   has its getter in the implementation part and its initializer in either. A base's default is read only from its
   `[Default(…)]`, backing-field initializer or C# default: a source-less declaration without `[Default(…)]`, a

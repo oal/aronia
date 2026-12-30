@@ -149,6 +149,11 @@ internal static class FieldDefaults
                 {
                     if (baseField is not null)
                     {
+                        if (request.Kind is "objects" or "refs" or "components")
+                        {
+                            return Lookup.Unread(null,
+                                "its getter doesn't only return its own backing field or the base field, so the default can't be read here: write it as an auto-property with '= []', or return base.X");
+                        }
                         // The nearest base declaration that has one: a declaration in between may leave it out.
                         var fromBase = Resolve(BaseRequest(request, baseField));
                         for (var next = FieldDeclarations.BaseField(baseField); fromBase.Value is null && next is not null; next = FieldDeclarations.BaseField(next))
@@ -208,9 +213,9 @@ internal static class FieldDefaults
             ModelParser.SyntaxIn<PropertyDeclarationSyntax>(request.Compilation, property.DeclaringSyntaxReferences)?.Initializer?.Value is not null)
         {
             var owner = $"{property.ContainingType.Name}.{property.Name}";
-            var reason = request.Kind == "objects"
-                ? "a list of plain objects starts empty: write '= []'"
-                : request.Kind is "list" or "refs" or "components"
+            var reason = request.Kind is "objects" or "refs" or "components"
+                ? "a list of references, components or plain objects starts empty: write '= []'"
+                : request.Kind == "list"
                     ? "a list's initializer must be a collection expression of constants: write '= []', or the values [Default] names"
                     : request.Kind == "object"
                         ? "a plain object starts with '= new()' or '= new X()' of its own type, with no arguments or object or collection initializer"
@@ -235,14 +240,27 @@ internal static class FieldDefaults
         }
         else
         {
+            var listAdvice = HasGetterBody(request)
+                ? "mark it 'required', or make it an auto-property with '= []'"
+                : "mark it 'required', or give it '= []'";
             request.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NoDefault, location, property.Name,
-                request.Kind == "objects"
-                    ? "mark it 'required', or give it '= []'"
+                request.Kind is "objects" or "refs" or "components"
+                    ? listAdvice
                     : lookup.AdvisesDefaultAttribute
                         ? "mark it 'required', make it nullable, or add [Default(…)] on this property"
                         : "mark it 'required', make it nullable, or give it a constant initializer"));
         }
         return null;
+    }
+
+    /// <summary>Whether the property has a getter body, which C# doesn't allow beside an initializer.</summary>
+    private static bool HasGetterBody(Request request)
+    {
+        if (request.Source.Syntax is not { } syntax)
+        {
+            return false;
+        }
+        return syntax.AccessorList?.Accessors.FirstOrDefault(a => a.Keyword.IsKind(SyntaxKind.GetKeyword)) is { Body: not null } or { ExpressionBody: not null };
     }
 
     /// <summary>A property's initializer. A partial property can have it on either part.</summary>
@@ -487,6 +505,13 @@ internal static class FieldDefaults
     private static FieldDefault? ResolveDefaultAttribute(Request request, AttributeData attribute, out string? problem)
     {
         problem = null;
+        if (request.Source.Positional)
+        {
+            problem = request.Kind is "objects" or "refs" or "components"
+                ? "a positional parameter has no place for an initializer: remove the attribute and write the field as an ordinary property with '= []'"
+                : "a positional parameter has no place for an initializer: write the field as an ordinary property with an initializer matching [Default(…)]";
+            return null;
+        }
         if (request.Kind == "objects" || request.Accessor == "objects")
         {
             problem = "a list of plain objects starts empty: write '= []'";
@@ -740,7 +765,9 @@ internal static class FieldDefaults
         {
             if (initializer is not CollectionExpressionSyntax collection)
             {
-                problem = "a list's initializer must be a collection expression: write '= []', or the constants [Default] names";
+                problem = field.Kind == "list"
+                    ? "a list's initializer must be a collection expression: write '= []', or the constants [Default] names"
+                    : "a list of references, components or plain objects starts empty: write '= []'";
                 return null;
             }
             if (field.Kind != "list" && collection.Elements.Count > 0)
