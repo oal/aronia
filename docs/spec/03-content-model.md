@@ -790,7 +790,7 @@ relations.
   place.
 - Versions written under an older schema are read through the schema's upgrade rules (see
   [04 Schema](04-schema.md#reading-old-versions)). They are never rewritten in place.
-- **Checkpoints and restore:**
+- **Saved versions:**
   - **Checkpoints** are versions with `kind = checkpoint`: a full snapshot of a draft's view (its changed fields over
     what is published), with the draft's layer in `changeset_id` (null for the shared draft) and a `reason`. An
     explicit save (`drafts.checkpoint`, `POST /entries/{id}/checkpoints`, with an optional `note` of up to 500
