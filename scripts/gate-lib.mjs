@@ -160,6 +160,28 @@ export const NIGHTLY_STEPS = new Set([
   "dotnet-test-Aronia.PropertyTests", ...STEPS.filter((s) => s.timing).map((s) => s.name), "admin-demo-shots", "cli-aot-publish", "e2e-cli-dist",
   "e2e-pack", "e2e-efcore", "e2e-efcore-sqlite", ...TEMPLATE_STEPS, "e2e-template-sqlite", "e2e-aot",
 ]);
+/** What nightly leaves out on GitHub's runners (.github/workflows/ci.yml), whose speed varies: these hold something to a time. */
+export const NOT_ON_ACTIONS = new Set([...STEPS.filter((s) => s.timing).map((s) => s.name), "stress-load"]);
+/** Nightly's jobs there, each on a machine of its own. A step is in exactly one of them, or in NOT_ON_ACTIONS. */
+export const NIGHTLY_JOBS = {
+  postgres: ["dotnet-test-Aronia.IntegrationTests"],
+  sqlite: ["dotnet-test-Aronia.IntegrationTests-sqlite"],
+  properties: ["dotnet-test-Aronia.PropertyTests"],
+  "properties-sqlite": ["dotnet-test-Aronia.PropertyTests-sqlite"],
+  cli: ["dotnet-test-Aronia.Cli.IntegrationTests"],
+  "cli-sqlite": ["dotnet-test-Aronia.Cli.IntegrationTests-sqlite"],
+  units: ["dotnet-test-Aronia.Core.Tests", "dotnet-test-Aronia.Cli.Tests", "dotnet-test-Aronia.Generators.Tests", "dotnet-test-Aronia.Sqlite.Tests",
+    "dotnet-test-Aronia.Razor.Tests", "dotnet-test-Aronia.Razor.Tests-sqlite", "openapi-current", "cli-reference-current", "codegen-check", "gate-tests"],
+  npm: ["pnpm-test", "storybook", "admin-demo-shots", "cli-aot-publish", "e2e-cli-dist"],
+  "admin-1": ["e2e-admin-story", "e2e-admin-article", "e2e-admin-content"],
+  "admin-2": ["e2e-admin-people", "e2e-admin-changesets", "e2e-admin-fields"],
+  sites: ["e2e-m1", "e2e-mcp", "e2e-sync", "e2e-testing", "e2e-razor"],
+  storage: ["e2e-sqlite", "e2e-efcore", "e2e-efcore-sqlite"],
+  template: ["e2e-template-tanstack", "e2e-template-astro", "e2e-template-razor", "e2e-template-package", "e2e-template-sqlite"],
+  blog: ["e2e-template-blog-razor", "e2e-template-blog-tanstack", "e2e-template-blog-astro", "e2e-template-blog-none"],
+  aot: ["e2e-aot"],
+  stress: ["stress-upgrade", "stress-crash"],
+};
 const BASE_STEPS = [
   "build", "pnpm-install", "pnpm-build",
   ...STEPS.filter((s) => s.kind === "dotnet-test" && !NIGHTLY_STEPS.has(s.name)).map((s) => s.name),
@@ -286,7 +308,7 @@ export function selectSteps({ changedFiles = [], all = false, nightly = false, o
     if (!reasons.get(name).includes(reason)) reasons.get(name).push(reason);
   };
   const addAll = (reason) => { for (const s of STEPS) if (nightly || !s.nightlyOnly) add(s.name, reason); };
-  if (only && (all || nightly)) throw new Error("--only cannot be combined with --all or --nightly");
+  if (only && all) throw new Error("--only cannot be combined with --all");
   if (only) {
     for (const name of only.split(",").map((s) => s.trim()).filter(Boolean)) add(name, "--only");
     if (!reasons.size) throw new Error("--only needs at least one step name");

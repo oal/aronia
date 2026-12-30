@@ -43,7 +43,7 @@ function parseArgs(argv) {
     else throw new Error(`unknown option '${arg}'`);
   }
   const modes = ["full", "all", "nightly", "only"].filter((m) => o[m]);
-  if (modes.length > 1) throw new Error(`--${modes[0]} cannot be combined with --${modes[1]}`);
+  if (modes.length > 1 && modes.join() !== "nightly,only") throw new Error(`--${modes[0]} cannot be combined with --${modes[1]}`);
   if (!modes.length) o.full = true;
   return o;
 }
@@ -54,12 +54,13 @@ The gate is for approved branches merged together in a gate/<name> branch. A bra
   --all             every step but the stress scripts (a release)
   --nightly         every step and the load, upgrade and crash scripts, with longer property runs
 A gate runs on main, gate/* and release/* branches only; --full, --all and --nightly one at a time over all worktrees.
-  --only a,b        run the named steps (and what they need); cannot combine with the modes above
+  --only a,b        run the named steps (and what they need); with --nightly, as nightly runs them
   --plan            print selected and left-out steps, reasons, and each step's last result; run nothing
   --base <ref>      compare against <ref> instead of origin/main
   --fresh           ignore kept passes
   -h, --help        show this help
 E2E steps run beside the suites, longest first, in a queue of their own; timing and stress steps run alone.
+ARONIA_GATE_MIN_MEMORY_GB is the free memory a step waits for (default 16).
 ARONIA_GATE_SLOTS changes the step queue limit (default 3), ARONIA_GATE_E2E_SLOTS the E2E one (default by CPU count).
 The queues and kept results are shared by all worktrees of one clone under its git common directory.`;
 function readCount(given, name, variable, fallback) {
@@ -643,7 +644,7 @@ async function runGate(options) {
   }
   if (!selected.length) { write("No steps selected; nothing to run.\n"); return { exitCode: 0, lastLine: "No steps selected; nothing to run." }; }
   requireFlock();
-  const slots = readCount(options.slots, "slots", "ARONIA_GATE_SLOTS", DEFAULT_SLOTS), minMemoryBytes = options.minMemoryBytes ?? DEFAULT_MIN_MEMORY;
+  const slots = readCount(options.slots, "slots", "ARONIA_GATE_SLOTS", DEFAULT_SLOTS), minMemoryBytes = options.minMemoryBytes ?? readCount(undefined, "minMemory", "ARONIA_GATE_MIN_MEMORY_GB", DEFAULT_MIN_MEMORY / 1024 ** 3) * 1024 ** 3;
   const e2eSlots = readCount(options.e2eSlots, "e2eSlots", "ARONIA_GATE_E2E_SLOTS", e2eSlotsFor(os.availableParallelism()));
   const stopGraceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS, stop = createStop();
   let lock = options.worktreeLock || null, ownLock = false;
@@ -897,7 +898,8 @@ async function runCli(argv, options = {}) {
   try {
     requireFlock();
     const branch = git(root, ["branch", "--show-current"]).trim();
-    if (!args.plan && !mayRunGate(branch)) {
+    // A runner of GitHub's is nobody else's machine, so there any branch may try the workflow.
+    if (!args.plan && !mayRunGate(branch) && env.GITHUB_ACTIONS !== "true") {
       writeErr(`Refusing to run the gate on ${branch ? `'${branch}'` : "a detached HEAD"}: it is for approved branches together, not for one branch.\n` +
         "Build the solution and run the tests of what you changed. Once approved, whoever coordinates merges the branches into gate/<name> and runs scripts/gate.sh there.\n");
       return { exitCode: 2, refused: true };

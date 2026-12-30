@@ -421,6 +421,9 @@ A gate is refused on any other branch than `main`, `gate/*` and `release/*`, and
 `NIGHTLY_STEPS` names what a batch leaves to nightly. A batch runs one of those only for a change to what it tests: the templates bring in the starters' runs.
 When a batch fails, the branch at fault is fixed or taken out, and the failed steps and those the fix can have changed run again (`--only`). A failed nightly is fixed before the next batch merges.
 
+Nightly runs on GitHub's runners, which are free for a public repository and leave the maintainers' machines alone. It is the same gate, split into jobs (`NIGHTLY_JOBS`), so there is
+one table of steps. What holds something to a time is left out there (`NOT_ON_ACTIONS`), since the runners' speed varies: a release's gate has the timing tests.
+
 A test run takes eight threads (`tests/xunit.runner.json`), in a gate or by hand, since runs in several worktrees share one machine.
 
 Tests with a tight time bound (`[Trait("Timing", "true")]`, `[timing]` in a Vitest name) fail on a busy machine for nothing. The suites leave them out, and a release's gate and nightly run them in steps
@@ -447,13 +450,13 @@ the last line names `e2e-aot's admin browser run` among what was left to nightly
 reused as the nightly one. By hand the script runs everything.
 
 Local verification goes through `scripts/gate.sh` (a thin wrapper over `scripts/gate.mjs`, plain Node; its pure logic
-and tests are `scripts/gate-lib.mjs` and `scripts/gate.test.mjs`). It mirrors the checks in `.github/workflows/ci.yml`
-as one table: build with zero warnings, npm install/build/test, each .NET test project on Postgres, the storage suites
+and tests are `scripts/gate-lib.mjs` and `scripts/gate.test.mjs`). Its steps are
+one table: build with zero warnings, npm install/build/test, each .NET test project on Postgres, the storage suites
 on SQLite (`ARONIA_TEST_STORAGE=sqlite`), the snapshot/OpenAPI/CLI-reference checks, Storybook, the admin demo's
 screenshots, codegen, and every `scripts/e2e-*.sh`. A batch's gate runs the base steps (`BASE_STEPS`) plus the union of matching path rows (`SELECTION_ROWS`);
 root config and unknown paths run everything but nightly's steps, and docs prose keeps its own rule. `--plan`, the summary and the last line name what is left out (for example
 `PASSED (left to nightly: stress-load, stress-upgrade)`). `--all` runs everything but the stress scripts, and `--nightly` the load,
-upgrade and crash ones too, with `ARONIA_PROPERTY_ITERATIONS=300` on both storages; `--only <step,…>` cannot combine with them and names its scope in
+upgrade and crash ones too, with `ARONIA_PROPERTY_ITERATIONS=300` on both storages; `--only <step,…>` takes the named steps, with `--nightly` as nightly runs them,  and names its scope in
 the last line. `--base <ref>` overrides the base; a missing base is an error. A gate refuses a dirty worktree (before
 looking for changes), takes a per-worktree lock and waits for any steps of a previous gate in that worktree, and
 rechecks HEAD, tree and clean status. Its queue and last results live under the git common directory, shared by all
@@ -481,8 +484,7 @@ locale, terminal, temp, XDG/DBus), proxies, `DOTNET_ROOT`, `NUGET_PACKAGES`, Doc
 caches and test container settings; the ones that can change results are part of the key. Everything else
 (`Aronia__*`, `ConnectionStrings__*`, `ASPNETCORE_ENVIRONMENT`, `NoWarn`, `Configuration`, `BuildEmbeddedUi`, test
 switches) is dropped. E2E runs get probed free ports below 32768 through their own `ARONIA_E2E_*` variables, reserved
-by lock; the template's fixed container names take a named lock. Nightly on
-`main` is `scripts/gate.sh --nightly`, while a release needs `--all` and benchy. A flaky test gets an issue; no agent
+by lock; the template's fixed container names take a named lock. A release needs `--all` and benchy. A flaky test gets an issue; no agent
 makes its own gate script or lock.
 
 ### .NET: `Aronia.Testing`

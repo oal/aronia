@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   STEPS, selectSteps, stepDefinition, resultKey, environmentForStep, parseTrx, verifyTrx, missingRequiredTests,
   looksSeededSource, looksSeededMessage, displayNameFilter, summarize, formatSummaryTable,
-  SELECTION_ROWS, NIGHTLY_STEPS, isEverythingPath, isAllowedEnv, isKeyedEnv, scrubEnvironment, NATIVE_CLI,
+  SELECTION_ROWS, NIGHTLY_STEPS, NIGHTLY_JOBS, NOT_ON_ACTIONS, isEverythingPath, isAllowedEnv, isKeyedEnv, scrubEnvironment, NATIVE_CLI,
   testArguments, mayRunGate, TIMING_PACKAGES, PLAIN_SECONDS, effectiveStep, runsAlone, e2eRow, e2eSlotsFor, TEMPLATE_PARTS, ADMIN_PARTS, PLAYWRIGHT_VERSION,
 } from "./gate-lib.mjs";
 import {
@@ -328,7 +328,17 @@ test("selection: --all, --nightly, --only, dependency closure and refused combin
   assert.throws(() => selectSteps({ only: "no-such-step" }), /unknown step/);
   assert.throws(() => selectSteps({ only: "x,y" }), /unknown step 'x'/);
   assert.throws(() => selectSteps({ all: true, only: "gate-tests" }), /cannot be combined/);
-  assert.throws(() => selectSteps({ nightly: true, only: "gate-tests" }), /cannot be combined/);
+  const part = selectSteps({ nightly: true, only: "dotnet-test-Aronia.PropertyTests" });
+  assert.equal(part.mode, "only");
+  assert.equal(part.selected.at(-1).step.env.ARONIA_PROPERTY_ITERATIONS, "300", "a part of nightly runs as nightly does");
+});
+
+test("nightly's jobs on GitHub run every step once, but those that hold something to a time", () => {
+  const inJobs = Object.values(NIGHTLY_JOBS).flat(), prelude = ["build", "pnpm-install", "pnpm-build", "playwright", "e2e-pack"];
+  assert.deepEqual([...inJobs, ...NOT_ON_ACTIONS, ...prelude].sort(), STEPS.map((s) => s.name).sort());
+  const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8");
+  assert.match(workflow, /NIGHTLY_JOBS/);
+  assert.match(workflow, /scripts\/gate\.sh --nightly --only/);
 });
 
 test("the current-document checks only compare snapshots and never rewrite the worktree", () => {
@@ -1628,7 +1638,7 @@ test("passes are recorded as each step finishes, survive interruption, and are r
   assert.equal(fs.readFileSync(file, "utf8"), "other", "another gate's result is not this run's to remove");
 });
 
-test("partial runs name their scope and --only cannot be combined with --all/--nightly", async (t) => {
+test("partial runs name their scope and --only cannot be combined with --all", async (t) => {
   const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
   const s = step("only-step", "true");
   const changed = await runFake(repo, [s], {
@@ -1644,7 +1654,7 @@ test("partial runs name their scope and --only cannot be combined with --all/--n
   assert.match(only.out, /PASSED \(only: only-step\)\s*$/);
   const full = await runFake(repo, [s], { t, aux, shared, mode: "all", excluded: [] });
   assert.match(full.out, /^PASSED\s*$/m);
-  for (const args of [["--all", "--only", "gate-tests"], ["--nightly", "--only", "gate-tests"]]) {
+  for (const args of [["--all", "--only", "gate-tests"], ["--all", "--nightly"]]) {
     const err = capture();
     const r = await runCli(args, { root: repo, env: {}, stdout: capture().stream, stderr: err.stream, versions });
     assert.equal(r.exitCode, 2);

@@ -17,7 +17,7 @@
     screenshots) run in a batch only when a path row names them, for a change to what they test. A failed nightly is fixed before the next batch merges.
   - Nothing goes to `main` before its batch's gate. The last line names what a gate left out (`PASSED (left to nightly: …)`): say so in the pull request. A new E2E script,
     `src/` or `packages/` folder gets a row in `scripts/gate-lib.mjs`; a path no row knows runs everything but nightly's steps.
-  - `scripts/gate.sh --nightly` runs every step on `main`, with longer property runs and the load, upgrade and crash scripts (not `large.sh`, `security.sh`,
+  - `scripts/gate.sh --nightly` runs every step, with longer property runs and the load, upgrade and crash scripts (not `large.sh`, `security.sh`,
     `sqlite.sh` or `rehearsal.sh`). A release needs `--all` and benchy.
   - **E2E scripts run side by side in a gate**, so they share nothing they write. The gate sets `ARONIA_E2E_PREBUILT=1`: the script then skips the builds the
     gate has done and writes only under its own `artifacts/` folders (a publish goes to `artifacts/e2e-build/<name>`). `scripts/prebuilt.sh` holds the contract;
@@ -29,11 +29,10 @@
   - **A test with a tight time bound is a timing test**: `[Trait("Timing", "true")]`, or `[timing]` first in a Vitest name. Nightly and `--all` run those one at a time, outside the suites, since a
     busy machine fails them for nothing. Prefer counting (statements, steps, allocations) to measuring time, and give a time that only stops a hang 15 seconds or more.
   - A test the gate calls flaky (it failed, then passed three times alone) gets an issue.
-- CI (`.github/workflows/ci.yml`) runs exactly this with `ContinuousIntegrationBuild=true`: locked restore, build,
-  test, `aronia codegen --check` in `samples/`, `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
-  `build-storybook`, the admin demonstration's screenshots, in a job of its own the
-  suites and the template's E2E on SQLite with `e2e-sqlite.sh`, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`).
-  It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited).
+- **Nightly runs on GitHub** (`.github/workflows/ci.yml`, 01:30 UTC on `main`), in jobs side by side: `scripts/gate.sh --nightly --only <steps>` for each of `NIGHTLY_JOBS` in
+  `scripts/gate-lib.mjs`, where a new step gets its job. The timing tests and `stress-load` need a quiet machine of a known speed, so they stay out (`NOT_ON_ACTIONS`): a release's
+  `--all` runs the first, `--nightly` by hand both. Before a batch merges, look at the last run: `gh run list --workflow ci.yml --branch main --limit 1`. By hand:
+  `gh workflow run CI --ref <branch> -f jobs=admin-1,blog`.
 - `scripts/e2e-m1.sh` is the M1 end-to-end proof (extended with M2-A's references, components and a second locale,
   M2-D's redirects, M3's tokens, confirm tokens and runs, M4-A's listings, M4-B's preview, batch and search, and M6-A's
   hero image uploaded through the seed's `$asset`, a WebP preset and a signed revalidation webhook, and G-A's
