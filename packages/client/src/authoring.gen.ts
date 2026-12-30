@@ -2857,6 +2857,22 @@ export interface DraftsListResult {
     };
     updatedAt: string;
   })[];
+  changes: ({
+    changeset: {
+      id: string;
+      title: string;
+      kind: string;
+      state: string;
+      owner: {
+        kind: "user" | "service" | "system";
+        id: string;
+        client: string | null;
+        name: string | null;
+      };
+    };
+    locale: string | null;
+    kind: string;
+  })[];
 }
 
 export interface DraftsReleaseLeaseInput {
@@ -8951,7 +8967,7 @@ export interface AuthoringOperations {
   "drafts.discard": { input: DraftsDiscardInput; result: DraftsDiscardResult };
   /** Take or renew the edit lease on an entry's variant (and its invariant part) in a layer (the shared draft, or a changeset's drafts), as an open form does every 30 seconds; it lapses 2 minutes after the last renewal. The same person's other tabs and sessions share it. When someone else holds it, the answer names them (held: false) instead of failing; takeOver: true takes it from them, which is recorded (draft.leaseTakenOver) and which their next renewal is told (takenOver: true). */
   "drafts.lease": { input: DraftsLeaseInput; result: DraftsLeaseResult };
-  /** List an entry's drafts in every layer: the shared draft and each open changeset's, per part, with the changed fields, conflicts, revision, and who last wrote it and when. */
+  /** List an entry's drafts in every layer: the shared draft and each open changeset's, per part, with the changed fields, conflicts, revision, and who last wrote it and when, and the changes unfinished changesets record without a draft (unpublish, delete, move, restore, visibility, publishUntil). */
   "drafts.list": { input: DraftsListInput; result: DraftsListResult };
   /** Give up an edit lease the caller holds (a form closing). A lease someone else holds is left alone (released: false). */
   "drafts.releaseLease": { input: DraftsReleaseLeaseInput; result: DraftsReleaseLeaseResult };
