@@ -145,6 +145,9 @@ internal sealed class SearchTerms
         (at == 0 || !char.IsLetterOrDigit(text[at - 1])) && string.Compare(text, at, "or", 0, 2, StringComparison.OrdinalIgnoreCase) == 0
         && at + 2 < text.Length && text[at + 2] is not ('-' or '_') && !char.IsLetterOrDigit(text[at + 2]) && !string.IsNullOrWhiteSpace(text[(at + 2)..]);
 
+    /// <summary>Whether something is asked not to be there.</summary>
+    public bool Excludes => _groups.Exists(g => g.None.Count > 0);
+
     /// <summary>
     /// The condition that a search document (its id <paramref name="id"/>) matches, by its FTS5 index. Every word is a quoted
     /// string in the expression, so nothing a visitor writes is FTS5's own syntax.
@@ -152,20 +155,21 @@ internal sealed class SearchTerms
     /// <param name="id">The column with the document's id.</param>
     /// <param name="index">The FTS5 table.</param>
     /// <param name="param">Makes a parameter of a text.</param>
-    public string Where(string id, string index, Func<string, string> param)
+    /// <param name="column">The column of the index a word is looked for in.</param>
+    public string Where(string id, string index, Func<string, string> param, string column = "tsv")
     {
         // FTS5 has no "not" but after something found: what only must not be there is a condition of its own.
         var found = new List<string>();
         var conditions = new List<string>();
         foreach (var group in _groups.DefaultIfEmpty(new Group([], [])))
         {
-            var all = group.All.Select(t => Expression(_terms[t], "tsv")).ToList();
+            var all = group.All.Select(t => Expression(_terms[t], column)).ToList();
             if (_beginning is not null)
             {
                 // A language with stems has its words as written beside them (SearchSql.Index).
                 all.Add(Expression(_beginning, WordForms.Has(_config) ? "words" : "tsv"));
             }
-            var none = string.Join(" OR ", group.None.Select(t => Expression(_terms[t], "tsv")));
+            var none = string.Join(" OR ", group.None.Select(t => Expression(_terms[t], column)));
             if (all.Count == 0)
             {
                 conditions.Add($"{id} NOT IN (SELECT rowid FROM {index} WHERE {index} MATCH {param(none)})");

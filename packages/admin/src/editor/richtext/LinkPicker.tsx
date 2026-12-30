@@ -212,6 +212,8 @@ function standOnBottom(el: HTMLElement, visible: Visible, anchor: () => Drawn | 
   };
 }
 
+const keyOf = (choice: Choice) => (choice.kind === "address" ? "address" : choice.entry.id);
+
 function useSettled(value: string, ms: number): string {
   const [settled, setSettled] = useState(value);
   useEffect(() => {
@@ -230,7 +232,8 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
   const current = words.link;
   const first = current?.kind === "external" ? current.href : "";
   const [text, setText] = useState(first);
-  const [active, setActive] = useState<number | null>(null);
+  /** What the arrows chose, by its key and not by its place: an answer that comes late puts others there. */
+  const [active, setActive] = useState<string | null>(null);
   const [title, setTitle] = useState(current?.title ?? "");
   const [anchor, setAnchor] = useState(current?.anchor ?? "");
   const [anchorTyped, setAnchorTyped] = useState(false);
@@ -275,7 +278,7 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
   const typedChoice: Choice[] = address !== null && !unsafe ? [{ kind: "address", href: address.href }] : [];
   const choices = address?.place === "last" ? [...entries, ...typedChoice] : [...typedChoice, ...entries];
   // Something typed makes its first answer the one Enter takes; with nothing typed Enter takes none until an arrow does.
-  const chosen = active !== null ? Math.min(active, choices.length - 1) : query.length > 0 || address !== null ? Math.min(0, choices.length - 1) : -1;
+  const chosen = active !== null ? choices.findIndex((c) => keyOf(c) === active) : query.length > 0 || address !== null ? Math.min(0, choices.length - 1) : -1;
 
   const options = () => ({ title: title.trim() || undefined, newTab: newTab || undefined });
   const apply = (link: LinkAttrs, name: string) => {
@@ -304,8 +307,8 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
   const choose = (choice: Choice) => (choice.kind === "address" ? toAddress(choice.href) : void toEntry(choice.entry));
   /** Enter in the box, or in an option: what the list has active, else the options on the link there is. */
   const submit = () => {
-    // Its answer isn't here: the first of it, when it comes. An address that stands first has nothing to wait for.
-    if (query !== "" && waiting && active === null && choices[0]?.kind !== "address") {
+    // Its answer isn't here: the first of it, when it comes. Only an address that stands before the answer has nothing to wait for.
+    if (query !== "" && waiting && active === null && (choices[0]?.kind !== "address" || address?.place === "last")) {
       setEntered(text);
       return;
     }
@@ -419,7 +422,7 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
             e.preventDefault();
             const next = chosen < 0 ? (e.key === "ArrowDown" ? 0 : choices.length - 1) : slashMove(e.key, chosen, choices.length);
             if (next === null) return;
-            setActive(next);
+            setActive(keyOf(choices[next]!));
             setEntered(null);
             document.getElementById(id(`choice-${next}`))?.scrollIntoView?.({ block: "nearest" });
           }}
@@ -440,7 +443,7 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
       <ul className="link-picker-list" role="listbox" id={id("list")} aria-label={t("picker.results")} aria-busy={waiting || busy} hidden={!listed}>
         {choices.map((choice, i) => (
           <li
-            key={choice.kind === "address" ? "address" : choice.entry.id}
+            key={keyOf(choice)}
             id={id(`choice-${i}`)}
             role="option"
             aria-selected={i === chosen}

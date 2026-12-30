@@ -2,7 +2,7 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.1.0
-aronia-skill-hash: sha256:70fd5e0af02bfb67f0ec0bf8b7a3edcd
+aronia-skill-hash: sha256:d933abd303c4a8cb4c1d84909751cc2d
 ---
 # Aronia
 
@@ -160,7 +160,7 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia schema approve`: Open the schema plan's approval page in the browser, where a person approves it with their passkey (outside development, destructive steps apply only as an approved plan).
 - `aronia schema plan`: The schema plan (schema.plan): the steps from the applied manifest to the code's, each consumer-safe or breaking, destructive or not.
 - `aronia schema status`: Whether the host has applied the code's schema, and what a schema apply would do (schema.get, schema.plan).
-- `aronia search`: Search entries' text (entries.search), drafts and unpublished entries included, best match first, with a snippet of each.
+- `aronia search`: Search entries' text (entries.search), drafts and unpublished entries included, those whose title matches first, with a snippet of each.
 - `aronia seed`: Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml).
 - `aronia set`: Change an entry's fields (entries.update) in the current write target.
 - `aronia skill install`: Write the agent skill (SKILL.md and reference.md, from the host's catalog and this project's schema) into the project's .claude/skills/aronia, beside aronia.json (without one, into your user skills).

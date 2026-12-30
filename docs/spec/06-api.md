@@ -1260,9 +1260,8 @@ a long text that says a word often would otherwise outrank the page named by it.
 (`draft_search_documents`), built by the search indexer from the same events as the published ones, so
 a draft write becomes searchable after the indexer's interval, as publishing does for the Query API. A search reads the
 layer's drafted documents from them and every other entry's from `search_documents`; each lookup is cut at the newest
-1 000 matches per locale before ranking, so ranking, snippets and summaries cost a bounded number of rows. The index
-lookup itself still grows with the matches: a word every page has costs about 42 ms at 100 000 pages, a rare one
-3–5 ms. The cursor is the last match's `inTitle`, rank and id. *M15-A*: in a changeset's view an entry the changeset holds no draft of and
+1 000 matches per locale before ranking, and at the newest 1 000 titles that match, which an old page is found by however many newer
+texts say the words. So ranking, snippets and summaries cost a bounded number of rows; the index lookup itself grows with the matches. The cursor is the last match's `inTitle`, rank and id. *M15-A*: in a changeset's view an entry the changeset holds no draft of and
 never published is searched in its shared draft's search documents (a third side per locale, cut the same way), and
 its summary carries `layer: "shared"` ([Finding entries](#finding-entries)).
 

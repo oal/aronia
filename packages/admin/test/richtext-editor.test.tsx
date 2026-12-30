@@ -421,6 +421,78 @@ describe("the rich-text editor", () => {
     expect(link?.attrs).toMatchObject({ kind: "internal", ref: { id: OTHER } });
   });
 
+  it("waits for the answer to a title with a dot, also after one that found nothing", async () => {
+    let answer = () => {};
+    const asked = new Promise<void>((resolve) => (answer = resolve));
+    const fake = host({
+      search: (q) => (q.get("q") === "Node.js" ? asked.then(() => searchAnswer(summary(OTHER, "article", "Node.js", "/node"))) : searchAnswer()),
+      get: () => ({ status: 200, body: { id: OTHER, type: "article", locale: "en", sys: { title: "Node.js", url: "/node" }, fields: {} } }),
+    });
+    await open(fake);
+    const { editor } = editorOf("note");
+    act(() => {
+      editor.commands.focus();
+      editor.commands.setTextSelection({ from: 3, to: 7 });
+    });
+    const picker = await pressLink();
+    fireEvent.change(picker.getByRole("combobox"), { target: { value: "Node.j" } });
+    await waitFor(() => expect(picker.getByRole("status").textContent).toBe("No entries match."));
+    fireEvent.change(picker.getByRole("combobox"), { target: { value: "Node.js" } });
+    fireEvent.submit(picker.getByRole("combobox"));
+    answer();
+    await gone();
+    const link = editor.getJSON().content![0]!.content!.flatMap((n) => n.marks ?? []).find((m) => m.type === "link");
+    expect(link?.attrs).toMatchObject({ kind: "internal", ref: { id: OTHER } });
+  });
+
+  it("keeps what the arrows chose when an answer that comes late puts another in its place", async () => {
+    let answer = () => {};
+    const rain = summary("0197a3f0-0000-7000-8000-0000000000c1", "article", "Rain", "/rain");
+    const jacket = summary(OTHER, "article", "Rain jacket", "/jacket");
+    const care = summary("0197a3f0-0000-7000-8000-0000000000c3", "article", "Rain jacket care", "/care");
+    let late: Json[] = [];
+    const fake = host({
+      search: (q) => (q.get("q") === "rain" ? searchAnswer(rain, jacket) : new Promise<void>((resolve) => (answer = resolve)).then(() => searchAnswer(...late))),
+      get: () => ({ status: 200, body: { id: OTHER, type: "article", locale: "en", sys: { title: "Rain jacket", url: "/jacket" }, fields: {} } }),
+    });
+    await open(fake);
+    const { editor } = editorOf("note");
+    const chooseSecond = async (typed: string) => {
+      act(() => {
+        editor.commands.focus();
+        editor.commands.setTextSelection({ from: 3, to: 7 });
+      });
+      const picker = await pressLink();
+      const box = picker.getByRole("combobox");
+      fireEvent.change(box, { target: { value: "rain" } });
+      await picker.findByRole("option", { name: /\/jacket/ });
+      fireEvent.change(box, { target: { value: typed } });
+      fireEvent.keyDown(box, { key: "ArrowDown" });
+      const chosen = () => picker.getAllByRole("option").filter((o) => o.getAttribute("aria-selected") === "true").map((o) => o.textContent);
+      expect(chosen()).toEqual([expect.stringContaining("/jacket")]);
+      await act(() => new Promise((r) => setTimeout(r, 300)));
+      answer();
+      await picker.findByRole("option", { name: /care/ });
+      return { box, chosen };
+    };
+    // It isn't in the answer: nothing is chosen then, and Enter takes no other.
+    late = [rain, care];
+    let { box, chosen } = await chooseSecond("rain c");
+    expect(chosen()).toEqual([]);
+    fireEvent.submit(box);
+    expect(screen.queryByTestId("link-picker")).not.toBeNull();
+    fireEvent.keyDown(box, { key: "Escape" });
+    await gone();
+    // It has another place in it.
+    late = [jacket, care];
+    ({ box, chosen } = await chooseSecond("rain j"));
+    expect(chosen()).toEqual([expect.stringContaining("/jacket")]);
+    fireEvent.submit(box);
+    await gone();
+    const link = editor.getJSON().content![0]!.content!.flatMap((n) => n.marks ?? []).find((m) => m.type === "link");
+    expect(link?.attrs).toMatchObject({ kind: "internal", ref: { id: OTHER } });
+  });
+
   it("puts the page's title in where no words are chosen, or a text of one's own, and typing on isn't linked", async () => {
     const fake = host();
     await open(fake);
@@ -2010,6 +2082,9 @@ describe("what is typed in the link picker's box", () => {
       ["ola.nordmann+news@mail.example.co.uk", "mailto:ola.nordmann+news@mail.example.co.uk", "only"],
       ["mailto:ola@example.com", "mailto:ola@example.com", "only"],
       ["www.example.com", "https://www.example.com", "only"],
+      ["www.example.com.", "https://www.example.com", "only"],
+      ["www.foo_bar.com", "https://www.foo_bar.com", "only"],
+      ["www.example.com/a_b?c=1", "https://www.example.com/a_b?c=1", "only"],
       ["example.com:8080/a", "https://example.com:8080/a", "only"],
       ["example.com", "https://example.com", "first"],
       [" example.com ", "https://example.com", "first"],
@@ -2038,6 +2113,8 @@ describe("what is typed in the link picker's box", () => {
       ["e.g.", null],
       ["Hello...", null],
       ["J.R.R", null],
+      ["www.", null],
+      ["www...", null],
       // They could be addresses, so that is offered, after what the search finds.
       ["Node.js", "https://Node.js", "last"],
       ["ASP.NET", "https://ASP.NET", "last"],

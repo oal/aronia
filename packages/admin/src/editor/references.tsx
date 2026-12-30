@@ -24,6 +24,7 @@ import { useForm, useFormValueAt, type EntryTitle } from "./context.js";
 import { EntryPicker, type Picked } from "./Picker.js";
 import { PictureText } from "./PictureText.js";
 import type { FieldEditorProps } from "./registry.js";
+import { typedAddress } from "./richtext/typedAddress.js";
 import { useNewer, useUnfinished } from "./unfinished.js";
 
 /** A reference as the form writes it: the entry's id and type (the core stores `{ id }` and answers with the stub). */
@@ -219,6 +220,11 @@ export function RefsEditor(p: FieldEditorProps) {
   );
 }
 
+/** The address a text in the field is saved as: a link picker's reading of it ("example.com" is https://example.com), else the text. */
+function addressOf(text: string): string {
+  return typedAddress(text)?.href ?? text.trim();
+}
+
 type LinkKind = "none" | "internal" | "external";
 
 /** A link: none, internal (an entry through the picker, with an optional anchor) or external (an address, checked). */
@@ -232,8 +238,12 @@ export function LinkEditor(p: FieldEditorProps) {
   const savedHref = link?.["kind"] === "external" && typeof link["href"] === "string" ? link["href"] : "";
   const [href, setHref] = useState<string | null>(null);
   const text = href ?? savedHref;
+  /** The address the text in the box was saved as: that isn't a newer value, and the box shows it once it is left. */
+  const written = useRef<string | null>(null);
   useNewer(JSON.stringify([savedKind, savedHref, isObject(link?.["ref"]) ? link["ref"]["id"] : null, link?.["anchor"] ?? null]), () => {
     setChosenKind(null);
+    if (savedKind === "external" && savedHref === written.current) return;
+    written.current = null;
     setHref(null);
   });
   const [open, setOpen] = useState(false);
@@ -241,7 +251,7 @@ export function LinkEditor(p: FieldEditorProps) {
   const hrefId = `${p.id}-href`;
   const anchorId = `${p.id}-anchor`;
   const errorId = `${p.id}-unsafe`;
-  const unsafe = kind === "external" && text.trim().length > 0 && !isSafeHref(text.trim());
+  const unsafe = kind === "external" && text.trim().length > 0 && !isSafeHref(href === null ? savedHref : addressOf(href));
   // A kind chosen with nothing to link to yet, or the address cleared: the draft still holds what it did.
   useUnfinished(unsafe || kind !== savedKind || (kind === "external" && href !== null && text.trim().length === 0));
   const ref = link?.["kind"] === "internal" ? link["ref"] : undefined;
@@ -328,10 +338,14 @@ export function LinkEditor(p: FieldEditorProps) {
             onChange={(e) => {
               const next = e.target.value;
               setHref(next);
-              const trimmed = next.trim();
-              if (trimmed.length > 0 && isSafeHref(trimmed)) p.onChange({ kind: "external", href: trimmed });
+              const address = addressOf(next);
+              written.current = address.length > 0 && isSafeHref(address) ? address : null;
+              if (written.current !== null) p.onChange({ kind: "external", href: address });
             }}
-            onBlur={p.onBlur}
+            onBlur={() => {
+              if (written.current !== null && written.current === savedHref) setHref(null);
+              p.onBlur();
+            }}
           />
           {unsafe ? (
             <p className="field-local-error" id={errorId} role="alert">

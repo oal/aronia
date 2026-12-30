@@ -935,6 +935,28 @@ describe("what an editor shows after Undo changes (M23)", () => {
     expect(address().value).toBe("");
   });
 
+  it("saves an address typed without https:// with it, and shows it so once the box is left", async () => {
+    const { ask, site } = await open();
+    ask("more");
+    fireEvent.click(screen.getByRole("radio", { name: "A web address" }));
+    const address = () => screen.getByRole("textbox", { name: /Address/ }) as HTMLInputElement;
+    // It isn't written over as it is typed: "ola.no" is an address too.
+    for (const typed of ["ola.no", "ola.nordmann@example.com"]) {
+      fireEvent.change(address(), { target: { value: typed } });
+      expect(address().value).toBe(typed);
+    }
+    fireEvent.blur(address());
+    expect(address().value).toBe("mailto:ola.nordmann@example.com");
+    fireEvent.change(address(), { target: { value: "example.com:8080" } });
+    expect(within(surface()).queryByRole("alert")).toBeNull();
+    fireEvent.change(address(), { target: { value: "example.com" } });
+    fireEvent.blur(address());
+    expect(address().value).toBe("https://example.com");
+    done();
+    none();
+    await waitFor(() => expect(site.fields()["more"]).toEqual({ kind: "external", href: "https://example.com" }));
+  });
+
   it("asks before closing over a link with no address: it isn't saved", async () => {
     const { ask } = await open();
     ask("more");

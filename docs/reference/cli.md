@@ -723,7 +723,7 @@ Whether the host has applied the code's schema, and what a schema apply would do
 
 ## `aronia search <words>`
 
-Search entries' text (entries.search), drafts and unpublished entries included, best match first, with a snippet of each.
+Search entries' text (entries.search), drafts and unpublished entries included, those whose title matches first, with a snippet of each.
 
 | Option | Description |
 |---|---|

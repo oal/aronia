@@ -24,9 +24,11 @@ export interface TypedAddress {
 export function typedAddress(text: string): TypedAddress | null {
   const typed = text.trim();
   if (typed.length === 0 || /\s/.test(typed)) return null;
+  // Whatever follows it: "www.foo_bar.com" too, and what ends a sentence.
+  if (/^www\.[^.]/i.test(typed)) return { href: `https://${typed.replace(/\.+$/, "")}`, place: "only" };
   const host = /^[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.(\p{L}{2,}|xn--[a-z0-9-]+)(:\d{1,5})?([/?#].*)?$/iu.exec(typed);
   // "example.com:8080" has the shape of a scheme too.
-  if (host !== null && (host[2] !== undefined || /^www\./i.test(typed))) return { href: `https://${typed}`, place: "only" };
+  if (host !== null && host[2] !== undefined) return { href: `https://${typed}`, place: "only" };
   if (/^([a-z][a-z0-9+.-]*:|[/\\#?]|\.\.?\/)/i.test(typed)) return { href: typed, place: "only" };
   if (/^[^@/]+@[^@/]+\.\p{L}{2,}$/iu.test(typed)) return { href: `mailto:${typed}`, place: "only" };
   if (host === null) return null;

@@ -218,14 +218,20 @@ internal static class SearchSql
     /// The ids of the search documents (<c>s</c>) that match and meet a condition, the newest entry's first (ids are UUIDv7). The
     /// limit is no limit: with it SQLite keeps the order, so that a statement reading on from here stops when it has enough. Many
     /// matches are met walking a locale's documents from the newest, since sorting them would read every one; a few are looked up.
+    /// With <paramref name="titles"/>, those whose title matches.
     /// </summary>
-    private static string Newest(SqliteDb db, SearchTerms terms, Parameters p, string condition, bool drafts = false)
+    private static string Newest(SqliteDb db, SearchTerms terms, Parameters p, string condition, bool drafts = false, bool titles = false)
     {
         var (table, index) = drafts ? ("draft_search_documents", "draft_search_index") : ("search_documents", "search_index");
+        // A title can match and its text not: "rain -hood" with a hood in the text.
+        string Match(Parameters to) => string.Join(" AND ", new[]
+        {
+            titles ? terms.Where("s.id", drafts ? "draft_search_title_index" : "search_title_index", text => to.Add(Sql.Text(text)), "title") : null,
+            titles && !terms.Excludes ? null : terms.Where("s.id", index, text => to.Add(Sql.Text(text))),
+        }.OfType<string>());
         var counted = new Parameters();
-        var many = !drafts && db.List($"SELECT count(*) FROM (SELECT 1 FROM {table} s WHERE {terms.Where("s.id", index, text => counted.Add(Sql.Text(text)))} LIMIT {MaxCandidates + 1})",
-            r => r.GetInt32(0), counted.ToArray())[0] > MaxCandidates;
-        var match = terms.Where("s.id", index, text => p.Add(Sql.Text(text)));
+        var many = !drafts && db.List($"SELECT count(*) FROM (SELECT 1 FROM {table} s WHERE {Match(counted)} LIMIT {MaxCandidates + 1})", r => r.GetInt32(0), counted.ToArray())[0] > MaxCandidates;
+        var match = Match(p);
         return $"(SELECT s.id FROM {table} s{(many ? " INDEXED BY search_documents_newest" : "")} WHERE {match} AND {condition} ORDER BY s.entry_id DESC LIMIT -1)";
     }
 
@@ -258,7 +264,7 @@ internal static class SearchSql
             {
                 continue;
             }
-            IEnumerable<Hit> Side(bool drafted, string from, string where, string? of = null)
+            List<Hit> Read(bool titles, bool drafted, string from, string where, string? of)
             {
                 var p = new Parameters();
                 var table = drafted ? "draft_search_documents" : "search_documents";
@@ -267,22 +273,22 @@ internal static class SearchSql
                     + (query.SiteId is { } site ? $" AND (s.site_id = {p.Add(Sql.Text(site))} OR s.site_id IS NULL)" : "")
                     + (query.ReadableSites is { } sites ? $" AND (s.site_id IS NULL OR s.site_id IN (SELECT value FROM json_each({p.Add(Sql.TextArray(sites))})))" : "")
                     + (query.Types is { Count: > 0 } types ? $" AND s.type IN (SELECT value FROM json_each({p.Add(Sql.TextArray(types))}))" : "");
-                var found = db.List(
+                return db.List(
                     $"""
-                    SELECT s.entry_id, s.site_id, s.locale, s.tsv FROM {Newest(db, asked, p, condition, drafted)} m CROSS JOIN {table} s ON s.id = m.id{from}
+                    SELECT s.entry_id, s.site_id, s.locale, s.tsv, s.title FROM {Newest(db, asked, p, condition, drafted, titles)} m CROSS JOIN {table} s ON s.id = m.id{from}
                     WHERE {where.Replace("$layer", p.Add(Sql.Text(layer)), StringComparison.Ordinal)} LIMIT {MaxCandidates}
                     """,
-                    r =>
+                    r => new Hit(r.GetGuid(0), r.GetText(1), r.GetString(2), drafted, asked.Rank(r.GetString(3), null) ?? 0)
                     {
-                        var vector = r.GetString(3);
-                        // Searchable fields may have the title's weight too, so what matches at it is then asked of the title itself.
-                        return new Hit(r.GetGuid(0), r.GetText(1), r.GetString(2), drafted, asked.Rank(vector, null) ?? 0)
-                        {
-                            InTitle = asked.Rank(vector.StartsWith(SearchText.Weights[0]) ? vector[..vector.IndexOf('\n', StringComparison.Ordinal)] : "", null) is not null,
-                        };
+                        InTitle = r.GetText(4) is { } title && asked.Rank(title, null) is not null,
                     }, p.ToArray());
-                var titled = TitlesMatched(db, [.. found.Where(h => h.InTitle)], of, asked, config);
-                return found.Select(h => h with { InTitle = titled.Contains((h.Entry, h.Site)) });
+            }
+            // The newest matches, and the newest titles that match, whatever their age. The titles are only looked up when the
+            // matches were cut and not all of them were titles: otherwise they are among them.
+            IEnumerable<Hit> Side(bool drafted, string from, string where, string? of = null)
+            {
+                var found = Read(false, drafted, from, where, of);
+                return found.Count < MaxCandidates || found.TrueForAll(h => h.InTitle) ? found : found.Concat(Read(true, drafted, from, where, of));
             }
             const string draft = """
                  CROSS JOIN draft_documents dd ON dd.layer_id = s.layer_id AND coalesce(dd.site_id, '') = coalesce(s.site_id, '') AND dd.entry_id = s.entry_id
@@ -349,24 +355,6 @@ internal static class SearchSql
         return titles.Concat(Best(hits.Where(h => !h.InTitle), after is { InTitle: true } ? null : last));
     }
 
-    /// <summary>Those of the hits whose document has a title that matches by itself: a layer's draft, or the published one without a layer.</summary>
-    private static HashSet<(Guid Entry, string? Site)> TitlesMatched(SqliteDb db, IReadOnlyList<Hit> hits, string? layer, SearchTerms terms, string config)
-    {
-        if (hits.Count == 0)
-        {
-            return [];
-        }
-        var documents = layer is null ? "published_documents d ON" : "draft_documents d ON d.layer_id = $2 AND";
-        SqliteParameter[] parameters = [Sql.TextRows(hits.Select(h => new[] { Sql.Id(h.Entry), h.Locale, h.Site })), .. layer is null ? Array.Empty<SqliteParameter>() : [Sql.Text(layer)]];
-        return [.. db.List(
-            $"""
-            SELECT d.entry_id, d.site_id, d.head -> 'sys' ->> 'title' FROM json_each($1) k
-            CROSS JOIN {documents} d.entry_id = k.value ->> 0 AND d.locale = k.value ->> 1 AND d.site_id IS (k.value ->> 2)
-            """,
-            r => (Entry: r.GetGuid(0), Site: r.GetText(1), Title: r.GetText(2)), parameters)
-            .Where(d => terms.Rank(SearchText.Vector(SearchTexts.Title(d.Title), config), null) is not null).Select(d => (d.Entry, d.Site))];
-    }
-
     private static (string Type, string Document) Document(SqliteDataReader r) => (r.GetString(0), r.GetString(1));
 
     // --- What is searched
@@ -378,6 +366,9 @@ internal static class SearchSql
     private static (string Vector, string? Words) Vectors(SearchWeightedText text, string config) =>
         (SearchText.Vector(text, config), WordForms.Has(config) ? SearchText.Vector(text, SearchText.Simple) : null);
 
+    /// <summary>The words of a document's title alone (<c>search_documents.title</c>).</summary>
+    private static string TitleVector(string? title, string config) => SearchText.Vector(SearchTexts.Title(title), config);
+
     /// <summary>
     /// Brings the search documents of entries, published and drafted in every layer, in line with their documents. This
     /// runs inside the caller's single-writer transaction, so no other writer can change a document between its read and
@@ -387,7 +378,7 @@ internal static class SearchSql
     {
         var configs = new Dictionary<string, string>(StringComparer.Ordinal);
         var stamp = SearchSections.Stamp(fields);
-        (string Vector, string? Words, SnippetSource Source) Read(string locale, string type, byte[] document)
+        (string Vector, string? Words, string Title, SnippetSource Source) Read(string locale, string type, byte[] document, string? title)
         {
             if (!configs.TryGetValue(locale, out var config))
             {
@@ -396,26 +387,26 @@ internal static class SearchSql
             using var parsed = JsonDocument.Parse(document, SearchSections.Stored);
             var text = SearchTexts.Collect(parsed.RootElement, fields, type);
             var (vector, words) = Vectors(text, config);
-            return (vector, words, text.Source);
+            return (vector, words, TitleVector(title, config), text.Source);
         }
         foreach (var id in ids)
         {
-            foreach (var (site, locale, type, visibility, document, etag) in db.List("SELECT site_id, locale, type, visibility, doc, etag FROM published_documents WHERE entry_id = $1",
-                r => (r.GetText(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetBytes(4), r.GetString(5)), Sql.Uuid(id)))
+            foreach (var (site, locale, type, visibility, document, etag, title) in db.List("SELECT site_id, locale, type, visibility, doc, etag, head -> 'sys' ->> 'title' FROM published_documents WHERE entry_id = $1",
+                r => (r.GetText(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetBytes(4), r.GetString(5), r.GetText(6)), Sql.Uuid(id)))
             {
-                var read = Read(locale, type, document);
+                var read = Read(locale, type, document, title);
                 db.Execute(
                     """
-                    INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, indexed_at, tsv, words, snippet_text, snippet_outline, snippet_etag, snippet_fields)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                    INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, indexed_at, tsv, words, title, snippet_text, snippet_outline, snippet_etag, snippet_fields)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                     ON CONFLICT (coalesce(site_id, ''), entry_id, locale) DO UPDATE SET type = excluded.type, visibility = excluded.visibility, indexed_at = excluded.indexed_at,
-                        tsv = excluded.tsv, words = excluded.words, snippet_text = excluded.snippet_text, snippet_outline = excluded.snippet_outline, snippet_etag = excluded.snippet_etag,
+                        tsv = excluded.tsv, words = excluded.words, title = excluded.title, snippet_text = excluded.snippet_text, snippet_outline = excluded.snippet_outline, snippet_etag = excluded.snippet_etag,
                         snippet_fields = excluded.snippet_fields
                     """, Sql.Text(site), Sql.Uuid(id), Sql.Text(locale), Sql.Text(type), Sql.Text(visibility), Sql.Time(now), Sql.Text(read.Vector), Sql.Text(read.Words),
-                    Sql.Text(read.Source.Text), Sql.Text(read.Source.OutlineJson()), Sql.Text(etag), Sql.Text(stamp));
+                    Sql.Text(read.Title), Sql.Text(read.Source.Text), Sql.Text(read.Source.OutlineJson()), Sql.Text(etag), Sql.Text(stamp));
             }
-            foreach (var (layer, site, locale, type, document) in db.List("SELECT layer_id, site_id, locale, type, doc FROM draft_documents WHERE entry_id = $1 AND NOT tombstone",
-                r => (r.GetString(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetBytes(4)), Sql.Uuid(id)))
+            foreach (var (layer, site, locale, type, document, title) in db.List("SELECT layer_id, site_id, locale, type, doc, head -> 'sys' ->> 'title' FROM draft_documents WHERE entry_id = $1 AND NOT tombstone",
+                r => (r.GetString(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetBytes(4), r.GetText(5)), Sql.Uuid(id)))
             {
                 if (!configs.TryGetValue(locale, out var config))
                 {
@@ -425,9 +416,11 @@ internal static class SearchSql
                 var weighted = SearchTexts.CollectWeighted(parsed.RootElement, fields, type);
                 db.Execute(
                     """
-                    INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, indexed_at, tsv) VALUES ($1, $2, $3, $4, $5, $6, $7)
-                    ON CONFLICT (layer_id, coalesce(site_id, ''), entry_id, locale) DO UPDATE SET type = excluded.type, indexed_at = excluded.indexed_at, tsv = excluded.tsv
-                    """, Sql.Text(layer), Sql.Text(site), Sql.Uuid(id), Sql.Text(locale), Sql.Text(type), Sql.Time(now), Sql.Text(SearchText.Vector(weighted, config)));
+                    INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, indexed_at, tsv, title) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                    ON CONFLICT (layer_id, coalesce(site_id, ''), entry_id, locale) DO UPDATE SET type = excluded.type, indexed_at = excluded.indexed_at, tsv = excluded.tsv,
+                        title = excluded.title
+                    """, Sql.Text(layer), Sql.Text(site), Sql.Uuid(id), Sql.Text(locale), Sql.Text(type), Sql.Time(now), Sql.Text(SearchText.Vector(weighted, config)),
+                    Sql.Text(TitleVector(title, config)));
             }
         }
         var these = Sql.UuidArray(ids);
