@@ -10303,7 +10303,7 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     await until(`${where}: a menu of the strip didn't give the caret back`, () => inText(page));
     await page.keyboard.type(" And more.");
     await until(async () => `${where}: writing went on in the wrong place: ${JSON.stringify((await blocks(page)).slice(-2))}`, async () => (await blocks(page)).at(-1).endsWith("The end. And more."));
-    await until(`${where}: the text wasn't saved`, async () => JSON.stringify((await stored(long)).at(-1)).includes("And more."));
+    await until(`${where}: the text wasn't saved`, async () => JSON.stringify((await stored(long)).at(-1)).split("And more.").length === (touch ? 3 : 2));
     await context.close();
   }
   ok("the tools stand right over the bar, over the keyboard too, on a narrow phone and one on its side, clear of the line being written, and nothing moves as they come");

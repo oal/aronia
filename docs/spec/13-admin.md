@@ -412,17 +412,17 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
   visible tab, and when the connection is back. Leaving with something unsaved asks.
 - **Concurrent changes.** Every unsent change remembers the value it was based on. When the form takes a newer draft, the change is kept
   if its place still holds that value, dropped if it already holds the new one, and is otherwise a conflict. In rich text, changes to different blocks join.
-  So nobody's save is overwritten unseen.
+  Nobody's save is overwritten unseen.
 - **A value is compared by what it refers to**, so publishing a referenced entry is no conflict.
 - **A refused change is held.** The draft is read again first, and if it has moved the change is rebased as after a conflict. Otherwise the changes the refusal names
-  are held in their fields with the core's reason, and the rest is sent. One that names none (a blocking lease, a missing permission) holds them all. The person tries a held
-  change again, changes it or discards it.
+  are held in their fields with the core's reason, and the rest is sent. One that names none (a blocking lease, say) holds them all. Each can be
+  tried again, changed or discarded.
 - **A changeset that closes under a writer** (published, scheduled, discarded, sent, or the entry taken out): what isn't saved goes on in the shared draft, in the same form,
-  and a notice says so. The browser keeps it till then. Once published, the form goes there by itself and says that the entry is live, with a link.
+  and a notice says so. The browser keeps it till then. Once published, the form goes there by itself and says the entry is live, with a link.
 - **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note.
 - **Undo** is the field's own while it has the focus. Anything larger is History.
 - **Discard** removes the current layer's draft (`drafts.discard`), for one language or all, after a dry run. The history keeps it.
-- **A write of another kind** (a restore, a resolved marker) waits for what was typed, and takes what is typed meanwhile
+- **A write of another kind** (a restore, say) waits for what was typed, and takes what is typed meanwhile
   with it. When the draft moves (scheduled, say), the form takes no text until the next one is there.
 
 **Deciding between two texts.** Two texts wait for a choice when someone else saved over what the person typed, or a publish changed a
