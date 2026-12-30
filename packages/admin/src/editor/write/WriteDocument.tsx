@@ -7,6 +7,7 @@
 // (`elsewhere.ts`), and "Back to where you were" (Escape) returns the caret to the exact spot it left.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
+import { stageBottom } from "../../components/frame.js";
 import { Icon } from "../../components/icons.js";
 import { Button } from "../../components/ui.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
@@ -22,7 +23,7 @@ import { defaultsOf, newItemKey, REVEAL_EVENT } from "../lists.js";
 import { ValuePreview } from "../fields.js";
 import { useEntryTitle } from "../entryTitle.js";
 import { PLACE_BACK_EVENT } from "../richtext/events.js";
-import { EDGE, placeOn } from "../../pages/preview/fieldPlacement.js";
+import { EDGE, placeOn } from "../surface/fieldPlacement.js";
 import type { Appearance } from "../registry.js";
 import { focusInto, whenDrawn, writable } from "./focus.js";
 
@@ -456,7 +457,7 @@ function ChipPopover({ field, name, anchor, onClose, children }: { field: FieldD
     const el = box.current;
     const chip = anchorOf.current();
     if (!el || !chip) return;
-    const room = { left: 0, top: 0, right: document.documentElement.clientWidth || window.innerWidth, bottom: window.innerHeight };
+    const room = { left: 0, top: 0, right: document.documentElement.clientWidth || window.innerWidth, bottom: stageBottom() };
     const region = chip.getBoundingClientRect();
     const size = { width: el.offsetWidth, height: el.offsetHeight };
     const below = placeOn("below", region, size, room);
@@ -482,7 +483,7 @@ function ChipPopover({ field, name, anchor, onClose, children }: { field: FieldD
     // A click outside (not on its chip, nor in a menu or picker the editor opened) closes it, focus staying where it went.
     const onDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
-      if (!target || el?.contains(target) || anchorOf.current()?.contains(target) || target.closest(".popover, [role='dialog'], [role='listbox'], .react-aria-Popover")) return;
+      if (!target || el?.contains(target) || anchorOf.current()?.contains(target) || target.closest(".popover, [role='dialog'], [role='listbox'], .react-aria-Popover, .editor-tools")) return;
       close.current(false);
     };
     document.addEventListener("pointerdown", onDown, true);

@@ -1,5 +1,5 @@
 // Small pieces the tree and the type lists share: each locale's status in a few letters, and who has a form open.
-import { throughAgent, useAdminClient, useSessionInfo } from "../../app.js";
+import { throughAgent, useAdminClient, useIsMe } from "../../app.js";
 import { initials } from "../../components/PersonMenu.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
@@ -47,14 +47,14 @@ export interface LeaseLike {
 export function LeaseAvatars({ leases }: { leases: readonly LeaseLike[] | undefined }) {
   const i18n = useI18n();
   const { t } = i18n;
-  const me = useSessionInfo();
+  const isMe = useIsMe();
   const adminClient = useAdminClient();
-  const others = (leases ?? []).filter((l) => !(l.actor.id === me?.user.id && !throughAgent(l.actor, adminClient)));
+  const others = (leases ?? []).filter((l) => !isMe(l.actor));
   if (others.length === 0) return null;
   // One avatar per person (an agent apart from the person it works for), whatever locales and layers they have open.
   const people = new Map<string, LeaseLike>();
   for (const lease of others) if (!people.has(`${lease.actor.id}|${lease.actor.client ?? ""}`)) people.set(`${lease.actor.id}|${lease.actor.client ?? ""}`, lease);
-  const holders = [...people.values()].map((l) => ({ agent: l.actor.client !== null, name: l.actor.client !== null ? actorWithClient({ ...l.actor, name: l.name }, { t }) : actorName({ ...l.actor, name: l.name }, { t }) }));
+  const holders = [...people.values()].map((l) => ({ agent: throughAgent(l.actor, adminClient), name: actorWithClient({ ...l.actor, name: l.name }, { t }, adminClient) }));
   const names = holders.map((h) => h.name);
   const label = t("content.editing", { names: i18n.list(names) });
   return (

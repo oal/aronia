@@ -4,12 +4,12 @@
 // is written whole: every change the person makes is the field's new value, set through the form's edit buffer like any
 // field (sent about a second later, at once on blur), and the core decides (node limit, nesting, allowed nodes and
 // marks, links): a refusal shows on the field and the text stays as typed, held. A value from outside (a conflict's
-// "take theirs", a restore, another person's save taken in) replaces the editor's content without an undo step; the
+// "take theirs", a restore, another person's save taken in) changes what differs, without an undo step (takeIn.ts); the
 // editor's own value coming back (normalised by the core, or with a link's title read) leaves the text and the cursor
 // alone.
 import { Extension, type Editor, type Range } from "@tiptap/core";
 import { Slice } from "@tiptap/pm/model";
-import { NodeSelection, Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, PluginKey, Selection, type Transaction } from "@tiptap/pm/state";
 import { exitSuggestion, Suggestion, type SuggestionProps } from "@tiptap/suggestion";
 import { EditorContent, ReactNodeViewRenderer, useEditor, useEditorState } from "@tiptap/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -24,21 +24,33 @@ import { defaultsOf, newItemKey } from "../lists.js";
 import type { FieldEditorProps } from "../registry.js";
 import { componentKeys, fixPastedComponents, insertComponent, moveComponent } from "./commands.js";
 import { ComponentView, RichTextFieldContext } from "./ComponentView.js";
-import { useEntryTitle } from "../entryTitle.js";
-import { fromEditorNode, hasStructure, identityKey, looksLikeMarkdown, markdownToDoc, reduce, toEditorJson, type ComponentShape } from "./convert.js";
+import { fromEditorNode, hasStructure, identityKey, looksLikeMarkdown, markdownToDoc, reduce, toEditorJson, withStylesRenamed, type ComponentShape } from "./convert.js";
 import { useEntryLinkMenu, type EntryLinkEntry } from "./entryLinkMenu.js";
 import { ENTRY_LINK, ENTRY_LINK_PREFIXES, EXTERNAL_CHANGE } from "./entryLinks.js";
-import { RichIcon } from "./icons.js";
-import { LinkDialog, linkName, type LinkAttrs } from "./LinkDialog.js";
+import { chosenBox, chosenNow, ChosenWordsMark, linkChosen, markChosen, unlinkChosen, wordsToLink, type ChosenWords } from "./chosenWords.js";
+import { LinkPicker, type LinkAttrs } from "./LinkPicker.js";
+import { NoPictures, pictureIn, usePictureField } from "./NoPictures.js";
+import { withPastedLists } from "./pastedLists.js";
+import { takeIn } from "./takeIn.js";
 import { allowedOf, richTextExtensions, type ComponentAttrs } from "./schema.js";
 import { Toolbar } from "./Toolbar.js";
+import { useTextTools } from "./toolsSlot.js";
+import { OnSite } from "../onSite.js";
 import { useElsewhere, type Elsewhere } from "../elsewhere.js";
 import { filterSlash, SlashMenu, slashMove, slashOptionId, type SlashItem } from "../slash.js";
 import { markdownHint, textSlashItems } from "./slashItems.js";
 import { PLACE_BACK_EVENT } from "./events.js";
+import { revealPath } from "../reveal.js";
 
 /** The `/` menu's plugin (one key: each editor has its own state under it). */
 const SLASH = new PluginKey("aroniaSlash");
+/** Marks a change that came from outside this editor (a colleague's save, the same field open over the page). */
+const TAKEN_IN = "aroniaTakenIn";
+
+/** Whether a change may open a menu: what comes from outside only leaves an open one open, as the person isn't typing here. */
+function opensHere(editor: Editor, transaction: Transaction, menu: PluginKey): boolean {
+  return transaction.getMeta(TAKEN_IN) !== true || (menu.getState(editor.state) as { active?: boolean } | undefined)?.active === true;
+}
 
 /** An item of the `/` menu in rich text: what choosing it does where the `/` was typed. */
 type SlashEntry = SlashItem & { run: (editor: Editor, range: Range) => void };
@@ -86,9 +98,6 @@ function slashEntries(own: readonly SlashEntry[], elsewhere: Elsewhere | null, p
   ];
 }
 
-/** A transaction that puts a value from outside into the editor (not the person's edit: not written back, not undone). */
-const EXTERNAL = EXTERNAL_CHANGE;
-
 /**
  * Which events a component's node view keeps from the editor: everything in its form (inputs, pickers, a rich-text
  * field of its own) and its buttons. A drag from its handle (or its header) is the editor's: ProseMirror moves the node
@@ -111,16 +120,21 @@ export default function RichTextEditor(p: FieldEditorProps) {
   const editorRef = useRef<Editor | null>(null);
   const allowKey = `${canonical((p.field.allow as unknown as JsonValue) ?? null)}|${p.field.components.join(",")}`;
   const allowed = useMemo(() => allowedOf(p.field.allow, p.field.components), [allowKey]);
-  // The entry types an internal link may point at: those with an address (the link dialog's picker and `@` use these).
+  // The entry types an internal link may point at: those with an address (the link picker and `@` use these).
   const targets = useMemo(() => [...ctx.model.types.values()].filter((ty) => ty.hasRoute).map((ty) => ty.key), [ctx.model]);
   // The `@` menu: its search, dismissal and pending choice (entryLinkMenu.tsx).
   const entryLinks = useEntryLinkMenu({ editorRef, api, ctx, i18n, targets, allowsLinks: allowed.marks.has("link") });
   const toolbarRef = useRef<HTMLDivElement>(null);
-  const [link, setLink] = useState<{ open: boolean; current: LinkAttrs | null; needsText: boolean }>({ open: false, current: null, needsText: false });
+  const rootRef = useRef<HTMLDivElement>(null);
+  const tools = useTextTools(rootRef);
+  // What the link picker is open for (LinkPicker.tsx); null while it is closed.
+  const [linking, setLinking] = useState<ChosenWords | null>(null);
   // The latest props and handlers, read by the editor's callbacks (made once per editor).
   const latest = useRef({ p, ctx, allowed });
   latest.current = { p, ctx, allowed };
   const lastOut = useRef<JsonValue | undefined>(undefined);
+  // A picture was pasted or dropped here, which a text doesn't hold.
+  const [noPictures, setNoPictures] = useState(false);
   const openLinkRef = useRef<() => void>(() => {});
   const elsewhere = useElsewhere();
   const menuId = `${useId().replace(/:/g, "")}-slash`;
@@ -219,6 +233,9 @@ export default function RichTextEditor(p: FieldEditorProps) {
               // structure is left to the schema (which keeps only what the field allows); other text is paragraphs.
               handlePaste: (view, event) => {
                 const data = event.clipboardData;
+                const picture = pictureIn(data);
+                setNoPictures(picture !== null);
+                if (picture === "only") return true;
                 if (!data || view.state.selection.$from.parent.type.spec.code) return false;
                 const html = data.getData("text/html");
                 const text = data.getData("text/plain");
@@ -233,13 +250,26 @@ export default function RichTextEditor(p: FieldEditorProps) {
                 view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
                 return true;
               },
+              // A file dropped anywhere else than on a text that takes it would open in the browser.
+              handleDOMEvents: {
+                drop: (view, event) => {
+                  if (view.dragging) return false;
+                  const picture = pictureIn(event.dataTransfer);
+                  setNoPictures(picture !== null);
+                  if (picture !== "only") return false;
+                  event.preventDefault();
+                  return true;
+                },
+              },
+              transformPastedHTML: (html) => withPastedLists(withStylesRenamed(html)),
               transformPasted: (slice, view) => fixPastedComponents(slice, view, latest.current.allowed.components, newItemKey),
             },
           }),
         ];
       },
     });
-    // The `/` menu (docs/spec/13-admin.md#the--menu), before the other keys: its arrows and Enter go to the menu.
+    // The `/` menu (docs/spec/13-admin.md#the--menu), before the other keys: its arrows and Enter go to the menu. Both menus
+    // open only where the person types (`opensHere`).
     const slashMenu = Extension.create({
       name: "aroniaSlash",
       priority: 1000,
@@ -252,6 +282,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
             allowedPrefixes: [" "],
             items: ({ query }) => slashApi.current.items(query),
             command: ({ editor: e, range, props: item }) => item.run(e, range),
+            shouldShow: ({ editor: e, transaction }) => opensHere(e, transaction, SLASH),
             render: () => ({
               onStart: (props) => slashApi.current.show(props),
               onUpdate: (props) => slashApi.current.show(props),
@@ -279,7 +310,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
             items: ({ query, signal }) => entryLinks.api.current.items(query, signal),
             command: ({ editor: e, range, props: item }) => item.run(e, range),
             allow: ({ editor: e }) => entryLinks.api.current.allow({ editor: e }),
-            shouldShow: ({ query, range, transaction }) => entryLinks.api.current.shouldShow({ query, range, transaction }),
+            shouldShow: ({ editor: e, query, range, transaction }) => opensHere(e, transaction, ENTRY_LINK) && entryLinks.api.current.shouldShow({ query, range, transaction }),
             render: () => ({
               onStart: (props) => entryLinks.api.current.onStart(props),
               onUpdate: (props) => entryLinks.api.current.onUpdate(props),
@@ -294,7 +325,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
       allowed,
       componentView: allowed.components.length > 0 ? ReactNodeViewRenderer(ComponentView, { stopEvent, className: "rt-component-view" }) : null,
       placeholder: () => latest.current.p.placeholder ?? t("rt.placeholder"),
-      extra: [keys, paste, slashMenu, atMenu],
+      extra: [keys, paste, slashMenu, atMenu, ChosenWordsMark],
     });
   }, [allowed, t]);
 
@@ -308,7 +339,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
       shouldRerenderOnTransaction: false,
       editorProps: { attributes: { class: "rt-editor" } },
       onUpdate: ({ editor: e, transaction }) => {
-        if (transaction.getMeta(EXTERNAL)) return;
+        if (transaction.getMeta(EXTERNAL_CHANGE)) return;
         const out = fromEditorNode(e.state.doc);
         lastOut.current = out;
         latest.current.p.onChange(out);
@@ -324,7 +355,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
         // Focus going to the toolbar or into a component's form stays in the field: written when it leaves.
         const next = event.relatedTarget;
         const root = (event.currentTarget as Element | null)?.closest(".rt");
-        if (next instanceof Node && root?.contains(next)) return;
+        if (next instanceof Node && (root?.contains(next) || toolbarRef.current?.contains(next))) return;
         latest.current.p.onBlur();
       },
     },
@@ -333,9 +364,28 @@ export default function RichTextEditor(p: FieldEditorProps) {
   editorRef.current = editor;
 
   openLinkRef.current = () => {
-    const current = editor.isActive("link") ? (editor.getAttributes("link") as LinkAttrs) : null;
-    setLink({ open: true, current, needsText: current === null && editor.state.selection.empty });
+    const words = wordsToLink(editor.state);
+    if (!words) return;
+    markChosen(editor, words);
+    setLinking(words);
   };
+  // The words as they are in the text now: they follow changes from outside, and can be gone.
+  const chosen = useEditorState({ editor, selector: ({ editor: e }) => (e.isDestroyed ? null : chosenNow(e.state)) });
+  // However the picker closes, the text has the caret or the selection it had. It takes the focus itself, at once: a
+  // focus given back by the overlay a frame later has the caret at the start until ProseMirror puts it right.
+  const linkClosed = () => {
+    if (!editor.isDestroyed && editor.view.dom.isConnected) editor.view.focus();
+  };
+  const applyLink = (attrs: LinkAttrs, text: string) => {
+    ctx.announce(t(linkChosen(editor, attrs, text) ? "rt.link.applied" : "at.notInserted"));
+  };
+  const removeLink = () => {
+    if (unlinkChosen(editor)) ctx.announce(t("rt.link.removed"));
+  };
+  // The marks go with the picker, after what it did to the words they mark.
+  useEffect(() => {
+    if (linking === null) markChosen(editor, null);
+  }, [editor, linking]);
 
   // The editor's element: labelled by the field's label, described by its help and problems.
   const labelId = `${p.id}-label`;
@@ -356,6 +406,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
       class: "rt-editor",
       role: "textbox",
       "aria-multiline": "true",
+      ...(p.readOnly ? {} : { "aria-keyshortcuts": "Alt+F10" }),
       "aria-labelledby": labelId,
       ...(p.describedBy || !p.readOnly ? { "aria-describedby": [p.describedBy, p.readOnly ? null : hintId].filter(Boolean).join(" ") } : {}),
       ...(p.invalid ? { "aria-invalid": "true" } : {}),
@@ -369,31 +420,23 @@ export default function RichTextEditor(p: FieldEditorProps) {
   useEffect(() => {
     if (editor.isDestroyed) return;
     if (editor.isEditable === p.readOnly) editor.setEditable(!p.readOnly, false);
-    // A field that turns read-only has no menu or pending choice any more.
+    // A field that turns read-only has no menu, link picker or pending choice any more.
     if (p.readOnly) {
+      setLinking(null);
       entryLinks.cancel();
       if (SLASH.getState(editor.state)?.active) exitSuggestion(editor.view, SLASH);
       if (ENTRY_LINK.getState(editor.state)?.active) exitSuggestion(editor.view, ENTRY_LINK);
     }
   }, [editor, p.readOnly]);
 
-  // A value from outside replaces the content (kept out of the undo history); the editor's own value is left alone.
+  // A value from outside is taken in where it differs (`takeIn`); the editor's own value is left alone.
   useEffect(() => {
     if (editor.isDestroyed || p.value === lastOut.current) return;
     const incoming = identityKey(editor.schema, p.value, allowed);
     if (incoming === canonical(identityOf(fromEditorNode(editor.state.doc)))) return;
-    const node = editor.schema.nodeFromJSON(toEditorJson(reduce(p.value, allowed)));
-    const { from } = editor.state.selection;
-    const tr = editor.state.tr.replaceWith(0, editor.state.doc.content.size, node.content).setMeta(EXTERNAL, true).setMeta("addToHistory", false);
-    tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(from, tr.doc.content.size))));
-    editor.view.dispatch(tr);
+    const tr = takeIn(editor.state, editor.schema.nodeFromJSON(toEditorJson(reduce(p.value, allowed))), editor.view.hasFocus());
+    if (tr) editor.view.dispatch(tr.setMeta(TAKEN_IN, true));
   }, [editor, p.value, allowed]);
-
-  const linkState = useEditorState({
-    editor,
-    selector: ({ editor: e }) => (e.isActive("link") ? (e.getAttributes("link") as LinkAttrs) : null),
-    equalityFn: (a, b) => canonical((a as unknown as JsonValue) ?? null) === canonical((b as unknown as JsonValue) ?? null),
-  });
 
   const fieldInfo = useMemo(() => ({ path: p.path, label: p.label, readOnly: p.readOnly }), [p.path, p.label, p.readOnly]);
 
@@ -410,52 +453,42 @@ export default function RichTextEditor(p: FieldEditorProps) {
     });
   };
   insertRef.current = insert;
+  // A picture goes in the entry's field for it: as from the `/` menu in write mode, with the way back, else as after a paste.
+  const pictureField = usePictureField();
+  const toPicture = (key: string) => {
+    const place = elsewhere?.items(p.path).find((item) => item.id === `asset:${key}`);
+    if (elsewhere && place) elsewhere.go(place, { path: p.path, restore: () => void (editor.isDestroyed || editor.commands.focus()) });
+    else (ctx.goTo ?? revealPath)(key);
+  };
 
-  const untitled = t("entry.untitled");
   return (
     <RichTextFieldContext.Provider value={fieldInfo}>
       <div
+        ref={rootRef}
+        onFocus={tools.onFocus}
         className={`rt${p.readOnly ? " rt-readonly" : ""}${p.invalid ? " rt-invalid" : ""}${p.appearance ? ` rt-${p.appearance}` : ""}`}
         data-testid="rich-text"
         data-path={p.path}
         data-slash-open={menuOpen ? "" : undefined}
       >
-        {p.readOnly ? null : (
-          <Toolbar
-            editor={editor}
-            allowed={allowed}
-            model={ctx.model}
-            label={p.label}
-            editorId={p.id}
-            toolbarRef={toolbarRef}
-            onLink={() => openLinkRef.current()}
-            onInsertComponent={insert}
-          />
-        )}
-        {linkState && !p.readOnly ? (
-          <div className="rt-linkbar" data-testid="rt-linkbar">
-            <RichIcon name="link" />
-            <span className="rt-linkbar-target">
-              {linkState.kind === "internal" ? <InternalTarget link={linkState} untitled={untitled} /> : t("rt.link.toAddress", { href: linkName(linkState, untitled) })}
-            </span>
-            {linkState.newTab === true ? <span className="rt-linkbar-note muted">{t("rt.link.opensInNewTab")}</span> : null}
-            <button type="button" className="button button-quiet button-sm" onClick={() => openLinkRef.current()}>
-              {t("rt.link.edit")}
-            </button>
-            <button
-              type="button"
-              className="button button-quiet button-sm"
-              onClick={() => {
-                editor.chain().focus().extendMarkRange("link").unsetMark("link").run();
-                ctx.announce(t("rt.link.removed"));
-              }}
-            >
-              <RichIcon name="unlink" />
-              {t("rt.link.remove")}
-            </button>
-          </div>
-        ) : null}
+        {p.readOnly
+          ? null
+          : tools.place(
+              <Toolbar
+                editor={editor}
+                allowed={allowed}
+                model={ctx.model}
+                label={p.label}
+                editorId={p.id}
+                toolbarRef={toolbarRef}
+                onLink={() => openLinkRef.current()}
+                onInsertComponent={insert}
+                picture={pictureField === null ? null : { label: pictureField.label, go: () => toPicture(pictureField.key) }}
+                aside={tools.apart ? <OnSite path={p.path} value={p.value} /> : null}
+              />,
+            )}
         <EditorContent editor={editor} className="rt-content" />
+        {noPictures && !p.readOnly ? <NoPictures components={allowed.components} onInsert={insert} onClose={() => setNoPictures(false)} /> : null}
         {p.readOnly ? null : (
           <p
             className="rt-hint"
@@ -468,6 +501,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
             }}
           >
             {markdownHint(allowed, i18n)}
+            <span className="keys-only"> {t("tools.keys", { keys: "Alt+F10" })}</span>
           </p>
         )}
         {slash ? (
@@ -501,27 +535,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
             onPick={(item) => entryLinks.menu?.choose(item)}
           />
         ) : null}
-        <LinkDialog
-          isOpen={link.open}
-          onOpenChange={(open) => {
-            setLink((l) => ({ ...l, open }));
-            if (!open) requestAnimationFrame(() => editor.commands.focus());
-          }}
-          current={link.current}
-          needsText={link.needsText}
-          targets={targets}
-          onApply={(attrs, text) => {
-            const chain = editor.chain().focus();
-            if (text) chain.insertContent({ type: "text", text, marks: [{ type: "link", attrs }] }).run();
-            else if (editor.isActive("link")) chain.extendMarkRange("link").setMark("link", attrs).run();
-            else chain.setMark("link", attrs).run();
-            ctx.announce(t("rt.link.applied"));
-          }}
-          onRemove={() => {
-            editor.chain().focus().extendMarkRange("link").unsetMark("link").run();
-            ctx.announce(t("rt.link.removed"));
-          }}
-        />
+        <LinkPicker words={linking && (chosen ?? linking)} targets={targets} anchor={() => chosenBox(editor)} onClose={() => setLinking(null)} onClosed={linkClosed} onApply={applyLink} onRemove={removeLink} />
       </div>
     </RichTextFieldContext.Provider>
   );
@@ -532,17 +546,4 @@ function moveSelected(editor: Editor, direction: -1 | 1): boolean {
   const sel = editor.state.selection;
   if (!(sel instanceof NodeSelection) || sel.node.type.name !== "component") return false;
   return moveComponent(editor, sel.from, direction) !== null;
-}
-
-
-/**
- * An internal link's target in the link bar: the title a read gave the link, else the entry's title read by its id (a
- * link pasted from HTML carries no title of its own: one there could say anything), else Untitled.
- */
-function InternalTarget({ link, untitled }: { link: Extract<LinkAttrs, { kind: "internal" }>; untitled: string }) {
-  const { t } = useI18n();
-  const read = useEntryTitle(link.ref.sys?.title ? null : link.ref.id);
-  const query = typeof link.query === "string" && link.query.length > 0 ? `?${link.query}` : "";
-  const anchor = typeof link.anchor === "string" && link.anchor.length > 0 ? `#${link.anchor}` : "";
-  return <>{t("rt.link.toEntry", { title: (link.ref.sys?.title ?? read ?? untitled) + query + anchor })}</>;
 }

@@ -17,8 +17,8 @@ public static class FormsBuilderExtensions
     /// the endpoint a site sends submissions to, and the spam check extension point. A site's model names the package
     /// with <c>[ContentModel(Include = typeof(IFormInput))]</c>. Pass <paramref name="configure"/> to add messages for
     /// languages beyond English and Norwegian or change retention, for example
-    /// <c>cms.AddForms(forms =&gt; forms.AddMessages("sv", new FormMessages { ... }))</c>. Settings also bind from
-    /// <c>Aronia:Forms</c>.
+    /// <c>cms.AddForms(forms =&gt; forms.AddMessages("sv", new FormMessages { ... }))</c>. Calling it more than once
+    /// keeps the messages from every call. Settings also bind from <c>Aronia:Forms</c>.
     /// </summary>
     public static AroniaBuilder AddForms(this AroniaBuilder builder, Action<FormsOptions>? configure = null)
     {

@@ -3,6 +3,7 @@
 // with a limited grant), else access.mine's row for the entry's site and type. The admin holds no rule here: it reads
 // what the core decided, to leave out or disable what would be refused. The core still checks every call.
 import type { Access } from "../app.js";
+import type { TypeDef } from "./form.js";
 
 /** The content permissions for an entry's variant read and for its invariant part (shared fields, place, deleting, moving). */
 export interface Rights {
@@ -55,6 +56,15 @@ export function writesShared(rights: Rights): boolean {
   return rights.invariant.includes("content.write");
 }
 
+/** The top fields of an entry that the actor lacks the permission for. */
+export function readOnlyFieldsOf(access: Access | undefined, type: TypeDef, site: string | null, given: Rights | null | undefined): Set<string> {
+  return new Set([
+    ...(access?.sites.find((s) => s.site === site)?.types.find((ty) => ty.type === type.key)?.readOnlyFields ?? []),
+    // A grant limited to locales writes the variant, not the fields every locale shares.
+    ...(type.localized && !writesShared(rightsFor(access, site, type.key, given)) ? type.fields.filter((f) => !f.localized).map((f) => f.key) : []),
+  ]);
+}
+
 /**
  * Whether grant limits leave part of a site read-only for the actor: some type there is changed only under a subtree, in
  * some locales or for the actor's own entries. Says why pages show read-only.
@@ -62,4 +72,9 @@ export function writesShared(rights: Rights): boolean {
 export function limitedIn(access: Access | undefined, site: string | null): boolean {
   if (access === undefined || site === null) return false;
   return access.sites.filter((s) => s.site === site).some((s) => s.types.some((r) => (r.limited ?? []).length > 0));
+}
+
+/** Whether the actor may see entries of a type in a site (null: the shared ones), somewhere in it. For leaving out a link; the core decides. */
+export function mayRead(access: Access | undefined, site: string | null, type: string): boolean {
+  return mayChangeSomewhere(access, site, type, "content.read");
 }

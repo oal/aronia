@@ -1,5 +1,5 @@
-// Where the focus goes in a field's row: the editor's form (from the preview, the Problems tab) and the field open over
-// the full-screen preview (M23) land in the same place.
+// Where the focus goes in a field's row: the editor's form (from the preview, the Problems tab) and a field open
+// over the page (M23) land in the same place.
 
 /** Whether `element` sits in a field nested inside `row` (a form field between them). */
 function nestedIn(row: HTMLElement, element: HTMLElement): boolean {

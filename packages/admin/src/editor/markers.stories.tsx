@@ -57,7 +57,7 @@ function Markers({ width, scratch: chosen = scratch }: { width: "wide" | "inspec
 /**
  * A conflict marker: a publish changed a field the draft changed too. An amber box on the field with both values side by
  * side, Keep mine and Use theirs (drafts.resolveConflicts); stacked when the column is narrow (the Canvas inspector).
- * A conflict while saving (someone wrote meanwhile) shows the same way, with Keep yours and Take theirs.
+ * A conflict while saving (someone wrote meanwhile) shows the same way, with Keep mine and Take theirs.
  */
 const meta = {
   title: "Editor/Conflict markers",
@@ -69,7 +69,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Side by side, in the narrow arrangement's column. */
+/** Side by side, in the drawer's column. */
 export const SideBySide: Story = {};
 
 /** Stacked, in the Canvas inspector's column. */

@@ -11,7 +11,7 @@ import { changeOf, countedBefore, groupFindings, readMissingSearch, readPagesSea
 import { writtenPath } from "../src/pages/statistics/RedirectDialog.js";
 import { ids, libraryHost } from "../testing/fixtures.js";
 import { statisticsHost, type StatisticsOptions } from "../testing/statisticsFixtures.js";
-import { axeViolations, fakeHost, renderAt, type Answer, type Call, type FakeHost, type Handler, type Json } from "./harness.js";
+import { axeViolations, fakeHost, renderAt, sizeWindow, type Answer, type Call, type FakeHost, type Handler, type Json } from "./harness.js";
 
 const BASE = "/api/authoring/v1";
 
@@ -21,6 +21,8 @@ beforeEach(() => {
   width = 0;
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
 });
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -83,7 +85,7 @@ describe("whether it is there", () => {
   it("isn't on a host without the module, and nothing is asked", async () => {
     const host = fakeHost(libraryHost());
     renderAt("/", host);
-    await screen.findByText("April programme");
+    await screen.findByRole("link", { name: /April programme/ });
     expect(screen.queryByRole("link", { name: "Statistics" })).toBeNull();
     expect(calls(host, "/statistics")).toEqual([]);
     cleanup();
@@ -97,7 +99,7 @@ describe("whether it is there", () => {
     const inner = statisticsHost();
     const host = fakeHost((call) => (call.path === `${BASE}/access` ? new Promise<Answer>((resolve) => (answer = resolve)) : inner(call)));
     renderAt("/statistics", host);
-    await screen.findAllByRole("link", { name: "Home" });
+    await screen.findByRole("tab", { name: "Today" });
     expect(screen.queryByRole("link", { name: "Statistics" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Page not found" })).toBeNull();
     answer((await inner({ method: "GET", path: `${BASE}/access`, body: null, authorization: null, idempotencyKey: null, file: null, confirmToken: null })) as Answer);
@@ -263,7 +265,7 @@ describe("the redirect dialog", () => {
     expect(within(dialog).queryByTestId("redirect-to")).toBeNull();
     expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Create redirect" }).disabled).toBe(true);
     fireEvent.click(within(dialog).getByTestId("redirect-choose"));
-    fireEvent.click((await screen.findAllByText("Garden talk in April")).at(-1)!);
+    fireEvent.click(await within(await screen.findByTestId("entry-picker")).findByText("Garden talk in April"));
     await waitFor(() => expect(within(dialog).getByTestId("redirect-to").textContent).toContain("Garden talk in April"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Create redirect" }));
     await within(dialog).findByText(/A redirect from \/jobs exists already/);
@@ -402,21 +404,23 @@ describe("another site or period, while its numbers are read", () => {
     sessionStorage.setItem("aronia:site", "main");
     const { around, go } = slowly((call) => call.path.includes("/statistics/") && call.path.includes("site=events"));
     open(`/statistics${tab}`, { twoSites: true }, around);
-    await screen.findByText(text);
+    const onStage = within(await screen.findByRole("main"));
+    await onStage.findByText(text);
     await chooseSite("Events");
-    await waitFor(() => expect(screen.queryByText(text)).toBeNull());
+    await waitFor(() => expect(onStage.queryByText(text)).toBeNull());
     go();
-    await screen.findByText(text);
+    await onStage.findByText(text);
   });
 
   it.each(shows.slice(1))("shows nothing of the period before at /statistics%s", async (tab, text) => {
     const { around, go } = slowly((call) => call.path.includes("/statistics/") && call.path.includes("days=7"));
     open(`/statistics${tab}`, {}, around);
-    await screen.findByText(text);
+    const onStage = within(await screen.findByRole("main"));
+    await onStage.findByText(text);
     await choosePeriod("Last 7 days");
-    await waitFor(() => expect(screen.queryByText(text)).toBeNull());
+    await waitFor(() => expect(onStage.queryByText(text)).toBeNull());
     go();
-    await screen.findByText(text);
+    await onStage.findByText(text);
   });
 
   it("closes the rows that were open, and keeps them for another filter", async () => {
@@ -583,23 +587,24 @@ describe("a chart", () => {
 });
 
 describe("elsewhere in the admin", () => {
-  it("shows the first four findings on Home, and nothing when the host doesn't count", async () => {
+  it("shows the first four findings in Today, and nothing when the host doesn't count", async () => {
     open("/");
-    const list = await screen.findByTestId("home-findings");
+    const list = await screen.findByTestId("today-findings");
     expect(within(list).getAllByRole("listitem")).toHaveLength(4);
-    expect(within(list).queryByRole("button")).toBeNull();
+    // Each leads to where it is answered: a search to Searches, an address to Missing pages, a page to itself.
+    for (const link of within(list).getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/\/admin\/(statistics\/(searches|missing)|entries\/)/);
     cleanup();
     const { host } = open("/", { off: "disabled" });
-    await screen.findByText("April programme");
+    await screen.findByRole("link", { name: /April programme/ });
     await waitFor(() => expect(calls(host, "/statistics/findings")).toHaveLength(1));
-    expect(screen.queryByTestId("home-findings")).toBeNull();
+    expect(screen.queryByTestId("today-findings")).toBeNull();
   });
 
-  it("asks each site the person reads for Home under All sites, and says whose a finding is", async () => {
+  it("asks each site the person reads for Today under All sites, and says whose a finding is", async () => {
     const { host } = open("/", { twoSites: true });
-    const list = await screen.findByTestId("home-findings");
+    const list = await screen.findByTestId("today-findings");
     await waitFor(() => expect(calls(host, "/statistics/findings").map((c) => /site=(\w+)/.exec(c.path)?.[1])).toEqual(["main", "events"]));
-    await waitFor(() => expect(within(list).getAllByRole("button", { name: "Events" }).length).toBeGreaterThan(0));
+    await waitFor(() => expect(within(list).getAllByText("Events").length).toBeGreaterThan(0));
     expect(within(list).getAllByRole("listitem")).toHaveLength(4);
   });
 
@@ -607,7 +612,7 @@ describe("elsewhere in the admin", () => {
     const result = open("/content", options, (inner) => (call) =>
       call.path.includes("/delete") ? { status: 200, headers: { "aronia-confirm-token": "ct" }, body: { entry: { id: ids.home, type: "landingPage", locale: "en", sys: { title: "Home" }, fields: {} }, draft: null, changes: [], sideEffects: [], warnings: [], links: { preview: null, admin: null, live: null }, undo: null } } : inner(call),
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Actions for Home" }));
+    fireEvent.click(await within(await screen.findByTestId("content-tree")).findByRole("button", { name: "Actions for Home" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Delete/ }));
     return { ...result, dialog: await screen.findByRole("alertdialog") };
   };

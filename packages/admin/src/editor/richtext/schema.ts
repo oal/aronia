@@ -26,6 +26,7 @@ import { Underline } from "@tiptap/extension-underline";
 import { Dropcursor, Gapcursor, Placeholder, UndoRedo } from "@tiptap/extensions";
 import { isSafeHref } from "@aronia-cms/richtext";
 import type { RichTextAllow } from "../../model/form.js";
+import { PASTED_STYLE, pastedStyle } from "./convert.js";
 
 /** The block nodes of the format (what `allow.nodes` names, with `hardBreak`). */
 export const BLOCK_NODES = ["paragraph", "heading", "bulletList", "orderedList", "blockquote", "codeBlock", "horizontalRule", "table"] as const;
@@ -159,6 +160,36 @@ const AroniaTable = Table.extend({
   },
 }).configure({ resizable: false });
 
+/**
+ * A mark a word processor writes as a style (`withStylesRenamed` keeps it readable). The element may be a paragraph too,
+ * so its other rules are read after this one.
+ */
+const styled = (holds: (el: HTMLElement) => boolean) => ({ tag: `[${PASTED_STYLE}]`, consuming: false, getAttrs: (el: HTMLElement) => (holds(el) ? null : (false as const)) });
+/** Not in a link, whose underline is only how links look there. */
+const decorated = (line: string) => styled((el) => el.closest("a") === null && `${pastedStyle(el, "text-decoration")} ${pastedStyle(el, "text-decoration-line")}`.includes(line));
+
+/** Bold. Google Docs wraps what it copies in a `<b>` of normal weight, which isn't bold. */
+const AroniaBold = Bold.extend({
+  parseHTML() {
+    return [{ tag: "strong" }, { tag: "b", getAttrs: (el: HTMLElement) => (/^(normal|400)$/.test(pastedStyle(el, "font-weight")) ? false : null) }, styled((el) => el.tagName !== "B" && /^(bold|bolder|[6-9]00)$/.test(pastedStyle(el, "font-weight")))];
+  },
+});
+const AroniaItalic = Italic.extend({
+  parseHTML() {
+    return [...(this.parent?.() ?? []), styled((el) => /^(italic|oblique)/.test(pastedStyle(el, "font-style")))];
+  },
+});
+const AroniaUnderline = Underline.extend({
+  parseHTML() {
+    return [...(this.parent?.() ?? []), decorated("underline")];
+  },
+});
+const AroniaStrike = Strike.extend({
+  parseHTML() {
+    return [...(this.parent?.() ?? []), decorated("line-through")];
+  },
+});
+
 /** Inline code that may carry other marks (the format allows a linked or bold code span). */
 const AroniaCode = Code.extend({ excludes: "code" });
 
@@ -171,7 +202,7 @@ export interface LinkRef {
 
 /**
  * An internal link from HTML: its target's id and type only. A title or address in pasted HTML is anyone's to write,
- * so the editor never shows one from there: the link bar reads the title of the entry the id names.
+ * so the editor never shows one from there: the link picker reads the title of the entry the id names.
  */
 function linkRefFrom(el: HTMLElement): LinkRef | null {
   const id = el.getAttribute("data-aronia-ref");
@@ -375,10 +406,10 @@ export function richTextExtensions({ allowed, componentView = null, placeholder,
   if (n.has("hardBreak")) out.push(HardBreak);
   if (n.has("table")) out.push(AroniaTable, TableRow, AroniaTableHeader, AroniaTableCell);
   if (m.has("link")) out.push(AroniaLink);
-  if (m.has("bold")) out.push(Bold);
-  if (m.has("italic")) out.push(Italic);
-  if (m.has("underline")) out.push(Underline);
-  if (m.has("strike")) out.push(Strike);
+  if (m.has("bold")) out.push(AroniaBold);
+  if (m.has("italic")) out.push(AroniaItalic);
+  if (m.has("underline")) out.push(AroniaUnderline);
+  if (m.has("strike")) out.push(AroniaStrike);
   if (m.has("code")) out.push(AroniaCode);
   if (m.has("subscript")) out.push(Subscript);
   if (m.has("superscript")) out.push(Superscript);

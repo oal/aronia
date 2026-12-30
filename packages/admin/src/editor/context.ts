@@ -3,6 +3,7 @@ import type { JsonValue } from "@aronia-cms/client";
 import type { FieldDef, FieldOwner, FormModel } from "../model/form.js";
 import type { Appearance, EditorRegistry } from "./registry.js";
 import type { Held, ListOp } from "../model/patch.js";
+import type { FormSaving } from "./saving.js";
 import type { ConflictView, EditorSession, Marker, Warning } from "./session.js";
 
 /** Translation mode: another locale's values beside this one's, read-only (its draft in the layer, else published). */
@@ -42,6 +43,8 @@ export interface EntryTitles {
 export interface FormContextValue {
   model: FormModel;
   session: EditorSession;
+  /** Everything the form saves: the entry, and the pictures described in it. */
+  saving: FormSaving;
   registry: EditorRegistry;
   /** The entry's type and site, and where the form reads and writes. */
   entryType: string;
@@ -54,6 +57,8 @@ export interface FormContextValue {
   sharedHint: boolean;
   /** Nothing can be written (someone else's lease, no permission). */
   readOnly: boolean;
+  /** The field that still takes text though the form is read-only: someone else took over while the person was writing in it. */
+  goesOn: string | null;
   /** Fields whose permission the actor lacks (access.mine's readOnlyFields), read-only. */
   readOnlyFields: ReadonlySet<string>;
   /** The value at a path, as the form shows it, read live from the session (a nested editor that writes its value whole reads its own). */
@@ -82,6 +87,8 @@ export interface FormContextValue {
    * patch left it showing another value (a held change discarded, a conflict's other side taken).
    */
   syncPage?: (path: string, value: string) => void;
+  /** Goes to a field of the form, wherever it is drawn. */
+  goTo?: (path: string) => void;
   /** The field the page in the pane is editing in place (M17-C), its row marked; null for none. */
   onPage?: string | null;
   /** Changes the core refused at a path, held with their values (shown on the field with Try again and Discard). */
@@ -150,6 +157,7 @@ export function sameFormShared(a: FormContextValue, b: FormContextValue): boolea
     a.localized === b.localized &&
     a.sharedHint === b.sharedHint &&
     a.readOnly === b.readOnly &&
+    a.goesOn === b.goesOn &&
     sameSet(a.readOnlyFields, b.readOnlyFields) &&
     a.slugAuto === b.slugAuto &&
     a.services === b.services &&
@@ -173,6 +181,12 @@ export interface ChangedFields {
   name: string;
   fields: ReadonlySet<string>;
 }
+
+/**
+ * What the ids of the rows drawn here start with: a field open over the page is in the entry's form too, and each of the
+ * two has its own label.
+ */
+export const RowIds = createContext("f");
 
 export const FormContext = createContext<FormContextValue | null>(null);
 

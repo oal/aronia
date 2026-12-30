@@ -4,7 +4,8 @@
 import type { AuthoringClient } from "@aronia-cms/client/authoring";
 import type { Node } from "@tiptap/pm/model";
 import { PluginKey } from "@tiptap/pm/state";
-import type { LinkAttrs } from "./LinkDialog.js";
+import type { FormContextValue } from "../context.js";
+import type { LinkAttrs } from "./LinkPicker.js";
 
 /** The `@` menu's plugin. */
 export const ENTRY_LINK = new PluginKey("aroniaEntryLink");
@@ -26,6 +27,8 @@ export interface EntryLink {
   url: string | null;
   /** The changeset view read it from the shared draft ("shared"), when it did. */
   layer?: string | null;
+  /** Whether it is published, as the search lists it. */
+  status?: string;
 }
 
 /** Where `@` searches: the types links may point at (none: every type), the site and the layer. */
@@ -69,7 +72,7 @@ export function entryLinkPrefixAllowed(doc: Node, pos: number): boolean {
   return last.length === 0 || ENTRY_LINK_PREFIXES.includes(last);
 }
 
-/** The link mark's attributes for an internal link to an entry (as the link dialog's picker sets them). */
+/** The link mark's attributes for an internal link to an entry (as the link picker sets them). */
 export function entryLinkAttrs(entry: Pick<EntryLink, "id" | "type" | "url">, title: string | null): LinkAttrs {
   return {
     kind: "internal",
@@ -121,5 +124,27 @@ export async function searchEntryLinks(api: AuthoringClient, scope: EntryLinkSco
             options,
           )
         ).items;
-  return rows.map((entry) => ({ id: entry.id, type: entry.type, title: entry.title ?? null, url: entry.url ?? null, layer: entry.layer ?? null }));
+  return rows.map((entry) => ({ id: entry.id, type: entry.type, title: entry.title ?? null, url: entry.address ?? null, layer: entry.layer ?? null, status: entry.status }));
+}
+
+/**
+ * An entry's title in the form's locale, for the link picker: read when choosing, since the search lists entries in any
+ * language. The listed title stands where the read fails, finds none or takes too long.
+ */
+export async function readEntryTitle(api: AuthoringClient, form: Pick<FormContextValue, "model" | "locale" | "changeset">, entry: EntryLink): Promise<string | null> {
+  if (form.model.types.get(entry.type)?.localized !== true) return entry.title;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TITLE_READ_TIMEOUT_MS);
+  try {
+    const read = await api.call(
+      "entries.get",
+      { entry: entry.id, ...(form.locale ? { locale: form.locale } : {}), ...(form.changeset ? { changeset: form.changeset } : {}) },
+      { signal: controller.signal },
+    );
+    return read.sys.title?.trim() ? read.sys.title : entry.title;
+  } catch {
+    return entry.title;
+  } finally {
+    clearTimeout(timer);
+  }
 }

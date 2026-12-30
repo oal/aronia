@@ -116,6 +116,30 @@ public sealed class M14BTests : IDisposable
     }
 
     [Fact]
+    public async Task Find_says_whether_an_asset_has_anything_beside_its_file()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(_blobs).UseNetVips());
+        var upload = (await MediaTests.UploadAsync(host, MediaTests.Jpeg(64, 48), "Hut.jpg")).Expect(HttpStatusCode.Created).Json;
+        var asset = await Entries.CreateAsync(host, new JsonObject { ["type"] = "image", ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = (string)upload["blob"]!["sha256"]! } } });
+        async Task<bool> DescribedAsync(string query = "") =>
+            (bool)Assert.Single((await host.Authoring.GetJson($"entries?type=image&editedBy=me{query}")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray())!["asset"]!["described"]!;
+        async Task SetAsync(JsonObject set) =>
+            (await host.Authoring.PatchJson($"entries/{asset}", new JsonObject { ["target"] = "shared", ["set"] = set })).Expect(HttpStatusCode.OK);
+
+        Assert.False(await DescribedAsync());
+        // A focal point is the file's, and half a description is one.
+        await SetAsync(new JsonObject { ["blob"] = new JsonObject { ["sha256"] = (string)upload["blob"]!["sha256"]!, ["focalPoint"] = new JsonObject { ["x"] = 0.25, ["y"] = 0.75 } } });
+        Assert.False(await DescribedAsync());
+        await SetAsync(new JsonObject { ["alt"] = "A red" });
+        Assert.True(await DescribedAsync());
+
+        // Taken off the site, it still says so.
+        (await host.Authoring.PostJson($"entries/{asset}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{asset}/unpublish", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.True(await DescribedAsync("&status=draft"));
+    }
+
+    [Fact]
     public async Task Deleting_a_page_warns_about_its_unplaced_children_now_and_in_a_changeset_and_its_deleted_row_counts_them()
     {
         await using var host = await Hosts.StartAsync();

@@ -27,11 +27,11 @@ step-up and four-eyes are the mechanism: nothing goes live by accident, and nobo
 
 ## Operating Context
 
-- Desktop first, usable on a tablet; on a phone: Home, reviewing and approving, small text edits.
+- Desktop first, usable on a tablet; on a phone: Today, reviewing and approving, small text edits.
 - Editors work in the shared draft or in a changeset (the working-in switch); several people and agents edit at once.
-- The editor sits beside a live preview of the client's own front end (any SSR framework), in an iframe.
-- Sections: Home, Content (page tree, a list per entry type, singletons, menus), Assets, Changesets, People, Settings.
-- Ctrl/Cmd-K palette, keyboard paths through the tree and editor.
+- The client's own front end (any SSR framework) fills the stage, in an iframe. The form is a drawer beside it.
+- One panel (Site, Today, Assistant), the stage, and one bar with the place and the main action.
+- Ctrl/Cmd-K for Find, keyboard paths through the tree and editor.
 
 ## Capabilities and Constraints
 

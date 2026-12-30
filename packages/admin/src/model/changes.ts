@@ -33,6 +33,7 @@ export interface EntryLike {
   parts: readonly PartLike[];
   changes: readonly { kind: string; locale?: string | null }[];
   visibility?: unknown;
+  publishUntil?: unknown;
 }
 
 /** A changed block's place on a page: its field path, a fingerprint of its text, and which match of that text it is. */
@@ -43,7 +44,7 @@ export interface BlockRef {
 }
 
 /**
- * One change in reading order: a structural or visibility change, a field change (text, reference, image, component, a
+ * One change in reading order: a structural, visibility or end-time change, a field change (text, reference, image, component, a
  * whole rich-text field), a block in rich text, a component node in it, or a table row in it. `before`/`after` are the
  * block's place on each side where it has a text fingerprint; a component's own address (`body[k:q]`) is in
  * `beforeComponent`/`afterComponent` instead (its rendered text isn't stored). `scrollBefore`/`scrollAfter` are where
@@ -52,10 +53,10 @@ export interface BlockRef {
  */
 export interface EntryChange {
   key: string;
-  /** The part it is in, or -1 for a structural or visibility change. */
+  /** The part it is in, or -1 for a structural, visibility or end-time change. */
   part: number;
   path: string;
-  kind: "structure" | "visibility" | "field" | "block" | "tableRow";
+  kind: "structure" | "visibility" | "publishUntil" | "field" | "block" | "tableRow";
   before?: BlockRef | undefined;
   after?: BlockRef | undefined;
   /** A rich-text component's own address on the side that has it (no block text to fingerprint). */
@@ -150,7 +151,7 @@ function hasComponent(value: JsonValue | undefined): boolean {
 }
 
 function changesAreTextOnly(entry: EntryLike, model: FormModel | undefined): boolean {
-  if (entry.created || entry.visibility) return false;
+  if (entry.created || entry.visibility || entry.publishUntil) return false;
   if (entry.changes.some((c) => !(entry.created && c.kind === "create"))) return false;
   let changed = 0;
   for (const part of entry.parts) {
@@ -325,7 +326,7 @@ function isRichTextChange(defKind: string | null, before: JsonValue, after: Json
   return defKind === null && [before, after].every((v) => v === null || isRichText(v)) && [before, after].some(isRichText);
 }
 
-/** Emits the changes of one ValueDiff (a field or a field inside an item), recursing inside rich text to blocks and rows. */
+/** Emits the changes of one ValueDiff (a field or a field inside an item), recursing inside rich text to blocks and rows (not when `whole`: a new entry's). */
 function valueChanges(
   path: string,
   before: JsonValue,
@@ -333,39 +334,41 @@ function valueChanges(
   defKind: string | null,
   part: number,
   changes: EntryChange[],
+  whole: boolean,
 ): void {
   const base = `p${part}:${path}`;
-  if (isRichTextChange(defKind, before, after)) {
+  if (!whole && isRichTextChange(defKind, before, after)) {
     richTextChanges({ path, before, after }, part, base, changes);
   } else {
     changes.push({ key: base, part, path, kind: "field" });
   }
 }
 
-/** The structural changes EntryChanges shows (not the create a New entry badge already says, nor visibility shown separately). */
-export function shownStructuralChanges(entry: Pick<EntryLike, "created" | "changes" | "visibility">): EntryLike["changes"] {
-  return entry.changes.filter((c) => !(entry.created && c.kind === "create") && !(entry.visibility && c.kind === "visibility"));
+/** The structural changes EntryChanges shows (not the create a New entry badge already says, nor a visibility or end-time change shown separately). */
+export function shownStructuralChanges(entry: Pick<EntryLike, "created" | "changes" | "visibility" | "publishUntil">): EntryLike["changes"] {
+  return entry.changes.filter((c) => !(entry.created && c.kind === "create") && !(entry.visibility && c.kind === "visibility") && !(entry.publishUntil && c.kind === "publishUntil"));
 }
 
 /**
- * An entry's changes in reading order: structural changes, a visibility change, then each change per part as the entry's
+ * An entry's changes in reading order: structural changes, a visibility change, an end-time change, then each change per part as the entry's
  * changes render (grouped per top-level field and component item), with rich text split into its changed blocks and
- * table rows.
+ * table rows. A new entry's fields are each one change: none of its text is new beside other text.
  */
 export function listEntryChanges(entry: EntryLike, model?: FormModel): EntryChange[] {
   const changes: EntryChange[] = [];
   shownStructuralChanges(entry).forEach((_, i) => changes.push({ key: `s${i}`, part: -1, path: "", kind: "structure" }));
   if (entry.visibility) changes.push({ key: "vis", part: -1, path: "", kind: "visibility" });
+  if (entry.publishUntil) changes.push({ key: "until", part: -1, path: "", kind: "publishUntil" });
   entry.parts.forEach((part, partIndex) => {
     if (part.changes.length === 0 && (part.conflicts?.length ?? 0) === 0) return;
     for (const group of groupChanges(part.changes)) {
       const topDef = fieldKindOf(entry, model, group.field);
       if (group.whole !== null && group.rows.length === 0) {
-        valueChanges(group.whole.path, group.whole.before, group.whole.after, topDef, partIndex, changes);
+        valueChanges(group.whole.path, group.whole.before, group.whole.after, topDef, partIndex, changes, entry.created);
         continue;
       }
       if (group.whole !== null) {
-        valueChanges(group.whole.path, group.whole.before, group.whole.after, topDef, partIndex, changes);
+        valueChanges(group.whole.path, group.whole.before, group.whole.after, topDef, partIndex, changes, entry.created);
       }
       for (const row of group.rows) {
         if (row.kind === "order") {
@@ -374,7 +377,7 @@ export function listEntryChanges(entry: EntryLike, model?: FormModel): EntryChan
         }
         if (row.kind === "value") {
           const def = defKindIn(entry, model, row.change.path);
-          valueChanges(row.change.path, row.change.before, row.change.after, def, partIndex, changes);
+          valueChanges(row.change.path, row.change.before, row.change.after, def, partIndex, changes, entry.created);
           continue;
         }
         const item = row.item;
@@ -383,7 +386,7 @@ export function listEntryChanges(entry: EntryLike, model?: FormModel): EntryChan
         } else {
           for (const fieldChange of item.fields) {
             const path = `${item.path}.${fieldChange.path}`;
-            valueChanges(path, fieldChange.before, fieldChange.after, defKindIn(entry, model, path), partIndex, changes);
+            valueChanges(path, fieldChange.before, fieldChange.after, defKindIn(entry, model, path), partIndex, changes, entry.created);
           }
         }
       }

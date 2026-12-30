@@ -1,10 +1,10 @@
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, type RouterHistory } from "@tanstack/react-router";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, redirect, retainSearchParams, type RouterHistory } from "@tanstack/react-router";
 import { Suspense, useEffect, useState } from "react";
 import { PageError } from "./components/PageError.js";
 import { Loading } from "./components/Problem.js";
 import { NotFound, Shell } from "./components/Shell.js";
 import { readEditorSearch, type EditorSearch } from "./editor/search.js";
-import { readFullScreenSearch, type FullScreenSearch } from "./editor/preview/fullScreen.js";
+import { readPreviewSearch, type PreviewSearch } from "./editor/preview/address.js";
 import { readCompareSearch, type CompareSearch } from "./pages/compare/search.js";
 import { useI18n } from "./i18n/i18n.js";
 import { lazyPage } from "./lazyPage.js";
@@ -19,16 +19,16 @@ import { readAssetSearch, type AssetSearch } from "./pages/assets/search.js";
 import { useSite, useWorkingIn } from "./app.js";
 import { EmptyState, PageHeader } from "./components/ui.js";
 import { Connections } from "./pages/Connections.js";
-import { Home } from "./pages/Home.js";
 import { Passkeys } from "./pages/Passkeys.js";
 import { SchemaPlan } from "./pages/SchemaPlan.js";
 import { GeneralSettings, SettingsLayout } from "./pages/Settings.js";
 import { SiteSettings } from "./pages/SiteSettings.js";
+import { Start } from "./pages/Start.js";
 
 const root = createRootRoute({ component: Shell, notFoundComponent: NotFound });
 
-/** Home: where signing in lands. */
-const home = createRoute({ getParentRoute: () => root, path: "/", component: Home });
+/** Where signing in lands: the site's first page. */
+const home = createRoute({ getParentRoute: () => root, path: "/", component: Start });
 
 /** The list, its filters in the URL (`?show=review&state=…&kind=…`). */
 const changesets = createRoute({
@@ -43,17 +43,20 @@ const changesets = createRoute({
 /** The changeset page loads when first opened (its own chunk). */
 const ChangesetReview = lazyPage(() => import("./pages/ChangesetReview.js").then((m) => ({ default: m.ChangesetReview })));
 
-/** `?resume=<nonce>`: back from the step-up page, approve what this tab asked to approve (if the content is still that). */
+/**
+ * Reviewing a changeset: `?entry=&view=&site=&path=&locale=&device=&change=` what is shown of it, `?resume=<nonce>` back from
+ * the step-up page, approve what this tab asked to approve (if the content is still that).
+ */
 const changeset = createRoute({
   getParentRoute: () => root,
   path: "/changesets/$id",
-  validateSearch: (search: Record<string, unknown>): { resume?: string } => (typeof search["resume"] === "string" ? { resume: search["resume"] } : {}),
+  validateSearch: (search: Record<string, unknown>): CompareSearch => readCompareSearch(search),
   component: function ChangesetRoute() {
     const { id } = changeset.useParams();
-    const { resume } = changeset.useSearch();
+    const search = changeset.useSearch();
     return (
       <Suspense fallback={<EditorLoading />}>
-        <ChangesetReview id={id} resume={resume ?? null} />
+        <ChangesetReview key={id} id={id} search={search} />
       </Suspense>
     );
   },
@@ -142,6 +145,8 @@ const entry = createRoute({
   getParentRoute: () => root,
   path: "/entries/$id",
   validateSearch: (search: Record<string, unknown>): EditorSearch => readEditorSearch(search),
+  // The mode is kept from entry to entry; a link that names one goes to that.
+  search: { middlewares: [retainSearchParams(["mode"])] },
   component: function EntryRoute() {
     const { id } = entry.useParams();
     const search = entry.useSearch();
@@ -153,40 +158,31 @@ const entry = createRoute({
   },
 });
 
-/** The full-screen preview loads when first opened (its own chunk). */
-const FullScreenPreviewPage = lazyPage(() => import("./pages/preview/FullScreenPreview.js").then((m) => ({ default: m.FullScreenPreviewPage })));
+/** A page by its address loads when first opened (its own chunk). */
+const AddressPage = lazyPage(() => import("./pages/preview/AddressPage.js").then((m) => ({ default: m.AddressPage })));
 
-/** The full-screen preview (M22-A): `?site=&layer=&path=&locale=` its state, `from` where Exit goes. The shell leaves it bare. */
+/** A page by its address, `?site=&layer=&path=&locale=` (links to it are out there): its entry opens on the stage, and an address without one shows there. */
 const preview = createRoute({
   getParentRoute: () => root,
   path: "/preview",
-  validateSearch: (search: Record<string, unknown>): FullScreenSearch => readFullScreenSearch(search),
+  validateSearch: (search: Record<string, unknown>): PreviewSearch => readPreviewSearch(search),
   component: function PreviewRoute() {
     const search = preview.useSearch();
     return (
       <Suspense fallback={<EditorLoading />}>
-        <FullScreenPreviewPage search={search} />
+        <AddressPage search={search} />
       </Suspense>
     );
   },
 });
 
-/** The compare route loads when first opened (its own chunk). */
-const ComparePageLazy = lazyPage(() => import("./pages/compare/ComparePage.js").then((m) => ({ default: m.ComparePage })));
-
-/** Comparing a changeset on its pages (M24): `?entry=&site=&path=&locale=&device=` its state, `resume` back from step-up. The shell leaves it bare. */
+/** Where a changeset was compared on its pages before that was its review (links are out there): the review, at the same entry and view. */
 const compare = createRoute({
   getParentRoute: () => root,
   path: "/changesets/$id/compare",
   validateSearch: (search: Record<string, unknown>): CompareSearch => readCompareSearch(search),
-  component: function CompareRoute() {
-    const { id } = compare.useParams();
-    const search = compare.useSearch();
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <ComparePageLazy id={id} search={search} />
-      </Suspense>
-    );
+  beforeLoad: ({ params, search }) => {
+    throw redirect({ to: "/changesets/$id", params, search, replace: true });
   },
 });
 

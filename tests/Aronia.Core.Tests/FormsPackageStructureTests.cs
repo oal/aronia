@@ -60,6 +60,28 @@ public sealed class FormsPackageStructureTests
     }
 
     [Fact]
+    public void The_answer_types_and_internal_parts_keep_a_small_public_api()
+    {
+        Assert.False(typeof(FormMessagesRegistry).IsPublic);
+        Assert.False(typeof(FormEntryValidator).IsPublic);
+
+        var valuesConstructor = Assert.Single(typeof(FormAnswer).GetConstructors());
+        Assert.Equal([typeof(IReadOnlyList<string>)], valuesConstructor.GetParameters().Select(p => p.ParameterType));
+        Assert.Null(typeof(FormAnswer).GetConstructor(Type.EmptyTypes));
+        Assert.NotNull(typeof(FormAnswer).GetMethod(nameof(FormAnswer.FromText), BindingFlags.Public | BindingFlags.Static));
+        Assert.Null(typeof(FormAnswer).GetMethod("FromValues", BindingFlags.Public | BindingFlags.Static));
+        Assert.DoesNotContain(typeof(FormAnswer).GetMethods(BindingFlags.Public | BindingFlags.Static), m => m.Name == "op_Implicit");
+        Assert.Null(typeof(FormAnswer).GetMethod("<Clone>$", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
+        Assert.NotNull(typeof(FormAnswer).GetProperty(nameof(FormAnswer.IsChecked)));
+
+        Assert.Null(typeof(FormCheckContext).GetConstructor(Type.EmptyTypes));
+        var contextConstructor = Assert.Single(typeof(FormCheckContext).GetConstructors());
+        Assert.Equal([typeof(string), typeof(FormMessages)], contextConstructor.GetParameters().Select(p => p.ParameterType));
+        Assert.Null(typeof(FormInputChecker).GetProperty("Messages", BindingFlags.Public | BindingFlags.Instance));
+        Assert.Empty(typeof(FormInputChecker).GetConstructors());
+    }
+
+    [Fact]
     public void The_package_declares_its_prefix_and_its_forms_types()
     {
         var attribute = typeof(FormEntry).Assembly.GetCustomAttributes<ContentPackageAttribute>().Single();

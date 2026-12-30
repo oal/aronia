@@ -113,7 +113,8 @@ public sealed class HistoryTests
         (await ola.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "C" } })).Expect(HttpStatusCode.OK);
 
         var checkpoints = await HistoryAsync(host, id, "?kind=checkpoint");
-        Assert.Equal(2, checkpoints.Count);
+        // The oldest is the draft as it was made, by neither of them.
+        Assert.Equal(3, checkpoints.Count);
         var kariState = checkpoints[0]!;
         Assert.Equal("A", (string?)(await host.Authoring.GetJson($"entries/{id}/versions/{kariState["id"]}")).Expect(HttpStatusCode.OK).Json["fields"]!["summary"]);
         Assert.Equal(Kari, (string?)kariState["actor"]!["id"]);
@@ -121,6 +122,154 @@ public sealed class HistoryTests
         var older = checkpoints[1]!;
         Assert.Equal(Ola, (string?)older["actor"]!["id"]);
         Assert.Equal(start, DateTimeOffset.Parse((string)older["createdAt"]!, System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public async Task A_draft_someone_else_writes_over_is_kept_in_its_writers_name_whatever_the_interval()
+    {
+        const string Ola = "ola@example.com";
+        const string Kari = "kari@example.com";
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:editor:0"] = "content.read",
+            ["Aronia:Access:Roles:editor:1"] = "content.write",
+            [$"Aronia:Access:Grants:{Ola}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{Kari}:Roles:0"] = "editor",
+        });
+        using var ola = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Ola, "Ola", ["content:read", "content:write"], Ct));
+        using var kari = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Kari, "Kari", ["content:read", "content:write"], Ct));
+        var id = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        static JsonObject Summary(string text) => new() { ["set"] = new JsonObject { ["summary"] = text } };
+        (await kari.PatchJson($"entries/{id}", Summary("Kari's"))).Expect(HttpStatusCode.OK);
+        // Another field first: Kari's text is still in the draft then, and Ola is its last writer when it goes.
+        (await ola.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Ola's home" } })).Expect(HttpStatusCode.OK);
+        (await ola.PatchJson($"entries/{id}", Summary("Ola's"))).Expect(HttpStatusCode.OK);
+        (await ola.PatchJson($"entries/{id}", Summary("Ola's, again"))).Expect(HttpStatusCode.OK);
+
+        var kept = Assert.Single(await HistoryAsync(host, id, "?kind=checkpoint"))!;
+        Assert.Equal(Kari, (string?)kept["actor"]!["id"]);
+        Assert.Equal("autosave", (string?)kept["reason"]);
+        Assert.Equal("Kari's", (string?)(await ola.GetJson($"entries/{id}/versions/{kept["id"]}")).Expect(HttpStatusCode.OK).Json["fields"]!["summary"]);
+    }
+
+    [Fact]
+    public async Task A_draft_someone_else_saved_a_version_of_is_still_kept_in_its_writers_name()
+    {
+        const string Ola = "ola@example.com";
+        const string Kari = "kari@example.com";
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:editor:0"] = "content.read",
+            ["Aronia:Access:Roles:editor:1"] = "content.write",
+            [$"Aronia:Access:Grants:{Ola}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{Kari}:Roles:0"] = "editor",
+        });
+        using var ola = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Ola, "Ola", ["content:read", "content:write"], Ct));
+        using var kari = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Kari, "Kari", ["content:read", "content:write"], Ct));
+        var id = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        static JsonObject Summary(string text) => new() { ["set"] = new JsonObject { ["summary"] = text } };
+        (await kari.PatchJson($"entries/{id}", Summary("Kari's"))).Expect(HttpStatusCode.OK);
+        (await ola.PostJson($"entries/{id}/checkpoints")).Expect(HttpStatusCode.Created);
+        (await ola.PatchJson($"entries/{id}", Summary("Ola's"))).Expect(HttpStatusCode.OK);
+
+        var kept = await HistoryAsync(host, id, "?kind=checkpoint");
+        Assert.Equal([(Kari, "autosave"), (Ola, "save")], kept.Select(v => ((string)v!["actor"]!["id"]!, (string)v["reason"]!)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_draft_is_kept_as_written_in_its_writers_name_once(bool onlyInChangeset)
+    {
+        const string Kari = "kari@example.com";
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:editor:0"] = "content.read",
+            ["Aronia:Access:Roles:editor:1"] = "content.write",
+            [$"Aronia:Access:Grants:{Kari}:Roles:0"] = "editor",
+        });
+        using var kari = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Kari, "Kari", ["content:read", "content:write"], Ct));
+        string id;
+        string? changeset = null;
+        if (onlyInChangeset)
+        {
+            changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Spring" })).Expect(HttpStatusCode.Created).Json["id"]!;
+            var page = Entries.LandingPage("spring", "Spring", site: "main");
+            page["changeset"] = changeset;
+            id = (string)(await host.Authoring.PostJson("entries", page)).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        }
+        else
+        {
+            id = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        }
+        JsonObject InLayer(JsonObject body)
+        {
+            body[changeset is null ? "target" : "changeset"] = changeset ?? "shared";
+            return body;
+        }
+        (await kari.PatchJson($"entries/{id}", InLayer(new JsonObject { ["set"] = new JsonObject { ["summary"] = "Kari's" } }))).Expect(HttpStatusCode.OK);
+
+        var first = (await host.Authoring.PostJson($"entries/{id}/checkpoints", InLayer(new JsonObject { ["asWritten"] = true }))).Expect(HttpStatusCode.Created).Json["versions"]!.AsArray();
+        var again = (await host.Authoring.PostJson($"entries/{id}/checkpoints", InLayer(new JsonObject { ["asWritten"] = true }))).Expect(HttpStatusCode.Created).Json["versions"]!.AsArray();
+        Assert.Equal(first.Select(v => (string)v!["id"]!), again.Select(v => (string)v!["id"]!));
+        var version = Assert.Single(first);
+        Assert.Equal((Kari, "autosave"), ((string)version!["actor"]!["id"]!, (string)version["reason"]!));
+
+        var both = await host.Authoring.PostJson($"entries/{id}/checkpoints", InLayer(new JsonObject { ["asWritten"] = true, ["set"] = new JsonObject { ["summary"] = "Mine" } }));
+        Assert.Equal("badInput", (string?)both.Expect(HttpStatusCode.BadRequest).Json["reason"]);
+    }
+
+    [Fact]
+    public async Task A_checkpoints_own_values_are_checked_as_a_write_of_them_is()
+    {
+        await using var host = await Hosts.StartAsync();
+        var panel = await Entries.CreateAsync(host, new JsonObject { ["type"] = "panel", ["site"] = "main", ["fields"] = new JsonObject { ["key"] = "one", ["heading"] = "Panel" } });
+        var topic = await Entries.CreateAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "Bread" } });
+        var many = new JsonObject();
+        for (var i = 0; i <= Operations.Entries.UpdateEntry.MaxPaths; i++)
+        {
+            many[$"field{i}"] = "x";
+        }
+        foreach (var (id, set) in new[]
+        {
+            (panel, new JsonObject { ["key"] = "two" }),
+            (panel, many),
+            (topic, new JsonObject { ["parent"] = new JsonObject { ["id"] = topic } }),
+        })
+        {
+            var write = await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["target"] = "shared", ["set"] = set.DeepClone() });
+            var version = await host.Authoring.PostJson($"entries/{id}/checkpoints", new JsonObject { ["target"] = "shared", ["set"] = set.DeepClone() });
+            Assert.InRange((int)write.Status, 400, 499);
+            Assert.Equal((write.Status, (string?)write.Json["reason"], ((string?)write.Json["detail"])?.Replace("entries.update", "drafts.checkpoint", StringComparison.Ordinal)),
+                (version.Status, (string?)version.Json["reason"], (string?)version.Json["detail"]));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_checkpoint_with_values_of_its_own_keeps_them_and_leaves_the_draft_as_it_is(bool draft)
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        if (draft)
+        {
+            (await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Saved", ["heading"] = "Drafted" } })).Expect(HttpStatusCode.OK);
+        }
+        var before = (await host.Authoring.GetJson($"entries/{id}")).Expect(HttpStatusCode.OK).Json;
+
+        var body = new JsonObject { ["target"] = "shared", ["note"] = "Not chosen", ["set"] = new JsonObject { ["summary"] = "Not saved" } };
+        var made = Assert.Single((await host.Authoring.PostJson($"entries/{id}/checkpoints", body)).Expect(HttpStatusCode.Created).Json["versions"]!.AsArray())!;
+        Assert.Equal("Not chosen", (string?)made["note"]);
+        var fields = (await host.Authoring.GetJson($"entries/{id}/versions/{made["id"]}")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        Assert.Equal("Not saved", (string?)fields["summary"]);
+        Assert.Equal(draft ? "Drafted" : "Home", (string?)fields["heading"]);
+        Assert.True(JsonNode.DeepEquals(before, (await host.Authoring.GetJson($"entries/{id}")).Expect(HttpStatusCode.OK).Json));
+
+        // Checked as a write is, and brought back as any version.
+        (await host.Authoring.PostJson($"entries/{id}/checkpoints", new JsonObject { ["set"] = new JsonObject { ["nothing"] = "x" } })).Problem(HttpStatusCode.BadRequest, "usage", "unknownField");
+        (await host.Authoring.PostJson($"entries/{id}/versions/{made["id"]}/restore", new JsonObject { ["fields"] = new JsonArray("summary") })).Expect(HttpStatusCode.OK);
+        Assert.Equal("Not saved", (string?)(await host.Authoring.GetJson($"entries/{id}")).Expect(HttpStatusCode.OK).Json["fields"]!["summary"]);
     }
 
     [Fact]

@@ -19,6 +19,13 @@ export function childTypesFor(model: FormModel, parent: string | null, site: str
   return [...model.types.values()].filter((t) => canPlace(model, t.key, parent) && allowedIn(t, site));
 }
 
+/** The types New makes in a site, whatever page is open: its pages, those listed under a page (articles) with them, then its other entries. */
+export function newTypesFor(model: FormModel, site: string, may: (type: TypeDef) => boolean): { pages: TypeDef[]; entries: TypeDef[] } {
+  const types = [...model.types.values()].filter((t) => t.kind !== "component" && t.kind !== "asset" && t.assetKind === null && !t.singleton && !t.redirects && allowedIn(t, site) && may(t));
+  const isPage = (t: TypeDef) => t.kind === "page" || t.hasRoute;
+  return { pages: types.filter(isPage), entries: types.filter((t) => !isPage(t)) };
+}
+
 /** A page as the tree holds it: enough to place it. */
 export interface Placed {
   id: string;

@@ -27,14 +27,16 @@
 //   the change it names is held.
 //
 // ARONIA_PROPERTY_ITERATIONS runs it longer (the default keeps the suite fast); a failure prints a seed that
+// Last, a formatted text two people write in, which is joined block by block: no word of either goes unless someone took it out
+// or chose against it, also over a reload.
 // ARONIA_PROPERTY_SEED replays.
 import fc from "fast-check";
 import type { AuthoringClient } from "@aronia-cms/client/authoring";
 import { AroniaError, type JsonValue } from "@aronia-cms/client";
 import { describe, expect, it } from "vitest";
 import { canonical, isObject, type JsonObject } from "../src/model/diff.js";
-import { isWithin, parsePath, pathOf, topOf, type Change, type EditBuffer, type ListOp, type Patch, type Segment, type Shape } from "../src/model/patch.js";
-import { EditorSession, type Entry } from "../src/editor/session.js";
+import { isWithin, parsePath, pathOf, topOf, type Change, type EditBuffer, type KeptChange, type ListOp, type Patch, type Segment, type Shape } from "../src/model/patch.js";
+import { EditorSession, type Choice, type Entry } from "../src/editor/session.js";
 
 // ---- The model: an article with text, a component list, an object and a single component holding a list and an object.
 
@@ -683,6 +685,20 @@ const command: fc.Arbitrary<Command> = fc.oneof(
   { weight: 2, arbitrary: fc.constant({ c: "fieldClose" as const }) },
 );
 
+/** Two people who choose, change and take out the same component, and add and take out what is in a list and an object. */
+const inComponents: fc.Arbitrary<Command> = fc.oneof(
+  { weight: 5, arbitrary: fc.record({ c: fc.constant("box" as const), value: fc.constantFrom(...OLA) }) },
+  { weight: 6, arbitrary: fc.record({ c: fc.constant("type" as const), pick: fc.nat(40), value: fc.constantFrom(...OLA) }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("insert" as const), list: fc.nat(1), anchor: fc.nat(5), value: fc.constantFrom(...OLA) }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constant("remove" as const), list: fc.nat(1), pick: fc.nat(5) }) },
+  { weight: 5, arbitrary: fc.record({ c: fc.constant("kari" as const), what: fc.constantFrom(0, 5, 6, 8, 8, 8, 9), pick: fc.nat(40), value: fc.constantFrom(...KARI) }) },
+  { weight: 3, arbitrary: fc.constant({ c: "send" as const }) },
+  { weight: 5, arbitrary: fc.record({ c: fc.constant("answer" as const), how: fc.constantFrom("ok" as const, "ok" as const, "lost" as const, "lostAnswer" as const) }) },
+  { weight: 2, arbitrary: fc.constant({ c: "saved" as const }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("refresh" as const), back: fc.constant(0) }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constantFrom("keep" as const, "theirs" as const), pick: fc.nat(5) }) },
+);
+
 /** What happens around one field open over the page: the person's changes there and the other writer's, mostly in it too. */
 const inField: fc.Arbitrary<Command> = fc.oneof(
   { weight: 5, arbitrary: fc.record({ c: fc.constant("type" as const), pick: fc.nat(40), value: fc.constantFrom(...OLA) }) },
@@ -764,7 +780,7 @@ type OpenInTest = { path: string; mine: Set<string>; before: Map<string, JsonVal
 /** How often the property's runs undid something, so the property can't pass by never getting there. */
 const undone = { mine: 0, besideOthers: 0 };
 
-async function run(commands: readonly Command[], limits?: EditBuffer["limits"]): Promise<void> {
+async function run(commands: readonly Command[], limits?: EditBuffer["limits"], stays = false): Promise<void> {
   const host = new Host();
   const ref: { current: EditorSession | null } = { current: null };
   const { api, queue } = fakeApi(host, ref);
@@ -777,6 +793,8 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
   });
   ref.current = session;
   if (limits) session.buffer.limits = limits;
+  // The person is in the field a conflict comes in (`stays`).
+  if (stays) session.buffer.writingAt = () => true;
   // What reads a path shows what it last read, and reads again only when told (`useFormValueAt`): every path the draft
   // ever had, and some it hasn't yet, must show the value it has now after every command.
   const shownBy = new Map<string, string>();
@@ -1045,7 +1063,7 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
       }
       // Nor is anything asked about a value the person typed over since with what the draft holds (#296).
       const latest = typed.get(c.path);
-      if (!c.gone && !c.op && latest && !sameStored(latest.value, c.mine) && sameStored(latest.value, c.theirs)) {
+      if (!c.gone && !c.op && !c.typed && latest && !sameStored(latest.value, c.mine) && sameStored(latest.value, c.theirs)) {
         host.violations.push({ kind: "typedOver", detail: `a conflict at ${c.path} over ${canonical(c.mine)}, typed over since with theirs, ${canonical(latest.value)}` });
       }
     }
@@ -1123,6 +1141,8 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
         const path = pickOf(reach(textPaths(values)), cmd.pick);
         if (!path) break;
         session.set(path, cmd.value);
+        // What is typed is what the field shows next: a conflict around it never hides it.
+        if (!same(session.valueAt(path), cmd.value)) host.violations.push({ kind: "typedUnseen", detail: `${path}: typed ${canonical(cmd.value)}, shows ${canonical(session.valueAt(path) ?? null)}` });
         typedAt(path, cmd.value);
         break;
       }
@@ -1283,6 +1303,7 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
         offPage();
         const f = field as NonNullable<OpenInTest>;
         const offered = session.canUndo;
+        const overConflict = new Set(session.conflictList().flatMap((c) => (c.typed ? [c.path] : [])));
         session.undo();
         const [was, now] = [textsOf(values), textsOf(session.values)];
         const sameBox = isObject(f.start) && isObject(values["box"]) && f.start["key"] === values["box"]["key"];
@@ -1291,6 +1312,8 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
         const otherBox = f.others && isObject(box) && !(isObject(f.start) && f.start["key"] === box["key"]);
         for (const path of new Set([...was.keys(), ...now.keys(), ...f.before.keys()])) {
           if (f.waiting.some((w) => isWithin(path, w) || isWithin(w, path))) continue;
+          // Typed over a conflict, the same as theirs or not: what they saved is what comes back.
+          if (overConflict.has(path) && same(now.get(path), hostGet(session.buffer.server, path).value)) continue;
           const kept = was.has(path) === now.has(path) && same(was.get(path), now.get(path));
           // What the person changed holds what Kari wrote there (the same value, maybe): that may stand.
           if (f.mine.has(path) && karis.get(path)?.has(canonical(now.get(path) ?? null))) continue;
@@ -1374,6 +1397,12 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
         const c = pickOf(session.conflictList(), cmd.pick);
         if (!c) break;
         if (reach([c.path]).length === 0) break;
+        // What was typed over it since is the third choice, and only this sends it.
+        if (c.typed && !c.gone && cmd.pick % 2 === 0) {
+          session.keepTyped(c.path);
+          typed.set(c.path, { value: c.typed.value, saved: sameStored(hostGet(host.fields, c.path).value, c.typed.value) });
+          break;
+        }
         session.keepMine(c.path);
         // Yours set again whole (or removed again): what was typed inside since goes with the choice.
         if (!c.gone) forget(c.path);
@@ -1447,7 +1476,7 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
   for (const [path, t] of typed) {
     if (t.saved) continue;
     const isHeld = held.some((h) => isWithin(path, pathOf(h.change))) && sameStored(session.valueAt(path), t.value);
-    const inConflict = conflicts.some((c) => (c.path === path ? sameStored(c.mine, t.value) : isWithin(path, c.path)));
+    const inConflict = conflicts.some((c) => (c.path === path ? sameStored(c.typed ? c.typed.value : c.mine, t.value) : isWithin(path, c.path)));
     expect(isHeld || inConflict, `the value typed at ${path} (${canonical(t.value)}) was lost: host ${canonical(hostGet(host.fields, path).value ?? null)}, form ${canonical(session.valueAt(path) ?? null)}`).toBe(true);
   }
   session.dispose();
@@ -1473,6 +1502,17 @@ describe("saving under concurrent edits (property)", () => {
     async () => {
       await fc.assert(
         fc.asyncProperty(fc.array(command, { minLength: 1, maxLength: 40 }), fc.integer({ min: 1, max: 3 }), fc.integer({ min: 1, max: 3 }), (commands, ops, values) => run(commands, { ops, values })),
+        { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) },
+      );
+    },
+    Math.max(120_000, iterations * 5),
+  );
+
+  it(
+    "holds as much when the text stays in the field that a conflict comes in",
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(fc.oneof(fc.array(command, { minLength: 1, maxLength: 40 }), fc.array(inComponents, { minLength: 4, maxLength: 40 })), (commands) => run(commands, undefined, true)),
         { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) },
       );
     },
@@ -1741,3 +1781,150 @@ describe("saving under concurrent edits (property)", () => {
     await run([{ c: "insert", list: 0, anchor: 1, value: "A" }, { c: "pageStart", pick: 23, fresh: false }, page(""), { c: "send" }, { c: "answer", how: "ok" }, page("A"), { c: "send" }]);
   });
 });
+
+// ---- A formatted text two people write in at once.
+
+type TextCommand =
+  | { c: "write"; who: "ola" | "kari"; act: "append" | "replace" | "insert" | "remove"; at: number }
+  | { c: "send" }
+  | { c: "answer"; how: "ok" | "lost" | "lostAnswer" }
+  | { c: "read" }
+  | { c: "choose"; choice: Choice }
+  | { c: "reload" };
+
+const textCommand: fc.Arbitrary<TextCommand> = fc.oneof(
+  { weight: 6, arbitrary: fc.record({ c: fc.constant("write" as const), who: fc.constantFrom("ola" as const, "kari" as const), act: fc.constantFrom("append" as const, "append" as const, "replace" as const, "insert" as const, "remove" as const), at: fc.nat(4) }) },
+  { weight: 4, arbitrary: fc.constant({ c: "send" as const }) },
+  { weight: 5, arbitrary: fc.record({ c: fc.constant("answer" as const), how: fc.constantFrom("ok" as const, "ok" as const, "lost" as const, "lostAnswer" as const) }) },
+  { weight: 1, arbitrary: fc.constant({ c: "read" as const }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("choose" as const), choice: fc.constantFrom<Choice>("mine", "theirs", "both", "typed") }) },
+  { weight: 1, arbitrary: fc.constant({ c: "reload" as const }) },
+);
+
+const textOf = (blocks: readonly string[]): JsonObject => ({ type: "doc", content: blocks.map((text) => ({ type: "paragraph", content: [{ type: "text", text }] })) });
+const blocksOf = (value: JsonValue | undefined): string[] => (JSON.stringify(value ?? null).match(/"text":"[^"]*"/g) ?? []).map((t) => t.slice(8, -1));
+const wordsOf = (...values: (JsonValue | undefined)[]) => new Set(values.flatMap(blocksOf).flatMap((block) => block.split(" ")));
+
+async function writeTogether(commands: readonly TextCommand[]): Promise<{ joined: number; asked: number }> {
+  const start = ["a", "b", "c", "d"];
+  const draft = { body: textOf(start) as JsonValue, revision: 1 };
+  const answered = new Map<string, Entry>();
+  const queue: Outstanding[] = [];
+  const read = () => ({ id: "e1", type: "article", locale: "en", sys: { site: "main", revision: draft.revision, status: "changed", title: null, updatedAt: "2026-12-01T10:00:00Z", leases: [] }, fields: { body: clone(draft.body) } }) as unknown as Entry;
+  const api = {
+    call: (operation: string, input: { [key: string]: JsonValue }, options?: { idempotencyKey?: string }) => {
+      if (operation === "entries.events") return Promise.resolve({ items: [], next: null });
+      if (operation === "drafts.list") return Promise.resolve({ entry: "e1", items: [] });
+      if (operation === "drafts.checkpoint") return Promise.resolve({ versions: [], dryRun: false });
+      return new Promise((resolve, reject) => queue.push({ operation, input, key: options?.idempotencyKey ?? null, batch: [], resolve, reject }));
+    },
+  } as unknown as AuthoringClient;
+  const open = () => new EditorSession(api, { entry: "e1", locale: "en", changeset: null }, read(), { delay: 1e9, me: "ola" });
+  let session = open();
+  let count = 0;
+  /** What each wrote and nobody took out or chose against: Ola's shows in the form or its conflict, Kari's is in the draft. */
+  const alive = { ola: new Set<string>(), kari: new Set<string>() };
+  const drop = (words: Iterable<string>) => {
+    for (const word of words) for (const own of Object.values(alive)) own.delete(word);
+  };
+  const said = { joined: 0, asked: 0 };
+  const written = (blocks: readonly string[], who: "ola" | "kari", { act, at }: { act: string; at: number }): string[] => {
+    const out = [...blocks];
+    const where = Math.min(at, act === "insert" ? out.length : out.length - 1);
+    const word = `${who}${++count}`;
+    if (act === "remove" && out.length < 2) return out;
+    const before = out[where];
+    if (act === "insert" || before === undefined) out.splice(where, 0, word);
+    else out.splice(where, 1, ...(act === "remove" ? [] : [act === "append" ? `${before} ${word}` : word]));
+    if (act !== "remove") alive[who].add(word);
+    if ((act === "remove" || act === "replace") && before !== undefined) drop(before.split(" "));
+    return out;
+  };
+  const answer = async (how: "ok" | "lost" | "lostAnswer") => {
+    const next = queue.shift();
+    if (!next) return;
+    if (how === "lost") next.reject(new TypeError("offline"));
+    else if (next.operation === "entries.get") how === "ok" ? next.resolve(read()) : next.reject(new TypeError("offline"));
+    else {
+      const replay = answered.get(next.key!);
+      if (!replay && next.input["baseRevision"] !== draft.revision) next.reject(problem(409, "conflict", "fieldConflict"));
+      else {
+        if (!replay) {
+          const before = draft.body;
+          draft.body = clone((next.input["set"] as JsonObject)["body"]!);
+          draft.revision++;
+          answered.set(next.key!, read());
+          if (wordsOf(before).size > 0 && [...wordsOf(before)].some((w) => w.startsWith("kari")) && [...wordsOf(draft.body)].some((w) => w.startsWith("ola"))) said.joined++;
+        }
+        how === "ok" ? next.resolve({ entry: answered.get(next.key!), warnings: [] }) : next.reject(new TypeError("offline"));
+      }
+    }
+    await settle();
+  };
+  const check = (after: string) => {
+    const shown = wordsOf(session.values["body"], ...session.conflictList().flatMap((c) => [c.mine, c.typed?.value]));
+    for (const word of alive.ola) expect(shown.has(word), `${word} isn't in the form after ${after}`).toBe(true);
+    const saved = wordsOf(draft.body);
+    for (const word of alive.kari) expect(saved.has(word), `${word} isn't in the draft after ${after}`).toBe(true);
+  };
+  const run = async (cmd: TextCommand) => {
+    if (cmd.c === "write" && cmd.who === "ola") session.set("body", textOf(written(blocksOf(session.values["body"]), "ola", cmd)));
+    else if (cmd.c === "write") {
+      draft.body = textOf(written(blocksOf(draft.body), "kari", cmd));
+      draft.revision++;
+    } else if (cmd.c === "send") session.state === "unsaved" ? void session.retry() : void session.flush();
+    else if (cmd.c === "answer") await answer(cmd.how);
+    else if (cmd.c === "read") session.refreshed(read());
+    else if (cmd.c === "choose") {
+      const [c] = session.conflictList();
+      if (!c || (cmd.choice === "typed" && !c.typed)) return;
+      said.asked++;
+      const before = wordsOf(c.mine, c.theirs, c.typed?.value);
+      expect(await session.choose("body", cmd.choice)).toBe(true);
+      const left = wordsOf(session.values["body"]);
+      // Nothing goes that wasn't asked about: both keeps both, and each side has all of its own.
+      const chosen = cmd.choice === "both" ? wordsOf(c.mine, c.theirs) : cmd.choice === "mine" ? wordsOf(c.mine) : cmd.choice === "theirs" ? wordsOf(c.theirs) : wordsOf(c.typed!.value);
+      for (const word of chosen) if (alive.ola.has(word) || alive.kari.has(word)) expect(left.has(word), `${word} went with ${cmd.choice}`).toBe(true);
+      drop([...before].filter((word) => !left.has(word)));
+    } else {
+      const kept = JSON.parse(JSON.stringify(session.buffer.unsavedChanges())) as KeptChange[];
+      session.dispose();
+      queue.length = 0;
+      session = open();
+      session.takeUp(kept, read());
+    }
+    await settle();
+  };
+  for (const cmd of commands) {
+    await run(cmd);
+    check(JSON.stringify(cmd));
+  }
+  // All of it sent, with both kept where someone has to choose.
+  for (let i = 0; i < 40 && (session.unsaved || queue.length > 0); i++) {
+    for (const cmd of [{ c: "choose", choice: "typed" }, { c: "choose", choice: "both" }, { c: "send" }, { c: "answer", how: "ok" }] as const) {
+      await run(cmd);
+      check(`the end, ${JSON.stringify(cmd)}`);
+    }
+  }
+  expect(session.unsaved).toBe(false);
+  for (const word of [...alive.ola, ...alive.kari]) expect(wordsOf(draft.body).has(word), `${word} isn't saved`).toBe(true);
+  session.dispose();
+  return said;
+}
+
+describe("a formatted text two people write in at once", () => {
+  it("loses no word of either that nobody took out or chose against", async () => {
+    const said = { joined: 0, asked: 0 };
+    await fc.assert(
+      fc.asyncProperty(fc.array(textCommand, { minLength: 4, maxLength: 30 }), async (commands) => {
+        const { joined, asked } = await writeTogether(commands);
+        said.joined += joined;
+        said.asked += asked;
+      }),
+      { numRuns: Math.ceil(iterations / 10), ...(seed === undefined ? {} : { seed }) },
+    );
+    expect(said.joined).toBeGreaterThan(20);
+    expect(said.asked).toBeGreaterThan(20);
+  });
+});
+

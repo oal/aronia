@@ -187,6 +187,13 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
             return ($"entries/{id}/parts/invariant", new JsonObject { ["fields"] = new JsonObject { ["slug"] = Next("replaced"), ["heading"] = "Replaced", ["publishedOn"] = "2027-03-02" }, ["baseRevision"] = read["sys"]!["revision"]!.DeepClone() });
         }),
         ("entries.publish", async () => ($"entries/{await PageAsync(publish: false)}/publish", null)),
+        // Together: a new page, its new parent, and one with nothing to publish.
+        ("entries.publish", async () =>
+        {
+            var parent = await PageAsync(publish: false);
+            var child = await Entries.CreateAsync(host, Entries.LandingPage(Next("child"), site: "main", parent: parent));
+            return ($"entries/{child}/publish", new JsonObject { ["with"] = new JsonArray(parent, await PageAsync()) });
+        }),
         ("entries.addLocale", async () =>
         {
             var author = await Entries.CreateAndPublishAsync(host, Entries.Author(Next("Author"), "Bio"));

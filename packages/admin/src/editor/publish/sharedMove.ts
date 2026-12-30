@@ -1,0 +1,244 @@
+// Shared drafts that are scheduled or wait for approval together, through a changeset of their own
+// (docs/spec/13-admin.md#publishing): the changeset is made, each entry's shared draft moves into it
+// (changesets.addEntry with move, and the revision that was checked; after a dry run whose leasedBy warnings are shown first),
+// and then it is scheduled or sent for review. Every write carries an idempotency key, the same one when the same call is tried again.
+// A step that fails keeps what the earlier ones made, so running it again goes on from there. It holds no rule: each
+// step is the core's to refuse.
+import type { AuthoringCallOptions, AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
+import { isAroniaError } from "@aronia-cms/client";
+import { captureDryRun, confirmed, dryRunOutdated } from "../../confirmation.js";
+
+/** What happens to the changeset once every entry is in it. */
+export type Goal = { kind: "review"; comment: string } | { kind: "schedule"; at: string; despiteLapse: boolean };
+
+/** An entry with the revision its shared draft had when it was checked. */
+export interface EntryToMove {
+  entry: string;
+  revision: number | null;
+}
+
+export type StepName = "create" | "move" | Goal["kind"];
+
+/** Someone else holds an edit lease on what is about to move: the core's words, for one entry. */
+export interface LeaseWarning {
+  entry: string;
+  message: string;
+}
+
+export type MoveOutcome =
+  | { kind: "done" }
+  | { kind: "leased"; warnings: LeaseWarning[] }
+  /** Scheduled for later than the person's roles from an identity provider count: whether signing in again helps. */
+  | { kind: "lapse"; lapse: Lapse };
+
+export type Lapse = "signIn" | "removed";
+
+/** Whether a schedule's warnings say that the person's right to publish won't count when it is due, and whether signing in helps. */
+export function lapseOf(warnings: readonly { readonly code: string }[]): Lapse | null {
+  if (warnings.some((w) => w.code === "providerRemoved")) return "removed";
+  return warnings.some((w) => w.code === "providerRolesLapse") ? "signIn" : null;
+}
+
+/** A failure that says nothing about the call: no answer arrived, or one that says to try again. The call may have gone through. */
+export function mayPass(error: unknown): boolean {
+  return !isAroniaError(error) || error.status >= 500 || error.status === 429;
+}
+
+/** How many dry runs are on their way at once. */
+export const AT_ONCE = 3;
+
+/** Runs `work` for each item, a few at a time, and answers in the items' order. The first failure is thrown. */
+export async function fewAtATime<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const at = next++;
+      try {
+        results[at] = await work(items[at]!);
+      } catch (error) {
+        next = items.length;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(AT_ONCE, items.length) }, worker));
+  return results;
+}
+
+/** Idempotency keys by call: the same call has the same key until its answer says to start over. */
+export class CallKeys {
+  readonly #keys = new Map<string, string>();
+
+  of(operation: string, input: unknown): string {
+    const id = `${operation} ${JSON.stringify(input)}`;
+    const known = this.#keys.get(id);
+    if (known !== undefined) return known;
+    const key = typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    this.#keys.set(id, key);
+    return key;
+  }
+
+  forget(operation: string, input: unknown): void {
+    this.#keys.delete(`${operation} ${JSON.stringify(input)}`);
+  }
+}
+
+export class SharedMove {
+  readonly #api: AuthoringClient;
+  readonly #keys = new CallKeys();
+  /** The changeset made for this, once it is. */
+  changeset: { id: string; title: string } | null = null;
+  /** The entries whose shared draft is in it. */
+  readonly moved = new Set<string>();
+  /** The step that failed last, and the entry it was about. */
+  failed: { step: StepName; entry: string | null } | null = null;
+  /** The last step got no answer, and the changeset couldn't be read either: it may have gone through. */
+  unsure = false;
+  #goal: Goal | null = null;
+  #version = 0;
+  /** It stopped before anything moved, for a reason that isn't the changeset's: closing drops the empty changeset. */
+  #stoppedEmpty = false;
+
+  constructor(api: AuthoringClient) {
+    this.#api = api;
+  }
+
+  /** Goes through the steps that aren't done, throwing what the core refuses (`failed` says which step). */
+  async run(entries: readonly EntryToMove[], title: string, goal: Goal, moveAnyway = false): Promise<MoveOutcome> {
+    this.failed = null;
+    this.#stoppedEmpty = false;
+    const changeset = await this.#step("create", null, () => this.#create(title));
+    const waiting = entries.filter((e) => !this.moved.has(e.entry));
+    // Each move's dry run comes before the first move, so an entry saved since it was checked stops it with nothing moved.
+    try {
+      const warnings = (await fewAtATime(waiting, (e) => this.#step("move", e.entry, () => this.#leases(changeset, e)))).flat();
+      if (!moveAnyway && warnings.length > 0) {
+        this.#stoppedEmpty = this.moved.size === 0;
+        return { kind: "leased", warnings };
+      }
+    } catch (error) {
+      this.#stoppedEmpty = this.moved.size === 0 && savedSince(error);
+      throw error;
+    }
+    for (const e of waiting) await this.#step("move", e.entry, () => this.#move(changeset, e));
+    this.#goal = goal;
+    return this.#step(goal.kind, null, async () => {
+      try {
+        const outcome = await this.#finish(changeset, goal);
+        this.unsure = false;
+        return outcome;
+      } catch (error) {
+        // The answer may be what got lost: the changeset says whether it went through.
+        if (mayPass(error) && (await this.wentThrough())) return { kind: "done" };
+        throw error;
+      }
+    });
+  }
+
+  /** Whether the changeset is already where the last step was to bring it, as it is now. */
+  async wentThrough(): Promise<boolean> {
+    if (this.changeset === null || this.#goal === null) return false;
+    try {
+      const view = await this.#api.call("changesets.get", { changeset: this.changeset.id });
+      this.unsure = false;
+      return reached(view, this.#goal);
+    } catch {
+      this.unsure = true;
+      return false;
+    }
+  }
+
+  /** What the last step was for. */
+  get goal(): Goal | null {
+    return this.#goal;
+  }
+
+  /** A changeset that nothing moved into, because of a lease warning or an entry saved since, goes again. */
+  async dropIfEmpty(): Promise<string | null> {
+    const made = this.changeset;
+    if (made === null || !this.#stoppedEmpty || this.moved.size > 0) return null;
+    this.#stoppedEmpty = false;
+    this.changeset = null;
+    try {
+      const input = { changeset: made.id, version: this.#version };
+      const send = (options: AuthoringCallOptions) => this.#api.call("changesets.abandon", input, options);
+      await this.#write("changesets.abandon", input, (await captureDryRun(send)).token, send);
+    } catch {
+      // It stays in the list of changesets, empty, where it can be abandoned.
+    }
+    return made.id;
+  }
+
+  async #create(title: string): Promise<string> {
+    if (this.changeset === null) {
+      const made = await this.#write("changesets.create", { title }, null, (options) => this.#api.call("changesets.create", { title }, options));
+      this.changeset = { id: made.id, title };
+      this.#version = made.version;
+    }
+    return this.changeset.id;
+  }
+
+  async #leases(changeset: string, { entry, revision }: EntryToMove): Promise<LeaseWarning[]> {
+    const { result } = await captureDryRun((options) => this.#api.call("changesets.addEntry", moveInput(changeset, entry, revision), options));
+    return (result.warnings ?? []).filter((w) => w.code === "leasedBy").map((w) => ({ entry, message: w.message }));
+  }
+
+  // Its own dry run, right before: the entry moved before this one changed the changeset that a token names.
+  async #move(changeset: string, { entry, revision }: EntryToMove): Promise<void> {
+    const input = moveInput(changeset, entry, revision);
+    const send = (options: AuthoringCallOptions) => this.#api.call("changesets.addEntry", input, options);
+    await this.#write("changesets.addEntry", input, (await captureDryRun(send)).token, send);
+    this.moved.add(entry);
+  }
+
+  async #finish(changeset: string, goal: Goal): Promise<MoveOutcome> {
+    if (goal.kind === "review") {
+      const input = { changeset, ...(goal.comment ? { comment: goal.comment } : {}) };
+      await this.#write("changesets.requestReview", input, null, (options) => this.#api.call("changesets.requestReview", input, options));
+      return { kind: "done" };
+    }
+    // Read as it is now. Done already, when the answer to the last try is what got lost.
+    const view = await this.#api.call("changesets.get", { changeset });
+    if (reached(view, goal)) return { kind: "done" };
+    const input = { changeset, publishAt: goal.at, contentHash: view.contentHash };
+    const send = (options: AuthoringCallOptions) => this.#api.call("changesets.schedule", input, options);
+    const { result, token } = await captureDryRun(send);
+    const lapse = lapseOf(result.warnings ?? []);
+    if (lapse !== null && !goal.despiteLapse) return { kind: "lapse", lapse };
+    await this.#write("changesets.schedule", input, token, send);
+    return { kind: "done" };
+  }
+
+  async #step<T>(step: StepName, entry: string | null, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      this.failed ??= { step, entry };
+      throw error;
+    }
+  }
+
+  async #write<R>(operation: string, input: unknown, token: string | null, send: (options: AuthoringCallOptions) => Promise<R>): Promise<R> {
+    try {
+      return await send(confirmed(token, { idempotencyKey: this.#keys.of(operation, input) }));
+    } catch (error) {
+      if (dryRunOutdated(error)) this.#keys.forget(operation, input);
+      throw error;
+    }
+  }
+}
+
+/** Whether a changeset is where a goal brings it. */
+function reached(view: AuthoringResult<"changesets.get">, goal: Goal): boolean {
+  if (goal.kind === "review") return view.state === "in_review";
+  return view.state === "scheduled" && view.publishAt !== null && Date.parse(view.publishAt) === Date.parse(goal.at);
+}
+
+/** An entry's shared draft is as it was checked until this says otherwise (null: its revision isn't known). */
+const moveInput = (changeset: string, entry: string, revision: number | null) => ({ changeset, entry, move: true, ...(revision === null ? {} : { baseRevision: revision }) });
+
+/** The shared draft was written after the revision that was checked. */
+export function savedSince(error: unknown): boolean {
+  return isAroniaError(error) && error.reason === "revisionMismatch";
+}

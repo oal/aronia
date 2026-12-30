@@ -200,6 +200,8 @@ public static class ReasonCatalog
         Info(ValidationReason.Referenced, "Published content requires the entry, so it can't be unpublished or deleted.", "Remove the references first (entries.whereUsed lists them)."),
         Info(ValidationReason.LiveChildren, "A page with live children can't stop being live in their locale.", "Unpublish or move the children first."),
         Info(ValidationReason.DraftedChildren, "Pages created in the changeset are drafted under the page being removed from it.", "Remove those pages from the changeset first, or move them elsewhere."),
+        Info(ValidationReason.CreatedInChangeset, "What is moved out of the changeset refers to, or is under, entries that exist only there.", "Move the entries in 'entries' out first (changesets.removeEntry with move)."),
+        Info(ValidationReason.VisibilityLeftOut, "The entry has a narrower visibility in the changeset, which can't go along into the shared draft.", "Set it outside the changeset first (entries.setVisibility), then move the entry out."),
         Info(ValidationReason.NotUnique, "Another live entry of the type has the value ([Unique]).", "Choose another value."),
         Info(ValidationReason.BreaksScheduled, "The change would make a scheduled changeset fail when it comes due.", "Unschedule that changeset (the fix does), or change it."),
         Info(ValidationReason.EntryDeleted, "The entry is deleted, so its drafts can't be published.", "Restore it first."),

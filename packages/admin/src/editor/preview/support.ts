@@ -38,7 +38,7 @@ export class PreviewSupport {
   }
 }
 
-/** The page's: the compare route and the changeset page's pictures share it. */
+/** The page's: every review shares it. */
 export const PREVIEW_SUPPORT = new PreviewSupport();
 
 /** The key a site's overlay is known by: the preview link's template and the site. */

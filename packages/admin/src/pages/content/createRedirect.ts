@@ -6,10 +6,12 @@ import type { JsonValue } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp, useWorkingIn } from "../../app.js";
 import { checkAddress, isFullUrl, pathOfAddress } from "../../model/redirects.js";
+import { useLayerFor, useLayerShown } from "../../components/WorkingIn.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import type { TypeDef } from "../../model/form.js";
 
-export type CreatedRedirect = AuthoringResult<"entries.create">;
+/** The redirect made, and the changeset it went into. */
+export type CreatedRedirect = AuthoringResult<"entries.create"> & { changeset: string | null };
 
 /** Where a redirect leads: a page, which it follows when that moves, or an address as it is written. */
 export type RedirectTarget = { id: string; type: string } | { href: string };
@@ -28,7 +30,9 @@ export interface NewRedirect {
 export function useCreateRedirect(type: TypeDef | null, site: string) {
   const { api } = useApp();
   const client = useQueryClient();
-  const { changeset } = useWorkingIn();
+  const { changeset: working } = useWorkingIn();
+  const shown = useLayerShown()(working, null);
+  const layerFor = useLayerFor();
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   // The same attempt sent again (an answer lost on the way) makes no second redirect.
@@ -59,13 +63,14 @@ export function useCreateRedirect(type: TypeDef | null, site: string) {
       ...(status !== undefined && status !== 301 ? { status } : {}),
       ...(fromLocale ? { fromLocale } : {}),
     };
+    const changeset = await layerFor(working, null);
     const input = { type: type.key, site, ...(changeset ? { changeset } : { target: "shared" }), fields };
     const signature = JSON.stringify(input);
     if (attempt.current?.input !== signature) attempt.current = { key: crypto.randomUUID(), input: signature };
     const made = await api.call("entries.create", input, { idempotencyKey: attempt.current.key });
     attempt.current = null;
     void refreshAfterChange(client, changeset);
-    return made;
+    return { ...made, changeset };
   };
-  return { create, error, busy, changeset };
+  return { create, error, busy, changeset: shown };
 }

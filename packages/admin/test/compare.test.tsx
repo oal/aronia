@@ -1,9 +1,8 @@
-// Comparing a changeset on its pages (M24-A2, docs/spec/13-admin.md#comparing-on-the-pages-m24) on the fake host:
-// `/admin/changesets/{id}/compare` with two frames (Before on a published-only token, After on the changeset's, each on a
-// slot of its own), outlines of the changed regions, scrolling relayed from one frame to the other (and not while Scroll
-// together is off), an older overlay shown one side at a time with the selected entry highlighted, After loaded only once
-// Before's overlay said it compares, flip mode below 1100 px with F, the rail's
-// Reviewed ticks bound to each entry's fingerprint, the entry's pages, Approve from the bar, and the ways in.
+// Reviewing a changeset on its pages (docs/spec/13-admin.md#comparing-on-the-pages-m24) on the fake host: two frames (Before
+// on a published-only token, After on the changeset's, each on a slot of its own), outlines of the changed regions, scrolling
+// relayed from one frame to the other (and not while Scroll together is off), an older overlay shown one side at a time with
+// the selected entry highlighted, After loaded only once Before's overlay said it compares, one frame at a time below 1100 px
+// with F, the Reviewed ticks bound to each entry's fingerprint, the entry's pages, Approve from the bar, and the old address.
 import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -19,7 +18,7 @@ import { readCompareSearch, compareHref } from "../src/pages/compare/search.js";
 const PREVIEW = "https://www.example.com/__aronia/preview?path=/#token={token}";
 const SITE_ORIGIN = "https://www.example.com";
 const CS = changesets.newsletter;
-const at = (extra = "") => `/admin/changesets/${CS}/compare${extra}`;
+const at = (extra = "") => `/admin/changesets/${CS}${extra}`;
 const pathOf = (call: Call) => new URL(call.path, "https://cms.example.com").pathname;
 
 function viewport(width: number, height = 900) {
@@ -79,7 +78,7 @@ const ready = (path: string, features: string[] = ["stega", "patch", "edit", "po
 const anchor = { entry: ids.gardenTalk, path: "body", occurrence: 1, text: "Bring your", offset: 40, height: 100 };
 const scroll: Json = { type: "aronia:scroll", version: PREVIEW_PROTOCOL_VERSION, anchors: [anchor], ratio: 0.35 };
 
-describe("the compare route", () => {
+describe("the review's pages", () => {
   it("shows Before on a published-only token and After on the changeset's, each on a slot of its own, at the entry's page", async () => {
     const { fake } = open(at());
     const before = await frameOf("before");
@@ -96,8 +95,6 @@ describe("the compare route", () => {
     // Both frames are comparison frames: their overlays hide hints.
     expect(new URL(before.src).hash).toMatch(/(^#|&)compare=1(&|$)/);
     expect(new URL(after.src).hash).toMatch(/(^#|&)compare=1(&|$)/);
-    // The shell leaves the route bare: no sections.
-    expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
   });
 
   it("outlines the changed regions, after solid and before dashed, labelled by entry", async () => {
@@ -165,12 +162,13 @@ describe("the compare route", () => {
     expect(reveals(before)).toHaveLength(2);
   });
 
-  it("flips below 1100 px: one frame shown, the other kept, and F toggles them", async () => {
+  it("shows one frame below 1100 px, keeps the other, and F goes from one to the other", async () => {
     viewport(900);
     open(at());
     const main = await screen.findByTestId("compare");
-    await waitFor(() => expect(main.dataset["flip"]).toBe("true"));
-    expect(screen.queryByTestId("compare-sides")).toBeNull();
+    // Side by side isn't offered where the two don't fit, and a link that asks for it shows one.
+    await waitFor(() => expect(main.dataset["view"]).toBe("page"));
+    expect(screen.queryByTestId("compare-view-pages")).toBeNull();
     await frameOf("before");
     expect(screen.getByTestId("compare-frame-before").dataset["hidden"]).toBe("true");
     expect(screen.getByTestId("compare-frame-after").dataset["hidden"]).toBeUndefined();
@@ -178,40 +176,35 @@ describe("the compare route", () => {
     expect(screen.getByTestId("compare-frame-before").dataset["hidden"]).toBeUndefined();
     expect(screen.getByTestId("compare-frame-after").dataset["hidden"]).toBe("true");
     // Not while typing.
-    fireEvent.click(screen.getByTestId("compare-reject"));
+    const reject = screen.getByTestId("compare-reject");
+    await waitFor(() => expect(reject.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(reject);
     const text = await screen.findByRole("textbox");
     fireEvent.keyDown(text, { key: "f" });
     expect(screen.getByTestId("compare-frame-before").dataset["hidden"]).toBeUndefined();
   });
 
-  it("on a phone's screen: two selects instead of the rail, the frames at a phone's width unless chosen otherwise", async () => {
+  it("on a phone's screen: the page has the stage at a phone's width, and the panel is one press away and says how many are left", async () => {
     viewport(390, 844);
     const { router } = open(at());
-    const picker = await screen.findByTestId("compare-picker");
-    expect(screen.queryByTestId("compare-rail")).toBeNull();
-    expect(within(picker).getByText("Entry")).toBeTruthy();
-    await waitFor(() => expect(within(picker).getByText("Page")).toBeTruthy());
+    const opener = await screen.findByTestId("review-open-panel");
+    expect(opener.textContent).toBe("Reviewed 0 of 3");
+    // The panel is there, closed.
+    const panel = screen.getByTestId("panel");
+    expect(panel.hidden).toBe(true);
     await frameOf("after");
     expect(document.querySelector(".compare-frames")!.getAttribute("data-device")).toBe("phone");
     await display("compare-device-desktop");
     await waitFor(() => expect((router.state.location.search as { device?: string }).device).toBe("desktop"));
     expect(document.querySelector(".compare-frames")!.getAttribute("data-device")).toBe("desktop");
-  });
-
-  it("keeps the drawer folded on a short screen until opened, and remembers it in the tab", async () => {
-    viewport(1440, 800);
-    open(at());
-    const toggle = await screen.findByTestId("compare-drawer-toggle");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(sessionStorage.getItem("aronia:compare:drawer")).toBe("open");
-    cleanup();
-    open(at());
-    expect((await screen.findByTestId("compare-drawer-toggle")).getAttribute("aria-expanded")).toBe("true");
-    // The skip before the frames goes to it.
-    fireEvent.click(screen.getByTestId("compare-skip"));
-    expect(document.activeElement).toBe(screen.getByTestId("compare-drawer-toggle"));
+    // Picking an entry there closes the panel over the page again.
+    fireEvent.click(opener);
+    await waitFor(() => expect(panel.hidden).toBe(false));
+    const rail = await screen.findByTestId("compare-rail");
+    fireEvent.click(within(rail).getAllByTestId("compare-entry-pick").find((b) => b.textContent!.includes("Board members"))!);
+    await waitFor(() => expect((router.state.location.search as { entry?: string }).entry).toBe(ids.board));
+    await waitFor(() => expect(panel.hidden).toBe(true));
+    expect(screen.getByTestId("review-open-panel")).toBeTruthy();
   });
 
   it("doesn't read the published side of an entry the changeset creates", async () => {
@@ -221,12 +214,25 @@ describe("the compare route", () => {
     expect(fake.calls.filter((c) => pathOf(c) === `/api/authoring/v1/entries/${ids.springHours}` && !c.path.includes("changeset="))).toEqual([]);
   });
 
-  it("offers Side by side or Flip where there is room", async () => {
+  it("keeps both frames when the panel, the view or the change changes, and shows Before or After where one shows", async () => {
     open(at());
     const main = await screen.findByTestId("compare");
-    expect(main.dataset["flip"]).toBeUndefined();
-    fireEvent.click(await screen.findByTestId("compare-flip"));
-    await waitFor(() => expect(main.dataset["flip"]).toBe("true"));
+    const before = await frameOf("before");
+    const after = await frameOf("after");
+    fireEvent.click(await screen.findByTestId("compare-view-page"));
+    await waitFor(() => expect(main.dataset["view"]).toBe("page"));
+    fireEvent.click(screen.getByTestId("compare-side-before"));
+    expect(screen.getByTestId("compare-frame-before").dataset["hidden"]).toBeUndefined();
+    expect(screen.getByTestId("compare-frame-after").dataset["hidden"]).toBe("true");
+    // Behind the text they stay loaded, out of reach.
+    fireEvent.click(screen.getByTestId("compare-view-text"));
+    await waitFor(() => expect(main.dataset["view"]).toBe("text"));
+    expect(document.querySelector(".review-pages")!.getAttribute("aria-hidden")).toBe("true");
+    fireEvent.click(screen.getByTestId("compare-view-pages"));
+    fireEvent.click(screen.getByTestId("compare-next-change"));
+    fireEvent.click(within(await screen.findByTestId("review-wording-switch")).getByRole("switch"));
+    expect(await frameOf("before")).toBe(before);
+    expect(await frameOf("after")).toBe(after);
   });
 
   it("shows a placeholder where the page doesn't exist on one side, and a moved page at each address", async () => {
@@ -241,7 +247,8 @@ describe("the compare route", () => {
   it("lists the entry's own page and the pages that use it, and says how many use it without a page", async () => {
     const { router } = open(at());
     const rail = await screen.findByTestId("compare-rail");
-    const pages = await within(rail).findAllByTestId("compare-page");
+    await within(rail).findByTestId("compare-uses-toggle");
+    const pages = within(rail).getAllByTestId("compare-page").filter((p) => p.closest("[hidden]") === null);
     // Its own address, and the pages that use it folded away under one disclosure.
     expect(pages.map((p) => p.textContent)).toEqual(["/garden-talk-in-april"]);
     // An open changeset's moved entry carries its Moved badge.
@@ -320,8 +327,8 @@ describe("picking an entry whose pages aren't known yet (#458)", () => {
   const reveals = (iframe: HTMLIFrameElement) => sent(iframe, "aronia:scrollTo").filter((m) => "entry" in m).map((m) => m["entry"]);
   const frameNow = (side: "before" | "after") => within(screen.getByTestId(`compare-frame-${side}`)).queryByTestId("preview-frame");
   const pathOfFrame = async (side: "before" | "after") => new URL((await frameOf(side)).src).searchParams.get("path");
-  const loading = () => within(screen.getByTestId("compare-rail")).queryByText("Finding its pages…");
-  const drawer = () => screen.getByTestId("compare-drawer");
+  const loading = () => within(screen.getByTestId("compare-rail")).queryByText("Finding its page…");
+  const chosen = () => screen.getByTestId("compare-rail").querySelector<HTMLElement>('[data-selected="true"]')!;
   const search = (router: ReturnType<typeof memoryRouter>) => router.state.location.search as { entry?: string; path?: string };
   async function pick(title: string) {
     const button = screen.getAllByTestId("compare-entry-pick").find((b) => b.textContent!.includes(title))!;
@@ -333,12 +340,12 @@ describe("picking an entry whose pages aren't known yet (#458)", () => {
     const { before, after, answer } = await openHeld("used");
     const src = after.src;
     await pick("Board members");
-    // Only the rail says it is loading; the drawer (and its tick) is the new entry's already.
+    // Only the panel says it is loading; the changes shown are the new entry's already.
     expect(loading()).toBeTruthy();
     expect(frameNow("before")).toBe(before);
     expect(frameNow("after")).toBe(after);
-    expect(drawer().textContent).toContain("Board members");
-    fireEvent.click(within(drawer()).getByRole("checkbox"));
+    expect(chosen().dataset["entry"]).toBe(ids.board);
+    fireEvent.click(within(chosen()).getByRole("checkbox"));
     const boxes = within(screen.getByTestId("compare-rail")).getAllByRole("checkbox") as HTMLInputElement[];
     await waitFor(() => expect(boxes.filter((b) => b.checked)).toHaveLength(1));
     expect(Object.keys(readReviewed("ola@example.com", CS))).toEqual([ids.board]);
@@ -380,7 +387,7 @@ describe("picking an entry whose pages aren't known yet (#458)", () => {
     await waitFor(async () => expect(await pathOfFrame("after")).toBe("/about-us/board-members"));
     expect(await pathOfFrame("before")).toBe("/board-members");
     expect(search(router).entry).toBe(ids.board);
-    expect(drawer().textContent).toContain("Board members");
+    expect(chosen().dataset["entry"]).toBe(ids.board);
   });
 
   it("goes back to an entry picked again while the other's page still loads", async () => {
@@ -441,8 +448,7 @@ describe("picking an entry whose pages aren't known yet (#458)", () => {
     expect(frameNow("after")).toBe(after);
     await answer(ids.board);
     expect(await screen.findByTestId("compare-diff")).toBeTruthy();
-    expect(screen.queryByTestId("compare-frame-after")).toBeNull();
-    expect(screen.queryByTestId("compare-drawer")).toBeNull();
+    expect((await screen.findByTestId("changeset-no-preview")).textContent).toContain("page");
     // An entry without a page has no view switch: it shows its text alone.
     expect(screen.queryByTestId("compare-view-text")).toBeNull();
     expect(screen.queryByTestId("compare-view-pages")).toBeNull();
@@ -481,7 +487,7 @@ describe("the site's preview package", () => {
     fromSite(before, ready("/garden-talk-in-april"));
     const after = await frameOf("after");
     expect(new URL(after.src).hash).toMatch(/slot=[A-Za-z0-9]{12}a(&|$)/);
-    expect(screen.getByTestId("compare").dataset["flip"]).toBeUndefined();
+    expect(screen.getByTestId("compare").dataset["view"]).toBe("pages");
     expect(screen.queryByTestId("compare-older")).toBeNull();
   });
 
@@ -491,9 +497,9 @@ describe("the site's preview package", () => {
     fromSite(before, ready("/garden-talk-in-april", ["stega", "patch", "edit"]));
     expect(await screen.findByTestId("compare-older")).toBeTruthy();
     const main = screen.getByTestId("compare");
-    await waitFor(() => expect(main.dataset["flip"]).toBe("true"));
-    // No Side by side to choose; After is shown, and loaded alone.
-    expect(screen.queryByTestId("compare-sides")).toBeNull();
+    await waitFor(() => expect(main.dataset["view"]).toBe("page"));
+    // No side by side to choose; After is shown, and loaded alone.
+    expect(screen.queryByTestId("compare-view-pages")).toBeNull();
     const after = await frameOf("after");
     await waitFor(() => expect(loaded("before")).toBeNull());
     fromSite(after, ready("/garden-talk-in-april", ["stega", "patch", "edit"]));
@@ -514,12 +520,15 @@ describe("the site's preview package", () => {
 describe("the Reviewed ticks", () => {
   const USER = "ola@example.com";
   it("keeps a tick only while the entry is as it was ticked, for this person and changeset, and forgets them on sign-out", () => {
-    const garden = { parts: [{ locale: "en", revision: 9 }, { locale: "nb", revision: 5 }], changes: [] };
+    const edited = (after: string) => ({ created: false, parts: [{ locale: "en", changes: [{ path: "heading", before: "Old", after }], conflicts: [] }], changes: [], visibility: null });
+    const garden = edited("New");
     writeReviewed(USER, CS, ids.gardenTalk, entryFingerprint(garden));
-    writeReviewed(USER, CS, ids.board, entryFingerprint({ parts: [], changes: [{ kind: "move", locale: null }] }));
-    expect(readReviewed(USER, CS)[ids.gardenTalk]).toBe(entryFingerprint(garden));
-    expect(entryFingerprint({ ...garden, parts: [{ locale: "nb", revision: 5 }, { locale: "en", revision: 9 }] })).toBe(entryFingerprint(garden));
-    expect(entryFingerprint({ ...garden, parts: [{ locale: "en", revision: 10 }, { locale: "nb", revision: 5 }] })).not.toBe(entryFingerprint(garden));
+    writeReviewed(USER, CS, ids.board, entryFingerprint({ created: false, parts: [], changes: [{ kind: "move", locale: null }] }));
+    expect(readReviewed(USER, CS)[ids.gardenTalk]).toBe(entryFingerprint(edited("New")));
+    expect(entryFingerprint(edited("Newer"))).not.toBe(entryFingerprint(garden));
+    expect(entryFingerprint({ ...garden, changes: [{ kind: "move", locale: null }] })).not.toBe(entryFingerprint(garden));
+    // A conflict isn't part of what gets approved.
+    expect(entryFingerprint({ ...garden, parts: [{ ...garden.parts[0]!, conflicts: [{}] }] })).toBe(entryFingerprint(garden));
     expect(readReviewed("kari@example.com", CS)).toEqual({});
     expect(readReviewed(USER, changesets.april)).toEqual({});
     localStorage.setItem("aronia:recent:ola@example.com", "[]");
@@ -550,8 +559,8 @@ describe("the Reviewed ticks", () => {
     fireEvent.click(boxes()[2]!);
     await waitFor(() => expect(screen.getByTestId("compare-progress").textContent).toBe("Reviewed 2 of 3"));
     cleanup();
-    // Garden talk was edited in the changeset meanwhile (its English part's revision went up).
-    open(at(), { revision: 10 });
+    // Garden talk was edited in the changeset meanwhile (its heading, in English).
+    open(at(), { edited: true });
     const again = await screen.findByTestId("compare-rail");
     await waitFor(() => expect(within(again).getAllByTestId("compare-entry")).toHaveLength(3));
     await waitFor(() => expect(screen.getByTestId("compare-progress").textContent).toBe("Reviewed 1 of 3"));
@@ -561,18 +570,26 @@ describe("the Reviewed ticks", () => {
 });
 
 describe("the ways in", () => {
-  it("links from the changeset's page and from each entry's diff", async () => {
-    const fake = fakeHost(compareHost(CS));
-    const router = memoryRouter(`/admin/changesets/${CS}`);
-    render(
-      <FakeAdmin services={servicesFor(fake, { previewUrl: PREVIEW })} queries={testQueryClient()}>
-        <RouterProvider router={router} />
-      </FakeAdmin>,
-    );
-    const header = await screen.findByTestId("changeset-compare");
-    expect(header.getAttribute("href")).toBe(`/admin/changesets/${CS}/compare`);
-    const links = await screen.findAllByTestId("entry-compare");
-    expect(links[0]!.getAttribute("href")).toBe(`/admin/changesets/${CS}/compare?entry=${ids.gardenTalk}`);
+  it("leads an old compare link to the review, with its entry and view", async () => {
+    const { router } = open(`/admin/changesets/${CS}/compare?entry=${ids.board}&view=text`);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changesets/${CS}`));
+    expect(router.state.location.search).toEqual({ entry: ids.board, view: "text" });
+    expect(await screen.findByTestId("compare-diff")).toBeTruthy();
+    expect(screen.getByTestId("compare-rail").querySelector<HTMLElement>('[data-selected="true"]')!.dataset["entry"]).toBe(ids.board);
+  });
+
+  it("goes to the editor from an entry and back to the same change", async () => {
+    const { router } = open(at("?view=pages"));
+    await screen.findByTestId("review-wording");
+    fireEvent.click(screen.getByTestId("compare-next-change"));
+    await waitFor(() => expect(screen.getByTestId("compare-change-progress").textContent).toMatch(/^Change 2 of/));
+    fireEvent.click(screen.getByTestId("review-edit"));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/entries/${ids.gardenTalk}`));
+    expect(router.state.location.search).toMatchObject({ changeset: CS });
+    act(() => router.history.back());
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changesets/${CS}`));
+    expect(router.state.location.search).toMatchObject({ entry: ids.gardenTalk, view: "pages" });
+    await waitFor(() => expect(screen.getByTestId("compare-change-progress").textContent).toMatch(/^Change 2 of/));
   });
 
   it("reads and writes its address", () => {
@@ -580,7 +597,7 @@ describe("the ways in", () => {
     expect(readCompareSearch({ device: "tablet", view: "cards" })).toEqual({});
     expect(readCompareSearch({ view: "text-and-page" })).toEqual({});
     expect(readCompareSearch({ view: "textAndPage" })).toEqual({});
-    expect(compareHref("c1", { entry: "e1", path: "/a b", device: "phone", view: "text" })).toBe("/admin/changesets/c1/compare?entry=e1&path=%2Fa+b&device=phone&view=text");
+    expect(compareHref("c1", { entry: "e1", path: "/a b", device: "phone", view: "text" })).toBe("/admin/changesets/c1?entry=e1&path=%2Fa+b&device=phone&view=text");
   });
 });
 

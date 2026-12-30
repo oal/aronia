@@ -510,6 +510,15 @@ public interface IContentStore
     /// <summary>Inserts or replaces a draft: the shared draft when its changeset is null, otherwise that changeset's.</summary>
     ValueTask SaveDraftAsync(DraftRow draft, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Records what the layer's drafts written at <paramref name="revision"/> stand beside (<see cref="DraftRow.Beside"/>), as the entry's
+    /// parts are now. <see cref="SaveDraftAsync"/> leaves it unknown: a write of several parts is whole only after its last one.
+    /// </summary>
+    ValueTask RecordBesideAsync(Guid entryId, Guid? changesetId, long revision, CancellationToken cancellationToken);
+
+    /// <summary>The checkpoints that hold an entry's drafts as they were at these revisions, newest first, without their values.</summary>
+    ValueTask<IReadOnlyList<VersionRow>> GetCheckpointsOfDraftsAsync(Guid entryId, IReadOnlyCollection<long> revisions, CancellationToken cancellationToken);
+
     /// <summary>Removes a draft (the shared draft when <paramref name="changesetId"/> is null) and its rows in the reference index.</summary>
     ValueTask DeleteDraftAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken cancellationToken);
 
@@ -605,6 +614,12 @@ public interface IContentStore
     /// </summary>
     ValueTask<TreeChildPage> GetTreeChildrenAsync(string siteId, Guid? parentId, TreeChildRow? after, IReadOnlyCollection<Guid> excluded, int limit,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// How many pages <see cref="GetTreeChildrenAsync"/> lists under <paramref name="parentId"/> in all, counted over its
+    /// index ranges, each to at most <paramref name="limit"/>: a count of at least the limit says no more than that.
+    /// </summary>
+    ValueTask<int> CountTreeChildrenAsync(string siteId, Guid? parentId, IReadOnlyCollection<Guid> excluded, int limit, CancellationToken cancellationToken);
 
     /// <summary>
     /// The shared draft's pages without a placement under <paramref name="parentId"/> that have a draft key (their drafted
@@ -1096,6 +1111,9 @@ public interface IContentStore
     /// <summary>A changeset's review history (requests, approvals, rejections, approvals dropped by edits), oldest first.</summary>
     ValueTask<IReadOnlyList<ChangesetReviewRow>> GetReviewsAsync(Guid changesetId, CancellationToken cancellationToken);
 
+    /// <summary>A changeset's last approval or rejection with a record of what the reviewer saw (<see cref="ChangesetReviewRow.Seen"/>), with it.</summary>
+    ValueTask<ChangesetReviewRow?> GetLastSeenReviewAsync(Guid changesetId, CancellationToken cancellationToken);
+
     /// <summary>The review histories of several changesets (a list's page: one query), each oldest first.</summary>
     ValueTask<IReadOnlyList<ChangesetReviewRow>> GetReviewsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken cancellationToken);
 
@@ -1203,6 +1221,12 @@ public interface IContentStore
     /// each row names its layer.
     /// </summary>
     ValueTask<IReadOnlyList<DraftRouteRow>> GetCanonicalDraftRoutesAsync(IReadOnlyList<Guid> layerIds, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Where pages are, published and in a layer, per site and locale, ordered by both, in one statement. In the layer as a preview of it alone
+    /// (<see cref="Query.StackSource"/>) reads them: its draft route, no path where it has a document of the page without one, else the published path.
+    /// </summary>
+    ValueTask<IReadOnlyList<PageAddressRow>> GetPageAddressesAsync(Guid layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
 
     /// <summary>The canonical draft routes of entries, their own and derived ones, in a layer (in every layer when null).</summary>
     ValueTask<IReadOnlyList<DraftRouteRow>> GetEntryDraftRoutesAsync(Guid? layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);

@@ -1,5 +1,5 @@
 // Pointing for the assistant (M22-C, docs/spec/13-admin.md#the-assistant-m22, 08-agents.md#context-from-the-admin): a
-// page with a preview (the full-screen preview, the editor's pane) offers the panel a pointer; the panel's Point turns
+// page with a preview (the entry's stage, a page at its address) offers the panel a pointer; the panel's Point turns
 // it on (`aronia:point` through the preview channel, M22-A), and the region the person then clicks on the page comes
 // back as the pointed element. The next turn's context carries only where it is (its entry, locale, field path and the
 // layer shown): the host reads the value, as the person's assistant, and decides what of it the model gets. The chip

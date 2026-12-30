@@ -195,7 +195,7 @@ describe("looking an address up", () => {
     expect(screen.queryByTestId("redirect-offer")).toBeNull();
     fireEvent.click(within(waiting).getByRole("button", { name: "Publish the redirect from /summer-reading-2025" }));
     const dialog = await screen.findByRole("dialog");
-    const publish = await within(dialog).findByRole<HTMLButtonElement>("button", { name: "Publish" });
+    const publish = await within(dialog).findByRole<HTMLButtonElement>("button", { name: "Publish this entry" });
     await waitFor(() => expect(publish.disabled).toBe(false));
     fireEvent.click(publish);
     await waitFor(() => expect(host.calls.filter((c) => c.path.startsWith(`${BASE}/entries/${redirectIds.summer}/publish`) && !c.path.includes("dryRun") && c.confirmToken === "ct_publish")).toHaveLength(1));

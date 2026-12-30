@@ -9,7 +9,7 @@ namespace Aronia.Forms;
 /// names for integrations are unique in the form. The built-in inputs' own checks of an answer are in
 /// <see cref="FormInputChecker"/>.
 /// </summary>
-public sealed class FormEntryValidator : IValidator<FormEntry>
+internal sealed class FormEntryValidator : IValidator<FormEntry>
 {
     public IEnumerable<ValidationProblem> Validate(FormEntry value, ValidationContext context, CancellationToken cancellationToken)
     {
@@ -46,16 +46,16 @@ public sealed class FormEntryValidator : IValidator<FormEntry>
                 $"The form keeps submissions for {value.RetentionDays.Value.ToString(CultureInfo.InvariantCulture)} days.",
                 "Leave the field empty to use the host's default, or enter 1 or more days.");
         }
-        if (value.Inputs.Count == 0)
+        if (!value.Inputs.Any(component => component.Value is not null and not RichTextInput))
         {
             yield return Problem("/fields/inputs",
-                "The form needs at least one input",
-                "Skjemaet trenger minst én inndata",
-                "The form has no inputs to ask the visitor.",
+                "The form needs at least one input that asks something",
+                "Skjemaet trenger minst én inndata som spør om noe",
+                "A form with no inputs, or only rich text, asks the visitor nothing.",
                 "Add an input, such as a short text, an email address or a choice.");
         }
 
-        var firstByName = new Dictionary<string, int>(StringComparer.Ordinal);
+        var firstByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < value.Inputs.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -72,9 +72,25 @@ public sealed class FormEntryValidator : IValidator<FormEntry>
                     yield return problem;
                 }
             }
-            if (!string.IsNullOrWhiteSpace(input.Name))
+            if (!string.IsNullOrEmpty(input.Name))
             {
-                var name = input.Name.Trim();
+                var name = input.Name;
+                if (name.Any(char.IsControl))
+                {
+                    yield return Problem($"{prefix}/name",
+                        "The name for integrations can't have control characters",
+                        "Navnet for integrasjoner kan ikke ha kontrolltegn",
+                        "The name for integrations has a control character.",
+                        "Remove the control character from the name.");
+                }
+                if (char.IsWhiteSpace(name[0]) || char.IsWhiteSpace(name[^1]))
+                {
+                    yield return Problem($"{prefix}/name",
+                        "The name for integrations can't start or end with a space",
+                        "Navnet for integrasjoner kan ikke starte eller slutte med mellomrom",
+                        $"The name for integrations is '{name}'.",
+                        "Remove the spaces at the start or end of the name.");
+                }
                 if (firstByName.TryGetValue(name, out var first))
                 {
                     yield return Problem($"{prefix}/name",
@@ -100,25 +116,13 @@ public sealed class FormEntryValidator : IValidator<FormEntry>
         switch (input)
         {
             case ShortTextInput text:
-                foreach (var problem in TextLengthProblems(text.MinLength, text.MaxLength, FormLimits.ShortTextMaxLength, capped: false, prefix))
+                foreach (var problem in TextLengthProblems(text.MinLength, text.MaxLength, FormLimits.ShortTextMaxLength, FormLimits.MaxValueLength, prefix))
                 {
                     yield return problem;
                 }
                 break;
             case LongTextInput text:
-                foreach (var problem in TextLengthProblems(text.MinLength, text.MaxLength, FormLimits.LongTextMaxLength, capped: false, prefix))
-                {
-                    yield return problem;
-                }
-                break;
-            case EmailInput email:
-                foreach (var problem in TextLengthProblems(email.MinLength, email.MaxLength, FormLimits.EmailMaxLength, capped: true, prefix))
-                {
-                    yield return problem;
-                }
-                break;
-            case PhoneInput phone:
-                foreach (var problem in TextLengthProblems(phone.MinLength, phone.MaxLength, FormLimits.PhoneMaxLength, capped: true, prefix))
+                foreach (var problem in TextLengthProblems(text.MinLength, text.MaxLength, FormLimits.LongTextMaxLength, FormLimits.MaxValueLength, prefix))
                 {
                     yield return problem;
                 }
@@ -184,7 +188,7 @@ public sealed class FormEntryValidator : IValidator<FormEntry>
         }
     }
 
-    private static IEnumerable<ValidationProblem> TextLengthProblems(int? min, int? max, int builtInMax, bool capped, string prefix)
+    private static IEnumerable<ValidationProblem> TextLengthProblems(int? min, int? max, int builtInMax, int hardMax, string prefix)
     {
         if (min is < 0)
         {
@@ -202,17 +206,15 @@ public sealed class FormEntryValidator : IValidator<FormEntry>
                 $"The longest length is {max!.Value.ToString(CultureInfo.InvariantCulture)}.",
                 "Enter 1 or more, or leave it empty to use the built-in limit.");
         }
-        if (capped && max is { } over && over > builtInMax)
+        if (max is { } over && over > hardMax)
         {
             yield return Problem($"{prefix}/maxLength",
-                $"The longest length can't be more than {builtInMax}",
-                $"Den lengste lengden kan ikke være mer enn {builtInMax}",
-                $"The built-in limit for this input is {builtInMax} characters, and the longest length is {over.ToString(CultureInfo.InvariantCulture)}.",
-                $"Set the longest length to {builtInMax} or less, or leave it empty.");
+                $"The longest length can't be more than {hardMax}",
+                $"Den lengste lengden kan ikke være mer enn {hardMax}",
+                $"An answer holds at most {hardMax} UTF-16 code units, and the longest length is {over.ToString(CultureInfo.InvariantCulture)}.",
+                $"Set the longest length to {hardMax} or less, or leave it empty.");
         }
-        var effective = capped
-            ? Math.Min(max is > 0 ? max.Value : builtInMax, builtInMax)
-            : max is > 0 ? max.Value : builtInMax;
+        var effective = Math.Min(max is > 0 ? max.Value : builtInMax, hardMax);
         if (min is { } least && least > effective)
         {
             yield return Problem($"{prefix}/minLength",
@@ -282,14 +284,6 @@ public sealed class FormEntryValidator : IValidator<FormEntry>
                 "Det minste antallet valg er mer enn antallet alternativer",
                 $"The fewest choices is {least.ToString(CultureInfo.InvariantCulture)} and there are {count.ToString(CultureInfo.InvariantCulture)} options.",
                 "Lower the fewest choices or add more options.");
-        }
-        if (count > 0 && input.MaxChoices is { } most && most > count)
-        {
-            yield return Problem($"{prefix}/maxChoices",
-                "The most choices is more than the options",
-                "Det største antallet valg er mer enn antallet alternativer",
-                $"The most choices is {most.ToString(CultureInfo.InvariantCulture)} and there are {count.ToString(CultureInfo.InvariantCulture)} options.",
-                "Lower the most choices or add more options.");
         }
     }
 

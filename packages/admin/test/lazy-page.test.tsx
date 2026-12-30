@@ -2,10 +2,10 @@
 // upgrade, whose old files are gone, and a host that doesn't answer.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Component, Suspense, type ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { type Mock, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { assistantConfig, assistantHost } from "../testing/assistantFixtures.js";
 import { holdReload, lazyPage, PageLoadError } from "../src/lazyPage.js";
-import { axeViolations, fakeHost, renderAt } from "./harness.js";
+import { axeViolations, fakeHost, renderAt, sizeWindow } from "./harness.js";
 
 vi.mock("../src/pages/People.js", () => {
   throw new TypeError("Failed to fetch dynamically imported module");
@@ -42,6 +42,8 @@ beforeEach(() => {
   vi.spyOn(window.location, "reload").mockImplementation(reload);
   runs("old");
 });
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(() => {
   cleanup();
   document.querySelector("script")?.remove();
@@ -139,7 +141,7 @@ describe("a page whose script is gone", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.stubGlobal("fetch", serves("new"));
     const { router } = renderAt("/admin/", fakeHost(assistantHost()), { assistant: assistantConfig });
-    fireEvent.click(await screen.findByTestId("assistant-button"));
+    fireEvent.click(await screen.findByTestId("panel-tab-assistant"));
     fireEvent.change(await screen.findByTestId("assistant-box"), { target: { value: "Shorten the introduction" } });
     act(() => void router.navigate({ to: "/people" }));
     await screen.findByTestId("page-not-loaded");

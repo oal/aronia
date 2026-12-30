@@ -37,6 +37,9 @@ internal static class SearchSql
          || setweight(to_tsvector({config}, coalesce({alias}.d, '')), 'D'))
         """;
 
+    /// <summary>The words of a document's title alone (<c>search_documents.title</c>), in its locale's configuration.</summary>
+    public static string TitleVector(string document) => $"to_tsvector({Config($"{document}.locale")}, coalesce({document}.head -> 'sys' ->> 'title', ''))";
+
     /// <summary>The options a Query API search snippet is made with (<c>ts_headline</c>).</summary>
     public static readonly string SnippetOptions = "StartSel=" + SearchSnippets.Start + ", StopSel=" + SearchSnippets.Stop + ", MaxWords=30, MinWords=12, MaxFragments=2, FragmentDelimiter=\" … \"";
 

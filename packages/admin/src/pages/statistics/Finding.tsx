@@ -14,8 +14,9 @@ export function useFindingName(): (finding: Finding) => string {
   return (f) => f.term ?? f.path ?? f.entry?.title ?? t("entry.untitled");
 }
 
-export function FindingText({ finding: f, site }: { finding: Finding; site: string | null }) {
-  const { t, rich, day, number } = useI18n();
+/** What a finding says, why it matters, and what was counted. */
+function useFindingWords(f: Finding, site: string | null): { what: ReactNode; why: ReactNode; language: string | null; unit: string } {
+  const { t, rich, day } = useI18n();
   const language = useOtherLanguage(site)(f.locale);
   const title = f.entry?.title ?? t("entry.untitled");
   const path = <code>{f.path}</code>;
@@ -57,10 +58,16 @@ export function FindingText({ finding: f, site }: { finding: Finding; site: stri
       why = null;
   }
   const unit = UNITS[f.unit as keyof typeof UNITS];
+  return { what, why, language, unit: unit ? t(unit, { count: f.count }) : f.unit };
+}
+
+export function FindingText({ finding, site }: { finding: Finding; site: string | null }) {
+  const { number } = useI18n();
+  const { what, why, language, unit } = useFindingWords(finding, site);
   return (
     <>
       <p className="stats-count">
-        <strong>{number(f.count)}</strong> <span>{unit ? t(unit, { count: f.count }) : f.unit}</span>
+        <strong>{number(finding.count)}</strong> <span>{unit}</span>
       </p>
       <div className="row-main">
         <p className="stats-finding-title">{what}</p>
@@ -70,6 +77,24 @@ export function FindingText({ finding: f, site }: { finding: Finding; site: stri
         </p>
       </div>
     </>
+  );
+}
+
+/** A finding as a row of the panel: what it is, and under it what was counted and on which site. */
+export function FindingLine({ finding, site, where }: { finding: Finding; site: string | null; where: string | null }) {
+  const { number } = useI18n();
+  const { what, language, unit } = useFindingWords(finding, site);
+  return (
+    <span className="today-text">
+      <span className="today-title">{what}</span>
+      <span className="today-line">
+        <span>
+          {number(finding.count)} {unit}
+        </span>
+        {language ? <span>{language}</span> : null}
+        {where ? <span>{where}</span> : null}
+      </span>
+    </span>
   );
 }
 

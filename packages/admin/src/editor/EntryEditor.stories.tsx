@@ -1,25 +1,15 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
 import { expect, userEvent, within } from "storybook/test";
 import { Frame } from "../components/Shell.js";
 import { assetHost, assetIds, changesets, editorHost, ids, sharedAuthorHost, sharedAuthorId } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { EntryEditorPage } from "./EntryEditor.js";
+import type { EditorMode } from "./search.js";
 
-const TRANSLATION_KEY = "aronia:translation";
+// Covers: EditorStage.tsx
 
-function EditorPage({ entry = ids.gardenTalk, locale = "en", changeset = null, translating = false }: { entry?: string; locale?: "en" | "nb"; changeset?: string | null; translating?: boolean }) {
-  // Translation mode is the tab's (sessionStorage), read when the form opens.
-  useState(() => {
-    try {
-      if (translating) sessionStorage.setItem(TRANSLATION_KEY, locale === "en" ? "nb" : "en");
-      else sessionStorage.removeItem(TRANSLATION_KEY);
-    } catch {
-      // Without storage the form opens without translation mode.
-    }
-    return null;
-  });
-  const search = { ...(entry === ids.gardenTalk ? { locale } : {}), ...(changeset ? { changeset } : {}) };
+function EditorPage({ entry = ids.gardenTalk, locale = "en", changeset = null, mode, field }: { entry?: string; locale?: "en" | "nb"; changeset?: string | null; mode?: EditorMode; field?: string }) {
+  const search = { ...(entry === ids.gardenTalk ? { locale } : {}), ...(changeset ? { changeset } : {}), ...(mode ? { mode } : {}), ...(field ? { field } : {}) };
   return (
     <StoryRouter path={`/entries/${entry}`}>
       <Frame>
@@ -30,10 +20,9 @@ function EditorPage({ entry = ids.gardenTalk, locale = "en", changeset = null, t
 }
 
 /**
- * The entry editor (docs/spec/13-admin.md#layout). From 1180 px wide, the Canvas layout: the rail folded to icons, a
- * two-row header across the width, the preview at a real device width (scaled to fit) as the main area, and the form as
- * an inspector on the right with Fields, Problems and Details tabs. Narrower, and in translation mode at any width, the
- * form is a centred column and the header's Preview opens the preview as a sheet.
+ * An entry on the stage (docs/spec/13-admin.md#layout): its page from the window's top to the bar, whose modes are Browse
+ * (where a page opens), Edit and Translate. All fields opens the drawer on the right, with the problems, the details and
+ * the history as its other tabs. An entry without a page to show has its form on the stage.
  */
 const meta = {
   title: "Editor/Entry editor",
@@ -44,45 +33,52 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Canvas: the preview beside the inspector (at 1180 px and wider). */
-export const Canvas: Story = {};
+/** A page as it opens: Browse, with nothing over it. */
+export const Browse: Story = {};
 
-/** Narrow (a tablet): the form in a centred column, the preview behind the header's Preview button, as a sheet. */
-export const Narrow: Story = { globals: { viewport: { value: "tablet", isRotated: false } } };
+/** Edit with a field opened from the page: the drawer beside the page. */
+export const Edit: Story = { args: { mode: "edit", field: "summary" } };
 
-/** On a phone: the sheet takes the whole screen. */
+/** On a tablet. */
+export const Tablet: Story = { args: { mode: "edit" }, globals: { viewport: { value: "tablet", isRotated: false } } };
+
+/** On a phone: the page first, the modes on a row over the bar. */
 export const Phone: Story = { globals: { viewport: { value: "mobile2", isRotated: false } } };
 
-/** Translation mode: Norwegian beside English, field by field, in the column at any width. */
-export const Translation: Story = { args: { translating: true } };
+/** On a phone with the drawer open: over the page, down to the bar. */
+export const PhoneAllFields: Story = { args: { mode: "edit", field: "summary" }, globals: { viewport: { value: "mobile2", isRotated: false } } };
 
-/** In a changeset: its token in the header, the fields it changes marked in its colour. */
+/** Translate: Norwegian beside English, field by field, on the stage. */
+export const Translation: Story = { args: { mode: "translate" } };
+
+/** In a changeset: the bar in its colour, and the fields it changes marked in it. */
 export const InAChangeset: Story = {
-  args: { changeset: changesets.april },
+  args: { changeset: changesets.april, mode: "edit", field: "summary" },
   parameters: { fakeHost: editorHost({ changeset: changesets.april }), workingIn: changesets.april },
 };
 
 /** A publish changed the summary while the draft did too: the conflict marker, yours and theirs side by side. */
-export const WithAConflict: Story = { parameters: { fakeHost: editorHost({ conflict: true }) } };
+export const WithAConflict: Story = { args: { mode: "edit", field: "summary" }, parameters: { fakeHost: editorHost({ conflict: true }) } };
 
 /** Claude has the form open for Kari: a neutral note with its spark and name, and Take over. */
-export const AgentsLease: Story = { parameters: { fakeHost: editorHost({ agentLease: true }) } };
+export const AgentsLease: Story = { args: { mode: "edit" }, parameters: { fakeHost: editorHost({ agentLease: true }) } };
 
-/** Outside the reader's grant limits (M21-B): the form read-only, saying why, with no Publish, Delete or lease. */
 /** A shared author, for someone whose grant is limited to one site: read-only, shared across sites (from sys.rights). */
 export const SharedAcrossSites: Story = { args: { entry: sharedAuthorId }, parameters: { fakeHost: sharedAuthorHost() } };
 
 /** A page of the events site, which has no preview address here: the form says so, and the preview isn't offered. */
 export const SiteWithoutPreview: Story = { parameters: { fakeHost: editorHost({ site: "events" }) } };
 
-export const OutsideLimits: Story = { parameters: { fakeHost: editorHost({ rights: { variant: [], invariant: [] } }) } };
+/** Outside the reader's grant limits (M21-B): the page to browse, and the form read-only, saying why, with no Publish, Delete or lease. */
+export const OutsideLimits: Story = { args: { field: "summary" }, parameters: { fakeHost: editorHost({ rights: { variant: [], invariant: [] } }) } };
 
 /** A translator limited to Norwegian on the English page's shared fields: they are read-only, the variant's fields not. */
 export const SharedFieldsLimited: Story = {
+  args: { mode: "edit", field: "summary" },
   parameters: { fakeHost: editorHost({ rights: { variant: ["content.write"], invariant: [] } }) },
 };
 
-/** After Check for problems ("…" menu): the Problems tab, the count in the header, each problem linked to its field. */
+/** After Check for problems ("…" menu): the drawer on Problems, what to fix in the bar, each problem linked to its field. */
 export const WithProblems: Story = {
   parameters: { fakeHost: editorHost({ problems: true }) },
   play: async ({ canvasElement }) => {
@@ -94,10 +90,10 @@ export const WithProblems: Story = {
 };
 
 /**
- * An image's form (an asset): the file large as the focal point picker with its facts and Replace, the alt text, and
- * where it is used under Details. Its preview is a page that uses it, cropped as the site crops it.
+ * An image's form (an asset), which it opens on: the file large as the focal point picker with its facts and Replace, the
+ * alt text, and where it is used under Details. Browse shows the page that uses it.
  */
 export const AnImage: Story = { args: { entry: assetIds.blossom }, parameters: { fakeHost: assetHost() } };
 
-/** An image's form on a tablet: the form in the column, the page that uses it behind Preview. */
-export const AnImageNarrow: Story = { args: { entry: assetIds.blossom }, parameters: { fakeHost: assetHost() }, globals: { viewport: { value: "tablet", isRotated: false } } };
+/** The page that uses an image, cropped as the site crops it. */
+export const AnImageOnItsPage: Story = { args: { entry: assetIds.blossom, mode: "browse" }, parameters: { fakeHost: assetHost() } };

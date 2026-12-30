@@ -616,7 +616,7 @@ are left out where the kind has none; `locale` is null for an address whose path
 | `notUpdated` | `{locale}:{entry id}` | published over 365 days ago | 50 views | 0.25 | Popular, but not updated in a year | **Open page** |
 
 - `published` is as in [item 10](#10-the-operations). An address's `locale` in an id is empty when the path says it. `*` is never a finding. With `MinTermSearches` over a search kind's minimum, that is the minimum.
-- **Order**: `weight × min(count / minimum, 20)`, highest first, then the id. At most **8 of a kind** and **20 in all**. Home takes the first 4.
+- **Order**: `weight × min(count / minimum, 20)`, highest first, then the id. At most **8 of a kind** and **20 in all**. Today takes the first 4.
 - **What it costs**: a p50 of at most 750 ms at 100 000 pages, also when it goes through 1,000 addresses of a kind that all got redirects.
 - **Dismissed** findings are left out until the count has doubled since, 90 days have passed, or nothing is kept of the term or address any more.
 - `suggestion` (missing addresses): the published page of the site (and locale) whose address ends in the same last segment, when there is exactly
@@ -664,7 +664,7 @@ lede "How people and AI find and read the site." It follows the site switcher; u
   kind, and each bot with when it last fetched and "Before the change", "Since the change" or "Never fetched"; "Searches that led here". The same
   component is in the entry editor's **Details** tab ("Statistics", 28 days, for a type with pages that has been published), where **Read by
   people** and **Fetched by AI** stand apart.
-- **Home**: the panel "Worth a look" with the first 4 findings and a link to To do; not shown when there are none or the module isn't collecting.
+- **Today**: "Worth a look" with the first 4 findings and a link to To do; not shown when there are none or the module isn't collecting.
 - **Before unpublishing or deleting** (`EntryActionDialog`, and the editor's own): "{n} views and {m} fetches by AI in the last 28 days." from
   `statistics.entry`, beside what uses the entry. Zero for both says nothing; a failed call says nothing and never holds the dialog up.
 - **Create a page** opens the Content section's create step with the title filled in, for whoever may create. **Create redirect** opens

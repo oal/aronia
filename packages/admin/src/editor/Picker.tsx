@@ -45,6 +45,7 @@ export function EntryPicker({
   site,
   reference,
   mayCreate = true,
+  start = "search",
 }: {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
@@ -64,6 +65,8 @@ export function EntryPicker({
   reference?: ReferenceScope | undefined;
   /** Whether Create new is offered; it needs the open form's scope, so a picker outside a form turns it off. */
   mayCreate?: boolean;
+  /** Where it opens: at the search, or at Create new for a caller with a search of its own (the link picker). */
+  start?: "search" | "create";
 }) {
   // Once Create new has made the entry, the dialog closes only through Done, which picks it.
   const [created, setCreated] = useState(false);
@@ -85,6 +88,7 @@ export function EntryPicker({
               site={site}
               reference={reference}
               mayCreate={mayCreate}
+              start={start}
               onClose={close}
               onCreated={() => setCreated(true)}
               onPick={(entry) => {
@@ -118,6 +122,7 @@ function PickerBody({
   site,
   reference,
   mayCreate,
+  start,
   onClose,
   onCreated,
   onPick,
@@ -131,6 +136,7 @@ function PickerBody({
   site: string | undefined;
   reference: ReferenceScope | undefined;
   mayCreate: boolean;
+  start: "search" | "create";
   onClose: () => void;
   onCreated: () => void;
   onPick: (entry: Picked) => void;
@@ -138,7 +144,7 @@ function PickerBody({
   const { t } = useI18n();
   const access = useAccess();
   const { sites, ready } = useSite();
-  const [step, setStep] = useState<{ kind: "search" } | { kind: "create" } | { kind: "form"; entry: Entry; type: TypeDef }>({ kind: "search" });
+  const [step, setStep] = useState<{ kind: "search" } | { kind: "create" } | { kind: "form"; entry: Entry; type: TypeDef; changeset: string | null }>({ kind: start });
   const creatable = mayCreate ? creatableTypes(model, targets, access.data, reference, sites, ready) : [];
   const heading = (
     <Heading slot="title" className="dialog-title">
@@ -152,10 +158,10 @@ function PickerBody({
         <CreateStep
           types={creatable}
           reference={reference}
-          onBack={() => setStep({ kind: "search" })}
-          onCreated={(entry, type) => {
+          onBack={() => (start === "create" ? onClose() : setStep({ kind: "search" }))}
+          onCreated={(entry, type, changeset) => {
             onCreated();
-            setStep({ kind: "form", entry, type });
+            setStep({ kind: "form", entry, type, changeset });
           }}
         />
       </>
@@ -165,7 +171,7 @@ function PickerBody({
     return (
       <>
         {heading}
-        <CreatedForm entry={step.entry} type={step.type} onDone={onPick} />
+        <CreatedForm entry={step.entry} type={step.type} changeset={step.changeset} onDone={onPick} />
       </>
     );
   }
@@ -295,7 +301,7 @@ function SearchStep({
                     variant="quiet"
                     className="picker-tile-choice"
                     isDisabled={chosen || adding.pending !== null}
-                    onPress={() => choose(entry, { id: entry.id, type: entry.type, title: entry.title ?? entry.asset?.name ?? null, status: entry.status, url: entry.url })}
+                    onPress={() => choose(entry, { id: entry.id, type: entry.type, title: entry.title ?? entry.asset?.name ?? null, status: entry.status, url: entry.address ?? null })}
                   >
                     <AssetThumb file={entry.asset ?? null} alt="" width={256} />
                     <span className="picker-tile-title">{name}</span>
@@ -320,7 +326,7 @@ function SearchStep({
                     variant="quiet"
                     className="picker-choice"
                     isDisabled={chosen || adding.pending !== null}
-                    onPress={() => choose(entry, { id: entry.id, type: entry.type, title: entry.title, status: entry.status, url: entry.url })}
+                    onPress={() => choose(entry, { id: entry.id, type: entry.type, title: entry.title, status: entry.status, url: entry.address ?? null })}
                   >
                     <span className="picker-title">{entry.title ?? t("entry.untitled")}</span>
                     <span className="picker-meta">

@@ -1,7 +1,7 @@
 // The generated form (docs/spec/13-admin.md#the-form): a type's fields in sections by group, each field a row with its
 // label and description from the manifest in the UI language, its hints (required, constraints, shared by every
 // locale), the core's problems on it, a conflict when someone else changed it, and its editor from the registry.
-import { memo, useEffect, useMemo, type ReactNode } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { Button } from "../components/ui.js";
 import { Icon } from "../components/icons.js";
@@ -9,21 +9,29 @@ import { useI18n, type I18n } from "../i18n/i18n.js";
 import { canonical, isObject, isRichText } from "../model/diff.js";
 import { emptyValue, fieldDescription, fieldLabel, fieldPlaceholder, groupLabel, sections, type FieldDef, type FieldOwner } from "../model/form.js";
 import { fieldVisibilityLabel } from "../model/visibility.js";
-import type { Held } from "../model/patch.js";
-import { FormContext, sameFieldOwner, sameFormShared, useForm, useFormValueAt, type FormContextValue } from "./context.js";
+import { bothOf, isWithin, same as alike, sidesOf, type Held } from "../model/patch.js";
+import { FormContext, RowIds, sameFieldOwner, sameFormShared, useForm, useFormValueAt, type FormContextValue } from "./context.js";
 import { ConflictReferences, JsonReadOnly, ValuePreview } from "./fields.js";
+import { rightsFor, writes } from "../model/rights.js";
+import { mayRun, useAccess } from "../app.js";
 import { actorName } from "../model/review.js";
 import { FieldProblems } from "./FieldProblems.js";
 import { MarkerBox } from "./markers.js";
+import { ProblemNotice } from "../components/Problem.js";
+import { keepLineOver } from "./keepLine.js";
+import { useChoice } from "./useChoice.js";
+import type { Choice } from "./session.js";
+import { errorText } from "../api.js";
 import { builtInLabel } from "../components/fieldLabels.js";
+import type { FieldName } from "../model/problems.js";
 import type { Appearance } from "./registry.js";
 
 /** Kinds whose fields show on their own rows (translation mode shows the other locale beside those, not the whole). */
 const CONTAINERS = new Set(["component", "components", "object", "objects"]);
 
 /** A DOM id for a path (`sections[k:7Hq2].headline` → `f-sections-k-7Hq2-headline`). */
-export function idFor(path: string): string {
-  return `f-${path.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/-+$/, "")}`;
+export function idFor(path: string, start = "f"): string {
+  return `${start}-${path.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/-+$/, "")}`;
 }
 
 /**
@@ -116,14 +124,14 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   const value = raw ?? emptyValue(field);
   const isTop = depth === 0 && path === field.key;
   const why = whyReadOnly(field, isTop, ctx.readOnlyFields, t) ?? (registered === undefined ? t("form.noEditor") : null);
-  const readOnly = ctx.readOnly || why !== null;
+  const readOnly = (ctx.readOnly && !(ctx.goesOn !== null && isWithin(path, ctx.goesOn))) || why !== null;
   const warnings = ctx.warningsAt(path);
   const conflict = ctx.conflictAt(path);
   const held = ctx.heldAt(path);
   const marker = isTop ? ctx.markerAt(field.key) : undefined;
   const beside = ctx.translation !== null && !CONTAINERS.has(field.kind) && ctx.isLocalized(path) && !field.computed;
   const hints = hintsFor(field, i18n);
-  const id = idFor(path);
+  const id = idFor(path, useContext(RowIds));
   const labelId = `${id}-label`;
   const descId = description ? `${id}-desc` : null;
   const hintId = hints.length > 0 ? `${id}-hint` : null;
@@ -150,7 +158,7 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
     if (patchable) syncPage?.(path, shownText);
   }, [patchable, syncPage, path, shownText]);
   // What is inside a field that can't be written can't be either: its rows say so, and mark nothing as required.
-  const inside = useMemo(() => (readOnly && !ctx.readOnly ? { ...ctx, readOnly: true } : ctx), [ctx, readOnly]);
+  const inside = useMemo(() => (readOnly === ctx.readOnly ? ctx : { ...ctx, readOnly }), [ctx, readOnly]);
   const control = (
     <Editor
       field={field}
@@ -262,7 +270,7 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
         </p>
       ) : null}
       <FieldProblems id={warnId ?? undefined} problems={warnings} />
-      {held.length > 0 ? <RefusedBox id={heldId ?? undefined} path={path} held={held} /> : null}
+      {held.length > 0 ? <RefusedBox id={heldId ?? undefined} path={path} held={held} label={{ key: field.key, label }} /> : null}
       {conflict ? <ConflictBox path={path} field={field} /> : null}
       {marker ? <MarkerBox marker={marker} field={field} label={label} /> : null}
     </div>
@@ -355,10 +363,11 @@ function TranslationAside({ field, path, label, value, readOnly }: { field: Fiel
 }
 
 /** "Not saved: {what the core said}" under a field whose change was refused; the typed value stays in the field. */
-function RefusedBox({ id, path, held }: { id: string | undefined; path: string; held: readonly Held[] }) {
-  const { t } = useI18n();
+export function RefusedBox({ id, path, held, label = null }: { id: string | undefined; path: string; held: readonly Held[]; label?: FieldName | null }) {
+  const i18n = useI18n();
+  const { t } = i18n;
   const ctx = useForm();
-  const messages = [...new Set(held.map((h) => h.refusal.message))];
+  const messages = [...new Set(held.map((h) => errorText(h.refusal, i18n, label)))];
   return (
     <div className="refused" id={id} data-testid="field-refused" data-reason={held[0]?.refusal.reason ?? held[0]?.refusal.code}>
       <p className="refused-title">{t("refused.title")}</p>
@@ -383,29 +392,40 @@ function RefusedBox({ id, path, held }: { id: string | undefined; path: string; 
 
 /**
  * "Kari changed this while you were editing": an attention box with the two values side by side (stacked where the
- * column is narrow), each with its action, Keep yours and Take theirs.
+ * column is narrow), each with its button and what that does, and for a text both, one after the other. Of a formatted text only
+ * the part both changed is shown.
  */
-function ConflictBox({ path, field }: { path: string; field: FieldDef }) {
+export function ConflictBox({ path, field }: { path: string; field: FieldDef }) {
   const { t } = useI18n();
   const ctx = useForm();
   const conflict = ctx.conflictAt(path);
+  const { busy, error, choose } = useChoice(ctx.session);
+  const access = useAccess();
+  const sides = useMemo(() => (conflict ? sidesOf(conflict) : null), [conflict]);
+  const box = useRef<HTMLDivElement>(null);
+  const beside = conflict?.stays === true;
+  useEffect(() => (beside && box.current !== null ? keepLineOver(box.current) : undefined), [beside]);
   if (!conflict) return null;
   const same = canonical(conflict.mine) === canonical(conflict.theirs ?? null);
-  const keep = conflict.gone ? null : (
-    <Button size="sm" onPress={() => ctx.session.keepMine(path)}>
-      {t("conflict.keepMine")}
+  const { mine, theirs } = sides?.contested ?? { mine: conflict.mine, theirs: conflict.theirs ?? null };
+  const part = sides !== null && (!alike(mine, conflict.mine) || !alike(theirs, conflict.theirs));
+  const empty = (value: JsonValue) => isObject(value) && Array.isArray(value["content"]) && value["content"].length === 0;
+  const twice = sides ? !empty(mine) && !empty(theirs) : field.multiLine && bothOf(conflict) !== null;
+  const button = (choice: Choice, label: string) => (
+    <Button size="sm" isDisabled={busy} onPress={() => choose(path, choice)}>
+      {label}
     </Button>
   );
-  const take = (
-    <Button size="sm" onPress={() => ctx.session.takeTheirs(path)}>
-      {conflict.gone ? t("conflict.dismiss") : t("conflict.takeTheirs")}
-    </Button>
-  );
+  // Without the right to write nothing can be chosen, as what isn't chosen couldn't be kept in the history.
+  const mayWrite = mayRun(access.data, "entries.update") && writes(rightsFor(access.data, ctx.session.sys.site, ctx.entryType, ctx.session.sys.rights));
+  const readOnly = ctx.readOnly || !mayWrite;
+  const keep = conflict.gone || readOnly ? null : button("mine", t("conflict.keepMine"));
+  const take = !mayWrite && !conflict.gone ? null : button("theirs", conflict.gone ? t("conflict.dismiss") : t("conflict.takeTheirs"));
   return (
-    <div className="conflict" role="alert" data-testid="field-conflict">
+    <div ref={box} className="conflict" role="alert" data-testid="field-conflict" data-beside={beside ? "" : undefined}>
       <p className="conflict-q">
-        <strong className="conflict-title">{conflict.by ? t("conflict.changedBy", { name: actorName(conflict.by, { t }) }) : t("conflict.changed")}</strong>{" "}
-        {same ? null : t("conflict.pick")}
+        <strong className="conflict-title">{conflict.elsewhere ? t("conflict.elsewhere") : conflict.by ? t("conflict.changedBy", { name: actorName(conflict.by, { t }) }) : t("conflict.changed")}</strong>{" "}
+        {same || conflict.gone || readOnly ? null : t(part ? "conflict.pickPart" : "conflict.pick")}
       </p>
       {same ? (
         <div className="conflict-actions buttons">
@@ -417,23 +437,46 @@ function ConflictBox({ path, field }: { path: string; field: FieldDef }) {
           <div className="conflict-sides">
             <div className="conflict-side">
               <span className={`conflict-label${ctx.changeset ? " conflict-label-cs" : ""}`}>{t("conflict.yours")}</span>
-              <div className="conflict-value">
-                <ValuePreview field={field} value={conflict.mine} />
-              </div>
+              <div className="conflict-value">{sides && empty(mine) ? <TakenOut /> : <ValuePreview field={field} value={mine} />}</div>
               {keep}
+              {keep ? <span className="conflict-does">{t("conflict.mineDoes")}</span> : null}
             </div>
             <div className="conflict-side">
               <span className="conflict-label">{t("conflict.theirs")}</span>
-              <div className="conflict-value">
-                <ValuePreview field={field} value={conflict.theirs ?? null} />
-              </div>
+              <div className="conflict-value">{sides && empty(theirs) ? <TakenOut /> : <ValuePreview field={field} value={theirs} />}</div>
               {take}
+              {conflict.gone || !take ? null : <span className="conflict-does">{t("conflict.theirsDoes")}</span>}
             </div>
           </div>
+          {twice && !readOnly ? (
+            <div className="conflict-more">
+              {button("both", t("conflict.keepBoth"))}
+              <span className="conflict-does">{t("conflict.bothDoes")}</span>
+            </div>
+          ) : null}
         </ConflictReferences>
       )}
+      {readOnly && !conflict.gone ? <p className="conflict-more">{t(mayWrite ? "conflict.leased" : "conflict.mayNotWrite")}</p> : null}
+      {conflict.typed && !conflict.gone && !readOnly ? (
+        <div className="conflict-more" data-testid="conflict-typed">
+          <p>{t("conflict.typed")}</p>
+          {button("typed", t("conflict.keepTyped"))}
+        </div>
+      ) : null}
+      {error ? (
+        <div className="conflict-more">
+          <p>{t("conflict.unkept")}</p>
+          <ProblemNotice error={error} />
+        </div>
+      ) : null}
     </div>
   );
+}
+
+/** A side that took the text out. */
+function TakenOut() {
+  const { t } = useI18n();
+  return <span className="muted">{t("conflict.takenOut")}</span>;
 }
 
 /** A type's form: its sections in order, each group with its heading. */

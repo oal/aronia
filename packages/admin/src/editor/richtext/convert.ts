@@ -413,3 +413,40 @@ function link(line: string): boolean {
 export function hasStructure(html: string): boolean {
   return /data-pm-slice|<(?:p|h[1-6]|ul|ol|li|strong|b|em|i|u|s|a|table|blockquote|pre|code|br|sub|sup)[\s>/]/i.test(html);
 }
+
+/** The attribute pasted HTML's `style` is read from. */
+export const PASTED_STYLE = "data-rt-style";
+
+/**
+ * Pasted HTML with each tag's `style` under another name. The page's CSP refuses a `style` attribute even in a document
+ * that is only parsed, so the browser drops it with an error, and a word processor's bold (a style, there) went with it.
+ * An attribute's value and the text between tags are left as they are. Linear: each part of a tag is read once.
+ */
+export function withStylesRenamed(html: string): string {
+  const open = /<[a-z]/gi;
+  const part = /=\s*(?:"[^"]*"|'[^']*')|\sstyle(?=\s*=)|>/gi;
+  let out = "";
+  let done = 0;
+  while (open.exec(html)) {
+    part.lastIndex = open.lastIndex;
+    let found = part.exec(html);
+    for (; found && found[0] !== ">"; found = part.exec(html)) {
+      if (found[0].startsWith("=")) continue;
+      out += `${html.slice(done, found.index + 1)}${PASTED_STYLE}`;
+      done = part.lastIndex;
+    }
+    // A tag that never ends is the last one.
+    if (!found) break;
+    open.lastIndex = part.lastIndex;
+  }
+  return out + html.slice(done);
+}
+
+/** One property of a pasted element's style, in lower case ("" when it has none). */
+export function pastedStyle(el: HTMLElement, property: string): string {
+  for (const part of (el.getAttribute(PASTED_STYLE) ?? "").split(";")) {
+    const colon = part.indexOf(":");
+    if (colon > 0 && part.slice(0, colon).trim().toLowerCase() === property) return part.slice(colon + 1).trim().toLowerCase();
+  }
+  return "";
+}
