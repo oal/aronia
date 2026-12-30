@@ -216,7 +216,7 @@ describe("whether publishing needs an approval", () => {
     expect(asked()).toBe(0);
     if (state === "in_review") fireEvent.click(screen.getByTestId("review-more"));
     fireEvent.click(await screen.findByTestId("manage-publish"));
-    expect((await screen.findByTestId("publish-approval")).textContent).toContain("needs an approval");
+    expect((await screen.findByTestId("publish-approval")).textContent).toContain("needs approval");
     expect(asked()).toBe(1);
   });
 });

@@ -20,7 +20,7 @@ export const Warning: Story = {
     title: "1 field needs a decision",
     children: (
       <>
-        <p>Kari changed the heading in the shared draft after you started.</p>
+        <p>Kari changed the heading in the draft after you started.</p>
         <div className="buttons">
           <Button size="sm">Show the conflict</Button>
         </div>
@@ -29,14 +29,14 @@ export const Warning: Story = {
   },
 };
 export const Danger: Story = { args: { tone: "danger", role: "alert", title: "Couldn't publish", children: <p>The host refused: approval is required first.</p> } };
-export const WithoutTitle: Story = { args: { tone: "info", title: undefined, children: <p>Changes in this changeset publish together.</p> } };
+export const WithoutTitle: Story = { args: { tone: "info", title: undefined, children: <p>Changes in this request publish together.</p> } };
 
 /** Every tone at once. */
 export const AllTones: Story = {
   render: () => (
     <div className="story-stack">
       <Notice tone="info" title="Edits go to Spring campaign">
-        <p>Only this changeset sees them until it publishes.</p>
+        <p>Only this request sees them until it publishes.</p>
       </Notice>
       <Notice tone="success" title="Approved">
         <p>Ola approved this content as it is now.</p>

@@ -300,6 +300,7 @@ describe("a request under review", () => {
     await act("manage-publish");
     const publish = await screen.findByTestId("publish-changeset");
     expect((await within(publish).findByTestId("publish-approval")).getAttribute("data-reason")).toBe("approvalRequired");
+    expect(within(publish).getByTestId("publish-approval").textContent).not.toContain("This changeset needs");
     expect(within(publish).getByTestId("publish-request-review")).toBeTruthy();
     fireEvent.click(within(publish).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -377,7 +378,7 @@ describe("a request under review", () => {
     await waitFor(() => expect(document.querySelector(".badge-stale")).toBeTruthy());
     expect(fake.calls.some((c) => pathOf(c) === `${BASE}/changesets/${CS}/publish`)).toBe(false);
     await act("manage-publish");
-    expect((await screen.findByTestId("publish-approval")).textContent).toContain("it changed since");
+    expect((await screen.findByTestId("publish-approval")).textContent).toBe("Approval is outdatedIt was approved, but that approval no longer counts.It is waiting for approval.");
     // Only a dry run asked.
     expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/publish`).every(isDry)).toBe(true);
     expect(await axeViolations()).toEqual([]);

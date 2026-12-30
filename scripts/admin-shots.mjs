@@ -9596,7 +9596,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await seen(i.getByTestId("approval-note"), "the page doesn't open in the request");
   await i.getByTestId("editor-more").click();
   await i.getByTestId("editor-menu-duplicate").click();
-  await seen(copying.filter({ hasText: "This happens in the draft." }), "Duplicate doesn't say that the copy goes to the shared draft");
+  await seen(copying.filter({ hasText: "This happens at once, outside any request." }), "Duplicate doesn't say that the copy goes to the shared draft");
   await copying.getByTestId("entry-action-confirm").click({ timeout: 15_000 });
   await madeAt("a copy of a page of the request");
   await i.goto(`${host}/admin/entries/${hours}?locale=en&mode=edit&changeset=${request}`);
@@ -10497,7 +10497,7 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
         await page.goto(`${host}/admin/entries/${home}?locale=en`);
         await page.getByTestId("panel-tab-today").click();
         const row = page.locator(`.today-link[href*="${asked}"]`);
-        await page.getByTestId("today-section-editor").locator(row).filter({ hasText: "You asked for a review" }).waitFor({ timeout: 15_000 }).catch(() => fail(`${when}, Today doesn't list it under With an editor`));
+        await page.getByTestId("today-section-editor").locator(row).filter({ hasText: "You asked for approval" }).waitFor({ timeout: 15_000 }).catch(() => fail(`${when}, Today doesn't list it under With an editor`));
         await page.waitForLoadState("networkidle").catch(() => {});
         want((await row.count()) === 1, `${when}, Today lists it more than once`);
         want((await count()) === before, `${when}, ${await count()} wait for the person, not ${before}`);

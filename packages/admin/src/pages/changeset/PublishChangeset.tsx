@@ -171,7 +171,7 @@ export function PublishChangesetDialog({
                 ) : null}
                 {step.kind === "refused" && approval && isAroniaError(step.error) ? (
                   <Notice tone="warning" role="alert" testId="publish-approval" reason={step.error.reason ?? undefined} title={t(step.error.reason === "approvalStale" ? "reason.approvalStale" : "publish.approval.title")}>
-                    <p>{step.error.detail ?? step.error.title}</p>
+                    {step.error.reason === "approvalStale" ? <p>{t("publish.approval.stale")}</p> : null}
                     {requested ? (
                       <p data-testid="publish-requested">{t("publish.approval.requested")}</p>
                     ) : view?.state === "open" ? (

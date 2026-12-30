@@ -87,11 +87,11 @@ describe("Today", () => {
     fireEvent.click(tab);
     const waiting = await section("Waiting for you");
     expect(titles(waiting)).toEqual(["Autumn newsletter"]);
-    expect(waiting.textContent).toContain("Nora Berg asked for a review");
+    expect(waiting.textContent).toContain("Nora Berg asked for approval");
     expect(within(waiting).getByText("3 entries")).toBeTruthy();
     const editor = await section("With an editor");
     expect(titles(editor)).toEqual(["Reading hour for families"]);
-    expect(editor.textContent).toContain("You asked for a review");
+    expect(editor.textContent).toContain("You asked for approval");
     const back = await section("Sent back to you");
     expect(titles(back)).toEqual(["The children's corner"]);
     expect(back.textContent).toContain("Nora Berg sent it back");
