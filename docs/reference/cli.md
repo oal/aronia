@@ -649,11 +649,11 @@ Where an entry is used (entries.whereUsed): the entries that reference it, as th
 
 ## `aronia reset`
 
-Delete all content in a development or test environment (system.reset) and apply the seed plan again. Users and tokens stay. Refused in staging and production. Confirmed first.
+Delete all content in a development or test environment (system.reset) and apply the seed plan again. The seed plan is read and checked first (plans.check), so a missing or invalid seed deletes nothing; --no-seed skips it. Users and tokens stay. Refused in staging and production. Confirmed first.
 
 | Option | Description |
 |---|---|
-| `--no-seed` | Leave the database empty instead of applying the seed plan again. |
+| `--no-seed` | Leave the database empty instead of reading, checking and applying the seed plan again. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |

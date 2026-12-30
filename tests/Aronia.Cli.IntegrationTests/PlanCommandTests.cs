@@ -1546,4 +1546,259 @@ public sealed class PlanCommandTests
         var page = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", TestContext.Current.CancellationToken))!;
         Assert.Equal("Layering for autumn hikes", (string?)page["entry"]!["fields"]!["heading"]);
     }
+
+    [Theory]
+    [InlineData("missing", false, 1)]
+    [InlineData("missing", true, 1)]
+    [InlineData("yaml", false, 1)]
+    [InlineData("yaml", true, 1)]
+    [InlineData("file", false, 1)]
+    [InlineData("file", true, 1)]
+    [InlineData("field", false, 5)]
+    [InlineData("field", true, 5)]
+    public async Task Reset_refuses_a_seed_it_cannot_read_or_check_and_deletes_nothing(string problem, bool dryRun, int expectedExit)
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        (await cli.RunAsync("seed")).Ok();
+
+        string? confirm = null;
+        if (!dryRun)
+        {
+            // A token from a system.reset dry run with the valid sample seed, so only the broken seed check can stop the confirmed reset.
+            var prepared = await cli.RunAsync("reset", "--json");
+            Assert.Equal(6, prepared.Exit);
+            confirm = (string?)prepared.Problem["details"]!["confirmToken"];
+            Assert.NotNull(confirm);
+        }
+        var before = await EntryIdsAsync(host);
+        Assert.NotEmpty(before);
+
+        var plan = problem switch
+        {
+            "missing" => null,
+            "yaml" => "version: 1\nsteps: [\n",
+            "file" => """
+                version: 1
+                namespace: 3d7c1f0e-5b2a-4c8d-9e6f-a1b2c3d4e5f6
+                publish: false
+                steps:
+                  - create: landingPage
+                    key: page
+                    site: main
+                    fields:
+                      slug: page
+                      heading: Page
+                      body: { $markdown: "@texts/missing.md" }
+                """,
+            _ => """
+                version: 1
+                namespace: 3d7c1f0e-5b2a-4c8d-9e6f-a1b2c3d4e5f6
+                publish: false
+                steps:
+                  - create: author
+                    key: kari
+                    fields:
+                      name: Kari
+                      nope: 1
+                """,
+        };
+        cli.WorkingDirectory = SeedProject(cli, plan);
+        cli.Requests.Clear();
+
+        var run = dryRun
+            ? await cli.RunAsync("reset", "--dry-run", "--json")
+            : await cli.RunAsync("reset", "--confirm", confirm!, "--json");
+
+        Assert.Equal(expectedExit, run.Exit);
+        Assert.Equal(before, await EntryIdsAsync(host));
+        Assert.Contains("Nothing was deleted", (string?)run.Problem["message"], StringComparison.Ordinal);
+        Assert.Contains("--no-seed", (string?)run.Problem["message"], StringComparison.Ordinal);
+        Assert.DoesNotContain(cli.Requests, r => r.Contains("system/reset", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Reset_dry_run_keeps_its_fields_and_adds_the_seed_check()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        (await cli.RunAsync("seed")).Ok();
+
+        var dry = (await cli.RunAsync("reset", "--dry-run", "--json")).Ok();
+        Assert.True((long)dry.Data!["entries"]! > 10);
+        Assert.True((bool)dry.Data["dryRun"]!);
+        Assert.True((bool)dry.Data["seed"]!["valid"]!);
+        Assert.Equal(0, (int?)dry.Data["seed"]!["problemCount"]);
+        Assert.NotNull((string?)dry.Envelope["meta"]!["confirmToken"]);
+    }
+
+    [Fact]
+    public async Task Reset_no_seed_works_with_a_broken_seed()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        (await cli.RunAsync("seed")).Ok();
+        cli.WorkingDirectory = SeedProject(cli, "version: 1\nsteps: [\n");
+
+        var dry = (await cli.RunAsync("reset", "--no-seed", "--dry-run", "--json")).Ok();
+        Assert.True((long)dry.Data!["entries"]! > 10);
+        Assert.True((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
+
+        var unconfirmed = await cli.RunAsync("reset", "--no-seed", "--json");
+        Assert.Equal(6, unconfirmed.Exit);
+        var reset = (await cli.RunAsync("reset", "--no-seed", "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!, "--json")).Ok();
+        Assert.True((long)reset.Data!["entries"]! > 10);
+        Assert.False((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
+    }
+
+    [Fact]
+    public async Task Reset_warns_when_the_seed_is_too_large_to_check_and_goes_on()
+    {
+        await using var host = await SampleHost.StartAsync(new Dictionary<string, string?> { ["Aronia:Plans:CheckStepLimit"] = "2" });
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        (await cli.RunAsync("create", "author", "name=Keep")).Ok();
+        cli.WorkingDirectory = SeedProject(cli, """
+            version: 1
+            namespace: 0f1e2d3c-4b5a-4968-8776-655443322110
+            publish: false
+            steps:
+              - create: author
+                key: a0
+                fields: { name: Author 0 }
+              - create: author
+                key: a1
+                fields: { name: Author 1 }
+              - create: author
+                key: a2
+                fields: { name: Author 2 }
+            """);
+
+        var dry = (await cli.RunAsync("reset", "--dry-run", "--json")).Ok();
+        var warning = (string)Assert.Single(dry.Envelope["meta"]!["warnings"]!.AsArray())!;
+        Assert.Contains("tooComplex", warning, StringComparison.Ordinal);
+        Assert.True((long)dry.Data!["entries"]! >= 1);
+        Assert.Null(dry.Data["seed"]);
+        Assert.True((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
+
+        var unconfirmed = await cli.RunAsync("reset", "--json");
+        Assert.Equal(6, unconfirmed.Exit);
+        var reset = (await cli.RunAsync("reset", "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!, "--json")).Ok();
+        Assert.Contains("tooComplex", reset.Envelope["meta"]!["warnings"]!.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal(["created", "created", "created"], reset.Data!["seed"]!["steps"]!.AsArray().Select(s => (string?)s!["outcome"]));
+    }
+
+    [Fact]
+    public async Task Reset_dry_run_warns_when_the_seed_uses_keys_only_stored_entries_define()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var project = SeedProject(cli, """
+            version: 1
+            namespace: 2b4d6f80-1a3c-4e5f-9b7d-8f0a1b2c3d4e
+            publish: true
+            steps:
+              - create: author
+                key: writer
+                fields: { name: Writer }
+            """);
+        cli.WorkingDirectory = project;
+        (await cli.RunAsync("seed")).Ok();
+        File.WriteAllText(Path.Combine(project, "seed", "plan.yaml"), """
+            version: 1
+            namespace: 2b4d6f80-1a3c-4e5f-9b7d-8f0a1b2c3d4e
+            publish: false
+            steps:
+              - create: article
+                key: post
+                site: main
+                locale: en
+                fields:
+                  slug: post
+                  heading: Post
+                  publishedOn: 2026-01-01
+                  author: { $key: writer }
+            """);
+
+        var dry = (await cli.RunAsync("reset", "--dry-run", "--json")).Ok();
+        Assert.Contains("writer", dry.Envelope["meta"]!["warnings"]!.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal("writer", (string?)dry.Data!["seed"]!["unresolvedKeys"]![0]!["key"]);
+        Assert.True((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
+    }
+
+    [Fact]
+    public async Task Reset_says_the_content_was_deleted_when_applying_the_seed_fails_afterwards()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        (await cli.RunAsync("seed")).Ok();
+        var prepared = (await cli.RunAsync("reset", "--no-seed", "--dry-run", "--json")).Ok();
+        var token = (string)prepared.Envelope["meta"]!["confirmToken"]!;
+        cli.WrapHandler = inner => new FailOperationHandler(inner, "/plans/apply");
+
+        var failed = await cli.RunAsync("reset", "--confirm", token, "--json");
+
+        Assert.Equal("unavailable", (string?)failed.Problem["code"]);
+        var message = (string)failed.Problem["message"]!;
+        Assert.Contains("content was deleted", message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("aronia seed", message, StringComparison.Ordinal);
+        Assert.Equal("aronia seed", (string?)failed.Problem["fix"]!["command"]);
+        Assert.False((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
+    }
+
+    [Fact]
+    public async Task Reset_by_an_agent_with_a_publishing_seed_says_the_content_was_deleted_when_plans_apply_asks_for_confirmation()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using (var setup = new CliSession(host, Repo.PathOf("samples")))
+        {
+            await setup.LoginAsync();
+            (await setup.RunAsync("seed")).Ok();
+        }
+        using var cli = new CliSession(host, Repo.PathOf("samples"), agent: true);
+        await cli.LoginAsync(agent: true);
+
+        var unconfirmed = await cli.RunAsync("reset", "--json");
+        Assert.Equal(6, unconfirmed.Exit);
+        var failed = await cli.RunAsync("reset", "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!, "--json");
+
+        Assert.Equal(6, failed.Exit);
+        Assert.Equal("confirmTokenRequired", (string?)failed.Problem["reason"]);
+        var message = (string)failed.Problem["message"]!;
+        Assert.Contains("content was deleted", message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("aronia seed", message, StringComparison.Ordinal);
+        Assert.Equal("aronia seed", (string?)failed.Problem["fix"]!["command"]);
+        Assert.False((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
+    }
+
+    private static async Task<string[]> EntryIdsAsync(Aronia.Testing.AroniaTestHost host) =>
+        [.. (await host.ExecuteAsync(new Operations.Entries.FindEntries { Limit = 100 })).Items.Select(i => i.Id.ToString()).Order()];
+
+    private static string SeedProject(CliSession cli, string? plan)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(cli.Home, "project-" + Guid.NewGuid().ToString("N"))).FullName;
+        File.WriteAllText(Path.Combine(folder, "aronia.json"), """{ "environments": { "local": { "url": "http://localhost:5180" } } }""");
+        var seed = Directory.CreateDirectory(Path.Combine(folder, "seed")).FullName;
+        if (plan is not null)
+        {
+            File.WriteAllText(Path.Combine(seed, "plan.yaml"), plan);
+        }
+        return folder;
+    }
+
+    private sealed class FailOperationHandler(HttpMessageHandler inner, string pathEnd) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            request.RequestUri?.AbsolutePath.EndsWith(pathEnd, StringComparison.Ordinal) == true
+                ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                {
+                    Content = new StringContent("""{ "code": "unavailable", "reason": "hostUnavailable", "detail": "The host is busy." }""", System.Text.Encoding.UTF8, "application/problem+json"),
+                })
+                : base.SendAsync(request, cancellationToken);
+    }
 }
