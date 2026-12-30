@@ -47,7 +47,7 @@ internal sealed class StatisticsEndpoints : IAroniaEndpoints
     private static async Task CollectAsync(HttpContext context)
     {
         var services = context.RequestServices;
-        var actor = await AuthorizeAsync(context, services).ConfigureAwait(false);
+        await AuthorizeAsync(context, services).ConfigureAwait(false);
         var view = services.GetRequiredService<SchemaRegistry>().View;
         view.EnsureReadable();
         if (!view.IsApplied)
@@ -60,8 +60,7 @@ internal sealed class StatisticsEndpoints : IAroniaEndpoints
         }
         var events = await ReadEventsAsync(context.Request, context.RequestAborted).ConfigureAwait(false);
         // The body can take its time: it counts by what its token allows now that it is here.
-        var current = await services.GetRequiredService<TokenAuthenticator>().CurrentAsync(actor, context.RequestAborted).ConfigureAwait(false);
-        EnsureServiceScope(current);
+        await AuthorizeAsync(context, services).ConfigureAwait(false);
         var collector = services.GetRequiredService<StatisticsBuffer>();
         foreach (var e in events)
         {
@@ -75,21 +74,20 @@ internal sealed class StatisticsEndpoints : IAroniaEndpoints
     /// development: all refused there), and then takes only a service token that names the scope: <c>*</c> doesn't stand for it,
     /// so nobody puts an administrator's token on a web server to make this work.
     /// </summary>
-    private static async Task<Actor> AuthorizeAsync(HttpContext context, IServiceProvider services)
+    private static async Task AuthorizeAsync(HttpContext context, IServiceProvider services)
     {
-        var actor = await services.GetRequiredService<IAuthoringAuthenticator>().AuthenticateAsync(context).ConfigureAwait(false);
-        return EnsureServiceScope(actor);
-    }
-
-    private static Actor EnsureServiceScope(Actor actor)
-    {
-        // A service token, or a service client's access token (client credentials), acts as a service with its scopes.
-        if (actor.Kind != ActorKind.Service || !actor.Scopes.Contains(Scopes.StatisticsCollect))
+        const string Scheme = "Bearer ";
+        await services.GetRequiredService<IAuthoringAuthenticator>().AuthenticateAsync(context).ConfigureAwait(false);
+        var header = context.Request.Headers.Authorization.ToString();
+        // The row the sign-in just read, for what an actor doesn't say: a service client's access token is a service's too.
+        var row = header.StartsWith(Scheme, StringComparison.OrdinalIgnoreCase)
+            ? await services.GetRequiredService<TokenAuthenticator>().IdentifyAsync(header[Scheme.Length..].Trim(), context.RequestAborted).ConfigureAwait(false)
+            : null;
+        if (row is not { Kind: TokenKinds.Service } || !row.Scopes.Contains(Scopes.StatisticsCollect))
         {
             throw Fail.Refused(RefusedReason.MissingScope, $"Sending statistics takes a service token with the scope '{Scopes.StatisticsCollect}'; no other token is taken, an administrator's included.",
                 $"Make one for the site's server: tokens.create with kind 'service' and scopes ['{Scopes.StatisticsCollect}'].");
         }
-        return actor;
     }
 
     private static async Task<List<StatisticsEvent>> ReadEventsAsync(HttpRequest request, CancellationToken ct)
