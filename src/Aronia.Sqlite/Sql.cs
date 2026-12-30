@@ -61,9 +61,11 @@ internal static class Sql
     /// JSON with its keys in the order Postgres's <c>jsonb</c> keeps them (shorter first, then by their bytes): readers see
     /// one order on both, and equal content has one text, so one ETag.
     /// </summary>
+    private static readonly JsonDocumentOptions StoredDocumentOptions = new() { MaxDepth = StoredJson.MaxDepth, AllowDuplicateProperties = false };
+
     public static SqliteParameter Jsonb(string json)
     {
-        using var document = JsonDocument.Parse(json, StoredJson.Options);
+        using var document = JsonDocument.Parse(json, StoredDocumentOptions);
         return Of(Ordered(document.RootElement, json.Length + 16));
     }
 

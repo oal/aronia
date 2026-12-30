@@ -99,8 +99,8 @@ public static class StoredPublishUntil
         {
             return [];
         }
-        var trimmed = json.AsSpan().Trim();
-        if (trimmed.Length >= 2 && trimmed[0] == '[' && trimmed[^1] == ']' && trimmed[1..^1].Trim().IsEmpty)
+        var trimmed = json.AsSpan().Trim(" \t\r\n");
+        if (trimmed.Length >= 2 && trimmed[0] == '[' && trimmed[^1] == ']' && trimmed[1..^1].Trim(" \t\r\n").IsEmpty)
         {
             return [];
         }

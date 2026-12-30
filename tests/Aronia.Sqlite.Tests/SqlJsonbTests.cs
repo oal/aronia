@@ -133,6 +133,16 @@ public sealed class SqlJsonbTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Jsonb_refuses_duplicate_keys_malformed_json_and_deep_nesting()
+    {
+        Assert.ThrowsAny<JsonException>(() => Sql.Jsonb("{\"a\":1,\"a\":2}"));
+        Assert.ThrowsAny<JsonException>(() => Sql.Jsonb("{"));
+        Assert.ThrowsAny<JsonException>(() => Sql.Jsonb(new string('[', 1002) + new string(']', 1002)));
+        Assert.Equal("[]", (string)Sql.Jsonb("[]").Value!);
+        Assert.Equal("{}", (string)Sql.Jsonb(" { } ").Value!);
+    }
+
+    [Fact]
     public void Jsonb_orders_by_utf8_byte_length_then_ordinal()
     {
         Assert.Equal("{\"\":4,\"a\":2,\"b\":3,\"aa\":1}", (string)Sql.Jsonb("{\"aa\":1,\"a\":2,\"b\":3,\"\":4}").Value!);

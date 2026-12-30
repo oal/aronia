@@ -40,7 +40,18 @@ public sealed class StoredPublishUntilTests
     {
         Assert.ThrowsAny<JsonException>(() => StoredPublishUntil.Parse("["));
         Assert.ThrowsAny<JsonException>(() => StoredPublishUntil.Parse("not json"));
+        Assert.ThrowsAny<JsonException>(() => StoredPublishUntil.Parse("[\v]"));
+        Assert.ThrowsAny<JsonException>(() => StoredPublishUntil.Parse("[\f]"));
+        Assert.ThrowsAny<JsonException>(() => StoredPublishUntil.Parse("[\u00A0]"));
+        Assert.ThrowsAny<JsonException>(() => StoredPublishUntil.Parse("\v[]"));
     }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("123")]
+    [InlineData("\"text\"")]
+    [InlineData("true")]
+    public void A_primitive_is_not_a_list_of_times(string json) => Assert.Empty(StoredPublishUntil.Parse(json));
 
     [Fact]
     public void An_empty_array_allocates_nothing()

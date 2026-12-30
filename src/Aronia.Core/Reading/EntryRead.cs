@@ -237,7 +237,8 @@ public sealed record Breadcrumb(Guid Id, string Type, string? Title, string? Url
 
 internal static class ReadValues
 {
-    private static readonly IReadOnlyDictionary<string, string> NoAlternates = new Dictionary<string, string>(StringComparer.Ordinal);
+    private static readonly IReadOnlyDictionary<string, string> NoAlternates =
+        new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(new Dictionary<string, string>(StringComparer.Ordinal));
 
     /// <summary>The sys alternates as a dictionary, sharing one empty answer for entries without any.</summary>
     public static IReadOnlyDictionary<string, string> Alternates(JsonNode? node) =>

@@ -62,7 +62,8 @@ public sealed class Selection
 
     private ConcurrentDictionary<string, Selection>? _byEntryType;
 
-    private static readonly IReadOnlyDictionary<string, Selection> NoFragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
+    private static readonly IReadOnlyDictionary<string, Selection> NoFragments =
+        new System.Collections.ObjectModel.ReadOnlyDictionary<string, Selection>(new Dictionary<string, Selection>(StringComparer.Ordinal));
 
     private Selection EntryTypeSelection(string type)
     {

@@ -78,6 +78,29 @@ public sealed class VisibilityAdmitsTests
     }
 
     [Fact]
+    public void Admits_works_with_any_hash_set_comparer()
+    {
+        Assert.True(SqliteDb.Admits("public", new HashSet<string> { "public" }));
+        Assert.True(SqliteDb.Admits("members&staff", new HashSet<string> { "members", "staff" }));
+        Assert.False(SqliteDb.Admits("members&staff", new HashSet<string> { "members" }));
+        Assert.True(SqliteDb.Admits("Members", new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "members" }));
+    }
+
+    [Fact]
+    public void Admits_keeps_the_right_answers_after_the_cache_is_cleared()
+    {
+        for (var i = 0; i < SeenCacheLimitForTests + 10; i++)
+        {
+            Assert.True(SqliteDb.Admits("members", $$"""["members","group-{{i}}"]"""));
+        }
+        Assert.True(SqliteDb.Admits("public", """["public"]"""));
+        Assert.True(SqliteDb.Admits("group-5|public&members", """["members","public"]"""));
+        Assert.False(SqliteDb.Admits("admin", """["members"]"""));
+    }
+
+    private const int SeenCacheLimitForTests = 256;
+
+    [Fact]
     public void Repeated_checks_with_the_same_seen_array_allocate_nothing()
     {
         const string SeenJson = """["members","staff","public","signedIn"]""";

@@ -220,7 +220,35 @@ internal sealed class SqliteDb : IDisposable
 
     public static bool Admits(string visibility, HashSet<string> names)
     {
-        var lookup = names.GetAlternateLookup<ReadOnlySpan<char>>();
+        if (names.TryGetAlternateLookup<ReadOnlySpan<char>>(out var alternate))
+        {
+            return Admits(visibility, alternate);
+        }
+        if (names.Contains(visibility))
+        {
+            return true;
+        }
+        foreach (var requirement in visibility.Split('&'))
+        {
+            var met = false;
+            foreach (var name in requirement.Split('|'))
+            {
+                if (names.Contains(name))
+                {
+                    met = true;
+                    break;
+                }
+            }
+            if (!met)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool Admits(string visibility, HashSet<string>.AlternateLookup<ReadOnlySpan<char>> lookup)
+    {
         if (lookup.Contains(visibility.AsSpan()))
         {
             return true;
@@ -268,8 +296,9 @@ internal sealed class SqliteDb : IDisposable
     /// The ETag function: a quoted, lowercase 32-character SHA-256 prefix of the document's UTF-8 bytes. It reads
     /// SQLite's own text bytes, so a document isn't turned into a string and back.
     /// </summary>
-    private static void RegisterEtag(SqliteConnection connection) =>
-        SQLitePCL.raw.sqlite3_create_function(connection.Handle, "etag", 1, SQLitePCL.raw.SQLITE_UTF8 | SQLitePCL.raw.SQLITE_DETERMINISTIC, null,
+    private static void RegisterEtag(SqliteConnection connection)
+    {
+        var result = SQLitePCL.raw.sqlite3_create_function(connection.Handle, "etag", 1, SQLitePCL.raw.SQLITE_UTF8 | SQLitePCL.raw.SQLITE_DETERMINISTIC, null,
             static (context, _, values) =>
             {
                 if (SQLitePCL.raw.sqlite3_value_type(values[0]) == SQLitePCL.raw.SQLITE_NULL)
@@ -291,6 +320,11 @@ internal sealed class SqliteDb : IDisposable
                 }
                 SQLitePCL.raw.sqlite3_result_text(context, result);
             });
+        if (result != SQLitePCL.raw.SQLITE_OK)
+        {
+            throw new SqliteException($"Couldn't register etag ({result}).", result);
+        }
+    }
 
     private static byte Hex(int value) => (byte)(value < 10 ? '0' + value : 'a' + value - 10);
 

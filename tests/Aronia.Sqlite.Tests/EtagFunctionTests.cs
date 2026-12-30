@@ -30,4 +30,23 @@ public sealed class EtagFunctionTests
         Assert.Equal(34, actual.Length);
         Assert.Matches("^\"[0-9a-f]{32}\"$", actual);
     }
+
+    [Fact]
+    public void Etag_of_null_is_null_and_of_a_blob_hashes_its_bytes()
+    {
+        SQLitePCL.Batteries_V2.Init();
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        SqliteDb.Register(connection);
+        using var nullCommand = connection.CreateCommand();
+        nullCommand.CommandText = "SELECT etag(NULL)";
+        Assert.Equal(DBNull.Value, nullCommand.ExecuteScalar());
+
+        using var blobCommand = connection.CreateCommand();
+        blobCommand.CommandText = "SELECT etag($1)";
+        blobCommand.Parameters.Add(new SqliteParameter("$1", new byte[] { 0, 1, 2, 255 }));
+        var actual = (string)blobCommand.ExecuteScalar()!;
+        var expected = "\"" + Convert.ToHexStringLower(SHA256.HashData(new byte[] { 0, 1, 2, 255 }))[..32] + "\"";
+        Assert.Equal(expected, actual);
+    }
 }
