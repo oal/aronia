@@ -104,6 +104,17 @@ public sealed class OpenApiTests
     }
 
     [Fact]
+    public void Problem_errors_name_a_target_entry_as_a_uuid()
+    {
+        foreach (var document in new[] { OpenApiDocument.Build(Catalog()), QueryOpenApi.Build() })
+        {
+            var target = document["components"]!["schemas"]!["Problem"]!["properties"]!["errors"]!["items"]!["properties"]!["target"]!;
+            Assert.Equal("string", (string?)target["type"]);
+            Assert.Equal("uuid", (string?)target["format"]);
+        }
+    }
+
+    [Fact]
     public void Request_bodies_leave_the_paths_parameters_out_and_say_when_they_are_required()
     {
         // v1 readiness #10: a body listed its path parameters (required, too), and every body was optional.

@@ -135,10 +135,10 @@ public sealed class ChangesetSyncTests
         await using var read = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(Ct);
         var row = await read.Platform.GetSyncSourceAsync(source, Ct);
         var bases = await read.Platform.GetSyncEntriesAsync(source, [.. entries], Ct);
-        var pendingBases = row?.PendingChangeset is { } pending ? await read.Platform.GetSyncPendingBasesAsync(source, pending, Ct) : new Dictionary<Guid, string>();
+        var pendingBases = row?.PendingChangeset is { } pending ? await read.Platform.GetSyncPendingBasesAsync(source, pending, Ct) : new Dictionary<Guid, SyncBaseRow>();
         var changesets = await read.Content.ListChangesetsAsync(null, null, 200, Ct);
         static string Key(IReadOnlyDictionary<Guid, SyncBaseRow> map) => string.Join(",", map.OrderBy(p => p.Key).Select(p => $"{p.Key}={p.Value.Hash}:{p.Value.State}"));
-        static string PendingKey(IReadOnlyDictionary<Guid, string> map) => string.Join(",", map.OrderBy(p => p.Key).Select(p => $"{p.Key}={p.Value}"));
+        static string PendingKey(IReadOnlyDictionary<Guid, SyncBaseRow> map) => string.Join(",", map.OrderBy(p => p.Key).Select(p => $"{p.Key}={p.Value.Hash}:{p.Value.State}"));
         return new Snapshot(row?.Cursor, row?.PendingChangeset, row?.CaughtUp ?? false, Key(bases),
             string.Join(",", changesets.OrderBy(c => c.Id).Select(c => $"{c.Id}:{c.State}:{c.Version}")), PendingKey(pendingBases));
     }

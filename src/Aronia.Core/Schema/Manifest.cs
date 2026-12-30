@@ -285,6 +285,12 @@ public sealed record ManifestField
     /// </summary>
     public bool MatchedInvariant { get; init; }
 
+    /// <summary>
+    /// Every target of the reference must have a variant in each language the entry is published in
+    /// (<c>[RequiresTargetLanguage]</c> on a <c>Ref&lt;T&gt;</c> or <c>Refs&lt;T&gt;</c> field). Absent when false.
+    /// </summary>
+    public bool RequiresTargetLanguage { get; init; }
+
     public JsonNode? Default { get; init; }
     public ManifestConstraints? Constraints { get; init; }
     public bool BuiltIn { get; init; }

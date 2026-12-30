@@ -5,17 +5,31 @@
 
 const COMBINING = /\p{Mn}/u;
 
+/** The letters NFKD leaves whole, written out as letters a slug holds. */
+const WRITTEN_OUT: { readonly [letter: string]: string } = {
+  "æ": "ae",
+  "ø": "o",
+  "ß": "ss",
+  "đ": "d",
+  "ł": "l",
+  "œ": "oe",
+  "þ": "th",
+  "ð": "d",
+};
+
 /**
- * Text as a slug: decomposed (NFKD), lowercased, letters a–z and digits kept, combining marks dropped, every other run
- * of characters a single hyphen, no hyphen at either end; empty for text that has none of those. Characters are taken
- * one UTF-16 unit at a time, as .NET's are.
+ * Text as a slug: decomposed (NFKD), lowercased, æ as ae, ø as o, ß as ss, đ as d, ł as l, œ as oe, þ as th and ð as d,
+ * letters a–z and digits kept, combining marks dropped, every other run of characters a single hyphen, no hyphen at
+ * either end; empty for text that has none of those. Characters are taken one UTF-16 unit at a time, as .NET's are.
  */
 export function slugify(text: string): string {
   let out = "";
   for (const unit of text.normalize("NFKD").split("")) {
     const lower = unit.toLowerCase();
     const c = lower.length === 1 ? lower : unit;
-    if ((c >= "a" && c <= "z") || (c >= "0" && c <= "9")) out += c;
+    const written = WRITTEN_OUT[c];
+    if (written !== undefined) out += written;
+    else if ((c >= "a" && c <= "z") || (c >= "0" && c <= "9")) out += c;
     else if (!COMBINING.test(c) && out.length > 0 && !out.endsWith("-")) out += "-";
   }
   return out.replace(/^-+|-+$/g, "");

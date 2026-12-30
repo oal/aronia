@@ -107,6 +107,16 @@ public sealed class InvariantAttribute : Attribute;
 public sealed class MatchedAttribute : Attribute;
 
 /// <summary>
+/// On a <c>Ref&lt;T&gt;</c> or <c>Refs&lt;T&gt;</c> field: when the entry is published, every target must have a variant
+/// in each language the entry will be live in. The variant needn't be live, and a fallback language doesn't count. A target
+/// whose type has no localized fields passes, and an empty reference passes. The mark is separate from <c>required</c>.
+/// Recorded in the manifest as <c>requiresTargetLanguage: true</c>; the build refuses it on a field that isn't a reference
+/// or list of references (ARN0053). Adding or removing it changes no stored values.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class RequiresTargetLanguageAttribute : Attribute;
+
+/// <summary>
 /// The maximum number of items in a list field (references or components), enforced when a publish is validated. On an operation's
 /// input it is the schema's <c>maxItems</c> (an object's <c>maxProperties</c>), and a longer list is refused.
 /// </summary>

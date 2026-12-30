@@ -50,6 +50,7 @@ internal static class ChangesetViews
         bool? mayRename = ctx.Actor.Limited && ChangesetStates.Writable.Contains(row.State)
             ? await ChangesetAccess.MayRenameAsync(ctx, row, ct).ConfigureAwait(false)
             : null;
+        var (publishAt, wantedPublishAt) = ChangesetRules.ShownTimes(row);
         return new ChangesetView
         {
             MayRename = mayRename,
@@ -60,7 +61,8 @@ internal static class ChangesetViews
             Kind = row.Kind,
             State = ChangesetReviews.ShownState(row.State, review),
             Owner = names.View(row.Owner),
-            PublishAt = row.PublishAt,
+            PublishAt = publishAt,
+            WantedPublishAt = wantedPublishAt,
             Version = row.Version,
             ContentHash = hash,
             CreatedAt = row.CreatedAt,
@@ -76,8 +78,12 @@ internal static class ChangesetViews
     private static string? Title(OperationContext ctx, EntryInputs input, ChangesetRow row) =>
         EntryLoader.TitleIn(ctx, input, row.State is ChangesetStates.Published or ChangesetStates.Abandoned ? null : row.Id);
 
-    public static ChangesetSummary Summary(ChangesetRow row, ActorNames names) =>
-        new(row.Id, row.Title, row.Kind, row.State, names.View(row.Owner), row.PublishAt, row.Version, row.CreatedAt, row.UpdatedAt, row.PublishedAt);
+    public static ChangesetSummary Summary(ChangesetRow row, ActorNames names)
+    {
+        var (publishAt, wantedPublishAt) = ChangesetRules.ShownTimes(row);
+        return new(row.Id, row.Title, row.Kind, row.State, names.View(row.Owner), publishAt, wantedPublishAt, row.Version,
+            row.CreatedAt, row.UpdatedAt, row.PublishedAt);
+    }
 
     /// <summary>Resolves a list of part names (<c>invariant</c> or a locale) for an entry.</summary>
     public static List<PartState> ResolveParts(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<string>? names, Func<PartState, bool> byDefault)
@@ -502,8 +508,6 @@ internal sealed class ScheduleChangesetHandler : IOperationHandler<ScheduleChang
 {
     public async ValueTask<ChangesetScheduleResult> Handle(ScheduleChangeset op, OperationContext ctx, CancellationToken ct)
     {
-        // Scheduling is publishing later, without anyone there: the confirmation policy treats it as a publish.
-        ctx.ChangedPublishedState = true;
         await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
         var changeset = await ChangesetRules.LockAsync(ctx, op.Changeset, exclusive: true, ct).ConfigureAwait(false);
         ChangesetRules.CheckVersion(changeset, op.Version);
@@ -520,73 +524,8 @@ internal sealed class ScheduleChangesetHandler : IOperationHandler<ScheduleChang
             throw Fail.Usage(UsageReason.BadInput, "'publishAt' must be in the future.", "Publish it now with changesets.publish instead.",
                 [new ProblemError("/publishAt", "badInput", "Not in the future")]);
         }
-        // Scheduling is publishing later: it needs the approval publishing would (and it is checked again when due).
-        var approved = await PublishFinalization.CheckApprovalAsync(ctx, changeset, op.ContentHash, ct).ConfigureAwait(false);
-        await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct, scheduling: true).ConfigureAwait(false);
-
-        // Validated against the future published state at publishAt: every scheduled changeset due before it applied.
-        var (state, later) = await ChangesetPublishing.StateBeforeAsync(ctx, (publishAt, changeset.Id), changeset.Id, ct).ConfigureAwait(false);
-        var endTimesChanged = await ChangesetPublishing.CheckScheduleAsync(ctx, changeset, publishAt, state, ct).ConfigureAwait(false);
-        var (withChangeset, problem) = await ChangesetPublishing.SimulateAsync(ctx, changeset, state, ct, deciding: true, at: publishAt).ConfigureAwait(false);
-        if (problem is not null)
-        {
-            throw new ProblemException(problem);
-        }
-        // And it mustn't break a changeset scheduled after it.
-        await ChangesetPublishing.GuardScheduledAsync(ctx, later, withChangeset!, state, ct, endTimesChanged: endTimesChanged).ConfigureAwait(false);
-
-        var scheduled = ChangesetRules.Touch(ctx, changeset) with
-        {
-            State = ChangesetStates.Scheduled,
-            PublishAt = publishAt,
-            ScheduledBy = ctx.Actor,
-            ContentHash = approved.ContentHash,
-            Failure = null,
-            Attempts = 0,
-            RetryAt = null,
-        };
-        await ctx.Content.UpdateChangesetAsync(scheduled, ct).ConfigureAwait(false);
-        ChangesetRules.EmitTransition(ctx, EventTypes.ChangesetScheduled, scheduled);
-        var view = await ChangesetViews.BuildAsync(ctx, scheduled, ct).ConfigureAwait(false);
-        var warnings = new List<WriteWarning>();
-        if (view.Entries.Count == 0)
-        {
-            // Allowed, as publishing an empty changeset is, but probably not what was meant.
-            warnings.Add(new WriteWarning("nothingToPublish", null, "The changeset has no changes, so publishing it when due will change nothing. Unschedule it to add some."));
-        }
-        if (await RolesLapseByAsync(ctx, publishAt, ct).ConfigureAwait(false) is { } lapse)
-        {
-            warnings.Add(lapse);
-        }
-        return new ChangesetScheduleResult { Changeset = view, Warnings = warnings };
-    }
-
-    /// <summary>
-    /// A warning when the right to publish it rests on roles from an identity provider that won't count any more when it is due
-    /// (docs/spec/09-security.md#mapped-roles-and-connections), unless the scheduler signs in there again before: then it would fail.
-    /// </summary>
-    private static async ValueTask<WriteWarning?> RolesLapseByAsync(OperationContext ctx, DateTimeOffset publishAt, CancellationToken ct)
-    {
-        if (ctx.Actor.Kind != ActorKind.User || ctx.Access.MappedRolesMaxAge is null)
-        {
-            return null;
-        }
-        var then = await AccessGrants.LoadInSessionAsync(ctx.Session.Identity, ctx.Access, ctx.Actor.Id, publishAt, ctx.Actor.SessionId, ct).ConfigureAwait(false);
-        bool Publishes(GrantedRole grant) => AccessRules.Allows(AccessRules.EffectiveSomewhere([grant], ctx.Access.AllRoles, ctx.Actor.Scopes), Permissions.ContentPublish);
-        // A role that still counts then covers a lapsed one's when it has no limits, or the same.
-        var lapsed = then.Lapsed.Where(l => Publishes(l.Grant)).ToList();
-        if (lapsed.FirstOrDefault(l => !then.Grants.Any(g => (g.Limits.IsEmpty || g.Limits == l.Grant.Limits) && Publishes(g))) is not { } gone)
-        {
-            return null;
-        }
-        var provider = ctx.Access.ProviderLabel(gone.Provider);
-        if (!ctx.Access.GivesRole(gone.Provider, gone.Grant.Role))
-        {
-            return new WriteWarning("providerRemoved", null, $"Your right to publish comes from the identity provider '{provider}', which doesn't give that role here any more, and won't count when this is due. " +
-                "Have someone whose role was given in Aronia schedule it: otherwise it fails when due, and its drafts are kept.");
-        }
-        return new WriteWarning("providerRolesLapse", null, $"Your right to publish comes from {provider}, and counts for scheduled work only for a time after you sign in there. " +
-            $"Sign in through {provider} again shortly before it is due, or have someone whose role was given in Aronia schedule it: otherwise it fails when due, and its drafts are kept.");
+        var hash = await ChangesetScheduling.ValidateScheduleAsync(ctx, changeset, publishAt, op.ContentHash, ct).ConfigureAwait(false);
+        return await ChangesetScheduling.ApplyScheduleAsync(ctx, changeset, publishAt, hash, ct).ConfigureAwait(false);
     }
 }
 
@@ -601,23 +540,7 @@ internal sealed class UnscheduleChangesetHandler : IOperationHandler<UnscheduleC
         {
             throw ChangesetRules.NotOpen(changeset, "Only a scheduled or failed changeset can be unscheduled.");
         }
-        // Taking a publish off the schedule decides it as scheduling does: the actor may publish every entry in it (grant
-        // limits; M21-B's verification).
-        await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct).ConfigureAwait(false);
-        if (changeset.State == ChangesetStates.Scheduled)
-        {
-            // Taking it out of the future published state mustn't break a later scheduled changeset that relies on it.
-            var (state, later) = await ChangesetPublishing.StateBeforeAsync(ctx, (changeset.PublishAt!.Value, changeset.Id), changeset.Id, ct).ConfigureAwait(false);
-            var (withChangeset, _) = await ChangesetPublishing.SimulateAsync(ctx, changeset, state, ct).ConfigureAwait(false);
-            await ChangesetPublishing.GuardScheduledAsync(ctx, later, state, withChangeset ?? state, ct).ConfigureAwait(false);
-        }
-        // Back to approved when an approval of its content still counts (scheduling didn't use it up), else open.
-        var hash = await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
-        var reopened = await ChangesetReviews.IsApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false)
-            ? ChangesetStates.Approved : ChangesetStates.Open;
-        var open = ChangesetRules.Touch(ctx, changeset) with { State = reopened, PublishAt = null, ScheduledBy = null, Failure = null, Attempts = 0, RetryAt = null };
-        await ctx.Content.UpdateChangesetAsync(open, ct).ConfigureAwait(false);
-        ChangesetRules.EmitTransition(ctx, EventTypes.ChangesetUnscheduled, open);
+        var open = await ChangesetScheduling.UnscheduleAsync(ctx, changeset, ct).ConfigureAwait(false);
         return await ChangesetViews.BuildAsync(ctx, open, ct).ConfigureAwait(false);
     }
 }
@@ -681,6 +604,7 @@ internal sealed class AbandonChangesetHandler : IOperationHandler<AbandonChanges
         var abandoned = ChangesetRules.Touch(ctx, changeset) with
         {
             State = ChangesetStates.Abandoned,
+            PublishAt = null,
             ContentHash = hash,
         };
         await ctx.Content.UpdateChangesetAsync(abandoned, ct).ConfigureAwait(false);

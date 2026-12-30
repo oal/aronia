@@ -47,7 +47,13 @@ internal sealed partial class PostgresContentStore
                   """, [Ids(), Sql.Uuid(layer)]),
                 ("SELECT entry_id, locale, max(number) FROM versions WHERE entry_id = ANY($1) AND kind = 'published' AND changeset_id IS NOT DISTINCT FROM $2 GROUP BY entry_id, locale",
                     [Ids(), Sql.Uuid(layer)]),
-                ($"SELECT {PlacementColumns} FROM placements WHERE entry_id = ANY($1)", [Sql.UuidArray(ids.Concat(placements).Distinct().ToArray())]),
+                ($"""
+                  WITH RECURSIVE up(id) AS (
+                      SELECT unnest($2)
+                      UNION
+                      SELECT p.parent_id FROM up JOIN placements p ON p.entry_id = up.id WHERE p.parent_id IS NOT NULL)
+                  SELECT {PlacementColumns} FROM placements WHERE entry_id IN (SELECT unnest($1) UNION SELECT id FROM up)
+                  """, [Ids(), Sql.UuidArray(placements.ToArray())]),
                 // The siblings outside the publish that placing its tree pages asks about (SiblingSql).
                 (probes.Count > 0 ? SiblingSql.Probes : "SELECT NULL::bigint, NULL::text[] WHERE false", probes.Count > 0 ? SiblingSql.Parameters(probes, ids) : []),
             ],
