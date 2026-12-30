@@ -4,7 +4,7 @@ namespace Aronia.Media;
 internal sealed class PartReader : IDisposable
 {
     private readonly FileStream _file;
-    private readonly byte[] _buffer = new byte[64 * 1024];
+    private byte[] _buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(64 * 1024);
     private readonly CancellationToken _cancellationToken;
     private int _at;
     private int _filled;
@@ -18,7 +18,15 @@ internal sealed class PartReader : IDisposable
     /// <summary>The bytes after the current position.</summary>
     public long Left => _file.Length - _file.Position + (_filled - _at);
 
-    public void Dispose() => _file.Dispose();
+    public void Dispose()
+    {
+        _file.Dispose();
+        if (_buffer.Length > 0)
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(_buffer);
+            _buffer = [];
+        }
+    }
 
     /// <summary>Fills <paramref name="into"/>; false when the file ends first.</summary>
     public bool Read(Span<byte> into)

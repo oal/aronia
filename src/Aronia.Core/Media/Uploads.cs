@@ -150,6 +150,7 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
         }
         var completed = false;
         var reading = false;
+        var rented = System.Buffers.ArrayPool<byte>.Shared.Rent(81920);
         try
         {
             string mediaType;
@@ -157,7 +158,7 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             await using (var file = PrivateFiles.Create(path))
             {
-                var buffer = new byte[81920];
+                var buffer = rented;
                 var head = 0;
                 while (head < MediaTypes.SniffLength)
                 {
@@ -256,6 +257,7 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
         }
         finally
         {
+            System.Buffers.ArrayPool<byte>.Shared.Return(rented);
             if (!completed)
             {
                 File.Delete(path);

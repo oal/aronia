@@ -579,7 +579,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         var rendered = page.GetBuffer().AsMemory(0, (int)page.Length);
         // What the answer varies by before the site's own (Finish), which the page's key covers.
         var varies = response.Headers.Vary.ToString();
-        var html = bare ? rendered : Markup.WithStructuredData(rendered, request.PageEndpoint is null ? StructuredData(request) : "");
+        var html = bare ? rendered : Markup.WithStructuredData(page, request.PageEndpoint is null ? StructuredData(request) : "");
         if (request.PageEndpoint is null)
         {
             Finish(context, request, response.StatusCode);
