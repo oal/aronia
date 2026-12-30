@@ -1295,8 +1295,8 @@ public static RoutePattern<Product> Route { get; } = RoutePattern.For<Product>()
 A **slug** is lowercase letters and digits, with `-` and `_` inside, starting and ending with a letter or digit
 (`hello-world`, `reports_2023_q4`, `a--b`). Repeated hyphens and underscores are allowed; `.` and upper case are refused.
 A literal segment follows the same rule (and may hold `/` between segments). A slug made from text (by an editor's
-title, a text field in a route, or `Routing.Slugify`) has single hyphens, writes æ as ae, ø as o, ß as ss, đ as d, ł as l,
-œ as oe, þ as th and ð as d, and leaves stored slugs as they are.
+title, a text field in a route, or `Routing.Slugify`) has single hyphens, and writes æ as ae, ø as o, ß as ss, đ as d, ł as l,
+œ as oe, þ as th and ð as d. A change to that rule never changes a stored slug.
 
 A pattern that uses `.MountedAt` or a segment from a referenced entry has an **anchor**: the mount page, or the
 pattern up to that segment (`products/{category.slug}`). A pattern has at most one anchor, so it can't combine
