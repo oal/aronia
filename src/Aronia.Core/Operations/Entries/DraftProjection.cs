@@ -492,11 +492,32 @@ internal static class DraftProjection
     public static async ValueTask RefreshAsync(OperationContext ctx, IReadOnlyList<Guid> entryIds, CancellationToken ct, bool lockDraftRoutes = true, Guid? publishing = null, bool moving = false)
     {
         List<Guid> ids = [.. entryIds.Distinct()];
-        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        // First read only the layers and metadata: a publish or a discard usually keeps no layer at all, and the
+        // documents' bodies aren't needed to decide. The whole inputs are read for the entries that keep one.
+        var light = await ctx.Content.GetEntryInputsAsync(ids, ct, onlyKeys: []).ConfigureAwait(false);
+        var inputs = new Dictionary<Guid, EntryInputs>(light);
         var keep = ids.ToDictionary(id => id, id => inputs.TryGetValue(id, out var input)
             ? input.Drafts.Select(d => d.ChangesetId).Concat(input.Changes.Select(c => (Guid?)c.ChangesetId)).Distinct()
                 .Where(layer => input.Entry.CreatedIn is not { } createdIn || createdIn == layer).ToList()
             : []);
+        var kept = ids.Where(id => keep[id].Count > 0).ToList();
+        if (kept.Count > 0)
+        {
+            var full = await ctx.Content.GetEntryInputsAsync(kept, ct).ConfigureAwait(false);
+            foreach (var id in kept)
+            {
+                if (full.TryGetValue(id, out var input))
+                {
+                    inputs[id] = input;
+                }
+                else
+                {
+                    // The entry went between the two reads: there is no document to project from its empty light input.
+                    inputs.Remove(id);
+                    keep[id] = [];
+                }
+            }
+        }
         bool Dropped(Guid entry, Guid layer) => !keep[entry].Contains(layer == ChangesetRules.SharedLayer ? null : layer);
         var routed = inputs.Values.Where(i => ctx.Schema.FindType(i.Entry.Type) is { } type && (type.IsPage || IsReferencePrefixSource(ctx.Schema, type))).Select(i => i.Entry.Id).ToList();
         var targets = new HashSet<Guid>(routed);

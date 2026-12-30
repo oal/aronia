@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:5369caf659565b59f0f8355d2a7c98c291509cfd746ffe649b3918d660ff273c"
+    "x-aronia-catalog-hash": "sha256:afd84fd5a9cfcd3375781fb99c03ac89d695414bb8fbc2b37c7dac74b97caec4"
   },
   "servers": [
     {
@@ -788,7 +788,8 @@
           "refused/missingPermission",
           "validation/requiredMissing",
           "validation/fieldInvalid",
-          "validation/breaksScheduled"
+          "validation/breaksScheduled",
+          "validation/checkFailed"
         ]
       }
     },
@@ -1389,6 +1390,7 @@
           "validation/referenceRestricted",
           "validation/publishUntilConflict",
           "validation/publishUntilPassed",
+          "validation/checkFailed",
           "refused/missingPermission",
           "refused/approvalRequired"
         ]
@@ -1616,7 +1618,8 @@
           "validation/fieldInvalid",
           "validation/requiredRefNotLive",
           "validation/invariantNotPublished",
-          "validation/breaksScheduled"
+          "validation/breaksScheduled",
+          "validation/checkFailed"
         ]
       }
     },
@@ -1755,6 +1758,7 @@
           "validation/referenceRestricted",
           "validation/publishUntilConflict",
           "validation/publishUntilPassed",
+          "validation/checkFailed",
           "usage/badInput",
           "refused/missingPermission",
           "refused/approvalRequired"
@@ -5267,6 +5271,7 @@
           "validation/entryDeleted",
           "validation/mountNotLive",
           "validation/fieldInvalid",
+          "validation/checkFailed",
           "conflict/fieldConflict",
           "conflict/routeTaken",
           "validation/addressReserved",
@@ -7638,6 +7643,7 @@
           "validation/referenceRestricted",
           "validation/publishUntilConflict",
           "validation/publishUntilPassed",
+          "validation/checkFailed",
           "not_found/entry",
           "not_found/blob",
           "not_found/route",
@@ -8135,6 +8141,7 @@
           "validation/referenceRestricted",
           "validation/publishUntilConflict",
           "validation/publishUntilPassed",
+          "validation/checkFailed",
           "not_found/entry",
           "not_found/blob",
           "not_found/route",
@@ -23413,6 +23420,36 @@
                         "null"
                       ],
                       "format": "uuid"
+                    },
+                    "title": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "en": {
+                          "type": "string"
+                        },
+                        "nb": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "en",
+                        "nb"
+                      ]
+                    },
+                    "detail": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "hint": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -43704,6 +43741,36 @@
                         "null"
                       ],
                       "format": "uuid"
+                    },
+                    "title": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "en": {
+                          "type": "string"
+                        },
+                        "nb": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "en",
+                        "nb"
+                      ]
+                    },
+                    "detail": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "hint": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -57709,6 +57776,7 @@
               "changesetBusy",
               "changesetNotOpen",
               "changesetNotPublished",
+              "checkFailed",
               "client",
               "component",
               "concurrentChange",
@@ -57884,6 +57952,39 @@
                 },
                 "message": {
                   "type": "string"
+                },
+                "detail": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "A publish check error's longer explanation, in English (checkFailed errors only)."
+                },
+                "hint": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "A publish check error's hint, in English (checkFailed errors only)."
+                },
+                "title": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "description": "A publish check's title, in English and Norwegian (checkFailed errors only).",
+                  "properties": {
+                    "en": {
+                      "type": "string"
+                    },
+                    "nb": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "en",
+                    "nb"
+                  ]
                 },
                 "entry": {
                   "type": "string",
@@ -58716,6 +58817,12 @@
             "reason": "singleton",
             "description": "Singletons can't be deleted.",
             "hint": "Change its fields instead."
+          },
+          {
+            "code": "validation",
+            "reason": "checkFailed",
+            "description": "A publish check registered for the entry's content type reported a problem.",
+            "hint": "Fix what the check reports, then publish again."
           },
           {
             "code": "needs_confirmation",

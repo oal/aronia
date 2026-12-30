@@ -25,7 +25,7 @@ internal static class EntryWrites
         HeldValues? held = null, IReadOnlySet<string>? freshKeysInFields = null)
     {
         var unknown = UnknownFields.For(ctx.Schema, type, current, stored);
-        var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes, MarkdownKeys = ctx.MarkdownKeys, Unknown = unknown, KeepsLeftOut = rights.Keeps };
+        var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes, MarkdownKeys = ctx.MarkdownKeys, ParsedMarkdown = ctx.ParsedMarkdown, Unknown = unknown, KeepsLeftOut = rights.Keeps };
         var prepared = Drafts.Prepare(type, current, set, unset, normalizer, freshKeysInFields);
         // A whole value written without a retired field it holds keeps that field's value (it is read-only).
         RetiredFields.Carry(ctx.Schema, current, prepared);
@@ -479,8 +479,9 @@ internal static class EntryWrites
         }
         var schema = part.Schema;
         var fields = schema.Upgrade(view);
-        var snapshot = schema.Carry(fields, part.RawCurrent);
-        var changed = schema.ChangedFields(fields, part.BaseFields);
+        var changed = schema.ChangedFrom(fields, part.BaseStored);
+        schema.CarryInto(fields, part.RawCurrent);
+        var snapshot = fields;
         changed.AddRange(part.UnknownChangedFields.Where(f => !changed.Contains(f)));
         // A changeset's value kept under a marker stays until someone decides, also when the draft's own value is the published one.
         changed.AddRange(Conflicts.Kept(part.Draft?.Conflicts ?? []).Where(f => !changed.Contains(f)));
@@ -516,7 +517,7 @@ internal static class EntryWrites
         };
         await ctx.Content.SaveDraftAsync(draft, ct).ConfigureAwait(false);
         await ctx.Content.RecordBesideAsync(entryId, layer, revision, ct).ConfigureAwait(false);
-        await ctx.Content.ReplaceDraftReferencesAsync(entryId, part.Locale, layer, DraftReferences(ctx.Schema, part.Schema, entryId, part.Locale, layer, fields, changed), ct).ConfigureAwait(false);
+        await ctx.Content.ReplaceDraftReferencesAsync(entryId, part.Locale, layer, DraftReferences(ctx.Schema, part.Schema, entryId, part.Locale, layer, fields, changed, upgraded: true), ct).ConfigureAwait(false);
         return draft;
     }
 
@@ -560,8 +561,9 @@ internal static class EntryWrites
     }
 
     /// <summary>A draft's rows in the reference index: the references in the fields it changes (its other fields are the published version's).</summary>
-    public static IReadOnlyList<ReferenceRow> DraftReferences(ContentSchema schema, PartSchema part, Guid entryId, string locale, Guid? changesetId, JsonObject fields, IReadOnlyCollection<string> changed) =>
-        [.. ValueWalker.References(schema, part, part.Upgrade(fields))
+    public static IReadOnlyList<ReferenceRow> DraftReferences(ContentSchema schema, PartSchema part, Guid entryId, string locale, Guid? changesetId, JsonObject fields, IReadOnlyCollection<string> changed,
+        bool upgraded = false) =>
+        [.. ValueWalker.References(schema, part, upgraded ? fields : part.Upgrade(fields))
             .Where(r => changed.Contains(TopField(r.Path)))
             .Select(r => Row(entryId, locale, null, changesetId, true, r))];
 

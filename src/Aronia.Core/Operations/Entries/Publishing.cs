@@ -47,7 +47,7 @@ internal static class Publishing
         var required = new List<(DocumentKey Key, ReferenceOccurrence Ref)>();
         foreach (var key in live)
         {
-            var values = after.Type.Upgrade(PublishedValues(after, key.Locale));
+            var values = after.Type.UpgradeTaking(PublishedValues(after, key.Locale));
             // A manual redirect's target is a reference like a required field's while it isn't gone (410 has no target).
             var redirectTarget = after.Type.IsRedirect && RedirectRules.TargetRequired(values);
             required.AddRange(ValueWalker.References(ctx.Schema, after.Type, values)

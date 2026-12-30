@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Operations;
 
@@ -98,18 +99,32 @@ public static class StoredPublishUntil
         {
             return [];
         }
-        var result = new List<(string, DateTimeOffset)>();
-        if (JsonNode.Parse(json) is not JsonArray rows)
+        var trimmed = json.AsSpan().Trim(" \t\r\n");
+        if (trimmed.Length >= 2 && trimmed[0] == '[' && trimmed[^1] == ']' && trimmed[1..^1].Trim(" \t\r\n").IsEmpty)
         {
-            return result;
+            return [];
         }
-        foreach (var row in rows)
+        using var document = JsonDocument.Parse(json);
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
         {
-            if (row is JsonArray pair && pair.Count == 2 && pair[0] is JsonValue locale && locale.TryGetValue<string>(out var l)
-                && pair[1] is JsonValue until && until.TryGetValue<string>(out var text)
-                && DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var at))
+            return [];
+        }
+        var result = new List<(string, DateTimeOffset)>();
+        foreach (var row in document.RootElement.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Array || row.GetArrayLength() != 2)
             {
-                result.Add((l, at.ToUniversalTime()));
+                continue;
+            }
+            var pair = row.EnumerateArray();
+            pair.MoveNext();
+            var locale = pair.Current;
+            pair.MoveNext();
+            var until = pair.Current;
+            if (locale.ValueKind == JsonValueKind.String && until.ValueKind == JsonValueKind.String
+                && DateTimeOffset.TryParse(until.GetString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var at))
+            {
+                result.Add((locale.GetString()!, at.ToUniversalTime()));
             }
         }
         return result.Count == 0 ? Array.Empty<(string, DateTimeOffset)>() : result;

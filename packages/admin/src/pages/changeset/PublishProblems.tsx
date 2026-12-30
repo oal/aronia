@@ -6,7 +6,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { isAroniaError, type ProblemError } from "@aronia-cms/client";
-import { aboutFields, cyclePages, describeProblem, errorText } from "../../api.js";
+import { aboutFields, cyclePages, describeProblem, errorHint, errorText } from "../../api.js";
 import { useApp } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { ProblemNotice } from "../../components/Problem.js";
@@ -92,31 +92,34 @@ export function ProblemList({ errors, changeset, entry, inRow = false }: { error
         const field = fieldOf(model, known?.type, e.pointer, t);
         const target = e.target ? titles.get(e.target) : undefined;
         return (
-          <li key={i} data-code={e.code}>
-            {about ? (
-              <Link
-                to="/entries/$id"
-                params={{ id: about }}
-                search={{ ...(e.locale ? { locale: e.locale } : {}), ...(changeset ? { changeset } : {}), ...(field ? { field: field.key } : {}) }}
-                className="text-link"
-              >
-                {inRow && field ? field.label : `${known?.title ?? untitled}${field ? ` · ${field.label}` : ""}`}
-              </Link>
-            ) : null}
-            {e.locale ? <span className="chip">{i18n.languageName(e.locale)}</span> : null}{" "}
-            {e.code === "requiredRefNotLive" && e.target ? (
-              <span>
-                {i18n.rich("publish.mustPublishFirst", {
-                  entry: (
-                    <Link to="/entries/$id" params={{ id: e.target }} search={changeset ? { changeset } : {}} className="text-link">
-                      {target?.title ?? untitled}
-                    </Link>
-                  ),
-                })}
-              </span>
-            ) : (
-              <span>{errorText(e, i18n, field?.own ?? null)}</span>
-            )}
+          <li key={i} className="problem-entry" data-code={e.code}>
+            <div className="problem-summary">
+              {about ? (
+                <Link
+                  to="/entries/$id"
+                  params={{ id: about }}
+                  search={{ ...(e.locale ? { locale: e.locale } : {}), ...(changeset ? { changeset } : {}), ...(field ? { field: field.key } : {}) }}
+                  className="text-link"
+                >
+                  {inRow && field ? field.label : `${known?.title ?? untitled}${field ? ` · ${field.label}` : ""}`}
+                </Link>
+              ) : null}
+              {e.locale ? <span className="chip">{i18n.languageName(e.locale)}</span> : null}
+              {e.code === "requiredRefNotLive" && e.target ? (
+                <span>
+                  {i18n.rich("publish.mustPublishFirst", {
+                    entry: (
+                      <Link to="/entries/$id" params={{ id: e.target }} search={changeset ? { changeset } : {}} className="text-link">
+                        {target?.title ?? untitled}
+                      </Link>
+                    ),
+                  })}
+                </span>
+              ) : (
+                <span>{errorText(e, i18n, field?.own ?? null)}</span>
+              )}
+            </div>
+            {errorHint(e) ? <p className="notice-hint">{errorHint(e)}</p> : null}
           </li>
         );
       })}

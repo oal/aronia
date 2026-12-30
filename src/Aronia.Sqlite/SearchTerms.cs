@@ -29,6 +29,9 @@ internal sealed class SearchTerms
     private readonly Term? _beginning;
     private readonly Dictionary<string, Asked> _asked = new(StringComparer.Ordinal);
 
+    /// <summary>Each word of a text read for a snippet, as this search's configuration turns it into a term; kept across the hits of one search.</summary>
+    private readonly Dictionary<string, string> _wordTerms = new(StringComparer.Ordinal);
+
     /// <summary>The groups each term is in, and whether it must not be there.</summary>
     private readonly List<(int Group, bool Not)>[] _sides;
 
@@ -528,35 +531,88 @@ internal sealed class SearchTerms
     /// </summary>
     public string Excerpt(string text, int maxWords, int minWords)
     {
-        var words = SearchText.Words(text).ToList();
-        if (words.Count == 0)
+        var count = 0;
+        foreach (var _ in SearchText.Words(text))
+        {
+            count++;
+        }
+        if (count == 0)
         {
             return text;
         }
+        var rented = System.Buffers.ArrayPool<(int Start, int End)>.Shared.Rent(count);
+        try
+        {
+            var index = 0;
+            foreach (var word in SearchText.Words(text))
+            {
+                rented[index++] = word;
+            }
+            return Excerpt(text, rented.AsSpan(0, count), maxWords, minWords);
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<(int Start, int End)>.Shared.Return(rented);
+        }
+    }
+
+    private string Excerpt(string text, ReadOnlySpan<(int Start, int End)> words, int maxWords, int minWords)
+    {
         var typed = _beginning?.Words[0];
+        var known = _wordTerms.GetAlternateLookup<ReadOnlySpan<char>>();
         // The forms of the words the one being typed begins are marked too, as Postgres does.
-        var forms = typed is null ? [] : words.Select(w => text[w.Start..w.End]).Where(w => w.ToLowerInvariant().StartsWith(typed, StringComparison.Ordinal))
-            .Select(w => SearchText.Term(_config, w)).Where(t => !SearchText.IsStopWord(_config, t)).Take(32).ToHashSet(StringComparer.Ordinal);
+        var forms = new HashSet<string>(StringComparer.Ordinal);
+        if (typed is not null)
+        {
+            var taken = 0;
+            foreach (var w in words)
+            {
+                var span = text.AsSpan(w.Start, w.End - w.Start);
+                if (!StartsWithLower(span, typed))
+                {
+                    continue;
+                }
+                if (!known.TryGetValue(span, out var term))
+                {
+                    var written = span.ToString();
+                    term = SearchText.Term(_config, written);
+                    _wordTerms[written] = term;
+                }
+                if (SearchText.IsStopWord(_config, term))
+                {
+                    continue;
+                }
+                forms.Add(term);
+                if (++taken == 32)
+                {
+                    break;
+                }
+            }
+        }
         var asked = _groups.SelectMany(g => g.All).Distinct().Select(t => _terms[t]).ToList();
         var whole = asked.SelectMany(t => t.Words).Where(w => !SearchText.IsStopWord(_config, w)).Concat(forms).ToHashSet(StringComparer.Ordinal);
         // What each word of the text was found as.
-        var memo = new Dictionary<string, string?>(StringComparer.Ordinal).GetAlternateLookup<ReadOnlySpan<char>>();
         var found = new List<(int Word, string As)>();
-        for (var i = 0; i < words.Count; i++)
+        for (var i = 0; i < words.Length; i++)
         {
             var word = text.AsSpan(words[i].Start, words[i].End - words[i].Start);
-            if (!memo.TryGetValue(word, out var match))
+            if (!known.TryGetValue(word, out var term))
             {
-                var term = SearchText.Term(_config, word.ToString());
-                memo[word] = match = whole.Contains(term) ? term : null;
+                var written = word.ToString();
+                term = SearchText.Term(_config, written);
+                _wordTerms[written] = term;
             }
-            if (match is not null)
+            if (whole.Contains(term))
             {
-                found.Add((i, match));
+                found.Add((i, term));
             }
         }
-        var stretches = Stretches(found, words.Count, maxWords, minWords);
-        var marks = found.Select(f => f.Word).ToHashSet();
+        var stretches = Stretches(found, words.Length, maxWords, minWords);
+        var marks = new HashSet<int>();
+        foreach (var f in found)
+        {
+            marks.Add(f.Word);
+        }
         var excerpt = new StringBuilder();
         foreach (var (from, to) in stretches)
         {
@@ -580,9 +636,21 @@ internal sealed class SearchTerms
                     excerpt.Append(word);
                 }
             }
-            excerpt.Append(text, at, (to == words.Count - 1 ? text.Length : at) - at);
+            excerpt.Append(text, at, (to == words.Length - 1 ? text.Length : at) - at);
         }
         return excerpt.ToString();
+    }
+
+    /// <summary>Whether a word, lowered as invariant text, begins with <paramref name="prefix"/>.</summary>
+    private static bool StartsWithLower(ReadOnlySpan<char> word, string prefix)
+    {
+        if (word.Length <= 64)
+        {
+            Span<char> lower = stackalloc char[256];
+            var written = word.ToLowerInvariant(lower);
+            return lower[..written].StartsWith(prefix, StringComparison.Ordinal);
+        }
+        return word.ToString().ToLowerInvariant().StartsWith(prefix, StringComparison.Ordinal);
     }
 
     private static List<(int From, int To)> Stretches(List<(int Word, string As)> found, int words, int maxWords, int minWords)
@@ -591,20 +659,21 @@ internal sealed class SearchTerms
         {
             return [(0, Math.Min(minWords, words) - 1)];
         }
-        var chosen = new List<(int From, int To)>();
+        var chosen = new List<(int From, int To)>(2);
+        var terms = new HashSet<string>(StringComparer.Ordinal);
         while (chosen.Count < 2)
         {
             // From each match not in a stretch yet, how many different terms are within reach.
             (int First, int Last, int Terms) best = (0, 0, 0);
             for (var i = 0; i < found.Count; i++)
             {
-                if (chosen.Exists(c => found[i].Word >= c.From && found[i].Word <= c.To))
+                if (InStretch(chosen, found[i].Word))
                 {
                     continue;
                 }
-                var terms = new HashSet<string>(StringComparer.Ordinal);
+                terms.Clear();
                 var last = i;
-                for (var j = i; j < found.Count && found[j].Word - found[i].Word < maxWords && !chosen.Exists(c => found[j].Word >= c.From && found[j].Word <= c.To); j++)
+                for (var j = i; j < found.Count && found[j].Word - found[i].Word < maxWords && !InStretch(chosen, found[j].Word); j++)
                 {
                     if (terms.Add(found[j].As))
                     {
@@ -631,6 +700,22 @@ internal sealed class SearchTerms
             }
             chosen.Add((from, to));
         }
-        return [.. chosen.Order()];
+        if (chosen.Count == 2 && chosen[1].From < chosen[0].From)
+        {
+            (chosen[0], chosen[1]) = (chosen[1], chosen[0]);
+        }
+        return chosen;
+    }
+
+    private static bool InStretch(List<(int From, int To)> chosen, int word)
+    {
+        foreach (var (from, to) in chosen)
+        {
+            if (word >= from && word <= to)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 }

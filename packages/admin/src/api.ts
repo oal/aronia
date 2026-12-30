@@ -309,14 +309,30 @@ function explainProvider(reason: string | null | undefined, facts: { readonly [k
   return { title: i18n.t("roles.signInAgain.title", { provider }), message: i18n.t("reason.providerSignInRequired.text", { provider }), hint: i18n.t("reason.providerSignInRequired.hint", { provider }) };
 }
 
-/** One error of a problem: the host's message, or the page's words where it has some. */
-export function errorText(error: { readonly code: string; readonly message: string }, i18n: Pick<I18n, "t">, field: FieldName | null = null): string {
+/**
+ * One error of a problem: a publish check's title in the UI language, or the page's words where it has some, or the host's
+ * English message.
+ */
+export function errorText(
+  error: { readonly code: string; readonly message: string; readonly title?: { readonly en?: string; readonly nb?: string } | null },
+  i18n: Pick<I18n, "t" | "lang">,
+  field: FieldName | null = null,
+): string {
   if (error.code === "addressReserved") return i18n.t("reason.addressReserved.error");
+  const title = error.title?.[i18n.lang];
+  if (title) return title;
   if (field === null) return error.message;
   // The core begins with the field's key in quotes. What says no more than that it is required is said in the page's words.
   const key = `'${field.key}'`;
   if (error.code === "requiredMissing" && error.message.replace(/\.$/, "") === `${key} is required to publish`) return i18n.t("problem.field.required", { field: field.label });
   return error.message.startsWith(key) ? i18n.t("problem.field.name", { field: field.label }) + error.message.slice(key.length) : error.message;
+}
+
+/** A field error's hint for beside its text, when the hint is one or two lines; longer hints stay out of the list. */
+export function errorHint(error: { readonly hint?: string | null }): string | null {
+  const hint = error.hint?.trim();
+  if (!hint) return null;
+  return hint.split(/\r?\n/).length <= 2 ? hint : null;
 }
 
 function fromProblem(error: AroniaError, i18n: Pick<I18n, "t">): ProblemView {

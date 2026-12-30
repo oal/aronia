@@ -1,6 +1,6 @@
 // The drawer's Problems tab: what the last check found (`useEntryCheck`), each problem with the way to its field.
 import { Link } from "@tanstack/react-router";
-import { errorText } from "../api.js";
+import { errorHint, errorText } from "../api.js";
 import { CyclePages } from "../components/CyclePages.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { Icon } from "../components/icons.js";
@@ -72,7 +72,10 @@ export function ProblemsPanel({ check, model, type, changeset = null, onGo, onCh
               return (
                 <li key={i} className="problem-item" data-code={p.error ? p.error.code : p.notice.code}>
                   {p.error ? (
-                    <p className="problem-message">{errorText(p.error, i18n, p.label)}</p>
+                    <>
+                      <p className="problem-message">{errorText(p.error, i18n, p.label)}</p>
+                      {errorHint(p.error) ? <p className="notice-hint">{errorHint(p.error)}</p> : null}
+                    </>
                   ) : (
                     <>
                       {p.notice.title !== p.notice.message ? <p className="problem-message">{p.notice.title}</p> : null}

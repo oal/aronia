@@ -79,8 +79,11 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
         return data;
     }
 
+    /// <summary>The stored values the part's drafts are based on (read-only: the published version's data, or fresh fallback values).</summary>
+    public JsonObject? BaseStored => Fallback is null ? Base?.Data : BaseData();
+
     /// <summary>The values the part's drafts are based on, in this part's shape; the defaults when never published.</summary>
-    public JsonObject BaseFields => Schema.Upgrade(Fallback is null ? Base?.Data : BaseData());
+    public JsonObject BaseFields => Schema.Upgrade(BaseStored);
 
     /// <summary>
     /// The stored values the authoring view is made of: the shared draft's changed fields over what is published now,
@@ -91,20 +94,23 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
         get
         {
             var published = BaseData();
-            var current = Draft is null ? published : Drafts.Overlay(published, Draft.Data, Draft.ChangedFields);
+            if (Draft is not null)
+            {
+                Drafts.OverlayInPlace(published, Draft.Data, Draft.ChangedFields);
+            }
             foreach (var (key, value) in DraftFallback ?? [])
             {
                 if ((Draft is null || !Draft.ChangedFields.Contains(key)) && (Base is null || !Base.Data.ContainsKey(key)))
                 {
-                    current[key] = value?.DeepClone();
+                    published[key] = value?.DeepClone();
                 }
             }
-            return current;
+            return published;
         }
     }
 
     /// <summary>The authoring view of this part: <see cref="RawCurrent"/> in its shape.</summary>
-    public JsonObject CurrentFields => Schema.Upgrade(RawCurrent);
+    public JsonObject CurrentFields => Schema.UpgradeTaking(RawCurrent);
 
     /// <summary>The draft's changed fields that the running schema doesn't know; they are carried, never dropped.</summary>
     public IEnumerable<string> UnknownChangedFields => Draft?.ChangedFields.Where(f => Schema.Type.FindField(f) is null) ?? [];
@@ -214,16 +220,56 @@ internal sealed record LoadedEntry(EntryRow Entry, ContentTypeSchema Type, PartS
         var combined = Invariant.RawCurrent;
         if (Type.HasVariants)
         {
-            foreach (var (key, value) in Variant(locale)?.RawCurrent ?? Type.Variant.CreateDefaults())
+            // The variant's values are freshly built by RawCurrent (or CreateDefaults): removing each from it detaches
+            // the node, so the values move over without being copied.
+            var variant = Variant(locale)?.RawCurrent ?? Type.Variant.CreateDefaults();
+            if (variant.Count > 0)
             {
-                combined[key] = value?.DeepClone();
+                var keys = new string[variant.Count];
+                var index = 0;
+                foreach (var (key, _) in variant)
+                {
+                    keys[index++] = key;
+                }
+                foreach (var key in keys)
+                {
+                    var value = variant[key];
+                    variant.Remove(key);
+                    combined[key] = value;
+                }
             }
         }
         return combined;
     }
 
     /// <summary>The authoring view in a locale, in the type's shape.</summary>
-    public JsonObject CurrentFields(string? locale) => Type.Upgrade(RawCurrent(locale));
+    public JsonObject CurrentFields(string? locale) => Type.UpgradeTaking(RawCurrent(locale));
+
+    /// <summary>
+    /// One top-level field's value as a published document has it in a locale, upgraded for this type's field without
+    /// building the whole upgraded document: for reads of a field or two (a route's slug or anchor). Read-only.
+    /// </summary>
+    public JsonNode? PublishedFieldValue(string? locale, string key)
+    {
+        if (Type.FindField(key) is not { } field)
+        {
+            return null;
+        }
+        var variant = Type.HasVariants ? Variant(locale)?.Published?.Data : null;
+        var invariant = Invariant.Published?.Data;
+        foreach (var name in field.ReadKeys)
+        {
+            if (variant is not null && variant.TryGetPropertyValue(name, out var variantValue))
+            {
+                return field.UpgradeValue(variantValue);
+            }
+            if (invariant is not null && invariant.TryGetPropertyValue(name, out var invariantValue))
+            {
+                return field.UpgradeValue(invariantValue);
+            }
+        }
+        return field.CreateDefault();
+    }
 
     /// <summary>The revision of a read in a locale: the newest of the parts it combines.</summary>
     public long Revision(string? locale) => PartsFor(locale).Max(p => p.ViewRevision);

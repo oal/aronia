@@ -83,7 +83,8 @@ export function srcSetWidths(asset: ImageSource, options: { widths?: readonly nu
 function candidates(asset: ImageSource, options: { widths?: readonly number[]; preset?: PresetInfo }): { bucket: number; width: number }[] {
   const { width, height } = asset;
   const { preset } = options;
-  const buckets = [...(options.widths ?? DEFAULT_WIDTHS)].sort((a, b) => a - b);
+  // DEFAULT_WIDTHS is already sorted; only a caller's list needs a sorted copy.
+  const buckets: readonly number[] = options.widths ? [...options.widths].sort((a, b) => a - b) : DEFAULT_WIDTHS;
   // In a box with both sides the bucket for the whole size can be any up to the box: an image too small for it shrinks every render.
   const limit = !width || !height ? Math.min(width ?? Number.POSITIVE_INFINITY, preset?.width ?? Number.POSITIVE_INFINITY) : preset?.width && preset.height ? preset.width : planOf(width, height, preset).width;
   const within = buckets.filter((b) => b <= limit);
@@ -97,6 +98,25 @@ function candidates(asset: ImageSource, options: { widths?: readonly number[]; p
   return found;
 }
 
+/** A `srcset` of width buckets for one format (`url 640w, …`, each with its file's width), from candidates already worked out. */
+function srcSetFrom(
+  asset: ImageSource,
+  found: readonly { bucket: number; width: number }[],
+  format: ImageFormat | undefined,
+  preset: string | undefined,
+): string {
+  return found
+    .map(({ bucket, width }) => {
+      const url = imageUrl(asset, {
+        width: bucket,
+        ...(format ? { format } : {}),
+        ...(preset !== undefined ? { preset } : {}),
+      });
+      return `${url} ${width}w`;
+    })
+    .join(", ");
+}
+
 /** A `srcset` of width buckets for one format (`url 640w, …`, each with its file's width), or `null` when the asset isn't a transformable image. */
 export function imageSrcSet(
   asset: ImageSource | null | undefined,
@@ -104,16 +124,7 @@ export function imageSrcSet(
 ): string | null {
   if (!asset?.url || !isTransformable(asset.mediaType)) return null;
   const widthOptions = options.presetInfo ? { ...(options.widths ? { widths: options.widths } : {}), preset: options.presetInfo } : options.widths ? { widths: options.widths } : {};
-  return candidates(asset, widthOptions)
-    .map(({ bucket, width }) => {
-      const url = imageUrl(asset, {
-        width: bucket,
-        ...(options.format ? { format: options.format } : {}),
-        ...(options.preset !== undefined ? { preset: options.preset } : {}),
-      });
-      return `${url} ${width}w`;
-    })
-    .join(", ");
+  return srcSetFrom(asset, candidates(asset, widthOptions), options.format, options.preset);
 }
 
 /** Whole pixels, at least one, a half to the even one: how the host rounds a render's size. */
@@ -315,18 +326,21 @@ export function pictureOf(asset: (ImageSource & { alt?: string | null; focalPoin
   const chosen = (options.formats ?? ["avif", "webp", "jpeg"]).filter((f) => !allowed || allowed.includes(f));
   const order: ImageFormat[] = chosen.length > 0 ? chosen : allowed && allowed.length > 0 ? allowed : ["webp"];
   const fallback = order[order.length - 1]!;
-  const srcSetOptions = (format: ImageFormat) => ({
-    format,
-    ...(widths ? { widths } : {}),
-    ...(preset ? { preset: preset.name, presetInfo: preset } : {}),
-  });
-  const available = srcSetWidths(asset, { ...(widths ? { widths } : {}), ...(preset ? { preset } : {}) });
-  const fallbackWidth = [...available].reverse().find((w) => w <= 1080) ?? available[0];
+  // The candidates depend on the image, preset and widths only: build them once for every format in this picture.
+  const found = candidates(asset, { ...(widths ? { widths } : {}), ...(preset ? { preset } : {}) });
+  let fallbackWidth: number | undefined;
+  for (let i = found.length - 1; i >= 0; i--) {
+    if (found[i]!.bucket <= 1080) {
+      fallbackWidth = found[i]!.bucket;
+      break;
+    }
+  }
+  fallbackWidth ??= found[0]?.bucket;
   const src = imageUrl(asset, { format: fallback, ...(fallbackWidth !== undefined ? { width: fallbackWidth } : {}), ...(preset ? { preset: preset.name } : {}) })!;
-  const fallbackSet = imageSrcSet(asset, srcSetOptions(fallback));
+  const fallbackSet = srcSetFrom(asset, found, fallback, preset?.name);
   return {
     transformable: true,
-    sources: order.slice(0, -1).map((format) => ({ type: `image/${format}`, srcset: imageSrcSet(asset, srcSetOptions(format)) ?? undefined, sizes })),
-    img: { ...common, src, ...(fallbackSet !== null ? { srcset: fallbackSet } : {}), sizes },
+    sources: order.slice(0, -1).map((format) => ({ type: `image/${format}`, srcset: srcSetFrom(asset, found, format, preset?.name), sizes })),
+    img: { ...common, src, srcset: fallbackSet, sizes },
   };
 }

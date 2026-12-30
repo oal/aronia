@@ -31,8 +31,10 @@ it("gives the text that came, and keeps every place outside what differs", () =>
       if (tr === null) return state.doc.content.eq(after.content);
       expect(tr.doc.content.toJSON()).toEqual(after.content.toJSON());
       tr.doc.check();
-      const start = before.content.findDiffStart(after.content)!;
-      for (let at = 0; at < start; at++) expect(tr.mapping.map(at, -1)).toBe(at);
+      // Of blocks that are alike any may be the one that goes, so places in the first block that differs may move.
+      const $start = before.resolve(before.content.findDiffStart(after.content)!);
+      const start = $start.depth === 0 ? $start.pos : $start.before(1);
+      for (let at = 0; at <= start; at++) expect(tr.mapping.map(at, -1)).toBe(at);
       return true;
     }),
     { numRuns: 1000 },

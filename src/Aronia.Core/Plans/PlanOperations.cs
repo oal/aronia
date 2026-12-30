@@ -14,7 +14,7 @@ namespace Aronia.Plans;
     Summary = "Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. Starting content declared on a type is not applied by plan steps: only entries.create applies it. A dry run is the real run, rolled back.")]
 [HttpEndpoint("POST", "plans/apply")]
 [OperationExample("Seed an author and an article", """{ "plan": { "version": 1, "namespace": "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c", "changeset": { "title": "Seed" }, "steps": [ { "create": "author", "key": "kari", "fields": { "name": "Kari Nordmann" } } ], "publish": false } }""")]
-[OperationReasons(UsageReason.BadInput, UsageReason.NotSupported, UsageReason.TooComplex, UsageReason.UnknownType, UsageReason.BadRef, UsageReason.UnknownField, UsageReason.ReadOnlyField, UsageReason.BadPath, ValidationReason.FieldInvalid, ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.TreeTooDeep, ValidationReason.CrossSite, ConflictReason.EntryExists, ConflictReason.EntryInAnotherChangeset, ConflictReason.ChangesetNotOpen, ConflictReason.TooManyRuns, ConflictReason.RevisionMismatch, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ConflictReason.NoRoomBetween, ConflictReason.SingletonExists, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.MountInUse, ValidationReason.MountNotLive, ValidationReason.Singleton, ValidationReason.ReferenceRestricted, ValidationReason.PublishUntilConflict, ValidationReason.PublishUntilPassed, NotFoundReason.Entry, NotFoundReason.Blob, NotFoundReason.Route, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
+[OperationReasons(UsageReason.BadInput, UsageReason.NotSupported, UsageReason.TooComplex, UsageReason.UnknownType, UsageReason.BadRef, UsageReason.UnknownField, UsageReason.ReadOnlyField, UsageReason.BadPath, ValidationReason.FieldInvalid, ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.TreeTooDeep, ValidationReason.CrossSite, ConflictReason.EntryExists, ConflictReason.EntryInAnotherChangeset, ConflictReason.ChangesetNotOpen, ConflictReason.TooManyRuns, ConflictReason.RevisionMismatch, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ConflictReason.NoRoomBetween, ConflictReason.SingletonExists, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.MountInUse, ValidationReason.MountNotLive, ValidationReason.Singleton, ValidationReason.ReferenceRestricted, ValidationReason.PublishUntilConflict, ValidationReason.PublishUntilPassed, ValidationReason.CheckFailed, NotFoundReason.Entry, NotFoundReason.Blob, NotFoundReason.Route, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermissions, IValidatableOperation
 {
@@ -101,7 +101,7 @@ public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermission
     Summary = "Run a registered content migration: its changes to every published entry of its type go into a migration changeset, published when asked. A migration that was applied before writes nothing.")]
 [HttpEndpoint("POST", "migrations/{migration}/run")]
 [OperationExample("Run a content migration into its changeset", """{ "migration": "2027-03-split-author-name" }""")]
-[OperationReasons(NotFoundReason.Migration, UsageReason.BadInput, UsageReason.NotSupported, UsageReason.TooComplex, UsageReason.UnknownType, UsageReason.BadRef, UsageReason.UnknownField, UsageReason.ReadOnlyField, UsageReason.BadPath, ValidationReason.FieldInvalid, ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.TreeTooDeep, ValidationReason.CrossSite, ConflictReason.EntryExists, ConflictReason.EntryInAnotherChangeset, ConflictReason.ChangesetNotOpen, ConflictReason.TooManyRuns, ConflictReason.RevisionMismatch, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ConflictReason.NoRoomBetween, ConflictReason.SingletonExists, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.MountInUse, ValidationReason.MountNotLive, ValidationReason.Singleton, ValidationReason.ReferenceRestricted, ValidationReason.PublishUntilConflict, ValidationReason.PublishUntilPassed, NotFoundReason.Entry, NotFoundReason.Blob, NotFoundReason.Route, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
+[OperationReasons(NotFoundReason.Migration, UsageReason.BadInput, UsageReason.NotSupported, UsageReason.TooComplex, UsageReason.UnknownType, UsageReason.BadRef, UsageReason.UnknownField, UsageReason.ReadOnlyField, UsageReason.BadPath, ValidationReason.FieldInvalid, ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.TreeTooDeep, ValidationReason.CrossSite, ConflictReason.EntryExists, ConflictReason.EntryInAnotherChangeset, ConflictReason.ChangesetNotOpen, ConflictReason.TooManyRuns, ConflictReason.RevisionMismatch, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ConflictReason.NoRoomBetween, ConflictReason.SingletonExists, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.MountInUse, ValidationReason.MountNotLive, ValidationReason.Singleton, ValidationReason.ReferenceRestricted, ValidationReason.PublishUntilConflict, ValidationReason.PublishUntilPassed, ValidationReason.CheckFailed, NotFoundReason.Entry, NotFoundReason.Blob, NotFoundReason.Route, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RunContentMigration : IOperation<PlanApplyResult>, IRequiresPermissions
 {
@@ -289,9 +289,12 @@ internal static class PlanExecutor
         var assetTypes = await ResolveAssetTypesAsync(ctx, names, assets, changesetId, ct).ConfigureAwait(false);
         try
         {
-            var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
-            // Markdown's key links (aronia:$routes) name the plan's entries as $key does.
+            // Markdown's key links (aronia:$routes) name the plan's entries as $key does; the first key-link scan
+            // and the steps share what each value's parse made.
             ctx.MarkdownKeys = key => IdOf(key);
+            ctx.ParsedMarkdown = new Dictionary<string, Aronia.Content.MarkdownResult>(StringComparer.Ordinal);
+            names.ParsedMarkdown = ctx.ParsedMarkdown;
+            var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
             for (var index = 0; index < plan.Steps.Count; index++)
             {
                 var step = plan.Steps[index];
@@ -313,6 +316,8 @@ internal static class PlanExecutor
         finally
         {
             ctx.MarkdownKeys = null;
+            ctx.ParsedMarkdown = null;
+            names.ParsedMarkdown = null;
             ctx.PlanEntries = null;
         }
 
@@ -488,8 +493,10 @@ internal static class PlanExecutor
         var tracking = plan.Publish ? null : new PlanWarnings();
         try
         {
-            var created = await CreateFirstAsync(ctx, plan, offset, chunk.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
             ctx.MarkdownKeys = key => IdOf(key);
+            ctx.ParsedMarkdown = new Dictionary<string, Aronia.Content.MarkdownResult>(StringComparer.Ordinal);
+            names.ParsedMarkdown = ctx.ParsedMarkdown;
+            var created = await CreateFirstAsync(ctx, plan, offset, chunk.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
             for (var i = 0; i < chunk.Steps.Count; i++)
             {
                 var step = chunk.Steps[i];
@@ -510,6 +517,8 @@ internal static class PlanExecutor
         finally
         {
             ctx.MarkdownKeys = null;
+            ctx.ParsedMarkdown = null;
+            names.ParsedMarkdown = null;
             ctx.PlanEntries = null;
         }
         return (results, warnings);
@@ -1930,6 +1939,12 @@ internal sealed partial class PlanNames
     /// <summary>The entries and keys each <c>$markdown</c> value's key links name, parsed once per apply (planning and the steps share it).</summary>
     private readonly Dictionary<string, (Guid[] Ids, string[] Keys)> _keyLinks = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// While applying: the Markdown parsed for key links, kept for the write of the same apply
+    /// (<see cref="OperationContext.ParsedMarkdown"/>). Null when nothing writes yet (a plan check).
+    /// </summary>
+    public Dictionary<string, Aronia.Content.MarkdownResult>? ParsedMarkdown { get; set; }
+
     [System.Text.RegularExpressions.GeneratedRegex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
     private static partial System.Text.RegularExpressions.Regex GuidPattern();
 
@@ -1986,6 +2001,7 @@ internal sealed partial class PlanNames
             throw Fail.Usage(UsageReason.BadInput, $"'{field}' has a key link{place} that can't name a key.",
                 $"A key link is {Markdown.KeyLinkPrefix}<key> (with an optional #anchor), and its key has no whitespace, control characters, or any of #<>\\()[]`|. Link to such an entry by {Markdown.InternalLinkScheme}<id>.");
         }
+        ParsedMarkdown?[text] = parsed;
         var cached = (ids.ToArray(), found.ToArray());
         _keyLinks[text] = cached;
         return cached.Item1;

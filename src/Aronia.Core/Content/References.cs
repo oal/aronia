@@ -323,24 +323,25 @@ public static class ReferenceExpander
     /// </summary>
     private static IEnumerable<(Guid Id, bool Whole)> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool>? expanded, Func<JsonObject, bool>? plain, int left)
     {
-        foreach (var site in ValueWalker.Fields(schema, set, values))
+        foreach (var (field, parent) in ValueWalker.Values(schema, set, values))
         {
-            var whole = expanded?.Invoke(site.Field) == true;
-            switch (site.Field.Kind)
+            var value = parent[field.Key];
+            var whole = expanded?.Invoke(field) == true;
+            switch (field.Kind)
             {
-                case FieldKind.Ref or FieldKind.Asset when IsStored(site.Value):
-                    yield return (Id(site.Value!), whole);
+                case FieldKind.Ref or FieldKind.Asset when IsStored(value):
+                    yield return (Id(value!), whole);
                     break;
-                case FieldKind.Refs when site.Value is JsonArray items:
+                case FieldKind.Refs when value is JsonArray items:
                     foreach (var item in items.Where(IsStored))
                     {
                         yield return (Id(item!), whole);
                     }
                     break;
-                case FieldKind.Link when site.Value is JsonObject { } link && (string?)link["kind"] == "internal" && IsStored(link["ref"]):
+                case FieldKind.Link when value is JsonObject { } link && (string?)link["kind"] == "internal" && IsStored(link["ref"]):
                     yield return (Id(link["ref"]!), whole);
                     break;
-                case FieldKind.RichText when site.Value is JsonObject doc && plain?.Invoke(doc) != true:
+                case FieldKind.RichText when value is JsonObject doc && plain?.Invoke(doc) != true:
                     foreach (var (_, node) in ValueWalker.RichTextLinkMarks(doc))
                     {
                         if (IsStored(node))
@@ -356,10 +357,10 @@ public static class ReferenceExpander
                         }
                     }
                     break;
-                case FieldKind.Component when site.Value is JsonObject item && NeedsExpansion(item) && item["ref"] is JsonValue shared && left-- > 0:
+                case FieldKind.Component when value is JsonObject item && NeedsExpansion(item) && item["ref"] is JsonValue shared && left-- > 0:
                     yield return (Guid.Parse(shared.GetValue<string>()), true);
                     break;
-                case FieldKind.Components when site.Value is JsonArray items:
+                case FieldKind.Components when value is JsonArray items:
                     foreach (var item in items.OfType<JsonObject>().Where(NeedsExpansion))
                     {
                         if (item["ref"] is JsonValue sharedItem && left-- > 0)
@@ -377,23 +378,24 @@ public static class ReferenceExpander
     {
         var more = false;
         // Listed before anything is replaced, so what a shared component brings in waits for the next round, which loads what it needs.
-        foreach (var site in ValueWalker.Fields(schema, set, values).ToList())
+        foreach (var (field, parent) in ValueWalker.Values(schema, set, values).ToList())
         {
-            var key = site.Field.Key;
-            switch (site.Field.Kind)
+            var key = field.Key;
+            var value = parent[key];
+            switch (field.Kind)
             {
-                case FieldKind.Ref or FieldKind.Asset when IsStored(site.Value) && known.TryGetValue(Id(site.Value!), out var target):
+                case FieldKind.Ref or FieldKind.Asset when IsStored(value) && known.TryGetValue(Id(value!), out var target):
                     if (!target.Live && options.DropNotLive)
                     {
-                        options.Removed?.Invoke(site.Parent, key);
-                        site.Parent[key] = null;
+                        options.Removed?.Invoke(parent, key);
+                        parent[key] = null;
                     }
                     else
                     {
-                        site.Parent[key] = Stub(target, site.Field.Kind == FieldKind.Asset, site.Value, options);
+                        parent[key] = Stub(target, field.Kind == FieldKind.Asset, value, options);
                     }
                     break;
-                case FieldKind.Refs when site.Value is JsonArray items && items.Any(IsStored):
+                case FieldKind.Refs when value is JsonArray items && items.Any(IsStored):
                 {
                     var result = new JsonArray();
                     foreach (var item in items)
@@ -410,17 +412,17 @@ public static class ReferenceExpander
                             result.Add(item?.DeepClone());
                         }
                     }
-                    site.Parent[key] = result;
+                    parent[key] = result;
                     break;
                 }
-                case FieldKind.Link when site.Value is JsonObject link:
+                case FieldKind.Link when value is JsonObject link:
                     if ((string?)link["kind"] == "external" && !link.ContainsKey("url"))
                     {
-                        site.Parent[key] = new JsonObject { ["kind"] = "external", ["href"] = link["href"]?.DeepClone(), ["url"] = link["href"]?.DeepClone() };
+                        parent[key] = new JsonObject { ["kind"] = "external", ["href"] = link["href"]?.DeepClone(), ["url"] = link["href"]?.DeepClone() };
                     }
                     else if ((string?)link["kind"] == "internal" && IsStored(link["ref"]) && known.TryGetValue(Id(link["ref"]!), out var linked))
                     {
-                        site.Parent[key] = !linked.Live && options.DropNotLive ? null : new JsonObject
+                        parent[key] = !linked.Live && options.DropNotLive ? null : new JsonObject
                         {
                             ["kind"] = "internal",
                             ["ref"] = Stub(linked, false, link["ref"], options),
@@ -431,7 +433,7 @@ public static class ReferenceExpander
                         };
                     }
                     break;
-                case FieldKind.RichText when site.Value is JsonObject doc && options.PlainRichText?.Invoke(doc) != true:
+                case FieldKind.RichText when value is JsonObject doc && options.PlainRichText?.Invoke(doc) != true:
                     foreach (var (attrs, node) in ValueWalker.RichTextLinkMarks(doc))
                     {
                         if (IsStored(node) && known.TryGetValue(Id(node), out var richTarget))
@@ -453,7 +455,7 @@ public static class ReferenceExpander
                                 if (!component.Live && options.DropNotLive)
                                 {
                                     blocks.RemoveAt(i--);
-                                    options.Removed?.Invoke(site.Parent, key);
+                                    options.Removed?.Invoke(parent, key);
                                 }
                                 else
                                 {
@@ -468,7 +470,7 @@ public static class ReferenceExpander
                         }
                     }
                     break;
-                case FieldKind.Component when site.Value is JsonObject item && NeedsExpansion(item):
+                case FieldKind.Component when value is JsonObject item && NeedsExpansion(item):
                     if (item["ref"] is JsonValue && !left.Take())
                     {
                         break;
@@ -477,11 +479,11 @@ public static class ReferenceExpander
                     var expandedComponent = ExpandComponent(schema, item, known, options, ref left);
                     if (expandedComponent is null)
                     {
-                        options.Removed?.Invoke(site.Parent, key);
+                        options.Removed?.Invoke(parent, key);
                     }
-                    site.Parent[key] = expandedComponent;
+                    parent[key] = expandedComponent;
                     break;
-                case FieldKind.Components when site.Value is JsonArray items && items.OfType<JsonObject>().Any(NeedsExpansion):
+                case FieldKind.Components when value is JsonArray items && items.OfType<JsonObject>().Any(NeedsExpansion):
                 {
                     var result = new JsonArray();
                     var stored = items.OfType<JsonObject>().ToList();
@@ -497,14 +499,14 @@ public static class ReferenceExpander
                             var expandedItem = ExpandComponent(schema, item, known, options, ref left);
                             if (expandedItem is null)
                             {
-                                options.Removed?.Invoke(site.Parent, key);
+                                options.Removed?.Invoke(parent, key);
                                 continue;
                             }
                             more |= item.ContainsKey("ref");
                             result.Add((JsonNode)expandedItem);
                         }
                     }
-                    site.Parent[key] = result;
+                    parent[key] = result;
                     break;
                 }
             }

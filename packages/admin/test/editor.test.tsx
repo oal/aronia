@@ -648,7 +648,7 @@ describe("a problem once its field is changed", () => {
 
   it("keeps a reason of its own", async () => {
     const field = { key: "to", label: "To" };
-    const i18n = { t: ((key: string, values?: { field?: string }) => `${key}:${values?.field}`) as never };
+    const i18n = { lang: "en" as const, t: ((key: string, values?: { field?: string }) => `${key}:${values?.field}`) as never };
     const required = (message: string) => errorText({ code: "requiredMissing", message }, i18n, field);
     expect(required("'to' is required to publish")).toBe("problem.field.required:To");
     expect(required("'to' is required to publish a redirect that isn't 410 (gone).")).toBe("problem.field.name:To is required to publish a redirect that isn't 410 (gone).");

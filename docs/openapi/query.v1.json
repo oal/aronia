@@ -3023,6 +3023,7 @@
               "changesetBusy",
               "changesetNotOpen",
               "changesetNotPublished",
+              "checkFailed",
               "client",
               "component",
               "concurrentChange",
@@ -3198,6 +3199,39 @@
                 },
                 "message": {
                   "type": "string"
+                },
+                "detail": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "A publish check error's longer explanation, in English (checkFailed errors only)."
+                },
+                "hint": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "A publish check error's hint, in English (checkFailed errors only)."
+                },
+                "title": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "description": "A publish check's title, in English and Norwegian (checkFailed errors only).",
+                  "properties": {
+                    "en": {
+                      "type": "string"
+                    },
+                    "nb": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "en",
+                    "nb"
+                  ]
                 },
                 "entry": {
                   "type": "string",
@@ -4030,6 +4064,12 @@
             "reason": "singleton",
             "description": "Singletons can't be deleted.",
             "hint": "Change its fields instead."
+          },
+          {
+            "code": "validation",
+            "reason": "checkFailed",
+            "description": "A publish check registered for the entry's content type reported a problem.",
+            "hint": "Fix what the check reports, then publish again."
           },
           {
             "code": "needs_confirmation",

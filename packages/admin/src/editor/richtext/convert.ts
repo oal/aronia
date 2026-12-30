@@ -76,7 +76,18 @@ function attrsOut(node: PMNode): JsonObject | undefined {
   return stored !== null ? {} : undefined;
 }
 
+/** Serialized nodes kept by ProseMirror node identity: a node is immutable, and an edit replaces only the nodes it touched. */
+const serializedNodes = new WeakMap<PMNode, JsonObject>();
+
 function nodeOut(node: PMNode): JsonObject {
+  const cached = serializedNodes.get(node);
+  if (cached !== undefined) return cached;
+  const out = nodeJson(node);
+  serializedNodes.set(node, out);
+  return out;
+}
+
+function nodeJson(node: PMNode): JsonObject {
   if (node.isText) {
     const out: JsonObject = { type: "text", text: node.text ?? "" };
     if (node.marks.length > 0) {

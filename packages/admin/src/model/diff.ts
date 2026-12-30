@@ -287,6 +287,8 @@ export function linkKey(mark: LinkMark | null): string {
 const TEXT_BLOCKS = new Set(["paragraph", "heading", "codeBlock"]);
 /** A whitespace token's key starts with this, so equal keys can still be matched by their marks when a diff chooses. */
 const SPACE_KEY = "\u0000s";
+/** One frozen empty mark list, so every unmarked text and hard break interns through the same WeakMap key. */
+const NO_MARKS: readonly Mark[] = Object.freeze([]);
 
 interface Token {
   text: string;
@@ -297,6 +299,8 @@ interface Token {
   linkId: number;
   /** What it is matched by: its text, so a word keeps its place when only its marks or link changed. */
   key: string;
+  /** A run of whitespace, as split out from its text node (its key is then `SPACE_KEY` + its text). */
+  isSpace: boolean;
   hardBreak?: true;
 }
 
@@ -314,22 +318,27 @@ interface MarkSets {
 /** A text block's inline content as words and runs of space, each with its text node's marks (a token never spans two). */
 function tokensOf(block: RichBlock, sets: MarkSets): Token[] {
   const tokens: Token[] = [];
-  const empty = sets.forMarks([]);
+  const empty = sets.forMarks(NO_MARKS);
   const content = (block as { content?: JsonValue[] }).content ?? [];
   for (const node of content as unknown as ({ type: "text"; text: string; marks?: Mark[] } | { type: "hardBreak" })[]) {
-    if (node.type === "hardBreak") tokens.push({ text: "\n", marks: [], ...empty, key: "\u0000br", hardBreak: true });
+    if (node.type === "hardBreak") tokens.push({ text: "\n", marks: NO_MARKS, ...empty, key: "\u0000br", isSpace: false, hardBreak: true });
     else if (node.type === "text") {
-      const marks = node.marks ?? [];
+      const marks = node.marks !== undefined && node.marks.length > 0 ? node.marks : NO_MARKS;
       const ids = sets.forMarks(marks);
-      for (const piece of node.text.split(/(\s+)/)) {
-        if (piece.length > 0) tokens.push({ text: piece, marks, ...ids, key: /^\s+$/.test(piece) ? `${SPACE_KEY}${piece}` : piece });
+      // split with one capturing group puts every whitespace run at an odd index.
+      const pieces = node.text.split(/(\s+)/);
+      for (let i = 0; i < pieces.length; i++) {
+        const piece = pieces[i]!;
+        if (piece.length === 0) continue;
+        const isSpace = (i & 1) === 1;
+        tokens.push({ text: piece, marks, ...ids, key: isSpace ? `${SPACE_KEY}${piece}` : piece, isSpace });
       }
     }
   }
   return tokens;
 }
 
-const isWord = (t: Token) => !t.hardBreak && !/^\s+$/.test(t.text);
+const isWord = (t: Token) => !t.hardBreak && !t.isSpace;
 
 /**
  * A mark's identity for comparing runs: a link by what it points at (its kind, target, query, anchor and title, not a
@@ -420,7 +429,7 @@ function pushSpan(
   const last = spans[spans.length - 1];
   const changed = changes !== undefined && changes.length > 0 ? changes : undefined;
   if (token.hardBreak) {
-    spans.push({ op, text: "\n", marks: [], hardBreak: true });
+    spans.push({ op, text: "\n", marks: NO_MARKS, hardBreak: true });
     spanMarks.push({ marksId: token.markId, beforeId: 0 });
     return;
   }
@@ -452,7 +461,7 @@ interface Step {
 }
 
 function isWordToken(token: Token): boolean {
-  return !token.hardBreak && !/^\s+$/.test(token.text);
+  return !token.hardBreak && !token.isSpace;
 }
 
 /**
@@ -602,10 +611,10 @@ function cellTokens(cell: Cell, sets: MarkSets): Token[] | null {
   const content = (cell as unknown as { content?: JsonValue }).content;
   if (!Array.isArray(content)) return null;
   const tokens: Token[] = [];
-  const empty = sets.forMarks([]);
+  const empty = sets.forMarks(NO_MARKS);
   for (const block of content as unknown as RichBlock[]) {
     if (!block || !TEXT_BLOCKS.has(block.type)) return null;
-    if (tokens.length > 0) tokens.push({ text: "\n", marks: [], ...empty, key: "\u0000cellblock", hardBreak: true });
+    if (tokens.length > 0) tokens.push({ text: "\n", marks: NO_MARKS, ...empty, key: "\u0000cellblock", isSpace: false, hardBreak: true });
     tokens.push(...tokensOf(block, sets));
   }
   return tokens;
@@ -1099,8 +1108,31 @@ export interface ComponentRow {
   after: JsonObject | null;
 }
 
+/** The rows of `diffComponents`, kept by the before/after lists (the values are treated as immutable, as `diffRichText` does). */
+const COMPONENTS_EMPTY = {};
+const componentDiffCache = new WeakMap<object, WeakMap<object, ComponentRow[]>>();
+
+function componentsCacheKey(value: JsonValue | undefined): object {
+  return Array.isArray(value) ? value : COMPONENTS_EMPTY;
+}
+
 /** A component list's change by component key: each key added, removed, changed, moved (same content, new place) or the same. */
 export function diffComponents(before: JsonValue, after: JsonValue): ComponentRow[] {
+  const left = componentsCacheKey(before);
+  const right = componentsCacheKey(after);
+  let byAfter = componentDiffCache.get(left);
+  if (byAfter === undefined) {
+    byAfter = new WeakMap();
+    componentDiffCache.set(left, byAfter);
+  }
+  const hit = byAfter.get(right);
+  if (hit !== undefined) return hit;
+  const rows = computeDiffComponents(before, after);
+  byAfter.set(right, rows);
+  return rows;
+}
+
+function computeDiffComponents(before: JsonValue, after: JsonValue): ComponentRow[] {
   const a = (Array.isArray(before) ? before : []).filter(isComponentItem);
   const b = (Array.isArray(after) ? after : []).filter(isComponentItem);
   const byKey = new Map(a.map((item, index) => [item.key, { item, index }]));

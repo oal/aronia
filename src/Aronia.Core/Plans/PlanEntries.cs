@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Operations;
 using Aronia.Operations.Entries;
@@ -76,7 +75,8 @@ internal sealed class PlanEntries
     /// The entry as <see cref="EntryLoader.LoadAsync"/> loads it in <paramref name="layer"/> (without locking, deleted entries
     /// not found), when it was read and nothing wrote it since; null otherwise, and for anything that load refuses or reads
     /// more for (a deleted entry, one created in another changeset, a site the actor doesn't read), which the caller loads
-    /// as usual. Each gets its own copy of the stored values, as a load does: whoever takes them may change them.
+    /// as usual. The stored values are shared with the plan's other steps and are treated as read-only: the loader's views
+    /// copy a value before they change it.
     /// </summary>
     public LoadedEntry? Take(OperationContext ctx, EntryRef reference, Guid? layer)
     {
@@ -90,28 +90,8 @@ internal sealed class PlanEntries
             return null;
         }
         // The loader reads a drafted place only for an entry outside changesets.
-        return EntryLoader.Load(ctx, Copy(entry.CreatedIn is null ? inputs : inputs with { Place = null }), layer);
+        return EntryLoader.Load(ctx, entry.CreatedIn is null ? inputs : inputs with { Place = null }, layer);
     }
-
-    /// <summary>The inputs with copies of every JSON value the rows hold (a new one in a row needs its copy here).</summary>
-    private static EntryInputs Copy(EntryInputs inputs) => inputs with
-    {
-        Parts = [.. inputs.Parts.Select(p => p with
-        {
-            FieldRevisions = (JsonObject)p.FieldRevisions.DeepClone(),
-            PublishedFieldRevisions = (JsonObject)p.PublishedFieldRevisions.DeepClone(),
-        })],
-        Drafts = [.. inputs.Drafts.Select(d => d with
-        {
-            Data = (JsonObject)d.Data.DeepClone(),
-            Bases = (JsonObject)d.Bases.DeepClone(),
-            Conflicts = (JsonArray)d.Conflicts.DeepClone(),
-            FieldRevisions = (JsonObject?)d.FieldRevisions?.DeepClone(),
-        })],
-        Versions = [.. inputs.Versions.Select(v => v with { Data = (JsonObject)v.Data.DeepClone() })],
-        LastVersions = [.. inputs.LastVersions.Select(v => v with { Data = (JsonObject)v.Data.DeepClone() })],
-        Changes = [.. inputs.Changes.Select(c => c with { Payload = (JsonObject)c.Payload.DeepClone() })],
-    };
 
     /// <summary>
     /// The greatest key under each parent as the plan's changeset leaves its pages (<see cref="MoveEntryHandler.LastKeyAsync"/>),

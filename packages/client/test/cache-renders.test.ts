@@ -51,6 +51,24 @@ describe("renders shared by requests at once", () => {
     expect(await Promise.all(responses.map((r) => r.text()))).toEqual(Array(64).fill("v1"));
   });
 
+  it("serves the same kept page twice with identical bodies", async () => {
+    const cache = createTagCache();
+    const body = Uint8Array.from({ length: 64 * 1024 }, (_, i) => i % 251);
+    let renders = 0;
+    const render = async () => {
+      renders++;
+      return new Response(body, { headers: PAGE });
+    };
+    expect(new Uint8Array(await (await ask(cache, render)).arrayBuffer())).toEqual(body);
+    const first = await ask(cache, render);
+    const second = await ask(cache, render);
+    expect(renders).toBe(1);
+    expect(first.headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(second.headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(new Uint8Array(await first.arrayBuffer())).toEqual(body);
+    expect(new Uint8Array(await second.arrayBuffer())).toEqual(body);
+  });
+
   it("shares only at the same host and key, and never a HEAD or a bypass", async () => {
     const cache = createTagCache({ bypass: (r) => r.headers.has("cookie") });
     const page = held(undefined, () => true);

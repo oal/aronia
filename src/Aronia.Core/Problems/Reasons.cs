@@ -393,6 +393,9 @@ public enum ValidationReason
 
     /// <summary>The entry being published has an end time that has already passed; it is taken down before it goes live again.</summary>
     PublishUntilPassed,
+
+    /// <summary>A publish check registered for the entry's content type reported a problem (<c>IValidator&lt;T&gt;</c>).</summary>
+    CheckFailed,
 }
 
 public enum UnavailableReason
@@ -511,7 +514,7 @@ public static class Fail
         ProblemFix? fix = null) =>
         Create(ProblemCode.Conflict, reason.ToString(), "The change conflicts with the current state", detail, hint, errors, extensions, fix);
 
-    public static ProblemException Validation(ValidationReason reason, string title, string detail, string? hint = null, IReadOnlyList<ProblemError>? errors = null, ProblemFix? fix = null,
+    public static ProblemException Validation(ValidationReason reason, string title, string? detail, string? hint = null, IReadOnlyList<ProblemError>? errors = null, ProblemFix? fix = null,
         System.Text.Json.Nodes.JsonObject? extensions = null) =>
         Create(ProblemCode.Validation, reason.ToString(), title, detail, hint, errors, extensions, fix);
 
@@ -558,7 +561,7 @@ public static class Fail
     public static bool IsBusy(Problem problem) => problem is { Code: ProblemCode.Unavailable, Reason: "changesetBusy" or "entriesBusy" or "writeBusy" };
 
     private static ProblemException Create(
-        ProblemCode code, string reason, string title, string detail, string? hint,
+        ProblemCode code, string reason, string title, string? detail, string? hint,
         IReadOnlyList<ProblemError>? errors = null, System.Text.Json.Nodes.JsonObject? extensions = null, ProblemFix? fix = null) =>
         new(new Problem
         {

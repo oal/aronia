@@ -70,6 +70,21 @@ public sealed record ProblemError(string Pointer, string Code, string Message)
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? Target { get; init; }
+
+    /// <summary>
+    /// A publish check's title in English and Norwegian (<c>checkFailed</c> errors): the admin shows it in its UI
+    /// language. Null for the core's own errors and omitted from the wire.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public LocalizedText? Title { get; init; }
+
+    /// <summary>A publish check error's longer explanation in English (<c>checkFailed</c> errors only); omitted from the wire when null.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Detail { get; init; }
+
+    /// <summary>A publish check error's hint in English (<c>checkFailed</c> errors only); omitted from the wire when null.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Hint { get; init; }
 }
 
 /// <summary>A machine-applicable next step.</summary>

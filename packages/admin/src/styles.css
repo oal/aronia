@@ -2435,6 +2435,16 @@ table.list tbody tr:hover td {
 .problem-list {
   padding-left: var(--space-5);
 }
+.problem-list > li + li {
+  margin-top: var(--space-4);
+}
+.problem-entry {
+  display: grid;
+  gap: var(--space-1);
+}
+.problem-summary {
+  overflow-wrap: anywhere;
+}
 .changes {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -4212,7 +4222,7 @@ select.input {
   padding: 0;
   list-style: none;
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-4);
 }
 .problem-item {
   display: grid;
@@ -9915,7 +9925,7 @@ select.input.native-select {
   margin: 0;
   color: var(--success);
 }
-.publish-problems li {
+.publish-problems .problem-summary {
   min-height: 24px;
   display: flex;
   flex-wrap: wrap;

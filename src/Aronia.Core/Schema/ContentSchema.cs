@@ -728,6 +728,45 @@ public sealed class PartSchema : IFieldSet
     }
 
     /// <summary>
+    /// What <see cref="Upgrade"/> gives, taking the values out of <paramref name="stored"/> instead of copying them: for a
+    /// reader that parsed the stored values for this read and drops them after.
+    /// </summary>
+    internal JsonObject UpgradeTaking(JsonObject stored)
+    {
+        var keys = new string?[Fields.Count];
+        var reads = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < Fields.Count; i++)
+        {
+            if (Fields[i].StoredKey(stored) is { } key)
+            {
+                keys[i] = key;
+                reads[key] = reads.GetValueOrDefault(key) + 1;
+            }
+        }
+        var result = new JsonObject();
+        for (var i = 0; i < Fields.Count; i++)
+        {
+            var field = Fields[i];
+            if (keys[i] is not { } key)
+            {
+                result[field.Key] = field.CreateDefault();
+                continue;
+            }
+            var value = stored[key];
+            if (reads[key] == 1)
+            {
+                stored.Remove(key);
+                result[field.Key] = field.UpgradeValue(value);
+            }
+            else
+            {
+                result[field.Key] = field.UpgradeValue(value?.DeepClone());
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
     /// <paramref name="known"/> (values for this part's fields) plus every key of <paramref name="stored"/> that the
     /// type doesn't know. A replica running an older manifest beside a newer one must never erase the newer fields'
     /// values when it writes.
@@ -735,6 +774,13 @@ public sealed class PartSchema : IFieldSet
     public JsonObject Carry(JsonObject known, JsonObject? stored)
     {
         var result = (JsonObject)known.DeepClone();
+        CarryInto(result, stored);
+        return result;
+    }
+
+    /// <summary><see cref="Carry"/> into an object the caller owns and doesn't need unchanged.</summary>
+    public void CarryInto(JsonObject result, JsonObject? stored)
+    {
         foreach (var (key, value) in stored ?? [])
         {
             if (result.ContainsKey(key) || Type.IsEarlierKey(key) || Type.IsPrunedKey(key))
@@ -749,7 +795,6 @@ public sealed class PartSchema : IFieldSet
                 result[key] = value?.DeepClone();
             }
         }
-        return result;
     }
 
     /// <summary>Whether stored values hold keys the type doesn't know.</summary>
@@ -758,6 +803,24 @@ public sealed class PartSchema : IFieldSet
     /// <summary>The fields whose values differ between two snapshots of this part, in schema order.</summary>
     public List<string> ChangedFields(JsonObject draft, JsonObject baseFields) =>
         [.. Fields.Where(f => !JsonNode.DeepEquals(draft[f.Key], baseFields[f.Key])).Select(f => f.Key)];
+
+    /// <summary>
+    /// The fields whose values differ between <paramref name="draft"/> and stored values, read field by field:
+    /// <see cref="ChangedFields(JsonObject, JsonObject)"/> without building the whole upgraded base.
+    /// </summary>
+    public List<string> ChangedFrom(JsonObject draft, JsonObject? stored)
+    {
+        var changed = new List<string>();
+        foreach (var field in Fields)
+        {
+            var value = field.TryRead(stored, out var storedValue) ? field.UpgradeValue(storedValue) : field.CreateDefault();
+            if (!JsonNode.DeepEquals(draft[field.Key], value))
+            {
+                changed.Add(field.Key);
+            }
+        }
+        return changed;
+    }
 }
 
 /// <summary>A content type (or a component type) as the domain core uses it, parsed from the manifest.</summary>

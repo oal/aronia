@@ -2,7 +2,7 @@
 // found. Holds no rule: both are the core's.
 import { Link } from "@tanstack/react-router";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { aboutFields, cyclePages, errorText, explainProblem } from "../../api.js";
+import { aboutFields, cyclePages, errorHint, errorText, explainProblem } from "../../api.js";
 import { CyclePages } from "../../components/CyclePages.js";
 import { Icon } from "../../components/icons.js";
 import { NotLiveNotice } from "../../components/NotLiveList.js";
@@ -132,8 +132,11 @@ function ProblemText({ problem, changeset, model, type }: { problem: Problem; ch
           {problem.errors.map((e, i) => {
             const field = fieldOf(model, type, e.pointer, i18n.t);
             return (
-              <li key={i}>
-                {field ? null : <code>{e.pointer}</code>} {errorText(e, i18n, field?.own ?? null)}
+              <li key={i} className="problem-entry">
+                <span className="problem-summary">
+                  {field ? null : <code>{e.pointer}</code>} {errorText(e, i18n, field?.own ?? null)}
+                </span>
+                {errorHint(e) ? <p className="notice-hint">{errorHint(e)}</p> : null}
               </li>
             );
           })}
