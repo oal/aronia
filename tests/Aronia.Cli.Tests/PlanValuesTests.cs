@@ -289,4 +289,43 @@ public sealed class PlanValuesTests
 
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{ "$markdown": "Hello world" }"""), written), written?.ToJsonString());
     }
+
+    /// <summary>
+    /// "Hello " and "world" around a text of only a mark are one text on the host. With another edit in the paragraph, the
+    /// text is written whole, not as the plan's first half.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Texts_joined_where_a_mark_stood_keep_all_their_text_beside_an_edit(bool inComponent)
+    {
+        JsonObject Underlined(string text) => TextNode(text, new JsonObject { ["type"] = "underline" });
+        JsonObject Bold(string text) => TextNode(text, new JsonObject { ["type"] = "bold" });
+        JsonObject In(JsonObject doc) => !inComponent ? doc : new JsonObject
+        {
+            ["type"] = "card",
+            ["key"] = "a",
+            ["fields"] = new JsonObject { ["body"] = doc },
+        };
+        var before = In(Paragraph(TextNode("Hello "), Bold(Mark), TextNode("world"), Underlined("old")));
+        var stored = In(Paragraph(TextNode("Hello world"), Underlined("new")));
+
+        var written = Exported(stored.ToJsonString(), before.ToJsonString(),
+            inComponent ? new ManifestField { Key = "card", Kind = "component" } : RichTextField());
+
+        Assert.True(JsonNode.DeepEquals(stored, written), written?.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("""{ "type": 5, "text": "x" }""")]
+    [InlineData("""{ "type": {}, "text": "x" }""")]
+    [InlineData("""{ "type": "text", "text": "x", "marks": [{ "type": true, "attrs": {} }] }""")]
+    public void A_node_type_that_is_not_text_is_replaced_by_the_hosts_value(string node)
+    {
+        var stored = Paragraph(TextNode("Hello"));
+
+        var written = Exported(stored.ToJsonString(), Paragraph((JsonObject)JsonNode.Parse(node)!).ToJsonString(), RichTextField());
+
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{ "$markdown": "Hello" }"""), written), written?.ToJsonString());
+    }
 }

@@ -223,7 +223,7 @@ public static class RichTextValidator
         {
             throw Invalid(fieldKey, basePath, "takes HTML only as { \"$html\": \"…\" } with nothing beside it; otherwise send the ProseMirror-shaped document");
         }
-        if ((string?)doc["type"] != "doc")
+        if (RichTextMarks.TypeOf(doc) != "doc")
         {
             throw Invalid(fieldKey, basePath + "/type", "must have \"type\": \"doc\" at the top");
         }
@@ -238,7 +238,7 @@ public static class RichTextValidator
         {
             for (var i = 0; i < blocks.Count; i++)
             {
-                if (blocks[i] is JsonObject node && (string?)node["type"] == "component")
+                if (blocks[i] is JsonObject node && RichTextMarks.TypeOf(node) == "component")
                 {
                     if (component is null)
                     {

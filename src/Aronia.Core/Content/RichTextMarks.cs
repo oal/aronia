@@ -23,6 +23,10 @@ internal static class RichTextMarks
         }
     }
 
+    /// <summary>A node's or mark's type; null when it isn't a string, which validation refuses.</summary>
+    public static string? TypeOf(JsonObject node) =>
+        node["type"] is JsonValue type && type.GetValueKind() == JsonValueKind.String ? type.GetValue<string>() : null;
+
     private static void RemoveFromContent(JsonArray content)
     {
         DropMarkOnlyText(content);
@@ -32,7 +36,7 @@ internal static class RichTextMarks
             {
                 continue;
             }
-            var type = (string?)node["type"];
+            var type = TypeOf(node);
             if (type == "component")
             {
                 // A component's fields are normalised with its type's fields, not as part of this document.
@@ -51,7 +55,7 @@ internal static class RichTextMarks
             {
                 foreach (var mark in marks)
                 {
-                    if (mark is not JsonObject markObj || (string?)markObj["type"] != "link" || markObj["attrs"] is not JsonObject link)
+                    if (mark is not JsonObject markObj || TypeOf(markObj) != "link" || markObj["attrs"] is not JsonObject link)
                     {
                         continue;
                     }
@@ -109,7 +113,7 @@ internal static class RichTextMarks
     {
         for (var i = 0; i < items.Count; i++)
         {
-            if (items[i] is not JsonObject node || (string?)node["type"] != "text" || node["text"] is not JsonValue value ||
+            if (items[i] is not JsonObject node || TypeOf(node) != "text" || node["text"] is not JsonValue value ||
                 value.GetValueKind() != JsonValueKind.String || value.GetValue<string>() is not { Length: > 0 } raw ||
                 !raw.Contains(Stega.Delimiter, StringComparison.Ordinal) || Stega.Unmark(raw).Length > 0)
             {
@@ -118,7 +122,10 @@ internal static class RichTextMarks
             items.RemoveAt(i);
             if (i > 0 && i < items.Count && items[i - 1] is JsonObject before && items[i] is JsonObject after && Joinable(before, after))
             {
-                before["text"] = (string?)before["text"] + (string?)after["text"];
+                // A new node: the CLI knows which plan node each of these came from, and the joined text is neither's.
+                var joined = (JsonObject)before.DeepClone();
+                joined["text"] = (string?)before["text"] + (string?)after["text"];
+                items[i - 1] = joined;
                 items.RemoveAt(i);
             }
             i--;
@@ -128,7 +135,7 @@ internal static class RichTextMarks
     /// <summary>Two text nodes with the same marks (none, or equal lists), which read as one.</summary>
     private static bool Joinable(JsonObject a, JsonObject b)
     {
-        if ((string?)a["type"] != "text" || (string?)b["type"] != "text" || a["text"] is not JsonValue ta || b["text"] is not JsonValue tb ||
+        if (TypeOf(a) != "text" || TypeOf(b) != "text" || a["text"] is not JsonValue ta || b["text"] is not JsonValue tb ||
             ta.GetValueKind() != JsonValueKind.String || tb.GetValueKind() != JsonValueKind.String)
         {
             return false;
