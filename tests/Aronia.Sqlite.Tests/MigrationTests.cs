@@ -294,6 +294,56 @@ public sealed class MigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task The_upgrade_marks_the_last_published_versions_rows_as_latest()
+    {
+        var latest = Migration.All.Single(m => m.Name.EndsWith("_reference_index_latest", StringComparison.Ordinal));
+        using (var old = new SqliteStorage(new SqliteStorageOptions
+        {
+            Path = Database, LockTimeout = TimeSpan.Zero, Migrations = [.. Migration.All.Where(m => m.Version < latest.Version)],
+        }))
+        {
+            await old.MigrateAsync(Ct);
+        }
+        Tool(Database, """
+            INSERT INTO entries (id, type, created_at, created_by) VALUES
+                ('author', 'author', '2027-01-01', '{}'),
+                ('published', 'author', '2027-01-01', '{}'),
+                ('unpublished', 'author', '2027-01-01', '{}'),
+                ('deleted', 'author', '2027-01-01', '{}');
+            UPDATE entries SET lifecycle = 'deleted' WHERE id = 'deleted';
+            INSERT INTO parts (entry_id, locale, published_version_id, first_published_at, created_at, updated_at) VALUES
+                ('published', '', NULL, '2027-01-01', '2027-01-01', '2027-01-01'),
+                ('unpublished', '', NULL, '2027-01-01', '2027-01-01', '2027-01-01'),
+                ('deleted', '', NULL, '2027-01-01', '2027-01-01', '2027-01-01');
+            INSERT INTO versions (id, entry_id, locale, number, kind, data, schema_hash, actor, created_at) VALUES
+                ('published-1', 'published', '', 1, 'published', '{}', 'x', '{}', '2027-01-01'),
+                ('published-2', 'published', '', 2, 'published', '{}', 'x', '{}', '2027-01-01'),
+                ('unpublished-1', 'unpublished', '', 1, 'published', '{}', 'x', '{}', '2027-01-01'),
+                ('unpublished-2', 'unpublished', '', 2, 'published', '{}', 'x', '{}', '2027-01-01'),
+                ('deleted-1', 'deleted', '', 1, 'published', '{}', 'x', '{}', '2027-01-01');
+            UPDATE parts SET published_version_id = 'published-2' WHERE entry_id = 'published';
+            INSERT INTO reference_index (from_entry_id, from_locale, from_version_id, draft, published, field_path, to_entry_id, kind, required) VALUES
+                ('published', '', 'published-1', 0, 0, 'author', 'author', 'ref', 0),
+                ('published', '', 'published-2', 0, 1, 'author', 'author', 'ref', 0),
+                ('unpublished', '', 'unpublished-1', 0, 0, 'author', 'author', 'ref', 0),
+                ('unpublished', '', 'unpublished-2', 0, 0, 'author', 'author', 'ref', 0),
+                ('deleted', '', 'deleted-1', 0, 0, 'author', 'author', 'ref', 0),
+                ('published', '', NULL, 1, 0, 'author', 'author', 'ref', 0);
+            """);
+
+        await MigrateAsync();
+
+        Assert.Equal("deleted-1,published-2,unpublished-2",
+            Tool(Database, "SELECT group_concat(from_version_id, ',' ORDER BY from_version_id) FROM reference_index WHERE latest = 1 AND NOT draft"));
+        Assert.Equal("published-1,unpublished-1",
+            Tool(Database, "SELECT group_concat(from_version_id, ',' ORDER BY from_version_id) FROM reference_index WHERE latest = 0 AND NOT draft"));
+        Assert.Equal(0L, Tool(Database, "SELECT count(*) FROM reference_index WHERE draft = 1 AND latest = 1"));
+        Assert.Equal(1L, Tool(Database, "SELECT count(*) FROM sqlite_schema WHERE type = 'index' AND name = 'reference_index_from_latest'"));
+        Assert.Equal(1L, Tool(Database, "SELECT count(*) FROM sqlite_stat1 WHERE idx = 'reference_index_from_latest'"));
+        Assert.Equal("ok", Tool(Database, "PRAGMA integrity_check"));
+    }
+
+    [Fact]
     public async Task The_planners_statistics_are_this_versions_whatever_was_done_to_the_file()
     {
         // A field index of the content model's, with numbers of its own, beside the schema's.

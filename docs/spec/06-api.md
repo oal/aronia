@@ -130,7 +130,7 @@ The catalog today:
 |---|---|---|
 | `entries.create` | Write | `POST /entries` (201, `Location`; a tree page takes `after` or `before`, a sibling, for its place, else it goes last; M14-A2: in the shared draft too, as its draft sort key, [03](03-content-model.md#entries); `publishedAt`, an imported entry's [original publish time](03-content-model.md#original-publish-time), which its first publish records, not later than now and needing `content.backdate`; issue 242: fields left out of `fields` take the type's starting content, written as this call's own input, [03](03-content-model.md#starting-content)) |
 | `entries.get` | Read | `GET /entries/{entry}` (*M12-B*: `sys.conflicts`, the conflict markers on the drafts the read shows, `{ field, base, published, theirs, mine, at, locale }` as write results' `draft.conflicts`, with references in `theirs` and `mine` expanded to stubs as the fields are; empty when none) |
-| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries). M11-A: `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter; `publishUntilFailed` ([below](#finding-entries)) |
+| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries; `select` adds each summary's `fields`, [below](#finding-entries)). M11-A: `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter; `publishUntilFailed` ([below](#finding-entries)) |
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
@@ -758,10 +758,12 @@ the first one's id and number at the top for single-part entries, the locales th
 - `draft.changedFields` lists the top-level fields the draft changes relative to its base, which is the unit of
   merging in v1. `otherLocales` lists each other language whose draft this write changed by carrying a matched list's
   change to it ([03](03-content-model.md#components)): its locale, the part's new revision (the operation takes one
-  revision for every part it changes), and the fields its draft changes. It is empty unless a carry changed another
-  language, and every entry write result carries it; `entries.create`, `entries.duplicate` and `entries.addLocale`
-  with `from` report it empty, and a dry run gives the same as the real call. A matched-list carry warns
-  `matchedListKeys` as [03](03-content-model.md#components) says.
+  revision for every part it changes), and the fields its draft changes, empty when the carry returns the language to
+  its published version and deletes the draft. It is empty unless a carry changed another language, and every entry
+  write result carries it; `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` report it empty,
+  and a dry run gives the same as the real call. A matched-list carry warns `matchedListKeys`, and `textsLost` naming
+  each language whose texts it removed or replaced and whether a checkpoint or the published version holds them, as
+  [03](03-content-model.md#components) says.
 - `changes` lists exactly what this write changed, per component by key, from the same differ as
   `changesets.diff`: list ops and a list set whole show up as the items inserted (`before` null), removed (`after`
   null) and changed inside, and the list's order (`sections#order`) unless the list is the old one with removed items
@@ -1025,7 +1027,10 @@ describes.
 `components.extract` turns an embedded component (found by key anywhere in the entry's component fields) into a
 shared component entry of its type (which must be standalone), and puts a reference to it in its place under the same
 key; `components.inline` replaces a shared component reference with an embedded copy of its fields. Both write like
-`entries.update` (shared draft, changeset, or an agent's changeset) and return `{ entry, component, path }`.
+`entries.update` (shared draft, changeset, or an agent's changeset) and return `{ entry, component, path }`. On a
+matched list both are done in every language the layer has, each language keeping its own texts, and `otherLocales`
+names the other languages changed; extracting is refused when an invariant field of the shared type differs between
+languages, as [03](03-content-model.md#components) says.
 Rich text accepts the AST, or Markdown or HTML for agents and imports (`{ "$markdown": "## Intro\n…" }`, `{ "$html": "<h2>Intro</h2>" }`). Markdown is
 converted losslessly for its subset, and the result reports what it couldn't express. As built (M5-A): the domain core
 converts it (`Aronia.Content.Markdown`, the same parser as `fromMarkdown` in `@aronia-cms/richtext`, checked against the
@@ -1187,10 +1192,27 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   unpublish doesn't fall back. In that view the entry is gone, so it isn't listed from its shared draft: not in
   `entries.find`'s rows or keys, `entries.search`'s shared side, `sites.tree` or where used. `layer` is an enum in the
   OpenAPI documents (`"shared"`, or absent).
+- **Fields (`select`).** `select` is a comma-separated list of top-level field keys, or `*` for all, parsed with the
+  Query API's projection syntax ([Paging, selection, filtering](#paging-selection-filtering)). Nested selections,
+  per-type selections, image presets and reference expansion are refused (`usage`/`badSelect`, saying they aren't
+  supported here). A key none of the asked types has (all entry types without `type`) is `badSelect`; a key only some
+  have is absent from the others' `fields`. Each summary then carries `fields` with exactly the values `entries.get`
+  returns for that entry in the summary's `locale`, with the same `changeset` and actor: draft over published,
+  references as stubs, computed and retired fields, field rights, personal data and nulls included. Selected personal-data
+  fields left out for the actor are named in `withheld`, only for the selected keys, as `entries.get` names them. Without
+  `select` there is no `fields` or `withheld`. All of a page's entries and reference stubs are read in bulk, in a number
+  of reads that doesn't grow with the page. A page loads only the leading entries whose stored drafts in the layers read
+  and published versions fit 4 000 000 stored characters, and whose shared components do too, always at least one, and
+  ends there with `next`. The selected
+  fields of a page are bounded at 4 000 000 characters of JSON too: the entry that passes it is the page's last, at
+  least one entry is always returned, and `next` continues after the last entry given, so every sort walks each entry
+  once. `select` with `deleted` or `status: deleted` is `usage`/`badInput`, since `entries.get` doesn't read deleted
+  entries either. The CLI's `aronia find --select` and MCP's `find_entries` (`select`, with long rich text shortened as
+  `get_entry` does) pass it to this operation.
 - **Cost.** One statement finds a page (filters, sort and keyset position in SQL, with the schema facts it needs passed
   in: which types have variants, the blob fields' keys, each site's default locale); the page's entries and canonical
   routes are then read in bulk (`GetEntryInputsAsync`, one routes read) and summarised without further reads: no query
-  per row, and no reference expansion (a summary needs none). Storage cuts each draft and version to what a summary shows (title fields, an
+  per row, and no reference expansion without `select` (a plain summary needs none). Storage cuts each draft and version to what a summary shows (title fields, an
   asset's file, a reference its address goes by), so a list doesn't send or parse its entries' texts; `entries.search`, where used, `sites.tree`,
   `changesets.get` and `changesets.compare` read their entries the same way. *As built (M11-A2)*: sorted by `updatedAt` or `title`,
   a page reads `entry_find_keys` ([05](05-storage.md)), the sort keys the content store keeps for each
@@ -1252,19 +1274,22 @@ published, a slug changed, a page below a rename or a move), read for the whole 
 entries that reference this one) or `out`, `limit` 1 to 200 (default 50) and the `next` cursor. What a page holds is
 what the layer sees: references from published versions, and unless `published` the shared drafts' and the named
 `changeset`'s (other changesets' drafts are their own work; a changeset that doesn't exist is `not_found`), never a
-deleted entry's. The entry is looked up in that layer too (*M14-B2*): one created in the changeset is found there, and
-is `not_found` without it. Each item names its layer (`changeset`, null for the shared draft or a published version)
-and carries the other entry's `summary` as the layer has it (the row `entries.find` would give: title, type, status,
-address, last edit), read in bulk for the page. `required` is as the model has it now, not when the reference was written.
+deleted entry's. For an unpublished part it holds what `entries.get` shows: the last published version's references
+for the fields its draft in the layer doesn't change, and the draft's for the fields it does; an item from that version
+has `published` and `draft` false. The entry is looked up in that layer too (*M14-B2*): one created in the changeset is
+found there, and is `not_found` without it. Each item names its layer (`changeset`, null for the shared draft or a
+published version) and carries the other entry's `summary` as the layer has it (the row `entries.find` would give:
+title, type, status, address, last edit), read in bulk for the page. `required` is as the model has it now, not when
+the reference was written.
 
 Pages follow `(other entry, locale, draft, changeset, path, row)`: the row's identity ends the key,
 since two references can agree on everything else (a rich-text field linking the same entry twice), and a page that
 ended between them skipped one. `next` is signed (HMAC-SHA256 with the system key `authoring.cursor`) and bound to the
 entry, the direction, `published` and the changeset, like the tree's cursors; one that doesn't verify, parse or belong
 to the walk is `badCursor`. Incoming pages walk the partial index `reference_index_to_page` (over the rows that are
-published or drafts) from the cursor, so a page costs its own rows plus the rows the layer leaves out on the way (other
-changesets' drafts, references from deleted entries), not every reference to a widely used entry; outgoing pages sort
-the entry's own references. The CLI's `aronia refs` follows the cursor, in the current write target's layer
+published, latest or drafts) from the cursor, so a page costs its own rows plus the rows the layer leaves out on the way
+(other changesets' drafts, references from deleted entries), not every reference to a widely used entry; outgoing pages
+sort the entry's own references. The CLI's `aronia refs` follows the cursor, in the current write target's layer
 (`--changeset`, `aronia cs use`, or an agent's own changeset; `--shared` for the shared draft's view).
 
 ### Redirects

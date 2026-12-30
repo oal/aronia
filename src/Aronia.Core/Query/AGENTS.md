@@ -54,8 +54,8 @@
   programs' `Invariants` leave tree pages out. A new writer of either table must keep it green. Siblings never share a
   sort key (`placements_sibling_key`, checked at commit): every placement goes through `SiblingPlacer` (`Publisher`,
   over the sibling keys `GetPublishInputsAsync` prefetches; `MoveEntryHandler`'s changeset view; `StackPlacements` for
-  a preview stack, layer by layer), which moves a recorded key a sibling holds right after it. Since M14-A2 a page that
-  isn't placed has a draft sort key and a drafted parent in the shared draft: its **drafted place**, since M14-A4 a row
+  a preview stack, layer by layer), which moves a recorded key a sibling holds right after it. A page that
+  isn't placed has a draft sort key and a drafted parent in the shared draft: its **drafted place**, a row
   of its own (`draft_places`), never on its drafts, so nothing that drops a draft (an edit undone,
   `drafts.discard`, a rebase) moves the page. It is written only through `IContentStore.SetDraftPlaceAsync` (creates,
   moves and re-keys in the shared draft, restores, publishing when it takes a page down or moves it unplaced) and
@@ -78,11 +78,11 @@
 - A search's candidates on Postgres are chosen by one of two statements that must agree (`SearchSql.CutFirst` and `Joined`): a change to what counts goes into both, and `SearchCandidateTests` holds them.
   `CutFirst` leaves other types out by the search document's own `type`, so what renames a type key renames it there in the same transaction (`RenameTypeKeyAsync`, both providers).
 - Search documents trail publishing: the `SearchIndexer` (worker role) reads the event log. Tests call
-  `SearchIndexer.RunAsync` (or `RebuildAsync`) before searching. Since M11-C it keeps `draft_search_documents` (each
+  `SearchIndexer.RunAsync` (or `RebuildAsync`) before searching. It also keeps `draft_search_documents` (each
   layer's draft documents) from the same events for `entries.search`, so the same goes for authoring search after a
   draft write. `AdminReadsBenchmark` (`ARONIA_PERF=1`) measures `entries.search` and `sites.tree` at size,
   `EntryFindBenchmark` `entries.find` (`editedBy` included).
   A published document's search document keeps the text its snippets are excerpted from ([10](../../../docs/spec/10-platform.md#search)): `SearchSections.SourceOf`
-  makes it, and `SearchSql.SnippetText` makes the same in SQL where none is kept (`SearchSnippetTests` compare them). A change to that text or its outline raises
+  makes it, and both storages call `SourceOf` while answering when none is kept (`SearchSnippetTests` compare snippets with the kept text and without). A change to that text or its outline raises
   `SearchSections.Version` and has the index built again (a Postgres migration that deletes `search.fts`; SQLite's `SearchText.Version`). A kept text is read only with the etag and
   fields it was made by: a new read of it goes through `Kept` (both storages' `SearchSql`), and a write that changes a published document but not its texts carries `snippet_etag` along, as a move does.

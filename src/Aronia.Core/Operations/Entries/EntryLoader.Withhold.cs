@@ -136,7 +136,20 @@ internal static partial class EntryLoader
             : personal && schema.FindType(key) is { HoldsPersonalData: true } type ? type.IsPersonal
             : null;
 
-        EntrySummary Summary(EntrySummary summary) => summary with { PublishUntilFailed = StoredProblem(summary.PublishUntilFailed) };
+        EntrySummary Summary(EntrySummary summary)
+        {
+            var result = summary with { PublishUntilFailed = StoredProblem(summary.PublishUntilFailed) };
+            if (result.Fields is not { } fields || Hidden(result.Type) is not { } hidden)
+            {
+                return result;
+            }
+            var shown = (JsonObject)fields.DeepClone();
+            if (TakeOut(shown, schema.FindType(result.Type), hidden) is { } taken)
+            {
+                result = result with { Withheld = result.Withheld is null ? taken : [.. result.Withheld.Union(taken)] };
+            }
+            return result with { Fields = shown };
+        }
 
         RedirectItem Redirect(RedirectItem redirect) => redirect with { Entry = redirect.Entry is { } entry ? Summary(entry) : null };
 

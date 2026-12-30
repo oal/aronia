@@ -67,12 +67,11 @@ public sealed partial class AssistantTools
             {
                 continue;
             }
-            var schema = StoredJson.Parse(executor.Catalog.InputSchema(operation).GetRawText())!.AsObject();
-            schema.Remove("additionalProperties");
-            schema.Remove("unevaluatedProperties");
-            schema.Remove("$schema");
-            var properties = schema["properties"] as JsonObject ?? [];
-            schema["properties"] = properties;
+            var input = StoredJson.Parse(executor.Catalog.InputSchema(operation).GetRawText())!.AsObject();
+            // The person confirms, not the model: no dryRun or confirmToken.
+            var definition = AgentTools.Define(tool.Name, McpToolRules.Title(tool), Describe(tool.Description ?? operation.Metadata.Summary), input, confirms: false);
+            var schema = definition.InputSchema;
+            var properties = schema["properties"]!.AsObject();
             var takesChangeset = properties.ContainsKey("changeset");
             if (IsWrite(operation) && takesChangeset)
             {
@@ -83,9 +82,8 @@ public sealed partial class AssistantTools
                     schema["required"] = new JsonArray([.. required.Where(r => (string?)r is not ("changeset" or "target")).Select(r => r?.DeepClone())]);
                 }
             }
-            AgentTools.Describe(tool.Name, properties);
             var element = JsonSerializer.SerializeToElement(schema, AssistantJsonContext.Default.JsonObject);
-            _tools[tool.Name] = new ToolEntry(AIFunctionFactory.CreateDeclaration(tool.Name, Describe(tool.Description ?? operation.Metadata.Summary), element), operation, takesChangeset);
+            _tools[tool.Name] = new ToolEntry(AIFunctionFactory.CreateDeclaration(definition.Name, definition.Description, element), operation, takesChangeset);
         }
         DeclarationsLength = _tools.Values.Sum(t => t.Declaration.Name.Length + t.Declaration.Description.Length + t.Declaration.JsonSchema.GetRawText().Length);
     }
@@ -216,23 +214,15 @@ public sealed partial class AssistantTools
         return new ToolOutcome.Done((IsWrite(operation) ? AgentTools.TrimWrite(data) : data).ToJsonString(Conversation.ModelJson), data);
     }
 
-    private static ToolOutcome.Refused Problem(Problem p)
-    {
-        var error = new JsonObject { ["code"] = p.Code.WireName(), ["reason"] = p.Reason, ["message"] = p.Detail ?? p.Title, ["hint"] = p.Hint };
-        if (p.Errors.Count > 0)
-        {
-            error["errors"] = new JsonArray([.. p.Errors.Select(e => (JsonNode)new JsonObject { ["pointer"] = e.Pointer, ["code"] = e.Code, ["message"] = e.Message })]);
-        }
-        if (p.Extensions?["pages"] is { } pages)
-        {
-            // The pages of a treeCycle, which its hint speaks of.
-            error["pages"] = pages.DeepClone();
-        }
-        return new ToolOutcome.Refused(new JsonObject { ["error"] = error }.ToJsonString(Conversation.ModelJson), p.Reason ?? p.Code.WireName());
-    }
+    /// <summary>
+    /// A problem as the tool's result, without its fix: a fix is an operation's input and can name a changeset, which the
+    /// assistant can't choose.
+    /// </summary>
+    internal static ToolOutcome.Refused Problem(Problem p) =>
+        new(AgentTools.Error(p, withFix: false).ToJsonString(Conversation.ModelJson), p.Reason ?? p.Code.WireName());
 
     private static ToolOutcome.Refused Problem(string code, string reason, string message, string hint) =>
-        new(new JsonObject { ["error"] = new JsonObject { ["code"] = code, ["reason"] = reason, ["message"] = message, ["hint"] = hint } }.ToJsonString(Conversation.ModelJson), reason);
+        new(AgentTools.Error(new AgentTools.ToolProblem(code, reason, message, hint), withFix: false).ToJsonString(Conversation.ModelJson), reason);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The assistant's tool {Tool} failed")]
     private static partial void LogFailure(ILogger logger, string tool, Exception exception);

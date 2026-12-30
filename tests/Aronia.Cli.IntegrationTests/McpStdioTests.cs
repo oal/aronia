@@ -91,6 +91,9 @@ public sealed class McpStdioTests
         Assert.Contains(article["fields"]!.AsArray(), f => (string?)f!["key"] == "body");
         var found = await mcp.CallAsync("find_entries", new JsonObject { ["type"] = new JsonArray("article"), ["q"] = "layering" }, ct);
         var id = (string)found["items"]![0]!["id"]!;
+        var withFields = await mcp.CallAsync("find_entries", new JsonObject { ["type"] = new JsonArray("article"), ["q"] = "layering", ["select"] = "heading,summary" }, ct);
+        Assert.Equal(["heading", "summary"], withFields["items"]![0]!["fields"]!.AsObject().Select(p => p.Key));
+        Assert.Equal("Layering for autumn hikes", (string?)withFields["items"]![0]!["fields"]!["heading"]);
         var read = await mcp.CallAsync("get_entry", new JsonObject { ["entry"] = id }, ct);
         Assert.Equal("Layering for autumn hikes", (string?)read["fields"]!["heading"]);
 
@@ -125,6 +128,18 @@ public sealed class McpStdioTests
             },
         }, ct);
         Assert.Contains(htmlUpdate["warnings"]!.AsArray(), w => (string?)w!["code"] == "htmlUnsupported" && ((string?)w["message"])!.Contains("image img", StringComparison.Ordinal));
+        // find_entries returns selected fields, with long rich text shortened as get_entry does.
+        await mcp.CallAsync("update_entry", new JsonObject
+        {
+            ["entry"] = id,
+            ["set"] = new JsonObject { ["body"] = new JsonObject { ["$markdown"] = "## Updated\n\n" + new string('x', 3000) } },
+        }, ct);
+        var listedWithBody = await mcp.CallAsync("find_entries", new JsonObject
+        {
+            ["type"] = new JsonArray("article"), ["q"] = "layering", ["changeset"] = changeset, ["select"] = "heading,body",
+        }, ct);
+        Assert.Equal(["heading", "body"], listedWithBody["items"]![0]!["fields"]!.AsObject().Select(p => p.Key));
+        Assert.True((bool?)listedWithBody["items"]![0]!["fields"]!["body"]!["$truncated"]);
         // The revision read before is the shared draft's: the refusal's fix is get_entry's input in the changeset.
         JsonObject Again(JsonNode revision) => new() { ["entry"] = id, ["set"] = new JsonObject { ["summary"] = "Rewritten again by a coding agent." }, ["baseRevision"] = revision.DeepClone() };
         var stale = (await mcp.CallAsync("update_entry", Again(read["sys"]!["revision"]!), ct, expectError: true))["error"]!;
@@ -142,6 +157,40 @@ public sealed class McpStdioTests
         Assert.Equal(id, (string?)withDiff["diff"]!["entries"]![0]!["entry"]);
         var badCursor = await mcp.CallAsync("get_changeset", new JsonObject { ["changeset"] = changeset, ["diffCursor"] = "nope" }, ct, expectError: true);
         Assert.Contains("badCursor", badCursor.ToJsonString(), StringComparison.Ordinal);
+
+        // An input of the wrong type is a typed usage problem, as from the remote server, and nothing runs.
+        foreach (var (tool, name, value) in new (string, string, JsonNode)[]
+        {
+            ("get_entry", "select", 7), ("get_entry", "select", new JsonArray("heading")), ("get_changeset", "diffCursor", false),
+            ("publish_changeset", "confirmToken", new JsonObject()), ("describe_schema", "type", 7), ("preview_link", "site", true),
+            ("upload_asset", "path", 7), ("upload_asset", "alt", 7), ("upload_asset", "type", true), ("upload_asset", "locale", new JsonArray()), ("upload_asset", "changeset", 7),
+        })
+        {
+            var arguments = tool switch
+            {
+                "get_entry" => new JsonObject { ["entry"] = id },
+                "get_changeset" or "publish_changeset" => new JsonObject { ["changeset"] = changeset },
+                "upload_asset" => new JsonObject { ["path"] = "aronia.json" },
+                _ => [],
+            };
+            arguments[name] = value;
+            var bad = (await mcp.CallAsync(tool, arguments, ct, expectError: true))["error"]!;
+            Assert.Equal(("usage", "badInput", $"'{name}' is text."), ((string?)bad["code"], (string?)bad["reason"], (string?)bad["message"]));
+            Assert.Equal($"Send {name} as a JSON string, or leave it out.", (string?)bad["hint"]);
+        }
+        foreach (var (tool, name, value, message) in new (string, string, JsonNode, string)[]
+        {
+            ("codegen", "check", "true", "'check' is true or false."),
+            ("preview_link", "shared", "true", "'shared' is true or false."),
+            ("preview_link", "changesets", changeset, "'changesets' is a list of changeset ids."),
+            ("preview_link", "changesets", new JsonArray(changeset, 7), "'changesets' is a list of changeset ids."),
+            ("preview_link", "changesets", new JsonArray((JsonNode?)null), "'changesets' is a list of changeset ids."),
+        })
+        {
+            var bad = (await mcp.CallAsync(tool, new JsonObject { [name] = value }, ct, expectError: true))["error"]!;
+            Assert.Equal(("usage", "badInput", message), ((string?)bad["code"], (string?)bad["reason"], (string?)bad["message"]));
+        }
+        Assert.Equal("upload_asset needs the file's path.", (string?)(await mcp.CallAsync("upload_asset", [], ct, expectError: true))["error"]!["message"]);
 
         // A preview link for the user.
         var preview = await mcp.CallAsync("preview_link", new JsonObject { ["changesets"] = new JsonArray(changeset), ["site"] = "main" }, ct);

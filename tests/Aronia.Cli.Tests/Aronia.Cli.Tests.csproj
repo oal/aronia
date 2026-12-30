@@ -18,5 +18,10 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <None Remove="Snapshots/**" />
+    <!-- The agent tool contract's cases, here against the CLI's build of it. -->
+    <Compile Include="../Aronia.IntegrationTests/AgentToolContractTests.cs" />
   </ItemGroup>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);ARONIA_CLI</DefineConstants>
+  </PropertyGroup>
 </Project>

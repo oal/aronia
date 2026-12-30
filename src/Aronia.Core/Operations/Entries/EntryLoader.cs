@@ -111,6 +111,10 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
     /// <summary>The authoring view of this part: <see cref="RawCurrent"/> in its shape.</summary>
     public JsonObject CurrentFields => Schema.UpgradeTaking(RawCurrent);
 
+    /// <summary>The authoring view of a shared draft this layer can fork from: the draft's changed fields over the
+    /// part's base or defaults.</summary>
+    public JsonObject SharedFields(DraftRow shared) => Schema.Upgrade(Drafts.Overlay(BaseFields, shared.Data, shared.ChangedFields));
+
     /// <summary>The draft's changed fields that the running schema doesn't know; they are carried, never dropped.</summary>
     public IEnumerable<string> UnknownChangedFields => Draft?.ChangedFields.Where(f => Schema.Type.FindField(f) is null) ?? [];
 
@@ -269,6 +273,15 @@ internal sealed record LoadedEntry(EntryRow Entry, ContentTypeSchema Type, PartS
         }
         return field.CreateDefault();
     }
+
+    /// <summary>
+    /// The fields a write to <paramref name="locale"/> starts from in this layer: a changeset variant that exists only
+    /// in the shared drafts starts from its shared draft, which its fork copies, as if it had already been forked.
+    /// </summary>
+    public JsonObject WriterFields(string? locale) =>
+        Variant(locale) is { Draft: null, Published: null, SharedDraft: { } shared } part
+            ? part.SharedFields(shared)
+            : CurrentFields(locale);
 
     /// <summary>The revision of a read in a locale: the newest of the parts it combines.</summary>
     public long Revision(string? locale) => PartsFor(locale).Max(p => p.ViewRevision);
@@ -593,25 +606,34 @@ internal static partial class EntryLoader
         async (ids, whole, ct) =>
         {
             var rows = await ctx.Content.GetReferencedAsync(siteId, ctx.Schema.ReadingChain(siteId, locale), ids, whole, ct).ConfigureAwait(false);
-            var referenced = new Dictionary<Guid, ReferencedEntry>();
-            foreach (var row in rows)
-            {
-                // An entry of a site the actor doesn't read isn't its to see: it stays an unresolved reference.
-                if (!(ctx.ReadsEverySite || ctx.Actor.ReadsSite(row.EntrySiteId)))
-                {
-                    referenced[row.Id] = new ReferencedEntry(row.Id, row.Type, null, null, false, null);
-                    continue;
-                }
-                var entry = ToReferenced([row])[row.Id];
-                if ((ctx.Actor.WithholdsPersonalData || !ctx.Actor.ReadsContent)
-                    && ctx.Schema.FindTypeOrAlias(row.Type) is { } type && type.TitleFields.Any(type.IsPersonal))
-                {
-                    entry = entry with { Title = null };
-                }
-                referenced[row.Id] = entry;
-            }
-            return referenced;
+            return ReferencedForReader(ctx, rows);
         };
+
+    /// <summary>
+    /// What reference stubs show an operation's reader: entries of sites it doesn't read stay unresolved, and a title
+    /// that is personal data is left out for an actor that withholds such values or reads no content.
+    /// </summary>
+    public static IReadOnlyDictionary<Guid, ReferencedEntry> ReferencedForReader(OperationContext ctx, IReadOnlyList<ReferencedRow> rows)
+    {
+        var referenced = new Dictionary<Guid, ReferencedEntry>();
+        foreach (var row in rows)
+        {
+            // An entry of a site the actor doesn't read isn't its to see: it stays an unresolved reference.
+            if (!(ctx.ReadsEverySite || ctx.Actor.ReadsSite(row.EntrySiteId)))
+            {
+                referenced[row.Id] = new ReferencedEntry(row.Id, row.Type, null, null, false, null);
+                continue;
+            }
+            var entry = ToReferenced([row])[row.Id];
+            if ((ctx.Actor.WithholdsPersonalData || !ctx.Actor.ReadsContent)
+                && ctx.Schema.FindTypeOrAlias(row.Type) is { } type && type.TitleFields.Any(type.IsPersonal))
+            {
+                entry = entry with { Title = null };
+            }
+            referenced[row.Id] = entry;
+        }
+        return referenced;
+    }
 
     public static IReadOnlyDictionary<Guid, ReferencedEntry> ToReferenced(IReadOnlyList<ReferencedRow> rows)
     {
@@ -670,54 +692,7 @@ internal static partial class EntryLoader
             }
         }
 
-        var computed = new JsonObject();
-        if (type.Computed.Count > 0)
-        {
-            var source = (JsonObject)fields.DeepClone();
-            ComputedValues.AddDraft(ctx.Registry, type, source);
-            foreach (var c in type.Computed)
-            {
-                computed[c.Key] = source[c.Key]?.DeepClone();
-            }
-        }
-        // An authoring reader sees every asset, so a restricted one's stub carries a signed URL (M20-C).
-        var restricted = ctx.AssetUrls is not null && ctx.AssetServer is { } server ? await server.RestrictedSignerAsync(ct).ConfigureAwait(false) : null;
-        // The entry's own references and those in its conflict markers are expanded together: one lookup per level of
-        // shared components, however many markers there are. Markers are copies (a view of what is stored), expanded for
-        // the reader only.
-        var targets = new List<(IFieldSet Set, JsonObject Values)> { (type, fields) };
-        // All the entry's markers together get one allowance of shared components and size (the fields get their own).
-        var groups = new List<int> { 0 };
-        var expandedMarkers = new List<(JsonObject Marker, string Key, string Field, JsonObject Holder)>();
-        foreach (var marker in conflicts?.OfType<JsonObject>() ?? [])
-        {
-            if ((string?)marker["field"] is not { } fieldKey || type.FindField(fieldKey) is null)
-            {
-                continue;
-            }
-            foreach (var key in new[] { "base", "published", "theirs", "mine" })
-            {
-                if (marker[key] is not (JsonObject or JsonArray))
-                {
-                    continue;
-                }
-                var holder = new JsonObject { [fieldKey] = marker[key]!.DeepClone() };
-                targets.Add((type, holder));
-                groups.Add(1);
-                expandedMarkers.Add((marker, key, fieldKey, holder));
-            }
-        }
-        await ReferenceExpander.ExpandAllAsync(ctx.Schema, targets, StubLoader(ctx, entry.SiteId, readLocale),
-            new ExpandOptions(DropNotLive: false, ctx.AssetUrls) { RestrictedAssets = restricted }, ct, groups).ConfigureAwait(false);
-        foreach (var (marker, key, fieldKey, holder) in expandedMarkers)
-        {
-            marker[key] = holder[fieldKey]?.DeepClone();
-        }
-        foreach (var (key, value) in computed)
-        {
-            fields[key] = value?.DeepClone();
-        }
-        var withheld = Withhold(ctx.Actor, type, fields);
+        var (built, withheld) = await CompleteFieldsAsync(ctx, loaded, locale, fields, conflicts, null, ct).ConfigureAwait(false);
 
         // The part a locale read reports timestamps and the version of: the variant for a type with variants.
         var main = type.HasVariants ? loaded.Variant(readLocale) : loaded.Invariant;
@@ -755,9 +730,72 @@ internal static partial class EntryLoader
                 PublishUntilFailed = TreeCycles.Shown(ctx.Actor, loaded.PartsFor(readLocale).Select(p => p.Part.PublishUntilFailure).FirstOrDefault(f => f is not null)),
                 PublishUntilChanged = loaded.PartsFor(readLocale).Any(p => p.PublishUntilChanged) ? true : null,
             },
-            Fields = fields,
+            Fields = built,
             Withheld = withheld,
         };
+    }
+
+    /// <summary>
+    /// Completes an entry's field values the way <c>entries.get</c> returns them: computed values, references expanded to
+    /// stubs (and the conflict markers, when given), and the fields the actor may not read withheld. Mutates
+    /// <paramref name="fields"/> and returns it; <paramref name="references"/> replaces the default loader (a page of
+    /// entries shares one that reads its references in bulk).
+    /// </summary>
+    internal static async ValueTask<(JsonObject Fields, IReadOnlyList<string>? Withheld)> CompleteFieldsAsync(
+        OperationContext ctx, LoadedEntry loaded, string? locale, JsonObject fields, JsonArray? conflicts, ReferenceExpander.Loader? references, CancellationToken ct)
+    {
+        var type = loaded.Type;
+        var entry = loaded.Entry;
+        var readLocale = locale ?? DefaultLocale(ctx.Schema, entry.SiteId);
+        var computed = new JsonObject();
+        if (type.Computed.Count > 0)
+        {
+            var source = (JsonObject)fields.DeepClone();
+            ComputedValues.AddDraft(ctx.Registry, type, source);
+            foreach (var c in type.Computed)
+            {
+                computed[c.Key] = source[c.Key]?.DeepClone();
+            }
+        }
+        // An authoring reader sees every asset, so a restricted one's stub carries a signed URL (M20-C).
+        var restricted = ctx.AssetUrls is not null && ctx.AssetServer is { } server ? await server.RestrictedSignerAsync(ct).ConfigureAwait(false) : null;
+        // The entry's own references and those in its conflict markers are expanded together: one lookup per level of
+        // shared components, however many markers there are. Markers are copies (a view of what is stored), expanded for
+        // the reader only.
+        var targets = new List<(IFieldSet Set, JsonObject Values)> { (type, fields) };
+        // All the entry's markers together get one allowance of shared components and size (the fields get their own).
+        var groups = new List<int> { 0 };
+        var expandedMarkers = new List<(JsonObject Marker, string Key, string Field, JsonObject Holder)>();
+        foreach (var marker in conflicts?.OfType<JsonObject>() ?? [])
+        {
+            if ((string?)marker["field"] is not { } fieldKey || type.FindField(fieldKey) is null)
+            {
+                continue;
+            }
+            foreach (var key in new[] { "base", "published", "theirs", "mine" })
+            {
+                if (marker[key] is not (JsonObject or JsonArray))
+                {
+                    continue;
+                }
+                var holder = new JsonObject { [fieldKey] = marker[key]!.DeepClone() };
+                targets.Add((type, holder));
+                groups.Add(1);
+                expandedMarkers.Add((marker, key, fieldKey, holder));
+            }
+        }
+        await ReferenceExpander.ExpandAllAsync(ctx.Schema, targets, references ?? StubLoader(ctx, entry.SiteId, readLocale),
+            new ExpandOptions(DropNotLive: false, ctx.AssetUrls) { RestrictedAssets = restricted }, ct, groups).ConfigureAwait(false);
+        foreach (var (marker, key, fieldKey, holder) in expandedMarkers)
+        {
+            marker[key] = holder[fieldKey]?.DeepClone();
+        }
+        foreach (var (key, value) in computed)
+        {
+            fields[key] = value?.DeepClone();
+        }
+        var withheld = Withhold(ctx.Actor, type, fields);
+        return (fields, withheld);
     }
 
     private static EntryView StepView(EntryRow entry, string? locale) => new()
