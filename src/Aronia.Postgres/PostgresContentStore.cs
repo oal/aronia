@@ -461,7 +461,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         }
         var rows = await ListAsync(
             """
-            SELECT e.id, e.type,
+            SELECT e.id, e.type, e.site_id, e.created_in,
                    coalesce(array_agg(DISTINCT v.locale ORDER BY v.locale) FILTER (WHERE v.locale IS NOT NULL), '{}')
             FROM entries e
             LEFT JOIN (
@@ -472,9 +472,9 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
                 WHERE d.entry_id = ANY($1) AND d.locale <> '' AND (d.changeset_id IS NULL OR d.changeset_id = $2)
             ) v ON v.entry_id = e.id
             WHERE e.id = ANY($1) AND e.lifecycle = 'active'
-            GROUP BY e.id, e.type
+            GROUP BY e.id, e.type, e.site_id, e.created_in
             """,
-            r => new EntryVariantsRow(r.GetGuid(0), r.GetString(1), r.GetFieldValue<string[]>(2)), ct, Sql.UuidArray(ids), Sql.Uuid(layer)).ConfigureAwait(false);
+            r => new EntryVariantsRow(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetUuid(3), r.GetFieldValue<string[]>(4)), ct, Sql.UuidArray(ids), Sql.Uuid(layer)).ConfigureAwait(false);
         return rows.ToDictionary(r => r.EntryId);
     }
 

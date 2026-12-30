@@ -220,11 +220,12 @@ internal sealed class FutureState
     }
 
     /// <summary>
-    /// A target's type and the locales it has a variant in, as this state leaves it: the stored variants (a published
-    /// variant, a shared draft, or a draft in the layer) plus variants the state adds (an earlier scheduled changeset
-    /// publishing one, or this publish adding one). Null when the target is missing or deleted.
+    /// A target's type, site, creating changeset and the locales it has a variant in, as this state leaves it: the
+    /// stored variants (a published variant, a shared draft, or a draft in the layer) plus variants the state adds (an
+    /// earlier scheduled changeset publishing one, or this publish adding one) or that it took down after publishing.
+    /// Null when the target is missing or deleted.
     /// </summary>
-    public (string Type, IReadOnlyCollection<string> Locales)? TargetVariants(Guid id, Guid? layer)
+    public (string Type, string? SiteId, Guid? CreatedIn, IReadOnlyCollection<string> Locales)? TargetVariants(Guid id, Guid? layer)
     {
         _stored.EntryVariants.TryGetValue((id, layer), out var stored);
         if (_entries.TryGetValue(id, out var after))
@@ -236,14 +237,14 @@ internal sealed class FutureState
             var locales = new HashSet<string>(stored?.Locales ?? [], StringComparer.Ordinal);
             foreach (var (locale, part) in after.Variants)
             {
-                if (part.Exists || part.SharedDraft is not null)
+                if (part.Exists || part.SharedDraft is not null || part.LastPublished is not null)
                 {
                     locales.Add(locale);
                 }
             }
-            return (after.Type.Key, locales);
+            return (after.Type.Key, stored?.SiteId ?? after.Entry.SiteId, stored?.CreatedIn ?? after.Entry.CreatedIn, locales);
         }
-        return stored is null ? null : (EntryLoader.CurrentType(_ctx.Schema, stored.Type), stored.Locales);
+        return stored is null ? null : (EntryLoader.CurrentType(_ctx.Schema, stored.Type), stored.SiteId, stored.CreatedIn, stored.Locales);
     }
 
     public FutureState(OperationContext ctx)

@@ -387,7 +387,7 @@ public sealed record EntryHead(Guid Id, string Type, string? SiteId, string Life
 /// An active entry's type and the locale variants it has in a layer (<see cref="IContentStore.GetEntryVariantsAsync"/>):
 /// a published variant, a shared draft, or a draft in that changeset (none for the shared layer).
 /// </summary>
-public sealed record EntryVariantsRow(Guid EntryId, string Type, IReadOnlyList<string> Locales);
+public sealed record EntryVariantsRow(Guid EntryId, string Type, string? SiteId, Guid? CreatedIn, IReadOnlyList<string> Locales);
 
 /// <summary>
 /// A row of the reference index: one reference from a version (<see cref="FromVersionId"/>) or from a draft (the

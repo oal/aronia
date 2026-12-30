@@ -574,6 +574,180 @@ public sealed class TargetLanguageTests
     }
 
     [Fact]
+    public async Task A_marked_reference_in_a_retired_field_does_not_block_publishing()
+    {
+        EditedModel.Use(m => Mark(m, "article", "author"));
+        await using var host = await EditedModel.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author));
+        (await AddLocaleAsync(host, article, "nb", new JsonObject { ["slug"] = "hjem", ["heading"] = "Hjem" })).Expect(HttpStatusCode.Created);
+
+        EditedModel.Use(m =>
+        {
+            Mark(m, "article", "author");
+            EditedModel.Field(m, "article", "author")["retired"] = true;
+        });
+        await using var newer = await host.RestartAsync();
+        (await PublishAsync(newer, article)).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_marked_reference_in_a_component_under_a_retired_field_does_not_block_publishing()
+    {
+        EditedModel.Use(_ => { });
+        await using var host = await EditedModel.StartAsync();
+        var tag = await PublishedTagAsync(host);
+        JsonObject Inputs(string label) => new()
+        {
+            ["title"] = label,
+            ["inputs"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "formInput", ["key"] = "a",
+                ["fields"] = new JsonObject { ["label"] = label, ["tag"] = tag },
+            }),
+        };
+        var form = await Entries.CreateAsync(host, new JsonObject { ["type"] = "form", ["fields"] = Inputs("Form") });
+        (await PublishAsync(host, form)).Expect(HttpStatusCode.OK);
+        (await AddLocaleAsync(host, form, "nb", Inputs("Skjema"))).Expect(HttpStatusCode.Created);
+        (await PublishAsync(host, form)).Expect(HttpStatusCode.OK);
+
+        EditedModel.Use(m =>
+        {
+            Mark(m, "formInput", "tag");
+            EditedModel.Field(m, "form", "inputs")["retired"] = true;
+        });
+        await using var newer = await host.RestartAsync();
+        (await Cs.PatchAsync(newer, form, null, new JsonObject { ["summary"] = "Changed" }, "nb")).Expect(HttpStatusCode.OK);
+        (await PublishAsync(newer, form)).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_scheduled_changesets_variant_that_ends_before_a_later_changeset_still_counts()
+    {
+        EditedModel.Use(m => Mark(m, "article", "tags"));
+        await using var host = await EditedModel.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var tag = await PublishedTagAsync(host);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author, extra: new JsonObject { ["tags"] = new JsonArray(tag) }));
+        (await AddLocaleAsync(host, article, "nb", new JsonObject { ["slug"] = "hjem", ["heading"] = "Hjem" })).Expect(HttpStatusCode.Created);
+
+        var first = await Cs.CreateAsync(host, "Add the tag's nb variant");
+        (await AddLocaleAsync(host, tag, "nb", new JsonObject { ["label"] = "Stikkord" }, changeset: first)).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{tag}/publish-until", new JsonObject
+        {
+            ["publishUntil"] = host.Clock.GetUtcNow().AddMinutes(90).ToString("O"),
+            ["locales"] = new JsonArray("nb"),
+            ["changeset"] = first,
+        })).Expect(HttpStatusCode.OK);
+        var second = await Cs.CreateAsync(host, "Publish the page in nb and edit the tag");
+        (await host.Authoring.PostJson($"changesets/{second}/entries", new JsonObject { ["entry"] = article, ["from"] = "shared" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, tag, second, new JsonObject { ["label"] = "Stikkord Ny" }, "en")).Expect(HttpStatusCode.OK);
+
+        (await host.Authoring.PostJson($"changesets/{first}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{second}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(2).ToString("O") })).Expect(HttpStatusCode.OK);
+
+        var due = host.Services.GetRequiredService<DueWorkPublisher>();
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.True(await due.RunDueAsync(TestContext.Current.CancellationToken) > 0);
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.True(await due.RunDueAsync(TestContext.Current.CancellationToken) > 0);
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, second))["state"]);
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.published_documents WHERE entry_id = $1::uuid AND locale = 'nb'", article));
+    }
+
+    [Fact]
+    public async Task A_later_changeset_that_unpublishes_the_targets_variant_still_counts()
+    {
+        EditedModel.Use(m => Mark(m, "article", "tags"));
+        await using var host = await EditedModel.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var tag = await PublishedTagAsync(host);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author, extra: new JsonObject { ["tags"] = new JsonArray(tag) }));
+        (await AddLocaleAsync(host, article, "nb", new JsonObject { ["slug"] = "hjem", ["heading"] = "Hjem" })).Expect(HttpStatusCode.Created);
+
+        var first = await Cs.CreateAsync(host, "Add the tag's nb variant");
+        (await AddLocaleAsync(host, tag, "nb", new JsonObject { ["label"] = "Stikkord" }, changeset: first)).Expect(HttpStatusCode.Created);
+        var second = await Cs.CreateAsync(host, "Publish the page in nb and unpublish the tag's nb");
+        (await host.Authoring.PostJson($"changesets/{second}/entries", new JsonObject { ["entry"] = article, ["from"] = "shared" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{tag}/unpublish", new JsonObject { ["changeset"] = second, ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+
+        (await host.Authoring.PostJson($"changesets/{first}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{second}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(2).ToString("O") })).Expect(HttpStatusCode.OK);
+
+        var due = host.Services.GetRequiredService<DueWorkPublisher>();
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.True(await due.RunDueAsync(TestContext.Current.CancellationToken) > 0);
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.True(await due.RunDueAsync(TestContext.Current.CancellationToken) > 0);
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, second))["state"]);
+        Assert.Equal(0, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1::uuid AND locale = 'nb' AND published_version_id IS NOT NULL", tag));
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.published_documents WHERE entry_id = $1::uuid AND locale = 'nb'", article));
+    }
+
+    [Fact]
+    public async Task A_target_in_a_site_without_the_language_has_no_add_locale_fix()
+    {
+        EditedModel.Use(m =>
+        {
+            var badge = RefField("badge");
+            SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(badge);
+        });
+        await using var host = await EditedModel.StartAsync();
+        var tag = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "tag", ["site"] = "main",
+            ["fields"] = new JsonObject { ["label"] = "Guides" },
+        });
+        var hero = await Entries.CreateAsync(host, new JsonObject
+        {
+            ["type"] = "hero", ["locale"] = "nb",
+            ["fields"] = new JsonObject { ["headline"] = "Helten", ["badge"] = tag },
+        });
+        var problem = (await PublishAsync(host, hero)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "targetLanguageMissing");
+        Assert.Null(problem["fix"]);
+        var hint = (string?)problem["hint"];
+        Assert.Contains("main", hint, StringComparison.Ordinal);
+        Assert.Contains("nb", hint, StringComparison.Ordinal);
+        Assert.Contains("another entry", hint, StringComparison.Ordinal);
+        Assert.DoesNotContain("entries.addLocale", hint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_fix_for_a_target_created_in_the_changeset_adds_the_locale_in_that_changeset()
+    {
+        EditedModel.Use(m => Mark(m, "article", "tags"));
+        await using var host = await EditedModel.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var changeset = await Cs.CreateAsync(host, "Create the target and the page");
+        var tag = await Entries.CreateAsync(host, new JsonObject
+        {
+            ["type"] = "tag", ["changeset"] = changeset,
+            ["fields"] = new JsonObject { ["label"] = "Guides" },
+        });
+        await Entries.CreateAsync(host, new JsonObject
+        {
+            ["type"] = "article", ["site"] = "docs", ["locale"] = "nb", ["changeset"] = changeset,
+            ["fields"] = new JsonObject
+            {
+                ["slug"] = "hjem", ["heading"] = "Hjem", ["publishedOn"] = "2027-03-01",
+                ["author"] = author, ["tags"] = new JsonArray(tag),
+            },
+        });
+
+        var problem = Problem(await host.Authoring.PostJson($"changesets/{changeset}/publish"), ("/fields/tags/0", "nb", tag));
+        var fix = problem["fix"]!.AsObject();
+        var input = fix["input"]!.AsObject();
+        Assert.Equal("entries.addLocale", (string?)fix["operation"]);
+        Assert.Equal(changeset, (string?)input["changeset"]);
+        (await host.Authoring.PostJson($"entries/{input["entry"]}/locales", input.DeepClone())).Expect(HttpStatusCode.Created);
+        (await Cs.PatchAsync(host, tag, changeset, new JsonObject { ["label"] = "Stikkord" }, "nb")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public void An_older_manifest_without_the_member_is_still_read()
     {
         var manifest = JsonNode.Parse(TestModel.TestModel.ManifestJson)!.AsObject();

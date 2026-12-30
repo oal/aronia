@@ -261,7 +261,7 @@ public static class ValueWalker
                 yield return new ReferenceOccurrence(target.Id, target.Type, site.Path, site.Pointer,
                     field.Kind == FieldKind.Asset ? ReferenceKind.Asset : ReferenceKind.Ref, site.Required)
                 {
-                    RequiresTargetLanguage = field.RequiresTargetLanguage,
+                    RequiresTargetLanguage = field.RequiresTargetLanguage && !site.Retired,
                 };
                 break;
             case FieldKind.Refs when site.Value is JsonArray items:
@@ -271,7 +271,7 @@ public static class ValueWalker
                     {
                         yield return new ReferenceOccurrence(item.Id, item.Type, site.Path, $"{site.Pointer}/{i}", ReferenceKind.Ref, site.Required)
                         {
-                            RequiresTargetLanguage = field.RequiresTargetLanguage,
+                            RequiresTargetLanguage = field.RequiresTargetLanguage && !site.Retired,
                         };
                     }
                 }

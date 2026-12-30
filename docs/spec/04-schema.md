@@ -363,8 +363,7 @@ tables. Dedicated taxonomy and navigation tables would be a second model to main
 
 ## Validation
 
-The core enforces them everywhere; 1 and 2 are built, 3 is not
-([12](12-roadmap.md#after-v1)).
+The core enforces them everywhere ([12](12-roadmap.md#after-v1)).
 
 1. **Declarative attributes:**
    - `[MaxLength]`, `[MinLength]`, `[Range]`, `[Pattern]`, `[MaxItems]`;
@@ -372,9 +371,8 @@ The core enforces them everywhere; 1 and 2 are built, 3 is not
    - the tree rules (`[ChildTypes<…>]`, `[ParentTypes<…>]`, `[LeafPage]`) and `[AllowedIn<…>]` (which sites);
    - `[RequiresTargetLanguage]` ([03](03-content-model.md#references));
    - the nullability rules above.
-2. **Type validators:** `IValidator<Article>`, registered with `cms.AddValidator<TEntry, TValidator>()` and resolved
-   from a DI scope per publish validation. A check runs synchronously in the publish's transaction, without a
-   database session, on typed live values after the core's checks: per live language, or once with
+2. **Type validators:** `IValidator<Article>`, registered with `cms.AddValidator<TEntry, TValidator>()`. A check runs
+   synchronously in the publish's transaction on typed live values after the core's checks: per live language, or once with
    `ValidationContext.Locale` null without localized fields. Cancellation stops it. Problems have a pointer (else
    `/entry`), a `LocalizedText` title, optional detail and hint, reason `checkFailed`, entry and language (none without
    variants); invariant pointers (the invariant part or an `[Invariant]` item field) have no language and later
@@ -395,7 +393,7 @@ The core enforces them everywhere; 1 and 2 are built, 3 is not
 Until layer 3 is built, rules that span entries go in a module operation
 ([06](06-api.md#the-operation-catalog), [10](10-platform.md#modules)); other writes can skip it.
 
-Validation problems (`path`, `code`, `message`, `severity`) are the same in every surface; no admin JavaScript.
+Validation problems (`path`, `code`, `message`, `severity`) are the same in every surface. There is no admin-authored JavaScript validation: an embedded script engine is a lasting risk to security and availability.
 
 ### Editor and query metadata
 
