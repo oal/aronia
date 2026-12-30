@@ -105,6 +105,71 @@ public static class ValueWalker
     }
 
     /// <summary>
+    /// Every field and the object holding it, without the sites and path strings <see cref="Fields"/> builds: for
+    /// callers that only read field kinds and values.
+    /// </summary>
+    internal static IEnumerable<(FieldSchema Field, JsonObject Parent)> Values(ContentSchema schema, IFieldSet set, JsonObject values)
+    {
+        foreach (var field in set.Fields)
+        {
+            yield return (field, values);
+            switch (field.Kind)
+            {
+                case FieldKind.Objects when values[field.Key] is JsonArray objects && field.Object is { } itemSchema:
+                    for (var i = 0; i < objects.Count; i++)
+                    {
+                        if (objects[i] is JsonObject item && item["fields"] is JsonObject itemFields)
+                        {
+                            foreach (var pair in Values(schema, itemSchema, itemFields))
+                            {
+                                yield return pair;
+                            }
+                        }
+                    }
+                    break;
+                case FieldKind.Object when values[field.Key] is JsonObject obj && field.Object is { } objectSchema:
+                    foreach (var pair in Values(schema, objectSchema, obj))
+                    {
+                        yield return pair;
+                    }
+                    break;
+                case FieldKind.Component when values[field.Key] is JsonObject item:
+                    foreach (var pair in ComponentValues(schema, item))
+                    {
+                        yield return pair;
+                    }
+                    break;
+                case FieldKind.Components when values[field.Key] is JsonArray items:
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (items[i] is JsonObject item)
+                        {
+                            foreach (var pair in ComponentValues(schema, item))
+                            {
+                                yield return pair;
+                            }
+                        }
+                    }
+                    break;
+                case FieldKind.RichText when field.Components.Count > 0 && values[field.Key] is JsonObject doc:
+                    foreach (var (attrs, _, _) in RichTextComponents(doc, ""))
+                    {
+                        foreach (var pair in ComponentValues(schema, attrs))
+                        {
+                            yield return pair;
+                        }
+                    }
+                    break;
+            }
+        }
+    }
+
+    private static IEnumerable<(FieldSchema Field, JsonObject Parent)> ComponentValues(ContentSchema schema, JsonObject item) =>
+        item["fields"] is JsonObject fields && (string?)(item["componentType"] ?? item["type"]) is { } typeKey && schema.FindType(typeKey) is { } type
+            ? Values(schema, type, fields)
+            : [];
+
+    /// <summary>
     /// The component nodes at the top level of a rich-text document: each node's <c>attrs</c> (<c>key</c>,
     /// <c>componentType</c>, <c>fields</c>), its pointer, and its position.
     /// </summary>

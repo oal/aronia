@@ -273,6 +273,24 @@ public sealed class ValueTests
     }
 
     [Fact]
+    public void The_value_walk_visits_the_same_fields_and_holders_as_the_site_walk()
+    {
+        var values = Page.CreateDefaults();
+        values["author"] = new JsonObject { ["id"] = Id, ["type"] = "author" };
+        values["seo"] = JsonNode.Parse("""{ "title": "T", "noIndex": false }""");
+        values["sections"] = JsonNode.Parse($$"""[ { "key": "a1", "type": "hero", "fields": { "headline": "x", "image": { "id": "{{Id}}" } } }, { "key": "s1", "type": "faq", "fields": { "items": [ { "type": "faq", "fields": { "items": [] } } ] } } ]""");
+        values["content"] = JsonNode.Parse("""{ "type": "doc", "content": [ { "type": "component", "attrs": { "componentType": "callout", "fields": { "tone": "tip", "count": 1, "text": { "type": "doc", "content": [] } } } } ] }""");
+        var sites = ValueWalker.Fields(Schema, Page, values).Select(s => (Key: s.Field.Key, s.Parent)).ToList();
+        var walked = ValueWalker.Values(Schema, Page, values).ToList();
+        Assert.Equal(sites.Count, walked.Count);
+        for (var i = 0; i < sites.Count; i++)
+        {
+            Assert.Equal(sites[i].Key, walked[i].Field.Key);
+            Assert.Same(sites[i].Parent, walked[i].Parent);
+        }
+    }
+
+    [Fact]
     public void References_are_found_with_their_paths_and_whether_they_are_required()
     {
         var values = Page.CreateDefaults();

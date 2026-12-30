@@ -320,9 +320,9 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             }
             foreach (var node in group.Where(n => !n.Lent && HasNothingToExpand(n.Hit.DocumentJson)))
             {
-                foreach (var site in ValueWalker.Fields(Schema, node.Type!, node.Fields))
+                foreach (var (field, parent) in ValueWalker.Values(Schema, node.Type!, node.Fields))
                 {
-                    if (site.Field.Kind == FieldKind.RichText && site.Value is JsonObject doc)
+                    if (field.Kind == FieldKind.RichText && parent[field.Key] is JsonObject doc)
                     {
                         plain.Add(doc);
                     }
