@@ -59,6 +59,6 @@
   entries, parts, drafts, versions or documents must reach that bookkeeping (go through the store's write paths); the
   property suite's `FindKeysSql` invariant fails otherwise. `EntryFindBenchmark` (`ARONIA_PERF=1`) measures it.
 - **Whoever chooses a sort key takes `LockPlacementAsync` under the parent first**, every placement goes through `SiblingPlacer`, and a new way to create, move, unplace
-  or re-key a page writes its drafted place (`SetDraftPlaceAsync`). A new way to place or publish a tree page keeps `effective_visibility` in step. The whole rules are
+  or re-key a page writes its drafted place (`SetDraftPlaceAsync`). A new way to place or publish a tree page keeps `effective_visibility` in step. The rules are
   in the tree and visibility notes of [Query](../../Query/AGENTS.md).
 - Matched-list keys settle in `MatchedLists.KeySettlement` (`Drafts.Prepare`); carry pairs by key across the field and `FindLostTexts` compares losses. `MatchedWrites.Context` seeds variants and plans carries; `CarryPlan.SaveAsync` saves via `DraftCompletion`. `MatchedLists.Restore` puts added nodes in their container; discarding a language aligns it with `Carry`. Field ops mint keys only for inserted keyless components or objects; non-text and free-form JSON get none.

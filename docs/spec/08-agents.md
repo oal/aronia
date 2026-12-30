@@ -1274,8 +1274,7 @@ Description = …)]` on an operation record puts `mcpTool: { name, title, descri
 ### Stdio MCP for coding agents
 
 `aronia mcp` serves the same tools over stdio, using the CLI's sign-in and environment. It adds developer tools such
-as `schema_status`, `schema_plan` and `codegen`. Coding agents that prefer MCP to shelling out get the same
-contract.
+as `schema_status`, `schema_plan` and `codegen`.
 
 JSON-RPC 2.0 over stdio, one message per line (`initialize`, `ping`, `tools/list`, `tools/call`,
 `notifications/cancelled`, which stops the request's work and sends no response for it, and `elicitation/create` sent
