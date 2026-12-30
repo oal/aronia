@@ -481,7 +481,8 @@ export async function tour({ browser, host, storageState, out, review, open }) {
         await page.getByTestId("entry-editor").waitFor({ timeout: 15_000 });
         if (variant.device !== "phone") await page.getByTestId("today-section-waiting").waitFor({ timeout: 15_000 });
       } else if (name === "review") await page.getByTestId("review-panel").locator(".review-valid").or(page.getByTestId("review-open-panel")).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
-      else await page.getByText(ready[name][lang], { exact: false }).first().waitFor({ timeout: 15_000 });
+      // (The panel may have the same words in a tab that is hidden.)
+      else await page.getByText(ready[name][lang], { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
       if (name === "tree" || name === "treecs") {
         // The front page opened, so the shot shows its pages (the tree remembers nothing between visits).
         const root = stageTree(page).locator('[role="row"]').first();
