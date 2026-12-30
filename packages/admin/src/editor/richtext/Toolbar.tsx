@@ -46,7 +46,7 @@ export interface ToolbarProps {
   toolbarRef: RefObject<HTMLDivElement | null>;
   onLink: () => void;
   onInsertComponent: (type: string) => void;
-  /** The field a picture goes in, as the text takes none, and the way there; null where the entry has none. */
+  /** The field a picture goes in, as the text takes none, and the way there; null where the entry has none. Named in Insert, where the text has one. */
   picture?: { label: string; go: () => void } | null;
   /** What stands between the tools and undo. */
   aside?: ReactNode;
@@ -99,7 +99,7 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
     toggle("redo", "redo", "rt.redo", false, s.canRedo, () => editor.chain().focus().redo().run(), "Mod-Shift-Z"),
   ];
   const headings = n.has("heading");
-  const inserts = allowed.components.length > 0 || n.has("table") || n.has("horizontalRule") || picture !== null;
+  const inserts = allowed.components.length > 0 || n.has("table") || n.has("horizontalRule");
   for (const g of [markGroup, blockGroup]) if (g.length > 0) groups.push(g);
 
   // The roving stop: the tool last used or focused while it is enabled, else the first enabled one.
@@ -241,7 +241,7 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
                 ) : null}
                 {picture !== null ? (
                   <>
-                    {allowed.components.length > 0 || n.has("table") || n.has("horizontalRule") ? <Separator className="menu-separator" /> : null}
+                    <Separator className="menu-separator" />
                     <MenuItem id="picture" className="menu-item" textValue={t("rt.insert.picture")}>
                       <span className="menu-item-text">
                         <span>{t("rt.insert.picture")}</span>

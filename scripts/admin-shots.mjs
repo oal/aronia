@@ -9516,6 +9516,18 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   if (/[0-9a-f]{8}-[0-9a-f]{4}/.test(await versions.innerText())) fail("History shows a changeset's code");
   await check(i, ingrid.errors, "History with a changeset", { strict: true });
   await shoot(i, "history-changeset-en-light-desktop");
+  // On a phone the words before the changeset's name keep their space.
+  const small = await open({ device: "phone", storageState: await ingrid.context.storageState() });
+  await small.page.goto(i.url());
+  await openDrawer(small.page);
+  await small.page.getByTestId("editor-drawer").getByRole("tab", { name: "History" }).click();
+  const named = small.page.getByTestId("history-changeset").first();
+  await seen(named, "History names no changeset on a phone");
+  const words = await named.evaluate((link) => link.parentElement.innerText);
+  if (!/ When we are open/.test(words)) fail(`History on a phone runs the words and the changeset's name together: ${JSON.stringify(words)}`);
+  await check(small.page, small.errors, "History with a changeset on a phone", { strict: true });
+  await shoot(small.page, "history-changeset-en-light-phone");
+  await small.context.close();
   await i.getByTestId("editor-drawer").getByRole("tab", { name: "Fields" }).click();
   await i.getByTestId("editor-publish").and(i.locator(":enabled")).click({ timeout: 15_000 });
   await dialog.waitFor({ timeout: 10_000 });

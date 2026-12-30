@@ -968,6 +968,8 @@ describe("the rich-text editor", () => {
     it("points to the entry's picture field from Insert too", async () => {
       await open(host({ manifest: withPictures(true, false) }));
       act(() => editorOf("body").editor.commands.focus());
+      // A text with nothing else to insert gets no Insert for it.
+      expect(within(toolbarOf(/Note/)).queryByRole("button", { name: /^Insert/ })).toBeNull();
       const menu = async () => {
         fireEvent.click(within(toolbarOf(/Text/)).getByRole("button", { name: /^Insert/ }));
         return screen.findByRole("menu", { name: /Insert/ });
