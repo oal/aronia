@@ -113,6 +113,10 @@ internal sealed partial class SqliteContentStore
             {
                 conditions.Add($"({row}.site_id IS NULL OR {row}.site_id IN (SELECT value FROM json_each({Param(Sql.TextArray(readable))})))");
             }
+            if (query.Under is not null)
+            {
+                conditions.Add($"{(row == "e" ? "e.id" : $"{row}.entry_id")} IN (SELECT u.entry_id FROM under u)");
+            }
             if (query.PublishUntilFailed is { } failed)
             {
                 conditions.Add($"{(failed ? "" : "NOT ")}EXISTS (SELECT 1 FROM parts fp WHERE fp.entry_id = {row}.entry_id AND fp.publish_until IS NOT NULL AND fp.publish_until_failure IS NOT NULL)");
@@ -220,6 +224,30 @@ internal sealed partial class SqliteContentStore
                   AND {Entry("k")} AND {rows} AND {Scheduled("k.entry_id")} AND {edited} AND {Titled("k.entry_id", null)} AND {HasMediaType("k.entry_id")} AND {Position(column, "k.entry_id")}
                 ORDER BY {column} {direction} NULLS LAST, k.entry_id {direction} LIMIT {limit})
             """;
+        // The pages right under one in the layer: GetTreeChildrenAsync's ranges, with a changeset's creates and moves where they
+        // put them (a move over a create), as sites.tree reads both.
+        var ofParent = "";
+        if (query.Under is { } under)
+        {
+            var (parent, inSite) = (Param(Sql.Uuid(under.Parent)), Param(Sql.Text(under.Site)));
+            string Elsewhere(string id) => changeset is null ? "" : $" AND {id} NOT IN (SELECT m.entry_id FROM placed m)";
+            ofParent = $"""
+                {(changeset is null ? "" : $"""
+                placed AS MATERIALIZED (
+                    SELECT ch.entry_id, ch.payload ->> 'parent' AS parent FROM changes ch
+                    WHERE ch.changeset_id = {changeset} AND (ch.kind = 'move' OR (ch.kind = 'create'
+                      AND NOT EXISTS (SELECT 1 FROM changes mv WHERE mv.changeset_id = ch.changeset_id AND mv.entry_id = ch.entry_id AND mv.kind = 'move')))
+                ),
+                """)}
+                under AS MATERIALIZED (
+                    SELECT p.entry_id FROM placements p WHERE p.site_id = {inSite} AND p.parent_id = {parent}{Elsewhere("p.entry_id")}
+                    UNION
+                    SELECT k.entry_id FROM entry_find_keys k
+                    WHERE k.site_id = {inSite} AND k.tree_parent = {parent} AND k.lifecycle = 'active'{Elsewhere("k.entry_id")}
+                    {(changeset is null ? "" : $"UNION SELECT m.entry_id FROM placed m WHERE m.parent = {parent}")}
+                ),
+                """;
+        }
         var with = "";
         if (changeset is not null)
         {
@@ -237,6 +265,7 @@ internal sealed partial class SqliteContentStore
         return await ListAsync(
             $"""
             WITH {ofScheduled}
+            {ofParent}
             {with}
             page AS ({page})
             SELECT e.id, e.created_at, coalesce(({LastEdit("at")}), e.created_at), coalesce(({LastEdit("by")}), e.created_by),

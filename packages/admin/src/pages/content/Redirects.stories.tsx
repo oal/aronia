@@ -3,21 +3,24 @@ import { changesets } from "../../../testing/fixtures.js";
 import { redirectsHost } from "../../../testing/redirectFixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import type { AddressCheck } from "../../model/redirects.js";
+import { Frame } from "../../components/Shell.js";
 import { AddressTrace } from "./AddressTrace.js";
 import { useContentModel } from "./ContentLayout.js";
+import type { ListSearch } from "./EntryList.js";
 import { RedirectForm } from "./RedirectForm.js";
 import { Redirects } from "./Redirects.js";
-import type { TypeListSearch } from "./TypeList.js";
 
-function View({ search }: { search: TypeListSearch }) {
+function View({ search }: { search: ListSearch }) {
   return (
     <StoryRouter path="/content/types/redirect">
-      <ViewOf search={search} />
+      <Frame>
+        <ViewOf search={search} />
+      </Frame>
     </StoryRouter>
   );
 }
 
-function ViewOf({ search }: { search: TypeListSearch }) {
+function ViewOf({ search }: { search: ListSearch }) {
   const { model } = useContentModel();
   const type = model?.types.get("redirect");
   return model && type ? <Redirects model={model} type={type} site="main" search={search} /> : null;
@@ -38,7 +41,7 @@ const meta = {
   title: "Content/Redirects",
   component: View,
   args: { search: {} },
-  parameters: { fakeHost: redirectsHost() },
+  parameters: { layout: "fullscreen", fakeHost: redirectsHost() },
 } satisfies Meta<typeof View>;
 
 export default meta;
@@ -53,6 +56,9 @@ export const Searched: Story = { args: { search: { q: "garden" } } };
 export const FromMovedPages: Story = { args: { search: { origin: "moved" } } };
 
 export const Deleted: Story = { args: { search: { deleted: true } } };
+
+/** On a phone the list comes first, with Filters for the search. */
+export const OnPhone: Story = { globals: { viewport: { value: "mobile2", isRotated: false } } };
 
 export const None: Story = { parameters: { fakeHost: redirectsHost({ noRedirects: true }) } };
 

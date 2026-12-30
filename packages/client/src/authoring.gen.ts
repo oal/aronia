@@ -4001,6 +4001,7 @@ export interface EntriesEventsResult {
 export interface EntriesFindInput {
   type?: string[] | null;
   site?: string | null;
+  parent?: string | null;
   q?: string | null;
   locale?: string | null;
   changeset?: string | null;
@@ -9053,7 +9054,7 @@ export interface AuthoringOperations {
   "entries.duplicate": { input: EntriesDuplicateInput; result: EntriesDuplicateResult };
   /** An entry's events, newest first, a page at a time: what happened to it (created, drafts saved, published, moved, discarded, …) and to the changesets that changed it, with who did it (and their display name) and when. Other events naming it need audit.read, unless they are your own. */
   "entries.events": { input: EntriesEventsInput; result: EntriesEventsResult };
-  /** Find entries as the Authoring API sees them (drafts included): by type and site, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get. */
+  /** Find entries as the Authoring API sees them (drafts included): by type and site, the page they are right under, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get. */
   "entries.find": { input: EntriesFindInput; result: EntriesFindResult };
   /** Read an entry as the Authoring API sees it in a locale: the invariant part and the locale's variant, each a shared draft's changed fields over the published version. References come back as stubs. */
   "entries.get": { input: EntriesGetInput; result: EntriesGetResult };

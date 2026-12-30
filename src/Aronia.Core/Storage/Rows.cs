@@ -597,6 +597,12 @@ public sealed record EntryFindQuery(Guid? Changeset, int Limit)
     /// <summary>Only entries whose end-time takedown failed (true), or only those whose takedown hasn't failed (false).</summary>
     public bool? PublishUntilFailed { get; init; }
 
+    /// <summary>
+    /// Only the pages right under this page of this site, where the layer has them, as <c>sites.tree</c> does: placed or drafted there,
+    /// and with <see cref="Changeset"/> where its creates and moves put them.
+    /// </summary>
+    public (string Site, Guid Parent)? Under { get; init; }
+
     /// <summary><c>createdAt</c>, <c>updatedAt</c> (the last edit) or <c>title</c>.</summary>
     public string Sort { get; init; } = EntrySorts.CreatedAt;
 

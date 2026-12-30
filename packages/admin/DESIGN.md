@@ -430,6 +430,14 @@ by the text, `spark` among them.
 - **The foot** (`.tree-foot`) sticks to the lower edge of what scrolls. It holds a notice (a refused move, a move recorded in a new
   changeset) with Close, at most 40 % of the window high, and the line of help (`.tree-help`) while a page is cut or dragged.
 
+### A list's filters (`ListPanel`)
+In the Site tab under Find, in the place of the pages: the way back to them in `--accent`, the list's name (`--text-lg`), then its filters 16 px apart with their labels above.
+
+- **The main filter** (`PanelChoice`) has every choice in sight as 36 px rows (44 px under a finger). The chosen one is on `--accent-soft`, 600, with a check mark: the full
+  `--accent-solid` is for what is on the stage. The other filters are selects and check boxes as wide as the panel.
+- **Under them** is how many the list shows, a live region, and Clear filters while one is set.
+- **Over the page**, Show the list sticks to the panel's foot. On the stage, a secondary **Filters** button with the number set shows whenever the panel doesn't have them.
+
 ### Inputs / Fields
 - **Style:** 40 px, 6 px, 1 px `--control-border`, white, 16 px text; label 15 px/600 above, description in `--text-2`,
   a red `*` after a required field's label and a 16 px grey globe after a shared (invariant) one's, explained by

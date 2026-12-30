@@ -52,8 +52,8 @@ and the person's menu with [Settings](#settings) and Sign out.
   Site, or on Today when the first address is `/admin`. What is kept names no content, so signing out leaves it.
 - **A tab out of sight is kept**, scrolled to where it was. It takes no focus, says nothing and reads nothing, except the number of
   reviews.
-- **A page can lend a tab its content** while it shows. A review puts its entries there. The person's own choice of tab isn't forgotten,
-  and the assistant is never pushed away.
+- **A page can lend a tab its content** while it shows: a review its entries, a list its filters. The person's own choice of tab isn't
+  forgotten, and the assistant is never pushed away.
 
 **The bar**, from the left: the button for the panel, the address as steps, the modes, the save state, the
 [Edits go to](#where-edits-go) switch and the main action. There is at most one main action. The panel's button always shows how many reviews wait,
@@ -638,7 +638,7 @@ A person picks content in the panel's **Site** tab, and it opens on the stage.
 - **The open page is marked and brought into view**, whichever way it was opened, and the pages above it open. That never happens under a
   person who is on another row, drags or has a menu open. A page the person folded stays folded, and says that the open page is under it.
 - **A long level** shows its first 40 pages, those with edits and the open one, and a last row with the number of them all (`sites.tree`'s `count`). It
-  opens the whole level on the stage. While some of the level isn't read, a line says that pages further down may have edits.
+  opens the level [as a list](#lists). While some of it isn't read, a line says that pages further down may have edits.
 - **What is read follows what is open**, never the site's size. Levels page and expand lazily ([06](06-api.md#trees)).
 - **Organise** opens the same tree on the stage (`/admin/content`), with columns for languages, whether the page is on the site and who has it open. It has room for
   moves over a whole site, and holds the deleted pages.
@@ -660,12 +660,17 @@ address begins at that page through the site's settings (articles under the jour
 **Unpublish, delete, restore and duplicate** show their dry run first: the side effects, the warnings, how much the page was read, and how many unpublished pages under a
 deleted one the tree would hide.
 
-**Lists for each type** (`entries.find`) have the title, the status in each language, who edited last and when, and who has the entry open. They sort by title or last
-edit, and filter by status, language, who edited and deleted. The filters are in the address.
+### Lists
 
-- **The title order follows the language's alphabet**, as `entries.find` does ([plan](../plans/sorting.md)). With a locale chosen it is that locale's rules for types with variants
-  and the entry's default locale's for the others. Without one it is each entry's title in the language it is shown in. Untitled entries come last both ways.
-- The tree keeps its recorded order, the library shows the newest edit first, and Find and the pickers use search rank or the last edit.
+A type's entries and one long level of the tree (`/admin/content?under=<page>`) are the same list on the stage (`entries.find`): the title, the status in each language, who
+edited last and when, and who has the entry open.
+
+- **The filters are in the panel**, under Find in the place of the site's pages, which are one press away. They are a search in titles, status, language, who edited and the sort,
+  with deleted for a type and the type for a level. They are in the address, so Back, a reload and a link keep them.
+- **The main action**, New, is in the bar.
+- **Below 1180 px the list comes first**, with **Filters** over it and the number that are set. The panel then has **Show the list**.
+- **A level's order** is the tree's. **Change the order** shows it as a tree to move pages in.
+- **The title order follows the language's alphabet**, as `entries.find` does ([06](06-api.md#finding-entries)).
 - **Singletons and menus** open their entry directly (`entries.singleton`). A singleton not made yet is made when it is opened, by a person who may.
 
 ### Redirects
@@ -673,7 +678,7 @@ edit, and filter by status, language, who edited and deleted. The filters are in
 The list of a type with `redirects` shows a site's redirects from `redirects.list` ([06](06-api.md#redirects)): those people made and, read-only, those that moved pages
 left. What an address does, what may be made and what may be published are the core's answers. The view has no rule about redirects.
 
-- **One search box** filters by address and target. What reads as an address is also looked up with `redirects.check`: how it ends, then each step on the way. Two redirects
+- **The search and filters are in the panel**, as in every [list](#lists). The search filters by address and target. What reads as an address is also looked up with `redirects.check`: how it ends, under the box, and each step on the way over the list. Two redirects
   or more on the way to a page get a hint that the first could lead straight there. Where nothing answers, **Create redirect** opens the form with the address filled in,
   unless one from there waits to be published. An address that ends at a 410 (gone) isn't offered one.
 - **New redirect** takes the address, where it leads (an address or a page) and the type. A 410 has no target. The locale is asked for on a site with a host per locale. A full
@@ -1092,9 +1097,6 @@ WCAG 2.2 AA, in English and Norwegian, light and dark.
 - The page is configured through the `aronia-config` meta tag (the shipped languages and the assistant). Each site's preview address is `sites.list`'s. The admin's origin in a preview link is the page's
   own, which the host confirms to the site from `Aronia:Admin:Origin` or its issuer.
 - Heavy parts load when first opened ([above](#pages-that-load-when-opened)), and the script that every page waits for holds none of them.
-- **The tests hold three things** that a review wouldn't notice: every string is in every language, every component has stories that pass axe, and the editor session keeps its promises ([Saving](#saving)) against a
-  second writer in random orders.
-- What only a browser can show (focus, contrast, the preview in its frame, two people at once) is checked by `scripts/e2e-admin.sh`.
 
 ## New operations and model attributes
 

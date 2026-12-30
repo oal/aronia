@@ -808,7 +808,7 @@ describe("a type's list", () => {
       const cursor = url(call).searchParams.get("cursor");
       return { status: 200, body: cursor ? { items: authors(1, 2), next: null } : { items: authors(2), next: "n1" } };
     });
-    renderAt("/admin/content/types/author", h);
+    const { router } = renderAt("/admin/content/types/author", h);
     const table = await screen.findByTestId("type-list");
     const lastFind = () => url(h.calls.filter((c) => pathOf(c) === `${BASE}/entries`).at(-1)!).searchParams;
     expect(lastFind().getAll("type")).toEqual(["author"]);
@@ -830,9 +830,39 @@ describe("a type's list", () => {
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Edited by me" }));
     await waitFor(() => expect(lastFind().get("editedBy")).toBe("me"));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Deleted" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Changed" }));
+    await waitFor(() => expect(lastFind().get("status")).toBe("changed"));
+    // Deleted takes the status' place, and the search is one more.
+    fireEvent.click(screen.getByRole("radio", { name: "Deleted" }));
     await waitFor(() => expect(lastFind().get("deleted")).toBe("true"));
+    expect(lastFind().has("status")).toBe(false);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search titles in this list" }), { target: { value: "kari" } });
+    await waitFor(() => expect(lastFind().get("q")).toBe("kari"));
     expect(lastFind().get("sort")).toBe("title");
+    expect(router.state.location.search).toEqual({ sort: "title", mine: true, deleted: true, q: "kari" });
+    // Cleared, the sort stays and the box is empty.
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ sort: "title" }));
+    await waitFor(() => expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search titles in this list" }).value).toBe(""));
+  });
+
+  it("has its filters in the panel, with the site's pages one press away and back", async () => {
+    renderAt("/admin/content/types/author?status=changed&mine=1", host(() => undefined));
+    const filters = await screen.findByTestId("list-panel");
+    expect(filters.closest("#panel")).toBeTruthy();
+    expect(within(filters).getByRole("heading", { name: "Author" })).toBeTruthy();
+    // The panel shows them, so the page has no button for them.
+    expect(screen.queryByTestId("list-filters")).toBeNull();
+    expect(document.querySelector<HTMLElement>(".site-tab")?.hidden).toBe(true);
+    fireEvent.click(within(filters).getByRole("button", { name: "The site's pages" }));
+    await waitFor(() => expect(document.querySelector<HTMLElement>(".site-tab")?.hidden).toBe(false));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Filters for Author/ }));
+    // The page's own button counts what is set and brings them back.
+    const button = screen.getByTestId("list-filters");
+    expect(button.textContent).toContain("2 active");
+    fireEvent.click(button);
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Author"));
+    expect(screen.queryByTestId("list-filters")).toBeNull();
   });
 
   it("creates a new one with New and opens it", async () => {
@@ -842,7 +872,7 @@ describe("a type's list", () => {
     });
     renderAt("/admin/content/types/author", h);
     await screen.findByRole("heading", { level: 1, name: "Author" });
-    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    fireEvent.click(screen.getByRole("button", { name: "New author" }));
     const step = await screen.findByTestId("create-step");
     fireEvent.change(within(step).getByRole("textbox", { name: "Name" }), { target: { value: "Kari" } });
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
@@ -884,7 +914,7 @@ describe("a type's list", () => {
     const h = quoting(["main"]);
     renderAt("/admin/content/types/quote", h);
     await screen.findByRole("heading", { level: 1, name: "Quote" });
-    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    fireEvent.click(screen.getByRole("button", { name: "New quote" }));
     const step = await screen.findByTestId("create-step");
     expect(within(step).queryByRole("button", { name: /Site/ })).toBeNull();
     fireEvent.change(within(step).getByRole("textbox", { name: "Text" }), { target: { value: "Made in admin" } });
@@ -899,7 +929,7 @@ describe("a type's list", () => {
     const h = quoting(["main", "docs"]);
     renderAt("/admin/content/types/quote", h);
     await screen.findByRole("heading", { level: 1, name: "Quote" });
-    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    fireEvent.click(screen.getByRole("button", { name: "New quote" }));
     const step = await screen.findByTestId("create-step");
     expect(within(step).queryByRole("button", { name: /Site/ })).toBeNull();
     fireEvent.change(within(step).getByRole("textbox", { name: "Text" }), { target: { value: "In docs" } });
@@ -940,7 +970,7 @@ describe("a type's list", () => {
     });
     renderAt("/admin/content/types/note", h);
     await screen.findByRole("heading", { level: 1, name: "Note" });
-    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    fireEvent.click(screen.getByRole("button", { name: "New note" }));
     const step = await screen.findByTestId("create-step");
     fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Hei" } });
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
@@ -982,7 +1012,7 @@ describe("a type's list", () => {
     });
     renderAt("/admin/content/types/note?locale=nb", h);
     await screen.findByRole("heading", { level: 1, name: "Note" });
-    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    fireEvent.click(screen.getByRole("button", { name: "New note" }));
     const step = await screen.findByTestId("create-step");
     fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Hei" } });
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
