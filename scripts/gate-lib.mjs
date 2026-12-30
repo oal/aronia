@@ -213,6 +213,7 @@ export const SELECTION_ROWS = [
   [/^src\/Aronia\.(Statistics|Search\.Vector|Blobs\.[^/]+|Media\.[^/]+|Testing)\//, [], "no extra E2E"],
   [/^src\/Aronia\//, [], "metapackage"],
   [/^tests\/Aronia\.PropertyTests\//, ["dotnet-test-Aronia.PropertyTests"], "property suite"],
+  [/^tests\/Aronia\.PackageModel(\.Host)?\//, ["e2e-aot"], "the host e2e-aot publishes"],
   [/^tests\//, [], "tests"],
   [/^(docs|\.claude|\.github|deploy)\//, [], "docs, skills, workflows and deployment"],
   [/^scripts\/(perf|stress)\//, [], "measuring and stress scripts"],
@@ -299,8 +300,14 @@ export function environmentForStep(step, callerEnv, dynamic = {}) {
   return env;
 }
 
+/** The timing steps that run a changed test file's own timing tests, which its suite leaves out. */
+function timingSteps(file, readFile) {
+  const project = /^tests\/([^/]+)\/.+\.cs$/.exec(file)?.[1];
+  if (project) return readFile(file).includes('[Trait("Timing"') ? STEPS.filter((s) => s.timing && s.project === project).map((s) => s.name) : [];
+  return /^packages\/.+\.test\.tsx?$/.test(file) && readFile(file).includes("[timing]") ? ["timing-npm"] : [];
+}
 /** A batch's gate: base steps plus the union of matching path rows; docs prose keeps its own rule; root and unknown paths run everything but nightly's. */
-export function selectSteps({ changedFiles = [], all = false, nightly = false, only = null } = {}) {
+export function selectSteps({ changedFiles = [], all = false, nightly = false, only = null, readFile = () => "" } = {}) {
   const byName = new Map(STEPS.map((s) => [s.name, s])), reasons = new Map();
   const add = (name, reason) => {
     if (!byName.has(name)) throw new Error(`unknown step '${name}'`);
@@ -326,14 +333,15 @@ export function selectSteps({ changedFiles = [], all = false, nightly = false, o
       let everything = false;
       for (const file of files) {
         if (DOCS_PROSE.test(file) && !NOT_PROSE.test(file)) continue;
-        if (isEverythingPath(file)) { everything = true; break; }
+        if (isEverythingPath(file)) { everything = true; continue; }
+        for (const name of timingSteps(file, readFile)) add(name, `has timing tests: ${file}`);
         let known = false;
         for (const [re, extra, label] of SELECTION_ROWS) {
           if (!re.test(file)) continue;
           known = true;
           for (const name of extra) add(name, `${label}: ${file}`);
         }
-        if (!known) { everything = true; break; }
+        if (!known) { everything = true; continue; }
         if (ADMIN_USES.test(file)) add("storybook", `admin dependency: ${file}`);
       }
       if (everything) for (const s of STEPS) if (!s.nightlyOnly && !NIGHTLY_STEPS.has(s.name)) add(s.name, "everything (root/config/unknown path)");
