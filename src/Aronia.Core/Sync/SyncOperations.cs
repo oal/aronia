@@ -938,6 +938,8 @@ internal static class SyncApplier
     public static async ValueTask<SyncResult> ApplyPageAsync(OperationContext ctx, string key, string direction, string? pullSource, SyncSourceRow? row, SyncChanges page,
         SyncApplyOptions options, CancellationToken ct, IReadOnlyList<(Guid Entry, SyncBaseRow Base)>? settled = null)
     {
+        // Rule 16: sync writes every language as the source has it, and doesn't carry.
+        ctx.MatchedCarryDisabled = true;
         var sourceLabel = pullSource ?? page.Environment.Name;
         if (row?.SourceId is { } known && page.Environment.Id is { } now && known != now && !options.Reset)
         {

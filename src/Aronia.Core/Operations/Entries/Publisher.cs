@@ -57,6 +57,9 @@ internal sealed record EntryPlan(LoadedEntry Before)
     /// <summary>Parts taken down by an end time coming due in this same publish: Aronia's own act, which its events and history say so.</summary>
     public IReadOnlyList<PartState> Takedown { get; init; } = [];
 
+    /// <summary>Carried-only drafts whose language isn't live at the publish's moment: kept, and left out of the publish.</summary>
+    public IReadOnlyList<PartState> SkippedCarried { get; init; } = [];
+
     public bool IsEmpty => Publish.Count == 0 && Unpublish.Count == 0 && Takedown.Count == 0 && Lifecycle is null && !Create && Move is null && !Reroute && Visibility is null && PublishUntilChanges.Count == 0;
 }
 
@@ -312,6 +315,10 @@ internal static class Publisher
         var after = outcome.After;
         var entry = after.Entry;
         var parts = outcome.Plan.Publish;
+        foreach (var skipped in outcome.Plan.SkippedCarried)
+        {
+            ctx.Warn(MatchedWrites.SkippedLanguageWarning(skipped));
+        }
 
         if (parts.Count > 0 && entry.Lifecycle != "active")
         {
@@ -373,6 +380,16 @@ internal static class Publisher
         if (issues.Count > 0)
         {
             var reason = issues.Any(i => i.Issue.Code == "requiredMissing") ? ValidationReason.RequiredMissing : ValidationReason.FieldInvalid;
+            ProblemFix? incompleteFix = null;
+            if (changesetId is { } incompleteChangeset && issues.FirstOrDefault(i => i.Issue.Code == "requiredMissing").Part is { } incompletePart)
+            {
+                incompleteFix = new ProblemFix("changesets.removeEntry", new JsonObject
+                {
+                    ["changeset"] = incompleteChangeset.ToString(),
+                    ["entry"] = entry.Id.ToString(),
+                    ["parts"] = new JsonArray(incompletePart.IsInvariant ? "invariant" : incompletePart.Locale),
+                });
+            }
             throw Fail.Validation(reason, "The entry can't be published",
                 string.Join(" ", issues.Select(i => i.Issue.Message + (i.Part.IsInvariant ? "" : $" in '{i.Part.Locale}'") + ".")) +
                     (count > 1 ? $" (entry '{entry.Id}')" : ""),
@@ -383,7 +400,8 @@ internal static class Publisher
                 {
                     Entry = entry.Id,
                     Locale = i.Part.IsInvariant ? null : i.Part.Locale,
-                })]);
+                })],
+                fix: incompleteFix);
         }
 
         await Publishing.CheckUniqueAsync(ctx, state, after, ct).ConfigureAwait(false);
@@ -1331,6 +1349,10 @@ internal static class Publisher
             var part = after.AllParts.First(p => p.Locale == locale);
             await ctx.Content.UpdatePartAsync(part.Part, ct).ConfigureAwait(false);
         }
+
+        // Rule 13: the difference between the old and new published versions of the languages this publish wrote is
+        // applied to the shared drafts of the languages it left out.
+        after = await MatchedWrites.CarryAfterPublishAsync(ctx, outcome, after, Revision, after.CurrentParent, ct).ConfigureAwait(false);
 
         var live = entry.Lifecycle == "active" && entry.CreatedIn is null ? Publishing.LiveKeys(ctx.Schema, after) : [];
         var placementTags = new List<string>();

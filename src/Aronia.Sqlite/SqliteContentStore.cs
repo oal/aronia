@@ -433,13 +433,14 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         (await ListAsync("SELECT 1 FROM parts WHERE published_version_id IS NOT NULL AND publish_until IS NOT NULL AND publish_until <= $1 " +
             "AND (publish_until_retry_at IS NULL OR publish_until_retry_at <= $1) LIMIT 1", r => r.GetInt32(0), ct, Sql.Time(now)).ConfigureAwait(false)).Count > 0;
 
-    private const string DraftColumns = "entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions";
+    private const string DraftColumns = "entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions, carried_only";
 
     private static DraftRow MapDraft(SqliteDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetInt64(3), r.GetObject(4), r.GetUuid(5),
             r.GetTexts(6), r.GetObject(7), r.GetArray(8), r.GetActor(9), r.GetTime(10))
         {
             FieldRevisions = r.IsDBNull(11) ? null : r.GetObject(11),
+            CarriedOnly = r.GetInt32(12) != 0,
         };
 
     public async ValueTask<IReadOnlyList<DraftRow>> GetSharedDraftsAsync(Guid entryId, CancellationToken ct) =>
@@ -568,17 +569,18 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         }
         await WriteAsync(
             """
-            INSERT INTO drafts (entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions)
-            VALUES ($1, $2, $11, $3, $4, $5, $6, $7, $8, $9, $10, $12)
+            INSERT INTO drafts (entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions, carried_only)
+            VALUES ($1, $2, $11, $3, $4, $5, $6, $7, $8, $9, $10, $12, $13)
             ON CONFLICT (entry_id, locale, coalesce(changeset_id, '')) DO UPDATE SET
                 revision = EXCLUDED.revision, data = EXCLUDED.data, parent_id = EXCLUDED.parent_id,
                 changed_fields = EXCLUDED.changed_fields, bases = EXCLUDED.bases,
                 conflicts = EXCLUDED.conflicts, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at,
-                field_revisions = EXCLUDED.field_revisions
+                field_revisions = EXCLUDED.field_revisions, carried_only = EXCLUDED.carried_only
             """,
             ct, Sql.Uuid(draft.EntryId), Sql.Text(draft.Locale), Sql.Long(draft.Revision), Sql.Jsonb(draft.Data), Sql.Uuid(draft.ParentId),
             Sql.TextArray(draft.ChangedFields), Sql.Jsonb(draft.Bases), Sql.Jsonb(draft.Conflicts),
-            Sql.Actor(draft.UpdatedBy), Sql.Time(draft.UpdatedAt), Sql.Uuid(draft.ChangesetId), Sql.NullableJsonb(draft.FieldRevisions)).ConfigureAwait(false);
+            Sql.Actor(draft.UpdatedBy), Sql.Time(draft.UpdatedAt), Sql.Uuid(draft.ChangesetId), Sql.NullableJsonb(draft.FieldRevisions),
+            new SqliteParameter { Value = draft.CarriedOnly ? 1 : 0 }).ConfigureAwait(false);
     }
 
     public async ValueTask DeleteDraftAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken ct)

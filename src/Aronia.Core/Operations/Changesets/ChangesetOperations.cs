@@ -522,8 +522,10 @@ public sealed record ChangesetValidation(bool Valid, Problem? Problem, string Co
 public sealed record ChangesetProblem(Guid? Entry, Problem Problem);
 
 /// <summary>What a changeset publish wrote.</summary>
-public sealed record ChangesetPublishResult
+public sealed record ChangesetPublishResult : Entries.IWarningResult
 {
+    object Entries.IWarningResult.WithWarnings(IReadOnlyList<WriteWarning> warnings) => this with { Warnings = warnings };
+
     public required ChangesetView Changeset { get; init; }
 
     public required IReadOnlyList<ChangesetPublishedEntryInfo> Entries { get; init; }
@@ -534,8 +536,10 @@ public sealed record ChangesetPublishResult
     public required IReadOnlyList<WriteWarning> Warnings { get; init; }
 }
 
-public sealed record ChangesetScheduleResult
+public sealed record ChangesetScheduleResult : Entries.IWarningResult
 {
+    object Entries.IWarningResult.WithWarnings(IReadOnlyList<WriteWarning> warnings) => this with { Warnings = warnings };
+
     public required ChangesetView Changeset { get; init; }
 
     /// <summary><c>nothingToPublish</c> when the changeset has no changes, so publishing it when due will change nothing; <c>providerRolesLapse</c> when the

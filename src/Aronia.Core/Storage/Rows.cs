@@ -154,6 +154,12 @@ public sealed record DraftRow(
     /// shared draft, whose view revisions live on the part.
     /// </summary>
     public JsonObject? FieldRevisions { get; init; }
+
+    /// <summary>
+    /// True while the draft exists only because a matched-list write carried changes into it. Publishing its language
+    /// then needs that language to be live; a write of its own clears it.
+    /// </summary>
+    public bool CarriedOnly { get; init; }
 }
 
 /// <summary>

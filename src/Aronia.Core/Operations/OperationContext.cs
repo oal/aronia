@@ -278,6 +278,11 @@ public sealed class OperationContext
     /// </summary>
     internal bool LeasesExempt { get; set; }
 
+    /// <summary>
+    /// Matched-list carry is off: environment sync writes every language as the source has it (rule 16).
+    /// </summary>
+    internal bool MatchedCarryDisabled { get; set; }
+
     /// <summary>Entries this operation created (no lease can be on them).</summary>
     internal HashSet<Guid> CreatedEntries { get; } = [];
 

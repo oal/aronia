@@ -1627,7 +1627,9 @@ public sealed class MatchedListTests(ITestOutputHelper output)
         var changeset = await Cs.CreateAsync(host, "Clear extra");
         (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].extra"] = null }, changeset)).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
-        Assert.False(await CheckpointHoldsAsync(host, id, "nb", "Note nb"));
+        // Publishing the removal carries it to nb's shared draft too, and nb's text is checkpointed first (rule 13).
+        Assert.True(await CheckpointHoldsAsync(host, id, "nb", "Note nb"));
+        Assert.Null(Fields(InputAt(await EntryAsync(host, id, "nb"), "a"))["extra"]);
 
         var body = new JsonObject
         {
@@ -1636,7 +1638,6 @@ public sealed class MatchedListTests(ITestOutputHelper output)
         };
         var dry = (await host.Authoring.PatchJson($"entries/{id}?dryRun=true", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
         Assert.Contains(dry["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
-        Assert.False(await CheckpointHoldsAsync(host, id, "nb", "Note nb"));
 
         var written = (await host.Authoring.PatchJson($"entries/{id}", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
         Assert.Contains(written["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
