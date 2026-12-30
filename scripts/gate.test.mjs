@@ -1726,7 +1726,8 @@ test("E2E steps run beside the suites, in a queue of their own", async (t) => {
 
 test("no more E2E steps run at once than their queue has, over every worktree; longest start first", async (t) => {
   const repo = makeRepo(t), aux = tempDir(t), rec = recorder(t, aux);
-  const rows = ["a", "b", "c", "d"].map((n) => fakeE2e(n, rec.run(n)));
+  // Long enough to overlap on a busy machine, where a step's process may start much later than its neighbour's.
+  const rows = ["a", "b", "c", "d"].map((n) => fakeE2e(n, rec.run(n, 1000)));
   assert.equal((await runFake(repo, rows, { t, aux, slots: 4, e2eSlots: 2 })).result.exitCode, 0);
   assert.equal(rec.overlap(), 2);
 
