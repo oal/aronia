@@ -437,6 +437,52 @@ public sealed partial class AdminReadsTests
     }
 
     [Fact]
+    public async Task Drafts_list_orders_changes_within_one_changeset_by_kind_and_locale()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var page = await Entries.CreateAndPublishAsync(host, Entries.Article("guide", "Guide", author, parent: root));
+        var other = await Entries.CreateAndPublishAsync(host, Entries.Article("other", "Other", author, parent: root));
+        var view = await Cs.CreateAsync(host, "Everything at once");
+
+        (await host.Authoring.PostJson($"entries/{page}/move", new JsonObject { ["changeset"] = view, ["parent"] = other })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{page}/visibility", new JsonObject { ["changeset"] = view, ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{page}/publish-until", new JsonObject { ["changeset"] = view, ["publishUntil"] = host.Clock.GetUtcNow().AddDays(30).ToString("O") })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{page}/unpublish", new JsonObject { ["changeset"] = view })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{page}/unpublish", new JsonObject { ["changeset"] = view, ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{page}/unpublish", new JsonObject { ["changeset"] = view, ["locales"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+
+        var changes = (await host.Authoring.GetJson($"entries/{page}/drafts")).Expect(HttpStatusCode.OK).Json["changes"]!.AsArray();
+        Assert.All(changes, c => Assert.Equal(view, (string?)c!["changeset"]!["id"]));
+        Assert.Equal(
+            [("move", (string?)null), ("publishUntil", (string?)null), ("unpublish", (string?)null), ("unpublish", "en"), ("unpublish", "nb"), ("visibility", (string?)null)],
+            changes.Select(c => ((string)c!["kind"]!, (string?)c["locale"])).ToList());
+    }
+
+    [Fact]
+    public async Task Drafts_list_lists_a_change_in_a_failed_changeset()
+    {
+        await using var host = await StartAsync();
+        var (_, pages) = await Cs.PagesAsync(host, "a");
+        var page = pages[0];
+        var failed = await Cs.CreateAsync(host, "Failed takedown");
+        (await host.Authoring.PostJson($"entries/{page}/unpublish", new JsonObject { ["changeset"] = failed })).Expect(HttpStatusCode.OK);
+        await Database.ExecuteAsync(host, "UPDATE aronia.changesets SET state = 'failed' WHERE id = $1::uuid", Guid.Parse(failed));
+
+        var answer = (await host.Authoring.GetJson($"entries/{page}/drafts")).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(answer["items"]!.AsArray());
+        var change = Assert.Single(answer["changes"]!.AsArray())!;
+        Assert.Equal(failed, (string?)change["changeset"]!["id"]);
+        Assert.Equal("Failed takedown", (string?)change["changeset"]!["title"]);
+        Assert.Equal("named", (string?)change["changeset"]!["kind"]);
+        Assert.Equal("failed", (string?)change["changeset"]!["state"]);
+        Assert.Equal("local-developer", (string?)change["changeset"]!["owner"]!["id"]);
+        Assert.Equal("Local developer", (string?)change["changeset"]!["owner"]!["name"]);
+        Assert.Equal("unpublish", (string?)change["kind"]);
+        Assert.Null(change["locale"]);
+    }
+
+    [Fact]
     public async Task Drafts_list_drops_changes_of_abandoned_and_published_changesets()
     {
         await using var host = await StartAsync();
