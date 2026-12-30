@@ -483,32 +483,82 @@ internal sealed partial class SqliteContentStore
 
     public async ValueTask<IReadOnlyList<ReferencePageRow>> GetReferencePageAsync(ReferencePageQuery query, CancellationToken ct)
     {
-        // The incoming order is the reference_index_to_page index (to_entry_id, then this key); outgoing rows are one entry's, sorted
-        // here. The row's identity ends the key: rows can agree on everything else.
-        var (self, other) = query.Incoming ? ("to_entry_id", "from_entry_id") : ("from_entry_id", "to_entry_id");
-        var key = $"ri.{other}, ri.from_locale, ri.draft, coalesce(ri.from_changeset_id, '00000000-0000-0000-0000-000000000000'), ri.field_path, ri.id";
+        var (sql, parameters) = ReferencePageSql(query);
+        return await ListAsync(sql, r => new ReferencePageRow(MapTypedReference(r), r.GetInt64(12)), ct, parameters).ConfigureAwait(false);
+    }
+
+    internal static (string Sql, SqliteParameter[] Parameters) ReferencePageSql(ReferencePageQuery query)
+    {
+        // The incoming order is the reference_index_to_page index (to_entry_id, then this key); outgoing rows are one entry's,
+        // read from reference_index_from_latest and reference_index_from_draft and sorted here. The row's identity ends the key:
+        // rows can agree on everything else.
+        var other = query.Incoming ? "from_entry_id" : "to_entry_id";
+        string Key(string alias) => $"{alias}{other}, {alias}from_locale, {alias}draft, coalesce({alias}from_changeset_id, '00000000-0000-0000-0000-000000000000'), {alias}field_path, {alias}id";
         var after = query.After;
-        return await ListAsync(
+        var mapClause = query.FieldKeys is { Count: > 0 }
+            ? """
+              OR EXISTS (SELECT 1 FROM json_each($11) m
+                          WHERE m.value ->> 0 = (SELECT et.type FROM entries et WHERE et.id = ri.from_entry_id)
+                            AND m.value ->> 1 = f.value
+                            AND (ri.field_path = m.value ->> 2
+                                 OR substr(ri.field_path, 1, length(m.value ->> 2) + 1) IN ((m.value ->> 2) || '.', (m.value ->> 2) || '[')))
+              """
+            : "";
+        var columns = string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c));
+        var branchColumns = columns + ", ri.id";
+        var mapParameter = query.FieldKeys is { Count: > 0 } fieldKeys
+            ? Sql.Jsonb(new JsonArray([.. fieldKeys.Select(m => (JsonNode)new JsonArray(m.Type, m.Key, m.VersionKey))]))
+            : null;
+        var parameters = new[]
+        {
+            Sql.Uuid(query.EntryId), Sql.Bool(query.PublishedOnly), Sql.Uuid(query.Changeset),
+            Sql.Uuid(after?.Other), Sql.Text(after?.Locale ?? ""), Sql.Bool(after?.Draft ?? false), Sql.Uuid(after?.Changeset ?? Guid.Empty),
+            Sql.Text(after?.Path ?? ""), Sql.Int(query.Limit), Sql.Long(after?.Id ?? 0),
+        }.Concat(mapParameter is null ? Enumerable.Empty<SqliteParameter>() : [mapParameter]).ToArray();
+        var visible = $"""
+            (ri.published OR (NOT $2 AND (ri.draft OR (ri.latest AND NOT EXISTS (
+                SELECT 1 FROM drafts d
+                WHERE d.entry_id = ri.from_entry_id AND d.locale = ri.from_locale
+                  AND d.changeset_id IS $3
+                  AND EXISTS (SELECT 1 FROM json_each(d.changed_fields) f
+                              WHERE ri.field_path = f.value
+                                 OR substr(ri.field_path, 1, length(f.value) + 1) IN (f.value || '.', f.value || '[')
+                                 {mapClause}))))))
+            """;
+        const string Layer = "(ri.published OR (NOT $2 AND (ri.from_changeset_id IS NULL OR ri.from_changeset_id = $3)))";
+        if (query.Incoming)
+        {
+            var key = Key("ri.");
+            return (
+                $"""
+                SELECT {columns}, (SELECT t.type FROM entries t WHERE t.id = ri.from_entry_id), ri.id
+                FROM reference_index ri CROSS JOIN entries e ON e.id = ri.from_entry_id AND e.lifecycle = 'active'
+                WHERE ri.to_entry_id = $1
+                  AND (ri.published OR ri.draft OR ri.latest)
+                  AND {visible}
+                  AND {Layer}
+                  {(after is null ? "" : $"AND ({key}) > ($4, $5, $6, $7, $8, $10)")}
+                ORDER BY {key}
+                LIMIT $9
+                """,
+                parameters);
+        }
+        var outgoingKey = Key("w.");
+        return (
             $"""
-            SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, (SELECT t.type FROM entries t WHERE t.id = ri.from_entry_id), ri.id
-            FROM reference_index ri CROSS JOIN entries e ON e.id = ri.{other} AND e.lifecycle = 'active'
-            WHERE ri.{self} = $1
-              AND (ri.published OR ri.draft OR ri.latest)
-              AND (ri.published OR (NOT $2 AND (ri.draft OR (ri.latest AND NOT EXISTS (
-                  SELECT 1 FROM drafts d
-                  WHERE d.entry_id = ri.from_entry_id AND d.locale = ri.from_locale
-                    AND (d.changeset_id IS NULL OR d.changeset_id = $3)
-                    AND EXISTS (SELECT 1 FROM json_each(d.changed_fields) f
-                                WHERE ri.field_path = f.value
-                                   OR substr(ri.field_path, 1, length(f.value) + 1) IN (f.value || '.', f.value || '[')))))))
-              AND (ri.published OR (NOT $2 AND (ri.from_changeset_id IS NULL OR ri.from_changeset_id = $3)))
-              {(after is null ? "" : $"AND ({key}) > ($4, $5, $6, $7, $8, $10)")}
-            ORDER BY {key}
+            SELECT {ReferenceColumns}, (SELECT t.type FROM entries t WHERE t.id = w.from_entry_id), w.id
+            FROM (
+                SELECT {branchColumns} FROM reference_index ri CROSS JOIN entries e ON e.id = ri.to_entry_id AND e.lifecycle = 'active'
+                WHERE ri.from_entry_id = $1 AND ri.latest AND {visible}
+                UNION ALL
+                SELECT {branchColumns} FROM reference_index ri CROSS JOIN entries e ON e.id = ri.to_entry_id AND e.lifecycle = 'active'
+                WHERE ri.from_entry_id = $1 AND ri.draft AND NOT $2 AND {Layer}
+            ) w
+            {(after is null ? "" : $"WHERE ({outgoingKey}) > ($4, $5, $6, $7, $8, $10)")}
+            ORDER BY {outgoingKey}
             LIMIT $9
             """,
-            r => new ReferencePageRow(MapTypedReference(r), r.GetInt64(12)), ct, Sql.Uuid(query.EntryId), Sql.Bool(query.PublishedOnly), Sql.Uuid(query.Changeset),
-            Sql.Uuid(after?.Other), Sql.Text(after?.Locale ?? ""), Sql.Bool(after?.Draft ?? false), Sql.Uuid(after?.Changeset ?? Guid.Empty),
-            Sql.Text(after?.Path ?? ""), Sql.Int(query.Limit), Sql.Long(after?.Id ?? 0)).ConfigureAwait(false);
+            parameters);
     }
 
     public async ValueTask<IReadOnlyList<Guid>> GetChangesetPublishedEntriesAsync(Guid changesetId, CancellationToken ct) =>

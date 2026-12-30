@@ -417,7 +417,16 @@ public sealed record ReferenceRow(
 public sealed record ReferencePageQuery(Guid EntryId, bool Incoming, bool PublishedOnly, Guid? Changeset, int Limit)
 {
     public ReferenceKey? After { get; init; }
+
+    /// <summary>
+    /// The stored field keys that mean one field, by content type: a draft that changes one key overrides a version row
+    /// under any of its keys (versions keep the key they were written with after a rename).
+    /// </summary>
+    public IReadOnlyList<ReferenceFieldKey>? FieldKeys { get; init; }
 }
+
+/// <summary>One key of a field and another key the same field's versions may hold its value under.</summary>
+public sealed record ReferenceFieldKey(string Type, string Key, string VersionKey);
 
 /// <summary>
 /// A reference row's place in a where-used page: the other entry (the referring one for incoming rows, the referenced

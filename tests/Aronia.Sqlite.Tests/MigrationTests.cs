@@ -338,6 +338,8 @@ public sealed class MigrationTests : IDisposable
         Assert.Equal("published-1,unpublished-1",
             Tool(Database, "SELECT group_concat(from_version_id, ',' ORDER BY from_version_id) FROM reference_index WHERE latest = 0 AND NOT draft"));
         Assert.Equal(0L, Tool(Database, "SELECT count(*) FROM reference_index WHERE draft = 1 AND latest = 1"));
+        Assert.Equal(1L, Tool(Database, "SELECT count(*) FROM sqlite_schema WHERE type = 'index' AND name = 'reference_index_from_latest'"));
+        Assert.Equal(1L, Tool(Database, "SELECT count(*) FROM sqlite_stat1 WHERE idx = 'reference_index_from_latest'"));
         Assert.Equal("ok", Tool(Database, "PRAGMA integrity_check"));
     }
 

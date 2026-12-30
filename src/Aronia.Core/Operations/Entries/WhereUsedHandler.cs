@@ -30,9 +30,20 @@ internal sealed class WhereUsedHandler(IStorage storage) : IOperationHandler<Whe
         var after = op.Cursor is { Length: > 0 } cursor
             ? WhereUsedCursor.Decode(cursor, fingerprint, await WhereUsedCursor.KeyAsync(storage, ct).ConfigureAwait(false))
             : null;
+        // A draft that changes a field overrides its last version's rows under every key that field goes by: versions keep
+        // the key they were written with after a rename.
+        var fieldKeys = ctx.Schema.Types.Where(t => t.CanBeEntry)
+            .SelectMany(type => type.Fields.SelectMany(field =>
+            {
+                var keys = field.VersionKeys.Distinct(StringComparer.Ordinal).ToList();
+                return keys.Count < 2
+                    ? []
+                    : keys.SelectMany(key => keys.Select(versionKey => new ReferenceFieldKey(type.Key, key, versionKey)));
+            })).ToList();
         var found = await ctx.Content.GetReferencePageAsync(new ReferencePageQuery(entryId, incoming, op.Published == true, op.Changeset, limit + 1)
         {
             After = after,
+            FieldKeys = fieldKeys,
         }, ct).ConfigureAwait(false);
         var rows = found.Select(r => r.Reference).ToList();
         var page = await RequiredReferences.AsNowAsync(ctx, [.. rows.Take(limit)], ct).ConfigureAwait(false);

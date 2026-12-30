@@ -651,7 +651,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         await WriteAsync(
             "UPDATE reference_index SET published = (from_version_id IS NOT DISTINCT FROM $3), latest = (from_version_id IS NOT DISTINCT FROM $4) " +
             "WHERE NOT draft AND from_entry_id = $1 AND from_locale = $2 " +
-            "AND (from_version_id = $3 OR from_version_id = $4 OR from_version_id = $5)",
+            "AND (published OR latest OR from_version_id = $3 OR from_version_id = $4 OR from_version_id = $5)",
             ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(publishedVersionId), Sql.Uuid(latestVersionId), Sql.Uuid(previousVersionId)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesToAsync(Guid entryId, bool publishedOnly, CancellationToken ct) =>

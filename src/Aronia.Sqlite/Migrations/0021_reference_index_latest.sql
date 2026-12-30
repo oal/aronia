@@ -20,3 +20,4 @@ WHERE ri.published
 
 DROP INDEX reference_index_to_page;
 CREATE INDEX reference_index_to_page ON reference_index (to_entry_id, from_entry_id, from_locale, draft, COALESCE(from_changeset_id, '00000000-0000-0000-0000-000000000000'), field_path, id) WHERE (published OR draft OR latest);
+CREATE INDEX reference_index_from_latest ON reference_index (from_entry_id) WHERE latest;

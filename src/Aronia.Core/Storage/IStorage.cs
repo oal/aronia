@@ -912,7 +912,8 @@ public interface IContentStore
 
     /// <summary>
     /// Marks the rows of a part's published version (none when null) as the published ones and the rows of its latest
-    /// published version as the latest ones, and no others. Rows of the version it leaves are unmarked.
+    /// published version as the latest ones, and no others. Rows of the version it leaves, and any other row of the part
+    /// left marked latest by an older replica, are unmarked.
     /// </summary>
     ValueTask SetPublishedReferencesAsync(Guid entryId, string locale, Guid? publishedVersionId, Guid latestVersionId, Guid? previousVersionId,
         CancellationToken cancellationToken);
