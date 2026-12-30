@@ -382,7 +382,7 @@ internal static class MatchedWrites
     /// texts where keys match. One call for changesets.addEntry and changesets.updateScheduled (#932).
     /// </summary>
     public static async ValueTask<LoadedEntry> AlignChangesetLocalesAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
-        IReadOnlyList<string> locales, long revision, Guid? parentId, CancellationToken ct)
+        IReadOnlyList<string> locales, long revision, Guid? parentId, CancellationToken ct, bool amongListed = false)
     {
         if (!loaded.Type.HasMatchedList || !loaded.Type.HasVariants || target.Layer is null || ctx.MatchedCarryDisabled)
         {
@@ -394,9 +394,11 @@ internal static class MatchedWrites
             return loaded;
         }
         var changes = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
-        var sources = AlignmentSources(loaded, target, changes, excluding: null)
-            .Where(l => !entering.Contains(l, StringComparer.Ordinal))
-            .ToList();
+        var sources = amongListed
+            ? []
+            : AlignmentSources(loaded, target, changes, excluding: null)
+                .Where(l => !entering.Contains(l, StringComparer.Ordinal))
+                .ToList();
         var canonical = sources.Count > 0 ? null : entering[0];
         var aligns = new List<AlignLanguage>();
         foreach (var locale in entering)

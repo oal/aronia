@@ -621,4 +621,88 @@ public sealed class MatchedListPublishingTests
         Assert.True(await LiveAsync(host, id, "en"));
         Assert.True(await LiveAsync(host, id, "nb"));
     }
+
+    private static Task<Reply> UpdateScheduledAsync(AroniaTestHost host, string changeset) =>
+        host.Authoring.PostJson($"changesets/{changeset}/update-scheduled");
+
+    private static async Task<string> PublishedTwoLanguageFormAsync(AroniaTestHost host)
+    {
+        var id = await CreateAsync(host, "Form", Input("a", "A en"), Input("b", "B en"));
+        (await AddLocaleAsync(host, id, "nb", Fields("Skjema", Input("a", "A nb"), Input("b", "B nb")), "en"))
+            .Expect(HttpStatusCode.Created);
+        (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
+        return id;
+    }
+
+    private static async Task ChangeSharedItemsAsync(AroniaTestHost host, string id)
+    {
+        // Add c, move it before a and remove b in the shared drafts; matched carry keeps both languages in step.
+        (await PatchAsync(host, id, "en", new JsonObject(), ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("c", "C en") },
+            new JsonObject { ["op"] = "move", ["path"] = "inputs", ["key"] = "c", ["before"] = "a" },
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "b" }))).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:c].label"] = "C nb" })).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task UpdateScheduled_aligns_a_matched_list_where_the_changeset_has_one_language()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await PublishedTwoLanguageFormAsync(host);
+        var changeset = await CreateChangesetAsync(host, "One language");
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].label"] = "Campaign en" }, changeset))
+            .Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) }))
+            .Expect(HttpStatusCode.OK);
+
+        await ChangeSharedItemsAsync(host, id);
+        var result = (await UpdateScheduledAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)result["updated"]!);
+        Assert.Contains(result["warnings"]!.AsArray(), w =>
+            (string?)w!["code"] == "localeLeftOut" && ((string?)w["message"] ?? "").Contains("'nb'", StringComparison.Ordinal));
+
+        var en = await EntryAsync(host, id, "en", changeset);
+        var nbShared = await EntryAsync(host, id, "nb");
+        Assert.Equal(["c", "a"], Keys(en));
+        Assert.Equal(["c", "a"], Keys(nbShared));
+        Assert.Equal("A en", (string?)FieldsOf(InputAt(en, "a"))["label"]);
+        Assert.Equal("C en", (string?)FieldsOf(InputAt(en, "c"))["label"]);
+        Assert.Equal("A nb", (string?)FieldsOf(InputAt(nbShared, "a"))["label"]);
+        Assert.Equal("C nb", (string?)FieldsOf(InputAt(nbShared, "c"))["label"]);
+    }
+
+    [Fact]
+    public async Task UpdateScheduled_aligns_a_matched_list_where_the_changeset_has_both_languages()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await PublishedTwoLanguageFormAsync(host);
+        var changeset = await CreateChangesetAsync(host, "Both languages");
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].label"] = "Campaign en" }, changeset))
+            .Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:a].label"] = "Campaign nb" }, changeset))
+            .Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) }))
+            .Expect(HttpStatusCode.OK);
+
+        await ChangeSharedItemsAsync(host, id);
+        var result = (await UpdateScheduledAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)result["updated"]!);
+        Assert.DoesNotContain(result["warnings"]!.AsArray(), w => (string?)w!["code"] == "localeLeftOut");
+
+        foreach (var locale in new[] { "en", "nb" })
+        {
+            var entry = await EntryAsync(host, id, locale, changeset);
+            Assert.Equal(["c", "a"], Keys(entry));
+            Assert.Equal(locale == "en" ? "A en" : "A nb", (string?)FieldsOf(InputAt(entry, "a"))["label"]);
+            Assert.Equal(locale == "en" ? "C en" : "C nb", (string?)FieldsOf(InputAt(entry, "c"))["label"]);
+        }
+
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        Assert.True(await RunDueAsync(host) >= 1);
+        foreach (var locale in new[] { "en", "nb" })
+        {
+            Assert.Equal(["c", "a"], Keys(await EntryAsync(host, id, locale)));
+        }
+    }
+
 }
