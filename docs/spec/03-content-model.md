@@ -720,7 +720,7 @@ relations.
   as an entry publish over every entry it changes: after-states first, validated together (field rules on merged
   results, conflicts, publishing order, `[Unique]`, required references in both directions, routes, live children,
   a deleted entry needs a restore (`entryDeleted`)), then every write, or none. Routes are written in two phases
-  (moved or removed canonical routes first, then new ones), so pages published together can swap paths.
+  (moved or removed routes first, then new ones), so pages published together can swap paths.
   Drafts are consumed; structural changes stay as its record.
 - **Lifecycle in v0:** `open` → `scheduled` (`changesets.schedule`) → `published` or `failed`; `open` → `published`
   (`changesets.publish`); `open` or `failed` → `abandoned` (drafts discarded, created entries removed; confirmed with a
@@ -728,50 +728,49 @@ relations.
   writes or direct publish; its title and description are held too (`changesets.update`).
   Scheduling or publishing nothing warns `nothingToPublish`.
 - **Updating what is scheduled.** `changesets.updateScheduled` takes in differing shared draft fields (all or named
-  entries; no time is compared) and keeps its `publishAt` in one transaction. Shared changed fields win (unknown ones
-  too); other changeset fields stay. Existing conflict markers refuse (`conflict`/`fieldConflict`, naming entry and
-  field); no difference warns `nothingToTake`. Default parts are the changeset's drafts; other differing shared
-  drafts warn (entry and part) unless `locales` names them (locale or `invariant`). The result names each entry part's
-  taken fields and those replacing a changeset value; replacements always checkpoint the old draft; a dry run agrees.
-  A part the changeset unpublishes is skipped with a warning, or refused naming the entry if `entries` names it. A
-  later dependent changeset blocks only if broken (`breaksScheduled`). A retry-waiting changeset updates at its old
-  time. With approval it leaves the schedule (if no later dependent changeset), validates at its time and moves
-  to `in_review` with `wantedPublishAt` (`publishAt` null). Edits, reviews and approvals keep the wish;
+  entries; no time is compared) and keeps its `publishAt` in one transaction. Shared changed fields win (unknown too); others stay. Existing conflict markers refuse (`conflict`/`fieldConflict`, naming entry and
+  field); no difference warns `nothingToTake`; a field put back to the published
+  value stays changed in the changeset. Default parts are the changeset's drafts; other differing shared
+  drafts warn unless `locales` names them (a locale or `invariant`); a locale is refused only when no selected entry
+  has it (strict for named entries). A left-out language's warning notes an invariant take: it publishes with
+  those fields and old text. Results name each part's taken/replaced fields; replacements always checkpoint
+  the old draft; dry runs agree. A part the changeset unpublishes is skipped with a warning; naming the
+  whole entry (`entries`) or that part (`locales`) refuses, naming the entry. Unreadable parts' warnings are omitted. A later dependent changeset blocks only if broken (`breaksScheduled`). A retry-waiting changeset updates at
+  its old time. With approval it leaves the schedule (if no later dependent one), validates at its time and
+  moves to `in_review` with `wantedPublishAt` (`publishAt` null). Edits, reviews and approvals keep the wish;
   scheduling, publishing, abandoning or unscheduling clears it; the worker never publishes it. It has scheduling's
-  rights and confirmation.
+  rights to the whole changeset and confirmation.
 - **Scheduled changesets.** `publishAt` must be in the future. Scheduling validates it against the state every valid
-  changeset due before it produces (the timeline above), refusing with that problem if it fails. A publishUntil change
+  changeset due before it produces (timeline above), refusing with that problem if it fails. A publishUntil change
   it holds must end after `publishAt` (`usage`/`badInput`). Where approval is required it also refuses
-  (`conflict`/`approvalStale`) a changeset scheduled at or after the end time of an entry it holds, unless it is
-  scheduled at that exact end time and sets or clears the end time that ends the entry. Any publish, unpublish, delete,
-  schedule or unschedule then simulates each scheduled changeset in order with and without the change; one failing only
-  with it refuses with `breaksScheduled` (naming the changeset, cause and a fix to unschedule it). One failing without it doesn't block
-  others. A publish that would put a conflict marker on a scheduled draft breaks it: the
+  (`conflict`/`approvalStale`) a changeset scheduled at or after an entry it holds ends, unless at that exact time it
+  sets or clears the end time that ends the entry. Any publish, unpublish, delete, schedule or unschedule simulates each
+  scheduled changeset in order with and without it; one failing only with it refuses with `breaksScheduled` (naming it,
+  cause and a fix to unschedule it). One failing without it doesn't block others. A publish that would put a conflict marker on a scheduled draft breaks it: the
   editor is told the field is scheduled to change. The worker publishes due changesets as their scheduler, rechecking
   rights. A typed problem or database refusal fails it at once (no database text); deadlocks and serialization
   failures retry next tick. Other errors count (`attempts`), retry 30 s doubling to an hour (`retry_at`), and fail
-  after five; one broken changeset doesn't block later ones. Scheduling or unscheduling resets it.
+  after five; one broken changeset doesn't block others. Scheduling or unscheduling resets it.
 - **Revisions.** Every entry write takes the next number of its sequence, publishes included. The shared view's
   revisions live on the part; a changeset draft has its own; an unforked changeset part reads the published view's
   (`parts.published_revision`, `published_field_revisions`), so a stale patch into a changeset is checked against
   publishes too. A publish changing the view under a draft bumps that view's revisions. A draft write takes one
-  number for one layer (moving a shared draft into a changeset takes two), and its event records which; a publish's
-  number belongs to every view ([06](06-api.md#concurrency-and-idempotency)).
-- **Content hash:** SHA-256 over each draft's changed fields with their values (by entry and locale, with the drafted
-  parent), each structural change, and the shared state publishing applies for each entry in its layer: its lifecycle,
-  published base versions (the content of fields the draft doesn't change), own and effective visibility, the parts'
-  end times when set, placement or drafted/created place, its published routes, its type's route anchors (own mount or
-  reference anchor key; a reference prefix's target anchor; an unknown type binds all its sites' anchors
-  conservatively), and its parent's published placement, routes and visibility facts. Titles, descriptions and conflict
-  markers don't count. A direct write, schema action or another publish that changes that shared state changes the hash
-  of an entry drafted in an approved changeset and drops its approval. Computed when read, stored at schedule and
-  publish; `changesets.publish` and `changesets.schedule` take `contentHash` to refuse a changed changeset
-  (`conflict`/`contentChanged`). An approval with an older hash that didn't bind that shared state doesn't count: the
-  changeset shows `in_review`, stale until approved again, and one scheduled under it fails when due and must be
-  unscheduled and approved again. The row `version` changes with every changeset row
-  change (title, state, schedule); operations taking `version` refuse a stale one (`revisionMismatch`). When two scheduled
-  changesets change the same entry, the first publish changes that entry's published base version, so the second fails
-  when due with `approvalStale`; unschedule it, approve it as it now is and publish it (or schedule it again).
+  number for one layer (moving a shared draft into a changeset takes two); its event records which, a publish's does
+  not, as it belongs to every view ([06](06-api.md#concurrency-and-idempotency)).
+- **Content hash:** SHA-256 over each draft's changed fields and values (by entry and locale, with the drafted
+  parent), each structural change, and the shared state publishing applies per entry in its layer: lifecycle,
+  published base versions (fields the draft doesn't change), own and effective visibility, parts' end times when set,
+  placement or drafted/created place, published routes, its type's route anchors (own mount or reference anchor key;
+  a reference prefix's target anchor; an unknown type binds all its sites' anchors), and its parent's published
+  placement, routes and visibility facts. Titles, descriptions and conflict markers don't count. A direct write,
+  schema action or another publish changing that shared state changes the hash of an entry drafted in an approved
+  changeset and drops its approval. Computed when read, stored at schedule and publish; `changesets.publish` and
+  `changesets.schedule` take `contentHash` to refuse a changed changeset (`conflict`/`contentChanged`). An approval
+  with an older hash that didn't bind that state doesn't count: the changeset shows `in_review`, stale until approved
+  again, and one scheduled under it fails when due and must be unscheduled and approved again. Row `version`
+  changes with every changeset change (title, state, schedule); operations taking it refuse a stale one
+  (`revisionMismatch`). When two scheduled changesets change the same entry, the first changes its published base
+  version, so the second fails when due with `approvalStale`; unschedule it, approve it as it is and publish it.
 - **Draft documents** are written by every draft write (preview stacks read them since M4-B): every draft write projects the entry in its layer, a
   publish reprojects every layer with a draft of the entry, and unpublish or delete changes write tombstones. The shared
   drafts' layer id is the nil UUID. A draft document has the published document's shape, with `sys.status` of the

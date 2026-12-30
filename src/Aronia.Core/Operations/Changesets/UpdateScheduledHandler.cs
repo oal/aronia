@@ -12,11 +12,9 @@ using Aronia.Storage;
 namespace Aronia.Operations.Changesets;
 
 /// <summary>
-/// <c>changesets.updateScheduled</c>: takes the selected entries' shared drafts that differ into the changeset, validates
-/// it as scheduling does and keeps it scheduled for the same time, in one transaction. Shared changed fields win over
-/// the changeset's; by default only the parts the changeset already has are taken in, and <c>locales</c> names the
-/// parts to take in. Where approval is required, stops before scheduling and asks for a review instead, keeping the
-/// time as the wish.
+/// <c>changesets.updateScheduled</c>: takes in differing shared drafts of a scheduled changeset's entries (shared
+/// changed fields win; default is the changeset's drafted parts, <c>locales</c> names parts), validates as scheduling
+/// does and keeps the same time, in one transaction. Where approval is required it requests a review with a wish.
 /// </summary>
 internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<UpdateScheduledChangeset, ChangesetUpdateScheduledResult>
 {
@@ -57,6 +55,9 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
         var (ids, _) = await ctx.Content.ListChangesetEntriesAsync(changeset.Id, null, int.MaxValue, ct).ConfigureAwait(false);
         var selected = SelectEntries(op, ids);
         await ctx.Content.LockEntriesAsync([.. ids], ct).ConfigureAwait(false);
+        // Updating makes the actor the scheduler of the whole changeset, so they need scheduling's rights to all of it.
+        await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct, scheduling: true).ConfigureAwait(false);
+
         var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
         var loaded = new Dictionary<Guid, LoadedEntry>();
         foreach (var id in ids)
@@ -66,11 +67,8 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 : throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{id}'.");
         }
 
-        // Only the parts chosen for this update need the actor's rights, so a locale-limited grant can update its own language.
-        await RequireTakeLimitsAsync(ctx, loaded, selected, op.Locales, ct).ConfigureAwait(false);
-
         var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
-        var plan = PlanTakes(ctx, loaded, selected, changes, op.Locales, op.Entries is not null);
+        var plan = await PlanTakesAsync(ctx, loaded, selected, changes, op.Locales, op.Entries is not null, ct).ConfigureAwait(false);
         if (plan.Conflicts.Count > 0)
         {
             throw Conflict(plan.Conflicts);
@@ -79,9 +77,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
         {
             var warnings = new List<WriteWarning>(plan.Warnings);
             if (warnings.Count == 0)
-            {
-                warnings.Add(new WriteWarning("nothingToTake", null, "No shared draft of the selected entries differs from what is scheduled; nothing changed."));
-            }
+                warnings.Add(new WriteWarning("nothingToTake", null, "No shared draft has changes to take in"));
             return new ChangesetUpdateScheduledResult
             {
                 Changeset = await ChangesetViews.BuildAsync(ctx, changeset, ct).ConfigureAwait(false),
@@ -106,7 +102,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             var note = new ChangesetPublishing.GuardNote(
                 "The update needs approval first, and",
                 "Unschedule that changeset first: this update needs approval, so it leaves the schedule.");
-            changeset = await ChangesetScheduling.UnscheduleAsync(ctx, changeset, ct, keepPublishAt: true, guardNote: note, checkLimits: false).ConfigureAwait(false);
+            changeset = await ChangesetScheduling.UnscheduleAsync(ctx, changeset, ct, keepPublishAt: true, guardNote: note).ConfigureAwait(false);
             // Back to approved when an old approval still counts of the old content, so the write below drops it.
             changeset = await ChangesetRules.ForWriteAsync(ctx, changeset, ct).ConfigureAwait(false);
         }
@@ -125,7 +121,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             await ChangesetReviews.FlushWritesAsync(ctx, ct).ConfigureAwait(false);
             changeset = await ctx.Content.GetChangesetAsync(changeset.Id, ct).ConfigureAwait(false) ?? throw ChangesetAccess.Unknown(changeset.Id);
             // Validate the new content at the time it was scheduled for (even though it leaves the schedule now).
-            await ChangesetScheduling.ValidateScheduleAsync(ctx, changeset, publishAt, null, ct, checkApproval: false, guardLater: false, checkLimits: false).ConfigureAwait(false);
+            await ChangesetScheduling.ValidateScheduleAsync(ctx, changeset, publishAt, null, ct, checkApproval: false, guardLater: false).ConfigureAwait(false);
             ctx.ChangedPublishedState = true;
             var reviewing = await ChangesetScheduling.RequestReviewAsync(ctx, changeset, null, ct, validate: false).ConfigureAwait(false);
             var wanted = publishAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
@@ -141,7 +137,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             };
         }
 
-        var hash = await ChangesetScheduling.ValidateScheduleAsync(ctx, changeset, publishAt, null, ct, checkApproval: false, guardBaseline: oldTimeline, checkLimits: false).ConfigureAwait(false);
+        var hash = await ChangesetScheduling.ValidateScheduleAsync(ctx, changeset, publishAt, null, ct, checkApproval: false, guardBaseline: oldTimeline).ConfigureAwait(false);
         var scheduled = await ChangesetScheduling.ApplyScheduleAsync(ctx, changeset, publishAt, hash, ct).ConfigureAwait(false);
         return new ChangesetUpdateScheduledResult
         {
@@ -164,40 +160,31 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
     private static List<Guid> SelectEntries(UpdateScheduledChangeset op, IReadOnlyList<Guid> ids)
     {
         if (op.Entries is null)
-        {
             return [.. ids];
-        }
         if (op.Entries.Count == 0)
-        {
             throw Fail.Usage(UsageReason.BadInput, "'entries' can't be empty.", "Leave 'entries' out to update every entry of the changeset.",
                 [new ProblemError("/entries", "badInput", "at least one entry")]);
-        }
         var all = ids.ToHashSet();
         var selected = new List<Guid>();
         for (var i = 0; i < op.Entries.Count; i++)
         {
             var id = op.Entries[i];
             if (!all.Contains(id))
-            {
                 throw Fail.Usage(UsageReason.BadInput, $"The changeset has no entry '{id}'.", "Name entries the changeset has, or leave 'entries' out for all of them.",
                     [new ProblemError($"/entries/{i}", "badInput", "not in the changeset")]);
-            }
             if (!selected.Contains(id))
-            {
                 selected.Add(id);
-            }
         }
         return selected;
     }
 
     private static string PartName(PartState part) => part.IsInvariant ? "invariant" : part.Locale;
 
-    private static IReadOnlySet<string>? RequestedLocales(OperationContext ctx, LoadedEntry entry, IReadOnlyList<string>? locales)
+    /// <summary>The requested parts an entry can have: invariant always, a locale only where its type and site have it.</summary>
+    private static HashSet<string>? RequestedLocales(OperationContext ctx, LoadedEntry entry, IReadOnlyList<string>? locales, bool strict)
     {
         if (locales is null)
-        {
             return null;
-        }
         var requested = new HashSet<string>(StringComparer.Ordinal);
         foreach (var locale in locales)
         {
@@ -208,11 +195,15 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             }
             if (!entry.Type.HasVariants)
             {
-                throw Fail.Usage(UsageReason.BadInput, $"'{entry.Type.Key}' has no localized fields, so its only part is \"invariant\".",
-                    "Use 'invariant' or leave 'locales' out.");
+                if (strict)
+                    throw Fail.Usage(UsageReason.BadInput, $"'{entry.Type.Key}' has no localized fields, so its only part is \"invariant\".",
+                        "Use 'invariant' or leave 'locales' out.");
+                continue;
             }
-            EntryLoader.CheckLocale(ctx.Schema, entry.Entry.SiteId, locale);
-            requested.Add(locale);
+            if (EntryLoader.EntryLocales(ctx.Schema, entry.Entry).Contains(locale))
+                requested.Add(locale);
+            else if (strict)
+                EntryLoader.CheckLocale(ctx.Schema, entry.Entry.SiteId, locale);
         }
         return requested;
     }
@@ -220,167 +211,121 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
     private static bool IsAllowed(PartState part, IReadOnlySet<string>? requested) =>
         requested is not null ? requested.Contains(PartName(part)) : part.Draft is not null;
 
-    /// <summary>
-    /// Grant limits for the parts this update writes: the taken parts' locales (and the invariant part), not the whole changeset.
-    /// A refusal names the language.
-    /// </summary>
-    private static async ValueTask RequireTakeLimitsAsync(OperationContext ctx, IReadOnlyDictionary<Guid, LoadedEntry> loaded, IReadOnlyList<Guid> selected,
-        IReadOnlyList<string>? locales, CancellationToken ct)
+    /// <summary>Whether a warning about a part may be shown: the actor may read that part.</summary>
+    private static async ValueTask<bool> MayShowPartAsync(OperationContext ctx, LoadedEntry entry, PartState part, CancellationToken ct)
     {
-        foreach (var id in selected.Order())
-        {
-            var entry = loaded[id];
-            var requested = RequestedLocales(ctx, entry, locales);
-            if (EntryLimits.Unlimited(ctx))
-            {
-                continue;
-            }
-            foreach (var part in entry.AllParts.OrderBy(p => p.Locale, StringComparer.Ordinal))
-            {
-                if (!IsAllowed(part, requested))
-                {
-                    continue;
-                }
-                var place = await EntryLimits.PlaceAsync(ctx, entry, [EntryLimits.LocaleOf(part.Locale)], ct).ConfigureAwait(false);
-                if (ctx.Policy.AuthorizeEntries(ctx.Actor, ctx.Operation, ctx.LimitPermissions, [place]) is { } refusal)
-                {
-                    var language = PartName(part);
-                    throw new ProblemException(refusal with
-                    {
-                        Detail = $"{refusal.Detail} The language is '{language}'.",
-                        Errors = [.. refusal.Errors.Select(e => e with { Message = $"{e.Message} (language '{language}')" })],
-                    });
-                }
-            }
-        }
+        if (EntryLimits.Unlimited(ctx))
+            return true;
+        if (!ctx.Actor.ReadsContent)
+            return false;
+        var place = await EntryLimits.PlaceAsync(ctx, entry, [EntryLimits.LocaleOf(part.Locale)], ct).ConfigureAwait(false);
+        return ctx.Policy.AuthorizeEntries(ctx.Actor, ctx.Operation, [Access.Permissions.ContentRead], [place]) is null;
     }
 
     private sealed record ConflictInfo(Guid Entry, string? Locale, string Field, string Detail);
 
-    private sealed record PartTake(PartState Part, DraftRow Shared, DraftRow? ChangesetDraft, JsonObject MergedRaw, JsonObject MergedBases,
+    private sealed record PartTake(PartState Part, JsonObject MergedRaw, JsonObject MergedBases,
         IReadOnlyList<string> ViewChanged, IReadOnlyList<string> Taken, IReadOnlyList<string> Replaced, IReadOnlyList<string> UnknownChanged);
 
     private sealed record EntryTakes(Guid EntryId, LoadedEntry Loaded, IReadOnlyList<PartTake> Parts);
 
-    private sealed class TakePlan
+    private sealed record TakePlan(List<EntryTakes> Entries, List<ConflictInfo> Conflicts, List<WriteWarning> Warnings);
+
+    /// <summary>Overlays differing shared draft fields (shared wins), for the changeset's drafted parts or named locales; existing conflict markers refuse.</summary>
+    private static async ValueTask<TakePlan> PlanTakesAsync(OperationContext ctx, IReadOnlyDictionary<Guid, LoadedEntry> loaded, IReadOnlyList<Guid> selected,
+        IReadOnlyList<ChangeRow> changes, IReadOnlyList<string>? locales, bool entriesNamed, CancellationToken ct)
     {
-        public List<EntryTakes> Entries { get; } = [];
-
-        public List<ConflictInfo> Conflicts { get; } = [];
-
-        public List<WriteWarning> Warnings { get; } = [];
-    }
-
-    /// <summary>
-    /// Works out the parts to take in: shared draft fields that differ from the changeset's are overlaid on it, shared
-    /// changed fields winning, with the language selection's default (parts the changeset already drafts) or its named
-    /// <c>locales</c>. Existing conflict markers still refuse. Reads nothing.
-    /// </summary>
-    private static TakePlan PlanTakes(OperationContext ctx, IReadOnlyDictionary<Guid, LoadedEntry> loaded, IReadOnlyList<Guid> selected,
-        IReadOnlyList<ChangeRow> changes, IReadOnlyList<string>? locales, bool entriesNamed)
-    {
-        var plan = new TakePlan();
+        var plan = new TakePlan([], [], []);
+        var selectedEntries = selected.Order().Select(id => loaded[id]).ToList();
+        if (locales is not null && !entriesNamed && selectedEntries.Count > 0)
+        {
+            foreach (var locale in locales.Distinct(StringComparer.Ordinal))
+            {
+                if (locale != "invariant" && !selectedEntries.Any(e => e.Type.HasVariants && EntryLoader.EntryLocales(ctx.Schema, e.Entry).Contains(locale)))
+                {
+                    var all = selectedEntries.SelectMany(e => EntryLoader.EntryLocales(ctx.Schema, e.Entry)).Distinct(StringComparer.Ordinal).Order().ToList();
+                    throw Fail.Usage(UsageReason.BadInput, $"No selected entry can have the locale '{locale}'.", $"Use one of: {string.Join(", ", all)}.",
+                        [new ProblemError("/locales", "badInput", $"no selected entry has '{locale}'")]);
+                }
+            }
+        }
+        var invariantTaken = false;
         foreach (var id in selected.Order())
         {
             var entry = loaded[id];
-            var requested = RequestedLocales(ctx, entry, locales);
+            var requested = RequestedLocales(ctx, entry, locales, strict: entriesNamed);
             var takes = new List<PartTake>();
             foreach (var part in entry.AllParts.OrderBy(p => p.Locale, StringComparer.Ordinal))
             {
                 if (part.SharedInChangeset is not { } shared || (shared.ChangedFields.Count == 0 && shared.Conflicts.Count == 0))
-                {
                     continue;
-                }
                 var locale = part.IsInvariant ? null : part.Locale;
                 var allowed = IsAllowed(part, requested);
                 var draft = part.Draft;
                 var mergedRaw = (JsonObject)part.RawCurrent.DeepClone();
                 foreach (var field in shared.ChangedFields)
-                {
                     mergedRaw[field] = shared.Data[field]?.DeepClone();
-                }
                 var mergedKnown = part.Schema.Upgrade(mergedRaw);
-                var knownViewChanged = part.Schema.ChangedFields(mergedKnown, part.CurrentFields);
-                var unknownKeys = new SortedSet<string>(StringComparer.Ordinal);
-                foreach (var key in mergedRaw.Select(p => p.Key).Concat(part.RawCurrent.Select(p => p.Key)))
-                {
-                    if (part.Schema.Type.IsUnknownKey(key))
-                    {
-                        unknownKeys.Add(key);
-                    }
-                }
-                var unknownViewChanged = unknownKeys.Where(k => mergedRaw.ContainsKey(k) != part.RawCurrent.ContainsKey(k)
-                    || !JsonNode.DeepEquals(mergedRaw[k], part.RawCurrent[k])).ToList();
-                var viewChanged = knownViewChanged.Concat(unknownViewChanged).Distinct(StringComparer.Ordinal).ToList();
-                if (viewChanged.Count == 0 && shared.Conflicts.Count == 0)
-                {
+                var viewChanged = part.Schema.ChangedFields(mergedKnown, part.CurrentFields)
+                    .Concat(ChangedUnknownKeys(part.Schema, mergedRaw, part.RawCurrent)).Distinct(StringComparer.Ordinal).ToList();
+                var hasMarkers = shared.Conflicts.Count > 0 || draft?.Conflicts.Count > 0;
+                if (viewChanged.Count == 0 && !hasMarkers)
                     continue;
-                }
 
-                // A shared draft of an entry the changeset takes down: skipped with a warning unless the entry was named.
+                // A shared draft of an entry the changeset takes down: skipped with a warning unless asked for.
                 var down = changes.FirstOrDefault(c => c.EntryId == id &&
                     (c.Kind == ChangeKinds.Delete || (c.Kind == ChangeKinds.Unpublish && (c.Locale is null || c.Locale == part.Locale))));
                 if (down is not null)
                 {
-                    if (entriesNamed)
+                    var wholeDown = down.Kind == ChangeKinds.Delete || down.Locale is null;
+                    var askedForPart = requested is not null && requested.Contains(PartName(part));
+                    if (askedForPart || (locales is null && entriesNamed && wholeDown))
                     {
                         throw Fail.Usage(UsageReason.BadInput,
                             $"The changeset takes the entry '{id}' down, so its shared draft for '{PartName(part)}' can't be taken in.",
                             "Remove that change from the changeset (changesets.removeEntry), or use another changeset.",
                             [new ProblemError($"/entries/{id}", "badInput", "The changeset takes the entry down")]);
                     }
-                    plan.Warnings.Add(new WriteWarning("takenDownLeftOut", null,
-                        $"The changeset takes the entry '{id}' down, so its shared draft for '{PartName(part)}' was left out."));
+                    if (await MayShowPartAsync(ctx, entry, part, ct).ConfigureAwait(false))
+                        plan.Warnings.Add(new WriteWarning("takenDownLeftOut", null,
+                            $"The changeset takes the entry '{id}' down, so its shared draft for '{PartName(part)}' was left out."));
                     continue;
                 }
 
                 if (!allowed)
                 {
-                    if (viewChanged.Count > 0 || shared.Conflicts.Count > 0)
+                    if (await MayShowPartAsync(ctx, entry, part, ct).ConfigureAwait(false))
                     {
-                        plan.Warnings.Add(new WriteWarning("localeLeftOut", null,
-                            $"The shared draft of entry '{id}' for '{PartName(part)}' differs from the changeset's, so it was left out. Name it in 'locales' to take it in."));
+                        var message = $"The shared draft of entry '{id}' for '{PartName(part)}' differs from the changeset's, so it was left out.";
+                        if (invariantTaken && !part.IsInvariant)
+                            message += " The invariant part's shared fields were taken in, so this language publishes with them and its old text.";
+                        plan.Warnings.Add(new WriteWarning("localeLeftOut", null, message + " Name it in 'locales' to take it in."));
                     }
                     continue;
                 }
 
-                var markerConflict = false;
-                foreach (var marker in shared.Conflicts.OfType<JsonObject>())
+                bool Marked(DraftRow? source, string detail)
                 {
-                    if ((string?)marker["field"] is { } field)
-                    {
-                        plan.Conflicts.Add(new ConflictInfo(id, locale, field, "the shared draft has an unresolved conflict"));
-                        markerConflict = true;
-                    }
-                }
-                if (draft is not null)
-                {
-                    foreach (var marker in draft.Conflicts.OfType<JsonObject>())
+                    if (source is null)
+                        return false;
+                    var found = false;
+                    foreach (var marker in source.Conflicts.OfType<JsonObject>())
                     {
                         if ((string?)marker["field"] is { } field)
                         {
-                            plan.Conflicts.Add(new ConflictInfo(id, locale, field, "the changeset has an unresolved conflict"));
-                            markerConflict = true;
+                            plan.Conflicts.Add(new ConflictInfo(id, locale, field, detail));
+                            found = true;
                         }
                     }
+                    return found;
                 }
-                if (markerConflict || viewChanged.Count == 0)
-                {
+                if (Marked(shared, "the shared draft has an unresolved conflict") | Marked(draft, "the changeset has an unresolved conflict"))
                     continue;
-                }
 
                 var baseFields = part.BaseFields;
                 var baseRaw = part.Schema.Carry(baseFields, part.Base?.Data);
                 var knownChanged = part.Schema.ChangedFields(mergedKnown, baseFields);
-                var unknownChanged = new SortedSet<string>(StringComparer.Ordinal);
-                foreach (var key in mergedRaw.Select(p => p.Key).Concat(baseRaw.Select(p => p.Key)))
-                {
-                    if (part.Schema.Type.IsUnknownKey(key)
-                        && (mergedRaw.ContainsKey(key) != baseRaw.ContainsKey(key) || !JsonNode.DeepEquals(mergedRaw[key], baseRaw[key])))
-                    {
-                        unknownChanged.Add(key);
-                    }
-                }
+                var unknownChanged = ChangedUnknownKeys(part.Schema, mergedRaw, baseRaw);
                 var bases = new JsonObject();
                 foreach (var field in knownChanged.Concat(unknownChanged))
                 {
@@ -391,7 +336,8 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 }
                 var taken = viewChanged.Where(f => shared.ChangedFields.Contains(f, StringComparer.Ordinal)).ToList();
                 var replaced = draft is null ? [] : taken.Where(f => draft.ChangedFields.Contains(f, StringComparer.Ordinal)).ToList();
-                takes.Add(new PartTake(part, shared, draft, mergedRaw, bases, viewChanged, taken, replaced, [.. unknownChanged]));
+                takes.Add(new PartTake(part, mergedRaw, bases, viewChanged, taken, replaced, [.. unknownChanged]));
+                invariantTaken |= part.IsInvariant;
             }
             if (takes.Count > 0)
             {
@@ -401,21 +347,26 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
         return plan;
     }
 
+    private static List<string> ChangedUnknownKeys(PartSchema schema, JsonObject left, JsonObject right)
+    {
+        var keys = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var key in left.Select(p => p.Key).Concat(right.Select(p => p.Key)))
+        {
+            if (schema.Type.IsUnknownKey(key))
+            {
+                keys.Add(key);
+            }
+        }
+        return [.. keys.Where(k => left.ContainsKey(k) != right.ContainsKey(k) || !JsonNode.DeepEquals(left[k], right[k]))];
+    }
+
     private static ProblemException Conflict(IReadOnlyList<ConflictInfo> conflicts)
     {
         var names = conflicts.Select(c => $"'{c.Field}'" + (c.Locale is null ? "" : $" ({c.Locale})") + $" of '{c.Entry}'").Distinct().ToList();
-        var fields = new JsonArray();
-        foreach (var c in conflicts)
+        var fields = new JsonArray([.. conflicts.Select(c => (JsonNode)new JsonObject
         {
-            fields.Add((JsonNode)new JsonObject
-            {
-                ["entry"] = c.Entry.ToString(),
-                ["locale"] = c.Locale,
-                ["field"] = c.Field,
-                ["current"] = null,
-                ["yours"] = null,
-            });
-        }
+            ["entry"] = c.Entry.ToString(), ["locale"] = c.Locale, ["field"] = c.Field, ["current"] = null, ["yours"] = null,
+        })]);
         return Fail.Conflict(ConflictReason.FieldConflict,
             $"{string.Join(", ", names)}: {conflicts[0].Detail}.",
             "Resolve the conflict in the changeset or the shared draft first, then update what is scheduled again.",
@@ -424,13 +375,14 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
     }
 
     /// <summary>
-    /// Writes the taken shared drafts into the changeset's drafts and discards them, with their checkpoints, references and
-    /// projected documents: the same writes as moving a shared draft into a changeset, plus the merge into an existing draft.
+    /// Writes the taken shared drafts into the changeset's drafts and discards them with their checkpoints, references and
+    /// projected documents. When a shared value replaces a changed value of the changeset's, that draft as it stood is
+    /// checkpointed whatever the autosave interval.
     /// </summary>
     private static async ValueTask TakeSharedAsync(OperationContext ctx, ChangesetRow changeset, TakePlan plan, CancellationToken ct)
     {
         var target = new ResolvedTarget(changeset);
-        foreach (var group in plan.Entries.OrderBy(e => e.EntryId))
+        foreach (var group in plan.Entries)
         {
             var loaded = group.Loaded;
             // The shared drafts thrown away take a revision of their own, before the changeset's: a revision belongs to one
@@ -440,10 +392,10 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             var forked = new List<string?>();
             var merged = new List<DraftCompletion.PartWrite>();
             var discarded = new List<(PartState Part, DraftRow Shared)>();
-            foreach (var take in group.Parts.OrderBy(p => p.Part.Locale, StringComparer.Ordinal))
+            foreach (var take in group.Parts)
             {
                 var part = take.Part;
-                if (take.ChangesetDraft is null)
+                if (part.Draft is null)
                 {
                     var forkedState = Forking.Fork(ctx, part, Forking.FromShared, draftRevision, out _);
                     await Forking.WriteForkAsync(ctx, forkedState, ct).ConfigureAwait(false);
@@ -453,14 +405,8 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 else
                 {
                     // The draft as it stood goes to autosave; the merged view, including the unknown fields this layer
-                    // carries, is written over it. The merged bases are the ones computed for each field.
-                    var writePart = part with
-                    {
-                        Draft = take.ChangesetDraft with
-                        {
-                            Bases = (JsonObject)take.MergedBases.DeepClone(),
-                        },
-                    };
+                    // carries, is written over it.
+                    var writePart = part with { Draft = part.Draft with { Bases = (JsonObject)take.MergedBases.DeepClone() } };
                     merged.Add(new DraftCompletion.PartWrite(writePart, take.MergedRaw, take.ViewChanged, take.ViewChanged)
                     {
                         RowFields = take.ViewChanged,
@@ -468,7 +414,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                         CheckpointBeforeRemoval = take.Replaced.Count > 0,
                     });
                 }
-                discarded.Add((part, take.Shared));
+                discarded.Add((part, part.SharedInChangeset!));
             }
 
             // The shared drafts leave, checkpointed so their work stays in the history.

@@ -2078,7 +2078,7 @@ public sealed class NoteModel
         {
             selected = inChangeset;
         }
-        if (selected.Any(Foreign.Contains))
+        if (HoldsForeign(slot))
         {
             return Fail(Limited);
         }
