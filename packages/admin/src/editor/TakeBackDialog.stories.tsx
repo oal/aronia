@@ -16,6 +16,7 @@ const host = (more: boolean, warnings: Json = []): Handler => {
     const path = new URL(call.path, "https://cms.example.com").pathname;
     if (path.endsWith("/remove")) return { status: 200, headers: { "aronia-confirm-token": "ct_remove" }, body: { ...record, warnings } };
     if (path.endsWith(`/changesets/${changesets.newsletter}`)) return { status: 200, body: record };
+    if (path.endsWith("/references")) return { status: 200, body: { items: [], next: null } };
     return base(call);
   };
 };

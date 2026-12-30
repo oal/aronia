@@ -285,8 +285,9 @@ export class TakeBack {
     const links = this.#linksOf(view);
     const refers = links.uses.get(entry.id) ?? referring(this.#api, this.#changeset, entry.id, "out");
     links.uses.set(entry.id, refers);
-    const parent = (await links.parents).get(entry.id);
-    return new Set([...(await refers), ...(parent ? [parent] : [])]);
+    const [found, parents] = await this.#answers(refers, links.parents);
+    const parent = parents.get(entry.id);
+    return new Set([...found, ...(parent ? [parent] : [])]);
   }
 
   async #usedBy(view: View, entry: string): Promise<Set<string>> {
@@ -294,7 +295,18 @@ export class TakeBack {
     const links = this.#linksOf(view);
     const refer = links.usedBy.get(entry) ?? referring(this.#api, this.#changeset, entry);
     links.usedBy.set(entry, refer);
-    return new Set([...(await refer), ...[...(await links.parents)].flatMap(([id, parent]) => (parent === entry ? [id] : []))]);
+    const [found, parents] = await this.#answers(refer, links.parents);
+    return new Set([...found, ...[...parents].flatMap(([id, parent]) => (parent === entry ? [id] : []))]);
+  }
+
+  /** Both answers. One that failed is asked for again the next time. */
+  async #answers(refers: Promise<Set<string>>, parents: Promise<Map<string, string | null>>): Promise<[Set<string>, Map<string, string | null>]> {
+    try {
+      return await Promise.all([refers, parents]);
+    } catch (error) {
+      this.#links = null;
+      throw error;
+    }
   }
 
   async #write<R>(operation: string, input: { changeset: string; entry?: string }, token: string | null, send: (options: AuthoringCallOptions) => Promise<R>): Promise<R> {

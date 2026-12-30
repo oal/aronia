@@ -159,6 +159,18 @@ describe("what goes along", () => {
 });
 
 describe("a step that fails", () => {
+  it("asks again for what the entries use when an answer never came", async () => {
+    let fails = 1;
+    const { done } = start({ entries: [ARTICLE, PICTURE], uses: { [ARTICLE]: [PICTURE] }, before: (call) => {
+      if (call.path.includes("/references") && fails-- > 0) throw new TypeError("Failed to fetch");
+    } });
+    const dialog = await open();
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Try again" }));
+    await ready();
+    fireEvent.click(confirm());
+    await waitFor(() => expect(done).toEqual([ARTICLE, PICTURE, "abandon"]));
+  });
+
   it("follows the article, says what is left and takes the rest", async () => {
     const { done, layer } = start({ entries: [ARTICLE, PICTURE], uses: { [ARTICLE]: [PICTURE] }, breaks: { at: PICTURE, how: "refused" } });
     await open();
