@@ -9269,6 +9269,7 @@ tr[data-deleted] .cell-title {
   font-size: var(--text-xs);
   font-weight: var(--weight-semibold);
   letter-spacing: 0.04em;
+  text-align: center;
 }
 .asset-thumb-empty .icon {
   width: 28px;
@@ -10898,6 +10899,18 @@ table.list tbody tr:hover th {
 .assistant-tool-link:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .assistant-tool-link {
+    position: relative;
+  }
+  .assistant-tool-link::after {
+    content: "";
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 44px;
+    transform: translateY(-50%);
+  }
 }
 .assistant-tool-why {
   color: var(--text-2);

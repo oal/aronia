@@ -327,7 +327,7 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
 - **The entry on the stage** (`editor/EditorStage.tsx`, `EditorDrawer.tsx`, `EditorBar.tsx`): the page fills the window down to the
   bar, with no border, header or toolbar. `data-stage` says what is there:
   - **page**: the site's own page on `--canvas`.
-  - **file**: an asset's file on `--canvas`, as large as fits, its focal point's controls under it.
+  - **file**: an asset's file on `--canvas`, its focal point's controls under it.
   - **document**: write mode on `--surface`, centred, with lines of at most 640 px and text of 1.125rem.
   - **form**: a centred column of 780 px (1080 px beside another language) under the page's `h1`.
 - **The drawer** (`.editor-drawer`) is `clamp(380px, 36%, 460px)` on `--surface` with a hairline, beside the stage from 821 px and over it
@@ -441,9 +441,9 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 - **Nothing matches** (`NothingMatches`) has Clear filters, and Find “…” everywhere when an entry list has a search.
 
 ### The asset library and its picker
-- **Cards** (`.asset-card`) are 196 px or wider, two in a row on a phone: the thumbnail at 4:3, the name, the file's facts, the status. Grid or list is an icon pair at the head's end.
-- **The picker** (`.asset-picker`) covers the window with the library, its filters and a bar of its own: what the asset is for over what is chosen, Upload, Cancel, and **Use picture** as the
-  one filled button. While the field can't be written the bar says why in the choice's place, and Use picture is off. A chosen card has a 2 px `--accent` line and its text on `--accent-soft`. On a phone the bar's words are over its buttons.
+- **Cards** (`.asset-card`) are 196 px or wider, two in a row on a phone: a 4:3 thumbnail, name, facts, status.
+- **The picker** (`.asset-picker`) covers the window with the library, filters and a bar: what the asset is for over what is chosen, Upload, Cancel, and
+  **Use picture**, the one filled button. While the field can't be written the bar says why, and it is off. A chosen card has a 2 px `--accent` line and its text on `--accent-soft`.
 
 ### Inputs / Fields
 - **Style:** 40 px, 6 px, 1 px `--control-border`, white, 16 px text; label 15 px/600 above, description in `--text-2`,
