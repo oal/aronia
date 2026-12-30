@@ -471,7 +471,7 @@ describe("edit leases", () => {
     expect(await axeViolations()).toEqual([]);
     await act(async () => fireEvent.click(within(notice).getByRole("button", { name: "Take over" })));
     await waitFor(() => expect(screen.queryByTestId("lease-other")).toBeNull());
-    expect(heading).toHaveProperty("readOnly", false);
+    await waitFor(() => expect(heading).toHaveProperty("readOnly", false), { timeout: 9000 });
     const takes = fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ID}/leases`);
     expect(takes.at(-1)!.body).toEqual({ locale: "en", target: "shared", takeOver: true });
   });

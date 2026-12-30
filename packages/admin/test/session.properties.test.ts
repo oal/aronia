@@ -685,6 +685,20 @@ const command: fc.Arbitrary<Command> = fc.oneof(
   { weight: 2, arbitrary: fc.constant({ c: "fieldClose" as const }) },
 );
 
+/** Two people who choose, change and take out the same component, and add and take out what is in a list and an object. */
+const inComponents: fc.Arbitrary<Command> = fc.oneof(
+  { weight: 5, arbitrary: fc.record({ c: fc.constant("box" as const), value: fc.constantFrom(...OLA) }) },
+  { weight: 6, arbitrary: fc.record({ c: fc.constant("type" as const), pick: fc.nat(40), value: fc.constantFrom(...OLA) }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("insert" as const), list: fc.nat(1), anchor: fc.nat(5), value: fc.constantFrom(...OLA) }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constant("remove" as const), list: fc.nat(1), pick: fc.nat(5) }) },
+  { weight: 5, arbitrary: fc.record({ c: fc.constant("kari" as const), what: fc.constantFrom(0, 5, 6, 8, 8, 8, 9), pick: fc.nat(40), value: fc.constantFrom(...KARI) }) },
+  { weight: 3, arbitrary: fc.constant({ c: "send" as const }) },
+  { weight: 5, arbitrary: fc.record({ c: fc.constant("answer" as const), how: fc.constantFrom("ok" as const, "ok" as const, "lost" as const, "lostAnswer" as const) }) },
+  { weight: 2, arbitrary: fc.constant({ c: "saved" as const }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("refresh" as const), back: fc.constant(0) }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constantFrom("keep" as const, "theirs" as const), pick: fc.nat(5) }) },
+);
+
 /** What happens around one field open over the page: the person's changes there and the other writer's, mostly in it too. */
 const inField: fc.Arbitrary<Command> = fc.oneof(
   { weight: 5, arbitrary: fc.record({ c: fc.constant("type" as const), pick: fc.nat(40), value: fc.constantFrom(...OLA) }) },
@@ -766,7 +780,7 @@ type OpenInTest = { path: string; mine: Set<string>; before: Map<string, JsonVal
 /** How often the property's runs undid something, so the property can't pass by never getting there. */
 const undone = { mine: 0, besideOthers: 0 };
 
-async function run(commands: readonly Command[], limits?: EditBuffer["limits"]): Promise<void> {
+async function run(commands: readonly Command[], limits?: EditBuffer["limits"], stays = false): Promise<void> {
   const host = new Host();
   const ref: { current: EditorSession | null } = { current: null };
   const { api, queue } = fakeApi(host, ref);
@@ -779,6 +793,8 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
   });
   ref.current = session;
   if (limits) session.buffer.limits = limits;
+  // The person is in the field a conflict comes in (`stays`).
+  if (stays) session.buffer.writingAt = () => true;
   // What reads a path shows what it last read, and reads again only when told (`useFormValueAt`): every path the draft
   // ever had, and some it hasn't yet, must show the value it has now after every command.
   const shownBy = new Map<string, string>();
@@ -1125,6 +1141,8 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
         const path = pickOf(reach(textPaths(values)), cmd.pick);
         if (!path) break;
         session.set(path, cmd.value);
+        // What is typed is what the field shows next: a conflict around it never hides it.
+        if (!same(session.valueAt(path), cmd.value)) host.violations.push({ kind: "typedUnseen", detail: `${path}: typed ${canonical(cmd.value)}, shows ${canonical(session.valueAt(path) ?? null)}` });
         typedAt(path, cmd.value);
         break;
       }
@@ -1484,6 +1502,17 @@ describe("saving under concurrent edits (property)", () => {
     async () => {
       await fc.assert(
         fc.asyncProperty(fc.array(command, { minLength: 1, maxLength: 40 }), fc.integer({ min: 1, max: 3 }), fc.integer({ min: 1, max: 3 }), (commands, ops, values) => run(commands, { ops, values })),
+        { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) },
+      );
+    },
+    Math.max(120_000, iterations * 5),
+  );
+
+  it(
+    "holds as much when the text stays in the field that a conflict comes in",
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(fc.oneof(fc.array(command, { minLength: 1, maxLength: 40 }), fc.array(inComponents, { minLength: 4, maxLength: 40 })), (commands) => run(commands, undefined, true)),
         { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) },
       );
     },

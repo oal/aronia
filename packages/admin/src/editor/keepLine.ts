@@ -21,11 +21,25 @@ function caretBox(inside: Element): { top: number; bottom: number } | null {
   return (block instanceof Element ? block : at).getBoundingClientRect();
 }
 
-export function keepLineInView(scroller: HTMLElement): void {
+/** `foot`: where what is in sight ends, when something stands over the scroller's own foot. */
+export function keepLineInView(scroller: HTMLElement, foot = scroller.getBoundingClientRect().bottom): void {
   const line = caretBox(scroller);
   if (!line) return;
   const box = scroller.getBoundingClientRect();
-  const below = line.bottom + ROOM - box.bottom;
+  const below = line.bottom + ROOM - foot;
   // Only a line that fell under the edge just now is brought back: one the person scrolled away from stays there.
   if (below > 0 && line.top < box.bottom + 2 * box.height && line.bottom > box.top) scroller.scrollTop += Math.min(below, line.top - box.top);
+}
+
+/** Keeps the line being written over something that stands at the foot of what scrolls, while it is there. */
+export function keepLineOver(over: HTMLElement): () => void {
+  const keep = () => {
+    let scroller = over.parentElement;
+    while (scroller !== null && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    // Under the line where the text is short: it covers nothing.
+    if (scroller !== null && !over.contains(document.activeElement)) keepLineInView(scroller, over.getBoundingClientRect().top);
+  };
+  keep();
+  document.addEventListener("selectionchange", keep);
+  return () => document.removeEventListener("selectionchange", keep);
 }

@@ -406,23 +406,23 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 
 ### Saving
 
-- **Autosave.** A change is written a second after typing stops, at the latest after five, and at once when the person leaves the field,
-  goes elsewhere or hides the tab. Each write has only the paths that changed, the draft revision the form last saw and
-  an idempotency key, so a retry writes once. A save that didn't arrive is tried again every 30 seconds while the tab is visible, and when the
-  connection comes back. The bar says Saving, Saved or Not saved, and a note says when there is no connection. Leaving with something unsaved asks first.
-- **Concurrent changes.** Every unsent change remembers the value it was based on. Whenever the form takes a newer draft, the change is kept
+- **Autosave.** A change is written a second after typing stops, and at once when the person leaves the field, goes elsewhere or hides
+  the tab. While they go on typing, the first words go after half a second and then a write every five. Each write has the paths that
+  changed, the revision the form last saw and an idempotency key. One that didn't arrive is tried again every 30 seconds in a
+  visible tab, and when the connection is back. Leaving with something unsaved asks.
+- **Concurrent changes.** Every unsent change remembers the value it was based on. When the form takes a newer draft, the change is kept
   if its place still holds that value, dropped if it already holds the new one, and is otherwise a conflict. In rich text, changes to different blocks join.
   So nobody's save is overwritten unseen.
-- **A value is compared by what it refers to**, never by a title a read filled in, so publishing a referenced entry is no conflict.
-- **A refused change is held.** When a write is refused, the draft is read again first, and if it has moved the change is rebased as after a conflict. Otherwise the changes the refusal names
-  are held in their fields with the core's reason, and the rest is sent. A refusal that names none (a blocking lease, a missing permission) holds them all. The person tries a held
+- **A value is compared by what it refers to**, so publishing a referenced entry is no conflict.
+- **A refused change is held.** The draft is read again first, and if it has moved the change is rebased as after a conflict. Otherwise the changes the refusal names
+  are held in their fields with the core's reason, and the rest is sent. One that names none (a blocking lease, a missing permission) holds them all. The person tries a held
   change again, changes it or discards it.
-- **A changeset that closes under a writer** (published, scheduled, discarded, sent, or the entry taken out): what isn't saved goes on in the shared draft, in the same form.
-  A notice says so, and what to do if it can't. The browser keeps it till it is.
+- **A changeset that closes under a writer** (published, scheduled, discarded, sent, or the entry taken out): what isn't saved goes on in the shared draft, in the same form,
+  and a notice says so. The browser keeps it till then. Once published, the form goes there by itself and says that the entry is live, with a link.
 - **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note.
 - **Undo** is the field's own while it has the focus. Anything larger is History.
-- **Discard** removes the draft in the current layer (`drafts.discard`), for one language or every part, after a dry run. The history keeps it.
-- **A write of another kind** (a restore, a resolved marker) waits for what was typed to be written, and takes what is typed meanwhile
+- **Discard** removes the current layer's draft (`drafts.discard`), for one language or all, after a dry run. The history keeps it.
+- **A write of another kind** (a restore, a resolved marker) waits for what was typed, and takes what is typed meanwhile
   with it. When the draft moves (scheduled, say), the form takes no text until the next one is there.
 
 **Deciding between two texts.** Two texts wait for a choice when someone else saved over what the person typed, or a publish changed a
@@ -431,7 +431,7 @@ field under the draft in a changeset (a conflict marker).
 - **The bar's 2 to decide leads there**, in Edit: over the page, or in the drawer where the page doesn't show the field.
 - **Keep mine, Take theirs, Keep both (theirs, then yours) in a text, or a third text and Done.** In rich text only for blocks both changed. The next one opens then.
 - **What isn't chosen is in the history first**, in its writer's name.
-- **Typing never decides.**
+- **Typing never decides**, and where someone is writing their text stays, with the choice beside it.
 - Markers are resolved for each field (`drafts.resolveConflicts`).
 
 **History** (`entries.versions` with `together`, `entries.events`) has one row for each save or publish of the entry: who made it, when, and which fields it changed. A writer sees one article with one
@@ -515,10 +515,11 @@ An **edit lease** tells others who is editing
 - **Holding:** `drafts.lease` takes it when editing starts ([Modes](#modes)) and renews it every 30 seconds while the tab is visible. It
   lapses 2 minutes after the last renewal. `drafts.releaseLease` gives it up, unless another tab has the form.
 - **Seeing:** `entries.get`, `entries.find` and the tree carry live leases.
-- **Someone else's lease makes the form read-only**, with who has it and **Take over**, also in a field open over the page. A takeover is an event
+- **Someone else's lease makes the form read-only**, with who has it and **Take over**, an event
   (`draft.leaseTakenOver`). The previous holder's form learns of it from its next renewal, write or read.
-- **No word is lost to a takeover.** The field the person is writing in takes text until they leave it. It isn't sent: it is
-  held there as not saved, with **Copy**, and put in the history (`drafts.checkpoint`). Only taking the lease back sends it.
+- **Whoever takes over waits for the last words**, eight seconds at most: until that form marks its last write, or none can come.
+- **No word is lost to a takeover.** The field the person is writing in takes text until they leave it. It is held there as not saved,
+  with **Copy**, and put in the history (`drafts.checkpoint`). Only taking the lease back sends it.
 - **Writing under someone else's lease** gives other writers, agents and the CLI included, a `leasedBy` warning naming the holder. With
   `Aronia:Leases:Blocking` it is `refused`/`draftLeased` instead, dry runs included.
 

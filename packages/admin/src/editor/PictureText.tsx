@@ -66,7 +66,7 @@ function PictureTextField({ picture, path, owner, field, type, def, readOnly }: 
   const own = useLease(api, entered && mayWrite ? session.target : null, release);
   const holder = own.status === "pending" ? othersLeases(session.sys.leases, session.target, me, adminClient).find((l) => l.locale === session.target.locale) : undefined;
   const asked = holder ? { status: "other" as const, holder } : own;
-  const { readOnly: locked, lease, takeOver } = useLeased(session, { ...asked, check: own.check, takeOver: own.takeOver }, !mayWrite, (at) => (at.id === id ? ALT : null));
+  const { readOnly: locked, lease, takeOver } = useLeased(session, { ...asked, asks: own.asks, check: own.check, takeOver: own.takeOver }, !mayWrite, (at) => (at.id === id ? ALT : null));
   const enter = () => {
     if (entered) return;
     setEntered(true);

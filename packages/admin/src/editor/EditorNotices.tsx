@@ -28,6 +28,7 @@ export function StripNotices({
   carrying = false,
   covered = false,
   mayWrite = true,
+  onSite = null,
   onDismissFrom,
 }: {
   lease: LeaseState;
@@ -44,6 +45,8 @@ export function StripNotices({
   covered?: boolean;
   /** Whether the person may write this draft at all. */
   mayWrite?: boolean;
+  /** The entry's address on the site, where it has one. */
+  onSite?: string | null;
   onDismissFrom: () => void;
 }) {
   const i18n = useI18n();
@@ -74,7 +77,7 @@ export function StripNotices({
           </p>
         </div>
       ) : null}
-      {from === null ? null : <CarriedNotice from={from.from} fresh={from.fresh} saved={!saving.unsaved} waits={waits} onClose={onDismissFrom} />}
+      {from === null ? null : <CarriedNotice from={from.from} fresh={from.fresh} saved={!saving.unsaved} waits={waits} onSite={onSite} onClose={onDismissFrom} />}
       <MarkersNotice markers={session.markers} />
       {carrying || told ? null : <UnsavedNotice session={session} model={model} type={type} />}
     </>
@@ -88,22 +91,28 @@ export interface Carried {
 }
 
 /** What each says once nothing waits to be saved, where it isn't the shared draft the words are in. */
-const SAYS: { readonly [by in ClosedBy]?: "carried.goesOn" | "carried.awayText" | "carried.goesThere" } = { moved: "carried.goesOn", movedOut: "carried.goesOn", movedAway: "carried.awayText", only: "carried.goesThere", onlyShared: "carried.goesThere" };
+const SAYS: { readonly [by in ClosedBy]?: "carried.goesOn" | "carried.awayText" | "carried.goesThere" | "carried.liveText" } = { live: "carried.liveText", moved: "carried.goesOn", movedOut: "carried.goesOn", movedAway: "carried.awayText", only: "carried.goesThere", onlyShared: "carried.goesThere" };
 /** What the text can't be saved there without: the right to write, or the lease someone else has. */
 type CarriedWaits = { for: "right" } | { for: "lease"; name: string } | null;
 
 /** What happened to the changeset the person wrote in, and where their last words are: saved, or still waiting. */
-export function CarriedNotice({ from, fresh, saved, waits = null, onClose }: { from: CameFrom; fresh: boolean; saved: boolean; waits?: CarriedWaits; onClose: () => void }) {
+export function CarriedNotice({ from, fresh, saved, waits = null, onSite = null, onClose }: { from: CameFrom; fresh: boolean; saved: boolean; waits?: CarriedWaits; onSite?: string | null; onClose: () => void }) {
   const { t } = useI18n();
   // An entry that opened in another layer brought no words with it.
-  const settled = saved || from.by === "only" || from.by === "onlyShared";
+  const live = from.by === "live";
+  const settled = saved || live || from.by === "only" || from.by === "onlyShared";
   return (
-    <div className="editor-note" role="status" data-testid="editor-carried" data-saved={settled}>
-      <Icon name={settled ? "changesets" : "alert"} />
+    <div className="editor-note" role="status" data-testid="editor-carried" data-saved={settled} data-tone={live ? "good" : undefined}>
+      <Icon name={live ? "check" : settled ? "changesets" : "alert"} />
       <p className="editor-note-text">
         <strong className="editor-note-title">{t(`carried.${from.by}`, { title: from.title ?? t("working.aChangeset") })}</strong>
         <span>{waits?.for === "lease" ? t("carried.leased", { name: waits.name }) : t(waits ? "carried.notAllowed" : !settled ? "carried.unsaved" : SAYS[from.by] ?? (fresh ? "carried.newDraft" : "carried.draft"))}</span>
       </p>
+      {onSite !== null && (live || from.by === "published") ? (
+        <a className="text-link" href={onSite} target="_blank" rel="noreferrer">
+          {t("site.see")}
+        </a>
+      ) : null}
       {settled ? (
         <Button size="sm" variant="quiet" onPress={onClose}>
           {t("common.close")}

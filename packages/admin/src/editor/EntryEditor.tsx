@@ -574,7 +574,7 @@ function Editor({
     };
   }, [editing, session, forget]);
   // (A form made in the picker is over this one, with a lease of its own.)
-  const { readOnly, lease, takeOver: take } = useLeased(session, { ...known, check: own.check, takeOver: own.takeOver }, !canWrite || handing, (at) => (at.closest(".create-form") === null ? fieldPathAt(at) : null));
+  const { readOnly, lease, takeOver: take } = useLeased(session, { ...known, asks: own.asks, check: own.check, takeOver: own.takeOver }, !canWrite || handing, (at) => (at.closest(".create-form") === null ? fieldPathAt(at) : null));
   const [checkpointOpen, setCheckpointOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
@@ -616,7 +616,7 @@ function Editor({
   }, [tookOver, own.status, reread]);
 
   // A write refused because the changeset no longer takes edits: the form goes on in the shared draft with what isn't saved.
-  const { carried, carrying, dismiss: dismissCarried } = useCarryOn(saving, session, target, initial, onCarried);
+  const { carried, carrying, dismiss: dismissCarried } = useCarryOn(saving, session, target, initial, handing, onCarried);
   const [came, setCame] = useState(() => (arrival.current !== null && arrival.current.at === target.changeset ? { from: arrival.current.from, fresh: false } : null));
   useEffect(() => {
     arrival.current = null;
@@ -798,7 +798,8 @@ function Editor({
     if (!form) return;
     // A field gone into or changed in Browse: the person edits from now on.
     const onEdit = (event: Event) => {
-      if ((event.target as Element | null)?.closest?.("[data-item-path], [data-path]")) setInFields(true);
+      const at = event.target as Element | null;
+      if (form.contains(at) && at?.closest?.("[data-item-path], [data-path]")) setInFields(true);
     };
     const onFocusIn = (event: FocusEvent) => {
       onEdit(event);
@@ -807,12 +808,14 @@ function Editor({
       if (path) channel.highlight({ entry: target.entry, path });
     };
     form.addEventListener("focusin", onFocusIn);
-    form.addEventListener("input", onEdit);
-    form.addEventListener("change", onEdit);
+    // On the document, after React: a state set below its root is drawn before React sees the key, and a field that is drawn
+    // with the text from before it loses the letter.
+    document.addEventListener("input", onEdit);
+    document.addEventListener("change", onEdit);
     return () => {
       form.removeEventListener("focusin", onFocusIn);
-      form.removeEventListener("input", onEdit);
-      form.removeEventListener("change", onEdit);
+      document.removeEventListener("input", onEdit);
+      document.removeEventListener("change", onEdit);
     };
   }, [channel, target.entry]);
   // Another mode starts anew: still in a field, or only looking.
@@ -1415,7 +1418,7 @@ function Editor({
           {createPortal(
             <>
               {elsewhere !== null ? <OtherEntryNote region={elsewhere} changeset={target.changeset} onEdit={() => editThere(elsewhere)} onClose={() => setElsewhere(null)} /> : null}
-              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried ?? came} carrying={carrying} covered={field !== null} mayWrite={canWrite} onDismissFrom={carried === null ? () => setCame(null) : dismissCarried} />
+              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried ?? came} carrying={carrying} covered={field !== null} mayWrite={canWrite} onSite={onSite} onDismissFrom={carried === null ? () => setCame(null) : dismissCarried} />
               {target.changeset === null ? <SentNotes work={sentWork} target={target} title={title} canWrite={canWrite} /> : <><ApprovalSays changeset={target.changeset} /><ApprovalNote changeset={target.changeset} canWrite={canWrite} onTakeBack={canWrite && !readOnly && mayRun(access.data, "changesets.removeEntry") ? () => leaveField(() => onTakeBack({ changeset: target.changeset!, entry: target.entry, title, neverLive: neverPublished({ sys }), saved: () => saving.saved(), handOver: () => saving.handOver() })) : null} /></>}
             </>,
             frame.strip,

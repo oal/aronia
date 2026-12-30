@@ -4,6 +4,7 @@
 // the preview route's origin and the protocol's version; an entry without a page offers the pages that use it; a page the
 // person navigates to inside the frame is resolved in the token's stack and the editor follows it, the frame kept. The
 // site is drawn at a device's width and scaled to fit. The stage holds no rule: the token, the site and the core decide.
+import { setAt } from "../src/model/patch.js";
 import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ADDRESS_WAIT_MS } from "../src/editor/preview/pageEdits.js";
@@ -112,7 +113,7 @@ function notice(locale: string): Json {
   };
 }
 
-function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boolean; operations?: string[]; draft?: { address: string | null; needs?: string[] }; closed?: string; hostPerLocale?: boolean } = {}) {
+function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boolean; operations?: string[]; draft?: { address: string | null; needs?: string[] }; closed?: string; closedAs?: string; hostPerLocale?: boolean } = {}) {
   let written: { [key: string]: Json } = {};
   let revision = 2;
   let closedReads = 0;
@@ -136,7 +137,7 @@ function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boo
       written = { ...written, ...((call.body as { set?: { [key: string]: Json } }).set ?? {}) };
       revision++;
       const page = article("en") as { [key: string]: Json };
-      return { status: 200, body: { entry: { ...page, sys: { ...(page["sys"] as object), revision }, fields: { ...(page["fields"] as object), ...written } }, warnings: [] } };
+      return { status: 200, body: { entry: { ...page, sys: { ...(page["sys"] as object), revision }, fields: Object.entries(written).reduce((fields, [at, value]) => setAt(fields, at, value), page["fields"] as { [key: string]: Json }) }, warnings: [] } };
     }
     // The Query API, resolving a path in the preview token's stack.
     if (path === "/api/query/v1/sites/main/resolve") {
@@ -172,7 +173,7 @@ function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boo
     // A changeset published while the person works in it: open when the tab takes it up, published when read again,
     // and no preview token for it.
     if (options.closed && path === `${BASE}/changesets/${options.closed}`) {
-      const state = closedReads++ === 0 ? "open" : "published";
+      const state = closedReads++ === 0 ? "open" : (options.closedAs ?? "published");
       return { status: 200, body: { id: options.closed, title: "Spring campaign", description: null, state, kind: "manual", owner: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, createdAt: "2026-11-29T08:00:00Z", updatedAt: "2026-11-29T08:00:00Z", entries: [], changes: 0 } };
     }
     if (options.closed && path === `${BASE}/preview-tokens` && JSON.stringify(call.body).includes(options.closed)) {
@@ -1041,7 +1042,7 @@ describe("the preview pane", () => {
 describe("a changeset that no longer takes edits", () => {
   const CS = "0195f3b0-0000-7000-8000-00000000c501";
   it("says so in the pane, with the way back to the shared draft, instead of the plain refusal", async () => {
-    const fake = host({ closed: CS });
+    const fake = host({ closed: CS, closedAs: "abandoned" });
     await open(fake, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
     const pane = await screen.findByTestId("preview-closed");
     expect(pane.textContent).toContain("Spring campaign is closed");
@@ -1049,7 +1050,7 @@ describe("a changeset that no longer takes edits", () => {
     expect(screen.queryByText("The changeset isn't open for this")).toBeNull();
     // The frame is told too: the switch's alert, with its own way back, naming the state read again.
     await waitFor(() => expect(screen.getByTestId("working-in").dataset["closed"]).toBe("true"));
-    await waitFor(() => expect(screen.getByTestId("working-closed").textContent).toContain("is published"));
+    await waitFor(() => expect(screen.getByTestId("working-closed").textContent).toContain("is abandoned"));
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(pane).getByRole("button", { name: "Back to the shared draft" }));
     await waitFor(() => expect(document.querySelector(".app")?.getAttribute("data-layer")).toBe("shared"));

@@ -1,5 +1,5 @@
 // A changeset that closes under a writer: what isn't saved goes on in the shared draft, in the same form.
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dropText, readText } from "../src/model/keptText.js";
 import { accessOf, axeViolations, fakeHost, problem, renderAt, type Json } from "./harness.js";
@@ -27,8 +27,11 @@ const manifest = {
 
 type Fields = { [key: string]: Json };
 
-/** A host where the entry is in a changeset, which `close` finishes and `takeOut` takes it out of. */
-function site({ created = false } = {}) {
+/** Another look at the changeset, as when the person comes back to the tab. */
+const looks = () => act(() => void document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+
+/** A host where the entry is in a changeset, which `close` finishes and `takeOut` takes it out of. `paged`: it has a page, so there is Browse. */
+function site({ created = false, named = false, paged = false } = {}) {
   const start: Fields = { heading: "Hello", summary: "Old summary" };
   const state = {
     shared: { fields: { ...start } as Fields, revision: 2, status: "published" },
@@ -39,6 +42,10 @@ function site({ created = false } = {}) {
     mayWriteShared: true,
     /** Someone else has the shared draft open, and the host refuses writes there until it is taken over. */
     held: false,
+    /** Someone else has the entry open in the changeset. */
+    heldInside: false,
+    /** Who took the lease over in the changeset, the newest first. */
+    takeovers: [] as string[],
     /** It only warns about the lease, as a host does unless it is set to refuse. */
     warns: false,
     writes: [] as { changeset: string | null; set: Fields }[],
@@ -54,17 +61,24 @@ function site({ created = false } = {}) {
   const fake = fakeHost((call) => {
     const url = new URL(call.path, "https://cms.example.com");
     const path = url.pathname;
-    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: ["access.mine", "entries.get", "entries.update", "drafts.lease", "drafts.checkpoint", "changesets.get", "changesets.list", "schema.get", "sites.list"] }) };
-    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
-    if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: { id: CS, kind: "manual", state: state.changeset, title: "Spring campaign", description: null, entries: [], approvals: [], owner: null, publishAt: null } };
-    if (path === `${BASE}/entries/${ID}/events`) return { status: 200, body: { items: state.out ? [{ id: "x", type: "changeset.entryRemoved", changeset: CS, actor: null, at: "2026-11-29T09:01:00Z", payload: { entry: ID, parts: [null, "en"], from: null } }] : [], next: null } };
+    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: ["access.mine", "entries.get", "entries.update", "drafts.lease", "drafts.checkpoint", "changesets.get", "entries.versions", "changesets.list", "schema.get", "sites.list", ...(paged ? ["preview.createToken"] : [])] }) };
+    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: paged ? { ...manifest, types: manifest.types.map((type) => ({ ...type, route: { pattern: "/notes/{slug}" } })) } : manifest } };
+    if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: { id: CS, kind: "manual", state: state.changeset, title: "Spring campaign", description: null, entries: named && state.changeset !== "published" ? [{ id: ID, type: "note", title: "Hello", parts: [{ locale: "en", action: "publish", revision: 5 }] }] : [], approvals: [], owner: null, publishAt: null } };
+    if (path === `${BASE}/entries/${ID}/events`) return { status: 200, body: { items: state.out ? [{ id: "x", type: "changeset.entryRemoved", changeset: CS, actor: null, at: "2026-11-29T09:01:00Z", payload: { entry: ID, parts: [null, "en"], from: null } }] : state.takeovers.map((id, n) => ({ id: `t${n}`, type: "draft.leaseTakenOver", changeset: CS, actor: { kind: "user", id, client: null }, at: "2026-11-29T09:01:00Z", payload: { locale: "en", from: null, since: "2026-11-29T09:00:00Z" } })), next: null } };
+    // A published changeset names no entries any more. What it published is in their history.
+    if (path === `${BASE}/entries/${ID}/versions`)
+      return { status: 200, body: { items: state.changeset === "published" && named ? [{ id: "v2", number: 2, locale: "en", kind: "published", reason: null, note: null, changeset: CS, actor: { kind: "user", id: ME, client: null, name: "Ola" }, createdAt: "2026-11-29T09:02:00Z", parents: [], current: true }] : [], next: null } };
     if (path === `${BASE}/entries/${ID}/checkpoints`) return { status: 201, body: { entry: ID, versions: [] } };
     if (path === `${BASE}/entries/${ID}/leases`) {
       const { changeset = null, takeOver = false } = call.body as { changeset?: string | null; takeOver?: boolean };
-      if (takeOver) state.held = false;
-      const theirs = changeset === null && state.held;
+      if (takeOver && changeset === null) state.held = false;
+      else if (takeOver) {
+        state.heldInside = false;
+        state.takeovers.unshift(ME);
+      }
+      const theirs = changeset === null ? state.held : state.heldInside;
       const actor = { kind: "user", id: theirs ? "anna@example.com" : ME, client: null };
-      return { status: 200, body: { entry: ID, locale: "en", changeset, held: !theirs, lease: { locale: "en", layer: changeset, actor, name: theirs ? "Anna" : "Ola", since: "2026-11-29T09:58:00Z", expiresAt: "2026-11-29T10:03:00Z" }, takenOver: false, renewAfter: 30 } };
+      return { status: 200, body: { entry: ID, locale: "en", changeset, held: !theirs, lease: { locale: "en", layer: changeset, actor, name: theirs ? "Anna" : "Ola", since: "2026-11-29T09:58:00Z", expiresAt: "2099-11-29T10:03:00Z" }, takenOver: false, renewAfter: 30 } };
     }
     if (path === `${BASE}/entries/${ID}/leases/release`) return { status: 200, body: { released: true } };
     if (path !== `${BASE}/entries/${ID}`) return undefined;
@@ -145,6 +159,106 @@ describe("a changeset that closes while someone writes in it", () => {
     // What is typed next goes there too.
     fireEvent.change(summary, { target: { value: "My last words, and more" } });
     await waitFor(() => expect(inSaved(s.state).at(-1)).toEqual({ summary: "My last words, and more" }), { timeout: 10_000 });
+  });
+
+  it("moves the form to the shared draft by itself when nothing is unsaved, and says that the entry is live", async () => {
+    const s = site({ named: true });
+    const summary = await open(s);
+    s.close("publishing");
+    looks();
+    await waitFor(() => expect(s.fake.calls.filter((c) => c.path.includes(`/changesets/${CS}`)).length).toBeGreaterThan(1));
+    s.close("published");
+    const note = await screen.findByTestId("editor-carried", {}, { timeout: 10_000 });
+    expect(note.textContent).toContain("“Hello” is live");
+    expect(note.textContent).toContain("What you write next is saved as a draft");
+    expect(note.dataset["tone"]).toBe("good");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByTestId("working-closed")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("working-in").dataset["layer"]).toBe("shared"));
+    expect(summary.isConnected).toBe(true);
+    expect(s.state.writes).toEqual([]);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.change(summary, { target: { value: "The next words" } });
+    await waitFor(() => expect(inSaved(s.state)).toEqual([{ summary: "The next words" }]), { timeout: 10_000 });
+  });
+
+  it("keeps the lease with the person who took over when the changeset is published, though the other form asked first", async () => {
+    const s = site({ named: true });
+    s.state.heldInside = true;
+    const summary = await open(s);
+    await waitFor(() => expect(summary.readOnly).toBe(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Take over" }));
+    await waitFor(() => expect(summary.readOnly).toBe(false), { timeout: 10_000 });
+    // Anna's form went to the shared draft too, and has the lease there.
+    s.state.held = true;
+    s.close("published");
+    looks();
+    await waitFor(() => expect(screen.getByTestId("working-in").dataset["layer"]).toBe("shared"), { timeout: 10_000 });
+    await waitFor(() => expect(s.state.held).toBe(false), { timeout: 10_000 });
+    await waitFor(() => expect(summary.readOnly).toBe(false));
+  });
+
+  it("leaves it with the other person when they took it back, also when this form hasn't heard of that", async () => {
+    const s = site({ named: true });
+    s.state.heldInside = true;
+    const summary = await open(s);
+    await waitFor(() => expect(summary.readOnly).toBe(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Take over" }));
+    await waitFor(() => expect(summary.readOnly).toBe(false), { timeout: 10_000 });
+    // Anna takes it back, and the changeset is published before this form asks again. Anna's form moves first, and gives
+    // the lease in the changeset up.
+    s.state.takeovers.unshift("anna@example.com");
+    s.state.held = true;
+    s.close("published");
+    looks();
+    await waitFor(() => expect(screen.getByTestId("working-in").dataset["layer"]).toBe("shared"), { timeout: 10_000 });
+    await waitFor(() => expect(summary.readOnly).toBe(true), { timeout: 10_000 });
+    await act(() => new Promise((r) => setTimeout(r, 500)));
+    expect(s.state.held).toBe(true);
+  });
+
+  it("leaves it with the other person when this one stopped editing after taking over", async () => {
+    const s = site({ named: true, paged: true });
+    s.state.heldInside = true;
+    sessionStorage.setItem("aronia:working-in", CS);
+    renderAt(`/admin/entries/${ID}?locale=en&changeset=${CS}&mode=edit`, s.fake, { previewUrl: "https://www.example.com/__aronia/preview?path=/#token={token}" });
+    fireEvent.click(await screen.findByRole("button", { name: "Take over" }));
+    await waitFor(() => expect(s.state.heldInside).toBe(false));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Take over" })).toBeNull(), { timeout: 10_000 });
+    // That gives the lease up, and nobody took it over: Anna's form asks again, and has it in the shared draft later.
+    fireEvent.click(screen.getByTestId("editor-mode-browse"));
+    await act(() => new Promise((r) => setTimeout(r, 200)));
+    s.state.held = true;
+    s.close("published");
+    looks();
+    await waitFor(() => expect(screen.getByTestId("working-in").dataset["layer"]).toBe("shared"), { timeout: 10_000 });
+    await act(() => new Promise((r) => setTimeout(r, 500)));
+    fireEvent.click(screen.getByTestId("editor-mode-edit"));
+    await screen.findByRole("button", { name: "Take over" }, { timeout: 10_000 });
+    await act(() => new Promise((r) => setTimeout(r, 500)));
+    expect(s.state.held).toBe(true);
+  });
+
+  it("leaves the lease with someone the person never took over from", async () => {
+    const s = site({ named: true });
+    const summary = await open(s);
+    s.state.held = true;
+    s.close("published");
+    looks();
+    await waitFor(() => expect(screen.getByTestId("working-in").dataset["layer"]).toBe("shared"), { timeout: 10_000 });
+    await waitFor(() => expect(summary.readOnly).toBe(true), { timeout: 10_000 });
+    await act(() => new Promise((r) => setTimeout(r, 500)));
+    expect(s.state.held).toBe(true);
+  });
+
+  it("keeps the notice of its own for one that was closed without being published", async () => {
+    const s = site({ named: true });
+    await open(s);
+    s.close("abandoned");
+    looks();
+    const closed = await screen.findByTestId("working-closed", {}, { timeout: 10_000 });
+    expect(closed.textContent).toContain("is abandoned and no longer takes edits");
+    expect(screen.queryByTestId("editor-carried")).toBeNull();
   });
 
   it("goes on there when the entry is taken out, without putting it back in the changeset", async () => {

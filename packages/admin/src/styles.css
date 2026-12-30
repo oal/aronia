@@ -1465,6 +1465,14 @@ html:has(.bar) {
 .working-left > .icon {
   color: var(--accent);
 }
+/* Published: good news. */
+.working-live {
+  border-color: var(--success-line);
+  background: var(--success-soft);
+}
+.working-live > .icon {
+  color: var(--success);
+}
 .app-main {
   width: 100%;
   max-width: var(--content-width);
@@ -6025,6 +6033,9 @@ img.ProseMirror-separator {
   width: 20px;
   height: 20px;
 }
+.editor-note[data-tone="good"] > .icon {
+  color: var(--success);
+}
 .editor-note-text {
   display: grid;
   flex: 1 1 240px;
@@ -6190,6 +6201,15 @@ img.ProseMirror-separator {
   border-radius: var(--radius);
   background: var(--surface);
   scroll-margin-top: 120px;
+}
+/* It came while the person was writing here: in sight at the foot of what scrolls, however long the text is. */
+.conflict[data-beside] {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  overflow: auto;
+  max-height: min(45vh, 24rem);
+  box-shadow: var(--shadow-lg);
 }
 .conflict-q {
   margin: 0;

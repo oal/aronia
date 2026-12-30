@@ -7,10 +7,65 @@ import { throughAgent, useAdminClient } from "../app.js";
 import { Icon } from "../components/icons.js";
 import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
-import { holderName, othersLeases, type LeaseState, type useLease } from "./lease.js";
+import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import { holderName, othersLeases, type Lease, type LeaseState, type useLease } from "./lease.js";
 import { looseConflict, pathLabel, useCopyUnsaved, type OpenForm } from "./leave.js";
 import type { FormSaving } from "./saving.js";
-import { LEASED, type EditorSession } from "./session.js";
+import { isPerson, sameId } from "../model/review.js";
+import { AUTOSAVE_DELAY_MS, EVENT_PAGES, FIRST_WAIT, LEASED, LONGEST_WAIT, type EditorSession } from "./session.js";
+
+/** How often the last words of the person taken over from are looked for. */
+const ARRIVING_READ_MS = 400;
+/** How long a write may be on its way beyond when it goes at the latest: from someone who was typing, and from anyone. */
+const TYPING_WAY_MS = 2000;
+const ON_ITS_WAY_MS = 1000;
+/** Words came, and no sign that they were the last (the tab closed, or they come from elsewhere): so long without more is enough. */
+const QUIET_MS = 3000;
+/** Nobody waits longer than this, whatever goes on being saved. */
+const LONGEST_ARRIVING_MS = 8000;
+
+/** When a layer's draft of the entry was last written, by whom, and which part of it (null: nothing is drafted there). */
+type LastWrite = { at: string; by: string; locale: string | null } | null;
+
+/** The last write in the form's layer. The entry's own time doesn't move for what a changeset has. */
+async function lastWrite({ api, target }: Pick<EditorSession, "api" | "target">): Promise<LastWrite> {
+  const { items } = await api.call("drafts.list", { entry: target.entry });
+  const here = items.filter((d) => sameId(d.changeset?.id ?? null, target.changeset) && (d.locale === null || d.locale === target.locale));
+  const newest = here.reduce<(typeof here)[number] | null>((a, b) => (a === null || Date.parse(b.updatedAt) > Date.parse(a.updatedAt) ? b : a), null);
+  return newest && { at: newest.updatedAt, by: newest.updatedBy.id, locale: newest.locale };
+}
+
+/** Whether its writer said that this write was their last: they kept it in the history as written (`EditorSession.wroteLast`). */
+async function wasLast({ api, target }: Pick<EditorSession, "api" | "target">, write: NonNullable<LastWrite>): Promise<boolean> {
+  const { items } = await api.call("entries.versions", { entry: target.entry, kind: "checkpoint", limit: 10 });
+  return items.some((v) => sameId(v.changeset, target.changeset) && v.locale === write.locale && v.actor.id === write.by && Date.parse(v.createdAt) >= Date.parse(write.at));
+}
+
+/**
+ * Whether this person was the last to take the lease over in a layer the form has left. The entry's events say so: its leases
+ * don't, once its changeset is published. (Taking it back is one too.)
+ */
+async function tookLast({ api, target, me }: Pick<EditorSession, "api" | "target" | "me">, layer: string | null, adminClient: string | null): Promise<boolean> {
+  let cursor: string | null = null;
+  for (let page = 0; page < EVENT_PAGES; page++) {
+    const events: AuthoringResult<"entries.events"> = await api.call("entries.events", { entry: target.entry, limit: 100, ...(cursor === null ? {} : { cursor }) });
+    const taken = events.items.find((e) => e.type === "draft.leaseTakenOver" && sameId(e.changeset ?? null, layer) && (e.payload["locale"] ?? null) === target.locale);
+    if (taken) return taken.actor !== null && isPerson(taken.actor, me, adminClient);
+    cursor = events.next;
+    if (cursor === null) break;
+  }
+  return false;
+}
+
+/**
+ * How long after a takeover the other person's first words after it may still come, by when the draft was last saved (both the
+ * host's times). While they type, a write goes at the latest so long after the one before it; after a pause it goes soon.
+ * With none by then, there was nothing, or their browser is closed or offline. `own`: the person taking over saved it last.
+ */
+function mayStillCome(savedAt: string | null, takenAt: string, own: boolean): number {
+  const next = savedAt === null || own ? 0 : LONGEST_WAIT * AUTOSAVE_DELAY_MS - Math.max(0, Date.parse(takenAt) - Date.parse(savedAt));
+  return next > 0 ? next + TYPING_WAY_MS : FIRST_WAIT * AUTOSAVE_DELAY_MS + ON_ITS_WAY_MS;
+}
 
 /** Whether someone else has the lease, or had it and words of the person's wait for their choice. */
 export function isElsewhere(lease: LeaseState): boolean {
@@ -29,10 +84,92 @@ export function fieldPathAt(at: Element): string | null {
  * that were held for someone else wait for Take back, also once that person has left (`free`). `fieldAt` names the form's field an element
  * is in. `otherwise`: it is read-only for another reason.
  */
-export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnType<typeof useLease>, "check" | "takeOver">, otherwise: boolean, fieldAt: (at: Element) => string | null): { readOnly: boolean; lease: LeaseState; takeOver: () => Promise<void> } {
+export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnType<typeof useLease>, "asks" | "check" | "takeOver">, otherwise: boolean, fieldAt: (at: Element) => string | null): { readOnly: boolean; lease: LeaseState; takeOver: () => Promise<void> } {
   const adminClient = useAdminClient();
-  const { status, check, takeOver: take } = own;
+  const { asks, status, check, takeOver: take } = own;
   const elsewhere = isElsewhere(own);
+  // Taken over just now, from this holder: the form waits for their last words, so nobody writes over what is about to come.
+  const [arriving, setArriving] = useState<Lease | null>(null);
+  const began = useRef(false);
+  /** When, by the host's clock. In another layer the lease starts anew, and their last words may be there already. */
+  const tookAt = useRef<string | null>(null);
+  /** Taken over here: whatever still comes from the other person, the person's own text stays in its field. */
+  const tookOver = useRef(false);
+  /** From whom, and whether the form went on in another layer since, where that person's form may ask for the lease first. */
+  const tookFrom = useRef<Lease | null>(null);
+  const [layer, setLayer] = useState(session.target.changeset);
+  const [moved, setMoved] = useState<{ from: string | null } | null>(null);
+  if (layer !== session.target.changeset) {
+    setLayer(session.target.changeset);
+    if (tookFrom.current !== null) setMoved({ from: layer });
+  }
+  const lastHeld = useRef<Lease | null>(null);
+  if (status === "mine" && own.holder !== null) lastHeld.current = own.holder;
+  // Once it went to someone else, the takeover is over.
+  useEffect(() => {
+    if (elsewhere && moved === null) tookFrom.current = null;
+  }, [elsewhere, moved]);
+  // And once the person stops editing: that gives the lease up, and someone else may have it before they edit again.
+  useEffect(() => {
+    if (asks) return;
+    tookFrom.current = null;
+    setMoved(null);
+  }, [asks, moved]);
+  const since = own.holder?.since ?? null;
+  // Whatever becomes of the takeover and the reads, the wait ends.
+  useEffect(() => {
+    if (arriving === null) return;
+    const timer = setTimeout(() => setArriving(null), LONGEST_ARRIVING_MS);
+    return () => clearTimeout(timer);
+  }, [arriving]);
+  useEffect(() => {
+    if (arriving === null) {
+      began.current = false;
+      tookAt.current = null;
+      return;
+    }
+    if (status !== "mine" || since === null) {
+      // The form is on its way to another layer, where the lease is asked for: the wait goes on there.
+      if (moved !== null) return;
+      // It went again, or there is no answer about it, or nothing to go by.
+      if (began.current || status === "unavailable" || status === "mine") setArriving(null);
+      return;
+    }
+    began.current = true;
+    const from = (tookAt.current ??= since);
+    let over = false;
+    const start = Date.now();
+    const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
+    /** An answer, or undefined where none comes in time: that holds nobody up. */
+    const soon = <T,>(answer: Promise<T>) => Promise.race([answer.catch(() => undefined), pause(start + LONGEST_ARRIVING_MS - Date.now()).then(() => undefined)]);
+    void (async () => {
+      let seen: string | null = null;
+      let seenAt = 0;
+      while (Date.now() - start < LONGEST_ARRIVING_MS) {
+        const write = await soon(lastWrite(session));
+        if (over) return;
+        if (write && write.by !== session.me && Date.parse(write.at) > Date.parse(from)) {
+          if (write.at !== seen) {
+            [seen, seenAt] = [write.at, Date.now()];
+            // Shown as they come: at the limit there may be no time for the read after this.
+            void session.reread();
+          }
+          if ((await soon(wasLast(session, write))) || Date.now() - seenAt > QUIET_MS) break;
+        } else {
+          const { updatedAt } = session.sys;
+          const wait = write === undefined ? mayStillCome(updatedAt, from, session.savedAt === updatedAt) : mayStillCome(write?.at ?? null, from, write?.by === session.me);
+          if (Date.now() - start > wait) break;
+        }
+        await pause(ARRIVING_READ_MS);
+        if (over) return;
+      }
+      await soon(session.reread());
+      if (!over) setArriving(null);
+    })();
+    return () => {
+      over = true;
+    };
+  }, [arriving, status, since, moved, layer, session]);
   // The person chose to go on with their words.
   const [chosen, setChosen] = useState(false);
   useEffect(() => {
@@ -41,8 +178,8 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
   const last = useRef<LeaseState>(own);
   if (elsewhere) last.current = { status, holder: own.holder };
   const waits = !elsewhere && !chosen && session.takenOver && (session.dirty || session.heldAt().some((h) => h.refusal.reason === LEASED));
-  const lease: LeaseState = !waits ? { status, holder: own.holder } : status === "mine" ? { status: "free", holder: last.current.holder } : last.current;
-  const lost = !otherwise && (elsewhere || waits);
+  const lease: LeaseState = arriving !== null ? { status: "arriving", holder: arriving } : !waits ? { status, holder: own.holder } : status === "mine" ? { status: "free", holder: last.current.holder } : last.current;
+  const lost = !otherwise && (elsewhere || waits || arriving !== null);
   const readOnly = otherwise || lost;
   const told = useRef(false);
   const held = useRef(false);
@@ -51,6 +188,11 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
   // Before anything is drawn read-only: a text that turns read-only gives up the focus, which says where the person was.
   useLayoutEffect(() => {
     session.othersHold = (sys) => othersLeases(sys.leases, session.target, session.me, adminClient).some((l) => l.locale === session.target.locale);
+    // Someone else's words that meet the person's in the field they are in never take its place under their hands.
+    session.buffer.writingAt = (path) => {
+      const at = document.activeElement;
+      return tookOver.current || (at !== null && where.current(at) === path);
+    };
   }, [session, adminClient]);
   useLayoutEffect(() => {
     const writing = told.current && !session.readOnly && (held.current || session.typed);
@@ -114,8 +256,43 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
   }, [session]);
   const takeOver = useCallback(async () => {
     setChosen(true);
-    if ((await take()) === false) setChosen(false);
-  }, [take]);
+    tookOver.current = true;
+    if (isElsewhere(own) && own.holder !== null) {
+      tookFrom.current = own.holder;
+      // (Where the host refuses what they write now, nothing comes.)
+      if (!session.refusesOthers) setArriving(own.holder);
+    }
+    if ((await take()) !== false) return;
+    tookFrom.current = null;
+    setChosen(false);
+    setArriving(null);
+  }, [take, session, own.status, own.holder]);
+  // Both forms go to the shared draft when their changeset is published. Whoever took over keeps it there, unless it was
+  // taken back, which this form may not have heard of.
+  const { holder } = own;
+  useEffect(() => {
+    if (moved === null || holder === null || !sameId(holder.layer, layer) || (status !== "mine" && status !== "other")) return;
+    const from = tookFrom.current?.actor;
+    const lapsed = lastHeld.current === null || Date.parse(lastHeld.current.expiresAt) < Date.now();
+    const over = () => {
+      tookFrom.current = null;
+      setMoved(null);
+    };
+    if (status === "mine" || lapsed || from?.kind !== holder.actor.kind || from.id !== holder.actor.id || from.client !== holder.actor.client) return over();
+    let wanted = true;
+    void tookLast(session, moved.from, adminClient)
+      .catch(() => false)
+      .then((mine) => {
+        if (!wanted) return;
+        over();
+        if (!mine) return;
+        setChosen(true);
+        void take();
+      });
+    return () => {
+      wanted = false;
+    };
+  }, [moved, layer, status, holder, take, session, adminClient]);
   return { readOnly: readOnly && (!told.current || session.readOnly), lease, takeOver };
 }
 
@@ -149,6 +326,19 @@ export function LeaseNotice({ lease, form, onTakeOver, testId, quiet = false }: 
   const { copy, feedback, warning } = useCopyUnsaved(waits ? [form] : NONE);
   // Said aloud once for each thing that happens to the lease. What the words on the screen say after that changes as the person types.
   const spoken = useRef<{ title: string; text: string } | null>(null);
+  if (lease.status === "arriving") {
+    spoken.current = null;
+    const from = lease.holder ? holderName(lease.holder, t, adminClient) : t("lease.someone");
+    return (
+      <div className="editor-note" role={quiet ? undefined : "status"} data-testid={testId === undefined ? "lease-arriving" : `${testId}-arriving`}>
+        <Icon name="pencil" />
+        <p className="editor-note-text">
+          <strong className="editor-note-title">{t("lease.arriving.title", { name: from })}</strong>
+          <span>{t("lease.arriving.text")}</span>
+        </p>
+      </div>
+    );
+  }
   if (!isElsewhere(lease)) {
     spoken.current = null;
     return null;

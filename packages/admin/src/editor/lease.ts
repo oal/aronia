@@ -26,8 +26,8 @@ export function othersLeases(leases: Sys["leases"], target: EditorTarget, user: 
 }
 
 export interface LeaseState {
-  /** `mine`: held by this person; `other`: someone else holds it; `takenOver`: taken from this person; `free`: nobody else has it any more, and words wait for the person's choice (`useLeased`); `pending` before the first answer. */
-  status: "pending" | "mine" | "other" | "takenOver" | "free" | "unavailable";
+  /** `mine`: held by this person; `other`: someone else holds it; `takenOver`: taken from this person; `free`: nobody else has it any more, and words wait for the person's choice (`useLeased`); `arriving`: this person took it from `holder`, whose last words are waited for (`useLeased`); `pending` before the first answer. */
+  status: "pending" | "mine" | "other" | "takenOver" | "free" | "arriving" | "unavailable";
   holder: Lease | null;
 }
 
@@ -126,7 +126,7 @@ interface Stretch {
  * The lease while `target` is set (the person edits). Without a target nothing is asked for, and `takeOver` is kept for when
  * there is one. What was last said of someone else's lease stays after that, until `forget`.
  */
-export function useLease(api: AuthoringClient, target: EditorTarget | null, release: Releaser): LeaseState & { /** Whether it was given, or null where it is asked for later. */ takeOver: () => Promise<boolean | null>; check: () => Promise<void>; forget: () => void } {
+export function useLease(api: AuthoringClient, target: EditorTarget | null, release: Releaser): LeaseState & { /** Whether the person edits, so that the lease is asked for. */ asks: boolean; /** Whether it was given, or null where it is asked for later. */ takeOver: () => Promise<boolean | null>; check: () => Promise<void>; forget: () => void } {
   const [state, setState] = useState<LeaseState>({ status: "pending", holder: null });
   const renewAfter = useRef(DEFAULT_RENEW_S);
   const current = useRef<Stretch | null>(null);
@@ -234,5 +234,5 @@ export function useLease(api: AuthoringClient, target: EditorTarget | null, rele
   /** Asks now who has it, as something said that it may be someone else. */
   const check = useCallback(async () => void (await ask(false)), [ask]);
   const forget = useCallback(() => setState({ status: "pending", holder: null }), []);
-  return { ...state, takeOver, check, forget };
+  return { ...state, asks: target !== null, takeOver, check, forget };
 }

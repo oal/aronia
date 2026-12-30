@@ -1174,8 +1174,16 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   await check(c.page, c.errors, "lease (en, light, desktop)");
   await shoot(c.page, "lease-other-en-light-desktop");
   await other.getByRole("button", { name: "Take over" }).click();
-  await other.waitFor({ state: "detached", timeout: 15_000 });
+  // Kari's last words are saved just after that: Ola's form waits for them, and has them before she can write.
+  const arriving = c.page.getByTestId("lease-arriving");
+  await arriving.waitFor({ timeout: 5_000 }).catch(() => fail("taking over doesn't say that Kari's last words are waited for"));
+  const before = (await read(about)).summary ?? null;
+  await asKari("PATCH", `entries/${about}`, { locale: "en", set: { summary: "Kari's last words." } });
+  if (!(await c.page.locator('[data-path="heading"] input').evaluate((el) => el.readOnly))) fail("Ola could write before Kari's last words were there");
+  await arriving.waitFor({ state: "detached", timeout: 10_000 }).catch(() => fail("the form went on waiting for Kari's last words"));
   if (await c.page.locator('[data-path="heading"] input').evaluate((el) => el.readOnly)) fail("taking over didn't make the form editable");
+  if ((await c.page.locator('[data-path="summary"] :is(textarea, input)').first().inputValue({ timeout: 10_000 })) !== "Kari's last words.") fail("Kari's last words aren't in the form Ola writes in");
+  await asOla("PATCH", `entries/${about}`, { locale: "en", ...(before === null ? { unset: ["summary"] } : { set: { summary: before } }) });
   const kariLease = await asKari("POST", `entries/${about}/leases`, { locale: "en" });
   if (!kariLease.takenOver) fail(`Kari wasn't told the lease was taken over: ${JSON.stringify(kariLease)}`);
   // Leaving the page gives the lease up (closing the context doesn't), so the page isn't read-only in a later flow.
@@ -9623,6 +9631,45 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   if ((await worksIn()) !== null) fail("the tab still works in the request");
   await check(i, ingrid.errors, "a page open while its changeset is sent", { strict: true });
   await shoot(i, "sent-while-open-en-light-desktop");
+  // The page is open in a changeset that is published: the form goes back to the shared draft and says that the page is live.
+  await asDev("POST", `entries/${loan}/drafts/discard`, { target: "shared" });
+  const rain = (await asDev("POST", "changesets", { title: "Boots in the rain" })).id;
+  await asDev("PATCH", `entries/${loan}`, { changeset: rain, locale: "en", set: { summary: "Rubber boots in all sizes." } });
+  await i.goto(`${host}/admin/entries/${loan}?locale=en&mode=edit&changeset=${rain}`);
+  await seen(i.locator(`[data-testid="working-in"][data-changeset="${rain}"]`), "the page doesn't open in the changeset that is published next");
+  await asDev("POST", `changesets/${rain}/publish`, {});
+  await i.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+  const isLive = i.getByTestId("editor-carried").filter({ hasText: "“Borrow boots” is live" });
+  await seen(isLive, "nothing says that the page is live once its changeset is published");
+  if (!((await isLive.getByRole("link", { name: "See it on the site" }).getAttribute("href")) ?? "").includes("boots")) fail("the page that is live has no link to it on the site");
+  if ((await i.getByTestId("working-closed").count()) !== 0) fail("a published changeset shows as a warning");
+  await i.waitForURL((u) => !u.searchParams.has("changeset"), { timeout: 10_000 });
+  if ((await worksIn()) !== null) fail("the tab still works in the published changeset");
+  await i.waitForTimeout(500);
+  await check(i, ingrid.errors, "a page open while its changeset is published", { strict: true });
+  await shoot(i, "live-while-open-en-light-desktop");
+  ok("a page open while its changeset is published goes back to the shared draft and says that it is live, with a link");
+  // Published while she types: every letter is in the field and in the shared draft.
+  const typedOn = " while seven wizards box and judge my vow of quiet patience";
+  for (const n of [1, 2, 3]) {
+    const mud = (await asDev("POST", "changesets", { title: `Boots in the mud ${n}` })).id;
+    await asDev("PATCH", `entries/${loan}`, { changeset: mud, locale: "en", set: { summary: `Boots ${n}` } });
+    await i.goto(`${host}/admin/entries/${loan}?locale=en&mode=edit&changeset=${mud}`);
+    await typing.waitFor({ timeout: 15_000 });
+    await typing.click();
+    await i.keyboard.press("Control+End");
+    const keys = i.keyboard.type(typedOn, { delay: 45 });
+    await i.waitForTimeout(600);
+    await asDev("POST", `changesets/${mud}/publish`, {});
+    await i.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+    await keys;
+    await i.waitForURL((u) => !u.searchParams.has("changeset"), { timeout: 10_000 });
+    await i.waitForTimeout(2000);
+    if ((await typing.inputValue()) !== `Boots ${n}${typedOn}`) fail(`a letter typed while the changeset was published is gone: ${await typing.inputValue()}`);
+    if ((await summaryOf(loan)) !== `Boots ${n}${typedOn}`) fail(`a letter typed while the changeset was published isn't saved: ${await summaryOf(loan)}`);
+    await asDev("POST", `entries/${loan}/drafts/discard`, { target: "shared" });
+  }
+  ok("no letter is lost when the changeset is published while she types");
   // A page that will be taken off the site says when.
   const down = (await asDev("POST", "changesets", { title: "No more boots" })).id;
   await asDev("POST", `entries/${loan}/unpublish`, { changeset: down });

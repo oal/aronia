@@ -111,8 +111,13 @@ export interface EditorTarget {
 /** How long after the last change the form writes. */
 export const AUTOSAVE_DELAY_MS = 1000;
 
-/** How long the form waits at most while the person goes on typing. The answer also says when someone else took over. */
-const LONGEST_WAIT = 5;
+/**
+ * How long it is at most from one write to the next while the person goes on typing, and how long the first words after a pause
+ * wait, in delays. Whoever takes over reads from the last write whether more may come (`useLeased`). The answer also says
+ * when someone else took over.
+ */
+export const LONGEST_WAIT = 5;
+export const FIRST_WAIT = 0.5;
 
 /** How long after the last key text that can't be saved goes into the history, while the person is still in its field. */
 const KEEP_DELAY_MS = 5000;
@@ -186,7 +191,7 @@ function isConflict(error: unknown): boolean {
 }
 
 /** How many pages of events are read for who changed a field: further back it is said without a name. */
-const EVENT_PAGES = 5;
+export const EVENT_PAGES = 5;
 
 function unescapePointer(segment: string): string {
   return segment.replace(/~1/g, "/").replace(/~0/g, "~");
@@ -241,6 +246,14 @@ export class EditorSession {
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** When the first change that isn't sent yet was made. */
   private waitingSince: number | null = null;
+  /** When a write last went. */
+  private sentAt = Number.NEGATIVE_INFINITY;
+  /** Until when nothing is written, as a write's answer said that someone else took over: the form is about to hear it. */
+  private yieldsUntil = 0;
+  /** `yieldIfTaken` is asking. */
+  private yielding = false;
+  /** The host refuses what is written under someone else's lease: nothing comes after a takeover. */
+  refusesOthers = false;
   private keepTimer: ReturnType<typeof setTimeout> | undefined;
   /** What became of each text that went to the history, and what is on its way there. */
   private readonly fates = new Map<string, "kept" | "refused">();
@@ -284,7 +297,7 @@ export class EditorSession {
   private earlier: JsonObject[] = [];
 
   constructor(
-    private readonly api: AuthoringClient,
+    readonly api: AuthoringClient,
     /** Where the form reads and writes: another layer once its changeset closed (`moveTo`). */
     public target: EditorTarget,
     entry: Entry,
@@ -350,7 +363,7 @@ export class EditorSession {
     const b = this.buffer;
     const c = this.cache;
     // (Conflicts come and go in place: what was typed over them is what the form shows of them.)
-    const typed = [...b.conflicts.values()].flatMap((over) => (over.typed && !over.gone ? [over.typed] : []));
+    const typed = [...b.conflicts.values()].flatMap((over): unknown[] => (over.gone ? [] : over.typed ? [over.typed] : over.stays ? [over] : []));
     if (c && c.server === b.server && c.inflight === b.inflight && c.pending === b.pending && c.held === b.held && c.typed.length === typed.length && c.typed.every((one, i) => one === typed[i])) return c.values;
     const values = b.local();
     this.cache = { server: b.server, inflight: b.inflight, pending: b.pending, held: b.held, typed, values };
@@ -446,7 +459,7 @@ export class EditorSession {
         f.others = merge(this.buffer.shape, top, draft[top], f.others, this.buffer.server[top], "theirs", true);
         // Behind what was typed over a conflict the form doesn't show theirs change again.
         for (const c of this.buffer.conflicts.values()) {
-          if (!c.typed || c.gone || topOf(c.path) !== top) continue;
+          if (!(c.typed || c.stays) || c.gone || topOf(c.path) !== top) continue;
           const theirs = getAt(this.buffer.server, c.path, this.buffer.shape);
           if (!same(getAt(draft, c.path, this.buffer.shape), theirs)) f.was = setAt({ [top]: f.was ?? null }, c.path, theirs ?? null, this.buffer.shape)[top];
         }
@@ -864,6 +877,7 @@ export class EditorSession {
     if (this.readOnly === readOnly && this.takenOver === taken) return;
     this.readOnly = readOnly;
     this.takenOver = taken;
+    this.yieldsUntil = 0;
     this.turn++;
     this.goesOn = !taken ? null : this.place !== null && !this.place.closed ? this.place.path : lost.at;
     this.changed(null);
@@ -892,11 +906,15 @@ export class EditorSession {
     clearTimeout(this.timer);
     const now = Date.now();
     this.waitingSince ??= now;
-    this.timer = setTimeout(() => void this.flush(), Math.max(0, Math.min(this.delay, this.waitingSince + LONGEST_WAIT * this.delay - now)));
+    const latest = Math.max(this.waitingSince + FIRST_WAIT * this.delay, this.sentAt + LONGEST_WAIT * this.delay);
+    this.timer = setTimeout(() => void this.flush(true), Math.max(0, this.yieldsUntil - now, Math.min(this.delay, latest - now)));
   }
 
-  /** Writes now whatever isn't written yet, and waits for it (and for anything typed meanwhile). */
-  async flush(): Promise<void> {
+  /**
+   * Writes now whatever isn't written yet, and waits for it (and for anything typed meanwhile). `byItself`: the person may
+   * still be typing, so what they type while it is on its way waits for the next time.
+   */
+  async flush(byItself = false): Promise<void> {
     clearTimeout(this.timer);
     this.waitingSince = null;
     while (this.running) await this.running;
@@ -908,7 +926,7 @@ export class EditorSession {
       }
       return;
     }
-    this.running = this.run().finally(() => {
+    this.running = this.run(byItself).finally(() => {
       this.running = null;
     });
     await this.running;
@@ -972,6 +990,7 @@ export class EditorSession {
     const { entry, locale, changeset } = this.target;
     const layer = changeset ? { changeset } : { target: "shared" };
     const { idempotencyKey } = batch;
+    this.sentAt = Date.now();
     const patch = toPatch(batch.changes);
     // An ordinary request is cancelled as its tab closes.
     const options = { idempotencyKey, ...(this.leaving ? { keepalive: true } : {}) };
@@ -992,9 +1011,12 @@ export class EditorSession {
     return true;
   }
 
-  private async run(): Promise<void> {
+  private async run(byItself = false): Promise<void> {
     let theirs = false;
+    let last = false;
     for (let rounds = 0; rounds < 8; rounds++) {
+      // (Only autosave waits for whoever took over: leaving a field or the page always sends.)
+      if (byItself && !this.takenOver && !this.leaving && Date.now() < this.yieldsUntil) break;
       const again = this.buffer.retry();
       const batch = again ?? this.buffer.take();
       if (batch === null) break;
@@ -1088,6 +1110,14 @@ export class EditorSession {
         this.savedAt = result.entry.sys.updatedAt;
         // More than one batch takes: the ones that follow aren't new rounds.
         if (more) rounds--;
+        else if (this.leaving) continue;
+        else {
+          // Someone else may have taken over, and wait for the last words: what was typed meanwhile goes too.
+          const warned = result.warnings.some((w) => w.code === "leasedBy");
+          if (warned) void this.yieldIfTaken();
+          if (byItself && (last || !warned || this.buffer.pending.length === 0)) break;
+          last = warned;
+        }
       } catch (error) {
         // (Someone else made the variant first: theirs is read, and written to.)
         if (isConflict(error) && (await this.takenOut())) {
@@ -1130,6 +1160,41 @@ export class EditorSession {
     this.changed();
   }
 
+  /**
+   * A write met someone's lease. That is also said of a field all languages share, when a colleague has another language open:
+   * only the draft as read says whether this form's own lease went. Then the form says that nothing more comes, once what is on its
+   * way has arrived. The saving never waits for this question.
+   */
+  private async yieldIfTaken(): Promise<void> {
+    if (this.yielding) return;
+    this.yielding = true;
+    const { turn, target } = this;
+    try {
+      const { sys } = await this.read();
+      if (this.disposed || target !== this.target) return;
+      if (!this.takenOver) {
+        if (turn !== this.turn || !this.othersHold?.(sys)) return;
+        // (What was typed since the first answer is on its way by now: `run`.)
+        while (this.running) await this.running;
+        if (this.disposed || (this.state === "unsaved" && !this.takenOver)) return;
+      }
+      this.wroteLast();
+    } catch {
+      // Without an answer nothing is said, and whoever took over stops waiting by themselves.
+    } finally {
+      this.yielding = false;
+    }
+  }
+
+  /**
+   * Tells whoever took over that nothing more comes: the draft is kept in the history as this form wrote it, as their first
+   * write would do. `useLeased` looks for that.
+   */
+  private wroteLast(): void {
+    this.yieldsUntil = Date.now() + LONGEST_WAIT * this.delay;
+    void this.checkpoint({ asWritten: true }).catch(() => undefined);
+  }
+
   /** Why the last write isn't saved, while the state is `unsaved`: nothing answered (not that the host failed). */
   offline = false;
 
@@ -1149,6 +1214,7 @@ export class EditorSession {
     const code = isAroniaError(error) ? error.code : "error";
     const reason = isAroniaError(error) ? (error.reason ?? null) : null;
     const detail = error instanceof Error ? error.message : String(error);
+    if (reason === LEASED) this.refusesOthers = true;
     // The core counts an index-based pointer's items in the draft with the batch applied (ops first, then values, outer
     // paths first), so that is the view its positions are read against.
     const sentView = applyAsPatch(this.buffer.server, changes, this.buffer.shape);

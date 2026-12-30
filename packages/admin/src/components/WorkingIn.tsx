@@ -325,22 +325,24 @@ export function NewChangesetDialog({ isOpen, onOpenChange, onCreated }: { isOpen
 /**
  * When the changeset the tab works in no longer takes edits (its state says so, or a write was just refused with
  * `changesetNotOpen`), a note over the bar says so plainly, with the way back to the shared draft as the main
- * action. While it takes edits, the frame (the switch and the bar's edge) says where edits go instead.
+ * action. One that was published is good news. The open form says it itself when it leaves one. While it takes edits, the frame (the switch and the bar's edge) says where edits go instead.
  */
 export function WorkingInClosed() {
   const { t } = useI18n();
-  const { setChangeset } = useWorkingIn();
+  const { setChangeset, settling } = useWorkingIn();
   const working = useWorkingState();
-  if (working.changeset === null || working.writable) return null;
+  if (working.changeset === null || working.writable || settling === working.changeset) return null;
+  // Published is what it was made for: said as good news, not as something wrong.
+  const live = working.state === "published";
   return (
-    <div className="working-closed" role="alert" data-testid="working-closed">
-      <Icon name="alert" />
+    <div className={live ? "working-closed working-live" : "working-closed"} role={live ? "status" : "alert"} data-testid="working-closed">
+      <Icon name={live ? "check" : "alert"} />
       <p className="working-closed-text">
         <strong>
           <Link to="/changesets/$id" params={{ id: working.changeset }} className="text-link">
             {working.title}
           </Link>{" "}
-          {working.closedWords}
+          {live ? t("working.leftPublished") : working.closedWords}
         </strong>{" "}
         {t("working.closedText")}
       </p>

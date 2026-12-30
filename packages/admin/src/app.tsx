@@ -293,6 +293,9 @@ export interface WorkingIn {
   /** A changeset a write was refused for as no longer open (`changesetNotOpen`), until the tab switches. */
   closed: string | null;
   noteClosed: (changeset: string) => void;
+  /** A published changeset the open form is leaving by itself, so nothing else is said of it. The form tells with `settle`. */
+  settling: string | null;
+  settle: (changeset: string | null) => void;
   /**
    * Whether the tab's changeset is still being read before it is used: one restored when the admin starts or followed
    * from an address, which the tab leaves for the shared draft when it is finished (published or abandoned).
@@ -320,6 +323,8 @@ const WorkingInContext = createContext<WorkingIn>({
   guard: () => () => {},
   closed: null,
   noteClosed: () => {},
+  settling: null,
+  settle: () => {},
   checking: false,
   leave: () => Promise.resolve(),
   stepOut: () => false,
@@ -334,13 +339,14 @@ const WorkingInContext = createContext<WorkingIn>({
  * follows) is read first: a finished one isn't taken up again; the tab goes back to the shared draft and says so once.
  * One the person schedules, publishes or asks for approval of here is left too (`leave`), and so is one that was sent when
  * they come to an entry it doesn't change (`stepOut`). While they work in a changeset, nothing else switches by itself: one
- * that closes under them gets the alert (`WorkingInClosed`), but for a form with something unsaved, which goes on in the
- * shared draft with it (`goShared`).
+ * that closes under them gets a note (`WorkingInClosed`), but for an open form with something unsaved, or whose changeset was
+ * published, which goes on in the shared draft (`goShared`).
  */
 function WorkingInProvider({ children }: { children: ReactNode }) {
   const { api } = useApp();
   const [changeset, setState] = useState<string | null>(readWorkingIn);
   const [closed, setClosed] = useState<string | null>(null);
+  const [settling, settle] = useState<string | null>(null);
   const [unchecked, setUnchecked] = useState<string | null>(changeset);
   const [left, setLeft] = useState<ChangesetRecord | null>(null);
   const current = useRef(changeset);
@@ -432,8 +438,8 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
     }
   }, [checking, check.isFetching, check.data, check.isError, apply]);
   const value = useMemo(
-    () => ({ changeset, setChangeset, chosen, follow, guard, closed, noteClosed, checking, leave, stepOut, goShared, left, dismissLeft }),
-    [changeset, setChangeset, follow, guard, closed, noteClosed, checking, leave, stepOut, goShared, left, dismissLeft],
+    () => ({ changeset, setChangeset, chosen, follow, guard, closed, noteClosed, settling, settle, checking, leave, stepOut, goShared, left, dismissLeft }),
+    [changeset, setChangeset, follow, guard, closed, noteClosed, settling, checking, leave, stepOut, goShared, left, dismissLeft],
   );
   return <WorkingInContext.Provider value={value}>{children}</WorkingInContext.Provider>;
 }

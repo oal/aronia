@@ -2,7 +2,7 @@
 // or the entry taken out of it. Or the entry is in another layer now, as it moved into a changeset when somebody asked for
 // approval of it. What isn't saved goes along, in the same form, and is in this browser until it is saved.
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AuthoringClient } from "@aronia-cms/client/authoring";
 import { useApp, useWorkingIn } from "../app.js";
 import { WRITABLE, useReadChangeset, useWorkingChangeset } from "../components/WorkingIn.js";
@@ -33,6 +33,16 @@ export async function readAgain<T>(read: () => Promise<T>, wanted: () => boolean
 
 const CLOSED_BY: { readonly [state: string]: ClosedBy | undefined } = { published: "published", publishing: "published", scheduled: "scheduled", failed: "scheduled", abandoned: "abandoned" };
 
+/** Whether what the site shows of the entry was published by this changeset. (A published changeset no longer names what it had.) */
+async function publishedBy(api: AuthoringClient, { entry, locale }: { entry: string; locale: string | null }, changeset: string): Promise<boolean> {
+  try {
+    const { items } = await api.call("entries.versions", { entry, kind: "published", limit: 20 });
+    return items.some((v) => sameId(v.changeset, changeset) && (v.locale === null || v.locale === locale));
+  } catch {
+    return false;
+  }
+}
+
 /** How often a changeset that is being published is asked for until it is: the shared draft has its text only then. */
 const PUBLISHING_MS = 1000;
 
@@ -55,11 +65,11 @@ async function cameFrom(api: AuthoringClient, i18n: Parameters<typeof changesetT
  * and to the layer that has the entry when its own has nothing of it any more. It tells the page (`onCarried`). Where the
  * entry can't be read there, the text stays held, and the alert or the notice says why.
  */
-export function useCarryOn(saving: FormSaving, session: EditorSession, target: EditorTarget, initial: Entry, onCarried: (now: Entry, to: Layer) => void): { carried: Carried | null; carrying: boolean; dismiss: () => void } {
+export function useCarryOn(saving: FormSaving, session: EditorSession, target: EditorTarget, initial: Entry, handing: boolean, onCarried: (now: Entry, to: Layer) => void): { carried: Carried | null; carrying: boolean; dismiss: () => void } {
   const { api } = useApp();
   const i18n = useI18n();
   const queries = useQueryClient();
-  const { noteClosed, chosen, stepOut, left, dismissLeft } = useWorkingIn();
+  const { noteClosed, settle, chosen, stepOut, left, dismissLeft } = useWorkingIn();
   const readChangeset = useReadChangeset();
   const [carried, setCarried] = useState<Carried | null>(null);
   const [stays, setStays] = useState(false);
@@ -205,6 +215,50 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
       wanted = false;
     };
   }, [sent, reason, session, saving, readShared, onCarried, stepOut]);
+  // Its changeset was published: the form goes back to the shared draft by itself, and says that the entry is live. (`handing`:
+  // the person published it here, and another form comes.) Words that wait for a choice go along, as when a write was refused.
+  const [unmoved, setUnmoved] = useState(false);
+  const out = !handing && !unmoved && changeset !== null && foundIn === null && reason === null && working !== undefined && sameId(working.id, changeset) && (working.state === "published" || working.state === "publishing") ? working : null;
+  const leaves = out === null ? null : changeset;
+  useLayoutEffect(() => {
+    if (leaves === null) return;
+    settle(leaves);
+    return () => settle(null);
+  }, [leaves, settle]);
+  const unsent = saving.dirty;
+  useEffect(() => {
+    if (out === null) return;
+    if (out.state === "publishing") {
+      const timer = setInterval(() => void readChangeset(out.id).catch(() => undefined), PUBLISHING_MS);
+      return () => clearInterval(timer);
+    }
+    // (Refused, it goes on as above. One that doesn't arrive is tried again, and then this goes on.)
+    if (unsent) return void saving.flush();
+    let wanted = true;
+    void (async () => {
+      const now = await readShared(() => wanted);
+      if (!wanted) return;
+      if (now === null) return setUnmoved(true);
+      const typed = session.unsaved;
+      const came: CameFrom = { id: out.id, title: changesetTitle(out, i18n), by: "published" };
+      if (typed) setFrom(came);
+      await session.moveTo(null, now);
+      if (!here.current) return;
+      const onSite = now.sys.publishedAt !== null && (now.sys.status === "published" || now.sys.status === "changed");
+      const isLive = !typed && onSite && (await publishedBy(api, { entry, locale }, out.id));
+      if (!here.current) return;
+      if (typed) setCarried({ from: came, fresh: now.sys.status !== "changed" });
+      else if (isLive) setCarried({ from: { id: out.id, title: now.sys.title, by: "live" }, fresh: false });
+      onCarried(now, null);
+      // One of the others in it, or taken off the site by it: only the changeset is said to be published.
+      if (!typed && !isLive) stepOut(out);
+      await saving.movePictures();
+      void queries.invalidateQueries({ queryKey: ["changeset", out.id] });
+    })();
+    return () => {
+      wanted = false;
+    };
+  }, [out?.id, out?.state, unsent, session, saving, readShared, readChangeset, onCarried, stepOut]);
   useEffect(() => {
     if (own !== null || changeset === null || (pictures !== "takenOut" && pictures !== "changesetSent")) return;
     void saving.movePictures("takenOut", "changesetSent");
