@@ -769,9 +769,9 @@ the first one's id and number at the top for single-part entries, the locales th
   version and deletes the draft. It is empty unless a carry changed another language, and every entry write result
   carries it; `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` report it empty, and a dry
   run gives the same as the real call. A matched-list carry warns `matchedListKeys`, and `textsLost` naming each
-  language whose texts it removed or replaced and where a checkpoint or published version holds them, as
+  language whose texts it removed or replaced and where they are held, as
   [03](03-content-model.md#components) says. A publish leaving out a non-live carried-only language warns
-  `languageNotLive`; its carry into a shared draft warns `textsLost` on lost texts.
+  `languageNotLive`; its carry warns `textsLost` on lost texts.
 - `changes` lists exactly what this write changed, per component by key, from the same differ as
   `changesets.diff`: list ops and a list set whole show up as the items inserted (`before` null), removed (`after`
   null) and changed inside, and the list's order (`sections#order`) unless the list is the old one with removed items
