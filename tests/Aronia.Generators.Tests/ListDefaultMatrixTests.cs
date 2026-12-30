@@ -328,4 +328,33 @@ public sealed class ListDefaultMatrixTests
         Assert.DoesNotContain("or return base.X", message, StringComparison.Ordinal);
         AssertRecordsEmptyList(Run(Source(bases, AutoProperty(type, "override "))));
     }
+
+    /// <summary>An override inherits its base's [Default], so writing it as an auto-property helps only once the attribute is gone.</summary>
+    [Theory]
+    [MemberData(nameof(ListKinds))]
+    public void A_getter_that_returns_a_base_with_a_Default_is_told_to_remove_it_there(string kind, string type, string nonEmpty)
+    {
+        _ = kind;
+        string[] bases =
+        [
+            $"public abstract record BaseThing {{ [Default(1)] public virtual {type} X {{ get; init; }} = []; }}",
+            $"public abstract record BaseThing {{ [Default(1)] public virtual {type} X {{ get => field.Count == 0 ? {nonEmpty} : field; init; }} = []; }}",
+            $$"""
+            public abstract record Root { [Default(1)] public abstract {{type}} X { get; init; } }
+            public abstract record BaseThing : Root { public override {{type}} X { get; init; } = []; }
+            """,
+            $$"""
+            public abstract record Root { [Default(1)] public virtual {{type}} X { get; init; } = []; }
+            public abstract record BaseThing : Root { public override {{type}} X { get => base.X; init => base.X = value; } }
+            """,
+        ];
+        foreach (var source in bases)
+        {
+            var run = Run(Source(source, Declaration(type, "override ", "base", nonEmpty, ownDefault: false)));
+
+            var message = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045").GetMessage(CultureInfo.InvariantCulture);
+            Assert.Contains("remove the attribute from the base field, and write this one as an auto-property with '= []'", message, StringComparison.Ordinal);
+            AssertRecordsEmptyList(Run(Source(source.Replace("[Default(1)] ", "", StringComparison.Ordinal), AutoProperty(type, "override "))));
+        }
+    }
 }
