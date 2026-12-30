@@ -3,13 +3,13 @@ name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
 <!--#if (tanstack) -->
-aronia-skill-hash: sha256:26cef5658148192a92340975387fb764
+aronia-skill-hash: sha256:3838690258e9fef7f2c4e3d7988dd927
 <!--#elseif (astro) -->
-aronia-skill-hash: sha256:73c47b1761e842dc72b3b04e7547e277
+aronia-skill-hash: sha256:38a3fc4ae3a2099b62dc74e1ec776ed0
 <!--#elseif (razor) -->
-aronia-skill-hash: sha256:c84ca52ff1208f320050505214a6c015
+aronia-skill-hash: sha256:123e42e75c163a76efb0afaebd43bed3
 <!--#else -->
-aronia-skill-hash: sha256:2edf08969bf8a4db117d040721cad8f2
+aronia-skill-hash: sha256:04a21e4f95734e84d184a8fa9a4bf488
 <!--#endif -->
 ---
 # Aronia
@@ -223,7 +223,7 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia schema approve`: Open the schema plan's approval page in the browser, where a person approves it with their passkey (outside development, destructive steps apply only as an approved plan).
 - `aronia schema plan`: The schema plan (schema.plan): the steps from the applied manifest to the code's, each consumer-safe or breaking, destructive or not.
 - `aronia schema status`: Whether the host has applied the code's schema, and what a schema apply would do (schema.get, schema.plan).
-- `aronia search`: Search entries' text (entries.search), drafts and unpublished entries included, best match first, with a snippet of each.
+- `aronia search`: Search entries' text (entries.search), drafts and unpublished entries included, those whose title matches first, with a snippet of each.
 - `aronia seed`: Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml).
 - `aronia set`: Change an entry's fields (entries.update) in the current write target.
 - `aronia skill install`: Write the agent skill (SKILL.md and reference.md, from the host's catalog and this project's schema) into the project's .claude/skills/aronia, beside aronia.json (without one, into your user skills).
