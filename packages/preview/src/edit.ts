@@ -233,6 +233,8 @@ export class InPlaceEdit {
   private watch: MutationObserver | null = null;
   /** The person's own change is on its way: a page's own `input` listener may let the observer run before `onInput`. */
   private typing = false;
+  /** An input method is composing: `typed` and `caret` are as they were before its words. */
+  private composing = false;
   /** The hint a placeholder target showed, restored when the edit ends empty. */
   private readonly hintText: string | null = null;
 
@@ -310,7 +312,8 @@ export class InPlaceEdit {
 
   /**
    * A refresh that was under way as the edit started still renders: it writes the text anew, which takes the caret to its
-   * start, so the next words would go there. What the person has typed, and their caret, are put back at once.
+   * start, so the next words would go there. What the person has typed, and their caret, are put back at once. Words an input
+   * method is still composing are left out, as it writes them whole when it is done.
    */
   private guard(doc: Document): void {
     const { node } = this;
@@ -318,12 +321,26 @@ export class InPlaceEdit {
     if (!Observer) return;
     this.typed = node.data;
     const keepCaret = () => {
+      if (this.composing) return;
       const selection = doc.getSelection?.();
-      if (node.data === this.typed && selection?.anchorNode === node && selection.focusNode === node) this.caret = { from: selection.anchorOffset, to: selection.focusOffset };
+      if (!selection || selection.anchorNode === null || !this.element.contains(selection.anchorNode)) return;
+      // In another line's node the caret stays where it is, whatever is written here.
+      if (selection.anchorNode !== node || selection.focusNode !== node) this.caret = null;
+      else if (node.data === this.typed) this.caret = { from: selection.anchorOffset, to: selection.focusOffset };
     };
     keepCaret();
+    this.on("compositionstart", () => {
+      keepCaret();
+      this.composing = true;
+    });
+    this.on("compositionend", () => {
+      this.composing = false;
+      this.typed = node.data;
+    });
     this.watch = new Observer(() => {
       if (this.ended || this.typing || !node.isConnected) return;
+      // A render writes the value with its mark. Anything else is the person's, by a spelling tool, say.
+      if (this.mark.length > 0 && !hasStega(node.data)) return;
       if (node.data !== this.typed) node.data = this.typed;
       this.watch?.takeRecords();
       const { caret } = this;
@@ -388,8 +405,10 @@ export class InPlaceEdit {
     this.typing = false;
     // The person's own change, not a render's.
     this.watch?.takeRecords();
-    this.typed = this.node.data;
-    this.keepCaret();
+    if (!this.composing) {
+      this.typed = this.node.data;
+      this.keepCaret();
+    }
     const value = readText(this.element, this.nbsp);
     if (value === this.last) return;
     this.last = value;
