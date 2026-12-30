@@ -47,7 +47,7 @@ internal sealed class StatisticsEndpoints : IAroniaEndpoints
     private static async Task CollectAsync(HttpContext context)
     {
         var services = context.RequestServices;
-        await AuthorizeAsync(context, services).ConfigureAwait(false);
+        var actor = await AuthorizeAsync(context, services).ConfigureAwait(false);
         var view = services.GetRequiredService<SchemaRegistry>().View;
         view.EnsureReadable();
         if (!view.IsApplied)
@@ -58,9 +58,10 @@ internal sealed class StatisticsEndpoints : IAroniaEndpoints
         {
             throw Bad("The body is application/json.", StatusCodes.Status415UnsupportedMediaType);
         }
-        var events = Parse(await ReadAsync(context.Request, context.RequestAborted).ConfigureAwait(false));
+        var events = await ReadEventsAsync(context.Request, context.RequestAborted).ConfigureAwait(false);
         // The body can take its time: it counts by what its token allows now that it is here.
-        await AuthorizeAsync(context, services).ConfigureAwait(false);
+        var current = await services.GetRequiredService<TokenAuthenticator>().CurrentAsync(actor, context.RequestAborted).ConfigureAwait(false);
+        EnsureServiceScope(current);
         var collector = services.GetRequiredService<StatisticsBuffer>();
         foreach (var e in events)
         {
@@ -74,56 +75,73 @@ internal sealed class StatisticsEndpoints : IAroniaEndpoints
     /// development: all refused there), and then takes only a service token that names the scope: <c>*</c> doesn't stand for it,
     /// so nobody puts an administrator's token on a web server to make this work.
     /// </summary>
-    private static async Task AuthorizeAsync(HttpContext context, IServiceProvider services)
+    private static async Task<Actor> AuthorizeAsync(HttpContext context, IServiceProvider services)
     {
-        const string Scheme = "Bearer ";
-        await services.GetRequiredService<IAuthoringAuthenticator>().AuthenticateAsync(context).ConfigureAwait(false);
-        var header = context.Request.Headers.Authorization.ToString();
-        // The row the sign-in just read, for what an actor doesn't say: a service client's access token is a service's too.
-        var row = header.StartsWith(Scheme, StringComparison.OrdinalIgnoreCase)
-            ? await services.GetRequiredService<TokenAuthenticator>().IdentifyAsync(header[Scheme.Length..].Trim(), context.RequestAborted).ConfigureAwait(false)
-            : null;
-        if (row is not { Kind: TokenKinds.Service } || !row.Scopes.Contains(Scopes.StatisticsCollect))
+        var actor = await services.GetRequiredService<IAuthoringAuthenticator>().AuthenticateAsync(context).ConfigureAwait(false);
+        return EnsureServiceScope(actor);
+    }
+
+    private static Actor EnsureServiceScope(Actor actor)
+    {
+        // A service token, or a service client's access token (client credentials), acts as a service with its scopes.
+        if (actor.Kind != ActorKind.Service || !actor.Scopes.Contains(Scopes.StatisticsCollect))
         {
             throw Fail.Refused(RefusedReason.MissingScope, $"Sending statistics takes a service token with the scope '{Scopes.StatisticsCollect}'; no other token is taken, an administrator's included.",
                 $"Make one for the site's server: tokens.create with kind 'service' and scopes ['{Scopes.StatisticsCollect}'].");
         }
+        return actor;
     }
 
-    private static async Task<ReadOnlyMemory<byte>> ReadAsync(HttpRequest request, CancellationToken ct)
+    private static async Task<List<StatisticsEvent>> ReadEventsAsync(HttpRequest request, CancellationToken ct)
     {
         if (request.ContentLength > StatisticsEventJson.MaxBytes)
         {
             throw TooLarge();
         }
         const int chunkSize = 8192;
-        var chunk = ArrayPool<byte>.Shared.Rent(chunkSize);
+        var initial = request.ContentLength is { } contentLength && contentLength > 0 ? (int)Math.Min(contentLength, StatisticsEventJson.MaxBytes) : chunkSize;
+        var buffer = ArrayPool<byte>.Shared.Rent(Math.Max(initial, chunkSize));
         try
         {
-            using var buffer = new MemoryStream(request.ContentLength is { } contentLength && contentLength > 0 ? (int)Math.Min(contentLength, StatisticsEventJson.MaxBytes) : 0);
-            int read;
-            while ((read = await request.Body.ReadAsync(chunk.AsMemory(0, chunkSize), ct).ConfigureAwait(false)) > 0)
+            var length = 0;
+            while (true)
             {
-                buffer.Write(chunk, 0, read);
-                if (buffer.Length > StatisticsEventJson.MaxBytes)
+                if (length == buffer.Length)
+                {
+                    if (buffer.Length > StatisticsEventJson.MaxBytes)
+                    {
+                        throw TooLarge();
+                    }
+                    var larger = ArrayPool<byte>.Shared.Rent(buffer.Length * 2);
+                    buffer.AsSpan(0, length).CopyTo(larger);
+                    ArrayPool<byte>.Shared.Return(buffer);
+                    buffer = larger;
+                }
+                var read = await request.Body.ReadAsync(buffer.AsMemory(length, buffer.Length - length), ct).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+                length += read;
+                if (length > StatisticsEventJson.MaxBytes)
                 {
                     throw TooLarge();
                 }
             }
-            return buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
+            return Parse(buffer.AsSpan(0, length));
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(chunk);
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
-    private static List<StatisticsEvent> Parse(ReadOnlyMemory<byte> body)
+    private static List<StatisticsEvent> Parse(ReadOnlySpan<byte> body)
     {
         JsonNode? parsed;
         try
         {
-            parsed = RequestJson.Parse(body.Span);
+            parsed = RequestJson.Parse(body);
         }
         catch (JsonException)
         {
