@@ -109,7 +109,7 @@ function PickerFrame({ types, model, changeset, place, title, readOnly = false, 
       barSize: "wide",
       setStaged: nothing,
       setStagedTitle: nothing,
-      setCrumbs: nothing,
+      setCrumbs: nothing, setPlain: nothing,
       findText: nothing,
       slots: { ...NO_SLOTS, site, action },
       panel: {

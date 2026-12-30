@@ -46,6 +46,7 @@ export function Frame({ children }: { children: ReactNode }) {
   const { writable } = useWorkingState();
   const panel = usePanel();
   const [crumbs, setCrumbs] = useState<readonly Crumb[] | null>(null);
+  const [plain, setPlain] = useState(false);
   const [staged, setStaged] = useState<Staged | null>(null);
   const [stagedTitle, setStagedTitle] = useState<string | null>(null);
   // The site is the opened page's. The person may choose another beside it, until they open another page.
@@ -82,8 +83,8 @@ export function Frame({ children }: { children: ReactNode }) {
   // A page outside the sections' paths (an entry's editor) belongs to the section its first breadcrumb names.
   const owner = section ? null : (SECTIONS.find((s) => s.to === crumbs?.[0]?.to)?.to ?? null);
   // Where edits go is the frame's colour: neutral for the shared draft, the changeset's teal, and attention once that
-  // changeset no longer takes edits (its alert over the bar says so).
-  const layer = changeset === null ? "shared" : writable ? "changeset" : "closed";
+  // changeset no longer takes edits (its alert over the bar says so). A page where nothing goes to a draft is neutral too.
+  const layer = plain || changeset === null ? "shared" : writable ? "changeset" : "closed";
   // Over the page: nothing behind the panel takes the focus or a press until it closes. While the person points at the page
   // for the assistant, the panel gives way to its one line at the bottom, and the page takes the press.
   const pointing = panel.open && panel.tab === "assistant" && assistant?.pointer?.pointing === true;
@@ -121,7 +122,7 @@ export function Frame({ children }: { children: ReactNode }) {
     requestAnimationFrame(() => (document.getElementById(target ?? "") ?? panelRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus());
   }, []);
   const shownTab = panel.open ? panel.tab : null;
-  const controls = useMemo(() => ({ barSize, setCrumbs, setStaged, setStagedTitle, slots, panel: { shown: shownTab, lend, show, picked, taken, take }, findText }), [barSize, slots, shownTab, lend, show, picked, taken, findText]);
+  const controls = useMemo(() => ({ barSize, setCrumbs, setPlain, setStaged, setStagedTitle, slots, panel: { shown: shownTab, lend, show, picked, taken, take }, findText }), [barSize, slots, shownTab, lend, show, picked, taken, findText]);
   return (
     <ShellContext.Provider value={controls}>
       <div className="app" data-layer={layer} data-panel={panel.open ? "open" : "closed"} data-pointing={pointing ? "" : undefined}>
@@ -139,7 +140,7 @@ export function Frame({ children }: { children: ReactNode }) {
             {children}
           </Stage>
         </div>
-        <Bar ref={barRef} crumbs={trail} panelOpen={panel.open} onTogglePanel={toggle} toggleRef={toggleRef} waits={waits} waiting={waiting.count} onSize={setBarSize} slotRef={slotRef} />
+        <Bar ref={barRef} crumbs={trail} plain={plain} panelOpen={panel.open} onTogglePanel={toggle} toggleRef={toggleRef} waits={waits} waiting={waiting.count} onSize={setBarSize} slotRef={slotRef} />
         {/* Said once when a turn ends out of sight; the panel says the rest while the person is there. */}
         <div className="visually-hidden" role="status" data-testid="assistant-waits">
           {waitsWords}

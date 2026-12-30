@@ -3,7 +3,7 @@
 // the section (PeopleSection), so one stays open while the page under it changes: back from the step-up page, or after a
 // deletion.
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Link, Navigate, Outlet, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { managesConnections, mayRun, managesPeople, useAccess, useApp, useSessionInfo, type Access } from "../app.js";
 import { BarAction, DocumentPage, DocumentPart, DocumentSection, EmptyDocument, NoAccess, Read, type DocumentTab } from "../components/DocumentPage.js";
@@ -16,6 +16,13 @@ import { GrantLimitsText, isLimited, useLimitNames } from "./Grants.js";
 import { AccessDialog, InviteDialog, LinkDialog, RolesDialog, roleLabel, signInText, sourceLabel, userName, type Action, type User } from "./PeopleDialogs.js";
 import { takePeopleIntent, type PeopleIntent } from "./peopleIntent.js";
 import { PEOPLE_STATES, type PeopleSearch, type PeopleState } from "./peopleSearch.js";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    /** On a person's page: the filters of the list it was opened from. */
+    people?: PeopleSearch;
+  }
+}
 
 const PAGE_SIZE = 50;
 
@@ -133,6 +140,7 @@ export function PeopleList({ search }: { search: PeopleSearch }) {
   });
   if (!mayList) return managesConnections(access.data) ? <Navigate to="/people/connections" replace /> : <NoAccess title={t("nav.people")} text={t("people.noAccess")} />;
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
+  const filters = { ...(query ? { q: query } : {}), ...(state === "any" ? {} : { state }) };
   const active = (query ? 1 : 0) + (state === "any" ? 0 : 1);
   const filter = (next: { q?: string; state?: PeopleState }) => {
     const q = next.q ?? query;
@@ -163,7 +171,7 @@ export function PeopleList({ search }: { search: PeopleSearch }) {
             <EmptyDocument icon="people" title={active > 0 ? t("people.emptyFiltered") : t("people.empty")} />
           ) : (
             <>
-              <PeopleTable users={items} />
+              <PeopleTable users={items} filters={filters} />
               {list.hasNextPage ? (
                 <div className="load-more">
                   <Button onPress={() => void list.fetchNextPage()} isDisabled={list.isFetchingNextPage}>
@@ -214,7 +222,7 @@ function LastSignIn({ user }: { user: User }) {
   return <span>{Date.parse(user.invitationExpiresAt) > Date.now() ? t("people.invitationUntil", { when: i18n.dateTime(user.invitationExpiresAt) }) : t("people.invitationExpired")}</span>;
 }
 
-function PeopleTable({ users }: { users: User[] }) {
+function PeopleTable({ users, filters }: { users: User[]; filters: PeopleSearch }) {
   const i18n = useI18n();
   const { t } = i18n;
   const me = useSessionInfo();
@@ -238,7 +246,7 @@ function PeopleTable({ users }: { users: User[] }) {
             return (
               <tr key={user.id} data-user={user.id}>
                 <th scope="row" data-label={t("people.col.person")}>
-                  <Link to="/people/$id" params={{ id: user.id }} className="cell-title">
+                  <Link to="/people/$id" params={{ id: user.id }} state={{ people: filters }} className="cell-title">
                     {name}
                   </Link>
                   {me?.user.id === user.id ? <span className="muted"> {t("people.you")}</span> : null}
@@ -290,10 +298,12 @@ export function PersonPage({ id }: { id: string }) {
   const mayRead = access.data === undefined || managesPeople(access.data);
   const person = useQuery({ queryKey: ["users", "one", id], queryFn: () => api.call("users.get", { user: id }), retry: false, enabled: mayRead });
   const names = useLimitNames((person.data?.roles ?? []).map((r) => r.limits));
-  const trail = [{ label: t("nav.people"), to: "/people" as const }];
+  // The list as it was left, kept with the page in the tab's history (also over a reload).
+  const filters = useRouterState({ select: (s) => s.location.state.people });
+  const trail = [{ label: t("nav.people"), to: "/people" as const, search: { ...filters } }];
   if (!mayRead) return <NoAccess title={t("nav.people")} text={t("people.noAccess")} />;
   const user = person.data;
-  const name = user ? userName(user) : id;
+  const name = user ? userName(user) : t("person.title");
   const may = user ? personActions(user, access.data) : new Set<Action["kind"]>();
   const button = (kind: Action["kind"], label: PlainKey, danger = false) =>
     user && may.has(kind) ? (
@@ -312,7 +322,7 @@ export function PersonPage({ id }: { id: string }) {
       said={said}
       problem={problem}
     >
-      <Read query={person}>
+      <Read query={person} missing={<EmptyDocument icon="people" title={t("person.missing")}>{t("person.missingText")}</EmptyDocument>}>
         {(user) => (
           <>
             <DocumentPart id="person-roles" title={t("people.roles")}>

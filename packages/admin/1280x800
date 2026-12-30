@@ -1,0 +1,8 @@
+file:///var/tmp/d2/look.mjs:8
+for(const x of shots){const [n,id,size]=x.split('=>');const [width,height]=size.split('x').map(Number);const p=await b.newPage({viewport:{width,height},reducedMotion:'reduce'});
+                                                                                ^
+
+TypeError: Cannot read properties of undefined (reading 'split')
+    at file:///var/tmp/d2/look.mjs:8:81
+
+Node.js v26.7.0

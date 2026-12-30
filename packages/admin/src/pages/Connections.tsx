@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { managesConnections, useAccess, useApp } from "../app.js";
+import { managesConnections, managesPeople, useAccess, useApp } from "../app.js";
 import { DocumentPage, EmptyDocument, NoAccess, Read } from "../components/DocumentPage.js";
 import { Button, ConfirmDialog, Notice, RelativeTime } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -30,7 +30,8 @@ export function Connections({ everyone = false }: { everyone?: boolean }) {
     onError: (error) => setProblem(error),
   });
   const title = everyone ? t("people.tab.connections") : t("settings.tab.connections");
-  const trail = everyone ? [{ label: t("nav.people"), to: "/people" as const }] : [{ label: t("nav.settings"), to: "/settings" as const }];
+  // People leads back here for whoever may not see them: no step then.
+  const trail = everyone ? (managesPeople(access.data) ? [{ label: t("nav.people"), to: "/people" as const }] : []) : [{ label: t("nav.settings"), to: "/settings" as const }];
   if (!mayRead) return <NoAccess title={title} trail={trail} text={t("people.connections.noAccess")} />;
   return (
     <DocumentPage title={title} trail={trail} lede={everyone ? t("connections.introEveryone") : t("connections.intro")} problem={problem}>

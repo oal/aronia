@@ -812,9 +812,9 @@ A link's text can say anything, so whoever reviews or follows it is told where i
 People and the person's own settings are plain documents on the stage, and each works the same way:
 
 - One heading, which names the page, and one width. A section with several pages has them as tabs over the heading; with one page there are none.
-- The bar's steps are the one way back, and the bar has the page's main action. Quieter actions are on the page, what takes something away last, and it asks first.
+- The bar's steps are the one way back, to a list as it was left. The bar has the page's main action, and no [switch](#where-edits-go): changes here are made at once. Quieter actions are on the page, what takes something away last, and it asks first.
 - A list's search and filters are in the panel, as for a type's entries, and in the address.
-- While a page is read, when that fails (with *Try again*, unless the answer would be the same), when there is nothing and when it isn't for the person, every page looks and reads alike. What was just done is said under the heading, in a live region.
+- While a page is read, when that fails (with *Try again*, unless the answer would be the same), when there is nothing and when it isn't for the person, every page looks alike. What was just done is said under the heading, in a live region.
 
 ## People
 
@@ -822,13 +822,13 @@ For actors with `users.manage`: who can sign in, a page for each person, and **I
 every permission it grants, the target-permissions rule) stays the core's ([09](09-security.md#effective-rights)). Roles
 themselves aren't edited here. With `tokens.manage` the section also has **Connected apps** (`/admin/people/connections`): everyone's
 connections, each with whom it acts for, and Revoke. The section shows in the panel's foot and in Find with either permission, and opens on what the person may see.
-`users.list` needs `users.manage`, so `roles.manage` alone sets roles through the API and the CLI, not here.
+`roles.manage` alone sets roles through the API and the CLI, not here.
 
 `/admin/people` lists `users.list` 50 at a time with Show more, `?q=` searching the id, email or name and `?state=` filtering. Each row has the
 person, a link to their page, the state, the roles with where each comes from ("from configuration", "from
 login.example.com"; built-in roles by their names in the UI language), how they sign in, and the last sign-in or, for someone invited, until when the invitation is open.
 
-`/admin/people/{id}` is one person: the same facts, and what `access.mine`'s operations and their state allow. Set roles…, or for someone disabled Enable…, is in the bar.
+`/admin/people/{id}` is one person: the same facts, and what may be done. Set roles…, or for someone disabled Enable…, is in the bar.
 
 - **Set roles…** (not for someone disabled): the roles `roles.list` gives, with their permissions. A role held through configuration or an
   identity provider shows checked and read-only (a disabled checkbox), with where it comes from as its accessible

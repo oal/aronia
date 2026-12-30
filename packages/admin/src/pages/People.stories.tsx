@@ -4,6 +4,7 @@ import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { expect, userEvent, within } from "storybook/test";
 import { useAccess } from "../app.js";
 import { peopleHost, peopleRows } from "../../testing/fixtures.js";
+import type { Call, Json } from "../../testing/fakeHost.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { Frame } from "../components/Shell.js";
 import { Connections } from "./Connections.js";
@@ -63,6 +64,15 @@ export const PersonInvited: Story = { render: () => <Page path="/people/ingrid.b
 
 /** Someone disabled: Enable… is what the bar offers. */
 export const PersonDisabled: Story = { render: () => <Page path="/people/per.hansen@example.com"><PersonPage id="per.hansen@example.com" /></Page> };
+
+const LONG = "maximiliane.hohenstein-wiedenbrueck.reading-room-volunteers@branch-libraries.example.com";
+
+/** Someone without a name, whose long email address is the heading, on a phone. */
+export const PersonLongAddress: Story = {
+  globals: { viewport: { value: "mobile2", isRotated: false } },
+  parameters: { fakeHost: (call: Call) => (call.path.includes("/users/") ? { status: 200, body: { ...(rows[1] as object), id: LONG, email: LONG, name: null } as Json } : peopleHost()(call)) },
+  render: () => <Page path={`/people/${LONG}`}><PersonPage id={LONG} /></Page>,
+};
 
 /** Nobody here has that id. */
 export const PersonMissing: Story = { render: () => <Page path="/people/nobody@example.com"><PersonPage id="nobody@example.com" /></Page> };

@@ -3,7 +3,7 @@
 // bar's steps (the one way back) and its main action in the bar. What it reads looks the same everywhere while it loads,
 // when it fails, when there is nothing and when it isn't for the person.
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useContext, useEffect, useRef, type ReactNode, type Ref } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { describeProblem } from "../api.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { BarSlot, ShellContext, useBreadcrumbs, type Crumb, type PagePath } from "./frame.js";
@@ -67,8 +67,16 @@ export interface DocumentPageProps {
 export function DocumentPage({ title, trail = [], lede, mark, tools, action, said, problem, children }: DocumentPageProps) {
   useDocumentTitle(title);
   useBreadcrumbs([...trail, { label: title }]);
+  // What is changed here is changed at once: no draft, and no switch for where edits go.
+  const { setPlain } = useContext(ShellContext);
+  useLayoutEffect(() => {
+    setPlain(true);
+    return () => setPlain(false);
+  }, [setPlain]);
+  const page = useRef<HTMLDivElement>(null);
+  useFocusKept(page, said);
   return (
-    <div className="document">
+    <div ref={page} className="document">
       <div>
         <PageHeader
           title={
@@ -97,6 +105,30 @@ export function DocumentPage({ title, trail = [], lede, mark, tools, action, sai
       {action ? <BarSlot place="action">{action}</BarSlot> : null}
     </div>
   );
+}
+
+/** The button that was pressed may be gone once it is done (Disable): the focus goes to the heading, when the dialog has closed. */
+function useFocusKept(page: { readonly current: HTMLElement | null }, said: string | null | undefined) {
+  useEffect(() => {
+    if (!said) return;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Twice in a row nowhere: a closing dialog gives the focus back a moment after it is gone.
+    let lost = false;
+    const look = () => {
+      const nowhere = document.activeElement === null || document.activeElement === document.body;
+      if (nowhere && lost) {
+        const heading = page.current?.querySelector<HTMLElement>("h1");
+        heading?.setAttribute("tabindex", "-1");
+        heading?.focus();
+        return;
+      }
+      lost = nowhere;
+      if (tries++ < 20) timer = setTimeout(look, 50);
+    };
+    look();
+    return () => clearTimeout(timer);
+  }, [page, said]);
 }
 
 /** A part of a document in a card, under its own heading. */
@@ -150,13 +182,14 @@ export interface Reading<T> {
   refetch: () => unknown;
 }
 
-/** What a document shows of what it reads: that it loads, that it failed and a way to try again, or `children` with it. */
-export function Read<T>({ query, children }: { query: Reading<T>; children: (data: T) => ReactNode }) {
+/** What a document shows of what it reads: that it loads, that it failed and a way to try again (`missing`: that it isn't there), or `children` with it. */
+export function Read<T>({ query, missing, children }: { query: Reading<T>; missing?: ReactNode; children: (data: T) => ReactNode }) {
   const i18n = useI18n();
   const { t } = i18n;
   if (query.isPending) return <Loading label={t("common.loading")} />;
   if (query.isError || query.data === undefined) {
     const problem = describeProblem(query.error, i18n);
+    if (missing && problem.code === "not_found") return <>{missing}</>;
     // Asking again gives the same answer where it isn't for the person, or isn't there.
     const again = problem.code !== "refused" && problem.code !== "not_found";
     return (
