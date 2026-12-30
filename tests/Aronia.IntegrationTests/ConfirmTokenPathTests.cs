@@ -110,6 +110,23 @@ public sealed class ConfirmTokenPathTests
     }
 
     [Fact]
+    public async Task Another_body_for_a_live_path_is_refused_as_a_bad_confirm_token()
+    {
+        var (host, _, root, page) = await StartAsync();
+        await using var disposing = host;
+        var sibling = await Routes.PageAsync(host, "c", root);
+        var body = new JsonObject { ["after"] = "main:/c" };
+        var token = await TokenForAsync(host, $"{Path}/move", body);
+        var first = (await host.Authoring.PostJson($"{Path}/move", (JsonObject)body.DeepClone(), Confirm(token))).Expect(HttpStatusCode.OK);
+        Assert.Equal(page, await Routes.EntryAtAsync(host, "/b"));
+        Assert.Equal([sibling, page], await Routes.ChildrenInOrderAsync(host, root));
+
+        (await host.Authoring.PostJson($"{Path}/move", new JsonObject { ["before"] = "main:/c" }, Confirm(token)))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badConfirmToken");
+        Assert.Equal([sibling, page], await Routes.ChildrenInOrderAsync(host, root));
+    }
+
+    [Fact]
     public async Task An_unused_token_does_not_bind_to_another_page_at_the_same_path()
     {
         var (host, _, root, page) = await StartAsync();
