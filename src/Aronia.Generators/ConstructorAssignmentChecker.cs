@@ -35,8 +35,8 @@ internal static class ConstructorAssignmentChecker
                 {
                     continue;
                 }
-                if (syntax is RecordDeclarationSyntax record &&
-                    (record.ParameterList is not null || record.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().Any() == true))
+                if (syntax is TypeDeclarationSyntax declaration &&
+                    (declaration.ParameterList is not null || declaration.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().Any() == true))
                 {
                     return true;
                 }
@@ -103,23 +103,39 @@ internal static class ConstructorAssignmentChecker
 
         private void ProcessImplicitConstructor(TypeDeclarationSyntax syntax)
         {
-            var baseConstructor = ImplicitlyCallableBaseConstructor(target.BaseType);
+            var baseConstructor = ImplicitlyCallableBaseConstructor(target.BaseType, target.OriginalDefinition);
             if (baseConstructor is not null)
             {
                 ProcessCall(baseConstructor, null, new Dictionary<string, ResolvedValue>(StringComparer.Ordinal), syntax, 0);
             }
         }
 
-        /// <summary>The constructor C# calls for an implicit <c>base()</c>: a parameterless one, or one whose parameters are all optional.</summary>
-        private static IMethodSymbol? ImplicitlyCallableBaseConstructor(INamedTypeSymbol? baseType)
+        /// <summary>
+        /// The constructor C# calls for an implicit <c>base()</c>: accessible from <paramref name="derivedType"/>,
+        /// preferring one without parameters, then all-optional, then params. More than one at that level is not
+        /// guessed.
+        /// </summary>
+        private IMethodSymbol? ImplicitlyCallableBaseConstructor(INamedTypeSymbol? baseType, INamedTypeSymbol derivedType)
         {
             if (baseType is null)
             {
                 return null;
             }
-            var candidates = baseType.InstanceConstructors.Where(c => !c.IsStatic && !IsCopyConstructor(c)).ToList();
-            return candidates.FirstOrDefault(c => c.Parameters.Length == 0)
-                ?? candidates.FirstOrDefault(c => c.Parameters.Length > 0 && c.Parameters.All(p => p.HasExplicitDefaultValue));
+            var candidates = baseType.InstanceConstructors
+                .Where(c => !c.IsStatic && !IsCopyConstructor(c) && compilation.IsSymbolAccessibleWithin(c, derivedType))
+                .ToList();
+            var matching = candidates.Where(c => c.Parameters.Length == 0).ToList();
+            if (matching.Count > 0)
+            {
+                return matching.Count == 1 ? matching[0] : null;
+            }
+            matching = candidates.Where(c => c.Parameters.Length > 0 && c.Parameters.All(p => p.IsOptional && !p.IsParams)).ToList();
+            if (matching.Count > 0)
+            {
+                return matching.Count == 1 ? matching[0] : null;
+            }
+            matching = candidates.Where(c => c.Parameters.Any(p => p.IsParams) && c.Parameters.All(p => p.IsOptional || p.IsParams)).ToList();
+            return matching.Count == 1 ? matching[0] : null;
         }
 
         private static bool IsCopyConstructor(IMethodSymbol constructor) =>
@@ -156,8 +172,8 @@ internal static class ConstructorAssignmentChecker
                 foreach (var reference in containing.DeclaringSyntaxReferences)
                 {
                     var syntax = reference.GetSyntax();
-                    if (!compilation.SyntaxTrees.Contains(syntax.SyntaxTree) || syntax is not RecordDeclarationSyntax record ||
-                        record.ParameterList is not { } parameters)
+                    if (!compilation.SyntaxTrees.Contains(syntax.SyntaxTree) || syntax is not TypeDeclarationSyntax declaration ||
+                        declaration.ParameterList is not { } parameters)
                     {
                         continue;
                     }
@@ -168,7 +184,7 @@ internal static class ConstructorAssignmentChecker
                     }
                     var model = compilation.GetSemanticModel(syntax.SyntaxTree);
                     IInvocationOperation? primaryBase = null;
-                    if (record.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault() is { } primaryBaseSyntax)
+                    if (declaration.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault() is { } primaryBaseSyntax)
                     {
                         primaryBase = model.GetOperation(primaryBaseSyntax) as IInvocationOperation
                             ?? model.GetOperation(primaryBaseSyntax)?.DescendantsAndSelf().OfType<IInvocationOperation>().FirstOrDefault(i => i.TargetMethod.MethodKind == MethodKind.Constructor);
@@ -190,6 +206,12 @@ internal static class ConstructorAssignmentChecker
             }
             if (FindSource(constructor) is not { } source)
             {
+                // A constructor the compiler made has no source of its own: follow the base constructor it calls.
+                if (constructor.IsImplicitlyDeclared &&
+                    ModelParser.SyntaxIn<TypeDeclarationSyntax>(compilation, constructor.ContainingType.OriginalDefinition.DeclaringSyntaxReferences) is { } declaration)
+                {
+                    ProcessImplicitBaseCall(constructor, declaration, parameters, depth);
+                }
                 return;
             }
             IInvocationOperation? invocation = source.PrimaryBaseInvocation
@@ -202,10 +224,10 @@ internal static class ConstructorAssignmentChecker
             {
                 ProcessImplicitBaseCall(constructor, explicitSyntax, parameters, depth);
             }
-            else if (source.Primary && source.Syntax is RecordDeclarationSyntax record &&
-                record.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().Any() != true)
+            else if (source.Primary && source.Syntax is TypeDeclarationSyntax declaration &&
+                declaration.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().Any() != true)
             {
-                ProcessImplicitBaseCall(constructor, record, parameters, depth);
+                ProcessImplicitBaseCall(constructor, declaration, parameters, depth);
             }
             var constructorType = constructor.ContainingType?.Name ?? target.Name;
             if (source.Operation?.BlockBody is { } block)
@@ -220,7 +242,7 @@ internal static class ConstructorAssignmentChecker
 
         private void ProcessImplicitBaseCall(IMethodSymbol constructor, SyntaxNode sourceSyntax, IReadOnlyDictionary<string, ResolvedValue> parameters, int depth)
         {
-            var baseConstructor = ImplicitlyCallableBaseConstructor(constructor.ContainingType?.BaseType);
+            var baseConstructor = ImplicitlyCallableBaseConstructor(constructor.ContainingType?.BaseType, constructor.ContainingType?.OriginalDefinition ?? target.OriginalDefinition);
             if (baseConstructor is not null)
             {
                 ProcessCall(baseConstructor, null, parameters, sourceSyntax, depth);
@@ -278,7 +300,8 @@ internal static class ConstructorAssignmentChecker
                     value = ResolvedValue.Unknown;
                 }
                 passed[parameter.Name!] = value;
-                if (primary && IsStoredProperty(targetConstructor.ContainingType, parameter.Name!, out var property, out var field))
+                if (primary && IsStoredProperty(targetConstructor.ContainingType, parameter.Name!, out var property, out var field)
+                    && property.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is ParameterSyntax))
                 {
                     if (!FieldDefaults.Matches(field, property, value, argument?.Value, compilation))
                     {

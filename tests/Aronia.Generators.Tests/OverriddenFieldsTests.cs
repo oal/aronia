@@ -1213,6 +1213,267 @@ public sealed class OverriddenFieldsTests
     }
 
     [Fact]
+    public void A_chain_of_implicit_constructors_checks_the_base_constructor_it_calls()
+    {
+        var run = Run("""
+            public abstract record Above
+            {
+                [Title] public string? Name { get; init; }
+                public string X { get; init; } = "y";
+                protected Above() { X = "z"; }
+            }
+            public abstract record Middle : Above;
+            public abstract record Between : Middle;
+            [Entry("thing")] public sealed record Thing : Between, IEntry;
+            public abstract record QuietAbove
+            {
+                public string X { get; init; } = "y";
+                protected QuietAbove() { X = "y"; }
+            }
+            public abstract record QuietMiddle : QuietAbove;
+            [Entry("quiet")] public sealed record Quiet : QuietMiddle, IEntry
+            {
+                [Title] public string? Name { get; init; }
+            }
+            """);
+        var warning = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+        Assert.Contains("Above", warning.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("X", warning.GetMessage(), StringComparison.Ordinal);
+        Assert.Equal("\"y\"", Schema(run).FindType("thing")!.FindField("x")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("\"y\"", Schema(run).FindType("quiet")!.FindField("x")!.Manifest.Default!.ToJsonString());
+    }
+
+    [Fact]
+    public void A_chain_through_a_positional_record_follows_its_base_arguments()
+    {
+        var run = Run("""
+            public abstract record Above
+            {
+                [Title] public string? Name { get; init; }
+                public string X { get; init; } = "y";
+                protected Above(bool value) { X = value ? "z" : "w"; }
+            }
+            public abstract record Middle(bool Value = false) : Above(Value);
+            public abstract record Between : Middle;
+            [Entry("thing")] public sealed record Thing : Between, IEntry;
+            """);
+        var warning = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+        Assert.Contains("X", warning.GetMessage(), StringComparison.Ordinal);
+        Assert.Equal("\"y\"", Schema(run).FindType("thing")!.FindField("x")!.Manifest.Default!.ToJsonString());
+    }
+
+    [Fact]
+    public void A_chain_through_a_primary_constructor_follows_its_base_arguments()
+    {
+        var run = Run("""
+            public abstract class Above
+            {
+                [Title] public string? Name { get; init; }
+                public string X { get; init; } = "y";
+                protected Above(string value) { X = value; }
+            }
+            public abstract class Middle(string value = "z") : Above(value);
+            public abstract class Between : Middle;
+            [Entry("thing")] public sealed class Thing : Between, IEntry;
+            """);
+        var warning = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+        Assert.Contains("X", warning.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_base_constructor_in_another_assembly_is_not_followed_and_does_not_crash()
+    {
+        var compiled = GeneratorHarness.CompileAssemblyImage("Sample.External", """
+            using Aronia;
+            namespace Sample.External;
+            public abstract record ExternalBase
+            {
+                [Default("y")] public string X { get; init; } = "y";
+                protected ExternalBase() { X = "z"; }
+            }
+            """);
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.Reference], Source("""
+            public abstract record Above
+            {
+                public string X { get; init; } = "y";
+                protected Above() { X = "z"; }
+            }
+            public abstract record Middle : Above;
+            [Entry("local")] public sealed record Local : Middle, IEntry
+            {
+                [Title] public string? Name { get; init; }
+            }
+            public abstract record ExternalMiddle : Sample.External.ExternalBase;
+            [Entry("external")] public sealed record ExternalThing : ExternalMiddle, IEntry
+            {
+                [Title] public string? Name { get; init; }
+            }
+            """));
+        Assert.Empty(run.CompileErrors);
+        var warning = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+        Assert.Contains("X", warning.GetMessage(), StringComparison.Ordinal);
+        Assert.Equal("\"y\"", Schema(run).FindType("external")!.FindField("x")!.Manifest.Default!.ToJsonString());
+    }
+
+    [Fact]
+    public void A_record_copy_constructor_is_not_followed()
+    {
+        var run = Run("""
+            public abstract record Above
+            {
+                [Title] public string? Name { get; init; }
+                public string X { get; init; } = "y";
+                public string Y { get; init; } = "y";
+                protected Above() { X = "z"; }
+                protected Above(Above original) { Y = original.Y; }
+            }
+            public abstract record Middle : Above;
+            [Entry("thing")] public sealed record Thing : Middle, IEntry;
+            """);
+        var warning = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+        Assert.Contains("X", warning.GetMessage(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Y", warning.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("int value = 1")]
+    [InlineData("params string[] values")]
+    public void An_implicit_chain_follows_a_base_constructor_with_omitted_optional_or_params_arguments(string parameters)
+    {
+        var run = Run($$"""
+            public abstract record Above
+            {
+                [Title] public string? Name { get; init; }
+                public string X { get; init; } = "y";
+                protected Above({{parameters}}) { X = "z"; }
+            }
+            public abstract record Middle : Above;
+            [Entry("thing")] public sealed record Thing : Middle, IEntry;
+            """);
+        var warning = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+        Assert.Contains("X", warning.GetMessage(), StringComparison.Ordinal);
+    }
+
+    public static IEnumerable<object[]> NonPositionalPrimaryConstructorCases()
+    {
+        const string Above = """
+            public abstract class Above(string X = "z")
+            {
+                [Title] public string? Name { get; init; }
+                public string X { get; init; } = "y";
+                public string Q() => X;
+            }
+            """;
+        yield return ["direct", Above + """
+            [Entry("thing")] public sealed class Thing : Above, IEntry;
+            """];
+        yield return ["through middle", Above + """
+            public abstract class Middle : Above;
+            [Entry("thing")] public sealed class Thing : Middle, IEntry;
+            """];
+        yield return ["through middle with base argument", Above + """
+            public abstract class Middle : Above
+            {
+                protected Middle() : base("log") { }
+            }
+            [Entry("thing")] public sealed class Thing : Middle, IEntry;
+            """];
+        yield return ["direct with base argument", Above + """
+            [Entry("thing")] public sealed class Thing : Above, IEntry
+            {
+                public Thing() : base("log") { }
+            }
+            """];
+        yield return ["this constructor chain", Above + """
+            [Entry("thing")] public sealed class Thing : Above, IEntry
+            {
+                public Thing() : this("b") { }
+                private Thing(string value) : base(value) { }
+            }
+            """];
+        yield return ["record with an explicit property of the same name", """
+            public abstract record Above(string X = "z")
+            {
+                [Title] public string? Name { get; init; }
+                public string X { get; init; } = "y";
+                public string Q() => X;
+            }
+            public abstract record Middle : Above;
+            [Entry("thing")] public sealed record Thing : Middle, IEntry;
+            """];
+    }
+
+    [Theory]
+    [MemberData(nameof(NonPositionalPrimaryConstructorCases))]
+    public void A_primary_constructor_parameter_that_is_not_a_positional_property_does_not_warn(string label, string declarations)
+    {
+        var run = Run(declarations + """
+
+            public static class Probe
+            {
+                public static string Run() => new Thing().X;
+            }
+            """);
+        Assert.True(run.GeneratorDiagnostics.Count == 0, $"{label}: {string.Join("; ", run.GeneratorDiagnostics)}");
+        Assert.Equal("\"y\"", Schema(run).FindType("thing")!.FindField("x")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("y", RunProbe(run, "Sample.Model.Probe", "Run"));
+    }
+
+    [Theory]
+    [InlineData("""protected Above(params string[] v) { } protected Above(int v = 1) { X = "z"; }""", "z", true)]
+    [InlineData("""protected Above(params string[] v) { X = "z"; } protected Above(int v = 1) { }""", "y", false)]
+    [InlineData("""private Above() { X = "z"; } protected Above(int v = 1) { }""", "y", false)]
+    [InlineData("""private Above() { } protected Above(int v = 1) { X = "z"; }""", "z", true)]
+    [InlineData("""internal Above() { X = "z"; } protected Above(int v = 1) { }""", "z", true)]
+    [InlineData("""private protected Above() { X = "z"; } protected Above(int v = 1) { }""", "z", true)]
+    [InlineData("""protected Above(params object[] v) { X = "z"; } protected Above(params string[] v) { }""", "y", false)]
+    [InlineData("""protected Above(params object[] v) { } protected Above(params string[] v) { X = "z"; }""", "z", false)]
+    public void A_compiler_made_constructor_uses_the_accessible_base_overload_C_sharp_calls(string constructors, string instance, bool warns)
+    {
+        var run = Run($$"""
+            public abstract class Above
+            {
+                public string X { get; init; } = "y";
+                {{constructors}}
+            }
+            public abstract class Middle : Above;
+            [Entry("thing")] public sealed class Thing : Middle, IEntry
+            {
+                [Title] public string? Name { get; init; }
+            }
+            public static class Probe
+            {
+                public static string Run() => new Thing().X;
+            }
+            """);
+        Assert.Equal(instance, RunProbe(run, "Sample.Model.Probe", "Run"));
+        Assert.Equal(warns ? ["ARN0052"] : [], run.GeneratorDiagnostics.Select(d => d.Id));
+        Assert.Equal("\"y\"", Schema(run).FindType("thing")!.FindField("x")!.Manifest.Default!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("""public Thing() : base() { }""", """protected Above(params string[] v) { } protected Above(int v = 1) { X = "z"; }""", true)]
+    [InlineData("""public Thing() : base() { }""", """protected Above(params string[] v) { X = "z"; } protected Above(int v = 1) { }""", false)]
+    [InlineData("""public Thing() : base("log") { }""", """protected Above(params string[] v) { X = "z"; } protected Above(int v = 1) { }""", true)]
+    [InlineData("""public Thing() : base("log") { }""", """protected Above(params string[] v) { } protected Above(int v = 1) { X = "z"; }""", false)]
+    public void An_explicit_base_call_keeps_its_chosen_overload(string constructor, string constructors, bool warns)
+    {
+        var run = Run($$"""
+            public abstract class Above
+            {
+                public string X { get; init; } = "y";
+                {{constructors}}
+            }
+            [Entry("thing")] public sealed class Thing : Above, IEntry
+            {
+                [Title] public string? Name { get; init; }
+                {{constructor}}
+            }
+            """);
+        Assert.Equal(warns ? ["ARN0052"] : [], run.GeneratorDiagnostics.Select(d => d.Id));
+    }
+
+    [Fact]
     public void A_base_returning_getter_reports_the_bases_Default_mismatch_for_override_and_new()
     {
         foreach (var keyword in new[] { "override", "new" })
