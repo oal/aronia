@@ -2,7 +2,7 @@
 // found. Holds no rule: both are the core's.
 import { Link } from "@tanstack/react-router";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { cyclePages, errorText, explainProblem } from "../../api.js";
+import { aboutFields, cyclePages, errorText, explainProblem } from "../../api.js";
 import { CyclePages } from "../../components/CyclePages.js";
 import { Icon } from "../../components/icons.js";
 import { NotLiveNotice } from "../../components/NotLiveList.js";
@@ -11,7 +11,8 @@ import { Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { isObject } from "../../model/diff.js";
 import { notLiveIn } from "../../model/notLive.js";
-import { useEntryTitles, useFormModel } from "../changeset/PublishProblems.js";
+import type { FormModel } from "../../model/form.js";
+import { fieldOf, useEntryTitles, useFormModel } from "../changeset/PublishProblems.js";
 import type { HeldEntry, ReviewRow } from "./entries.js";
 
 type Validation = AuthoringResult<"changesets.validate">;
@@ -35,6 +36,7 @@ export function conflictSearch(changeset: string, part: HeldEntry["parts"][numbe
 export function ReviewProblems({ changeset, rows, conflicts, result, error, pending }: { changeset: string; rows: readonly ReviewRow[]; conflicts: number; result: Validation | undefined; error: Error | null; pending: boolean }) {
   const { t } = useI18n();
   const nameOf = (id: string) => rows.find((r) => r.id === id)?.name ?? id;
+  const typeOf = (id: string | null) => rows.find((r) => r.id === id)?.type;
   const inConflict = rows.flatMap((row) => {
     const parts = (row.held?.parts ?? []).filter((p) => p.conflicts.length > 0);
     return parts.length > 0 ? [{ row, count: parts.reduce((n, p) => n + p.conflicts.length, 0), search: conflictSearch(changeset, parts[0]!) }] : [];
@@ -93,7 +95,7 @@ export function ReviewProblems({ changeset, rows, conflicts, result, error, pend
                 <ul className="problem-list">
                   {items.map((item, i) => (
                     <li key={i}>
-                      <ProblemText problem={item.problem} changeset={changeset} />
+                      <ProblemText problem={item.problem} changeset={changeset} model={model} type={typeOf(entry)} />
                     </li>
                   ))}
                 </ul>
@@ -104,7 +106,7 @@ export function ReviewProblems({ changeset, rows, conflicts, result, error, pend
         </Notice>
       ) : problem ? (
         <Notice tone="warning" role="alert" title={t("review.problemsTitle")}>
-          <ProblemText problem={problem} changeset={changeset} />
+          <ProblemText problem={problem} changeset={changeset} model={model} type={undefined} />
         </Notice>
       ) : null}
       <NotLiveNotice items={notLive.items} more={notLive.more} named={(entry) => ({ title: titles.get(entry)?.title ?? t("entry.untitled"), type: titles.get(entry)?.type ?? null })} model={model} changeset={changeset}>
@@ -114,25 +116,30 @@ export function ReviewProblems({ changeset, rows, conflicts, result, error, pend
   );
 }
 
-function ProblemText({ problem, changeset }: { problem: Problem; changeset: string }) {
+function ProblemText({ problem, changeset, model, type }: { problem: Problem; changeset: string; model: FormModel; type: string | undefined }) {
   const i18n = useI18n();
   const said = explainProblem(problem.reason, problem.extensions, i18n) ?? { title: problem.title, message: problem.detail, hint: problem.hint };
   const pages = cyclePages(problem.reason, problem.extensions);
+  // The fields listed say it with their labels.
+  const message = (problem.errors?.length ?? 0) > 0 && aboutFields(problem.reason) ? i18n.t("problem.fields.text") : said.message;
   return (
     <>
       <strong>{said.title}</strong>
-      {said.message ? <span> {said.message}</span> : null}
+      {message ? <span> {message}</span> : null}
       <CyclePages pages={pages} changeset={changeset} />
       {pages.length === 0 && problem.errors && problem.errors.length > 0 ? (
         <ul className="problem-list">
-          {problem.errors.map((e, i) => (
-            <li key={i}>
-              <code>{e.pointer}</code> {errorText(e, i18n)}
-            </li>
-          ))}
+          {problem.errors.map((e, i) => {
+            const field = fieldOf(model, type, e.pointer, i18n.t);
+            return (
+              <li key={i}>
+                {field ? null : <code>{e.pointer}</code>} {errorText(e, i18n, field?.own ?? null)}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
-      {said.hint ? <p className="notice-hint">{said.hint}</p> : null}
+      {said.hint && message === said.message ? <p className="notice-hint">{said.hint}</p> : null}
     </>
   );
 }

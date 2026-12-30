@@ -24242,6 +24242,15 @@
                           "null"
                         ]
                       },
+                      "addressNeeds": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string"
+                        }
+                      },
                       "alternates": {
                         "type": "object",
                         "additionalProperties": {
@@ -25219,6 +25228,15 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "addressNeeds": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string"
+                        }
                       },
                       "alternates": {
                         "type": "object",
@@ -27640,6 +27658,15 @@
                       "null"
                     ]
                   },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -28632,6 +28659,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",
@@ -29674,6 +29710,15 @@
                       "null"
                     ]
                   },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -30599,6 +30644,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",
@@ -31677,6 +31731,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",
@@ -33215,6 +33278,15 @@
                   "null"
                 ]
               },
+              "addressNeeds": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
               "alternates": {
                 "type": "object",
                 "additionalProperties": {
@@ -33811,6 +33883,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",
@@ -34832,6 +34913,15 @@
                       "null"
                     ]
                   },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -35817,6 +35907,15 @@
                       "null"
                     ]
                   },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -36772,6 +36871,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",
@@ -37745,6 +37853,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",
@@ -39217,6 +39334,15 @@
                       "null"
                     ]
                   },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -40186,6 +40312,15 @@
                       "null"
                     ]
                   },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -41142,6 +41277,15 @@
                   "null"
                 ]
               },
+              "addressNeeds": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
               "alternates": {
                 "type": "object",
                 "additionalProperties": {
@@ -41482,6 +41626,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",
@@ -42526,6 +42679,15 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "alternates": {
                     "type": "object",

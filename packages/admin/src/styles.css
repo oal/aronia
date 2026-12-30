@@ -6593,6 +6593,15 @@ img.ProseMirror-separator {
   padding: var(--space-6);
   overflow: auto;
 }
+.preview-needs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+  padding: 0;
+  list-style: none;
+}
 .preview-uses {
   display: grid;
   gap: var(--space-3);

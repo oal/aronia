@@ -522,6 +522,34 @@ internal static class Routing
         ? Slugify(value is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null)
         : Segment(field, value, null);
 
+    /// <summary>
+    /// The fields of its own a page's address is built from and that give it no segment yet, in the pattern's order. A tree page without a
+    /// parent is its site's root, which needs no slug.
+    /// </summary>
+    public static IReadOnlyList<string> MissingFields(ContentTypeSchema type, Guid? parent, JsonObject values)
+    {
+        var missing = new List<string>();
+        foreach (var token in type.Route?.Tokens ?? [])
+        {
+            var key = token.Kind switch
+            {
+                RouteTokenKind.Slug when !(type.Route!.IsTree && parent is null) => "slug",
+                RouteTokenKind.Field or RouteTokenKind.Reference => token.Field!,
+                _ => null,
+            };
+            if (key is null || missing.Contains(key))
+            {
+                continue;
+            }
+            var has = token.Kind == RouteTokenKind.Reference ? RefId(values[key]) is not null : Segment(type.FindField(key), values[key], token.Format) is not null;
+            if (!has)
+            {
+                missing.Add(key);
+            }
+        }
+        return missing;
+    }
+
     /// <summary>A field value as path segments: a date in its format, a number, an enum member, a slug, or text made into a slug.</summary>
     public static string? Segment(FieldSchema? field, JsonNode? value, string? format)
     {

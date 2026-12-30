@@ -7,7 +7,7 @@ import type { ChangesetRecord } from "../../app.js";
 import { useSessionInfo } from "../../app.js";
 import type { Tone } from "../../components/ui.js";
 import { useI18n, type I18n } from "../../i18n/i18n.js";
-import { typeLabel, type FormModel } from "../../model/form.js";
+import { typeLabel, type FormModel, type TypeDef } from "../../model/form.js";
 import type { EntryDiff, LoadedDiff } from "../changeset/decision.js";
 import { isTakenDown, publishedFingerprint, type ComparedEntry } from "../compare/published.js";
 import { entryFingerprint, isReviewed, useReviewed } from "../compare/reviewed.js";
@@ -49,17 +49,24 @@ function badgesOf(row: { created: boolean; down: boolean; moved: boolean; visibi
   return badges;
 }
 
-/** The entries, in the changeset's order (a published one's in entry id order). */
+/** What a reader goes to first: the pages, then other entries, then the pictures and files they use. */
+function rankOf(type: TypeDef | undefined): number {
+  if (type === undefined) return 1;
+  return type.kind === "page" || type.hasRoute ? 0 : type.assetKind !== null ? 2 : 1;
+}
+
+/** The entries, pages first, and otherwise in the changeset's order (a published one's in entry id order). */
 export function useReviewRows(changeset: ChangesetRecord, published: readonly ComparedEntry[] | null, diff: LoadedDiff | undefined, model: FormModel): ReviewRow[] {
   const { t } = useI18n();
   return useMemo((): ReviewRow[] => {
+    const inOrder = (rows: ReviewRow[]) => rows.sort((a, b) => rankOf(model.types.get(a.type)) - rankOf(model.types.get(b.type)));
     const named = (title: string | null, type: string) => ({ title, name: title ?? t("entry.untitled"), type, typeName: typeLabel(model, type) });
     if (published !== null) {
-      return published.map((e) => {
+      return inOrder(published.map((e) => {
         const created = e.kind === "created";
         const down = isTakenDown(e);
         return { id: e.entry, ...named(e.title, e.type), created, down, diff: null, held: null, compared: e, badges: badgesOf({ created, down, moved: e.kind === "moved", visibility: false, until: false, again: !!e.changedAgain }, t), fingerprint: publishedFingerprint(e) };
-      });
+      }));
     }
     const has = (changes: readonly { kind: string }[], ...kinds: string[]) => changes.some((c) => kinds.includes(c.kind));
     const badges = (created: boolean, changes: readonly { kind: string }[]) =>
@@ -68,15 +75,15 @@ export function useReviewRows(changeset: ChangesetRecord, published: readonly Co
     const read = (diff?.entries ?? []).map(
       (e): ReviewRow => ({ id: e.entry, ...named(e.title, e.type), created: e.created, down: has(e.changes, "delete", "unpublish"), diff: e, held: held.get(e.entry) ?? null, compared: null, badges: badges(e.created, e.changes), fingerprint: entryFingerprint(e) }),
     );
-    if (diff?.complete) return read;
+    if (diff?.complete) return inOrder(read);
     // Until every page of the diff is read, the entries still to come are named from changesets.get. They can't be ticked yet.
     const listed = new Set(read.map((r) => r.id));
-    return [
+    return inOrder([
       ...read,
       ...changeset.entries
         .filter((e) => !listed.has(e.id))
         .map((e): ReviewRow => ({ id: e.id, ...named(e.title, e.type), created: e.created, down: has(e.changes, "delete", "unpublish"), diff: null, held: e, compared: null, badges: badges(e.created, e.changes), fingerprint: null })),
-    ];
+    ]);
   }, [changeset.entries, published, diff, model, t]);
 }
 

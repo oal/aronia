@@ -1,5 +1,6 @@
 import { AUTHORING_API_PATH, createAuthoringClient, type AuthoringClient, type AuthoringResult } from "@aronia-cms/client/authoring";
 import { isAroniaError, AroniaError, QUERY_API_PATH, toProblem } from "@aronia-cms/client";
+import type { FieldName } from "./model/problems.js";
 import type { I18n } from "./i18n/i18n.js";
 import type { PlainKey } from "./i18n/types.js";
 import type { Session } from "./session.js";
@@ -262,6 +263,11 @@ export function explainReserved(reason: string | null | undefined, facts: { read
   };
 }
 
+/** Whether a refusal is about fields' values, which its errors name one by one. */
+export function aboutFields(reason: string | null | undefined): boolean {
+  return reason === "requiredMissing" || reason === "fieldInvalid";
+}
+
 /** The pages a `treeCycle` refusal names (the problem's `pages`), or none for any other reason. */
 export function cyclePages(reason: string | null | undefined, facts: { readonly [key: string]: unknown } | null | undefined): CyclePage[] {
   const pages = facts?.["pages"];
@@ -304,8 +310,13 @@ function explainProvider(reason: string | null | undefined, facts: { readonly [k
 }
 
 /** One error of a problem: the host's message, or the page's words where it has some. */
-export function errorText(error: { readonly code: string; readonly message: string }, i18n: Pick<I18n, "t">): string {
-  return error.code === "addressReserved" ? i18n.t("reason.addressReserved.error") : error.message;
+export function errorText(error: { readonly code: string; readonly message: string }, i18n: Pick<I18n, "t">, field: FieldName | null = null): string {
+  if (error.code === "addressReserved") return i18n.t("reason.addressReserved.error");
+  if (field === null) return error.message;
+  // The core begins with the field's key in quotes. What says no more than that it is required is said in the page's words.
+  const key = `'${field.key}'`;
+  if (error.code === "requiredMissing" && error.message.replace(/\.$/, "") === `${key} is required to publish`) return i18n.t("problem.field.required", { field: field.label });
+  return error.message.startsWith(key) ? i18n.t("problem.field.name", { field: field.label }) + error.message.slice(key.length) : error.message;
 }
 
 function fromProblem(error: AroniaError, i18n: Pick<I18n, "t">): ProblemView {
