@@ -178,20 +178,20 @@ read can only go back to the shared draft.
 
 **A changeset that someone else closes never moves a person who works in it, and a finished one is never taken up on load.**
 
-- An alert over the bar names one that stops taking edits, and its state, with **Back to the shared draft**.
+- An alert over the bar names one that stops taking edits, and its state, with **Back to the draft**.
 - **Scheduling or publishing the changeset one works in** goes back to the shared draft, and a line says so with a link to it.
 - **Asking for approval keeps the person on the entry**, in the changeset, which says that it waits ([Notes](#notes)). **Take it back** moves
   its edits to the shared draft again, with the media only it uses and what else the person ticks. What changed meanwhile is shown first. An empty changeset is abandoned.
 - **An entry never joins a changeset that was sent** (waiting, approved, scheduled or sent back) by being opened or typed in. The changeset is read
   before the first write: once it is sent, the text goes to the shared draft ([Saving](#saving)), and while it can't be read, nothing is written.
-  Adding one takes a choice: the switch, or **Add to changeset**.
+  Adding one takes a choice: the switch, or **Add to the request**.
 - **New content goes there too**, unless its parent or original is only in the changeset. The dialog says so.
 - **A never published entry opens, and is written, only in the layer that has it.** When it moves to another, the open form follows with
   what is typed, and says so.
 - **In the shared draft, an entry says that changes of its wait or go live later**, or when it is taken down.
 - The admin reads a changeset before it starts in one or follows an address into it. From a finished one the tab goes to the shared draft, and a line says so once.
 
-**An entry that exists only as a shared draft** is marked **Shared draft only** in a changeset's view, with **Add to changeset**. A picker adds
+**An entry that exists only as a shared draft** is marked **Only in the draft** in a changeset's view, with **Add to the request**. A picker adds
 it first, so that the reference publishes too.
 
 ## The entry editor
@@ -711,7 +711,7 @@ by "waiting for my review", which the core computes. It follows the site switche
 to an unknown id, shows the ordinary not-found page.
 
 - **An agent's changeset has no title of its own.** The admin names it from its owner and client ("Claude's changes for Kari Nordmann").
-- **New changeset…** makes one with a title and a description, and the tab works in it.
+- **New request…** makes one with a title and a description, and the tab works in it.
 
 **One page for one changeset**: `/admin/changesets/{id}` is [the review](#comparing-on-the-pages-m24), whatever its state. `/admin/schema/plans/{hash}` stays the approval page of
 a schema plan.
@@ -1036,7 +1036,8 @@ and approval decisions still come from dry runs. The CLI and agents can use it t
 
 ### The admin's own text
 
-- Every string the admin shows is in a typed TypeScript catalog: `en` defines the keys, `nb` must give every one. Plurals use `Intl.PluralRules`; dates, times, numbers and lists use `Intl` in the UI language.
+- Every string the admin shows is in both languages. Plurals, dates, times, numbers and lists follow the UI language.
+- **The admin says request (forespørsel) for a changeset and draft (utkast) for the shared draft**: new writers understood neither.
 - The host's own pages (sign-in, invitations, recovery, step-up, consent) and its emails come in the same languages,
   from .NET resources.
 

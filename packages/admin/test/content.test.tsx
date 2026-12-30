@@ -452,7 +452,7 @@ describe("the page tree on the stage", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
-  it("asks before moving a published page in the shared draft, with the addresses that change, and moves with the dry run's token (M14-A2)", async () => {
+  it("asks before moving a published page in the draft, with the addresses that change, and moves with the dry run's token (M14-A2)", async () => {
     const moved = { routes: [{ entry: ids.about, site: "main", locale: "en", from: "/about", to: "/about-us" }], total: 3 };
     const h = host((call) => {
       if (pathOf(call) === `${BASE}/entries/${ids.about}/move`) {
@@ -489,7 +489,7 @@ describe("the page tree on the stage", () => {
     await waitFor(() => expect(screen.getByTestId("tree-announcer").textContent).toBe("About: moved after Contact"));
   });
 
-  it("moves an unpublished page (no token from the dry run) without asking, and a changeset's move without a dry run", async () => {
+  it("moves an unpublished page (no token from the dry run) without asking, and a request's move without a dry run", async () => {
     const h = host();
     await openTree(h);
     await expand("Home");
@@ -507,7 +507,7 @@ describe("the page tree on the stage", () => {
     const created = "0195f3b0-0000-7000-8000-00000000c502";
     const h = host((call) => {
       if (pathOf(call) === `${BASE}/entries/${ids.about}/move` && !url(call).searchParams.has("changeset") && (call.body as { changeset?: string } | null)?.changeset === undefined) {
-        return { status: 403, body: { type: "about:blank", title: "Refused", status: 403, code: "refused", reason: "approvalRequired", detail: "This change to published content needs a person's approval: the site needs one.", hint: "Make it in a changeset." } };
+        return { status: 403, body: { type: "about:blank", title: "Refused", status: 403, code: "refused", reason: "approvalRequired", detail: "This change to published content needs a person's approval: the site needs one.", hint: "Make it in a request." } };
       }
       if (pathOf(call) === `${BASE}/changesets` && call.method === "POST") {
         return { status: 201, body: { id: created, title: (call.body as { title: string }).title, state: "open" } };
@@ -528,7 +528,7 @@ describe("the page tree on the stage", () => {
     await waitFor(() => expect(h.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ids.about}/move`).at(-1)?.body).toEqual({ parent: ids.home, after: ids.contact, changeset: created }));
     const notice = await screen.findByTestId("move-recorded");
     expect(notice.textContent).toContain("“Move About”");
-    expect(within(notice).getByRole("link", { name: "Open the changeset" }).getAttribute("href")).toBe(`/admin/changesets/${created}`);
+    expect(within(notice).getByRole("link", { name: "Open the request" }).getAttribute("href")).toBe(`/admin/changesets/${created}`);
   });
 
   it("focuses the new parent and says so when the moved page lands beyond the pages shown (M14-A2)", async () => {
@@ -767,7 +767,7 @@ describe("the page tree on the stage", () => {
     const h = host((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: { id: CS, title: "Spring", state: "open", kind: "named" } } : undefined));
     await openTree(h);
     expect(url(treeCalls(h)[0]!).searchParams.get("changeset")).toBe(CS);
-    expect(screen.getByText(/Pages in the active changeset/)).toBeTruthy();
+    expect(screen.getByText(/Pages in the active request/)).toBeTruthy();
     const news = row("News");
     act(() => news.focus());
     fireEvent.keyDown(news, { key: "ArrowUp", altKey: true });

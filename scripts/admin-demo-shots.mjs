@@ -36,7 +36,7 @@ const WIDTHS = [800, 1280, 1600];
 const shots = {
   home: {
     scene: "home",
-    alt: "The admin as it opens: Today in the panel, with what waits for your review, what you were writing and the changesets in progress, beside the site's first page.",
+    alt: "The admin as it opens: Today in the panel, with what waits for your review, what you were writing and the requests in progress, beside the site's first page.",
     pins: { sections: '[data-testid="panel"]', workingIn: "button:has-text('Edits go to')", search: '[data-testid="panel-tab-site"]' },
   },
   tree: {
@@ -47,7 +47,7 @@ const shots = {
   },
   editor: {
     scene: "editor",
-    alt: "The article “A weekend in Bergen” in the changeset Spring issue: the page on the stage, every field in the drawer beside it, and the bar with the modes, the changeset and Publish.",
+    alt: "The article “A weekend in Bergen” in the request Spring issue: the page on the stage, every field in the drawer beside it, and the bar with the modes, the request and Publish.",
     pins: { workingIn: "button:has-text('Edits go to')", modes: '[data-testid="editor-mode"]', preview: '[data-testid="editor-canvas"]', fields: '[role="tablist"][aria-label="Fields, problems and details"]', history: '[data-testid="editor-inspector-tab-history"]', publish: '[data-testid="editor-publish"]' },
   },
   write: {
@@ -57,17 +57,17 @@ const shots = {
   },
   compare: {
     scene: "compare",
-    alt: "A changeset compared on its pages: the changed text of the article leading, word by word with the current change marked, beside the page with the changes outlined and the entries to review in the panel.",
+    alt: "A request compared on its pages: the changed text of the article leading, word by word with the current change marked, beside the page with the changes outlined and the entries to review in the panel.",
     pins: { rail: '[data-testid="compare-rail"]', diff: '[data-testid="compare-diff"]', after: '[data-testid="compare-frame-after"]', next: '[data-testid="compare-next-reviewed"]' },
   },
   changesets: {
     scene: "changesets",
-    alt: "The list of changesets, filtered by whose they are, their state and their kind.",
-    pins: { newChangeset: "button:has-text('New changeset')", filters: 'main >> text="All changesets"', list: "main table" },
+    alt: "The list of requests, filtered by whose they are, their state and their kind.",
+    pins: { newChangeset: "button:has-text('New request')", filters: 'main >> text="All requests"', list: "main table" },
   },
   review: {
     scene: "review",
-    alt: "A changeset in review: its entries with their changes in the panel, what publishing changes on the stage, and Approve in the bar.",
+    alt: "A request in review: its entries with their changes in the panel, what publishing changes on the stage, and Approve in the bar.",
     pins: { entries: '[data-testid="compare-rail"]', diff: '[data-testid="compare-diff"]', decision: '[data-testid="compare-approve"]', publish: '[data-testid="review-more"]' },
   },
   media: {
@@ -123,7 +123,7 @@ const shots = {
   },
   assistant: {
     scene: "assistant",
-    alt: "The assistant panel after a turn: the message sent, the steps it took, its answer, and the changeset created on its first write.",
+    alt: "The assistant panel after a turn: the message sent, the steps it took, its answer, and the request created on its first write.",
     steps: [
       { click: '[data-testid="panel-tab-assistant"]' },
       { fill: '[data-testid="assistant-box"]', text: "Make the intro of the spring hours story shorter" },

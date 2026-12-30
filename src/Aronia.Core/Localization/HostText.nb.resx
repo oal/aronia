@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   The host's own text in Norwegian Bokmål (docs/spec/13-admin.md#the-admins-own-text): every key of HostText.resx, with
-  the same placeholders. Ordvalg som i administrasjonen: changeset = endringssett, entry = oppføring, passkey = passnøkkel.
+  the same placeholders. Ordvalg som i administrasjonen: changeset = forespørsel, shared draft = utkast, entry = oppføring, passkey = passnøkkel.
 -->
 <root>
   <resheader name="resmimetype">
@@ -209,7 +209,7 @@
     <value>Den får:</value>
   </data>
   <data name="Consent.Changeset" xml:space="preserve">
-    <value>Endringene den gjør, havner i et eget endringssett som du går gjennom og publiserer. Du kan trekke tilbake tilkoblingen når som helst.</value>
+    <value>Endringene den gjør, havner i en egen forespørsel som du går gjennom og publiserer. Du kan trekke tilbake tilkoblingen når som helst.</value>
   </data>
   <data name="Consent.Approve" xml:space="preserve">
     <value>Godkjenn</value>
@@ -233,13 +233,13 @@
     <value>Samtykkeskjemaet er utdatert eller ble ikke sendt fra denne siden.</value>
   </data>
   <data name="Scope.content:read" xml:space="preserve">
-    <value>Lese innhold, utkast og endringssett</value>
+    <value>Lese innhold, utkast og forespørsler</value>
   </data>
   <data name="Scope.content:write" xml:space="preserve">
-    <value>Skrive utkast (i sitt eget endringssett, med mindre den oppgir et annet)</value>
+    <value>Redigere innhold (i sin egen forespørsel, med mindre den oppgir en annen)</value>
   </data>
   <data name="Scope.content:publish" xml:space="preserve">
-    <value>Publisere endringssett (hver publisering må bekreftes)</value>
+    <value>Publisere forespørsler (hver publisering må bekreftes)</value>
   </data>
   <data name="Scope.content:delete" xml:space="preserve">
     <value>Slette og gjenopprette oppføringer (hver sletting må bekreftes)</value>
