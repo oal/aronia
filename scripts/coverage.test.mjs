@@ -43,6 +43,7 @@ test("the report names the gaps, the storage difference, missing suites and unlo
   const text = report(await sample(), { commit, suites: ["Aronia.IntegrationTests", "Aronia.IntegrationTests-sqlite"], projects });
   assert.match(text, /60\.0% of 5 handwritten lines ran; 2 never did\. Of those that ran, 1 took/);
   assert.match(text, /Look here first[^#]+`src\/Aronia\.Core\/Query\/A\.cs` 60\.0%, 2 lines never run\. never run: 2-4; one way only: 5/);
+  assert.match(text, /## Shared code run on one storage only\n\nFrom Aronia\.IntegrationTests, which run on both\..+\n\n### Only on Postgres/);
   assert.match(text, /Only on Postgres\n\nNone\.[^]+Only on SQLite\n\n- `src\/Aronia\.Core\/Query\/A\.cs` 1 lines: 6/);
   assert.match(text, /Partial.*gave no data: .*Aronia\.Core\.Tests/);
   assert.doesNotMatch(text, /No suite loaded/, "a partial run can't tell");

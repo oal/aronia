@@ -198,6 +198,7 @@ export function report(files, { commit, suites, asked = SUITE_NAMES, failed = []
   if (both.length) {
     const sqlite = [...both.map((s) => `${s}-sqlite`), "Aronia.Sqlite.Tests"];
     const only = (on, off) => (line) => on.some((s) => line.hit.has(s)) && !off.some((s) => line.hit.has(s));
+    out.push("## Shared code run on one storage only", "", `From ${both.join(", ")}, which run on both. What \`Aronia.Sqlite.Tests\` reaches counts as run on SQLite.`, "");
     for (const [title, gap] of [["Only on Postgres", only(both, sqlite)], ["Only on SQLite", only(sqlite, both)]]) {
       const found = all.filter((f) => !STORAGE_ONLY.test(f.name)).map((f) => ({ name: f.name, runs: ranges(f.file, gap) }))
         .map((f) => ({ ...f, lines: f.runs.reduce((n, r) => n + r.lines, 0) })).filter((f) => f.lines).sort((a, b) => b.lines - a.lines || a.name.localeCompare(b.name));
