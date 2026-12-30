@@ -53,7 +53,7 @@ export function SchemaPlan({ hash }: { hash: string }) {
     <DocumentPage
       title={t("plan.title")}
       trail={[{ label: t("nav.system"), to: showsSystem(access.data) ? "/system" : undefined }]}
-      lede={t("plan.lede")}
+      lede={waits ? t("plan.lede") : null}
       action={waits ? <BarAction label={approve.isPending ? t("review.approving") : t("plan.approve")} short={t("plan.approveShort")} onPress={() => approve.mutate()} isDisabled={approve.isPending} /> : null}
       said={done ? t("plan.done") : null}
       problem={problem}
