@@ -8,6 +8,7 @@ using Aronia.Operations.Access;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
 using Aronia.Operations.Tokens;
+using Aronia.Storage;
 using Aronia.Sync;
 using Aronia.TestStorage;
 using Aronia.Testing;
@@ -3865,6 +3866,97 @@ public sealed class SyncModelChangeTests : IDisposable
             Assert.Equal(1, await Database.ScalarAsync(pair.Target,
                 "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id = $2", Guid.Parse(existing), pending));
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reviewer_work_keeps_only_the_created_entries_it_depends_on(bool theirs)
+    {
+        await using var pair = await Pair.StartAsync(push: true, _sourceBlobs, _targetBlobs);
+        var (author, root) = await DocsBaseAsync(pair);
+        // Under the first page sits the reviewer's page. Nothing depends on the second.
+        var kept = await PublishArticleAsync(pair, "kept", author, root);
+        var gone = await PublishArticleAsync(pair, "gone", author, root);
+        await WaitForChangeAsync(pair.Source, gone, i => i.Live, pair.Target);
+        await ApplyOpenAsync(pair, push: true, 310);
+        var pending = await pair.PendingChangesetAsync();
+        var reviewed = (await pair.Target.ExecuteAsync(new CreateEntry
+        {
+            Type = "article",
+            Site = "docs",
+            Parent = new EntryRef(Guid.Parse(kept)),
+            Changeset = pending,
+            Locale = "en",
+            Fields = new JsonObject { ["slug"] = "reviewed", ["heading"] = "Reviewed", ["publishedOn"] = "2027-03-01", ["author"] = author },
+        })).Entry.Id;
+
+        foreach (var page in new[] { kept, gone })
+        {
+            (await pair.Source.Authoring.PostJson($"entries/{page}/unpublish")).Expect(HttpStatusCode.OK);
+            await WaitForChangeAsync(pair.Source, page, i => !i.Live, pair.Target);
+        }
+        var conflicts = await ApplyOpenAsync(pair, push: true, 311, theirs);
+
+        Task<long> InChangesetAsync(Guid entry) =>
+            Database.ScalarAsync(pair.Target, "SELECT count(*) FROM aronia.entries WHERE id = $1 AND created_in = $2", entry, pending);
+        Assert.Equal(theirs ? [] : [Guid.Parse(kept)], conflicts.Select(c => c.Entry));
+        Assert.Equal(theirs ? 0 : 1, await InChangesetAsync(Guid.Parse(kept)));
+        Assert.Equal(theirs ? 0 : 1, await InChangesetAsync(reviewed));
+        Assert.Equal(0, await InChangesetAsync(Guid.Parse(gone)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_sync_that_waited_while_its_changeset_was_published_settles_it_and_goes_on(bool push)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "SQLite has one writer at a time, so a sync never waits after it has read the changeset.");
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs, pageSize: push ? 0 : 1);
+        var page = await PublishPageAsync(pair.Source, "home");
+        await WaitForChangeAsync(pair.Source, page, i => i.Live, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        await EditAsync(pair.Source, page, "summary", "First");
+        await WaitForChangeAsync(pair.Source, page, i => ItemField(i, "summary") == "First", pair.Target);
+        await ApplyOpenAsync(pair, push, 320);
+        var pending = await pair.PendingChangesetAsync();
+        await EditAsync(pair.Source, page, "summary", "Second");
+        await WaitForChangeAsync(pair.Source, page, i => ItemField(i, "summary") == "Second", pair.Target);
+
+        // The publish waits for the changeset's lock first and the sync after it, so the sync gets it once it is published.
+        Task<ChangesetPublishResult> publish;
+        Task<SyncResult> sync;
+        await using (var held = await pair.Target.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            await held.Content.LockChangesetAsync(pending, exclusive: true, Ct);
+            publish = Task.Run(() => pair.Target.ExecuteAsync(new PublishChangeset { Changeset = pending }), Ct);
+            await WaitForLockWaitersAsync(pair.Target, 1);
+            sync = Task.Run(() => push ? ApplyOneAsync(pair, push) : pair.Target.ExecuteAsync(new SyncPull { Source = "prod" }), Ct);
+            await WaitForLockWaitersAsync(pair.Target, 2);
+        }
+        await publish;
+        var applied = await sync;
+        // A pull settles the published changeset as a step of its own, a push settles it and writes its page.
+        Assert.Equal(push ? "pushed" : "published", applied.Step);
+        Assert.Empty(applied.Conflicts);
+        Assert.Equal("First", await StoredSummaryAsync(pair.Target, page));
+
+        Assert.Empty(await pair.SyncAsync());
+        Assert.Equal("Second", await StoredSummaryAsync(pair.Target, page));
+    }
+
+    private static async Task WaitForLockWaitersAsync(AroniaTestHost host, int count)
+    {
+        for (var i = 0; i < 400; i++)
+        {
+            if (await Database.ScalarAsync(host,
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())") >= count)
+            {
+                return;
+            }
+            await Task.Delay(10, Ct);
+        }
+        Assert.Fail($"{count} transactions waited for a lock");
     }
 
     [Theory]

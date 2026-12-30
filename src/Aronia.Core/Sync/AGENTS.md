@@ -16,7 +16,7 @@
   blocks it and makes the created entry a `changedHere` conflict, while sync-written members that only go because of it
   are set aside and reported. Remove the set as one (`RemoveChangesetEntriesHandler`), so cycles and references within
   it don't refuse it, and record pending bases only for what is in the changeset afterwards. The changeset's exclusive
-  lock is taken before reading its state. Before the plan, the
+  lock is taken before reading its state; one no longer open by then makes the call run again (`RunAgain`), so it is settled first. Before the plan, the
   applier restores deleted entries in the changeset (`EntryLoader` lets a layer that records an entry's restore draft
   it), forks parts unpublished here into it (`changesets.addEntry` from shared) and removes pending drafts the page
   replaces; anything it writes before `PlanExecutor.ApplyAsync` comes after `PlanExecutor.LockAsync` and after every

@@ -1057,10 +1057,13 @@ internal static class SyncApplier
             && await ChangesetAccess.SeesAsync(ctx, pendingCandidate, ct).ConfigureAwait(false))
         {
             var lockedChangeset = await ChangesetRules.LockAsync(ctx, pendingCandidate, exclusive: true, ct).ConfigureAwait(false);
-            if (lockedChangeset.State == ChangesetStates.Open)
+            if (lockedChangeset.State != ChangesetStates.Open)
             {
-                pending = pendingCandidate;
+                // Published, sent to review or scheduled while this call waited for the lock: run again from the start,
+                // which settles it or waits for it. Going on would lose the bases it leaves, or start a second changeset.
+                throw new ProblemException(ChangesetRules.NotOpen(lockedChangeset, "It changed while this sync waited for it: sync again.").Problem) { RunAgain = true };
             }
+            pending = pendingCandidate;
         }
         var items = options.Scrub
             ? [.. page.Items.Select(i => ctx.Schema.FindType(i.Type) is { } t ? SyncItems.Scrub(t, i) : i)]
@@ -1255,8 +1258,8 @@ internal static class SyncApplier
         }
 
         // References: each to an entry this environment has, or one this page writes. Then b: from what is left
-        // accepted, work out the closed set that leaves the changeset. If a member not accepted here holds a
-        // reviewer's work, nothing of it leaves and its created roots become conflicts.
+        // accepted, work out the closed set that leaves the changeset. A created root stays and becomes a conflict
+        // when a member of its own set that isn't accepted here holds a reviewer's work.
         bool Here(Guid id) => heads.TryGetValue(id, out var h) && (h.CreatedIn is null || h.CreatedIn == pending);
         var closedRemovals = new HashSet<Guid>();
         while (true)
@@ -1304,15 +1307,26 @@ internal static class SyncApplier
                 }
                 if (blockers.Count > 0)
                 {
-                    foreach (var root in createdRemovals.Order())
+                    // Only the roots that a reviewer's work depends on stay. The others leave with their own sets.
+                    foreach (var root in createdRemovals.Order().ToList())
                     {
+                        var own = await CreatedRemovalClosureAsync(ctx, createdPendingId, [root], accepted, ct).ConfigureAwait(false);
+                        var blocking = blockers.Where(own.All.Contains).ToList();
+                        if (blocking.Count == 0)
+                        {
+                            continue;
+                        }
+                        createdRemovals.Remove(root);
                         var rootType = incomingTypes.GetValueOrDefault(root)
                             ?? (heads.TryGetValue(root, out var rootHead) ? EntryLoader.CurrentType(ctx.Schema, rootHead.Type) : null);
                         conflicts.Add(new SyncConflict(root, rootType, "changedHere",
-                            $"The sync changeset holds a reviewer's work on the entry {blockers[0]}{(blockers.Count == 1 ? "" : " and others")}, which depends on this entry, which the source no longer has live: left as it is (sync with theirs to take the source's state)."));
+                            $"The sync changeset holds a reviewer's work on the entry {blocking[0]}{(blocking.Count == 1 ? "" : " and others")}, which depends on this entry, which the source no longer has live: left as it is (sync with theirs to take the source's state)."));
                     }
-                    createdRemovals.Clear();
-                    break;
+                    if (createdRemovals.Count == 0)
+                    {
+                        continue;
+                    }
+                    closure = await CreatedRemovalClosureAsync(ctx, createdPendingId, createdRemovals, accepted, ct).ConfigureAwait(false);
                 }
                 foreach (var member in closure.All.Order())
                 {
