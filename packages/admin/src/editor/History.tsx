@@ -15,6 +15,7 @@ import { Icon } from "../components/icons.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { useReferenceTitles } from "../components/useTitles.js";
 import { Badge, Button, RelativeTime, SelectField } from "../components/ui.js";
+import { captureDryRun, confirmed } from "../confirmation.js";
 import { useI18n, type I18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
 import { actorName } from "../model/review.js";
@@ -431,13 +432,12 @@ function RestoreDialog({
     let live = true;
     setDry(null);
     setError(null);
-    let token: string | null = null;
     void session
       .flush()
       .then(() =>
-        api.call("entries.restoreVersion", { entry: target.entry, version: version.id, ...layer, baseRevision: session.buffer.revision }, { dryRun: true, onConfirmToken: (tk) => (token = tk) }),
+        captureDryRun((options) => api.call("entries.restoreVersion", { entry: target.entry, version: version.id, ...layer, baseRevision: session.buffer.revision }, options)),
       )
-      .then((result) => {
+      .then(({ result, token }) => {
         if (live) setDry({ result, token });
       })
       .catch((err: unknown) => {
@@ -454,7 +454,7 @@ function RestoreDialog({
     setError(null);
     session
       .serverWrite((baseRevision) =>
-        api.call("entries.restoreVersion", { entry: target.entry, version: version.id, ...layer, baseRevision }, dry.token ? { confirmToken: dry.token } : {}),
+        api.call("entries.restoreVersion", { entry: target.entry, version: version.id, ...layer, baseRevision }, confirmed(dry.token)),
       )
       .then(() => {
         close();

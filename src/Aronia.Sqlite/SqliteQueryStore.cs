@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
+using Aronia.Json;
 using Aronia.Problems;
 using Aronia.Query;
 using Aronia.Storage;
@@ -223,6 +224,23 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
             : new(id, db.List("SELECT parent_id FROM placements WHERE entry_id = $1 AND site_id = $2", r => r.GetUuid(0), Sql.Uuid(id), Sql.Text(siteId)).FirstOrDefault(), false);
     }
 
+    /// <summary><see cref="StackPlace"/> for a group of pages, in one statement.</summary>
+    private static Dictionary<Guid, StackPageRow> StackPlaces(SqliteDb db, string siteId, IReadOnlyCollection<Guid> ids)
+    {
+        var rows = db.List(
+            """
+            SELECT e.value,
+                   EXISTS (SELECT 1 FROM draft_documents dd JOIN temp.stack_layers l ON l.id = dd.layer_id
+                           WHERE dd.entry_id = e.value AND dd.site_id = $2 AND NOT dd.tombstone),
+                   (SELECT dd.head -> 'sys' ->> 'parent' FROM draft_documents dd JOIN temp.stack_layers l ON l.id = dd.layer_id
+                    WHERE dd.entry_id = e.value AND dd.site_id = $2 AND NOT dd.tombstone ORDER BY l.n DESC LIMIT 1),
+                   (SELECT p.parent_id FROM placements p WHERE p.entry_id = e.value AND p.site_id = $2)
+            FROM json_each($1) e
+            """, r => (Id: r.GetGuid(0), Drafted: r.GetBoolean(1), DraftedParent: r.GetUuid(2), PlacementParent: r.GetUuid(3)),
+            Sql.UuidArray(ids), Sql.Text(siteId));
+        return rows.ToDictionary(r => r.Id, r => new StackPageRow(r.Id, r.Drafted ? r.DraftedParent : r.PlacementParent, r.Drafted));
+    }
+
     public ValueTask<IReadOnlyList<StackPageRow>> GetStackAncestorsAsync(StackSource stack, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
         ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<StackPageRow>>([]) : ReadAsync<IReadOnlyList<StackPageRow>>(stack, db =>
         {
@@ -241,40 +259,80 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
     public ValueTask<IReadOnlyList<StackPageRow>> GetStackChildrenAsync(StackSource stack, string siteId, IReadOnlyCollection<Guid> parents, CancellationToken ct) =>
         parents.Count == 0 ? ValueTask.FromResult<IReadOnlyList<StackPageRow>>([]) : ReadAsync<IReadOnlyList<StackPageRow>>(stack, db =>
         {
-            var children = new List<StackPageRow>();
-            foreach (var parent in parents.Distinct())
+            var ordered = parents.Distinct().ToList();
+            var parentIds = Sql.UuidArray(ordered);
+            var drafted = db.List(
+                """
+                SELECT j.key, dd.entry_id
+                FROM json_each($1) j
+                CROSS JOIN draft_documents dd ON dd.head -> 'sys' ->> 'parent' = j.value
+                WHERE +dd.site_id = $2 AND NOT dd.tombstone AND EXISTS (SELECT 1 FROM temp.stack_layers l WHERE l.id = dd.layer_id)
+                GROUP BY j.key, j.value, dd.entry_id
+                ORDER BY j.key, min(dd.rowid)
+                """, r => (Parent: (int)r.GetInt64(0), Entry: r.GetGuid(1)), parentIds, Sql.Text(siteId));
+            var placed = db.List(
+                """
+                SELECT j.key, p.entry_id
+                FROM json_each($1) j
+                CROSS JOIN placements p ON p.site_id = $2 AND p.parent_id = j.value
+                ORDER BY j.key, p.sort_key, p.entry_id
+                """, r => (Parent: (int)r.GetInt64(0), Entry: r.GetGuid(1)), parentIds, Sql.Text(siteId));
+            var candidates = drafted.Select(c => c.Entry).Concat(placed.Select(c => c.Entry)).Distinct().ToList();
+            var places = candidates.Count == 0 ? new Dictionary<Guid, StackPageRow>() : StackPlaces(db, siteId, candidates);
+            var buckets = new List<StackPageRow>[ordered.Count];
+            for (var i = 0; i < buckets.Length; i++)
             {
-                children.AddRange(db.List(StackDraftedChildrenSql, r => r.GetGuid(0), Sql.Uuid(parent), Sql.Text(siteId))
-                    .Select(id => StackPlace(db, siteId, id)).Where(row => row.ParentId == parent));
-                children.AddRange(db.List("SELECT entry_id FROM placements WHERE site_id = $1 AND parent_id = $2", r => r.GetGuid(0), Sql.Text(siteId), Sql.Uuid(parent))
-                    .Select(id => StackPlace(db, siteId, id)).Where(row => !row.Drafted));
+                buckets[i] = [];
             }
-            return children;
+            foreach (var (parent, entry) in drafted)
+            {
+                var row = places[entry];
+                if (row.Drafted && row.ParentId == ordered[parent])
+                {
+                    buckets[parent].Add(row);
+                }
+            }
+            foreach (var (parent, entry) in placed)
+            {
+                var row = places[entry];
+                if (!row.Drafted)
+                {
+                    buckets[parent].Add(row);
+                }
+            }
+            return [.. buckets.SelectMany(bucket => bucket)];
         }, ct);
 
-    /// <summary>The visibility of an entry's document in a site and locale; null without one.</summary>
-    private static string? Visibility(SqliteDb db, ReadSource source, Guid entry, string site, string locale) => db.List(
-        $"SELECT d.visibility FROM {PreviewStack.Documents(source)} d WHERE d.entry_id = $1 AND d.site_id = $2 AND d.locale = $3", r => r.GetString(0),
-        Sql.Uuid(entry), Sql.Text(site), Sql.Text(locale)).FirstOrDefault();
+    private static RouteRow MapRouteWithVisibility(SqliteDataReader r) => RouteSql.Map(r) with { Visibility = r.GetString(10) };
+
+    /// <summary>The canonical routes of a group of entries in a site, with the visibility of each route's document.</summary>
+    private static List<RouteRow> CanonicalRoutes(SqliteDb db, ReadSource source, string siteId, IReadOnlyCollection<Guid> ids) =>
+        source is StackSource
+            ? db.List(
+                $"""
+                SELECT r.site_id, r.locale, r.path, r.entry_id, r.created_at, r.anchor_key, r.anchor_entry_id, r.anchor_path, r.id, r.anchor_route_id, d.visibility
+                FROM stack_routes r
+                JOIN {PreviewStack.Documents(source)} d ON d.entry_id = r.entry_id AND d.site_id = r.site_id AND d.locale = r.locale
+                WHERE r.entry_id IN (SELECT value FROM json_each($1)) AND +r.site_id = $2
+                ORDER BY r.entry_id, r.locale
+                """, MapRouteWithVisibility, Sql.UuidArray(ids.Distinct()), Sql.Text(siteId))
+            : db.List(
+                $"""
+                SELECT r.site_id, r.locale, {RouteSql.FullPath}, r.entry_id, r.created_at, coalesce(r.anchor_key, a.anchor_key), coalesce(r.anchor_entry_id, a.anchor_entry_id),
+                       a.path, r.id, r.anchor_route_id, d.visibility
+                FROM routes r LEFT JOIN routes a ON a.id = r.anchor_route_id
+                JOIN {PreviewStack.Documents(source)} d ON d.entry_id = r.entry_id AND d.site_id = r.site_id AND d.locale = r.locale
+                WHERE r.kind = 'canonical' AND r.entry_id IN (SELECT value FROM json_each($1)) AND r.site_id = $2
+                ORDER BY r.entry_id, r.locale
+                """, MapRouteWithVisibility, Sql.UuidArray(ids.Distinct()), Sql.Text(siteId));
 
     public ValueTask<IReadOnlyList<RouteRow>> GetCanonicalRoutesAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
-        ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<RouteRow>>([]) : ReadAsync<IReadOnlyList<RouteRow>>(source, db =>
-        [
-            .. from id in ids.Distinct().OrderBy(Sql.Id, StringComparer.Ordinal)
-               from route in RouteSql.Of(db, source, id, siteId, null)
-               let visibility = Visibility(db, source, id, siteId, route.Locale)
-               where visibility is not null
-               select route with { Visibility = visibility },
-        ], ct);
+        ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<RouteRow>>([]) : ReadAsync<IReadOnlyList<RouteRow>>(source, db => CanonicalRoutes(db, source, siteId, ids), ct);
 
     public ValueTask<IReadOnlyList<RouteRow>> GetRoutesAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
         ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<RouteRow>>([]) : ReadAsync<IReadOnlyList<RouteRow>>(source, db =>
         {
-            var canonical = (from id in ids.Distinct().OrderBy(Sql.Id, StringComparer.Ordinal)
-                             from route in RouteSql.Of(db, source, id, siteId, null)
-                             let visibility = Visibility(db, source, id, siteId, route.Locale)
-                             where visibility is not null
-                             select route with { Visibility = visibility }).ToList();
+            var canonical = CanonicalRoutes(db, source, siteId, ids);
             var fallback = db.List(
                 $"""
                 SELECT fr.site_id, fr.locale, CASE WHEN fa.id IS NULL THEN fr.path WHEN fa.path = '/' THEN '/' || fr.path ELSE fa.path || '/' || fr.path END, fr.entry_id, fr.created_at,
@@ -340,23 +398,20 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
         ids.Count == 0 || locales.Count == 0 ? ValueTask.FromResult<IReadOnlyList<DocumentHit>>([])
             : ReadAsync<IReadOnlyList<DocumentHit>>(source, db =>
             {
-                var result = new List<DocumentHit>();
-                foreach (var id in ids.Distinct())
+                var parameters = new List<SqliteParameter> { Sql.UuidArray(ids.Distinct()), Sql.TextArray(locales), Sql.Text(siteId) };
+                string Next(SqliteParameter p)
                 {
-                    var parameters = new List<SqliteParameter> { Sql.Uuid(id), Sql.TextArray(locales), Sql.Text(siteId) };
-                    string Next(SqliteParameter p)
-                    {
-                        parameters.Add(p);
-                        return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
-                    }
-                    var document = DocumentCutSql.Expression("d", "d.type", fields, Next);
-                    result.AddRange(db.List(
-                        $"""
-                        SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document} FROM {PreviewStack.Documents(source)} d
-                        WHERE d.entry_id = $1 AND d.locale IN (SELECT value FROM json_each($2)) AND (d.site_id = $3 OR d.site_id IS NULL)
-                        """, MapHit, parameters.ToArray()));
+                    parameters.Add(p);
+                    return Sql.ParameterName(parameters.Count);
                 }
-                return result;
+                var document = DocumentCutSql.Expression("d", "d.type", fields, Next);
+                return db.List(
+                    $"""
+                    SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}
+                    FROM {PreviewStack.Documents(source)} d
+                    WHERE d.entry_id IN (SELECT value FROM json_each($1)) AND d.locale IN (SELECT value FROM json_each($2)) AND (d.site_id = $3 OR d.site_id IS NULL)
+                    ORDER BY (SELECT CAST(j.key AS INTEGER) FROM json_each($1) j WHERE j.value = d.entry_id)
+                    """, MapHit, parameters.ToArray());
             }, ct);
 
     public ValueTask<IReadOnlyList<Guid>> GetEntriesBelowAnchorsAsync(string siteId, IReadOnlyCollection<Guid> anchorIds, Guid? after, int limit, CancellationToken ct) =>
@@ -370,23 +425,28 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
         CancellationToken ct) =>
         ReadAsync<IReadOnlyDictionary<Guid, FeedState>>(source, db =>
         {
-            var states = new Dictionary<Guid, FeedState>();
-            foreach (var id in ids.Distinct())
+            var rows = db.List(
+                $"""
+                SELECT e.id, e.type, e.site_id, e.effective_visibility,
+                       EXISTS (SELECT 1 FROM parts p WHERE p.entry_id = e.id),
+                       (SELECT json_group_array(p.locale) FROM parts p WHERE p.entry_id = e.id AND p.first_published_at IS NOT NULL),
+                       d.locale, d.visibility
+                FROM entries e
+                LEFT JOIN {PreviewStack.Documents(source)} d ON d.entry_id = e.id AND d.locale IN (SELECT value FROM json_each($2)) AND (d.site_id = $3 OR d.site_id IS NULL)
+                WHERE e.id IN (SELECT value FROM json_each($1))
+                ORDER BY (SELECT CAST(j.key AS INTEGER) FROM json_each($1) j WHERE j.value = e.id)
+                """, r => (Id: r.GetGuid(0), Type: r.GetString(1), Site: r.GetText(2), Last: r.GetString(3), HasParts: r.GetBoolean(4),
+                    Published: r.GetString(5), Locale: r.GetText(6), Visibility: r.GetText(7)),
+                Sql.UuidArray(ids.Distinct()), Sql.TextArray(locales), Sql.Text(siteId));
+            return rows.GroupBy(r => r.Id).ToDictionary(g => g.Key, g =>
             {
-                foreach (var (type, site, last) in db.List("SELECT type, site_id, effective_visibility FROM entries WHERE id = $1", r => (r.GetString(0), r.GetText(1), r.GetString(2)), Sql.Uuid(id)))
-                {
-                    var visibilities = db.List(
-                        $"""
-                        SELECT d.locale, d.visibility FROM {PreviewStack.Documents(source)} d
-                        WHERE d.entry_id = $1 AND d.locale IN (SELECT value FROM json_each($2)) AND (d.site_id = $3 OR d.site_id IS NULL)
-                        """, r => (Locale: r.GetString(0), Visibility: r.GetString(1)), Sql.Uuid(id), Sql.TextArray(locales), Sql.Text(siteId));
-                    var parts = db.List("SELECT locale, first_published_at FROM parts WHERE entry_id = $1", r => (Locale: r.GetString(0), Published: !r.IsDBNull(1)), Sql.Uuid(id));
-                    states[id] = new FeedState(id, type, site,
-                        visibilities.GroupBy(v => v.Locale, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Visibility, StringComparer.Ordinal),
-                        parts.Count > 0 ? parts.Where(p => p.Published).Select(p => p.Locale).ToHashSet(StringComparer.Ordinal) : null, last);
-                }
-            }
-            return states;
+                var first = g.First();
+                return new FeedState(g.Key, first.Type, first.Site,
+                    g.Where(r => r.Locale is not null).GroupBy(r => r.Locale!, StringComparer.Ordinal)
+                        .ToDictionary(l => l.Key, l => l.First().Visibility ?? "public", StringComparer.Ordinal),
+                    first.HasParts ? StoredJson.Parse(first.Published)!.AsArray().Select(v => (string)v!).ToHashSet(StringComparer.Ordinal) : null,
+                    first.Last);
+            });
         }, ct);
 
     public ValueTask<DocumentHit?> GetSingletonAsync(ReadSource source, string siteId, string type, string key, IReadOnlyList<string> chain, CancellationToken ct,
@@ -397,7 +457,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
             string Next(SqliteParameter p)
             {
                 parameters.Add(p);
-                return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+                return Sql.ParameterName(parameters.Count);
             }
             var document = DocumentCutSql.Expression("d", "d.type", fields, Next);
             return db.List(

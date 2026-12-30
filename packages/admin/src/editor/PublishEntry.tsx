@@ -14,8 +14,8 @@ import { useEffect, useRef, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { dryRunOutdated } from "../api.js";
 import { mayRun, useApp, useWorkingIn, type Access } from "../app.js";
+import { confirmed, dryRun, dryRunOutdated } from "../confirmation.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { refreshAfterChange } from "../components/refresh.js";
@@ -130,8 +130,7 @@ export function PublishEntryDialog({
     void (async () => {
       try {
         await session?.flush();
-        let token: string | null = null;
-        const dry = await api.call("entries.publish", { entry: target.entry }, { dryRun: true, onConfirmToken: (tk) => (token = tk) });
+        const { result: dry, token } = await dryRun(api, "entries.publish", { entry: target.entry });
         if (live()) setStep({ kind: "ready", dry, token });
       } catch (err) {
         if (!live()) return;
@@ -167,7 +166,7 @@ export function PublishEntryDialog({
     setStep({ kind: "publishing", dry, token });
     setError(null);
     api
-      .call("entries.publish", { entry: target.entry }, token ? { confirmToken: token } : {})
+      .call("entries.publish", { entry: target.entry }, confirmed(token))
       .then(async (result) => {
         await refreshAfterChange(client, null);
         onOpenChange(false);
@@ -204,15 +203,14 @@ export function PublishEntryDialog({
         }
         const changeset = done.changeset;
         if (!done.moved) {
-          let token: string | null = null;
-          const dry = await api.call("changesets.addEntry", { changeset, entry: target.entry, move: true }, { dryRun: true, onConfirmToken: (tk) => (token = tk) });
+          const { result: dry, token } = await dryRun(api, "changesets.addEntry", { changeset, entry: target.entry, move: true });
           const leased = (dry.warnings ?? []).filter((w) => w.code === "leasedBy").map((w) => w.message);
           if (leased.length > 0 && !moveAnyway) {
             setStep({ kind: "leased", warnings: leased });
             setBusy(false);
             return;
           }
-          await api.call("changesets.addEntry", { changeset, entry: target.entry, move: true }, { idempotencyKey: keys.current.move, ...(token ? { confirmToken: token } : {}) });
+          await api.call("changesets.addEntry", { changeset, entry: target.entry, move: true }, confirmed(token, { idempotencyKey: keys.current.move }));
           done.moved = true;
         }
         await api.call("changesets.requestReview", { changeset, ...(comment.trim() ? { comment: comment.trim() } : {}) }, { idempotencyKey: keys.current.review });
@@ -239,9 +237,8 @@ export function PublishEntryDialog({
     if (changeset === null || version === null || moved) return;
     void (async () => {
       try {
-        let token: string | null = null;
-        await api.call("changesets.abandon", { changeset, version }, { dryRun: true, onConfirmToken: (tk) => (token = tk) });
-        await api.call("changesets.abandon", { changeset, version }, token ? { confirmToken: token } : {});
+        const { token } = await dryRun(api, "changesets.abandon", { changeset, version });
+        await api.call("changesets.abandon", { changeset, version }, confirmed(token));
       } catch {
         // It stays in the list of changesets, empty, where it can be abandoned.
       }

@@ -60,9 +60,15 @@ public sealed class PlanValuesTests
         Assert.Null(shaped["fields"]!["oldLabel"]);
     }
 
-    private static PlanValueMapper Mapper(string folder = "/plan") =>
-        new(Schema, folder, "plan.yaml", new PlanLinks(_ => Guid.Empty, _ => null), [], new Dictionary<JsonObject, string?>(), [], [], [],
-            key => key, [], connection: null!, []);
+    private static PlanValueMapper Mapper(string folder = "/plan")
+    {
+        var references = new PlanImages.References(
+            new Dictionary<string, IReadOnlyList<JsonObject>>(), new Dictionary<JsonObject, IReadOnlyList<string>>(),
+            new Dictionary<JsonObject, string?>(), new Dictionary<string, IReadOnlyList<string>>());
+        return new PlanValueMapper(new PlanValueMapper.Context(
+            Schema, folder, "plan.yaml", new PlanLinks(_ => Guid.Empty, _ => null), references, new HashSet<JsonNode>(),
+            key => key, new Dictionary<string, string>(), Connection: null!, new HashSet<string>()));
+    }
 
     /// <summary>What the export writes for a plan's value when the host has <paramref name="stored"/>.</summary>
     private static JsonNode? Exported(string stored, string before, ManifestField field) =>

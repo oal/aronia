@@ -151,21 +151,69 @@ internal static class Exec
         {
             result = await OperationCaller.CallAsync(connection, operation, input, call with { ConfirmToken = token }, cancellationToken).ConfigureAwait(false);
         }
-        else if (operation.NeedsConfirmation || (options.ForceConfirmation && context.IsInteractive && !context.IsAgent && !output.IsJson))
-        {
-            result = await ConfirmThenRunAsync(connection, operation, input, call, options, cancellationToken, forced: !operation.NeedsConfirmation).ConfigureAwait(false);
-        }
         else
         {
-            try
+            var interactive = context.IsInteractive && !context.IsAgent && !output.IsJson;
+            var forced = !operation.NeedsConfirmation && options.ForceConfirmation && interactive;
+            async Task<CallResult> RunAsync(bool dryRun, string? confirmToken, CancellationToken ct)
             {
-                result = await OperationCaller.CallAsync(connection, operation, input, call, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    return await OperationCaller.CallAsync(connection, operation, input, call with { DryRun = dryRun, ConfirmToken = confirmToken, Wait = dryRun ? true : call.Wait }, ct).ConfigureAwait(false);
+                }
+                catch (CliProblemException e) when (dryRun && e.Problem.Reason == "notSupported" && interactive)
+                {
+                    // Too large to dry-run (a plan applied in chunks): ask without a preview.
+                    return new CallResult(new JsonObject { ["preview"] = e.Problem.Message }, true, null, 200);
+                }
             }
-            catch (CliProblemException e) when (e.Problem.Code == "needs_confirmation")
+            var outcome = await ConfirmationFlow.RunAsync(
+                operation,
+                operation.NeedsConfirmation || forced,
+                RunAsync,
+                new ConfirmationOptions
+                {
+                    Ask = prompt =>
+                    {
+                        if (!interactive)
+                        {
+                            return null;
+                        }
+                        context.Say($"{operation.Name} would do this ({connection.Name}{(output.Environment?.Kind is { } kind ? ", " + kind : "")}):");
+                        context.Say(Render.Text(prompt.DryRun.Data, indent: "  "));
+                        context.Error.Write("Go ahead? [y/N] ");
+                        return async ct =>
+                        {
+                            var answer = (options.InterruptiblePrompt
+                                ? await context.ReadAnswerAsync(ct).ConfigureAwait(false)
+                                : await context.In.ReadLineAsync(ct).ConfigureAwait(false))?.Trim().ToLowerInvariant();
+                            return answer is "y" or "yes" ? ConfirmationAnswer.Accepted : ConfirmationAnswer.Declined;
+                        };
+                    },
+                    ResolveDryRun = dry =>
+                    {
+                        if (options.ChangesNothing?.Invoke(dry.Data) != true)
+                        {
+                            return null;
+                        }
+                        // The real call would do what the dry run did, which is nothing: don't ask, and don't run it again.
+                        output.Note($"{operation.Name}: nothing to change.");
+                        if (dry.Data is JsonObject data && data.ContainsKey("dryRun"))
+                        {
+                            data["dryRun"] = false;
+                        }
+                        return dry with { DryRun = false, ConfirmToken = null };
+                    },
+                    AskWithoutToken = forced,
+                },
+                cancellationToken).ConfigureAwait(false);
+            result = outcome switch
             {
-                // The server asked for confirmation (an agent changing published content, say): the same flow.
-                result = await ConfirmThenRunAsync(connection, operation, input, call, options, cancellationToken).ConfigureAwait(false);
-            }
+                ConfirmationResult.Done done => done.Result,
+                ConfirmationResult.Declined => throw new CliProblemException(new CliProblem("cancelled", "notConfirmed", "Not confirmed; nothing changed.")),
+                ConfirmationResult.NeedsConfirmation needed => throw NeedsConfirmationProblem(operation, needed.Prompt, context, output),
+                _ => throw new InvalidOperationException("The confirmation flow ended without an outcome."),
+            };
         }
         output.DryRun = result.DryRun;
         output.ConfirmToken = result.ConfirmToken;
@@ -187,56 +235,9 @@ internal static class Exec
         return result;
     }
 
-    /// <param name="forced">The command asks a person on a terminal even without a token (a plan that publishes); otherwise a dry run that issues no token means there is nothing to confirm.</param>
-    private static async Task<CallResult> ConfirmThenRunAsync(Connection connection, CatalogOperation operation, JsonObject input, CallOptions call, ExecOptions options,
-        CancellationToken cancellationToken, bool forced = false)
+    private static CliProblemException NeedsConfirmationProblem(CatalogOperation operation, ConfirmationPrompt prompt, CliContext context, CliOutput output)
     {
-        var context = connection.Context;
-        var output = connection.Output;
-        CallResult dry;
-        try
-        {
-            dry = await OperationCaller.CallAsync(connection, operation, input, call with { DryRun = true, Wait = true }, cancellationToken).ConfigureAwait(false);
-        }
-        catch (CliProblemException e) when (e.Problem.Reason == "notSupported" && context.IsInteractive && !context.IsAgent && !output.IsJson)
-        {
-            // Too large to dry-run (a plan applied in chunks): ask without a preview.
-            dry = new CallResult(new JsonObject { ["preview"] = e.Problem.Message }, true, null, 200);
-        }
-        if (options.ChangesNothing?.Invoke(dry.Data) == true)
-        {
-            // The real call would do what the dry run did, which is nothing: don't ask, and don't run it again.
-            output.Note($"{operation.Name}: nothing to change.");
-            if (dry.Data is JsonObject data && data.ContainsKey("dryRun"))
-            {
-                data["dryRun"] = false;
-            }
-            return dry with { DryRun = false, ConfirmToken = null };
-        }
-        if (dry.ConfirmToken is null && !forced)
-        {
-            // Nothing to confirm (a move or unpublish recorded in a changeset publishes nothing): run it.
-            return await OperationCaller.CallAsync(connection, operation, input, call, cancellationToken).ConfigureAwait(false);
-        }
-        if (context.IsInteractive && !context.IsAgent && !output.IsJson)
-        {
-            context.Say($"{operation.Name} would do this ({connection.Name}{(output.Environment?.Kind is { } kind ? ", " + kind : "")}):");
-            context.Say(Render.Text(dry.Data, indent: "  "));
-            context.Error.Write("Go ahead? [y/N] ");
-            var answer = (options.InterruptiblePrompt
-                ? await context.ReadAnswerAsync(cancellationToken).ConfigureAwait(false)
-                : await context.In.ReadLineAsync(cancellationToken).ConfigureAwait(false))?.Trim().ToLowerInvariant();
-            if (answer is not ("y" or "yes"))
-            {
-                throw new CliProblemException(new CliProblem("cancelled", "notConfirmed", "Not confirmed; nothing changed."));
-            }
-            return await OperationCaller.CallAsync(connection, operation, input, call with { ConfirmToken = dry.ConfirmToken }, cancellationToken).ConfigureAwait(false);
-        }
-        if (dry.ConfirmToken is null)
-        {
-            // Nothing to confirm here (the server issues no token for it): run it.
-            return await OperationCaller.CallAsync(connection, operation, input, call, cancellationToken).ConfigureAwait(false);
-        }
+        var dry = prompt.DryRun;
         // What the dry run warned about (a plan too large to dry-run, say) is the user's to see before confirming, in
         // meta.warnings and as warning lines, not only inside details.dryRun.
         foreach (var warning in dry.Data?["warnings"]?.AsArray() ?? [])
@@ -244,13 +245,13 @@ internal static class Exec
             output.Warnings.Add(warning!.DeepClone());
         }
         var commandLine = Invocation.Command(output.CommandLine);
-        throw new CliProblemException(new CliProblem("needs_confirmation", "confirmTokenRequired",
+        return new CliProblemException(new CliProblem("needs_confirmation", "confirmTokenRequired",
             $"{operation.Name} changes published content or removes data, so it needs confirming. Nothing changed yet.",
             Hint: context.IsAgent
                 ? "Show the user details.dryRun and ask. Only if they agree, run the fix command (the token is single use and lasts 10 minutes)."
                 : "Review details.dryRun, then repeat the command with --confirm and the token.",
-            Fix: CliProblem.Command($"{commandLine} --confirm {dry.ConfirmToken}"),
-            Details: new JsonObject { ["confirmToken"] = dry.ConfirmToken, ["dryRun"] = dry.Data?.DeepClone() }));
+            Fix: CliProblem.Command($"{commandLine} --confirm {prompt.ConfirmToken}"),
+            Details: new JsonObject { ["confirmToken"] = prompt.ConfirmToken, ["dryRun"] = dry.Data?.DeepClone() }));
     }
 
     /// <summary>Prints a result: the envelope in JSON (long rich text shortened unless <paramref name="full"/>), readable text otherwise.</summary>

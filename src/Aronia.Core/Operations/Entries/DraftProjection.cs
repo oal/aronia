@@ -1,7 +1,5 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
-using Aronia.Json;
 using Aronia.Operations.Changesets;
 using Aronia.Schema;
 using Aronia.Storage;
@@ -25,60 +23,51 @@ internal static class DraftProjection
     internal const string NoPath = "";
 
     private static ValueTask<EntryRow?> GetEntryAsync(OperationContext ctx, Guid id, CancellationToken ct) =>
-        ctx.DraftProjection is { } cache ? cache.GetEntryAsync(id, ct) : ctx.Content.GetEntryAsync(id, ct);
+        ctx.DraftProjection.GetEntryAsync(ctx, id, ct);
 
     private static ValueTask<IReadOnlyList<RouteRow>> GetPublishedRoutesAsync(OperationContext ctx, Guid id, CancellationToken ct) =>
-        ctx.DraftProjection is { } cache ? cache.GetPublishedRoutesAsync(id, ct) : ctx.Content.GetEntryRoutesAsync(id, ct);
+        ctx.DraftProjection.GetPublishedRoutesAsync(ctx, id, ct);
 
     private static ValueTask<RouteRow?> GetCanonicalRouteAsync(OperationContext ctx, string siteId, string locale, Guid id, CancellationToken ct) =>
-        ctx.DraftProjection is { } cache ? cache.GetCanonicalPublishedAsync(siteId, locale, id, ct) : ctx.Content.GetCanonicalRouteAsync(siteId, locale, id, ct);
+        ctx.DraftProjection.GetCanonicalRouteAsync(ctx, siteId, locale, id, ct);
 
     private static ValueTask<string?> GetDraftRouteAsync(OperationContext ctx, Guid layerId, string siteId, string locale, Guid entryId, CancellationToken ct) =>
-        ctx.DraftProjection is { } cache ? cache.GetDraftRouteAsync(layerId, siteId, locale, entryId, ct) : ctx.Content.GetDraftRouteAsync(layerId, siteId, locale, entryId, ct);
+        ctx.DraftProjection.GetDraftRouteAsync(ctx, layerId, siteId, locale, entryId, ct);
 
     private static ValueTask<IReadOnlyList<DraftRouteRow>> GetEntryDraftRoutesAsync(OperationContext ctx, Guid layerId, IReadOnlyCollection<Guid> entryIds,
         CancellationToken ct) =>
-        ctx.DraftProjection is { } cache ? cache.GetEntryDraftRoutesAsync(layerId, entryIds, ct) : ctx.Content.GetEntryDraftRoutesAsync(layerId, entryIds, ct);
+        ctx.DraftProjection.GetEntryDraftRoutesAsync(ctx, layerId, entryIds, ct);
 
     private static ValueTask<IReadOnlyList<DraftRouteRow>> GetDerivedDraftRoutesAsync(OperationContext ctx, IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> derivedFrom,
         CancellationToken ct) =>
-        ctx.DraftProjection is { } cache ? cache.GetDerivedDraftRoutesAsync(layerIds, derivedFrom, ct) : ctx.Content.GetDerivedDraftRoutesAsync(layerIds, derivedFrom, ct);
+        ctx.DraftProjection.GetDerivedDraftRoutesAsync(ctx, layerIds, derivedFrom, ct);
 
     private static ValueTask<IReadOnlyList<(Guid Layer, Guid Entry, Guid Parent)>> GetDraftedChildrenAsync(OperationContext ctx, IReadOnlyCollection<Guid> layerIds,
         IReadOnlyCollection<Guid> parentIds, CancellationToken ct) =>
-        ctx.DraftProjection is { } cache ? cache.GetDraftedChildrenAsync(layerIds, parentIds, ct) : ctx.Content.GetDraftedChildrenAsync(layerIds, parentIds, ct);
+        ctx.DraftProjection.GetDraftedChildrenAsync(ctx, layerIds, parentIds, ct);
 
     private static ValueTask<IReadOnlyList<RouteRow>> GetAnchorsAsync(OperationContext ctx, string siteId, CancellationToken ct) =>
-        ctx.DraftProjection is { } cache ? cache.GetAnchorsAsync(siteId, ct) : ctx.Content.GetAnchorsAsync(siteId, ct);
+        ctx.DraftProjection.GetAnchorsAsync(ctx, siteId, ct);
 
     private static ValueTask<Guid?> FindSingletonAsync(OperationContext ctx, string type, string? siteId, string key, CancellationToken ct) =>
-        ctx.DraftProjection is { } cache ? cache.FindSingletonAsync(type, siteId, key, ct) : ctx.Content.FindSingletonAsync(type, siteId, key, ct);
+        ctx.DraftProjection.FindSingletonAsync(ctx, type, siteId, key, ct);
 
     private static ValueTask<DraftRouteRow?> GetLayerMountAsync(OperationContext ctx, Guid layerId, string siteId, string locale, string key, CancellationToken ct) =>
-        ctx.DraftProjection is { } cache ? cache.GetLayerMountAsync(layerId, siteId, locale, key, ct) : ctx.Content.GetLayerMountAsync(layerId, siteId, locale, key, ct);
+        ctx.DraftProjection.GetLayerMountAsync(ctx, layerId, siteId, locale, key, ct);
 
     private static ValueTask<LoadedEntry> LoadLayerEntryAsync(OperationContext ctx, Guid id, Guid? layer, CancellationToken ct) =>
-        ctx.DraftProjection is { } cache ? cache.LoadEntryAsync(id, layer, ct) : EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct, layer: layer);
+        ctx.DraftProjection.LoadEntryAsync(ctx, id, layer, ct);
 
-    private static async ValueTask ReplaceDraftDocumentsAsync(OperationContext ctx, Guid layerId, LoadedEntry loaded, IReadOnlyList<DraftDocumentRow> documents,
-        IReadOnlyList<DraftRouteRow> routes, long sourceRevision, CancellationToken ct)
-    {
-        await ctx.Content.ReplaceDraftDocumentsAsync(layerId, loaded.Entry.Id, documents, routes, loaded.Layer, sourceRevision, ct).ConfigureAwait(false);
-        ctx.DraftProjection?.ReplacedDraftDocuments(layerId, loaded, documents);
-    }
+    private static ValueTask ReplaceDraftDocumentsAsync(OperationContext ctx, Guid layerId, LoadedEntry loaded, IReadOnlyList<DraftDocumentRow> documents,
+        IReadOnlyList<DraftRouteRow> routes, long sourceRevision, CancellationToken ct) =>
+        ctx.DraftProjection.ReplaceDraftDocumentsAsync(ctx, layerId, loaded, documents, routes, sourceRevision, ct);
 
-    private static async ValueTask DeleteDraftDocumentsAsync(OperationContext ctx, Guid entryId, IReadOnlyCollection<Guid> keep, CancellationToken ct)
-    {
-        await ctx.Content.DeleteDraftDocumentsAsync(entryId, keep, ct).ConfigureAwait(false);
-        ctx.DraftProjection?.DeletedDraftDocuments(entryId, keep);
-    }
+    private static ValueTask DeleteDraftDocumentsAsync(OperationContext ctx, Guid entryId, IReadOnlyCollection<Guid> keep, CancellationToken ct) =>
+        ctx.DraftProjection.DeleteDraftDocumentsAsync(ctx, entryId, keep, ct);
 
-    private static async ValueTask SetLayerMountAsync(OperationContext ctx, Guid layerId, string siteId, string locale, string key, Guid? pageId, string? path,
-        DateTimeOffset now, CancellationToken ct)
-    {
-        await ctx.Content.SetLayerMountAsync(layerId, siteId, locale, key, pageId, path, now, ct).ConfigureAwait(false);
-        ctx.DraftProjection?.SetLayerMount(layerId, siteId, locale, key, pageId, path, now);
-    }
+    private static ValueTask SetLayerMountAsync(OperationContext ctx, Guid layerId, string siteId, string locale, string key, Guid? pageId, string? path,
+        DateTimeOffset now, CancellationToken ct) =>
+        ctx.DraftProjection.SetLayerMountAsync(ctx, layerId, siteId, locale, key, pageId, path, now, ct);
 
     /// <summary>
     /// Projects an entry's draft documents and routes in the layer it was loaded in, then the pages that have to be projected
@@ -106,6 +95,7 @@ internal static class DraftProjection
             {
                 ct.ThrowIfCancellationRequested();
                 var layer = next.Layer == ChangesetRules.SharedLayer ? (Guid?)null : next.Layer;
+                // Full entry inputs are loaded in bulk here, not among the cache's per-read shapes.
                 var inputs = await ctx.Content.GetEntryInputsAsync(next.Entries, ct).ConfigureAwait(false);
                 foreach (var id in next.Entries)
                 {
@@ -141,15 +131,10 @@ internal static class DraftProjection
         var prefixes = IsReferencePrefixSource(ctx.Schema, type);
         var derives = type.IsTreePage || type.Route?.Reference is not null || type.Route?.Mount is not null || prefixes || mountSettings;
         var empty = !loaded.AllParts.Any(p => p.Draft is not null) && changes.Count == 0;
-        if (derives && ctx.DraftProjection?.LockedLayers.Contains(layerId) != true && ctx.DraftRouteLocksDecided?.Contains(layerId) != true)
+        if (derives && ctx.DraftProjection.NeedsDraftRoutesLock(ctx, layerId))
         {
             var exclusive = await NeedsExclusiveLayerAsync(ctx, loaded, layerId, changes, mountSettings, prefixes, ct).ConfigureAwait(false);
-            if (await ctx.Content.LockDraftRoutesLayersAsync(exclusive ? [layerId] : [], exclusive ? [] : [layerId], ct).ConfigureAwait(false) && ctx.DraftProjection is not null)
-            {
-                // Another transaction may have committed while this waited for the lock; what the batch cached before it is stale.
-                ctx.DraftProjection = new DraftProjectionCache(ctx);
-            }
-            ctx.DraftRouteLocksDecided?.Add(layerId);
+            await ctx.DraftProjection.TakeDraftRoutesLockAsync(ctx, layerId, exclusive, ct).ConfigureAwait(false);
         }
         if (empty)
         {
@@ -288,6 +273,7 @@ internal static class DraftProjection
         {
             return exclusive;
         }
+        // Read direct: the cache may hold what another transaction changed while this waited for a lock.
         var rows = await ctx.Content.GetDraftRouteLockRowsAsync([layerId], [loaded.Entry.Id], [rowsFor.Id], ct).ConfigureAwait(false);
         return NeedsExclusiveWithRows(loaded, rowsFor, rows);
     }
@@ -341,12 +327,11 @@ internal static class DraftProjection
                 continue;
             }
 
-            var raw = loaded.RawCurrent(locale);
-            var fields = type.Upgrade(raw);
+            var values = DocumentAssembly.Merge(loaded, locale, draft: true);
             var main = type.HasVariants ? loaded.Variant(locale)! : loaded.Invariant;
             string? url = null;
             if (type.IsPage && site is not null && site.Locales.Contains(locale) &&
-                await DraftRouteAsync(ctx, layerId, loaded, site, locale, fields, parentPath, mountPath, ct).ConfigureAwait(false) is { } route)
+                await DraftRouteAsync(ctx, layerId, loaded, site, locale, values.Upgraded, parentPath, mountPath, ct).ConfigureAwait(false) is { } route)
             {
                 url = route.Path == NoPath ? null : route.Path;
                 routes.Add(route);
@@ -354,47 +339,21 @@ internal static class DraftProjection
 
             var live = loaded.IsLive(locale);
             var changed = loaded.PartsFor(locale).Any(p => p.Draft is { ChangedFields.Count: > 0 });
-            var documentFields = raw.Any(p => type.IsUnknownKey(p.Key)) ? type.Invariant.Carry(fields, raw) : (JsonObject)fields.DeepClone();
-            ComputedValues.AddDraft(ctx.Registry, type, documentFields);
-            var (schema, model, projectedFields) = Publishing.StoredShape(ctx, type, documentFields);
-            documentFields = projectedFields;
-            var document = new PublishedEntry
-            {
-                Id = entry.Id,
-                Type = entry.Type,
-                Locale = locale,
-                Sys = new PublishedSys
-                {
-                    Site = entry.SiteId,
-                    Version = main.Published?.Id ?? Guid.Empty,
-                    Status = !live ? EntryStatus.Unpublished : changed ? EntryStatus.Changed : EntryStatus.Published,
-                    Title = EntryLoader.Title(model, documentFields),
-                    Url = url,
-                    CreatedAt = entry.CreatedAt,
-                    // When the parts it reads last changed (a draft written, a part saved), not when it was built: a stack's
-                    // overlay builds per request, and its documents read the same on every request.
-                    UpdatedAt = loaded.PartsFor(locale).Max(p => p.Draft is { } d && d.UpdatedAt > p.Part.UpdatedAt ? d.UpdatedAt : p.Part.UpdatedAt),
-                    PublishedAt = main.Part.PublishedAt ?? ctx.Now,
-                    FirstPublishedAt = main.Part.FirstPublishedAt ?? ctx.Now,
-                    Parent = type.IsPage ? loaded.CurrentParent : null,
-                    RequestedLocale = locale,
-                },
-                Fields = documentFields,
-            };
-            var doc = JsonSerializer.SerializeToNode(document, AroniaJson.Context.PublishedEntry)!.AsObject();
-            if (main.Published is null)
-            {
-                // A draft document of a part that was never published has no version and no publish times.
-                doc["sys"]!["version"] = null;
-                doc["sys"]!["publishedAt"] = null;
-                doc["sys"]!["firstPublishedAt"] = null;
-            }
-            var refIds = ValueWalker.References(schema, model, documentFields).Select(r => r.Target).Distinct().ToList();
-            documents.Add(new DraftDocumentRow(layerId, key.SiteId, entry.Id, locale, false, entry.Type, doc.ToJsonString(), refIds, [$"e:{entry.Id}"],
+            var body = DocumentAssembly.Draft(ctx, loaded, key, values, new DocumentAssembly.Sys(
+                main.Published?.Id,
+                !live ? EntryStatus.Unpublished : changed ? EntryStatus.Changed : EntryStatus.Published,
+                url,
+                null,
+                // When the parts it reads last changed (a draft written, a part saved), not when it was built: a stack's
+                // overlay builds per request, and its documents read the same on every request.
+                loaded.PartsFor(locale).Max(p => p.Draft is { } d && d.UpdatedAt > p.Part.UpdatedAt ? d.UpdatedAt : p.Part.UpdatedAt),
+                main.Published is null ? null : main.Part.PublishedAt ?? ctx.Now,
+                main.Published is null ? null : main.Part.FirstPublishedAt ?? ctx.Now));
+            documents.Add(new DraftDocumentRow(layerId, key.SiteId, entry.Id, locale, false, entry.Type, body.DocumentJson, body.RefIds, [$"e:{entry.Id}"],
                 schemaHash, main.Part.PublishedAt)
             {
                 Visibility = visibility ??= await EffectiveAsync(ctx, loaded, ct).ConfigureAwait(false),
-                SortKeysJson = DocumentSortKeys.ToJson(ctx.View.IsOlder ? ctx.View.StoredSchema : ctx.Schema, ctx.View.StoredSchema, model.Key, documentFields, document.Sys.Title, locale),
+                SortKeysJson = body.SortKeysJson,
             });
         }
         return (documents, routes);
@@ -434,6 +393,7 @@ internal static class DraftProjection
         {
             return null;
         }
+        // Layer documents and their fields are not among the cache's reads; they come from storage.
         if (!await ctx.Content.HasLayerDocumentAsync(layerId, target, ct).ConfigureAwait(false))
         {
             return await Routing.ReferencePrefixAsync(ctx, new FutureState(ctx), site, locale, key, target, ct).ConfigureAwait(false);
@@ -454,8 +414,9 @@ internal static class DraftProjection
     /// </summary>
     private static async ValueTask DeriveBelowReferenceAsync(OperationContext ctx, Guid layerId, Guid entryId, CancellationToken ct)
     {
-        var before = await ctx.Content.GetDerivedDraftRoutesAsync([layerId], [entryId], ct).ConfigureAwait(false);
+        var before = await GetDerivedDraftRoutesAsync(ctx, [layerId], [entryId], ct).ConfigureAwait(false);
         var moved = new List<(string Prefix, RouteRow Route)>();
+        // Published routes below a reference are not cached; they are read from storage.
         var below = await ctx.Content.GetRoutesBelowReferenceAsync(entryId, ct).ConfigureAwait(false);
         foreach (var group in below.GroupBy(r => (r.SiteId, r.Locale, r.AnchorKey, r.AnchorPath)))
         {
@@ -471,7 +432,8 @@ internal static class DraftProjection
         }
         // Drafted in the layer: its own projection decides its path.
         var ids = moved.Select(m => m.Route.EntryId).Distinct().ToList();
-        var drafted = (await ctx.Content.GetEntryDraftRoutesAsync(layerId, ids, ct).ConfigureAwait(false)).Where(IsOwn).Select(r => r.EntryId).ToHashSet();
+        var drafted = (await GetEntryDraftRoutesAsync(ctx, layerId, ids, ct).ConfigureAwait(false)).Where(IsOwn).Select(r => r.EntryId).ToHashSet();
+        // Which layers draft an entry, and the layer's drafted entries, are not cached reads.
         drafted.UnionWith((await ctx.Content.GetDraftingLayersAsync(ids, ct).ConfigureAwait(false)).Where(d => d.Layer == layerId).Select(d => d.Entry));
         await SaveDerivedAsync(ctx, before, [.. moved.Where(m => !drafted.Contains(m.Route.EntryId)).Select(m => BelowReference(ctx, layerId, m.Route, m.Prefix))], ct).ConfigureAwait(false);
         var routed = ctx.Schema.Types.Where(t => t.Route?.Reference is not null).Select(t => t.Key).ToList();
@@ -499,8 +461,7 @@ internal static class DraftProjection
         var removed = before.Where(r => !wanted.Contains(Key(r))).ToList();
         if (removed.Count > 0 || written.Count > 0)
         {
-            await ctx.Content.SaveDerivedDraftRoutesAsync(removed, written, ct).ConfigureAwait(false);
-            ctx.DraftProjection?.SavedDerivedDraftRoutes(removed, written);
+            await ctx.DraftProjection.SaveDerivedDraftRoutesAsync(ctx, removed, written, ct).ConfigureAwait(false);
         }
         return [.. removed.Concat(written).Select(r => (r.LayerId, r.EntryId))];
     }
@@ -633,6 +594,7 @@ internal static class DraftProjection
         if (droppedLayers.Count > 0)
         {
             // The pages an entry derived routes for where it isn't drafted any more follow the next drafted page above them.
+            // Read direct: this batch hasn't opened its cache yet, and an outer batch's cache may predate the locks just taken.
             targets.UnionWith((await ctx.Content.GetDerivedDraftRoutesAsync(droppedLayers, [.. dropped.Select(d => d.Entry).Distinct()], ct)
                 .ConfigureAwait(false)).Where(r => Dropped(r.DerivedFrom!.Value, r.LayerId)).Select(r => r.EntryId));
         }
@@ -641,27 +603,10 @@ internal static class DraftProjection
         // pipeline does the same); each projection then costs the same however many entries the batch holds.
         var previous = ctx.DraftProjection;
         var previousDecided = ctx.DraftRouteLocksDecided;
-        ctx.DraftRouteLocksDecided = decided;
-        DraftProjectionCache? cache = ids.Count > 1 ? new DraftProjectionCache(ctx) : null;
-        if (cache is not null)
-        {
-            ctx.DraftProjection = cache;
-            ctx.Content.DeferWrites();
-            try
-            {
-                cache.LockedLayers.UnionWith(decided);
-                await cache.InitializeAsync(ids, inputs, ParentIds(inputs).ToList(), layers, ct).ConfigureAwait(false);
-            }
-            catch
-            {
-                ctx.DraftProjection = previous;
-                ctx.DraftRouteLocksDecided = previousDecided;
-                ctx.Content.DeferWrites(false);
-                throw;
-            }
-        }
+        var deferring = false;
         try
         {
+            deferring = await ctx.DraftProjection.OpenBatchAsync(ctx, ids, inputs, ParentIds(inputs).ToList(), layers, decided, ct).ConfigureAwait(false);
             foreach (var entryId in ids)
             {
                 foreach (var layer in keep[entryId])
@@ -683,7 +628,7 @@ internal static class DraftProjection
                     [.. dropped.Where(d => ctx.Schema.FindType(inputs[d.Entry].Entry.Type) is { IsTreePage: true }).Select(d => (d.Layer, d.Entry))]).ConfigureAwait(false);
             }
             await SyncMountsAsync(ctx, mounts, ct).ConfigureAwait(false);
-            if (cache is not null)
+            if (deferring)
             {
                 await ctx.Content.FlushWritesAsync(ct).ConfigureAwait(false);
             }
@@ -692,7 +637,7 @@ internal static class DraftProjection
         {
             ctx.DraftProjection = previous;
             ctx.DraftRouteLocksDecided = previousDecided;
-            if (cache is not null)
+            if (deferring)
             {
                 ctx.Content.DeferWrites(false);
             }
@@ -747,14 +692,16 @@ internal static class DraftProjection
     private static async ValueTask DeriveForAsync(OperationContext ctx, IReadOnlyCollection<Guid> targets, Guid? onlyLayer, CancellationToken ct,
         IReadOnlyCollection<(Guid Layer, Guid Entry)>? left = null)
     {
-        var published = await ctx.Content.GetEntryRoutesAsync(targets, ct).ConfigureAwait(false);
+        var published = await ctx.DraftProjection.GetPublishedRoutesAsync(ctx, targets, ct).ConfigureAwait(false);
         // Nearest first; the last id of a placement's tree path is the page itself.
+        // Placements are not among the cache's reads; they come from storage.
         var above = (await ctx.Content.GetPlacementsAsync(targets, ct).ConfigureAwait(false))
             .ToDictionary(p => p.EntryId, p => p.TreePath.Split('/').SkipLast(1).Reverse().Select(Guid.Parse).ToList());
-        var draftRoutes = (await ctx.Content.GetEntryDraftRoutesAsync(onlyLayer, [.. targets.Concat(above.Values.SelectMany(a => a)).Distinct()], ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
+        var draftRoutes = (await ctx.DraftProjection.GetEntryDraftRoutesAsync(ctx, onlyLayer, [.. targets.Concat(above.Values.SelectMany(a => a)).Distinct()], ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
         var moving = above.Values.SelectMany(a => a).Distinct().Where(id => draftRoutes[id].Any(IsOwn)).ToList();
-        var publishedAbove = await ctx.Content.GetEntryRoutesAsync(moving, ct).ConfigureAwait(false);
+        var publishedAbove = await ctx.DraftProjection.GetPublishedRoutesAsync(ctx, moving, ct).ConfigureAwait(false);
         var anchored = targets.SelectMany(id => published[id]).Where(r => r is { Kind: RouteRow.Canonical, AnchorEntryId: not null, AnchorPath: not null }).ToList();
+        // Which layers draft an entry are not cached reads.
         var drafting = anchored.Count == 0 ? Array.Empty<(Guid Entry, Guid Layer)>().ToLookup(d => d.Entry, d => d.Layer)
             : (await ctx.Content.GetDraftingLayersAsync([.. anchored.Select(r => r.AnchorEntryId!.Value).Concat(anchored.Select(r => r.EntryId)).Distinct()], ct).ConfigureAwait(false))
                 .Where(d => onlyLayer is null || d.Layer == onlyLayer).ToLookup(d => d.Entry, d => d.Layer);
@@ -828,9 +775,9 @@ internal static class DraftProjection
             }
         }
         var paths = derived.ToDictionary(r => (r.LayerId, r.EntryId, r.SiteId, r.Locale), r => r.Path);
-        var children = (await ctx.Content.GetDraftedChildrenAsync([.. changed.Select(c => c.Layer).Distinct()], [.. changed.Select(c => c.Entry).Distinct()], ct).ConfigureAwait(false))
+        var children = (await ctx.DraftProjection.GetDraftedChildrenAsync(ctx, [.. changed.Select(c => c.Layer).Distinct()], [.. changed.Select(c => c.Entry).Distinct()], ct).ConfigureAwait(false))
             .Where(c => changed.Contains((c.Layer, c.Parent)) && !draftRoutes[c.Parent].Any(r => IsOwn(r) && r.LayerId == c.Layer)).ToList();
-        var childRoutes = (await ctx.Content.GetEntryDraftRoutesAsync(onlyLayer, [.. children.Select(c => c.Entry).Distinct()], ct).ConfigureAwait(false)).Where(IsOwn).ToLookup(r => (r.LayerId, r.EntryId));
+        var childRoutes = (await ctx.DraftProjection.GetEntryDraftRoutesAsync(ctx, onlyLayer, [.. children.Select(c => c.Entry).Distinct()], ct).ConfigureAwait(false)).Where(IsOwn).ToLookup(r => (r.LayerId, r.EntryId));
         foreach (var layer in children.GroupBy(c => c.Layer))
         {
             await ReprojectAsync(ctx, layer.Key, [.. layer.Where(c => published[c.Parent].Where(r => r.Kind == RouteRow.Canonical)
@@ -900,6 +847,7 @@ internal static class DraftProjection
             return;
         }
         var layers = new HashSet<(Guid Layer, string Site)>(refresh.Dropped);
+        // The layers and sites whose mounts are at pages, and those drafting mount settings or tree pages, are not cached reads.
         layers.UnionWith(await ctx.Content.GetMountLayersAsync(refresh.Ids, ct).ConfigureAwait(false));
         if (refresh.SettingsSites.Count > 0)
         {
@@ -1059,6 +1007,7 @@ internal static class DraftProjection
         var moved = new List<(DraftRouteRow Own, RouteRow Published, IReadOnlyList<RouteRow> Below)>();
         foreach (var (route, stored) in Moved(own, published))
         {
+            // Published descendant routes below a page are not cached; they come from storage.
             moved.Add((route, stored, await ctx.Content.GetDescendantRoutesAsync(entryId, site.Id, route.Locale, ct).ConfigureAwait(false)));
         }
         // A drafted descendant computes its own path (and its subtree's) from its parent's in the layer.
@@ -1174,6 +1123,7 @@ internal static class DraftProjection
         {
             return;
         }
+        // A layer's drafted entries are not cached; they come from storage.
         await ReprojectAsync(ctx, layerId, await ctx.Content.GetDraftedEntriesAsync(layerId, changedTypes.Distinct().ToList(), ct).ConfigureAwait(false), ct).ConfigureAwait(false);
     }
 
@@ -1192,6 +1142,7 @@ internal static class DraftProjection
                 mounts[locale] = path;
             }
         }
+        // Published routes below a mount and the layers drafting their entries are not cached; they come from storage.
         var below = mounts.Count == 0 ? [] : await ctx.Content.GetRoutesBelowMountAsync(site.Id, key, ct).ConfigureAwait(false);
         var drafted = below.Count == 0 ? [] : (await ctx.Content.GetDraftingLayersAsync([.. below.Select(r => r.EntryId).Distinct()], ct).ConfigureAwait(false))
             .Where(d => d.Layer == layerId).Select(d => d.Entry).ToHashSet();
@@ -1215,12 +1166,13 @@ internal static class DraftProjection
         {
             return derived;
         }
-        var layerMounts = (await ctx.Content.GetLayerMountsAsync([.. mounted.Select(r => r.AnchorKey!).Distinct()], ct).ConfigureAwait(false))
+        var layerMounts = (await ctx.DraftProjection.GetLayerMountsAsync(ctx, [.. mounted.Select(r => r.AnchorKey!).Distinct()], ct).ConfigureAwait(false))
             .Where(m => onlyLayer is null || m.LayerId == onlyLayer).ToList();
         if (layerMounts.Count == 0)
         {
             return derived;
         }
+        // Which layers draft an entry are not cached reads.
         var drafted = (await ctx.Content.GetDraftingLayersAsync([.. mounted.Select(r => r.EntryId).Distinct()], ct).ConfigureAwait(false)).ToLookup(d => d.Entry, d => d.Layer);
         var settings = new Dictionary<(string Site, string Key), Guid?>();
         foreach (var route in mounted)

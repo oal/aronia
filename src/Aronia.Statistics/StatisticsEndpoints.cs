@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
@@ -95,18 +96,26 @@ internal sealed class StatisticsEndpoints : IAroniaEndpoints
         {
             throw TooLarge();
         }
-        using var buffer = new MemoryStream();
-        var chunk = new byte[8192];
-        int read;
-        while ((read = await request.Body.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0)
+        const int chunkSize = 8192;
+        var chunk = ArrayPool<byte>.Shared.Rent(chunkSize);
+        try
         {
-            buffer.Write(chunk, 0, read);
-            if (buffer.Length > StatisticsEventJson.MaxBytes)
+            using var buffer = new MemoryStream(request.ContentLength is { } contentLength && contentLength > 0 ? (int)Math.Min(contentLength, StatisticsEventJson.MaxBytes) : 0);
+            int read;
+            while ((read = await request.Body.ReadAsync(chunk.AsMemory(0, chunkSize), ct).ConfigureAwait(false)) > 0)
             {
-                throw TooLarge();
+                buffer.Write(chunk, 0, read);
+                if (buffer.Length > StatisticsEventJson.MaxBytes)
+                {
+                    throw TooLarge();
+                }
             }
+            return buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
         }
-        return buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(chunk);
+        }
     }
 
     private static List<StatisticsEvent> Parse(ReadOnlyMemory<byte> body)

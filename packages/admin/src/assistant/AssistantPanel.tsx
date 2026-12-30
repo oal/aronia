@@ -12,7 +12,7 @@ import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Button as AriaButton, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { mayRun, useAccess, useApp, useSite, useWorkingIn, type ChangesetRecord } from "../app.js";
-import { dryRunOutdated } from "../api.js";
+import { confirmed, dryRun, dryRunOutdated } from "../confirmation.js";
 import { Icon } from "../components/icons.js";
 import { ProblemNotice, Loading } from "../components/Problem.js";
 import { refreshAfterChange } from "../components/refresh.js";
@@ -665,10 +665,9 @@ function NewConversationDialog({ changeset, onClose, onDone }: { changeset: stri
     try {
       for (let round = 0; round < 2; round++) {
         const current = round === 0 ? view : await api.call("changesets.get", { changeset });
-        let token: string | null = null;
-        await api.call("changesets.abandon", { changeset, version: current.version }, { dryRun: true, onConfirmToken: (tk) => (token = tk) });
+        const { token } = await dryRun(api, "changesets.abandon", { changeset, version: current.version });
         try {
-          await api.call("changesets.abandon", { changeset, version: current.version }, token ? { confirmToken: token } : {});
+          await api.call("changesets.abandon", { changeset, version: current.version }, confirmed(token));
           break;
         } catch (err) {
           if (round === 0 && dryRunOutdated(err)) continue;

@@ -131,7 +131,7 @@ internal static class Referenced
         string Next(SqliteParameter p)
         {
             parameters.Add(p);
-            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+            return Sql.ParameterName(parameters.Count);
         }
         var expression = whole ? (fields is null ? "d.doc" : DocumentCutSql.Expression("d", "d.type", fields, Next)) : Cut;
         var rows = db.List(

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -112,12 +113,13 @@ internal static class GraphQLEndpoint
         return false;
     }
 
+    private static readonly ConditionalWeakTable<ContentSchema, Lazy<byte[]>> SchemaBytes = [];
+
     /// <summary>The SDL the host serves, which is what the model build commits as <c>aronia.graphql</c>.</summary>
     public static async Task SchemaAsync(HttpContext context)
     {
         var view = context.RequestServices.GetRequiredService<SchemaRegistry>().View;
         QueryEndpoints.SetSchemaHeader(context, view);
-        var sdl = GraphQLSchema.From(view.ReadSchema).Sdl;
         var etag = $"\"{view.ReadSchema.Hash}\"";
         context.Response.Headers.ETag = etag;
         context.Response.Headers.CacheControl = "public, max-age=0, s-maxage=60";
@@ -127,7 +129,8 @@ internal static class GraphQLEndpoint
             return;
         }
         context.Response.ContentType = "application/graphql; charset=utf-8";
-        await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(sdl), context.RequestAborted).ConfigureAwait(false);
+        var bytes = SchemaBytes.GetValue(view.ReadSchema, static schema => new Lazy<byte[]>(() => Encoding.UTF8.GetBytes(GraphQLSchema.From(schema).Sdl))).Value;
+        await context.Response.Body.WriteAsync(bytes, context.RequestAborted).ConfigureAwait(false);
     }
 
     private static string? Query(HttpContext context, string name) =>

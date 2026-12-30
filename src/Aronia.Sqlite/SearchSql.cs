@@ -30,7 +30,7 @@ internal static class SearchSql
         public string Add(SqliteParameter parameter)
         {
             _all.Add(parameter);
-            return "$" + _all.Count.ToString(CultureInfo.InvariantCulture);
+            return Sql.ParameterName(_all.Count);
         }
 
         public SqliteParameter[] ToArray() => [.. _all];
@@ -55,31 +55,101 @@ internal static class SearchSql
         var after = query.After is { } position ? (position.Values[0] ?? "0", position.EntryId) : ((string, Guid)?)null;
         var documents = PreviewStack.Documents(query.Source);
         var cut = query.Cut;
-        var stamp = query.Snippet ? SearchSections.Stamp(query.Fields) : "";
-        return new DocumentPage([.. Best(hits, after).Take(query.Limit + 1).Select((h, n) =>
+        var pageHits = Best(hits, after).Take(query.Limit + 1).ToList();
+        if (pageHits.Count == 0)
         {
-            var parameters = new List<SqliteParameter> { Sql.Uuid(h.Entry), Sql.Text(h.Locale), Sql.Text(h.Site) };
-            string Next(SqliteParameter p)
+            return new DocumentPage([], null);
+        }
+        string?[] Key(int index) => [Sql.Id(pageHits[index].Entry), pageHits[index].Locale, pageHits[index].Site];
+        var parameters = new Parameters();
+        var keys = parameters.Add(Sql.TextRows(Enumerable.Range(0, pageHits.Count).Select(Key)));
+        var document = DocumentCutSql.Expression("d", "d.type", cut, p => parameters.Add(p));
+        var found = new Dictionary<long, DocumentHit>();
+        foreach (var (key, hit) in db.List(
+            $"""
+            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}, k.key
+            FROM json_each({keys}) k
+            CROSS JOIN {documents} d ON d.entry_id = k.value ->> 0 AND d.locale = k.value ->> 1 AND d.site_id IS (k.value ->> 2)
+            ORDER BY k.key
+            """, r => (Key: r.GetInt64(6), Hit: SqliteQueryStore.MapHit(r)), parameters.ToArray()))
+        {
+            found.TryAdd(key, hit);
+        }
+        var ranked = new DocumentHit[pageHits.Count];
+        for (var i = 0; i < pageHits.Count; i++)
+        {
+            ranked[i] = found[i] with { SortValues = [RankText(pageHits[i].Rank)] };
+        }
+        if (!query.Snippet)
+        {
+            return new DocumentPage(ranked, null);
+        }
+        // The hit past the page only says there is another: it needs no snippet.
+        var shown = Math.Min(pageHits.Count, query.Limit);
+        var stamp = SearchSections.Stamp(query.Fields);
+        var sources = new SnippetSource?[shown];
+        var keptIndexes = new List<int>();
+        for (var i = 0; i < shown; i++)
+        {
+            if (!pageHits[i].Drafted)
             {
-                parameters.Add(p);
-                return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+                keptIndexes.Add(i);
             }
-            var document = DocumentCutSql.Expression("d", "d.type", cut, Next);
-            var hit = db.List(
-                $"""
-                SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document} FROM {documents} d
-                WHERE d.entry_id = $1 AND d.locale = $2 AND d.site_id IS $3
-                """, SqliteQueryStore.MapHit, parameters.ToArray())[0] with { SortValues = [RankText(h.Rank)] };
-            // The hit past the page only says there is another: it needs no snippet.
-            if (!query.Snippet || n == query.Limit)
+        }
+        if (keptIndexes.Count > 0)
+        {
+            foreach (var (key, source) in db.List(
+                """
+                SELECT k.key, s.snippet_text, s.snippet_outline
+                FROM json_each($1) k
+                CROSS JOIN search_documents s ON s.entry_id = k.value ->> 0 AND s.locale = k.value ->> 1 AND coalesce(s.site_id, '') = coalesce(k.value ->> 2, '')
+                CROSS JOIN published_documents d ON coalesce(d.site_id, '') = coalesce(s.site_id, '') AND d.entry_id = s.entry_id AND d.locale = s.locale AND d.etag = s.snippet_etag
+                WHERE s.snippet_fields = $2
+                ORDER BY k.key
+                """, r => (Key: (int)r.GetInt64(0), Source: SnippetSource.Stored(r.GetString(1), r.GetString(2))),
+                Sql.TextRows(keptIndexes.Select(Key)), Sql.Text(stamp)))
             {
-                return hit;
+                sources[keptIndexes[key]] ??= source;
             }
-            var source = (h.Drafted ? null : Kept(db, h, stamp)) ?? SearchSections.SourceOf(cut is null ? hit.DocumentJson : db.List(
-                $"SELECT d.doc FROM {documents} d WHERE d.entry_id = $1 AND d.locale = $2 AND d.site_id IS $3", r => r.GetString(0),
-                Sql.Uuid(h.Entry), Sql.Text(h.Locale), Sql.Text(h.Site))[0], query.Fields, hit.Type);
-            return hit with { Snippet = terms.Excerpt(source.Text, 30, 12), SnippetSource = source };
-        })], null);
+        }
+        var fallbackIndexes = new List<int>();
+        for (var i = 0; i < shown; i++)
+        {
+            if (sources[i] is null)
+            {
+                fallbackIndexes.Add(i);
+            }
+        }
+        if (fallbackIndexes.Count > 0)
+        {
+            Dictionary<int, string>? raw = null;
+            if (cut is not null)
+            {
+                raw = [];
+                foreach (var (key, doc) in db.List(
+                    $"""
+                    SELECT k.key, d.doc
+                    FROM json_each($1) k
+                    CROSS JOIN {documents} d ON d.entry_id = k.value ->> 0 AND d.locale = k.value ->> 1 AND d.site_id IS (k.value ->> 2)
+                    ORDER BY k.key
+                    """, r => (Key: (int)r.GetInt64(0), Doc: r.GetString(1)), Sql.TextRows(fallbackIndexes.Select(Key))))
+                {
+                    raw.TryAdd(key, doc);
+                }
+            }
+            for (var i = 0; i < fallbackIndexes.Count; i++)
+            {
+                var index = fallbackIndexes[i];
+                var hit = ranked[index];
+                sources[index] = SearchSections.SourceOf(cut is null ? hit.DocumentJson : raw![i], query.Fields, hit.Type);
+            }
+        }
+        for (var i = 0; i < shown; i++)
+        {
+            var source = sources[i]!;
+            ranked[i] = ranked[i] with { Snippet = terms.Excerpt(source.Text, 30, 12), SnippetSource = source };
+        }
+        return new DocumentPage(ranked, null);
     }
 
     /// <summary>
@@ -124,7 +194,7 @@ internal static class SearchSql
             r =>
             {
                 var type = r.GetString(3);
-                using var parsed = JsonDocument.Parse(r.GetString(4), SearchSections.Stored);
+                using var parsed = JsonDocument.Parse(r.GetBytes(4), SearchSections.Stored);
                 if (parsed.RootElement.ValueKind != JsonValueKind.Object)
                 {
                     return null;
@@ -276,13 +346,13 @@ internal static class SearchSql
     {
         var configs = new Dictionary<string, string>(StringComparer.Ordinal);
         var stamp = SearchSections.Stamp(fields);
-        (string Vector, string? Words, SnippetSource Source) Read(string locale, string type, string documentJson)
+        (string Vector, string? Words, SnippetSource Source) Read(string locale, string type, byte[] document)
         {
             if (!configs.TryGetValue(locale, out var config))
             {
                 configs[locale] = config = Config(db, locale);
             }
-            using var parsed = JsonDocument.Parse(documentJson, SearchSections.Stored);
+            using var parsed = JsonDocument.Parse(document, SearchSections.Stored);
             var text = SearchTexts.Collect(parsed.RootElement, fields, type);
             var (vector, words) = Vectors(text, config);
             return (vector, words, text.Source);
@@ -290,7 +360,7 @@ internal static class SearchSql
         foreach (var id in ids)
         {
             foreach (var (site, locale, type, visibility, document, etag) in db.List("SELECT site_id, locale, type, visibility, doc, etag FROM published_documents WHERE entry_id = $1",
-                r => (r.GetText(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5)), Sql.Uuid(id)))
+                r => (r.GetText(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetBytes(4), r.GetString(5)), Sql.Uuid(id)))
             {
                 var read = Read(locale, type, document);
                 db.Execute(
@@ -304,7 +374,7 @@ internal static class SearchSql
                     Sql.Text(read.Source.Text), Sql.Text(read.Source.OutlineJson()), Sql.Text(etag), Sql.Text(stamp));
             }
             foreach (var (layer, site, locale, type, document) in db.List("SELECT layer_id, site_id, locale, type, doc FROM draft_documents WHERE entry_id = $1 AND NOT tombstone",
-                r => (r.GetString(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetString(4)), Sql.Uuid(id)))
+                r => (r.GetString(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetBytes(4)), Sql.Uuid(id)))
             {
                 if (!configs.TryGetValue(locale, out var config))
                 {

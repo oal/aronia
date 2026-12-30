@@ -15,8 +15,9 @@
   operation's input shape: bind it from the catalog. `Host/` is the HTTP side (`Connection`, `OperationCaller`,
   credentials), `Plans/` the YAML reader and writer, plan files and export, `Mcp/` the stdio MCP server, `Skill/` the
   skill and the CLI reference generators.
-- `Plans/PlanMerge.cs` and `Plans/PlanImages.cs` order every `export --into` step before merging values, then merge
-  each entry's and image's visibility, fields and blob once through the writer list in that order. A `set` step keeps
+- `Plans/PlanOrder.cs` orders every `export --into` step and `Plans/PlanShells.cs` builds its step shells before
+  `Plans/PlanMerge.cs` and `Plans/PlanImages.cs` merge each entry's and image's visibility, fields and blob once through
+  the writer list in that order. A `set` step keeps
   its place (only a set step about an image that only `$asset` values make moves after its first maker), and
   `PlanExport` leaves blob downloads to that merge. Resolve a step's references through `Target` and `IdOfKey` (as the
   reference walk in `PlanMerge` does), never by comparing text: `{ $key: "asset:<hash>" }` names an image. Markdown
