@@ -186,6 +186,12 @@ public sealed class PlanValuesTests
     [InlineData("""{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111" }""",
         """{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111", "anchor": null, "query": null }""", true)]
     [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "kind": "external", "href": "https://example.com/a", "anchor": null }""", false)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "kind": "external", "href": "https://example.com/a", "anchor": "" }""", false)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "kind": "external", "href": "https://example.com/a", "anchor": "#" }""", false)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "kind": "external", "href": "https://example.com/a", "query": "" }""", false)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "kind": "external", "href": "https://example.com/a", "query": "?" }""", false)]
+    [InlineData("""{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111" }""",
+        """{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111", "anchor": "#", "query": "" }""", true)]
     public void A_link_field_plan_value_stays_only_where_apply_takes_it(string stored, string before, bool stays)
     {
         var written = Exported(stored, before, Field("link"));
@@ -225,6 +231,11 @@ public sealed class PlanValuesTests
     [InlineData("""{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111" }""", """{ "title": null }""", false)]
     [InlineData("""{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111" }""", """{ "anchor": null }""", false)]
     [InlineData("""{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111" }""", """{ "url": null }""", true)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "anchor": "" }""", false)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "anchor": "#" }""", false)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "query": "" }""", false)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "query": "?" }""", false)]
+    [InlineData("""{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111" }""", """{ "anchor": "#", "query": "" }""", true)]
     public void A_rich_text_link_with_a_null_or_wrong_value_stays_only_where_apply_takes_it(string stored, string change, bool stays)
     {
         var storedAttrs = JsonNode.Parse(stored)!.AsObject();

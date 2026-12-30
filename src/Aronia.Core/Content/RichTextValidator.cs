@@ -619,6 +619,7 @@ public static class RichTextValidator
     private static readonly string[] TextKeys = ["type", "text", "marks"];
     private static readonly string[] MarkKeys = ["type"];
     private static readonly string[] LinkMarkKeys = ["type", "attrs"];
+
     private static void CheckKeys(string fieldKey, Pointer path, JsonObject obj, string[] allowed, string[]? listed = null)
     {
         for (var i = 0; i < obj.Count; i++)

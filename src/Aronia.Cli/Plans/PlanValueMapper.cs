@@ -423,13 +423,14 @@ internal sealed class PlanValueMapper
             {
                 continue;
             }
+            if (fromPlan && LinkRules.Refuses(richText, kind, name, value))
+            {
+                // Comparing ignores a null and an empty text, so what the host refuses becomes a number, which no stored link has.
+                result[name] = 0;
+                continue;
+            }
             if (value is null)
             {
-                // Comparing ignores a null, so one the host refuses becomes a number, which no stored link has.
-                if (fromPlan && LinkRules.RefusesNull(richText, kind, name))
-                {
-                    result[name] = 0;
-                }
                 continue;
             }
             var expanded = name == "ref" && fromPlan && value is JsonObject referenceObject && Text(referenceObject["id"]) is not null

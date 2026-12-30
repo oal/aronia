@@ -30,7 +30,19 @@ internal static class LinkRules
         _ => false,
     };
 
-    /// <summary>Whether a write refuses null for <paramref name="name"/>: only a link field's anchor and query may be null.</summary>
-    public static bool RefusesNull(bool richText, string? kind, string name) =>
-        richText || kind != "internal" || name is not ("anchor" or "query");
+    /// <summary>
+    /// Whether a write refuses the link for having <paramref name="name"/> at all, or for its null: only a link field's
+    /// anchor and query may be null.
+    /// </summary>
+    public static bool Refuses(bool richText, string? kind, string name, JsonNode? value)
+    {
+        var keys = (richText, kind) switch
+        {
+            (true, "external") => RichTextExternalKeys,
+            (true, _) => RichTextInternalKeys,
+            (false, "external") => FieldExternalKeys,
+            (false, _) => FieldInternalKeys,
+        };
+        return !keys.Contains(name, StringComparer.Ordinal) || (value is null && (richText || name is not ("anchor" or "query")));
+    }
 }
