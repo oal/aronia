@@ -495,7 +495,7 @@ describe("an edit on the page that isn't saved, or not yet", () => {
     await waitFor(() => expect(cms.heading(ID)).toBe("Mine now"));
   });
 
-  it("ends an open edit when the lease turns out to be someone else's, putting the field back as a cancel does", async () => {
+  it("ends an open edit when the lease turns out to be someone else's, once the person leaves the text, which stays, not saved", async () => {
     let answer: (body: Json) => void = () => undefined;
     const { iframe, fake } = await start(new Cms(), { leaseAnswer: new Promise<Json>((resolve) => (answer = resolve)) });
     await offered(iframe);
@@ -503,12 +503,16 @@ describe("an edit on the page that isn't saved, or not yet", () => {
     fromSite(iframe, edit("input", "Hello there"));
     await waitFor(() => expect(title()).toBe("Hello there"));
     answer({ entry: ID, locale: "en", changeset: null, held: false, lease: kari, takenOver: false, renewAfter: 30 });
+    await screen.findByTestId("lease-other");
+    // Only the text being written is still offered: what is typed there next isn't lost either.
+    await waitFor(() => expect(sent(iframe, "aronia:fields").at(-1)!.editable).toMatchObject([{ path: "heading" }]));
+    fromSite(iframe, edit("input", "Hello there, all"));
+    fromSite(iframe, edit("commit", "Hello there, all"));
     await waitFor(() => expect(sent(iframe, "aronia:fields").at(-1)!.editable).toEqual([]));
-    await waitFor(() => expect(sent(iframe, "aronia:patch").at(-1)).toMatchObject({ previous: "Hello there", value: "Hello" }));
-    expect(title()).toBe("Hello");
-    fromSite(iframe, edit("cancel", "Hello there"));
+    expect(title()).toBe("Hello there, all");
+    await waitFor(() => expect(fake.calls.filter((c) => c.path.endsWith("/checkpoints")).at(-1)?.body).toMatchObject({ set: { heading: "Hello there, all" } }));
     await new Promise((r) => setTimeout(r, 1300));
-    expect(writes(fake).every((u) => (u.body as { set?: { heading?: string } }).set?.heading !== "Hello there")).toBe(true);
+    expect(writes(fake).every((u) => (u.body as { set?: { heading?: string } }).set?.heading === undefined)).toBe(true);
   });
 });
 

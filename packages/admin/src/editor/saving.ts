@@ -52,7 +52,7 @@ export class FormSaving {
     }
     const { model, session } = this.form;
     const locale = type.localized ? session.target.locale : null;
-    const own = new EditorSession(this.api, { entry: entry.id, locale, changeset: session.target.changeset }, entry, { ...sessionOptions(model, type), me: session.me, ...(session.lostNote ? { lostNote: session.lostNote } : {}), ...(session.takes ? { takes: session.takes } : {}), addsLocale: true });
+    const own = new EditorSession(this.api, { entry: entry.id, locale, changeset: session.target.changeset }, entry, { ...sessionOptions(model, type), me: session.me, ...(session.lostNote ? { lostNote: session.lostNote } : {}), ...(session.takenNote ? { takenNote: session.takenNote } : {}), ...(session.takes ? { takes: session.takes } : {}), addsLocale: true });
     const form: PictureForm = { session: own, model, type, path, entered: false };
     this.pictures.set(entry.id, form);
     this.follow(own);
@@ -116,6 +116,11 @@ export class FormSaving {
   /** As the page is hidden or going away (`EditorSession.flushLeaving`). */
   async flushLeaving(): Promise<void> {
     await Promise.all(this.sessions.map((s) => s.flushLeaving()));
+  }
+
+  /** As the page goes away for good (`EditorSession.lastWords`). */
+  lastWords(): void {
+    for (const s of this.sessions) s.lastWords();
   }
 
   async saved(): Promise<boolean> {

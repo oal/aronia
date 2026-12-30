@@ -57,6 +57,7 @@ export function usePageEdits({ session, model, type, target, readOnly, readOnlyF
   const pageLocale = type.localized ? target.locale : null;
   const list = onPageFields(model, type, session.values, editorRegistry(), {
     readOnly,
+    goesOn: session.goesOn,
     readOnlyFields,
     label: (owner, field) => fieldLabel(model, owner, field, builtInLabel(t)),
   });
@@ -90,12 +91,13 @@ export function usePageEdits({ session, model, type, target, readOnly, readOnlyF
     open.current = null;
     setEditing(false);
     session.closePlace();
+    session.leaveField();
     onEnd?.();
     void session.flush();
   });
   const onEdit = useLatest((edit: PageEdit, active: boolean) => {
     const def = defs.current.get(edit.path);
-    if (!def || readOnly) return;
+    if (!def) return;
     const current = textOf(session.valueAt(edit.path));
     const setText = (value: string) => {
       // As the text editor does: an emptied nullable field is null.
@@ -142,14 +144,14 @@ export function usePageEdits({ session, model, type, target, readOnly, readOnlyF
         return;
     }
   });
-  // The open edit's field was taken away while it was open (a lease answered for someone else, a permission gone, the
-  // field no longer offered): the edit ends here, since the page's own cancel would now be refused, and the field goes
+  // The open edit's field was taken away while it was open (a permission gone, the field no longer offered; one open as
+  // someone else takes over stays offered until the edit ends): the edit ends here, since the page's own cancel would now be refused, and the field goes
   // back to what it held when the edit started, as a cancel does (only while it still holds what the page set last).
   // A layout effect, so it runs before the session's passive `setReadOnly(true)` would refuse the revert.
   const listPaths = useMemo(() => new Set((JSON.parse(listKey) as [string][]).map(([path]) => path)), [listKey]);
   useLayoutEffect(() => {
     const state = open.current;
-    if (state === null || (!readOnly && listPaths.has(state.path))) return;
+    if (state === null || listPaths.has(state.path)) return;
     const current = textOf(session.valueAt(state.path));
     const start = textOf(session.placeOrigin);
     if (state.last !== null && !session.placeMoved && current === state.last && current !== start) {
@@ -157,7 +159,7 @@ export function usePageEdits({ session, model, type, target, readOnly, readOnlyF
       set(state.path, start.length === 0 && state.nullable ? null : start);
     }
     endEdit();
-  }, [readOnly, listPaths, session, channel, target.entry, pageLocale, set, endEdit]);
+  }, [listPaths, session, channel, target.entry, pageLocale, set, endEdit]);
   return { fields, onEdit, endEdit, editing };
 }
 

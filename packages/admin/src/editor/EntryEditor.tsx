@@ -49,6 +49,7 @@ import { HistoryPanel } from "./History.js";
 import { EarlierVersion } from "./versions/EarlierVersion.js";
 import { useEarlier } from "./versions/useEarlier.js";
 import { holderName, othersLeases, useLease, type LeaseState } from "./lease.js";
+import { fieldPathAt, LeaseNotice, useLastWords, useLeased } from "./TakenOver.js";
 import { AddLocaleDialog, LocaleItems, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
 import type { CaretPlace } from "./caretPlace.js";
 import { REVEAL_EVENT } from "./lists.js";
@@ -520,7 +521,7 @@ function Editor({
   const readChangeset = useReadChangeset();
   const frame = useEditorFrame();
   const { channel, announce, setChrome, drawer, away } = frame;
-  const [session] = useState(() => new EditorSession(api, target, initial, { ...sessionOptions(model, type), opened: true, takes: async (changeset, id) => takesEntry(await readChangeset(changeset), id, id === target.entry ? working.chosen.current : null), me: auth.info?.user.id ?? null, lostNote: t("conflict.lostNote") }));
+  const [session] = useState(() => new EditorSession(api, target, initial, { ...sessionOptions(model, type), opened: true, takes: async (changeset, id) => takesEntry(await readChangeset(changeset), id, id === target.entry ? working.chosen.current : null), me: auth.info?.user.id ?? null, lostNote: t("conflict.lostNote"), takenNote: t("lease.words.note") }));
   const [saving] = useState(() => new FormSaving(api, { session, model, type }));
   useSyncExternalStore(saving.subscribe, saving.getVersion, saving.getVersion);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
@@ -547,7 +548,7 @@ function Editor({
   // Who else edits is known without asking for the lease: the entry's reads say so.
   const otherLeases = othersLeases(session.sys.leases, target, me?.user.id ?? null, adminClient);
   const holder = me === null ? undefined : otherLeases.find((l) => l.locale === target.locale);
-  const lease: LeaseState = own.status === "pending" && canWrite && holder ? { status: "other", holder } : own;
+  const known: LeaseState = own.status === "pending" && canWrite && holder ? { status: "other", holder } : own;
   // What was typed is written as the person stops editing, and who edits now is read.
   const { forget } = own;
   const edited = useRef(false);
@@ -571,24 +572,17 @@ function Editor({
       still = false;
     };
   }, [editing, session, forget]);
-  const readOnly = !canWrite || lease.status === "other" || lease.status === "takenOver" || handing;
+  // (A form made in the picker is over this one, with a lease of its own.)
+  const { readOnly, lease, takeOver: take } = useLeased(session, { ...known, check: own.check, takeOver: own.takeOver }, !canWrite || handing, (at) => (at.closest(".create-form") === null ? fieldPathAt(at) : null));
   const [checkpointOpen, setCheckpointOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const { site: chosenSite, scope, sites } = useSite();
 
-  useEffect(() => session.setReadOnly(readOnly), [session, readOnly]);
   useEffect(() => () => saving.close(), [saving]);
 
-  // Written at once when the tab is hidden (switching away, closing): the timer may not get its second.
-  useEffect(() => {
-    const onHide = () => {
-      if (document.visibilityState === "hidden") void saving.flushLeaving();
-    };
-    document.addEventListener("visibilitychange", onHide);
-    return () => document.removeEventListener("visibilitychange", onHide);
-  }, [saving]);
+  useLastWords(saving);
 
   // Read again now and then: another editor's saved changes show (an answer older than what the form has is ignored). A
   // save that didn't arrive is tried again, then and when the connection comes back.
@@ -612,7 +606,6 @@ function Editor({
   // the form read the draft again (what is typed is kept and rebased, as for a colleague's changes).
   useAssistantLink(away !== null ? null : { entry: target.entry, type: type.key, locale: target.locale, changeset: target.changeset }, () => void reread());
   // Taking over (or back): the other person may have written meanwhile, so the form reads the draft again first.
-  const { takeOver: take } = own;
   const takeOver = useCallback(() => {
     setTookOver(true);
     return take().then(reread);
@@ -620,10 +613,6 @@ function Editor({
   useEffect(() => {
     if (tookOver && own.status === "mine") void reread();
   }, [tookOver, own.status, reread]);
-  // What was refused because someone else had the lease goes again once it is the person's.
-  useEffect(() => {
-    if (own.status === "mine" && session.heldAt().some((h) => h.refusal.reason === "draftLeased")) void reread().then(() => session.retryHeld());
-  }, [own.status, session, reread]);
 
   // A write refused because the changeset no longer takes edits: the form goes on in the shared draft with what isn't saved.
   const { carried, carrying, dismiss: dismissCarried } = useCarryOn(saving, session, target, initial, onCarried);
@@ -1238,7 +1227,7 @@ function Editor({
     [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, address, title, focusFromPreview, follow, offered, editFromPage, endPageEdit, onRegion, onShown, pointValues, needs, readOnly],
   );
   const covered = earlier.version !== null;
-  const tools = useMemo(() => hasRichText(model, type), [model, type]) && mode !== "browse" && !readOnly && !covered;
+  const tools = useMemo(() => hasRichText(model, type), [model, type]) && mode !== "browse" && (!readOnly || session.goesOn !== null) && !covered;
   useLayoutEffect(() => setChrome({ stage: ownStage, mode, modes, pane, covered, tools, trouble }), [setChrome, ownStage, mode, modes, pane, covered, tools, trouble]);
 
   const holders = otherLeases.map((l, i) => ({ key: `${l.actor.id}|${l.actor.client ?? ""}|${i}`, name: holderName(l, t, adminClient), agent: throughAgent(l.actor, adminClient) }));
@@ -1342,9 +1331,6 @@ function Editor({
     else frame.openTab("problems");
   };
 
-  // Someone else has the entry: a field open over the page says so itself.
-  const heldBy = lease.status === "other" || lease.status === "takenOver" ? t("surface.heldBy", { name: lease.holder ? holderName(lease.holder, t, adminClient) : t("lease.someone") }) : null;
-
   return (
     <FormContext.Provider value={form}>
       {createPortal(<h1 className={formOnStage && ownStage === "form" ? "editor-title" : "visually-hidden"}>{away?.path ?? title}</h1>, frame.heading)}
@@ -1405,7 +1391,7 @@ function Editor({
           {createPortal(
             <>
               {elsewhere !== null ? <OtherEntryNote region={elsewhere} changeset={target.changeset} onEdit={() => editThere(elsewhere)} onClose={() => setElsewhere(null)} /> : null}
-              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried ?? came} carrying={carrying} mayWrite={canWrite} onDismissFrom={carried === null ? () => setCame(null) : dismissCarried} />
+              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried ?? came} carrying={carrying} covered={field !== null} mayWrite={canWrite} onDismissFrom={carried === null ? () => setCame(null) : dismissCarried} />
               {target.changeset === null ? <SentNotes work={sentWork} target={target} title={title} canWrite={canWrite} /> : <><ApprovalSays changeset={target.changeset} /><ApprovalNote changeset={target.changeset} canWrite={canWrite} onTakeBack={canWrite && !readOnly && mayRun(access.data, "changesets.removeEntry") ? () => leaveField(() => onTakeBack({ changeset: target.changeset!, entry: target.entry, title, neverLive: neverPublished({ sys }), saved: () => saving.saved(), handOver: () => saving.handOver() })) : null} /></>}
             </>,
             frame.strip,
@@ -1431,7 +1417,8 @@ function Editor({
           type={type}
           target={target}
           channel={channel}
-          why={heldBy}
+          why={null}
+          notice={<LeaseNotice lease={lease} form={{ session, model, type }} onTakeOver={() => void takeOver()} testId="field-surface-lease" />}
           control={surface}
           onWiden={(path) => setOpenField((open) => (open === null ? null : { ...open, path }))}
           onFields={() => goToField(field.path)}

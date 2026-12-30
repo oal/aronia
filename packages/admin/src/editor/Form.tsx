@@ -9,7 +9,7 @@ import { useI18n, type I18n } from "../i18n/i18n.js";
 import { canonical, isObject, isRichText } from "../model/diff.js";
 import { emptyValue, fieldDescription, fieldLabel, fieldPlaceholder, groupLabel, sections, type FieldDef, type FieldOwner } from "../model/form.js";
 import { fieldVisibilityLabel } from "../model/visibility.js";
-import { bothOf, same as alike, sidesOf, type Held } from "../model/patch.js";
+import { bothOf, isWithin, same as alike, sidesOf, type Held } from "../model/patch.js";
 import { FormContext, RowIds, sameFieldOwner, sameFormShared, useForm, useFormValueAt, type FormContextValue } from "./context.js";
 import { ConflictReferences, JsonReadOnly, ValuePreview } from "./fields.js";
 import { rightsFor, writes } from "../model/rights.js";
@@ -123,7 +123,7 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   const value = raw ?? emptyValue(field);
   const isTop = depth === 0 && path === field.key;
   const why = whyReadOnly(field, isTop, ctx.readOnlyFields, t) ?? (registered === undefined ? t("form.noEditor") : null);
-  const readOnly = ctx.readOnly || why !== null;
+  const readOnly = (ctx.readOnly && !(ctx.goesOn !== null && isWithin(path, ctx.goesOn))) || why !== null;
   const warnings = ctx.warningsAt(path);
   const conflict = ctx.conflictAt(path);
   const held = ctx.heldAt(path);
@@ -157,7 +157,7 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
     if (patchable) syncPage?.(path, shownText);
   }, [patchable, syncPage, path, shownText]);
   // What is inside a field that can't be written can't be either: its rows say so, and mark nothing as required.
-  const inside = useMemo(() => (readOnly && !ctx.readOnly ? { ...ctx, readOnly: true } : ctx), [ctx, readOnly]);
+  const inside = useMemo(() => (readOnly === ctx.readOnly ? ctx : { ...ctx, readOnly }), [ctx, readOnly]);
   const control = (
     <Editor
       field={field}

@@ -2,8 +2,7 @@
 // else's edits here, conflicts, and what isn't saved. At the top of the form, what is
 // always so of the entry: that it can only be read, or that its site has no preview.
 import { useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
-import { throughAgent, useAdminClient, useApp, useSite } from "../app.js";
+import { useAdminClient, useApp, useSite } from "../app.js";
 import { Icon } from "../components/icons.js";
 import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -12,6 +11,7 @@ import { siteLabelOf } from "../model/site.js";
 import type { CameFrom, ClosedBy } from "../model/keptText.js";
 import { holderName, type LeaseState } from "./lease.js";
 import { UnsavedNotice } from "./leave.js";
+import { isElsewhere, LeaseNotice, saysWhatWaits } from "./TakenOver.js";
 import { MarkersNotice } from "./markers.js";
 import type { FocusRequest } from "./preview/link.js";
 import type { FormSaving } from "./saving.js";
@@ -26,6 +26,7 @@ export function StripNotices({
   type,
   from,
   carrying = false,
+  covered = false,
   mayWrite = true,
   onDismissFrom,
 }: {
@@ -39,6 +40,8 @@ export function StripNotices({
   from: Carried | null;
   /** It is on its way there: nothing the person has to fix. */
   carrying?: boolean;
+  /** A field open over the page says who has the lease too. */
+  covered?: boolean;
   /** Whether the person may write this draft at all. */
   mayWrite?: boolean;
   onDismissFrom: () => void;
@@ -46,41 +49,15 @@ export function StripNotices({
   const i18n = useI18n();
   const { t } = i18n;
   const adminClient = useAdminClient();
-  const agent = lease.holder ? throughAgent(lease.holder.actor, adminClient) : false;
   const name = lease.holder ? holderName(lease.holder, t, adminClient) : t("lease.someone");
   // (What it says is about the shared draft: for text that went on elsewhere, the ordinary notices say it.)
-  const waits: CarriedWaits = from === null || SAYS[from.from.by] !== undefined || !saving.unsaved ? null : !mayWrite ? { for: "right" } : lease.status === "other" || lease.status === "takenOver" ? { for: "lease", name } : null;
+  const waits: CarriedWaits = from === null || SAYS[from.from.by] !== undefined || !saving.unsaved ? null : !mayWrite ? { for: "right" } : isElsewhere(lease) && lease.status !== "free" ? { for: "lease", name } : null;
   // Refused for what the note on the text already says.
-  const told = waits !== null && session.conflictList().length === 0 && session.heldAt().every((h) => h.refusal.reason === (waits.for === "right" ? "missingPermission" : "draftLeased"));
+  const told = (from === null && saysWhatWaits(lease, session)) || waits !== null && session.conflictList().length === 0 && session.heldAt().every((h) => h.refusal.reason === (waits.for === "right" ? "missingPermission" : "draftLeased"));
   const leasedBy = session.warnings.filter((w) => w.code === "leasedBy");
   return (
     <>
-      {lease.status === "other" && lease.holder ? (
-        <EditorNote
-          agent={agent}
-          testId="lease-other"
-          title={t("lease.other.title", { name })}
-          text={t("lease.other.text")}
-          action={
-            <Button variant="primary" size="sm" onPress={onTakeOver}>
-              {t("lease.takeOver")}
-            </Button>
-          }
-        />
-      ) : null}
-      {lease.status === "takenOver" ? (
-        <EditorNote
-          agent={agent}
-          testId="lease-taken"
-          title={t("lease.taken.title", { name })}
-          text={t("lease.taken.text")}
-          action={
-            <Button variant="primary" size="sm" onPress={onTakeOver}>
-              {t("lease.takeBack")}
-            </Button>
-          }
-        />
-      ) : null}
+      <LeaseNotice lease={lease} form={{ session, model, type }} onTakeOver={onTakeOver} quiet={covered} />
       {leasedBy.length > 0 && lease.status === "mine" ? (
         <Notice tone="warning" testId="leased-by">
           {leasedBy.map((w, i) => (
@@ -207,29 +184,3 @@ export function OtherEntryNote({ region, changeset, onEdit, onClose }: { region:
     </div>
   );
 }
-
-/**
- * A note above the form about someone else's work here (their lease, taken over): a person's as an attention notice;
- * an agent's neutral, its spark and name carrying it (13, Look and layout).
- */
-function EditorNote({ agent, title, text, action, testId }: { agent: boolean; title: string; text: string; action: ReactNode; testId: string }) {
-  if (!agent) {
-    return (
-      <Notice tone="warning" role="alert" testId={testId} title={title}>
-        <p>{text}</p>
-        <div className="buttons">{action}</div>
-      </Notice>
-    );
-  }
-  return (
-    <div className="editor-note" role="alert" data-testid={testId}>
-      <Icon name="spark" className="agent-spark" />
-      <div className="editor-note-text">
-        <p className="editor-note-title">{title}</p>
-        <p>{text}</p>
-      </div>
-      {action}
-    </div>
-  );
-}
-

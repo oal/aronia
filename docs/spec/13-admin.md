@@ -404,8 +404,8 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 
 ### Saving
 
-- **Autosave.** A change is written about a second after typing stops, and at once when the person leaves the field, goes elsewhere or
-  hides the tab. Each write has only the paths that changed, the draft revision the form last saw and
+- **Autosave.** A change is written a second after typing stops, at the latest after five, and at once when the person leaves the field,
+  goes elsewhere or hides the tab. Each write has only the paths that changed, the draft revision the form last saw and
   an idempotency key, so a retry writes once. A save that didn't arrive is tried again every 30 seconds while the tab is visible, and when the
   connection comes back. The bar says Saving, Saved or Not saved, and a note says when there is no connection. Leaving with something unsaved asks first.
 - **Concurrent changes.** Every unsent change remembers the value it was based on. Whenever the form takes a newer draft, the change is kept
@@ -506,27 +506,27 @@ Who may read an entry ([09](09-security.md#visibility-m20)) is in the drawer's D
 
 ## Edit leases
 
-An **edit lease** on the parts a person edits tells others who is editing
+An **edit lease** tells others who is editing
 ([03](03-content-model.md#the-shared-draft-the-everyday-flow)).
 
-- **What it covers:** an entry's variant and its invariant part, in one layer (the shared draft or a changeset's drafts), stored in
-  `draft_leases` ([05](05-storage.md)).
+- **What it covers:** an entry's variant and its invariant part, in one layer (the shared draft or a changeset's drafts).
 - **Holding:** `drafts.lease` takes it when editing starts ([Modes](#modes)) and renews it every 30 seconds while the tab is visible. It
-  lapses 2 minutes after the last renewal, and `drafts.releaseLease` gives it up. Closing one of several tabs with the same form doesn't release it.
-- **Seeing:** `entries.get`, `entries.find` and the tree carry an entry's live leases, so all of them show who is editing.
-- **An editor doesn't type under someone else's lease without saying so.** The form is read-only, with **Take over**. A takeover is an event
-  (`draft.leaseTakenOver`), and the previous holder's form says so and turns read-only until they take it back. After either, the form reads
-  the draft again.
+  lapses 2 minutes after the last renewal. `drafts.releaseLease` gives it up, unless another tab has the form.
+- **Seeing:** `entries.get`, `entries.find` and the tree carry live leases.
+- **Someone else's lease makes the form read-only**, with who has it and **Take over**, also in a field open over the page. A takeover is an event
+  (`draft.leaseTakenOver`). The previous holder's form learns of it from its next renewal, write or read.
+- **No word is lost to a takeover.** The field the person is writing in takes text until they leave it. It isn't sent: it is
+  held there as not saved, with **Copy**, and put in the history (`drafts.checkpoint`). Only taking the lease back sends it.
 - **Writing under someone else's lease** gives other writers, agents and the CLI included, a `leasedBy` warning naming the holder. With
   `Aronia:Leases:Blocking` it is `refused`/`draftLeased` instead, dry runs included.
 
-Leases are advisory. Real-time co-editing comes later ([Later](#later)).
+Leases are advisory.
 
 - **The holder** is the actor and, for an agent, its client. A person's tabs, sessions and CLI share one lease, and an agent acting for them is a
   holder of its own, so the person's open form warns it.
 - **Live** means unexpired and in a layer that can still be written: the shared draft, or a changeset that is open, in review or approved.
 - **Writes that meet leases** are draft saves, discards and forks into a changeset. A write to a variant meets the leases on that
-  variant. A write to the invariant part meets every lease on the entry in the layer. Plans and content migrations count, since they are an actor's edits.
+  variant. A write to the invariant part meets every lease on the entry in the layer. Plans and content migrations count.
 - **Not counted:** publishing, unpublishing, deleting, restoring and moving, checkpoints, schema actions, an entry made in the same
   operation, Aronia itself, and environment sync.
 - **An agent's lease** defaults to the layer its writes go to ([06](06-api.md#concurrency-and-idempotency)). `drafts.releaseLease` never makes that changeset.

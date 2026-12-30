@@ -1027,6 +1027,14 @@ export class EditBuffer {
     this.sendAgain((h) => path === undefined || isWithin(pathOf(h.change), path));
   }
 
+  /** Whether the draft as read has every one of these changes in it. (Of a move it can't be told.) */
+  isIn(changes: readonly Change[], fields: JsonObject): boolean {
+    return changes.every((change) => {
+      if (change.kind !== "op") return same(getAt(fields, change.path, this.shape) ?? null, change.value ?? null);
+      return !isMove(change) && (getAt(fields, pathOf(change), this.shape) !== undefined) === (change.op.op === "insert");
+    });
+  }
+
   /** Drops held changes (those at or inside `path`, or all): the form shows the saved values there. */
   discardHeld(path?: string): void {
     const shown = this.local();

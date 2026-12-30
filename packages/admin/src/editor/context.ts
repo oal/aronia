@@ -57,6 +57,8 @@ export interface FormContextValue {
   sharedHint: boolean;
   /** Nothing can be written (someone else's lease, no permission). */
   readOnly: boolean;
+  /** The field that still takes text though the form is read-only: someone else took over while the person was writing in it. */
+  goesOn: string | null;
   /** Fields whose permission the actor lacks (access.mine's readOnlyFields), read-only. */
   readOnlyFields: ReadonlySet<string>;
   /** The value at a path, as the form shows it, read live from the session (a nested editor that writes its value whole reads its own). */
@@ -155,6 +157,7 @@ export function sameFormShared(a: FormContextValue, b: FormContextValue): boolea
     a.localized === b.localized &&
     a.sharedHint === b.sharedHint &&
     a.readOnly === b.readOnly &&
+    a.goesOn === b.goesOn &&
     sameSet(a.readOnlyFields, b.readOnlyFields) &&
     a.slugAuto === b.slugAuto &&
     a.services === b.services &&

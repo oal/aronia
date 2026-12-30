@@ -258,7 +258,7 @@ export function unsavedText(session: EditorSession, model: FormModel, type: Type
 const noForms: readonly OpenForm[] = [];
 
 /** Copies what forms hold that isn't saved, and says so; without the clipboard it shows the text to copy by hand. */
-function useCopyUnsaved(forms: readonly OpenForm[]): { copy: () => Promise<void>; feedback: ReactNode; warning: ReactNode } {
+export function useCopyUnsaved(forms: readonly OpenForm[]): { copy: () => Promise<void>; feedback: ReactNode; warning: ReactNode } {
   const { t } = useI18n();
   const id = useId();
   const [copied, setCopied] = useState<"no" | "yes" | "manual">("no");
@@ -431,7 +431,7 @@ export function pathLabel(model: FormModel, type: TypeDef, values: JsonObject, s
 }
 
 /** A conflict that has no field row to show on: an item removed (by you or by them), or a place that went. */
-function looseConflict(c: ConflictView): boolean {
+export function looseConflict(c: ConflictView): boolean {
   return c.gone === true || c.op !== undefined || c.path.endsWith("]");
 }
 
