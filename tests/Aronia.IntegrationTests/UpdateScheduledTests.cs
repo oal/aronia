@@ -1337,4 +1337,28 @@ public sealed class UpdateScheduledTests
             .Where(w => (string?)w!["code"] == "localeLeftOut").Select(w => (string)w!["message"]!).ToList();
         Assert.DoesNotContain("old text", Assert.Single(unpublished), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task A_caller_who_may_not_read_is_told_that_shared_drafts_were_left_out_without_naming_them()
+    {
+        await using var host = await Hosts.StartAsync();
+        var article = await PublishedArticleAsync(host);
+        var changeset = await Cs.CreateAsync(host, "English");
+        (await Cs.PatchAsync(host, article, changeset, new JsonObject { ["heading"] = "Scheduled en" }, "en")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, article, null, new JsonObject { ["heading"] = "Shared en" }, "en")).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, article, null, new JsonObject { ["heading"] = "Shared nb" }, "nb")).Expect(HttpStatusCode.OK);
+        var token = await host.ExecuteAsync(new CreateToken { Name = "Writer", Kind = "service", Scopes = ["content:write", "content:publish"], Roles = ["editor"] });
+        using var writer = host.CreateAuthoringClient(token.Secret);
+
+        // Once with something taken in, once with only the unreadable draft left.
+        foreach (var updated in new[] { true, false })
+        {
+            var result = (await writer.PostJson($"changesets/{changeset}/update-scheduled")).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal(updated, (bool)result["updated"]!);
+            var warning = Assert.Single(result["warnings"]!.AsArray())!;
+            Assert.Equal("localeLeftOut", (string?)warning["code"]);
+            Assert.Equal("Shared drafts you may not read were left out.", (string?)warning["message"]);
+        }
+    }
 }

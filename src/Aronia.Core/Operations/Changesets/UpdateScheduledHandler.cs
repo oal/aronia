@@ -76,9 +76,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
         if (plan.Entries.Count == 0)
         {
             var warnings = new List<WriteWarning>(plan.Warnings);
-            if (plan.Withheld)
-                warnings.Add(new WriteWarning("nothingToTake", null, "Nothing was taken in. Shared drafts you may not read were left out."));
-            else if (warnings.Count == 0)
+            if (warnings.Count == 0)
                 warnings.Add(new WriteWarning("nothingToTake", null, "No shared draft has changes to take in."));
             return new ChangesetUpdateScheduledResult
             {
@@ -227,17 +225,14 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
 
     private sealed record EntryTakes(Guid EntryId, LoadedEntry Loaded, IReadOnlyList<PartTake> Parts);
 
-    private sealed record TakePlan(List<EntryTakes> Entries, List<ConflictInfo> Conflicts, List<WriteWarning> Warnings)
-    {
-        /// <summary>Whether a shared draft was left out that the actor may not read, so no warning names it.</summary>
-        public bool Withheld { get; init; }
-    }
+    private sealed record TakePlan(List<EntryTakes> Entries, List<ConflictInfo> Conflicts, List<WriteWarning> Warnings);
 
     /// <summary>Overlays differing shared draft fields (shared wins), for the changeset's drafted parts or named locales; existing conflict markers refuse.</summary>
     private static async ValueTask<TakePlan> PlanTakesAsync(OperationContext ctx, IReadOnlyDictionary<Guid, LoadedEntry> loaded, IReadOnlyList<Guid> selected,
         IReadOnlyList<ChangeRow> changes, IReadOnlyList<string>? locales, bool entriesNamed, CancellationToken ct)
     {
         var plan = new TakePlan([], [], []);
+        var withheld = false;
         var selectedEntries = selected.Order().Select(id => loaded[id]).ToList();
         if (locales is not null && !entriesNamed && selectedEntries.Count > 0)
         {
@@ -290,7 +285,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                             [new ProblemError($"/entries/{id}", "badInput", "The changeset takes the entry down")]);
                     }
                     if (!MayShow(ctx, entry))
-                        plan = plan with { Withheld = true };
+                        withheld = true;
                     else
                         plan.Warnings.Add(new WriteWarning("takenDownLeftOut", null,
                             $"The changeset takes the entry '{id}' down, so its shared draft for '{PartName(part)}' was left out."));
@@ -301,7 +296,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 {
                     if (!MayShow(ctx, entry))
                     {
-                        plan = plan with { Withheld = true };
+                        withheld = true;
                     }
                     else
                     {
@@ -353,6 +348,8 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 plan.Entries.Add(new EntryTakes(id, entry, takes));
             }
         }
+        if (withheld)
+            plan.Warnings.Add(new WriteWarning("localeLeftOut", null, "Shared drafts you may not read were left out."));
         return plan;
     }
 

@@ -730,7 +730,7 @@ relations.
   (`{ changeset, warnings }` for a schedule; the publish result's `warnings`).
 - **Updating what is scheduled.** `changesets.updateScheduled` takes the shared drafts' changes into a scheduled
   changeset and keeps its time, in one transaction. Where both changed a field, the shared draft's value wins, and the
-  changeset's old draft is kept as a checkpoint. An unresolved conflict in either draft refuses the update. It takes in the parts the changeset has drafts
+  changeset's old draft is kept as a checkpoint. A field put back to its published value stays changed in the changeset. An unresolved conflict in either draft refuses the update. It takes in the parts the changeset has drafts
   of, or those `locales` names. A differing part it leaves out gives a warning, because the changeset publishes without
   that change. A part the changeset unpublishes is skipped with a warning, and refused when the caller asked for it.
   The actor becomes the scheduler, so they need the rights scheduling asks to the whole changeset, and confirm it the
@@ -777,7 +777,7 @@ relations.
   (`revisionMismatch`). When two scheduled changesets change the same entry, the first to publish changes that entry's
   published base version, so the second fails when due with `approvalStale` instead of publishing under its old
   approval; unschedule it, approve it as it now is and publish it (or schedule it again).
-- **Draft documents** are written by every draft write: every draft write projects the entry in its layer, a
+- **Draft documents.** Every draft write projects the entry in its layer, a
   publish reprojects every layer with a draft of the entry, and unpublish or delete changes write tombstones. The shared
   drafts' layer id is the nil UUID. A draft document has the published document's shape, with `sys.status` of the
   layer's view and `sys.version`/`publishedAt` null for a part never published. Draft routes are recomputed for
