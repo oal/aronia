@@ -5,7 +5,7 @@
   version. After a change to the starter model, regenerate its committed `aronia.schema.json` and `web/src/aronia.gen.ts`
   (build a generated project, or `aronia codegen --manifest … --out …`; `CodegenTests` and the E2E fail while they are
   stale), and rewrite its skill with `ARONIA_E2E_UPDATE=1 scripts/e2e-template.sh`.
-- npm package changes that the starter uses need the template E2E, which the batch's full gate runs (the sample front end uses the workspace packages,
+- npm package changes that the starter uses need the template E2E, which nightly runs (the sample front end uses the workspace packages,
   the starter the packed tarballs).
 - The Razor starter is in the template's `AroniaStarter.Cms` (`App.razor`, `Layouts`, `Templates`, `wwwroot`; left out of the other front ends).
   `ARONIA_E2E_TPL_ONLY=razor scripts/e2e-template.sh` proves it alone, in about a minute.
