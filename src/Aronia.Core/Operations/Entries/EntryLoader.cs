@@ -90,20 +90,23 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
         get
         {
             var published = BaseData();
-            var current = Draft is null ? published : Drafts.Overlay(published, Draft.Data, Draft.ChangedFields);
+            if (Draft is not null)
+            {
+                Drafts.OverlayInPlace(published, Draft.Data, Draft.ChangedFields);
+            }
             foreach (var (key, value) in DraftFallback ?? [])
             {
                 if ((Draft is null || !Draft.ChangedFields.Contains(key)) && (Base is null || !Base.Data.ContainsKey(key)))
                 {
-                    current[key] = value?.DeepClone();
+                    published[key] = value?.DeepClone();
                 }
             }
-            return current;
+            return published;
         }
     }
 
     /// <summary>The authoring view of this part: <see cref="RawCurrent"/> in its shape.</summary>
-    public JsonObject CurrentFields => Schema.Upgrade(RawCurrent);
+    public JsonObject CurrentFields => Schema.UpgradeTaking(RawCurrent);
 
     /// <summary>The draft's changed fields that the running schema doesn't know; they are carried, never dropped.</summary>
     public IEnumerable<string> UnknownChangedFields => Draft?.ChangedFields.Where(f => Schema.Type.FindField(f) is null) ?? [];
@@ -213,16 +216,30 @@ internal sealed record LoadedEntry(EntryRow Entry, ContentTypeSchema Type, PartS
         var combined = Invariant.RawCurrent;
         if (Type.HasVariants)
         {
-            foreach (var (key, value) in Variant(locale)?.RawCurrent ?? Type.Variant.CreateDefaults())
+            // The variant's values are freshly built by RawCurrent (or CreateDefaults): removing each from it detaches
+            // the node, so the values move over without being copied.
+            var variant = Variant(locale)?.RawCurrent ?? Type.Variant.CreateDefaults();
+            if (variant.Count > 0)
             {
-                combined[key] = value?.DeepClone();
+                var keys = new string[variant.Count];
+                var index = 0;
+                foreach (var (key, _) in variant)
+                {
+                    keys[index++] = key;
+                }
+                foreach (var key in keys)
+                {
+                    var value = variant[key];
+                    variant.Remove(key);
+                    combined[key] = value;
+                }
             }
         }
         return combined;
     }
 
     /// <summary>The authoring view in a locale, in the type's shape.</summary>
-    public JsonObject CurrentFields(string? locale) => Type.Upgrade(RawCurrent(locale));
+    public JsonObject CurrentFields(string? locale) => Type.UpgradeTaking(RawCurrent(locale));
 
     /// <summary>The revision of a read in a locale: the newest of the parts it combines.</summary>
     public long Revision(string? locale) => PartsFor(locale).Max(p => p.ViewRevision);

@@ -48,8 +48,8 @@ internal static class DocumentAssembly
 
     private static Values MergeValues(ContentTypeSchema type, JsonObject raw, bool draft)
     {
-        var upgraded = type.Upgrade(raw);
         var carriesUnknown = raw.Any(p => type.IsUnknownKey(p.Key));
+        var upgraded = type.UpgradeTaking(raw);
         var fields = carriesUnknown ? type.Invariant.Carry(upgraded, raw)
             : draft ? (JsonObject)upgraded.DeepClone()
             : upgraded;

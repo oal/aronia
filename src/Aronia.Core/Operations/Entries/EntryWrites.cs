@@ -473,8 +473,9 @@ internal static class EntryWrites
         }
         var schema = part.Schema;
         var fields = schema.Upgrade(view);
-        var snapshot = schema.Carry(fields, part.RawCurrent);
         var changed = schema.ChangedFields(fields, part.BaseFields);
+        schema.CarryInto(fields, part.RawCurrent);
+        var snapshot = fields;
         changed.AddRange(part.UnknownChangedFields.Where(f => !changed.Contains(f)));
         var entryId = part.Part.EntryId;
         var layer = part.Layer;
