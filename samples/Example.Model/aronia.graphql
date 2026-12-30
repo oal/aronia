@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:029d881ca0bf81ea97defec122d3c6f0c4276f013ab52d1df070eee9966ea64f). The model build writes it; don't edit it by hand.
+# manifest (sha256:eaf909a08df9cc1c5bbeb0ad115b09ce5e938c304e01a56e42ffc58826f8e473). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -235,6 +235,18 @@ type ImagePresets {
   thumb: String
 }
 
+"Components of the interface IFormInput."
+union FormInput = FormCheckboxInput | FormChoiceInput | FormDateInput | FormEmailInput | FormLongTextInput | FormMultipleChoiceInput | FormNumberInput | FormPhoneInput | FormRichTextInput | FormShortTextInput
+
+"Entries of the interface IPage: Article, DocPage, LandingPage, NewsPage."
+interface Page implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  slug: String
+  heading: String
+}
+
 "Components of the interface ISection."
 union Section = Hero | Quote
 
@@ -285,7 +297,7 @@ type SeoMeta {
 }
 
 "Article: the page type 'article'."
-type Article implements Entry {
+type Article implements Entry & Page {
   id: ID!
   locale: String
   sys: Sys!
@@ -394,7 +406,7 @@ type AuthorConnection {
 }
 
 "DocPage: the page type 'docPage'."
-type DocPage implements Entry {
+type DocPage implements Entry & Page {
   id: ID!
   locale: String
   sys: Sys!
@@ -454,6 +466,159 @@ type FactBox {
   facts: [Fact!]!
   source: FactSource
   note: RichText
+}
+
+"FormEntry: the entry type 'form'."
+type Form implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  title: String
+  inputs: [FormInput!]!
+  submitText: String
+  successMessage: String
+  successPage: Page
+  retentionDays: Int
+}
+
+input FormWhere {
+  and: [FormWhere!]
+  or: [FormWhere!]
+  not: FormWhere
+  id: EntryIdFilter
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum FormSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'form' entries."
+type FormConnection {
+  nodes: [Form!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"CheckboxInput: the component type 'formCheckboxInput'."
+type FormCheckboxInput {
+  key: String
+  label: String
+  helpText: String
+  required: Boolean
+  name: String
+}
+
+"ChoiceInput: the component type 'formChoiceInput'."
+type FormChoiceInput {
+  key: String
+  label: String
+  helpText: String
+  required: Boolean
+  name: String
+  options: [FormOption!]!
+}
+
+"DateInput: the component type 'formDateInput'."
+type FormDateInput {
+  key: String
+  label: String
+  helpText: String
+  required: Boolean
+  name: String
+  min: Date
+  max: Date
+}
+
+"EmailInput: the component type 'formEmailInput'."
+type FormEmailInput {
+  key: String
+  label: String
+  helpText: String
+  required: Boolean
+  name: String
+}
+
+"LongTextInput: the component type 'formLongTextInput'."
+type FormLongTextInput {
+  key: String
+  label: String
+  helpText: String
+  required: Boolean
+  name: String
+  minLength: Int
+  maxLength: Int
+}
+
+"MultipleChoiceInput: the component type 'formMultipleChoiceInput'."
+type FormMultipleChoiceInput {
+  key: String
+  label: String
+  helpText: String
+  required: Boolean
+  name: String
+  options: [FormOption!]!
+  minChoices: Int
+  maxChoices: Int
+}
+
+"NumberInput: the component type 'formNumberInput'."
+type FormNumberInput {
+  key: String
+  label: String
+  helpText: String
+  required: Boolean
+  name: String
+  min: Float
+  max: Float
+}
+
+"FormOption: the component type 'formOption'."
+type FormOption {
+  key: String
+  label: String
+}
+
+"PhoneInput: the component type 'formPhoneInput'."
+type FormPhoneInput {
+  key: String
+  label: String
+  helpText: String
+  required: Boolean
+  name: String
+}
+
+"RichTextInput: the component type 'formRichTextInput'."
+type FormRichTextInput {
+  key: String
+  text: RichText
+}
+
+"ShortTextInput: the component type 'formShortTextInput'."
+type FormShortTextInput {
+  key: String
+  label: String
+  helpText: String
+  required: Boolean
+  name: String
+  minLength: Int
+  maxLength: Int
 }
 
 "Hero: the component type 'hero'."
@@ -517,7 +682,7 @@ type ImageConnection {
 }
 
 "LandingPage: the page type 'landingPage'."
-type LandingPage implements Entry {
+type LandingPage implements Entry & Page {
   id: ID!
   locale: String
   sys: Sys!
@@ -525,6 +690,7 @@ type LandingPage implements Entry {
   heading: String
   summary: String
   body: RichText
+  form: Form
 }
 
 input LandingPageWhere {
@@ -580,7 +746,7 @@ type MenuItem {
 }
 
 "NewsPage: the page type 'newsPage'."
-type NewsPage implements Entry {
+type NewsPage implements Entry & Page {
   id: ID!
   locale: String
   sys: Sys!
@@ -734,6 +900,7 @@ enum EntryType {
   article
   author
   docPage
+  form
   image
   landingPage
   menu
@@ -887,6 +1054,8 @@ type Query {
   docPages(site: String, locale: String, where: DocPageWhere, sort: [DocPageSort!], first: Int, after: String): DocPageConnection
   "How many of the 'docPage' entries a listing with the same where has for each value of a field, the largest counts first."
   docPageCounts(site: String, locale: String, by: DocPageCountBy!, where: DocPageWhere, first: Int): ValueCounts
+  "A listing of 'form' entries, filtered, sorted and paged."
+  forms(site: String, locale: String, where: FormWhere, sort: [FormSort!], first: Int, after: String): FormConnection
   "A listing of 'image' entries, filtered, sorted and paged."
   images(site: String, locale: String, where: ImageWhere, sort: [ImageSort!], first: Int, after: String): ImageConnection
   "A listing of 'landingPage' entries, filtered, sorted and paged."

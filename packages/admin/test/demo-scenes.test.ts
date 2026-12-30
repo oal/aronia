@@ -295,6 +295,35 @@ describe("the demonstration's scenes", () => {
     expect((await ask(host, "GET", `/entries/${ids.about}?locale=en`))["sys"]).toMatchObject({ status: "published" });
   });
 
+  it("answers the Forms scene, and works its inbox offline", async () => {
+    expect(sceneOf("?scene=forms")).toEqual({ world: "library", path: "/forms" });
+    const host = libraryWorld();
+    expect((await ask(host, "GET", "/access"))["operations"]).toEqual(expect.arrayContaining(["forms.list", "forms.listSubmissions", "forms.setHandled", "forms.setRecipients"]));
+    const list = await ask(host, "GET", "/forms");
+    const form = (list["items"] as Body[]).find((item) => item["title"] === "Contact us")!;
+    const formId = String(form["id"]);
+    const inbox = await ask(host, "GET", `/forms/${formId}/submissions?spam=false&handled=false`);
+    const first = (inbox["items"] as Body[])[0]!;
+    const submissionId = String(first["id"]);
+    const read = await ask(host, "GET", `/forms/${formId}/submissions/${submissionId}`);
+    expect((read["answers"] as Body[]).map((a) => a["label"])).toContain("Message");
+    await ask(host, "POST", `/forms/${formId}/submissions/handled`, { submissions: [submissionId], handled: true });
+    expect(((await ask(host, "GET", `/forms/${formId}/submissions?handled=true`))["items"] as Body[]).map((row) => row["id"])).toContain(submissionId);
+    const spam = ((await ask(host, "GET", `/forms/${formId}/submissions?spam=true`))["items"] as Body[])[0]!;
+    await ask(host, "POST", `/forms/${formId}/submissions/spam`, { submissions: [spam["id"] as string], spam: false });
+    expect((await ask(host, "GET", `/forms/${formId}/submissions?spam=true`))["items"]).toEqual([]);
+    await ask(host, "PUT", `/forms/${formId}/recipients`, { recipients: ["inbox@example.com"] });
+    expect((await ask(host, "GET", `/forms/${formId}/recipients`))["recipients"]).toEqual(["inbox@example.com"]);
+    await ask(host, "POST", `/forms/${formId}/submissions/delete?dryRun=true`, { submissions: [submissionId] });
+    const dry = await host({ method: "POST", path: `${BASE}/forms/${formId}/submissions/delete?dryRun=true`, body: { submissions: [submissionId] }, authorization: null, idempotencyKey: null, file: null, confirmToken: null });
+    expect(dry?.status).toBe(200);
+    const token = "headers" in dry! ? dry.headers?.["aronia-confirm-token"] : null;
+    const real = await host({ method: "POST", path: `${BASE}/forms/${formId}/submissions/delete`, body: { submissions: [submissionId] }, authorization: null, idempotencyKey: null, file: null, confirmToken: token ?? null });
+    expect(real?.status).toBe(200);
+    const entry = await ask(host, "GET", `/entries/${formId}?locale=en`);
+    expect((entry["fields"] as Body)["title"]).toBe("Contact us");
+  });
+
   it("shows the seeded media as the starter blog's real photos", async () => {
     const items = (await ask(libraryWorld(), "GET", "/entries?type=image"))["items"] as Body[];
     expect(items.find((i) => i["id"] === assetIds.blossom)).toMatchObject({ title: "Snow on a mountain ridge under moving clouds", asset: { name: "lake.jpg" } });

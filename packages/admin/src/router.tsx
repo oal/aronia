@@ -1,4 +1,4 @@
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, redirect, retainSearchParams, type RouterHistory } from "@tanstack/react-router";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, Outlet, redirect, retainSearchParams, type RouterHistory } from "@tanstack/react-router";
 import { Suspense, useEffect, useState } from "react";
 import { PageError } from "./components/PageError.js";
 import { Loading } from "./components/Problem.js";
@@ -9,6 +9,7 @@ import { readCompareSearch, type CompareSearch } from "./pages/compare/search.js
 import { useI18n } from "./i18n/i18n.js";
 import { lazyPage } from "./lazyPage.js";
 import { readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, type MissingSearch, type PagesSearch, type PeriodSearch, type SearchesSearch } from "./model/statistics.js";
+import { readInboxSearch, type InboxSearch } from "./model/forms.js";
 import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
 import { ContentLayout, useContentModel, useSharedTypes, useSiteLocale } from "./pages/content/ContentLayout.js";
 import { ContentTree, readContentSearch, type ContentSearch } from "./pages/content/ContentTree.js";
@@ -205,6 +206,79 @@ const assets = createRoute({
   },
 });
 
+/** The Forms section loads when first opened (its own chunks): the forms, a form's inbox, its spam and its recipients. */
+const FormsListPage = lazyPage(() => import("./pages/forms/FormsList.js").then((m) => ({ default: m.FormsListPage })));
+const FormLayout = lazyPage(() => import("./pages/forms/FormPage.js").then((m) => ({ default: m.FormLayout })));
+const FormInboxTab = lazyPage(() => import("./pages/forms/FormPage.js").then((m) => ({ default: m.FormInboxTab })));
+const FormSpamTab = lazyPage(() => import("./pages/forms/FormPage.js").then((m) => ({ default: m.FormSpamTab })));
+const FormRecipientsTab = lazyPage(() => import("./pages/forms/FormPage.js").then((m) => ({ default: m.FormRecipientsTab })));
+
+const forms = createRoute({ getParentRoute: () => root, path: "/forms", component: () => <Outlet /> });
+
+const formsIndex = createRoute({
+  getParentRoute: () => forms,
+  path: "/",
+  component: () => (
+    <Suspense fallback={<EditorLoading />}>
+      <FormsListPage />
+    </Suspense>
+  ),
+});
+
+const form = createRoute({
+  getParentRoute: () => forms,
+  path: "/$form",
+  component: function FormRoute() {
+    const { form: formId } = form.useParams();
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <FormLayout formId={formId} />
+      </Suspense>
+    );
+  },
+});
+
+const formInbox = createRoute({
+  getParentRoute: () => form,
+  path: "/",
+  validateSearch: (search: Record<string, unknown>): InboxSearch => readInboxSearch(search),
+  component: function FormInboxRoute() {
+    const { form: formId } = form.useParams();
+    const search = formInbox.useSearch();
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <FormInboxTab formId={formId} search={search} />
+      </Suspense>
+    );
+  },
+});
+
+const formSpam = createRoute({
+  getParentRoute: () => form,
+  path: "/spam",
+  component: function FormSpamRoute() {
+    const { form: formId } = form.useParams();
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <FormSpamTab formId={formId} />
+      </Suspense>
+    );
+  },
+});
+
+const formRecipients = createRoute({
+  getParentRoute: () => form,
+  path: "/recipients",
+  component: function FormRecipientsRoute() {
+    const { form: formId } = form.useParams();
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <FormRecipientsTab formId={formId} />
+      </Suspense>
+    );
+  },
+});
+
 /** The Statistics section loads when first opened (its own chunk). Every tab keeps the period (`?days=`) in its address. */
 const StatisticsLayout = lazyPage(() => import("./pages/statistics/Statistics.js").then((m) => ({ default: m.StatisticsLayout })));
 const ToDoPage = lazyPage(() => import("./pages/statistics/ToDo.js").then((m) => ({ default: m.ToDoPage })));
@@ -370,7 +444,7 @@ const connections = createRoute({ getParentRoute: () => settings, path: "/connec
 
 const siteSettings = createRoute({ getParentRoute: () => settings, path: "/sites", component: SiteSettings });
 
-const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people, system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, forms.addChildren([formsIndex, form.addChildren([formInbox, formSpam, formRecipients])]), statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people, system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {

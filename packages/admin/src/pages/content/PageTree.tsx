@@ -860,6 +860,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
         title={titleOf(pendingNode)}
         changeset={scope.changeset}
         page
+        type={pendingNode?.type ?? null}
         onClose={() => setPending(null)}
         onDone={(action, result) => {
           // The next row, the one before it or the page above, for when the deleted one is gone.

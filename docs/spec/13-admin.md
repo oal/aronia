@@ -43,7 +43,7 @@ Sections, actions and fields the person may not use are hidden or disabled, from
 | **Today** | [What needs the person now](#today), with the number of reviews that wait for them |
 | **Assistant** | [The assistant](#the-assistant-m22), only on a host that has one and for a person who may use it |
 
-Its foot, under every tab, has [Statistics](#statistics), [People](#people) and [System](#system), each only for those who have it,
+Its foot, under every tab, has [Forms](#forms), [Statistics](#statistics), [People](#people) and [System](#system), each only for those who have it,
 and the person's menu with [Settings](#settings) and Sign out.
 
 - **Beside the page from 1180 px, over it below that.** Over the page it is closed on every load, and the page behind it is `inert`.
@@ -958,6 +958,19 @@ the dry run answers.
   moves past from the dry run's answer, and skips with that confirm token; Forget… (only for a handler no longer
   declared) runs `handlers.forget`.
 
+## Forms
+
+Only on a host with the optional [forms package](10-platform.md#forms), which the admin sees by `forms.list` being among `access.mine`'s operations.
+
+- **The section** (`/admin/forms`) lists each form with how many submissions are not handled yet, how many it has and how many are in spam, or says counts are not shown with the person's access. A form opens in the ordinary editor from the list. A deleted form stays listed under the title its latest submission kept.
+- **The inbox** (`/admin/forms/{form}`) lists one form's submissions across languages, newest first: the time received, language, state, who handled it, when it is deleted and a short id. It opens on unhandled submissions (`handled: false`); a filter shows handled ones or all. One submission opens to read every answer with its label.
+- **Handling** takes a row out of the unhandled list and offers **Undo**. **Deleting** runs the dry run, says how many it will delete, and sends the dry run's confirm token. If a colleague handled or deleted it meanwhile, the page says so and refreshes rather than showing an error.
+- **Spam** is a folder of its own with **Not spam**, which sends its email and event then, also days later.
+- **Recipients** are read and changed here (`forms.getRecipients`, `forms.setRecipients`), never in the form's entry editor, since they aren't content.
+- **Access** comes from `forms.list`'s `access`: `none` closes the inbox and says that whoever runs the host adds `forms.readSubmissions` to a role in the configuration; `locales` reads the person's languages only and offers neither export nor recipients; `whole` reads all three. Exporting is a CSV file of the form's answers, downloaded with the session's token.
+- **Answers are strangers' text**: drawn as text, never as HTML, an address in them is never a link, long text and many lines wrap, and no answer goes in the address, browser storage, a log or the assistant's context.
+- **Deleting a form** that has submissions says how many there are and that they stay readable in this section until their time is out, from `forms.list`.
+
 ## Statistics
 
 Only on a host with the optional [statistics module](10-platform.md#statistics), which the admin sees by `statistics.findings` being among `access.mine`'s
@@ -1087,34 +1100,14 @@ WCAG 2.2 AA, in English and Norwegian, light and dark.
 
 ## Build and test
 
-- `packages/admin` is private, built by `Aronia.Admin`'s own build and embedded, never committed ([AGENTS.md](../../AGENTS.md)). Its files are served under `/admin/static/`, and every other `/admin/…` address is the
-  router's.
 - The page is configured through the `aronia-config` meta tag (the shipped languages and the assistant). Each site's preview address is `sites.list`'s. The admin's origin in a preview link is the page's
   own, which the host confirms to the site from `Aronia:Admin:Origin` or its issuer.
-- Heavy parts load when first opened ([above](#pages-that-load-when-opened)), and the script that every page waits for holds none of them.
 - **The tests hold three things** that a review wouldn't notice: every string is in every language, every component has stories that pass axe, and the editor session keeps its promises ([Saving](#saving)) against a
   second writer in random orders.
-- What only a browser can show (focus, contrast, the preview in its frame, two people at once) is checked by `scripts/e2e-admin.sh`.
 
 ## New operations and model attributes
 
 What the admin needed beyond the operations that were there. Each is an ordinary catalog operation, so the CLI and MCP have it too, or a model attribute.
-
-| What | Purpose |
-|---|---|
-| `[Display]` (types, fields, computed values, enum members), `[Hidden]`, `[ReadOnly]`, `[MultiLine]`, `[Format]`, `.resx` labels | Labels, help, grouping and hints in the manifest ([04](04-schema.md#editor-and-query-metadata)) |
-| `sites.list`, `sites.tree` | The sites, and a site's tree in a layer, drafts included |
-| `redirects.list`, `redirects.check` | A site's redirects, and where an address leads ([06](06-api.md#redirects)) |
-| `entries.search` | Full-text search over drafts and published content in a layer, filtered by what the actor can read |
-| `entries.find` additions | Sorting, status, locale, `editedBy` and media-type filters; rows with status, locales, last edit and leases |
-| `entries.duplicate`, `entries.diff`, `entries.events` | Duplicate an entry; diff two versions; an entry's events |
-| `drafts.list`, `drafts.discard` | An entry's drafts across layers; discard one |
-| `drafts.lease`, `drafts.releaseLease` | Edit leases ([Edit leases](#edit-leases)) |
-| `changesets.addEntry` `move` | Fork the shared draft into a changeset and discard it, in one transaction |
-| `changesets.list` additions | Kind, owner and author filters; `awaitingMyReview` |
-| `uploads.file` | A blob's file, or a transform within the unsigned policy, for unpublished assets |
-| `access.mine` | The actor's effective permissions ([Permissions in the admin](#permissions-in-the-admin)) |
-| `users.setPreferences`, `users.invite` `language` | The person's language; an invitation's language |
 
 - **`awaitingMyReview`** asks the approve gate's own rules, and leaves out changesets the caller wrote to, whether four-eyes is on or not.
 - **Duplicating** copies every part as the layer has it into a new draft, validated like any new entry and never published. The copy goes right after the original. A page's slug is the first of `{slug}-copy`,
@@ -1137,6 +1130,5 @@ The first cut keeps room for these; none of them is in it.
   i18n, the tokens and a few components) and one React shared through an import map, whose hash the host adds to the
   CSP; that is an ADR of its own when it is built. The assistant (M22) doesn't wait for it: its UI is the admin's own.
   Extensions are code deployed with the host, never written in the admin.
-- More UI languages, cropping per preset, asset folders, and real-time co-editing on top of
-  patches (a CRDT per rich-text field while a session is open; TipTap's Yjs binding is the likely path; open question 1
+- More UI languages, cropping per preset, asset folders, and real-time co-editing on top of patches (open question 1
   in [12](12-roadmap.md#open-questions)).

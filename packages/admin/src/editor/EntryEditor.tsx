@@ -1564,6 +1564,7 @@ function Editor({
         title={title}
         changeset={target.changeset}
         page={type.hasRoute}
+        type={type.key}
         onClose={() => setEntryAction(null)}
         onDone={(action, result, into) => {
           announce(t("content.action.done", { title }));

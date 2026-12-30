@@ -13,6 +13,7 @@ import { captureDryRun, confirmed } from "../../confirmation.js";
 import { Button, Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { RecentUse } from "../statistics/WorthALook.js";
+import { FormDeleteNote } from "../forms/FormDeleteNote.js";
 import type { PlainKey } from "../../i18n/types.js";
 
 export type EntryAction = "unpublish" | "delete" | "restore" | "duplicate";
@@ -59,6 +60,7 @@ export function EntryActionDialog({
   title,
   changeset,
   page = false,
+  type = null,
   onClose,
   onDone,
 }: {
@@ -70,6 +72,8 @@ export function EntryActionDialog({
   changeset: string | null;
   /** Whether the entry is a page (the title says "this page" rather than "this entry"). */
   page?: boolean;
+  /** The entry's type key: a form's deletion also says how many submissions it has and that they stay readable. */
+  type?: string | null;
   onClose: () => void;
   /** After the real call: the result (a duplicate's new entry is `result.entry`), and the changeset it went into. */
   onDone: (action: EntryAction, result: Result, changeset: string | null) => void;
@@ -156,6 +160,7 @@ export function EntryActionDialog({
                   <strong>{title}</strong>
                 </p>
                 <p>{t(TEXTS[action])}</p>
+                {action === "delete" && type === "form" ? <FormDeleteNote entry={entry} /> : null}
                 {dry?.into.joins ? (
                   <Notice tone="warning" testId="joins-sent">
                     <p>{t("content.action.joinsSent", { changeset: changesetTitle(dry.into.joins, i18n) })}</p>

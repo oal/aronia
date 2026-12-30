@@ -285,6 +285,7 @@ export function TypeList({ model, type, search }: { model: FormModel; type: Type
         title={restoring?.title ?? ""}
         changeset={changeset}
         page={type.kind === "page"}
+        type={type.key}
         onClose={() => setRestoring(null)}
         onDone={() => void query.refetch()}
       />

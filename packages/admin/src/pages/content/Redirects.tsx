@@ -334,6 +334,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
         entry={acting?.id ?? ""}
         title={acting?.from ?? ""}
         changeset={changeset}
+        type={type.key}
         onClose={() => setActing(null)}
         onDone={() => {
           if (acting?.id === made?.id) setMade(null);
