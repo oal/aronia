@@ -55,20 +55,25 @@ export function useReferenceTitles(values: readonly JsonValue[], changeset: stri
     return [...found].sort();
   }, [values]);
   const references = useQueries({ queries: ids.map((entry) => entryTitleQuery(api, entry, changeset)) });
-  // Two sites can have one path: an address that two of the entries have tells them apart no more than a title does.
-  const seen = new Set<string>();
-  const shared = new Set<string>();
-  for (const { data } of references) {
-    if (!data?.url) continue;
-    if (seen.has(data.url)) shared.add(data.url);
-    seen.add(data.url);
-  }
-  return new Map(
-    ids.flatMap((entry, i): [string, EntryTitle | null][] => {
-      const data = references[i]?.data;
-      if (data === undefined && references[i]?.isError) return [[entry, { title: null, type: null, url: null, failed: true }]];
-      if (data === undefined) return [];
-      return [[entry, data?.url && shared.has(data.url) ? { ...data, url: null } : data]];
-    }),
-  );
+  // The results' values, so the map stays the same object while nothing was read anew (a review page re-renders
+  // on every keystroke in its comment, and the entry cards are memoised on it).
+  const dataKey = references.map(({ data, isError }) => (isError ? "!" : data === undefined ? "-" : JSON.stringify(data))).join("\u0001");
+  return useMemo(() => {
+    // Two sites can have one path: an address that two of the entries have tells them apart no more than a title does.
+    const seen = new Set<string>();
+    const shared = new Set<string>();
+    for (const { data } of references) {
+      if (!data?.url) continue;
+      if (seen.has(data.url)) shared.add(data.url);
+      seen.add(data.url);
+    }
+    return new Map(
+      ids.flatMap((entry, i): [string, EntryTitle | null][] => {
+        const data = references[i]?.data;
+        if (data === undefined && references[i]?.isError) return [[entry, { title: null, type: null, url: null, failed: true }]];
+        if (data === undefined) return [];
+        return [[entry, data?.url && shared.has(data.url) ? { ...data, url: null } : data]];
+      }),
+    );
+  }, [ids, dataKey]);
 }
