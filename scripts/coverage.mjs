@@ -146,6 +146,10 @@ export function partial(suites, asked) {
   const parts = [notRun.length ? `not run: ${notRun.join(", ")}` : "", empty.length ? `gave no data: ${empty.join(", ")}` : ""].filter(Boolean);
   return parts.length ? `Partial, so the figures are too low; ${parts.join("; ")}.` : null;
 }
+/** A warning when src/ has changed since the measured commit, or null. */
+export function outdated(root, commit) {
+  return git(root, ["diff", "--name-only", commit, "--", "src"]).trim() ? `src/ has changed since the run at ${commit.slice(0, 9)}, so line numbers may be off.` : null;
+}
 /** Every gap under one path, for the agent that works on it. */
 export function areaReport(files, area) {
   const under = measured(files).filter((f) => f.name === area || f.name.startsWith(`${area}/`));
@@ -154,7 +158,7 @@ export function areaReport(files, area) {
   return `${gaps.map((f) => fileLine(f.name, f.file, f.m, Infinity)).join("\n") || "No gaps."}\n`;
 }
 
-export function report(files, { commit, suites, asked = SUITE_NAMES, projects = [] }) {
+export function report(files, { commit, suites, asked = SUITE_NAMES, projects = [], old = null }) {
   const all = measured(files), areas = new Map(), total = { lines: 0, missed: 0, half: 0 };
   for (const { name, m } of all) {
     const area = areas.get(areaOf(name)) ?? { lines: 0, missed: 0, half: 0 };
@@ -170,10 +174,11 @@ export function report(files, { commit, suites, asked = SUITE_NAMES, projects = 
     "# .NET code no test runs", "",
     `Commit ${commit.slice(0, 9)}. ${percent(total)} of ${total.lines} handwritten lines ran; ${total.missed} never did. Of those that ran, ${total.half} took a condition only one way.`, "",
     `- Suites: ${suites.join(", ")}.${left ? ` **${left}**` : ""}`,
+    ...(old ? [`- **${old}**`] : []),
     "- A line that ran isn't a line that was checked. Don't write a test to raise the number: write one for a behaviour that would break unnoticed, or delete the code if nothing needs it.",
     "- Timing tests, npm tests and E2E scripts aren't counted, so what only they reach is listed here.",
     "- \"One way only\" can be wrong where two suites each took one way.",
-    ...(unloaded.length ? [`- No suite loaded: ${unloaded.join(", ")}.`] : []),
+    ...(unloaded.length && !left ? [`- No suite loaded: ${unloaded.join(", ")}.`] : []),
     "", "## Areas", "", "| Area | Lines run | Never run | One way only |", "|---|---:|---:|---:|",
     ...[...areas].sort(([a, x], [b, y]) => y.missed - x.missed || a.localeCompare(b)).map(([a, m]) => `| ${a} | ${percent(m)} | ${m.missed} | ${m.half} |`),
     "", "## Look here first: operations, queries, publishing and storage", "", list(gaps.filter(first), 40),
@@ -181,9 +186,9 @@ export function report(files, { commit, suites, asked = SUITE_NAMES, projects = 
   ];
   const both = COMPARED.filter((s) => suites.includes(s) && suites.includes(`${s}-sqlite`));
   if (both.length) {
-    const only = (on, off) => (line) => both.some((s) => line.hit.has(s + on)) && !both.some((s) => line.hit.has(s + off));
-    out.push("## Shared code run on one storage only", "", `From ${both.join(", ")}, which run on both.`, "");
-    for (const [title, gap] of [["Only on Postgres", only("", "-sqlite")], ["Only on SQLite", only("-sqlite", "")]]) {
+    const only = (on, off, also = []) => (line) => both.some((s) => line.hit.has(s + on)) && ![...both.map((s) => s + off), ...also].some((s) => line.hit.has(s));
+    out.push("## Shared code run on one storage only", "", `From ${both.join(", ")}, which run on both. What \`Aronia.Sqlite.Tests\` reaches counts as run on SQLite.`, "");
+    for (const [title, gap] of [["Only on Postgres", only("", "-sqlite", ["Aronia.Sqlite.Tests"])], ["Only on SQLite", only("-sqlite", "")]]) {
       const found = all.filter((f) => !STORAGE_ONLY.test(f.name)).map((f) => ({ name: f.name, runs: ranges(f.file, gap) }))
         .map((f) => ({ ...f, lines: f.runs.reduce((n, r) => n + r.lines, 0) })).filter((f) => f.lines).sort((a, b) => b.lines - a.lines || a.name.localeCompare(b.name));
       out.push(`### ${title}`, "", [...found.slice(0, 20).map((f) => `- \`${f.name}\` ${f.lines} lines: ${rangeText(f.runs, 12)}`),
@@ -193,8 +198,12 @@ export function report(files, { commit, suites, asked = SUITE_NAMES, projects = 
   return out.join("\n");
 }
 
-async function readData(root) {
-  const dir = path.join(root, DATA), found = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".xml")).sort() : [];
+function dataFiles(root) {
+  const dir = path.join(root, DATA);
+  return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".xml")).sort() : [];
+}
+export async function readData(root) {
+  const dir = path.join(root, DATA), found = dataFiles(root);
   if (!found.length) throw new Error("no coverage data; run scripts/coverage.sh first");
   const files = new Map(), suites = new Set();
   for (const name of found) {
@@ -232,19 +241,19 @@ async function main() {
     exitCode = run.exitCode;
     // Refused or interrupted: what is there is another run's, or half of one.
     if (run.refused || exitCode >= 128 || exitCode === 2) return exitCode;
+    if (!dataFiles(root).length) { console.error("coverage: the run gave no data; see the steps above."); return exitCode || 1; }
   }
   const { files, found, suites, asked, commit } = await readData(root);
-  if (git(root, ["diff", "--name-only", commit, "--", "src"]).trim()) console.error(`Warning: src/ has changed since the run at ${commit.slice(0, 9)}, so line numbers may be off.`);
+  const old = outdated(root, commit);
   if (args.area) {
     const text = areaReport(files, args.area);
     if (text === null) throw new Error(`no measured file under '${args.area}'`);
-    const left = partial(suites, asked);
-    if (left) console.error(`Warning: ${left}`);
+    for (const note of [partial(suites, asked), old]) if (note) console.log(`Warning: ${note}`);
     process.stdout.write(text);
     return 0;
   }
   const projects = [...new Set(git(root, ["ls-files", "src/*/*.cs", "src/*/*.razor"]).trim().split("\n").map((f) => f.split("/")[1]))];
-  const text = report(files, { commit, suites, asked, projects });
+  const text = report(files, { commit, suites, asked, projects, old });
   fs.writeFileSync(path.join(root, REPORT), text);
   console.log(`${text.split("\n")[2]}\n${REPORT}`);
   const html = spawnSync(path.join(root, TOOLS, "reportgenerator"), [`-reports:${found.map((f) => path.join(root, DATA, f)).join(";")}`, `-targetdir:${path.join(root, HTML)}`,

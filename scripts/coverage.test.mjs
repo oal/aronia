@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { addCobertura, areaOf, areaReport, coverageSteps, measure, parseArgs, partial, ranges, report, sourcePath, SUITE_NAMES } from "./coverage.mjs";
+import { addCobertura, areaOf, areaReport, coverageSteps, measure, outdated, parseArgs, partial, ranges, readData, report, sourcePath, SUITE_NAMES } from "./coverage.mjs";
 
 const cobertura = (file, lines) => [`<class line-rate="1" name="A&lt;T&gt;" filename="${file}">`, ...lines.flatMap(([n, hits, ...conditions]) => [
   `<line number="${n}" hits="${hits}" branch="${conditions.length ? "True" : "False"}"${conditions.length ? ">" : " />"}`,
@@ -36,12 +39,14 @@ test("areas are projects, the core's folders and its operations' folders", () =>
   assert.equal(areaOf("src/Aronia.Core/Operations/Entries/A.cs"), "src/Aronia.Core/Operations/Entries");
 });
 test("the report names the gaps, the storage difference, missing suites and unloaded projects", async () => {
-  const text = report(await sample(), { commit: "0123456789abc", suites: ["Aronia.IntegrationTests", "Aronia.IntegrationTests-sqlite"], projects: ["Aronia.Core", "Aronia.Blobs.S3"] });
+  const projects = ["Aronia.Core", "Aronia.Blobs.S3"], commit = "0123456789abc";
+  const text = report(await sample(), { commit, suites: ["Aronia.IntegrationTests", "Aronia.IntegrationTests-sqlite"], projects });
   assert.match(text, /60\.0% of 5 handwritten lines ran; 2 never did\. Of those that ran, 1 took/);
   assert.match(text, /Look here first[^#]+`src\/Aronia\.Core\/Query\/A\.cs` 60\.0%, 2 lines never run\. never run: 2-4; one way only: 5/);
   assert.match(text, /Only on Postgres\n\nNone\.[^]+Only on SQLite\n\n- `src\/Aronia\.Core\/Query\/A\.cs` 1 lines: 6/);
   assert.match(text, /Partial.*gave no data: .*Aronia\.Core\.Tests/);
-  assert.match(text, /No suite loaded: Aronia\.Blobs\.S3\./);
+  assert.doesNotMatch(text, /No suite loaded/, "a partial run can't tell");
+  assert.match(report(await sample(), { commit, suites: SUITE_NAMES, projects }), /No suite loaded: Aronia\.Blobs\.S3\./);
 });
 test("suites that weren't asked for are told from those that gave nothing", () => {
   assert.equal(partial(SUITE_NAMES, SUITE_NAMES), null);
@@ -53,6 +58,34 @@ test("a list that is cut says how many files it leaves out", async () => {
   for (let i = 0; i < 43; i++) await addCobertura(files, cobertura(`/_/src/Aronia.Core/Query/F${i}.cs`, [[1, 0]]), "Aronia.Core.Tests", "/repo");
   assert.match(report(files, { commit: "0123456789abc", suites: ["Aronia.Core.Tests"] }), /And 3 more files/);
 });
+test("a line the SQLite suite reaches isn't listed as run on Postgres only", async () => {
+  const files = new Map(), postgres = /Only on Postgres\n\n- `src\/Aronia\.Core\/Query\/A\.cs` 1 lines: 1/;
+  await addCobertura(files, cobertura(`/_/${FILE}`, [[1, 1]]), "Aronia.IntegrationTests", "/repo");
+  assert.match(report(files, { commit: "0123456789abc", suites: SUITE_NAMES }), postgres);
+  await addCobertura(files, cobertura(`/_/${FILE}`, [[1, 1]]), "Aronia.Sqlite.Tests", "/repo");
+  assert.doesNotMatch(report(files, { commit: "0123456789abc", suites: SUITE_NAMES }), postgres);
+});
+test("the last run's data is read with what was asked for, and a later change to src/ makes it old", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "aronia-coverage-test-")), data = path.join(root, "artifacts/coverage/data");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8" }).trim();
+  fs.mkdirSync(path.dirname(path.join(root, FILE)), { recursive: true });
+  fs.writeFileSync(path.join(root, FILE), "class A;\n");
+  git("init", "-q"); git("add", "."); git("commit", "-qm", "one");
+  await assert.rejects(readData(root), /no coverage data/);
+  fs.mkdirSync(data, { recursive: true });
+  fs.writeFileSync(path.join(data, "commit"), `${git("rev-parse", "HEAD")}\n`);
+  fs.writeFileSync(path.join(data, "suites"), "Aronia.Core.Tests,Aronia.Cli.Tests\n");
+  fs.writeFileSync(path.join(data, "Aronia.Core.Tests.12.xml"), cobertura(`${root}/${FILE}`, [[1, 0]]).join("\n"));
+  fs.writeFileSync(path.join(data, "Aronia.Core.Tests.34.xml"), cobertura(`${root}/${FILE}`, [[1, 1]]).join("\n"));
+  const { files, suites, asked, commit } = await readData(root);
+  assert.deepEqual([suites, asked], [["Aronia.Core.Tests"], ["Aronia.Core.Tests", "Aronia.Cli.Tests"]]);
+  assert.equal(measure(files.get(FILE)).missed, 0, "a retry adds to the first attempt");
+  assert.equal(outdated(root, commit), null);
+  fs.writeFileSync(path.join(root, FILE), "class B;\n");
+  assert.match(outdated(root, commit), /src\/ has changed/);
+  assert.match(report(files, { commit, suites, asked, old: outdated(root, commit) }), /src\/ has changed/);
+});
 test("an area lists its own files only", async () => {
   const files = await sample();
   assert.match(areaReport(files, "src/Aronia.Core/Query"), /never run: 2-4/);
@@ -63,10 +96,10 @@ test("each suite runs once under the collector, after the build, and never stand
   assert.deepEqual(suites.map((s) => s.name).sort(), SUITE_NAMES.map((n) => `coverage-${n}`).sort());
   assert.equal(new Set(steps.map((s) => s.name)).size, steps.length);
   assert.ok(steps.every((s) => s.name.startsWith("coverage-")));
+  for (const s of steps) assert.ok(s.deps.every((d) => steps.some((x) => x.name === d)));
   for (const s of suites) {
     assert.match(s.command, /^node scripts\/coverage\.mjs __collect artifacts\/coverage\/data\/\S+\.\$\$\.xml dotnet test tests\/\S+ --no-build$/);
     assert.ok(s.alwaysRun);
-    assert.ok(s.deps.every((d) => steps.some((x) => x.name === d)));
   }
   assert.equal(suites.find((s) => s.name === "coverage-Aronia.IntegrationTests-sqlite").env.ARONIA_TEST_STORAGE, "sqlite");
   assert.equal(suites.find((s) => s.name === "coverage-Aronia.IntegrationTests").filter, "Timing!=true");
