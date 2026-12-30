@@ -341,8 +341,8 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         // callbacks synchronously, and a database that never answers would keep them waiting. The deadline only bounds
         // how long the page waits for them.
         var requestAborted = context.RequestAborted;
-        request.PreviewPresented = PreviewRoutes.TokenIn(context) is not null;
-        var preview = await PageDeadline.Within(PreviewRoutes.SessionAsync(context, requestAborted), token).ConfigureAwait(false);
+        var (preview, previewPresented) = await PageDeadline.Within(PreviewRoutes.ResolveAsync(context, requestAborted), token).ConfigureAwait(false);
+        request.PreviewPresented = previewPresented;
         var site = Site(url, preview, out var known);
         if (preview is not null && preview.Site != site.Id)
         {
