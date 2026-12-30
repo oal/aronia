@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json.Nodes;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using SQLitePCL;
 using Microsoft.Extensions.Logging;
@@ -148,7 +148,7 @@ internal sealed class SqliteDb : IDisposable
         SQLitePCL.raw.sqlite3_create_function(connection.Handle, "uuidv7", 0, SQLitePCL.raw.SQLITE_UTF8 | 0x200000, null,
             static (context, _, _) => SQLitePCL.raw.sqlite3_result_text(context, Sql.Id(Guid.CreateVersion7())));
         RegisterVisibility(connection);
-        connection.CreateFunction("etag", (string doc) => "\"" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(doc)))[..32] + "\"", isDeterministic: true);
+        RegisterEtag(connection);
         // SQLite's own lower() knows ASCII only.
         connection.CreateFunction("fold", (string? text) => text?.ToLowerInvariant(), isDeterministic: true);
         connection.CreateFunction("stored_path_exists", (string? json, string path) => json is not null && StoredPath.Parse(path).Exists(Aronia.Json.StoredJson.Parse(json)), isDeterministic: true);
@@ -160,7 +160,9 @@ internal sealed class SqliteDb : IDisposable
         connection.CreateFunction("time_text", (string? text) => text is null ? null : Sql.TimeText(Sql.ReadTime(text)), isDeterministic: true);
     }
 
-    /// <summary>The visibility rule as SQL calls it, on any connection that reads published documents (the EF Core bridge's too).</summary>
+    /// <summary>
+    /// The visibility rule as SQL calls it, on any connection that reads published documents (the EF Core bridge's too).
+    /// </summary>
     public static void RegisterVisibility(SqliteConnection connection) =>
         connection.CreateFunction("visibility_admits", (string? v, string? seen) => Admits(v, seen), isDeterministic: true);
 
@@ -181,18 +183,116 @@ internal sealed class SqliteDb : IDisposable
                 }
             });
 
+    /// <summary>How many parsed <c>seen</c> arrays are kept before the cache is cleared; a query repeats one, varied input can't grow it.</summary>
+    private const int SeenCacheLimit = 256;
+
+    private static readonly ConcurrentDictionary<string, HashSet<string>> SeenCache = new(StringComparer.Ordinal);
+
     /// <summary>The rule of the Postgres function of the same name: one of the names, or every requirement joined by &amp; met by one of its names.</summary>
-    private static bool? Admits(string? visibility, string? seen)
+    internal static bool? Admits(string? visibility, string? seen)
     {
         if (visibility is null || seen is null)
         {
             return null;
         }
-        return Admits(visibility, Aronia.Json.StoredJson.Parse(seen)!.AsArray().Select(n => (string)n!).ToHashSet(StringComparer.Ordinal));
+        return Admits(visibility, ParseSeen(seen));
     }
 
-    public static bool Admits(string visibility, HashSet<string> names) =>
-        names.Contains(visibility) || visibility.Split('&').All(requirement => requirement.Split('|').Any(names.Contains));
+    private static HashSet<string> ParseSeen(string seen)
+    {
+        if (SeenCache.TryGetValue(seen, out var names))
+        {
+            return names;
+        }
+        using var document = JsonDocument.Parse(seen, Aronia.Json.StoredJson.Options);
+        names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in document.RootElement.EnumerateArray())
+        {
+            names.Add(item.GetString()!);
+        }
+        if (SeenCache.Count >= SeenCacheLimit)
+        {
+            SeenCache.Clear();
+        }
+        SeenCache[seen] = names;
+        return names;
+    }
+
+    public static bool Admits(string visibility, HashSet<string> names)
+    {
+        var lookup = names.GetAlternateLookup<ReadOnlySpan<char>>();
+        if (lookup.Contains(visibility.AsSpan()))
+        {
+            return true;
+        }
+        var requirements = visibility.AsSpan();
+        if (requirements.IndexOfAny('&', '|') < 0)
+        {
+            return false;
+        }
+        while (true)
+        {
+            var amp = requirements.IndexOf('&');
+            var requirement = amp < 0 ? requirements : requirements[..amp];
+            if (!AnyIn(lookup, requirement))
+            {
+                return false;
+            }
+            if (amp < 0)
+            {
+                return true;
+            }
+            requirements = requirements[(amp + 1)..];
+        }
+    }
+
+    private static bool AnyIn(HashSet<string>.AlternateLookup<ReadOnlySpan<char>> lookup, ReadOnlySpan<char> requirement)
+    {
+        while (true)
+        {
+            var bar = requirement.IndexOf('|');
+            var name = bar < 0 ? requirement : requirement[..bar];
+            if (lookup.Contains(name))
+            {
+                return true;
+            }
+            if (bar < 0)
+            {
+                return false;
+            }
+            requirement = requirement[(bar + 1)..];
+        }
+    }
+
+    /// <summary>
+    /// The ETag function: a quoted, lowercase 32-character SHA-256 prefix of the document's UTF-8 bytes. It reads
+    /// SQLite's own text bytes, so a document isn't turned into a string and back.
+    /// </summary>
+    private static void RegisterEtag(SqliteConnection connection) =>
+        SQLitePCL.raw.sqlite3_create_function(connection.Handle, "etag", 1, SQLitePCL.raw.SQLITE_UTF8 | SQLitePCL.raw.SQLITE_DETERMINISTIC, null,
+            static (context, _, values) =>
+            {
+                if (SQLitePCL.raw.sqlite3_value_type(values[0]) == SQLitePCL.raw.SQLITE_NULL)
+                {
+                    SQLitePCL.raw.sqlite3_result_null(context);
+                    return;
+                }
+                var bytes = SQLitePCL.raw.sqlite3_value_blob(values[0]);
+                Span<byte> hash = stackalloc byte[32];
+                SHA256.HashData(bytes, hash);
+                Span<byte> result = stackalloc byte[34];
+                result[0] = (byte)'"';
+                result[33] = (byte)'"';
+                for (var i = 0; i < 16; i++)
+                {
+                    var b = hash[i];
+                    result[1 + i * 2] = Hex(b >> 4);
+                    result[2 + i * 2] = Hex(b & 0xF);
+                }
+                SQLitePCL.raw.sqlite3_result_text(context, result);
+            });
+
+    private static byte Hex(int value) => (byte)(value < 10 ? '0' + value : 'a' + value - 10);
 
     /// <summary>Runs a statement without keeping it prepared (transaction control, DDL).</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Statements are the provider's own; values are parameters.")]
