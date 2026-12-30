@@ -2091,43 +2091,19 @@ public abstract class ContentMigration<T>(string id) : ContentMigration(id) wher
                 var first = true;
                 foreach (var locale in locales)
                 {
-                    var values = type.Upgrade(Publishing.PublishedValues(loaded, locale ?? ""));
                     T current;
                     try
                     {
                         using (Aronia.Serialization.FieldJson.Lenient())
                         {
-                            current = info.FromFields(values);
+                            current = info.FromFields(type.Upgrade(Publishing.PublishedValues(loaded, locale ?? "")));
                         }
                     }
                     catch (Exception ex) when (ex is System.Text.Json.JsonException or FormatException or InvalidOperationException)
                     {
-                        // A retired field whose value the C# type can't read is left out, as computed values leave it out (#939).
-                        var readable = RetiredFields.WithoutUnreadable(type.Schema!, type, values, copy =>
-                        {
-                            try
-                            {
-                                using (Aronia.Serialization.FieldJson.Lenient())
-                                {
-                                    _ = info.FromFields(copy);
-                                }
-                                return true;
-                            }
-                            catch (Exception inner) when (inner is not OperationCanceledException)
-                            {
-                                return false;
-                            }
-                        });
-                        if (readable is null)
-                        {
-                            // Published content the code's type can't hold at all: reported, never silently left out.
-                            skipped.Add(new PlanSkipped(id, locale, $"Its published values can't be read as {typeof(T).Name}: {ex.Message}"));
-                            continue;
-                        }
-                        using (Aronia.Serialization.FieldJson.Lenient())
-                        {
-                            current = info.FromFields(readable);
-                        }
+                        // Published content the code's type can't hold at all: reported, never silently left out.
+                        skipped.Add(new PlanSkipped(id, locale, $"Its published values can't be read as {typeof(T).Name}: {ex.Message}"));
+                        continue;
                     }
                     var plan = new EntryPlan<T>(ctx.Registry.Model);
                     Migrate(current, plan);
