@@ -287,7 +287,7 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
             var entering = forked.Where(l => l is not null).Select(l => l!).Distinct(StringComparer.Ordinal).ToList();
             var alignedRevision = revision ?? await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
             loaded = (await MatchedWrites.ReconcileChangesetAsync(ctx, new ResolvedTarget(changeset), loaded, entering, alignedRevision,
-                loaded.CurrentParent, ct).ConfigureAwait(false)).Loaded;
+                loaded.CurrentParent, ct, includePublished: true).ConfigureAwait(false)).Loaded;
         }
 
         if (forked.Count > 0)

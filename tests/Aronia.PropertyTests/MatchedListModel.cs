@@ -697,63 +697,25 @@ internal sealed class MatchedModel
     /// </summary>
     private void AlignEnteringDe(MatchedOutcome outcome, int actor, bool blockingLeases)
     {
-        if (Changeset[De] is not { } target || Changeset[En] is not { } source)
+        if (Changeset[De] is not { } target || View(true, En) is not { } source)
         {
             return;
         }
-        var deBase = new FieldsModel();
-        var enBase = Published[En];
-        var deChanged = HasCarriage(deBase.Inputs, target.Inputs);
-        var mergedDe = MergeEnteringDiff(target.Inputs, enBase.Inputs, source.Inputs);
-        if (!SameInputs(target.Inputs, mergedDe))
+        var aligned = CarryInputs(target.Inputs, source.Inputs, target.Inputs);
+        var sourceKeys = source.Inputs.Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var item in target.Inputs)
         {
-            var deUpdated = target.Clone();
-            deUpdated.Inputs = mergedDe;
-            Store(true, De, deUpdated);
-        }
-        if (deChanged)
-        {
-            var aligned = CarryInputs(deBase.Inputs, target.Inputs, source.Inputs);
-            if (!SameInputs(source.Inputs, aligned))
+            if (!sourceKeys.Contains(item.Key) && aligned.All(i => i.Key != item.Key))
             {
-                var leased = _leases.TryGetValue((true, En), out var owner) && owner != actor;
-                if (leased && blockingLeases)
-                {
-                    outcome.Reason = "draftLeased";
-                    return;
-                }
-                if (leased && !outcome.OtherLocales.Contains(LocaleCodes[En]))
-                {
-                    outcome.LeasedBy++;
-                }
-                var enUpdated = source.Clone();
-                enUpdated.Inputs = aligned;
-                Store(true, En, enUpdated);
-                UpdateDraft(true, En, enUpdated);
-                if (!outcome.OtherLocales.Contains(LocaleCodes[En]))
-                {
-                    outcome.OtherLocales.Add(LocaleCodes[En]);
-                }
+                aligned.Add(item.Clone());
             }
         }
-    }
-
-    /// <summary>
-    /// Applies the changeset language's difference from its base onto the entering draft, keeping the entering
-    /// draft's own item structure where the changeset changed nothing.
-    /// </summary>
-    private static List<InputModel> MergeEnteringDiff(List<InputModel> target, List<InputModel> baseList, List<InputModel> source)
-    {
-        var union = CarryInputs(baseList, source, [.. target.Select(i => i.Clone())]);
-        union = CarryInputs([], target.Select(i => i.Clone()).ToList(), union);
-        foreach (var old in baseList)
+        if (!SameInputs(target.Inputs, aligned))
         {
-            if (source.All(i => i.Key != old.Key))
-            {
-                union.RemoveAll(i => i.Key == old.Key);
-            }
+            var updated = target.Clone();
+            updated.Inputs = aligned;
+            Store(true, De, updated);
         }
-        return union;
     }
 
     private void RunLease(LeaseCommand command, MatchedOutcome outcome)

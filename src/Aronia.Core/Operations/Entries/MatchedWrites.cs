@@ -284,22 +284,113 @@ internal static class MatchedWrites
         }
         if (plan.Entered is { Count: > 0 } entered && target.Layer is not null)
         {
-            var reconciled = await ReconcileChangesetAsync(ctx, target, after, entered, revision, parentId, ct).ConfigureAwait(false);
-            after = reconciled.Loaded;
-            foreach (var other in reconciled.OtherLocales)
-            {
-                var at = result.FindIndex(o => o.Locale == other.Locale);
-                if (at >= 0)
-                {
-                    result[at] = other;
-                }
-                else
-                {
-                    result.Add(other);
-                }
-            }
+            after = await AlignEnteringTargetsAsync(ctx, target, after, entered, revision, parentId, ct).ConfigureAwait(false);
         }
         return (after, result);
+    }
+
+    /// <summary>
+    /// Aligns drafts that entered a changeset with what the changeset's other drafts have, keeping each entering
+    /// draft's own texts and items. Its own difference already carried to the other languages as an ordinary write.
+    /// </summary>
+    private static async ValueTask<LoadedEntry> AlignEnteringTargetsAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
+        IReadOnlyList<string> locales, long revision, Guid? parentId, CancellationToken ct)
+    {
+        var type = loaded.Type;
+        if (!type.HasMatchedList || !type.HasVariants)
+        {
+            return loaded;
+        }
+        var entering = locales.Where(l => l != PartRow.Invariant && loaded.Variant(l)?.Draft is not null)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (entering.Count == 0)
+        {
+            return loaded;
+        }
+        var changes = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+        var available = AvailableLocales(loaded, target, changes, excluding: null);
+        var fields = type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)).ToList();
+        foreach (var locale in entering)
+        {
+            var targetPart = loaded.Variant(locale)!;
+            var sources = available.Where(l => l != locale && loaded.Variant(l) is { } p && (p.Draft is not null || p.Published is not null))
+                .OrderBy(l => loaded.Variant(l)?.Draft is null ? 1 : 0)
+                .ThenBy(l => l, StringComparer.Ordinal)
+                .ToList();
+            if (sources.Count == 0)
+            {
+                continue;
+            }
+            var reference = loaded.Variant(sources[0])!.CurrentFields;
+            var targetBefore = targetPart.CurrentFields;
+            var targetAfter = (JsonObject)targetBefore.DeepClone();
+            var changed = new List<string>();
+            foreach (var field in fields)
+            {
+                var targetList = targetBefore[field.Key] as JsonArray;
+                var sourceList = reference[field.Key] as JsonArray;
+                var aligned = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, targetList, sourceList, targetList);
+                var unionList = aligned.List;
+                var sourceKeys = sourceList is null ? [] : MatchedLists.IndexItems(ctx.Schema, field, MatchedContext.Entry, sourceList).Keys.ToHashSet(StringComparer.Ordinal);
+                var present = MatchedLists.IndexItems(ctx.Schema, field, MatchedContext.Entry, unionList).Keys.ToHashSet(StringComparer.Ordinal);
+                foreach (var node in targetList ?? [])
+                {
+                    if (node is not JsonObject item || item["key"] is not JsonValue keyValue ||
+                        keyValue.GetValueKind() != System.Text.Json.JsonValueKind.String ||
+                        keyValue.GetValue<string>() is not { } key || sourceKeys.Contains(key) || present.Contains(key))
+                    {
+                        continue;
+                    }
+                    var used = new HashSet<string>(sourceKeys, StringComparer.Ordinal);
+                    used.UnionWith(present);
+                    if (MatchedLists.PruneKeys(ctx.Schema, field, MatchedContext.Entry, new JsonArray((JsonNode)item.DeepClone()), used.Contains) is JsonArray { Count: > 0 } pruned &&
+                        pruned[0] is JsonObject)
+                    {
+                        var kept = (JsonObject)pruned[0]!.DeepClone();
+                        unionList.Add((JsonNode)kept);
+                        foreach (var nested in MatchedLists.IndexItems(ctx.Schema, field, MatchedContext.Entry, new JsonArray((JsonNode)kept.DeepClone())).Keys)
+                        {
+                            present.Add(nested);
+                        }
+                    }
+                }
+                if (!JsonNode.DeepEquals(targetList, unionList))
+                {
+                    targetAfter[field.Key] = unionList;
+                    changed.Add(field.Key);
+                }
+            }
+            if (changed.Count == 0)
+            {
+                continue;
+            }
+            var lostFields = fields.Where(f => changed.Contains(f.Key, StringComparer.Ordinal) &&
+                MatchedLists.FindLostTexts(ctx.Schema, f, MatchedContext.Entry, targetBefore[f.Key] as JsonArray, targetAfter[f.Key] as JsonArray))
+                .Select(f => f.Key).ToList();
+            foreach (var fieldKey in lostFields)
+            {
+                ctx.Warn(new WriteWarning("textsLost", "/fields/" + fieldKey,
+                    $"Aligning the matched list '{fieldKey}' in '{locale}' with the changeset's other languages removed or replaced texts that had been written there; they are kept in {Where(targetPart)}."));
+            }
+            if (ComponentKeys.FindDuplicate(ctx.Schema, type.Variant, targetAfter) is { } duplicate)
+            {
+                throw Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid",
+                    $"Aligning the matched list into '{locale}' would use the key '{duplicate.Key}' more than once in that language's draft.",
+                    "Give the item another key, or remove the item in that language that holds it.",
+                    [new ProblemError(duplicate.Pointer, "fieldInvalid", $"The key '{duplicate.Key}' is already used in '{locale}'")]);
+            }
+            EntryWrites.CheckFieldWrites(ctx, type, targetBefore, targetAfter, changed);
+            var saved = await DraftCompletion.SavePartAsync(ctx, target, parentId, revision, new DraftCompletion.PartWrite(
+                targetPart, targetAfter, changed, changed)
+            {
+                RowFields = changed,
+                CheckpointBeforeRemoval = lostFields.Count > 0,
+                CheckpointPart = targetPart,
+                CarriedOnly = targetPart.Draft is { ChangedFields.Count: > 0 } ? targetPart.Draft.CarriedOnly : true,
+            }, ct).ConfigureAwait(false);
+            loaded = loaded.WithPart(saved);
+        }
+        return loaded;
     }
 
     /// <summary>
@@ -310,7 +401,7 @@ internal static class MatchedWrites
     /// </summary>
     public static async ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> ReconcileChangesetAsync(
         OperationContext ctx, ResolvedTarget target, LoadedEntry loaded, IReadOnlyList<string> entered,
-        long revision, Guid? parentId, CancellationToken ct)
+        long revision, Guid? parentId, CancellationToken ct, bool includePublished = false)
     {
         if (!loaded.Type.HasMatchedList || !loaded.Type.HasVariants || target.Layer is null || ctx.MatchedCarryDisabled)
         {
@@ -330,14 +421,25 @@ internal static class MatchedWrites
         {
             return (loaded, []);
         }
-        var states = drafted.ToDictionary(p => p.Locale, p => (Part: p, Base: p.BaseFields, Current: p.CurrentFields), StringComparer.Ordinal);
+        var targets = drafted;
+        if (includePublished)
+        {
+            var changes = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+            var available = AvailableLocales(loaded, target, changes, excluding: null);
+            var live = loaded.Variants.Values
+                .Where(p => p.Draft is null && p.Published is not null && available.Contains(p.Locale, StringComparer.Ordinal))
+                .OrderBy(p => p.Locale, StringComparer.Ordinal)
+                .ToList();
+            targets = [.. drafted, .. live];
+        }
+        var states = targets.ToDictionary(p => p.Locale, p => (Part: p, Base: p.BaseFields, Current: p.CurrentFields), StringComparer.Ordinal);
         // The canonical language is the first entered drafted one, else the first drafted: its invariants
         // and order lead the union, and the other drafts' item differences apply to it.
         var canonical = drafted.Select(p => p.Locale).FirstOrDefault(enteredSet.Contains) ?? drafted[0].Locale;
         var ordered = drafted.Select(p => p.Locale).Where(l => l != canonical).OrderBy(l => enteredSet.Contains(l) ? 1 : 0).ThenBy(l => l, StringComparer.Ordinal).ToList();
         ordered.Add(canonical);
         var changedList = new List<OtherLocale>();
-        foreach (var targetPart in drafted)
+        foreach (var targetPart in targets)
         {
             var targetLocale = targetPart.Locale;
             var targetBefore = targetPart.CurrentFields;

@@ -344,8 +344,10 @@ internal sealed class MatchedListPublishingModel
             return;
         }
         var existed = _changeset[locale] is not null;
+        var enteringFromShared = false;
         if (!existed)
         {
+            enteringFromShared = !_live[locale];
             var start = _live[locale] ? Copy(_published[locale]!) : Copy(_shared[locale]);
             _changeset[locale] = start;
             _changesetCarried[locale] = _live[locale] ? false : _sharedCarried[locale];
@@ -380,7 +382,10 @@ internal sealed class MatchedListPublishingModel
         {
             CarryToOthers(layerBefore, layerAfter, layer: 1, writer: locale, outcome);
         }
-        ReconcileChangeset(outcome, [locale]);
+        if (enteringFromShared)
+        {
+            ReconcileChangeset(outcome, [locale], includePublished: true);
+        }
     }
 
     private void CarryToOthers(List<PubItem> before, List<PubItem> after, int layer, int writer, PubOutcome outcome)
@@ -511,7 +516,7 @@ internal sealed class MatchedListPublishingModel
         {
             AlignMovedShared(locale);
         }
-        ReconcileChangeset(outcome, [locale]);
+        ReconcileChangeset(outcome, [locale], includePublished: true);
     }
 
     /// <summary>
@@ -548,18 +553,24 @@ internal sealed class MatchedListPublishingModel
     /// Carries each changeset draft's difference from its published base into the other drafted languages, and aligns
     /// it only with what those drafts changed. A draft entering is an edit and its own difference is carried too.
     /// </summary>
-    private void ReconcileChangeset(PubOutcome outcome, IReadOnlyList<int>? entered = null)
+    private void ReconcileChangeset(PubOutcome outcome, IReadOnlyList<int>? entered = null, bool includePublished = false)
     {
         var drafted = Enumerable.Range(0, 3).Where(l => _changeset[l] is not null).OrderBy(l => l).ToList();
         if (drafted.Count == 0)
         {
             return;
         }
-        var states = drafted.ToDictionary(l => l,
-            l => (Base: (_published[l] ?? _lastPublished[l]) is { } pub ? Copy(pub) : [], Current: Copy(_changeset[l]!)));
+        var targets = drafted;
+        if (includePublished)
+        {
+            targets = [.. drafted, .. Enumerable.Range(0, 3).Where(l => _changeset[l] is null && _live[l] && !_unpublishedInChangeset.Contains(l)).OrderBy(l => l)];
+        }
+        var states = targets.ToDictionary(l => l,
+            l => (Base: (_published[l] ?? _lastPublished[l]) is { } pub ? Copy(pub) : [],
+                Current: _changeset[l] is { } draft ? Copy(draft) : (_published[l] ?? _lastPublished[l]) is { } now ? Copy(now) : []));
         var canonical = entered?.FirstOrDefault(drafted.Contains) ?? drafted[0];
         var removed = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var state in states.Values)
+        foreach (var state in drafted.Select(l => states[l]))
         {
             var current = state.Current.Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
             foreach (var item in state.Base.Where(i => !current.Contains(i.Key)))
@@ -568,7 +579,7 @@ internal sealed class MatchedListPublishingModel
             }
         }
         var union = Copy(states[canonical].Current);
-        foreach (var source in drafted.Where(l => l != canonical))
+        foreach (var source in drafted.Where(l => l != canonical).Append(canonical))
         {
             var old = states[source].Base;
             var next = states[source].Current;
@@ -596,12 +607,7 @@ internal sealed class MatchedListPublishingModel
         {
             union = [.. union.Where(i => !removed.Contains(i.Key))];
         }
-        var canonicalDiff = Carry(states[canonical].Base, states[canonical].Current, union, out _);
-        if (StructureChanged(states[canonical].Base, states[canonical].Current))
-        {
-            union = canonicalDiff;
-        }
-        foreach (var target in drafted)
+        foreach (var target in targets)
         {
             var aligned = AlignItems(states[target].Current, union);
             if (!SameItems(states[target].Current, aligned))
