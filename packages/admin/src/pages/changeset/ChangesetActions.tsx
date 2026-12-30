@@ -10,6 +10,7 @@ import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
 import { confirmed, dryRun, dryRunOutdated } from "../../confirmation.js";
+import { ApproversLine } from "../../components/Approvers.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice, TextAreaField, TextInputField } from "../../components/ui.js";
@@ -145,6 +146,7 @@ export function RequestReviewDialog({ view, isOpen, onClose, onAsked, onDone, on
                 </Notice>
               ) : null}
               <p>{t("manage.reviewText")}</p>
+              <ApproversLine approvers={view.review?.approvers} />
               <TextAreaField label={t("review.comment")} autoFocus value={comment} onChange={setComment} maxLength={2000} rows={3} />
               {error ? <PublishProblems error={error} changeset={view.id} /> : null}
             </div>

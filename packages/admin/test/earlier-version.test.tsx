@@ -206,7 +206,7 @@ describe("an earlier version on the stage", () => {
     expect(cms.tokens().at(-1)).toMatchObject({ published: true });
     fireEvent.click(screen.getAllByTestId("history-pick")[0]!);
     expect(await screen.findByTestId("version-text")).toBeTruthy();
-    expect(screen.getByTestId("version-note").textContent).toContain("A saved draft has no page to show");
+    expect(screen.getByTestId("version-note").textContent).toContain("A saved version has no page to show");
   });
 
   it("loads no second frame for an older overlay, which would show the wrong page", async () => {

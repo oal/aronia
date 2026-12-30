@@ -72,7 +72,7 @@ What needs the person now, and what they were doing. The sections come in this o
 
 1. **Sent back to you**: their own work with the editor's comment, until they ask again. It opens in Edit.
 2. **Waiting for you**: reviews this person can give, as the core says (`awaitingMyReview`), without those they asked for themselves.
-3. **With an editor**: their own work that waits for someone or is approved. It follows the editor without a reload.
+3. **With an editor**: their own work that waits, by the names of who can approve it, or is approved. It follows the editor without a reload.
 4. **Carry on writing**: their own unpublished edits in the shared draft and their own open changesets, newest first. A file nobody described isn't writing.
 5. **In progress**, **Scheduled** (soonest first) and **Published lately**.
 6. The first findings of [Statistics](#statistics), and a link to all changesets.
@@ -178,20 +178,20 @@ read can only go back to the shared draft.
 
 **A changeset that someone else closes never moves a person who works in it, and a finished one is never taken up on load.**
 
-- An alert over the bar names one that stops taking edits, and its state, with **Back to the shared draft**.
+- An alert over the bar names one that stops taking edits, and its state, with **Back to the draft**.
 - **Scheduling or publishing the changeset one works in** goes back to the shared draft, and a line says so with a link to it.
 - **Asking for approval keeps the person on the entry**, in the changeset, which says that it waits ([Notes](#notes)). **Take it back** moves
   its edits to the shared draft again, with the media only it uses and what else the person ticks. What changed meanwhile is shown first. An empty changeset is abandoned.
 - **An entry never joins a changeset that was sent** (waiting, approved, scheduled or sent back) by being opened or typed in. The changeset is read
   before the first write: once it is sent, the text goes to the shared draft ([Saving](#saving)), and while it can't be read, nothing is written.
-  Adding one takes a choice: the switch, or **Add to changeset**.
+  Adding one takes a choice: the switch, or **Add to the request**.
 - **New content goes there too**, unless its parent or original is only in the changeset. The dialog says so.
 - **A never published entry opens, and is written, only in the layer that has it.** When it moves to another, the open form follows with
   what is typed, and says so.
 - **In the shared draft, an entry says that changes of its wait or go live later**, or when it is taken down.
 - The admin reads a changeset before it starts in one or follows an address into it. From a finished one the tab goes to the shared draft, and a line says so once.
 
-**An entry that exists only as a shared draft** is marked **Shared draft only** in a changeset's view, with **Add to changeset**. A picker adds
+**An entry that exists only as a shared draft** is marked **Only in the draft** in a changeset's view, with **Add to the request**. A picker adds
 it first, so that the reference publishes too.
 
 ## The entry editor
@@ -263,7 +263,7 @@ Where the bar has no room for another button, a failed save makes it **Try again
 ### Notes
 
 A strip over the bar says what the person must know now, whatever has the stage: who else is editing, with **Take over**, and
-changes that aren't saved. In a changeset that waits for approval, or has it, it says who asked or approved and when, with their message, who decides, and what
+changes that aren't saved. In a changeset that waits for approval, or has it, it says who asked or approved and when, with their message, who [can approve it](09-security.md#who-can-approve), and what
 editing does: the request goes on waiting, but an approval has to be given again. It leads to the review, and to taking one's own request back. What is always so of the entry stands at the top of the form: that it can only be read and why, or that its
 site has no preview.
 
@@ -481,7 +481,7 @@ problems show on their fields as they come back.
 - **Right before anything goes out**, what is typed is saved, or it stops. If an entry was edited, moved or
   deleted since the dry run, nothing goes out, and the dialog shows it as it is now.
 - **Schedule…** and **Ask for approval…** are in the same dialog. They move what is ticked into a changeset of its own, named after the entry, then
-  schedule it or ask for its review. Others' edit leases are shown first, and so is what would stop it (`entries.validate`), also to those who may not publish.
+  schedule it or ask for its review, with the names of who can approve it. Others' edit leases are shown first, and so is what would stop it (`entries.validate`), also to those who may not publish.
 - **A step that fails keeps what was made.** The dialog says where it stopped and what is in the changeset, and **Try again** goes on. A changeset that nothing moved into is abandoned.
 - **Where the policy needs approval** for direct publishes, asking for it is the dialog's main action and the bar's button says so.
 - **Afterwards** a message says what went live, or which changeset it waits in. What went live has a link to its page on the site, as the entry's "…" menu has
@@ -662,14 +662,14 @@ deleted one the tree would hide.
 
 ### Lists
 
-A type's entries and one long level of the tree (`/admin/content?under=<page>`) are the same list on the stage (`entries.find`): the title, the status in each language, who
-edited last and when, and who has the entry open.
+A type's entries and one long level of the tree (`/admin/content?under=<page>`) are the same list on the stage (`entries.find`).
 
 - **The filters are in the panel**, under Find in the place of the site's pages, which are one press away. They are a search in titles, status, language, who edited and the sort,
-  with deleted for a type and the type for a level. They are in the address, so Back, a reload and a link keep them.
+  with deleted for a type and the type for a level. They are in the address, so Back, a reload and a link keep them. How many are set is said right under the list's name, with **Clear filters**.
+- **Where nothing matches**, the filters can be cleared, and the words searched for with Find.
 - **The main action**, New, is in the bar.
-- **Below 1180 px the list comes first**, with **Filters** over it and the number that are set. The panel then has **Show the list**.
-- **A level's order** is the tree's. **Change the order** shows it as a tree to move pages in.
+- **Below 1180 px the list comes first**, with **Search and filter** over it and the number that are set. The panel then has **Show the list**.
+- **A level's order** is the tree's. **Change the order** shows it as a tree to move pages in, and the way back keeps the filters.
 - **The title order follows the language's alphabet**, as `entries.find` does ([06](06-api.md#finding-entries)).
 - **Singletons and menus** open their entry directly (`entries.singleton`). A singleton not made yet is made when it is opened, by a person who may.
 
@@ -711,7 +711,7 @@ by "waiting for my review", which the core computes. It follows the site switche
 to an unknown id, shows the ordinary not-found page.
 
 - **An agent's changeset has no title of its own.** The admin names it from its owner and client ("Claude's changes for Kari Nordmann").
-- **New changeset…** makes one with a title and a description, and the tab works in it.
+- **New request…** makes one with a title and a description, and the tab works in it.
 
 **One page for one changeset**: `/admin/changesets/{id}` is [the review](#comparing-on-the-pages-m24), whatever its state. `/admin/schema/plans/{hash}` stays the approval page of
 a schema plan.
@@ -1036,7 +1036,8 @@ and approval decisions still come from dry runs. The CLI and agents can use it t
 
 ### The admin's own text
 
-- Every string the admin shows is in a typed TypeScript catalog: `en` defines the keys, `nb` must give every one. Plurals use `Intl.PluralRules`; dates, times, numbers and lists use `Intl` in the UI language.
+- Every string the admin shows is in both languages. Plurals, dates, times, numbers and lists follow the UI language.
+- **The admin says request (forespørsel) for a changeset and draft (utkast) for the shared draft**: new writers understood neither.
 - The host's own pages (sign-in, invitations, recovery, step-up, consent) and its emails come in the same languages,
   from .NET resources.
 
@@ -1132,11 +1133,11 @@ The first cut keeps room for these; none of them is in it.
 
 - **Admin extensions**, starting with plugin field editors. A model names an editor with `[Editor("key")]`; a module or
   the host registers its script, which the host serves under the admin's CSP (`/admin/static/ext/{name}/`, `'self'`)
-  and loads into the editor registry. Built-in editors use the same registry, so a plugin is one more entry in it.
+  and loads into the editor registry.
   The same mechanism can later give modules pages and navigation entries, panels in the editor and actions in Find.
   It needs a public, versioned API (`@aronia-cms/admin-extensions`: the registration, the session's typed client,
   i18n, the tokens and a few components) and one React shared through an import map, whose hash the host adds to the
-  CSP; that is an ADR of its own when it is built. The assistant (M22) doesn't wait for it: its UI is the admin's own.
+  CSP; that is an ADR of its own when it is built.
   Extensions are code deployed with the host, never written in the admin.
 - More UI languages, cropping per preset, asset folders, and real-time co-editing on top of
   patches (a CRDT per rich-text field while a session is open; TipTap's Yjs binding is the likely path; open question 1

@@ -6,7 +6,7 @@ import { Badge, EntryStatusBadge, StateBadge, useKindLabel, useStateLabel } from
 const meta = {
   title: "Building blocks/Badge",
   component: Badge,
-  args: { tone: "neutral", children: "Draft" },
+  args: { tone: "neutral", children: "Not published" },
   argTypes: { tone: { control: "inline-radio", options: ["neutral", "accent", "changeset", "success", "warning", "danger"] }, children: { control: "text" } },
 } satisfies Meta<typeof Badge>;
 

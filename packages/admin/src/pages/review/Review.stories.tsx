@@ -102,7 +102,7 @@ export const Strip: Story = {
   render: () => (
     <ReviewStrip
       steps={{ index: 0, count: 4, before: false, after: true, onMove: () => undefined, hints: false }}
-      shows={{ side: { shown: "after", labels: { before: "Live now", after: "With this changeset" }, onSide: () => undefined }, view: "page", views: ["page", "text"], onView: () => undefined }}
+      shows={{ side: { shown: "after", labels: { before: "Live now", after: "With this request" }, onSide: () => undefined }, view: "page", views: ["page", "text"], onView: () => undefined }}
     />
   ),
 };

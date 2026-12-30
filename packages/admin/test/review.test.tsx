@@ -135,7 +135,7 @@ describe("the changeset review page", () => {
     expect(fake.calls.filter((c) => c.path.startsWith("/api/")).every((c) => c.authorization === "Bearer aro_1")).toBe(true);
   });
 
-  it("shows the normal not-found page for a changeset that isn't there for the person", async () => {
+  it("shows the normal not-found page for a request that isn't there for the person", async () => {
     renderAt(`/admin/changesets/${ID}`, host({ missing: true }));
     expect(await screen.findByRole("heading", { name: "Page not found" })).toBeTruthy();
   });
@@ -204,7 +204,7 @@ describe("the changeset review page", () => {
     await waitFor(() => expect(notice.textContent).toContain("cairn.png"));
     expect(screen.queryByText("No problems found.")).toBeNull();
     expect(notice.textContent).toContain("This won't show on the site");
-    expect(notice.textContent).toContain("Add it to this changeset, or publish it first.");
+    expect(notice.textContent).toContain("Add it to this request, or publish it first.");
   });
 
   it("lists the pages of a loop as links, in the page's words, wherever a refusal names them", async () => {
@@ -213,7 +213,7 @@ describe("the changeset review page", () => {
       title: "The changeset's moves make a loop of pages",
       code: "validation",
       reason: "treeCycle",
-      detail: `The changeset puts '${c}' under '${d}'`,
+      detail: `The request puts '${c}' under '${d}'`,
       hint: "In the changeset, move one of these pages out of the loop.",
       errors: [{ pointer: "/parent", code: "treeCycle", message: "The parent is in the page's subtree", entry: c }],
       extensions: { pages: [{ entry: c, type: "landingPage", title: "Page c" }, { entry: d, type: "landingPage", title: null }], acrossLayers: true },
@@ -225,9 +225,9 @@ describe("the changeset review page", () => {
     expect(pages.getByRole("link", { name: "Page c" }).getAttribute("href")).toBe(`/admin/entries/${c}?changeset=${ID}`);
     expect(pages.getByRole("link", { name: "Untitled" }).getAttribute("href")).toBe(`/admin/entries/${d}?changeset=${ID}`);
     expect(within(list).getByText("Circular page hierarchy")).toBeTruthy();
-    expect(within(list).getByText(/^In this changeset, move one of them/)).toBeTruthy();
+    expect(within(list).getByText(/^In this request, move one of them/)).toBeTruthy();
     expect(list.textContent).not.toContain("/parent");
-    expect(list.textContent).not.toContain("The changeset puts");
+    expect(list.textContent).not.toContain("The request puts");
     cleanup();
 
     // An older host that sends only the first problem.
@@ -255,7 +255,7 @@ describe("the changeset review page", () => {
     expect(errorHint({})).toBeNull();
   });
 
-  it("tells a move under the page's own pages from a loop a changeset makes", () => {
+  it("tells a move under the page's own pages from a loop a request makes", () => {
     const i18n = { t: (key: string) => key } as unknown as Parameters<typeof explainProblem>[2];
     const pages = [{ entry: "a", title: "A" }];
     expect(explainProblem("treeCycle", { pages }, i18n)?.hint).toBe("reason.treeCycle.hint");
@@ -268,7 +268,7 @@ describe("the changeset review page", () => {
     const fake = host();
     renderAt(`/admin/changesets/${ID}`, fake);
     await approve();
-    expect(await screen.findByText(/Approved\. This changeset is ready to publish/)).toBeTruthy();
+    expect(await screen.findByText(/Approved\. This request is ready to publish/)).toBeTruthy();
     const call = fake.calls.find((c) => c.path.endsWith("/approve"))!;
     expect(call.body).toEqual({ contentHash: "sha256:one" });
     await waitFor(() => expect(screen.getByTestId("state").textContent).toBe("Approved"));
@@ -278,12 +278,12 @@ describe("the changeset review page", () => {
     const fake = host();
     renderAt(`/admin/changesets/${ID}`, fake);
     await approve();
-    expect(await screen.findByText(/Approved\. This changeset is ready to publish/)).toBeTruthy();
+    expect(await screen.findByText(/Approved\. This request is ready to publish/)).toBeTruthy();
     // An agent writes again: the next read of the changeset brings other content.
     fake.setHash("sha256:two");
     focusManager.setFocused(false);
     focusManager.setFocused(true);
-    await waitFor(() => expect(screen.queryByText(/Approved\. This changeset is ready to publish/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Approved\. This request is ready to publish/)).toBeNull());
     focusManager.setFocused(undefined);
   });
 
@@ -305,7 +305,7 @@ describe("the changeset review page", () => {
     const fake = host();
     const intent = saveIntent(OLA, ID, "sha256:one", "Looks good");
     renderAt(`/admin/changesets/${ID}?resume=${intent.nonce}`, fake);
-    expect(await screen.findByText(/Approved\. This changeset is ready to publish/)).toBeTruthy();
+    expect(await screen.findByText(/Approved\. This request is ready to publish/)).toBeTruthy();
     const approvals = fake.calls.filter((c) => c.path.endsWith("/approve"));
     expect(approvals).toHaveLength(1);
     expect(approvals[0]!.body).toEqual({ contentHash: "sha256:one", comment: "Looks good" });
@@ -316,7 +316,7 @@ describe("the changeset review page", () => {
     const fake = host({ hash: "sha256:two" });
     const intent = saveIntent(OLA, ID, "sha256:one", "");
     renderAt(`/admin/changesets/${ID}?resume=${intent.nonce}`, fake);
-    expect(await screen.findByText("Changeset modified during verification")).toBeTruthy();
+    expect(await screen.findByText("Request modified during verification")).toBeTruthy();
     expect(fake.calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(0);
     // Approve waits until the person says they reviewed it as it is now.
     const submit = await openApprove();
@@ -336,7 +336,7 @@ describe("the changeset review page", () => {
       await waitFor(() => expect(fake.calls.some((c) => c.path.endsWith("/validate"))).toBe(true));
       await new Promise((r) => setTimeout(r, 50));
       expect(fake.calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(0);
-      expect(screen.queryByText(/Approved\. This changeset is ready to publish/)).toBeNull();
+      expect(screen.queryByText(/Approved\. This request is ready to publish/)).toBeNull();
       cleanup();
     }
   });
@@ -377,7 +377,7 @@ describe("the changeset review page", () => {
         if (!edited) {
           edited = true;
           fake.setHash("sha256:two");
-          return problem(409, "conflict", "contentChanged", "The changeset changed.", "Review it again.");
+          return problem(409, "conflict", "contentChanged", "The request changed.", "Review it again.");
         }
         return { status: 200, body: { id: ID, state: "approved", contentHash: (call.body as { contentHash: string }).contentHash } };
       },
@@ -396,7 +396,7 @@ describe("the changeset review page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByTestId("changed-since")).toBeNull();
     await approve();
-    expect(await screen.findByText(/Approved\. This changeset is ready to publish/)).toBeTruthy();
+    expect(await screen.findByText(/Approved\. This request is ready to publish/)).toBeTruthy();
     expect(fake.calls.filter((c) => c.path.endsWith("/approve")).map((c) => c.body)).toEqual([{ contentHash: "sha256:one" }, { contentHash: "sha256:two" }]);
   });
 
@@ -404,7 +404,7 @@ describe("the changeset review page", () => {
     const fake = host({ approve: () => problem(403, "refused", "authorCannotApprove", "Four-eyes is on: you wrote to it.", "Ask a colleague who didn't write to it to approve.") });
     renderAt(`/admin/changesets/${ID}`, fake);
     await approve();
-    const alert = await screen.findByText("You contributed to this changeset");
+    const alert = await screen.findByText("You contributed to this request");
     expect(alert.closest("[role=alert]")?.getAttribute("data-reason")).toBe("authorCannotApprove");
     expect(screen.getByText("Ask a colleague who didn't write to it to approve.")).toBeTruthy();
   });

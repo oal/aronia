@@ -432,12 +432,13 @@ by the text, `spark` among them.
   changeset) with Close, at most 40 % of the window high, and the line of help (`.tree-help`) while a page is cut or dragged.
 
 ### A list's filters (`ListPanel`)
-In the Site tab under Find, in the place of the pages: the way back to them in `--accent`, the list's name (`--text-lg`), then its filters 16 px apart with their labels above.
+In the Site tab under Find, in the place of the pages: the way back to them in `--accent`, the list's name (`--text-lg`), then its filters 16 px apart with their labels above, the search first.
 
 - **The main filter** (`PanelChoice`) has every choice in sight as 36 px rows (44 px under a finger). The chosen one is on `--accent-soft`, 600, with a check mark: the full
   `--accent-solid` is for what is on the stage. The other filters are selects and check boxes as wide as the panel.
-- **Under them** is how many the list shows, a live region, and Clear filters while one is set.
-- **Over the page**, Show the list sticks to the panel's foot. On the stage, a secondary **Filters** button with the number set shows whenever the panel doesn't have them.
+- **Right under the name** is how many the list shows, a live region, then how many filters are set (600) with Clear filters. They are never below the filters, where a low window hides them.
+- **Over the page**, the search is the first control and has the focus, the way back to the pages comes last, and Show the list sticks to the panel's foot. On the stage, a secondary **Search and filter** button with the number set shows whenever the panel doesn't have them.
+- **Nothing matches** (`NothingMatches`) has Clear filters, and Find “…” everywhere when an entry list has a search.
 
 ### The asset library and its picker
 - **Cards** (`.asset-card`) are 196 px or wider, two in a row on a phone: the thumbnail at 4:3, the name, the file's facts, the status. Grid or list is an icon pair at the head's end.
@@ -674,6 +675,8 @@ the publish dialog is done: that it is live, or which changeset the work went to
   focal point and the preview's scale do), read by rules in `styles.css`.
 - **Do** take every word from `src/i18n/en.ts` and `nb.ts` and lay out for Norwegian, which runs longer: let labels
   wrap or ellipsize, never fix widths to English.
+- **Do** write request (forespørsel) for a changeset and draft (utkast) for the shared draft. What is in a request is its
+  edits, never a draft, and Draft is never an entry's status (Not published).
 - **Do** give every new component stories in a `*.stories.tsx` in its own folder (every variant and state, long
   Norwegian text); `test/story-coverage.test.ts` fails otherwise, and the `test/stories*.test.tsx` files run axe on each story
   in English/light and Norwegian/dark.

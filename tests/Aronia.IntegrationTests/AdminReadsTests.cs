@@ -160,6 +160,64 @@ public sealed partial class AdminReadsTests : IDisposable
     }
 
     [Fact]
+    public async Task Entries_find_under_a_restricted_page_answers_as_the_tree_does()
+    {
+        const string MainOnly = "main@example.com";
+        const string DocsOnly = "docs@example.com";
+        await using var host = await StartAsync(new Dictionary<string, string?>
+        {
+            [$"Aronia:Access:Grants:{MainOnly}:Roles:0"] = "viewer",
+            [$"Aronia:Access:Grants:{MainOnly}:Site"] = "main",
+            [$"Aronia:Access:Grants:{DocsOnly}:Roles:0"] = "viewer",
+            [$"Aronia:Access:Grants:{DocsOnly}:Site"] = "docs",
+        });
+        Task<string> PageAsync(string slug, string? parent, bool membersOnly = false)
+        {
+            var page = Entries.LandingPage(slug, slug, site: "main", parent: parent);
+            if (membersOnly)
+            {
+                page["visibility"] = new JsonArray("members");
+            }
+            return Entries.CreateAndPublishAsync(host, page);
+        }
+        var home = await PageAsync("home", null);
+        var open = await PageAsync("open", home);
+        var members = await PageAsync("members", home, membersOnly: true);
+        var inside = await PageAsync("inside", members);
+        var stricter = await PageAsync("stricter", members, membersOnly: true);
+        // A changeset restricts one more page, which has a child.
+        var child = await PageAsync("child", open);
+        var view = await Cs.CreateAsync(host, "Members area");
+        (await host.Authoring.PostJson($"entries/{open}/visibility", new JsonObject { ["visibility"] = new JsonArray("members"), ["changeset"] = view })).Expect(HttpStatusCode.OK);
+
+        // Who may read the published page says nothing about who may read its draft: a viewer of the site lists both.
+        using var main = await ClientAsync(host, MainOnly);
+        foreach (var client in new[] { host.Authoring, main })
+        {
+            foreach (var layer in new[] { "", $"&changeset={view}" })
+            {
+                foreach (var (parent, pages) in new[] { (home, new[] { open, members }), (members, [inside, stricter]), (open, [child]) })
+                {
+                    var tree = (await client.GetJson($"sites/main/tree?root={parent}&depth=1{layer}")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Skip(1).ToDictionary(n => (string)n!["id"]!, n => n!["visibility"]?.ToJsonString());
+                    var found = (await client.GetJson($"entries?parent={parent}{layer}")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().ToDictionary(n => (string)n!["id"]!, n => n!["visibility"]?.ToJsonString());
+                    Assert.Equal(pages.Order(StringComparer.Ordinal), found.Keys.Order(StringComparer.Ordinal));
+                    Assert.Equal(tree.OrderBy(n => n.Key, StringComparer.Ordinal), found.OrderBy(n => n.Key, StringComparer.Ordinal));
+                }
+            }
+        }
+
+        // Someone who doesn't read the site gets the answer a page that isn't there gets, whatever the page's visibility.
+        using var docs = await ClientAsync(host, DocsOnly);
+        var missing = (await docs.GetJson($"entries?parent={Guid.Empty}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        foreach (var parent in new[] { home, members, inside })
+        {
+            var answer = (await docs.GetJson($"entries?parent={parent}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+            Assert.Equal(((string)missing["detail"]!).Replace(Guid.Empty.ToString(), parent, StringComparison.Ordinal), (string)answer["detail"]!);
+            (await docs.GetJson($"sites/main/tree?root={parent}")).Problem(HttpStatusCode.NotFound, "not_found", "site");
+        }
+    }
+
+    [Fact]
     public async Task Sites_tree_walks_the_authoring_structure_depth_first_with_unpublished_pages_at_their_draft_keys()
     {
         await using var host = await StartAsync();

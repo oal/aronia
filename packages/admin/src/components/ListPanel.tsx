@@ -1,14 +1,16 @@
 // A list's filters in the panel's Site tab (docs/spec/13-admin.md#content), under Find and in the place of the site's pages,
 // which are one press away and give way to the filters again. The list itself is on the stage. Over the page, where the
 // panel hides the list, a button at its foot shows it.
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button as AriaButton, Label, Radio, RadioGroup } from "react-aria-components";
 import { useI18n } from "../i18n/i18n.js";
-import { PanelSlot, ShellContext, useLentPanel } from "./frame.js";
-import { Icon } from "./icons.js";
-import { Button, type Option } from "./ui.js";
+import { useMediaQuery } from "../editor/preview/layout.js";
+import { PANEL_BESIDE, PanelSlot, ShellContext, useLentPanel } from "./frame.js";
+import { Icon, type IconName } from "./icons.js";
+import { Button, EmptyState, type Option } from "./ui.js";
 
 const TITLE = "list-panel-title";
+const SEARCH = "list-panel-search";
 
 export interface ListPanelProps {
   /** What the list has, as its page's heading says. */
@@ -28,6 +30,7 @@ export function ListPanel({ name, active, onClear, count, alone = false, childre
   const { t } = useI18n();
   const panel = useLentPanel("site");
   const { take, taken } = panel;
+  const beside = useMediaQuery(PANEL_BESIDE);
   const back = useRef(false);
   const pages = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -44,43 +47,49 @@ export function ListPanel({ name, active, onClear, count, alone = false, childre
     take(true);
     panel.show("site", TITLE);
   };
+  const wayBack = (
+    <AriaButton
+      className="nav-link list-panel-back"
+      onPress={() => {
+        back.current = true;
+        take(false);
+      }}
+    >
+      <Icon name="arrowLeft" />
+      <span>{t("content.tree.label")}</span>
+    </AriaButton>
+  );
   return (
     <PanelSlot place="site">
       {taken ? (
         <section className="list-panel" aria-labelledby={TITLE} data-testid="list-panel">
-          {alone ? null : (
-            <AriaButton
-              className="nav-link list-panel-back"
-              onPress={() => {
-                back.current = true;
-                take(false);
-              }}
-            >
-              <Icon name="arrowLeft" />
-              <span>{t("content.tree.label")}</span>
-            </AriaButton>
-          )}
-          <h2 id={TITLE} className="list-panel-title" tabIndex={-1}>
-            {name}
-          </h2>
-          {children}
-          <div className="list-panel-foot">
+          {/* Over the page the person opened the panel to search or filter: that comes first there. */}
+          {beside && !alone ? wayBack : null}
+          <div className="list-panel-head">
+            <h2 id={TITLE} className="list-panel-title" tabIndex={-1}>
+              {name}
+            </h2>
             <p className="list-panel-count" role="status" data-testid="list-count">
               {count}
             </p>
             {active > 0 ? (
-              <Button
-                variant="quiet"
-                size="sm"
-                onPress={() => {
-                  onClear();
-                  document.getElementById(TITLE)?.focus();
-                }}
-              >
-                {t("changesets.clearFilters")}
-              </Button>
+              <div className="list-panel-set">
+                <span>{t("list.filtersSet", { count: active })}</span>
+                <Button
+                  variant="quiet"
+                  size="sm"
+                  onPress={() => {
+                    onClear();
+                    document.getElementById(TITLE)?.focus();
+                  }}
+                >
+                  {t("changesets.clearFilters")}
+                </Button>
+              </div>
             ) : null}
           </div>
+          {children}
+          {beside || alone ? null : wayBack}
           <div className="list-panel-done">
             <Button variant="primary" onPress={panel.picked}>
               {t("list.showList")}
@@ -100,21 +109,21 @@ export function ListPanel({ name, active, onClear, count, alone = false, childre
   );
 }
 
-/** On the stage, while the panel doesn't show the filters: opens them there, and says how many are set. */
+/** On the stage, while the panel doesn't show the filters: opens them there, with the focus in the search, and says how many are set. */
 export function ListFiltersButton({ active }: { active: number }) {
   const { t } = useI18n();
   const { panel } = useContext(ShellContext);
   if (panel.taken && panel.shown === "site") return null;
   return (
     <Button
-      icon="filter"
+      icon="search"
       onPress={() => {
         panel.take(true);
-        panel.show("site", TITLE);
+        panel.show("site", SEARCH);
       }}
       data-testid="list-filters"
     >
-      {t("changesets.filters")}
+      {t("list.searchAndFilter")}
       <ActiveCount active={active} />
     </Button>
   );
@@ -128,6 +137,42 @@ function ActiveCount({ active }: { active: number }) {
       <span aria-hidden="true">{active}</span>
       <span className="visually-hidden">{t("changesets.filtersActive", { count: active })}</span>
     </span>
+  );
+}
+
+/** In the list's place when its filters leave nothing: they are cleared here too, and `text`, the list's own search, is found everywhere. */
+export function NothingMatches({ icon, title, onClear, text }: { icon: IconName; title: string; onClear: () => void; text?: string | undefined }) {
+  const { t } = useI18n();
+  const { findText } = useContext(ShellContext);
+  const root = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={root}>
+      <EmptyState
+        icon={icon}
+        title={title}
+        actions={
+          <>
+            <Button
+              size="sm"
+              onPress={() => {
+                // The button goes with the card: the focus goes to the page's heading.
+                const heading = root.current?.closest("main, .asset-picker-stage")?.querySelector<HTMLElement>("h1");
+                onClear();
+                heading?.setAttribute("tabindex", "-1");
+                heading?.focus();
+              }}
+            >
+              {t("changesets.clearFilters")}
+            </Button>
+            {text ? (
+              <Button size="sm" icon="search" onPress={() => findText(text)} data-testid="find-everywhere">
+                {t("list.findEverywhere", { text })}
+              </Button>
+            ) : null}
+          </>
+        }
+      />
+    </div>
   );
 }
 
@@ -148,7 +193,6 @@ export function PanelChoice<T extends string>({ label, value, options, onChange 
 
 /** A list's own search. `value` changes once the typing pauses, or at Enter, which over the page shows the list too. */
 export function PanelSearch({ label, value, onChange, testId, children }: { label: string; value: string; onChange: (value: string) => void; testId?: string; children?: ReactNode }) {
-  const id = useId();
   const { panel } = useContext(ShellContext);
   const [text, setText] = useState(value);
   const sent = useRef(value);
@@ -170,13 +214,13 @@ export function PanelSearch({ label, value, onChange, testId, children }: { labe
   });
   return (
     <div className="field panel-search">
-      <label className="field-label" htmlFor={id}>
+      <label className="field-label" htmlFor={SEARCH}>
         {label}
       </label>
       <span className="search-input">
         <Icon name="search" />
         <input
-          id={id}
+          id={SEARCH}
           className="input"
           type="search"
           value={text}

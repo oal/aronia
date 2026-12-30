@@ -56,7 +56,7 @@ describe("naming sites and their preview addresses", () => {
 });
 
 describe("the site switcher and what follows it", () => {
-  it("starts on All sites for someone who reads both, and the Changesets list names the sites each one touches", async () => {
+  it("starts on All sites for someone who reads both, and the Requests list names the sites each one touches", async () => {
     const fake = fakeHost(libraryHost({ twoSites: true }));
     renderAt("/admin/changesets", fake);
     const switcher = await screen.findAllByTestId("site-switcher");
@@ -77,14 +77,14 @@ describe("the site switcher and what follows it", () => {
     await waitFor(() => expect(screen.queryByText("Autumn newsletter")).toBeNull());
     expect(await screen.findByText("Summer reading")).toBeTruthy();
     expect(listCalls(fake.calls).at(-1) && url(listCalls(fake.calls).at(-1)!).searchParams.get("site")).toBe("events");
-    expect(screen.getByText(/Changesets affecting Events/)).toBeTruthy();
+    expect(screen.getByText(/Requests affecting Events/)).toBeTruthy();
     expect(sessionStorage.getItem("aronia:site")).toBe("events");
   });
 
   it("starts on the one site a person reads, with labels in Norwegian", async () => {
     const fake = fakeHost(libraryHost({ twoSites: true, oneSiteAccess: true }));
     renderAt("/admin/changesets", fake, { browserLanguages: ["nb-NO"] });
-    await screen.findByText("Endringssett som berører Biblioteket, sortert etter sist oppdatert. Bytt til Alle nettsteder for å se alle.");
+    await screen.findByText("Forespørsler som berører Biblioteket, sortert etter sist oppdatert. Bytt til Alle nettsteder for å se alle.");
     expect(((await screen.findAllByTestId("site-switcher"))[0])?.textContent).toContain("Biblioteket");
     await waitFor(() => expect(listCalls(fake.calls).some((c) => url(c).searchParams.get("site") === "main")).toBe(true));
   });
@@ -100,7 +100,7 @@ describe("the site switcher and what follows it", () => {
     sessionStorage.setItem("aronia:site", "*");
     const fake = fakeHost(libraryHost({ twoSites: true, oneSiteAccess: true }));
     renderAt("/admin/changesets", fake);
-    await screen.findByText(/Changesets affecting Library/);
+    await screen.findByText(/Requests affecting Library/);
     const switcher = (await screen.findAllByTestId("site-switcher"))[0]!;
     expect(switcher.textContent).toContain("Library");
     fireEvent.click(within(switcher).getByRole("button"));
@@ -166,10 +166,10 @@ describe("preview per site", () => {
     expect(fake.calls.some((c) => url(c).pathname.endsWith("/preview-tokens"))).toBe(false);
   });
 
-  it("previews a changeset on the site it touches that has a preview address, and says when none has", async () => {
+  it("previews a request on the site it touches that has a preview address, and says when none has", async () => {
     const fake = fakeHost(changesetHost(changesets.summer, { twoSites: true }));
     renderAt(`/admin/changesets/${changesets.summer}`, fake, { previewUrl: PREVIEW });
-    expect((await screen.findByTestId("changeset-no-preview"))?.textContent).toContain("none of the sites this changeset touches (Events) has a preview address");
+    expect((await screen.findByTestId("changeset-no-preview"))?.textContent).toContain("none of the sites this request touches (Events) has a preview address");
     expect(screen.queryByTestId("changeset-preview")).toBeNull();
     cleanup();
     renderAt(`/admin/changesets/${changesets.april}`, fakeHost(changesetHost(changesets.april, { twoSites: true })), { previewUrl: PREVIEW });
@@ -233,7 +233,7 @@ describe("Content under All sites", () => {
     expect(library.textContent).toContain("Languages: English and Norwegian Bokmål");
     expect(await within(library).findByText("Home")).toBeTruthy();
     expect(within(library).getByText("Root page")).toBeTruthy();
-    expect((await within(library).findByText("1 changeset waiting for review"))).toBeTruthy();
+    expect((await within(library).findByText("1 request waiting for review"))).toBeTruthy();
     expect(within(events).getByRole("heading", { level: 2 }).textContent).toBe("Events");
     expect(await within(events).findByText("What's on")).toBeTruthy();
     expect(await within(events).findByText("Nothing waiting for review")).toBeTruthy();
@@ -366,14 +366,14 @@ describe("Content under All sites", () => {
   it("counts exactly 20 changesets in review as 20", async () => {
     renderAt("/admin/content", fakeHost(inReview(20)));
     const library = await screen.findByTestId("site-card-main");
-    expect(await within(library).findByText("20 changesets waiting for review")).toBeTruthy();
+    expect(await within(library).findByText("20 requests waiting for review")).toBeTruthy();
   });
 
   it("counts 21 changesets in review as 20+", async () => {
     const fake = fakeHost(inReview(21));
     renderAt("/admin/content", fake);
     const library = await screen.findByTestId("site-card-main");
-    expect(await within(library).findByText("20+ changesets waiting for review")).toBeTruthy();
+    expect(await within(library).findByText("20+ requests waiting for review")).toBeTruthy();
     const asked = listCalls(fake.calls).find((c) => url(c).searchParams.get("state") === "in_review" && url(c).searchParams.get("site") === "main")!;
     expect(url(asked).searchParams.get("limit")).toBe("21");
   });

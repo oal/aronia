@@ -302,11 +302,11 @@ describe("history", () => {
     // The form reads the draft again and shows what came back, and the version leaves the stage.
     await waitFor(() => expect(screen.getByRole("textbox", { name: /^Summary/ })).toHaveProperty("value", "Old summary"));
     expect(screen.queryByTestId("version-stage")).toBeNull();
-    expect(screen.getByTestId("toast").textContent).toContain("is back in the draft");
+    expect(screen.getByTestId("toast").textContent).toContain("is back. Nothing is published.");
   });
 });
 
-describe("history in a changeset", () => {
+describe("history in a request", () => {
   it("names an entry only the changeset has", async () => {
     const CS = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9ec1";
     const AUTHOR = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9ea1";
@@ -379,7 +379,7 @@ describe("history in a changeset", () => {
     ]);
   });
 
-  it("asks by id again when the first page is refetched, so a changeset published while the drawer is open shows the entry's versions", async () => {
+  it("asks by id again when the first page is refetched, so a request published while the drawer is open shows the entry's versions", async () => {
     const CS = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9ec4";
     const asked: { changeset: string | null; cursor: string | null }[] = [];
     let published = false;
@@ -466,7 +466,7 @@ describe("discard", () => {
     );
     await open(h);
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Discard draft…" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Discard edits…" }));
     const dialog = await screen.findByTestId("discard-dialog");
     expect(within(dialog).getByRole("radio", { name: /Only English/ })).toHaveProperty("checked", true);
     const parts = await within(dialog).findByTestId("discard-parts");
@@ -482,21 +482,21 @@ describe("discard", () => {
 });
 
 describe("conflict markers", () => {
-  it("says that the other value came from a changeset the entry was taken out of", async () => {
+  it("says that the other value came from a request the entry was taken out of", async () => {
     const marker = { field: "summary", base: null, published: null, theirs: "From the campaign", mine: "In English", at: "2026-11-29T08:00:00Z", locale: "en", changeset: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e51" };
     await open(host(() => undefined, (state) => {
       state.sys = { conflicts: [marker] };
     }));
     expect((await screen.findByTestId("markers-notice")).textContent).toContain("1 field has two edits to choose between");
     const box = await screen.findByTestId("field-marker");
-    expect(box.textContent).toContain("also edited in a changeset");
+    expect(box.textContent).toContain("also edited in a request");
     expect(box.textContent).not.toContain("ublished");
     expect(within(box).getByText("From the campaign")).toBeTruthy();
-    expect(within(box).getByRole("button", { name: "Take the changeset's" })).toBeTruthy();
+    expect(within(box).getByRole("button", { name: "Take the request's" })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
 
-  it("asks about a changeset's edit and a published one to the same field in turn", async () => {
+  it("asks about a request's edit and a published one to the same field in turn", async () => {
     const changeset = { field: "summary", base: null, published: null, theirs: "From the campaign", mine: "In English", at: "2026-11-29T08:00:00Z", locale: "en", changeset: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e51" };
     const published = { field: "summary", base: null, published: "v-3", theirs: "Published by Kari", mine: "In English", at: "2026-11-29T09:00:00Z", locale: "en" };
     const h = host(
@@ -1079,14 +1079,14 @@ describe("creating references to types limited to sites", () => {
   });
 });
 
-describe("working in a changeset", () => {
+describe("working in a request", () => {
   const changeset: Json = { id: CS, title: "Spring campaign", description: null, state: "open", kind: "manual", owner: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, createdAt: "2026-11-29T08:00:00Z", updatedAt: "2026-11-29T08:00:00Z", entries: [], changes: 0 };
   // The frame shows where edits go (M16-B): the working-in switch is filled in the changeset colour and names it, and
   // its menu's Shared draft goes back; a changeset that stops taking edits says so under it, with the way back.
   const inChangeset = () => screen.queryByTestId("working-in")?.dataset["changeset"] === CS;
   const backToShared = async () => {
     fireEvent.click(screen.getByTestId("working-in"));
-    fireEvent.click(await screen.findByRole("menuitemradio", { name: /^Shared draft/ }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /^Draft/ }));
   };
   it("says other entries have problems and links to the changeset when this entry has none", async () => {
     const other = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e66";
@@ -1116,7 +1116,7 @@ describe("working in a changeset", () => {
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
     const panel = await screen.findByTestId("problems-panel");
-    expect(await within(panel).findByText("Other entries in this changeset have problems.")).toBeTruthy();
+    expect(await within(panel).findByText("Other entries in this request have problems.")).toBeTruthy();
     expect(within(panel).queryByText("No problems found.")).toBeNull();
     expect(within(panel).getByTestId("problems-elsewhere-link").getAttribute("href")).toBe(`/admin/changesets/${CS}`);
   });
@@ -1214,7 +1214,7 @@ describe("working in a changeset", () => {
     const item = panel.querySelector(".problem-item");
     expect(item?.getAttribute("data-code")).toBe("entryDeleted");
     expect(item?.querySelector(".problem-where")?.textContent).not.toContain("Go to field");
-    expect(within(panel).queryByText("Other entries in this changeset have problems.")).toBeNull();
+    expect(within(panel).queryByText("Other entries in this request have problems.")).toBeNull();
   });
 
   it("shows a loop this page is in with its pages as links, in the page's words", async () => {
@@ -1223,7 +1223,7 @@ describe("working in a changeset", () => {
       title: "The changeset's moves make a loop of pages",
       code: "validation",
       reason: "treeCycle",
-      detail: `The changeset puts '${ID}' under '${other}'`,
+      detail: `The request puts '${ID}' under '${other}'`,
       hint: "In the changeset, move one of these pages out of the loop.",
       errors: [{ pointer: "/parent", code: "treeCycle", message: "The parent is in the page's subtree", entry: ID }],
       extensions: { pages: [{ entry: ID, type: "article", title: "This page" }, { entry: other, type: "article", title: "The other page" }], acrossLayers: true },
@@ -1241,10 +1241,10 @@ describe("working in a changeset", () => {
     expect((await within(panel).findByRole("link", { name: "The other page" })).getAttribute("href")).toBe(`/admin/entries/${other}?changeset=${CS}`);
     expect(within(panel).getByText("Circular page hierarchy")).toBeTruthy();
     expect(panel.querySelector(".problem-item")?.getAttribute("data-code")).toBe("treeCycle");
-    expect(panel.textContent).not.toContain("The changeset puts");
+    expect(panel.textContent).not.toContain("The request puts");
   });
 
-  it("creates a changeset from the header, frames the page in it, opens the editor there (?changeset=), and switches back", async () => {
+  it("creates a request from the header, frames the page in it, opens the editor there (?changeset=), and switches back", async () => {
     const h = host(
       ((call) => {
         const path = pathOf(call);
@@ -1257,7 +1257,7 @@ describe("working in a changeset", () => {
     await open(h);
     fireEvent.click(screen.getByTestId("working-in"));
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "New changeset…" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New request…" }));
     const dialog = await screen.findByTestId("new-changeset");
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Spring campaign" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Create and work in it" }));
@@ -1286,7 +1286,7 @@ describe("working in a changeset", () => {
       // Made in the changeset: there is no shared draft for its text to go on in (carry-on.test.tsx has the others).
       if (path === `${BASE}/entries/${ID}` && call.method === "GET" && shared && url(call).searchParams.get("changeset") !== CS) return { status: 404, body: { type: "about:blank", title: "Not found", status: 404, code: "not_found", reason: "entry", detail: "There is no such entry." } };
       if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
-        return { status: 409, body: { type: "about:blank", title: "Not open", status: 409, code: "conflict", reason: "changesetNotOpen", detail: "The changeset isn't open." } };
+        return { status: 409, body: { type: "about:blank", title: "Not open", status: 409, code: "conflict", reason: "changesetNotOpen", detail: "The request isn't open." } };
       }
       return undefined;
     }));
@@ -1301,7 +1301,7 @@ describe("working in a changeset", () => {
     // Said as an alert; the frame drops the changeset's indigo for the attention edge.
     expect(screen.getByTestId("working-closed").getAttribute("role")).toBe("alert");
     expect(document.querySelector(".app")?.getAttribute("data-layer")).toBe("closed");
-    fireEvent.click(within(screen.getByTestId("working-closed")).getByRole("button", { name: "Back to the shared draft" }));
+    fireEvent.click(within(screen.getByTestId("working-closed")).getByRole("button", { name: "Back to the draft" }));
     const dialog = await screen.findByTestId("leave-dialog");
     expect(dialog.dataset["kind"]).toBe("switch");
     expect(within(dialog).getByTestId("leave-unsaved").textContent).toContain("Heading");
@@ -1370,7 +1370,7 @@ describe("working in a changeset", () => {
     fireEvent.click(screen.getByTestId("working-in"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Open Spring campaign" }));
     // The changeset's page: its breadcrumbs lead back to Changesets.
-    await waitFor(() => expect(within(screen.getByTestId("breadcrumbs")).getByRole("link", { name: "Changesets" })).toBeTruthy());
+    await waitFor(() => expect(within(screen.getByTestId("breadcrumbs")).getByRole("link", { name: "Requests" })).toBeTruthy());
   });
 
   it("shows someone who may only read where the tab is, with only the way back to the shared draft", async () => {
@@ -1388,9 +1388,9 @@ describe("working in a changeset", () => {
     expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toContain("Spring campaign");
     fireEvent.click(button);
     const menu = await screen.findByRole("menu");
-    expect([...menu.querySelectorAll("[role^='menuitem']")].map((m) => m.textContent)).toEqual([expect.stringMatching(/^Shared draft/)]);
+    expect([...menu.querySelectorAll("[role^='menuitem']")].map((m) => m.textContent)).toEqual([expect.stringMatching(/^Draft/)]);
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(menu).getByRole("menuitemradio", { name: /^Shared draft/ }));
+    fireEvent.click(within(menu).getByRole("menuitemradio", { name: /^Draft/ }));
     await waitFor(() => expect(sessionStorage.getItem("aronia:working-in")).toBeNull());
     await waitFor(() => expect(screen.queryByTestId("working-in")).toBeNull());
     expect(h.fake.calls.some((c) => pathOf(c) === `${BASE}/changesets` && c.method === "GET")).toBe(false);
@@ -1401,7 +1401,7 @@ describe("working in a changeset", () => {
   const finished = (state: string) => ({ ...(changeset as { [key: string]: Json }), state });
   const readsIn = (h: Host, layer: string) => h.fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}` && c.method === "GET" && url(c).searchParams.get("changeset") === layer);
 
-  it("starts in the shared draft when the tab's changeset was published meanwhile, and says so once", async () => {
+  it("starts in the draft when the tab's request was published meanwhile, and says so once", async () => {
     sessionStorage.setItem("aronia:working-in", CS);
     // The changeset is never shown as closed on the way: no alert, no closed switch, at any commit.
     let flashed = false;
@@ -1421,7 +1421,7 @@ describe("working in a changeset", () => {
     expect(screen.getByTestId("working-left-region").getAttribute("role")).toBe("status");
     expect(screen.getByTestId("working-left-region").contains(notice)).toBe(true);
     expect(notice.textContent).toContain("Spring campaign has been published.");
-    expect(notice.textContent).toContain("What you write next goes to the shared draft.");
+    expect(notice.textContent).toContain("What you write next goes to the draft.");
     expect(within(notice).getByRole("link", { name: "Spring campaign" }).getAttribute("href")).toBe(`/admin/changesets/${CS}`);
     expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
     expect(inChangeset()).toBe(false);
@@ -1452,7 +1452,7 @@ describe("working in a changeset", () => {
     expect(readsIn(h, CS.toUpperCase())).toBe(false);
   });
 
-  it("opens an address into an abandoned changeset in the shared draft, saying what happened to it", async () => {
+  it("opens an address into an abandoned changeset in the draft, saying what happened to it", async () => {
     const h = host(((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: finished("abandoned") } : undefined)));
     await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
     expect((await screen.findByTestId("working-left")).textContent).toContain("Spring campaign has been abandoned.");
@@ -1483,7 +1483,7 @@ describe("working in a changeset", () => {
     await waitFor(() => expect(readsIn(h, CS)).toBe(true));
   });
 
-  it("follows a link into a changeset: the tab works in it", async () => {
+  it("follows a link into a request: the tab works in it", async () => {
     const h = host(((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: changeset } : undefined)));
     await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
     await waitFor(() => expect(inChangeset()).toBe(true));

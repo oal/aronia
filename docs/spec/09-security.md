@@ -1136,6 +1136,24 @@ so production can't be mistaken for anything else.
     servers only point at the approval page (`/admin/changesets/{id}`, served by `AddAdmin()` since M8-C; MCP through URL elicitation where
     the host supports it, [08](08-agents.md#mcp-server)).
 
+### Who can approve
+
+A writer sees the names of the people who can approve their work, before asking and while it waits.
+
+- **Who counts is the publish gate's own rule**, the same function: the right to approve and publish what the changeset
+  changes, within the grants' limits, not disabled, and with four-eyes not an author. Before there is a changeset, the
+  person who asks is its author to be. People who have never signed in aren't named.
+- **`changesets.get`** says it (`review.approvers`) while the changeset is open or in review, to someone who may ask for its
+  approval. **`entries.approvers`** says it of entries' unpublished edits before a changeset has them, to someone who may
+  change each of them.
+- **Names only**: at most three, in alphabetical order, with how many there are besides the person asking, and whether that
+  person can approve it themselves. No email address, id or role. A person without a name, or whose name is an address, is counted and not named.
+  So is the local developer on a development host.
+- **With nothing to approve there are no names**: a changeset that publishing would change nothing by, or entries without an
+  unpublished edit. Of several entries, only those with an edit decide.
+- **Nobody** is an answer too, so that a writer hears it before they ask. Where the limits can't be worked out, because the
+  changeset can't be published as it is, nothing is said.
+
 ## Who can read published content
 
 - An entry has a **visibility**: `public` (the default), `signedIn`, or named

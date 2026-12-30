@@ -649,6 +649,9 @@ html:has(.bar) {
   display: grid;
   gap: 2px;
 }
+.panel-choice .nav-link {
+  position: relative;
+}
 .panel-choice .field-label {
   padding: 0 10px;
 }
@@ -673,20 +676,30 @@ html:has(.bar) {
   display: block;
   color: inherit;
 }
-.list-panel-foot {
+.list-panel-head {
+  display: grid;
+  gap: var(--space-1);
+}
+.list-panel-set {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  min-height: 32px;
+  gap: 0 var(--space-2);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
 }
 .list-panel-count {
   margin: 0;
   color: var(--text-2);
   font-size: var(--text-sm);
 }
-/* Over the page, where the panel hides the list. */
+/* Over the page, where the panel hides the list. What takes the focus stays clear of it. */
+.side-panel-body:has(.list-panel-done),
+.side-panel:has(.list-panel-done) {
+  scroll-padding-bottom: 80px;
+}
 .list-panel-done {
   position: sticky;
   bottom: calc(-1 * var(--space-4));
@@ -2126,6 +2139,13 @@ a.row-title:hover {
   color: var(--text-3);
   font-size: var(--text-sm);
 }
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  max-width: 100%;
+}
 
 /* ---------- Fields ---------- */
 .field {
@@ -2289,7 +2309,9 @@ a.row-title:hover {
   color: var(--text-3);
 }
 /* The whole label is the target: at least 24 px tall (WCAG 2.5.8), whatever the text's size. */
+/* Positioned: the input in it is hidden with `position: absolute`, and scrolls into view with it only then. */
 .checkbox {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);

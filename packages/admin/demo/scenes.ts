@@ -9,6 +9,7 @@ import type { Answer, Call, Handler, Json } from "../testing/fakeHost.js";
 import { accessOf } from "../testing/fakeHost.js";
 import {
   ago,
+  approvers,
   assetHost,
   assetIds,
   assetRows,
@@ -215,6 +216,7 @@ function changesetPages(shared: { find: (entry: string) => ListedRow | undefined
       approvalPath: `/admin/changesets/${id}`,
       history,
       authors: [{ ...author, agent: false, firstAt: ago(0) }],
+      ...(state === "open" || state === "in_review" ? { approvers } : {}),
     };
   };
 

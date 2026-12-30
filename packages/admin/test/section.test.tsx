@@ -53,16 +53,35 @@ describe("a long section", () => {
   });
 
   it("goes to the pages' order and back, with the focus on each one's heading", async () => {
-    const { router } = renderAt(`/admin/content?under=${under}`, fakeHost(bigSiteHost()));
+    const { router } = renderAt(`/admin/content?under=${under}&q=list&sort=title`, fakeHost(bigSiteHost()));
     fireEvent.click(await screen.findByRole("link", { name: "Change the order" }));
-    await waitFor(() => expect(router.state.location.search).toEqual({ under, order: true }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ under, order: true, q: "list", sort: "title" }));
     await waitFor(() => expect(screen.queryByTestId("list-panel")).toBeNull());
     expect(document.activeElement?.textContent).toBe("Pages in Reading lists");
     fireEvent.click(screen.getByRole("link", { name: "Back to the list" }));
     await screen.findByTestId("section-list");
+    expect(router.state.location.search).toEqual({ under, q: "list", sort: "title" });
     expect(document.activeElement?.textContent).toBe("Pages in Reading lists");
     await act(() => router.history.back());
     await waitFor(() => expect(screen.queryByTestId("section-list")).toBeNull());
+  });
+
+  it("has no order to change where there is no such page", async () => {
+    renderAt("/admin/content?under=0195f3b0-0000-7000-8000-00000000dead", fakeHost(bigSiteHost()));
+    await screen.findByRole("heading", { level: 1 });
+    await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+    expect(screen.queryByRole("link", { name: "Change the order" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New page" })).toBeNull();
+  });
+
+  it("gives the focus back to the row that was opened", async () => {
+    const { router } = renderAt(`/admin/content?under=${under}&sort=title`, fakeHost(bigSiteHost()));
+    fireEvent.click(within(await screen.findByTestId("section-list")).getAllByRole("link")[3]!);
+    await waitFor(() => expect(router.state.location.pathname).toContain("/entries/"));
+    const id = router.state.location.pathname.split("/").at(-1)!;
+    await act(() => router.history.back());
+    await screen.findByTestId("section-list");
+    await waitFor(() => expect(document.activeElement?.getAttribute("href")).toContain(id));
   });
 
   it("makes a new page under it from the bar", async () => {
@@ -73,7 +92,8 @@ describe("a long section", () => {
 
   it("reads its filters from the address, and only with a page", () => {
     expect(readContentSearch({ under: "a", status: "draft", q: 12, type: "article", origin: "moved", mine: "1" })).toEqual({ under: "a", status: "draft", q: "12", type: "article", mine: true });
-    expect(readContentSearch({ under: "a", order: "1", status: "draft" })).toEqual({ under: "a", order: true });
+    // The order keeps the list's filters for the way back.
+    expect(readContentSearch({ under: "a", order: "1", status: "draft" })).toEqual({ under: "a", order: true, status: "draft" });
     expect(readContentSearch({ status: "draft" })).toEqual({});
     expect(readContentSearch({ under: "a", deleted: "1" })).toEqual({ deleted: true });
   });

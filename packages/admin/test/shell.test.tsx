@@ -106,11 +106,11 @@ describe("the shell", () => {
   it("frames the page: the panel, the bar's steps, and where edits go on the switch", async () => {
     const writer = accessOf({ operations: [...(accessOf()["operations"] as string[]), "entries.update"] });
     renderAt("/admin/changesets", fakeHost((call) => (pathOf(call) === `${BASE}/access` ? { status: 200, body: writer } : undefined)));
-    await screen.findByRole("heading", { level: 1, name: "Changesets" });
+    await screen.findByRole("heading", { level: 1, name: "Requests" });
     expect(screen.getByRole("complementary", { name: "Panel" })).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "Place and actions" })).getByTestId("panel-toggle")).toBeTruthy();
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(within(crumbs).getByText("Changesets").getAttribute("aria-current")).toBe("page");
+    expect(within(crumbs).getByText("Requests").getAttribute("aria-current")).toBe("page");
     // The shared draft is neutral; the switch says where edits go, and its description says what that means.
     const working = await screen.findByTestId("working-in");
     expect(working.dataset["layer"]).toBe("shared");
@@ -201,7 +201,7 @@ describe("the changeset list", () => {
   it("reads its filters from the URL", async () => {
     const fake = fakeHost(() => undefined);
     renderAt("/admin/changesets?show=mine&state=open&kind=agent", fake);
-    expect(await screen.findByText("No changesets match these filters.")).toBeTruthy();
+    expect(await screen.findByText("No requests match these filters.")).toBeTruthy();
     expect(reads(fake)).toContainEqual({ owner: "me", state: "open", kind: "agent", limit: "50" });
   });
 });
@@ -211,8 +211,8 @@ describe("focus", () => {
     renderAt("/admin/", fakeHost(() => undefined));
     await screen.findByRole("heading", { level: 1, name: "Hello, Ola" });
     expect(document.activeElement).toBe(document.body);
-    fireEvent.click(await screen.findByRole("link", { name: "All changesets" }));
-    const heading = await screen.findByRole("heading", { level: 1, name: "Changesets" });
+    fireEvent.click(await screen.findByRole("link", { name: "All requests" }));
+    const heading = await screen.findByRole("heading", { level: 1, name: "Requests" });
     await waitFor(() => expect(document.activeElement).toBe(heading));
     expect(heading.getAttribute("tabindex")).toBe("-1");
   });
@@ -321,14 +321,14 @@ describe("the panel", () => {
     expect(open()).toBe(false);
 
     fireEvent.click(toggle);
-    fireEvent.click(await screen.findByRole("link", { name: "All changesets" }));
-    const heading = await screen.findByRole("heading", { level: 1, name: "Changesets" });
+    fireEvent.click(await screen.findByRole("link", { name: "All requests" }));
+    const heading = await screen.findByRole("heading", { level: 1, name: "Requests" });
     expect(open()).toBe(false);
     await waitFor(() => expect(document.activeElement).toBe(heading));
 
     // The page already there: nothing to go to, so the focus goes to the page.
     fireEvent.click(toggle);
-    fireEvent.click(await screen.findByRole("link", { name: "All changesets" }));
+    fireEvent.click(await screen.findByRole("link", { name: "All requests" }));
     await waitFor(() => expect(open()).toBe(false));
     expect(stage.contains(document.activeElement) || document.activeElement === toggle).toBe(true);
     // Open over the page isn't remembered: only the tab is.
@@ -371,7 +371,7 @@ describe("what the panel keeps", () => {
 
   it("gives the focus to the bar's button when a narrower window closes the panel around it", async () => {
     renderAt("/admin/", fakeHost(() => undefined));
-    const link = await screen.findByRole("link", { name: "All changesets" });
+    const link = await screen.findByRole("link", { name: "All requests" });
     act(() => link.focus());
     // happy-dom tells a media query's listeners of a change only after a resize it matched at.
     act(() => void window.dispatchEvent(new Event("resize")));
@@ -449,7 +449,7 @@ describe("a page's places in the frame", () => {
 describe("names and agents' changesets", () => {
   const agentChangeset = (n: number, owner: Json): Json => changeset(n, { kind: "agent", title: "", owner, authors: [] });
 
-  it("names an agent's changeset from its client and owner in the UI language, and people by their display names", async () => {
+  it("names an agent's request from its client and owner in the UI language, and people by their display names", async () => {
     const items = [
       agentChangeset(5, { kind: "user", id: "kari@example.com", name: "Kari Nordmann", client: "Claude" }),
       agentChangeset(6, { kind: "service", id: "service:importer", name: null, client: "Importer" }),

@@ -165,7 +165,7 @@ describe("the media library", () => {
     const cards = within(grid).getAllByTestId("asset-card");
     expect(cards.map((c) => c.querySelector(".asset-card-title")?.textContent)).toEqual(["A lake at dawn", "draft-photo.png", "Annual report"]);
     // An unpublished asset says so; a file that isn't an image shows its kind and extension.
-    expect(within(cards[1]!).getByText("Draft")).toBeTruthy();
+    expect(within(cards[1]!).getByText("Not published")).toBeTruthy();
     expect(within(cards[2]!).getByText("PDF")).toBeTruthy();
     expect(within(cards[0]!).getByText(/1,600 × 1,067/)).toBeTruthy();
     expect(cards[0]!.getAttribute("href")).toBe(`/admin/entries/${A1}`);
@@ -225,7 +225,7 @@ describe("the media library", () => {
     const h = host((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: { id: CS, title: "Spring", state: "open", kind: "named" } } : undefined));
     await openLibrary(h);
     expect(url(finds(h)[0]!).searchParams.get("changeset")).toBe(CS);
-    expect(screen.getByText(/Assets in the active changeset/)).toBeTruthy();
+    expect(screen.getByText(/Assets in the active request/)).toBeTruthy();
   });
 
   it("speaks Norwegian", async () => {
@@ -328,7 +328,7 @@ describe("uploads", () => {
     fireEvent.change(screen.getByTestId("asset-file-input"), { target: { files: [new File(["x"], "slow.jpg", { type: "image/jpeg" })] } });
     await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/uploads`)).toBe(true));
     fireEvent.click(screen.getByRole("tab", { name: "Today" }));
-    const all = await screen.findByRole("link", { name: "All changesets" });
+    const all = await screen.findByRole("link", { name: "All requests" });
     fireEvent.click(all);
     const dialog = await screen.findByTestId("upload-leave-dialog");
     expect(within(dialog).getByText("Files are still uploading")).toBeTruthy();
@@ -571,7 +571,7 @@ describe("an asset's form", () => {
     });
     renderAt(`/admin/entries/${IMG}?changeset=${CS}`, h);
     const panel = await screen.findByTestId("where-used");
-    await within(panel).findByText("Nothing uses it in this changeset or on the site.");
+    await within(panel).findByText("Nothing uses it in this request or on the site.");
     expect(url(h.calls.find((c) => pathOf(c) === `${BASE}/entries/${IMG}/references`)!).searchParams.get("changeset")).toBe(CS);
   });
 });

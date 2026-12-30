@@ -87,7 +87,7 @@ export const NotSaved: Story = { args: { state: "unsaved", main: { kind: "publis
 
 /** In a changeset, with a colleague and an agent in the same entry. */
 export const WithOthers: Story = {
-  args: { others: [{ key: "nora", name: "Nora Vik", agent: false }, { key: "claude", name: "Claude, for Kari", agent: true }], main: { kind: "publish", label: "Publish changeset…", short: "Publish…", icon: "check" } },
+  args: { others: [{ key: "nora", name: "Nora Vik", agent: false }, { key: "claude", name: "Claude, for Kari", agent: true }], main: { kind: "publish", label: "Publish request…", short: "Publish…", icon: "check" } },
   parameters: { workingIn: changesets.april },
 };
 
