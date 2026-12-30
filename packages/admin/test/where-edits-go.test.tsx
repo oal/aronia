@@ -6,6 +6,7 @@ import { WorkingInSwitch } from "../src/components/WorkingIn.js";
 import { REFRESH_MS } from "../src/editor/session.js";
 import { readForm } from "../src/model/form.js";
 import { readText } from "../src/model/keptText.js";
+import { layerWith } from "../src/model/onlyIn.js";
 import { readRecent, rememberRecent } from "../src/model/recent.js";
 import { NewEntryDialog } from "../src/pages/content/NewEntry.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
@@ -41,21 +42,27 @@ interface Options {
   closed?: boolean;
   /** What the request records about the page without a draft of it. */
   change?: string;
+  /** The language that change is in; null for the whole entry. */
+  changeLocale?: string | null;
+  /** Somebody else asked for it. */
+  someoneElse?: boolean;
   /** Something in it stops the request. */
   problems?: boolean;
   /** The languages the page has drafts in there. */
   drafts?: (string | null)[];
 }
 
-function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, onlyShared = false, closed = false, problems = false, change, drafts = change ? [] : [null] }: Options = {}) {
+function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, onlyShared = false, closed = false, problems = false, change, changeLocale = null, someoneElse = false, drafts = change ? [] : [null] }: Options = {}) {
   const now = { fails: false, hangs: false, state, returned, entries: onlyShared ? [] : [INSIDE], asked: state !== "open" || returned, moved, onlyShared, live };
   const me: Json = { kind: "user", id: "ola@example.com", client: ADMIN_CLIENT, name: "Ola Nordmann" };
   const kari: Json = { kind: "user", id: "kari@example.com", client: ADMIN_CLIENT, name: "Kari Nordmann" };
+  const requester = someoneElse ? kari : me;
+  const layer = (): Json => ({ id: SENT, title: "Summer news", kind: "standard", state: now.state, owner: requester });
   const view = (): Json => ({
-    id: SENT, title: "Summer news", description: null, kind: "standard", state: now.state, owner: me, publishAt: now.state === "scheduled" ? "2030-12-02T08:00:00Z" : null, version: 1, contentHash: "h",
+    id: SENT, title: "Summer news", description: null, kind: "standard", state: now.state, owner: requester, publishAt: now.state === "scheduled" ? "2030-12-02T08:00:00Z" : null, version: 1, contentHash: "h",
     createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-12-01T09:00:00Z", publishedAt: null, reviewRequestedAt: now.asked ? "2026-12-01T09:00:00Z" : null, failure: null, conflicts: 0,
-    entries: now.entries.map((id) => ({ id, type: "note", title: NAMES[id]!, created, parts: drafts.map((locale) => ({ locale, revision: 2, changedFields: ["heading"], conflicts: [] })), changes: change ? [{ kind: change, locale: null }] : [] })),
-    review: { requested: now.asked ? { by: me, at: "2026-12-01T09:00:00Z", contentHash: "h", comment: null } : null, approvals: [], rejected: now.returned ? { by: kari, at: "2026-12-02T09:00:00Z", contentHash: "h", comment: "Shorter." } : null, approved: false, approvalStale: false, approvalPath: "", history: [], authors: [] },
+    entries: now.entries.map((id) => ({ id, type: "note", title: NAMES[id]!, created, parts: drafts.map((locale) => ({ locale, revision: 2, changedFields: ["heading"], conflicts: [] })), changes: change ? [{ kind: change, locale: changeLocale }] : [] })),
+    review: { requested: now.asked ? { by: requester, at: "2026-12-01T09:00:00Z", contentHash: "h", comment: null } : null, approvals: [], rejected: now.returned ? { by: kari, at: "2026-12-02T09:00:00Z", contentHash: "h", comment: "Shorter." } : null, approved: false, approvalStale: false, approvalPath: "", history: [], authors: [] },
   });
   const saved: { entry: string; layer: string | null }[] = [];
   const texts = new Map<string, string>();
@@ -120,7 +127,7 @@ function host({ state = "in_review", returned = false, live = true, may = operat
     if (created && id === INSIDE && (rest === "drafts" || (rest === "" && call.method === "GET" && nothingIn(id, url.searchParams.get("changeset"))))) return missing("entry");
     if (rest === "drafts") {
       const open = now.entries.includes(id) && now.state !== "published";
-      return { status: 200, body: { entry: id, items: [...(id === INSIDE && (now.moved || now.onlyShared) ? [{ changeset: null, locale: null, revision: 3, changedFields: now.moved ? [] : ["heading"], conflicts: 0, updatedBy: me, updatedAt: "2026-12-01T09:00:00Z" }] : []), ...(open ? drafts.map((locale) => ({ changeset: { id: SENT, title: "Summer news", kind: "standard", state: now.state, owner: me }, locale, revision: 2, changedFields: ["heading"], conflicts: 0, updatedBy: me, updatedAt: "2026-12-01T09:00:00Z" })) : [])] } };
+      return { status: 200, body: { entry: id, items: [...(id === INSIDE && (now.moved || now.onlyShared) ? [{ changeset: null, locale: null, revision: 3, changedFields: now.moved ? [] : ["heading"], conflicts: 0, updatedBy: me, updatedAt: "2026-12-01T09:00:00Z" }] : []), ...(open ? drafts.map((locale) => ({ changeset: layer(), locale, revision: 2, changedFields: ["heading"], conflicts: 0, updatedBy: me, updatedAt: "2026-12-01T09:00:00Z" })) : [])], changes: open && change ? [{ changeset: layer(), locale: changeLocale, kind: change }] : [] } };
     }
     if (rest === "versions") {
       const version = (n: number, note: string | null, changeset: string | null): Json => ({ id: `v${n}`, number: null, kind: "checkpoint", reason: "discard", locale: null, createdAt: "2026-12-01T09:00:00Z", actor: me, note, changeset, changedFields: ["heading"], parent: null, schemaHash: "h", status: null, live: false });
@@ -529,9 +536,50 @@ describe("what a page says of a request's other changes", () => {
     const { fake } = host({ state: "scheduled", change: "unpublish" });
     renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
     const note = await screen.findByTestId("sent-note");
-    expect(note.textContent).toMatch(/Opening hours will be taken down .*2030/);
+    await waitFor(() => expect(note.textContent).toMatch(/Opening hours will be taken down .*2030/));
     expect(note.textContent).toContain("It stays on the site until then.");
     expect(note.textContent).not.toContain("without them");
+    expect(within(note).queryByTestId("sent-go-on")).toBeNull();
+  });
+
+  it("says that a takedown of its own waits for approval, without a way to edit the request", async () => {
+    const { fake } = host({ state: "in_review", change: "unpublish" });
+    renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
+    const note = await screen.findByTestId("sent-note");
+    await waitFor(() => expect(note.textContent).toContain("Your request to take down Opening hours is waiting for approval."));
+    expect(note.textContent).toContain("You asked for approval");
+    expect(within(note).queryByTestId("sent-go-on")).toBeNull();
+    expect(within(note).getByTestId("sent-see").getAttribute("href")).toContain(`/changesets/${SENT}`);
+    expect(fake.calls.some((c) => c.method === "GET" && c.path.includes("/changesets?") && c.path.includes("state=scheduled"))).toBe(false);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("says that someone else's takedown waits for approval", async () => {
+    const { fake } = host({ state: "in_review", change: "delete", someoneElse: true });
+    renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
+    const note = await screen.findByTestId("sent-note");
+    await waitFor(() => expect(note.textContent).toContain("A request to take down Opening hours is waiting for approval."));
+    expect(note.textContent).toContain("Kari Nordmann asked for approval");
+    expect(within(note).queryByTestId("sent-go-on")).toBeNull();
+    expect(within(note).getByTestId("sent-see").getAttribute("href")).toContain(`/changesets/${SENT}`);
+  });
+
+  it("says that a takedown is approved and still on the site", async () => {
+    const { fake } = host({ state: "approved", change: "unpublish" });
+    renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
+    const note = await screen.findByTestId("sent-note");
+    await waitFor(() => expect(note.textContent).toContain("Taking down Opening hours is approved. It is still on the site."));
+    expect(note.textContent).toContain("That is in Summer news.");
+    expect(within(note).queryByTestId("sent-go-on")).toBeNull();
+    expect(within(note).getByTestId("sent-see").getAttribute("href")).toContain(`/changesets/${SENT}`);
+  });
+
+  it("says when a takedown of another language waits", async () => {
+    const { fake } = host({ state: "in_review", change: "unpublish", changeLocale: "nb" });
+    renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
+    const note = await screen.findByTestId("sent-note");
+    await waitFor(() => expect(note.textContent).toMatch(/Your request to take down Opening hours in Norwegian.* is waiting for approval\./));
+    expect(within(note).queryByTestId("sent-go-on")).toBeNull();
   });
 
   it("says that another language's changes wait", async () => {
@@ -539,6 +587,30 @@ describe("what a page says of a request's other changes", () => {
     renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
     const note = await screen.findByTestId("sent-note");
     await waitFor(() => expect(note.textContent).toMatch(/Your changes to Opening hours in Norwegian.* are waiting for approval\. You asked for approval/));
+    expect(within(note).getByTestId("sent-go-on")).not.toBeNull();
+  });
+
+  it("ignores a recorded restore, which does nothing for an entry that isn't deleted", async () => {
+    const { fake } = host({ state: "in_review", change: "restore" });
+    renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
+    await waitFor(() => expect(fake.calls.some((c) => c.path.includes(`/entries/${INSIDE}/drafts`))).toBe(true));
+    await waitFor(() => expect(screen.queryByTestId("sent-note")).toBeNull());
+  });
+
+  it("says only a language's change waits when another of its languages isn't taken down", async () => {
+    const { fake } = host({ state: "in_review", change: "unpublish", changeLocale: "nb", drafts: ["en"] });
+    renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
+    const note = await screen.findByTestId("sent-note");
+    await waitFor(() => expect(note.textContent).toMatch(/Your changes to Opening hours in .* are waiting for approval\./));
+    expect(note.textContent).not.toContain("take down");
+    expect(note.textContent).not.toContain("taken down");
+  });
+});
+
+describe("where a never published entry is", () => {
+  it("stays in its layer when only changes are recorded there", () => {
+    expect(layerWith([], "en", SENT)).toBe(SENT);
+    expect(layerWith([], "en", null)).toBeNull();
   });
 });
 

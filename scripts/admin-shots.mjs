@@ -9755,7 +9755,15 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await check(i, ingrid.errors, "a page that will be taken down", { strict: true });
   await shoot(i, "taken-down-later-en-light-desktop");
   await asDev("POST", `changesets/${down}/unschedule`, {});
-  for (const id of [request, winter, down]) await asDev("POST", `changesets/${id}/abandon`, {});
+  // A takedown that waits for approval says so over the page in the shared draft too.
+  const askedDown = (await asDev("POST", "changesets", { title: "No more boots for now" })).id;
+  await asDev("POST", `entries/${loan}/unpublish`, { changeset: askedDown });
+  await asDev("POST", `changesets/${askedDown}/request-review`, {});
+  await i.goto(`${host}/admin/entries/${loan}?locale=en&mode=edit`);
+  await seen(sent.filter({ hasText: "A request to take down Borrow boots is waiting for approval." }), "nothing says that taking the page down waits for approval");
+  await check(i, ingrid.errors, "a page whose takedown waits for approval", { strict: true });
+  await shoot(i, "taken-down-waits-en-light-desktop");
+  for (const id of [request, winter, down, askedDown]) await asDev("POST", `changesets/${id}/abandon`, {});
   ok("a page open while its changeset is sent goes on in the shared draft with what is typed, and one that will be taken down says when");
   // A page that was never on the site is open in the shared draft while it moves into a request: the form goes along, with what is typed.
   const newPage = async (slug, heading, layer = {}) =>
