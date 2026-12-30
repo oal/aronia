@@ -619,6 +619,38 @@ public sealed class MatchedListTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task A_key_moved_from_choices_into_an_invariant_list_warns_and_checkpoints_the_other_languages_text()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateFormAsync(host,
+            Input("a", "A en", "inv-a", choices: new JsonArray(Choice("c1", "cv1", "C en"))));
+        (await AddLocaleAsync(host, id, "nb", "en", new JsonObject
+        {
+            ["title"] = "Skjema",
+            ["inputs"] = new JsonArray(Input("a", "A nb", "inv-a", choices: new JsonArray(Choice("c1", "cv1", "C nb")))),
+        })).Expect(HttpStatusCode.Created);
+
+        var written = (await PatchAsync(host, id, "en", new JsonObject
+        {
+            ["inputs[k:a].choices"] = new JsonArray(),
+            ["inputs[k:a].fixed"] = new JsonArray(Choice("c1", "cv1", "C en")),
+        })).Expect(HttpStatusCode.OK).Json;
+
+        var warnings = written["warnings"]!.AsArray();
+        Assert.Contains(warnings, w =>
+            (string?)w!["code"] == "textsLost" &&
+            ((string?)w["message"] ?? "").Contains("'nb'", StringComparison.Ordinal) &&
+            ((string?)w["message"] ?? "").Contains("checkpoint", StringComparison.OrdinalIgnoreCase));
+        var nb = await EntryAsync(host, id, "nb");
+        var fields = Fields(InputAt(nb, "a"));
+        Assert.Empty(fields["choices"]!.AsArray());
+        var fixedChoice = Assert.Single(fields["fixed"]!.AsArray().OfType<JsonObject>())!;
+        Assert.Equal("c1", (string?)fixedChoice["key"]);
+        Assert.Equal("C en", (string?)fixedChoice["fields"]!["text"]);
+        Assert.True(await CheckpointHoldsAsync(host, id, "nb", "C nb"));
+    }
+
+    [Fact]
     public async Task Rule_11_a_single_plain_object_in_an_item_follows_set_clear_and_new_item_with_invariant_values_and_defaults()
     {
         await using var host = await Hosts.StartAsync();

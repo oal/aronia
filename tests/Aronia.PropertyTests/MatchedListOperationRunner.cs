@@ -19,6 +19,7 @@ internal sealed class MatchedListOperationRunner(AroniaTestHost host)
     private readonly Dictionary<string, int> _reasons = new(StringComparer.Ordinal);
     private readonly List<Dictionary<string, long>> _revisions = [];
     private readonly Dictionary<int, string> _versions = [];
+    private readonly Dictionary<string, string> _versionContents = new(StringComparer.Ordinal);
     private HttpClient? _other;
     private string? _entry;
     private string _changeset = "";
@@ -223,6 +224,46 @@ internal sealed class MatchedListOperationRunner(AroniaTestHost host)
                 throw new PropertyFailure($"Step {_step} ({command}): otherLocales [{string.Join(", ", actual)}]; the model says [{string.Join(", ", outcome.OtherLocales)}]: {text}");
             }
         }
+        foreach (var lost in outcome.Lost)
+        {
+            if (!await PreservedAsync(command.Changeset, lost.Locale, lost.Text))
+            {
+                throw new PropertyFailure($"Step {_step} ({command}): text '{lost.Text}' taken from {Locale(lost.Locale)} is in no checkpoint or published version.");
+            }
+        }
+    }
+
+    private async Task<bool> PreservedAsync(bool changeset, int locale, string text)
+    {
+        var code = Locale(locale);
+        var checkpointUrl = $"entries/{_entry}/versions?locale={code}&kind=checkpoint&limit=100" +
+            (changeset ? $"&changeset={_changeset}" : "");
+        if (await VersionsHoldAsync(checkpointUrl, text)) return true;
+        return await VersionsHoldAsync($"entries/{_entry}/versions?locale={code}&kind=published&limit=100", text);
+    }
+
+    private async Task<bool> VersionsHoldAsync(string url, string text)
+    {
+        var (status, json, body) = await SendAsync(host.Authoring, HttpMethod.Get, url, null);
+        if (status != HttpStatusCode.OK)
+        {
+            throw new PropertyFailure($"Reading {url} answered {(int)status}: {body}");
+        }
+        foreach (var item in json?["items"]?.AsArray().OfType<JsonObject>() ?? [])
+        {
+            var id = (string)item["id"]!;
+            if (!_versionContents.TryGetValue(id, out var content))
+            {
+                var (versionStatus, _, versionText) = await SendAsync(host.Authoring, HttpMethod.Get, $"entries/{_entry}/versions/{id}", null);
+                if (versionStatus != HttpStatusCode.OK)
+                {
+                    throw new PropertyFailure($"Reading version {id} answered {(int)versionStatus}: {versionText}");
+                }
+                _versionContents[id] = content = versionText;
+            }
+            if (content.Contains($"\"{text}\"", StringComparison.Ordinal)) return true;
+        }
+        return false;
     }
 
     private static (HttpStatusCode Status, string Reason) Expected(string reason) => reason switch

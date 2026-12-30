@@ -211,6 +211,7 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
         "badInput" => (HttpStatusCode.BadRequest, "badInput"),
         "component" => (HttpStatusCode.NotFound, "component"),
         "notSupported" => (HttpStatusCode.BadRequest, "notSupported"),
+        "fieldInvalid" => (HttpStatusCode.UnprocessableEntity, "fieldInvalid"),
         "fieldConflict" => (HttpStatusCode.Conflict, "fieldConflict"),
         _ => throw new InvalidOperationException(reason),
     };

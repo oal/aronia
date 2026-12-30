@@ -213,8 +213,8 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id).ConfigureAwait(false);
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
         var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, op.Locale ?? op.Entry.Locale);
-        // Outside a matched list this is main's inline exactly: the authoring read expands each shared component through
-        // the locale's reading chain from its published version, which is what gets embedded.
+        // Outside a matched list the authoring read expands each shared component through the locale's reading chain
+        // from its published version; those expanded fields are what gets embedded.
         var read = await new GetEntryHandler().Handle(new GetEntry { Entry = new EntryRef(loaded.Entry.Id), Locale = locale, Changeset = target.Layer }, ctx, ct)
             .ConfigureAwait(false);
         var found = FieldOps.FindComponentIn(loaded.Type, read.Fields, op.Key);

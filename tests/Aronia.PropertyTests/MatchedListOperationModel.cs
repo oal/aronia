@@ -82,6 +82,8 @@ internal sealed record OpResolve(int Actor, bool Changeset, int Locale, string T
     public override string Kind => "resolve-" + Take;
 }
 
+internal sealed record OpLostText(int Locale, string Text);
+
 internal sealed class OpOutcome
 {
     public string? Reason { get; set; }
@@ -89,6 +91,8 @@ internal sealed class OpOutcome
     public bool Unchanged { get; set; }
 
     public List<string> OtherLocales { get; } = [];
+
+    public List<OpLostText> Lost { get; } = [];
 }
 
 /// <summary>
@@ -219,11 +223,12 @@ internal sealed class MatchedListOperationModel
             foreach (var other in OtherLocales(locale))
             {
                 var otherBefore = View(command.Changeset, other).Items;
-                var otherAfter = Carry(before, after, otherBefore);
+                var otherAfter = Carry(before, after, otherBefore, out var lost);
                 if (!SameItems(otherBefore, otherAfter))
                 {
                     Commit(layer, other, otherAfter, tick, touched: true, clearConflict: false);
                     outcome.OtherLocales.Add(Locales[other]);
+                    foreach (var text in lost) outcome.Lost.Add(new OpLostText(other, text));
                 }
             }
         }
@@ -446,11 +451,12 @@ internal sealed class MatchedListOperationModel
             foreach (var other in OtherLocales(locale))
             {
                 var otherBefore = View(command.Changeset, other).Items;
-                var otherAfter = Carry(before, result, otherBefore);
+                var otherAfter = Carry(before, result, otherBefore, out var lost);
                 if (!SameItems(otherBefore, otherAfter))
                 {
                     Commit(layer, other, otherAfter, tick, touched: true, clearConflict: false);
                     outcome.OtherLocales.Add(Locales[other]);
+                    foreach (var text in lost) outcome.Lost.Add(new OpLostText(other, text));
                 }
             }
         }
@@ -494,11 +500,12 @@ internal sealed class MatchedListOperationModel
             foreach (var other in OtherLocales(locale))
             {
                 var otherBefore = View(command.Changeset, other).Items;
-                var otherAfter = Carry(before, after, otherBefore);
+                var otherAfter = Carry(before, after, otherBefore, out var lost);
                 if (!SameItems(otherBefore, otherAfter))
                 {
                     Commit(layer, other, otherAfter, tick, touched: true, clearConflict: false);
                     outcome.OtherLocales.Add(Locales[other]);
+                    foreach (var text in lost) outcome.Lost.Add(new OpLostText(other, text));
                 }
             }
         }
@@ -527,7 +534,7 @@ internal sealed class MatchedListOperationModel
         }
     }
 
-    private static List<OpItem> Carry(List<OpItem> writerBefore, List<OpItem> writerAfter, List<OpItem> otherBefore)
+    private static List<OpItem> Carry(List<OpItem> writerBefore, List<OpItem> writerAfter, List<OpItem> otherBefore, out List<string> lostTexts)
     {
         var prior = writerBefore.GroupBy(i => i.Key).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var other = otherBefore.GroupBy(i => i.Key).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
@@ -573,6 +580,20 @@ internal sealed class MatchedListOperationModel
                 added = added with { Extra = null };
             }
             result.Add(added);
+        }
+        lostTexts = [];
+        foreach (var old in otherBefore)
+        {
+            var kept = result.FirstOrDefault(i => i.Key == old.Key);
+            if (!string.IsNullOrEmpty(old.Label) && kept?.Label != old.Label)
+            {
+                lostTexts.Add(old.Label);
+            }
+            if (old.Extra is { Note: { Length: > 0 } note } &&
+                !result.Any(i => i.Extra?.Key == old.Extra.Key && i.Extra.Note == note))
+            {
+                lostTexts.Add(note);
+            }
         }
         return result;
     }

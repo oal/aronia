@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
@@ -34,6 +33,7 @@ public sealed class MatchedListPureProperties
                 { "key": "name", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "matchedInvariant": true, "default": null, "constraints": {}, "builtIn": false },
                 { "key": "options", "kind": "components", "format": null, "required": false, "nullable": false, "localized": false, "default": [], "constraints": {}, "builtIn": false, "components": ["option"] },
                 { "key": "choices", "kind": "objects", "format": null, "required": false, "nullable": false, "localized": false, "default": [], "constraints": {}, "builtIn": false, "object": "choice" },
+                { "key": "fixed", "kind": "objects", "format": null, "required": false, "nullable": false, "localized": false, "matchedInvariant": true, "default": [], "constraints": {}, "builtIn": false, "object": "choice" },
                 { "key": "detail", "kind": "object", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "object": "choice" },
                 { "key": "extra", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["extra"] },
                 { "key": "shared", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["hero"] }
@@ -204,32 +204,27 @@ public sealed class MatchedListPureProperties
         {
             throw new PropertyFailure($"other lost texts [{string.Join(", ", otherTexts)}]; reported {carried.OtherLostTexts}");
         }
-        if (FindLost(before, after) is { } foundWriter && (foundWriter.Any != writerAny || !foundWriter.Texts.SetEquals(writerTexts)))
+        if (FindLost(before, after) != writerAny)
         {
-            throw new PropertyFailure($"writer lost texts [{string.Join(", ", writerTexts)}]; reported [{string.Join(", ", foundWriter.Texts)}] ({foundWriter.Any})");
+            throw new PropertyFailure($"writer lost texts [{string.Join(", ", writerTexts)}]; reported {FindLost(before, after)}");
         }
-        if (FindLost(other, carried.List) is { } foundOther && (foundOther.Any != otherAny || !foundOther.Texts.SetEquals(otherTexts)))
+        if (FindLost(other, carried.List) != otherAny)
         {
-            throw new PropertyFailure($"other lost texts [{string.Join(", ", otherTexts)}]; reported [{string.Join(", ", foundOther.Texts)}] ({foundOther.Any})");
+            throw new PropertyFailure($"other lost texts [{string.Join(", ", otherTexts)}]; reported {FindLost(other, carried.List)}");
         }
         return carried.List;
     }
 
-    private static (bool Any, HashSet<string> Texts)? FindLost(JsonArray before, JsonArray after)
-    {
-        var method = typeof(MatchedLists).GetMethod("FindLostTexts", BindingFlags.Static | BindingFlags.NonPublic);
-        if (method is null) return null;
-        var result = method.Invoke(null, [Schema, Field, MatchedContext.Entry, before, after])!;
-        var any = (bool)result.GetType().GetProperty("Any")!.GetValue(result)!;
-        var texts = ((IEnumerable<string>)result.GetType().GetProperty("Texts")!.GetValue(result)!).ToHashSet(StringComparer.Ordinal);
-        return (any, texts);
-    }
+    private static bool FindLost(JsonArray before, JsonArray after) =>
+        MatchedLists.FindLostTexts(Schema, Field, MatchedContext.Entry, before, after);
 
     private static void CheckCarriedTexts(JsonArray result, JsonArray other)
     {
         var otherNodes = Keyed(other).ToDictionary(p => p.Key, p => p.Node, StringComparer.Ordinal);
+        var invariant = InvariantKeys(result);
         foreach (var (key, node) in Keyed(result))
         {
+            if (invariant.Contains(key)) continue;
             var kind = KindOf(node);
             var hasPair = otherNodes.TryGetValue(key, out var prior) && Compatible(kind, node, prior);
             if (hasPair)
@@ -376,7 +371,7 @@ public sealed class MatchedListPureProperties
         var versionFields = versionNode["fields"] as JsonObject ?? new JsonObject();
         foreach (var (listField, childKind) in ListsOf(KindOf(current)))
         {
-            if (fields[listField] is not JsonArray list) continue;
+            if (listField == "fixed" || fields[listField] is not JsonArray list) continue;
             foreach (var child in list.OfType<JsonObject>())
             {
                 var key = (string?)child["key"] ?? "";
@@ -433,7 +428,7 @@ public sealed class MatchedListPureProperties
 
     private static IEnumerable<(string Field, string ChildKind)> ListsOf(string kind) => kind switch
     {
-        "input" => [("options", "option"), ("choices", "choice")],
+        "input" => [("options", "option"), ("choices", "choice"), ("fixed", "choice")],
         "option" => [("options", "option")],
         _ => [],
     };
@@ -478,6 +473,7 @@ public sealed class MatchedListPureProperties
     private static bool expectedLoss(JsonArray before, JsonArray after, out HashSet<string> texts)
     {
         var afterNodes = Keyed(after).ToDictionary(p => p.Key, p => p.Node, StringComparer.Ordinal);
+        var afterInvariant = InvariantKeys(after);
         var afterTexts = AllTexts(after);
         var lost = new HashSet<string>(StringComparer.Ordinal);
         var any = false;
@@ -520,6 +516,23 @@ public sealed class MatchedListPureProperties
                 }
                 return;
             }
+            if (paired && afterInvariant.Contains(key))
+            {
+                var beforeDirect = DirectTextStrings(kind, node).ToList();
+                var afterDirect = DirectTextStrings(kind, afterNode!).ToList();
+                for (var i = 0; i < beforeDirect.Count; i++)
+                {
+                    var oldText = beforeDirect[i];
+                    if (string.IsNullOrEmpty(oldText)) continue;
+                    var newText = i < afterDirect.Count ? afterDirect[i] : null;
+                    if (oldText != newText)
+                    {
+                        any = true;
+                        lost.Add(oldText);
+                    }
+                }
+                return;
+            }
             if (!paired)
             {
                 AddTexts(DirectTextStrings(kind, node));
@@ -537,7 +550,7 @@ public sealed class MatchedListPureProperties
             if (node["fields"] is not JsonObject fields) return;
             foreach (var (listField, _) in ListsOf(kind))
             {
-                if (fields[listField] is JsonArray list) WalkBefore(list, childAncestorRemoved);
+                if (listField != "fixed" && fields[listField] is JsonArray list) WalkBefore(list, childAncestorRemoved);
             }
             foreach (var (singleField, _) in SinglesOf(kind))
             {
@@ -559,6 +572,32 @@ public sealed class MatchedListPureProperties
                     // Its own children are walked via the lists below only from this node; walk the child separately.
                     WalkBeforeNode(child, childAncestorRemoved);
                 }
+            }
+        }
+    }
+
+    private static HashSet<string> InvariantKeys(JsonArray root)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var input in root.OfType<JsonObject>())
+        {
+            if (input["fields"] is JsonObject fields && fields["fixed"] is JsonArray fixedList)
+            {
+                Collect(fixedList);
+            }
+        }
+        return keys;
+        void Collect(JsonNode? node)
+        {
+            switch (node)
+            {
+                case JsonObject obj:
+                    if ((string?)obj["key"] is { } key) keys.Add(key);
+                    foreach (var (_, child) in obj) Collect(child);
+                    break;
+                case JsonArray list:
+                    foreach (var child in list) Collect(child);
+                    break;
             }
         }
     }
@@ -719,7 +758,7 @@ public sealed class MatchedListPureProperties
     }
 
     private static JsonObject Input(string key, string? label, string? name, JsonArray? options = null, JsonArray? choices = null,
-        JsonObject? detail = null, JsonObject? extra = null, JsonObject? shared = null) => new()
+        JsonObject? detail = null, JsonObject? extra = null, JsonObject? shared = null, JsonArray? @fixed = null) => new()
     {
         ["key"] = key,
         ["type"] = "input",
@@ -729,6 +768,7 @@ public sealed class MatchedListPureProperties
             ["name"] = name,
             ["options"] = options ?? new JsonArray(),
             ["choices"] = choices ?? new JsonArray(),
+            ["fixed"] = @fixed ?? new JsonArray(),
             ["detail"] = detail,
             ["extra"] = extra,
             ["shared"] = shared,
@@ -817,6 +857,10 @@ public sealed class MatchedListPureProperties
         {
             choice["fields"]!["text"] = NewText(rng, ref textId, locale);
         }
+        foreach (var choice in fields["fixed"]!.AsArray().OfType<JsonObject>())
+        {
+            choice["fields"]!["text"] = NewText(rng, ref textId, locale);
+        }
         if (fields["extra"] is JsonObject extra) extra["fields"]!["note"] = NewText(rng, ref textId, locale);
     }
 
@@ -882,6 +926,13 @@ public sealed class MatchedListPureProperties
                     if (choices[i] is JsonObject choice) result.Add(new Found("choice", choice, choices, i, null, null));
                 }
             }
+            if (fields["fixed"] is JsonArray fixedChoices)
+            {
+                for (var i = 0; i < fixedChoices.Count; i++)
+                {
+                    if (fixedChoices[i] is JsonObject choice) result.Add(new Found("choice", choice, fixedChoices, i, null, null));
+                }
+            }
         }
     }
 
@@ -894,6 +945,7 @@ public sealed class MatchedListPureProperties
             {
                 lists.Add((node.Node["fields"]!["options"]!.AsArray(), "option"));
                 lists.Add((node.Node["fields"]!["choices"]!.AsArray(), "choice"));
+                lists.Add((node.Node["fields"]!["fixed"]!.AsArray(), "choice"));
             }
             else if (node.Kind == "option")
             {

@@ -887,6 +887,49 @@ public sealed class MatchedListsTests
     }
 
     [Fact]
+    public void A_key_moved_from_a_matched_list_into_an_invariant_list_loses_the_other_languages_text()
+    {
+        var before = List(FieldSet("a", "input", "A en", "n", choices: List(Choice("c1", "cv1", "C en"))));
+        var after = List(FieldSet("a", "input", "A en", "n", @fixed: List(Choice("c1", "cv1", "C en"))));
+        var other = List(FieldSet("a", "input", "A nb", "n", choices: List(Choice("c1", "cv1", "C nb"))));
+
+        Assert.False(MatchedLists.FindLostTexts(Schema, Inputs, MatchedContext.Entry, before, after));
+        Assert.True(MatchedLists.FindLostTexts(Schema, Inputs, MatchedContext.Entry, other, after));
+
+        var result = Carry(before, after, other);
+
+        Assert.False(result.WriterLostTexts);
+        Assert.True(result.OtherLostTexts);
+        var kept = Item(result.List, "a")!;
+        Assert.Empty(Nested(kept, "choices")!.AsArray());
+        var moved = Assert.Single(Nested(kept, "fixed")!.AsArray())!.AsObject();
+        Assert.Equal("c1", (string?)moved["key"]);
+        Assert.Equal("C en", (string?)moved["fields"]!["text"]);
+
+        // The same text in the invariant list is the text the other language had, so nothing is lost.
+        var same = List(FieldSet("a", "input", "A nb", "n", choices: List(Choice("c1", "cv1", "C en"))));
+        var sameResult = Carry(before, after, same);
+        Assert.False(sameResult.OtherLostTexts);
+    }
+
+    [Fact]
+    public void A_key_moved_from_an_invariant_list_into_a_matched_list_loses_nothing()
+    {
+        var before = List(FieldSet("a", "input", "A en", "n", @fixed: List(Choice("c1", "cv1", "C en"))));
+        var after = List(FieldSet("a", "input", "A en", "n", choices: List(Choice("c1", "cv1", "C en"))));
+        var other = List(FieldSet("a", "input", "A nb", "n", @fixed: List(Choice("c1", "cv1", "C en"))));
+
+        var result = Carry(before, after, other);
+
+        Assert.False(result.WriterLostTexts);
+        Assert.False(result.OtherLostTexts);
+        var kept = Item(result.List, "a")!;
+        Assert.Empty(Nested(kept, "fixed")!.AsArray());
+        var moved = Assert.Single(Nested(kept, "choices")!.AsArray())!.AsObject();
+        Assert.Equal("c1", (string?)moved["key"]);
+    }
+
+    [Fact]
     public void Restore_keeps_an_added_child_under_c_when_c_moves_between_single_fields()
     {
         static JsonObject NestedOption(string key, string text, JsonObject? child = null, JsonArray? options = null)
