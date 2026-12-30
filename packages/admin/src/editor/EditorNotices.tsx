@@ -26,6 +26,7 @@ export function StripNotices({
   type,
   from,
   carrying = false,
+  mayWrite = true,
   onDismissFrom,
 }: {
   lease: LeaseState;
@@ -38,6 +39,8 @@ export function StripNotices({
   from: Carried | null;
   /** It is on its way there: nothing the person has to fix. */
   carrying?: boolean;
+  /** Whether the person may write this draft at all. */
+  mayWrite?: boolean;
   onDismissFrom: () => void;
 }) {
   const i18n = useI18n();
@@ -45,6 +48,9 @@ export function StripNotices({
   const adminClient = useAdminClient();
   const agent = lease.holder ? throughAgent(lease.holder.actor, adminClient) : false;
   const name = lease.holder ? holderName(lease.holder, t, adminClient) : t("lease.someone");
+  const waits: CarriedWaits = from === null || !saving.unsaved ? null : !mayWrite ? { for: "right" } : lease.status === "other" || lease.status === "takenOver" ? { for: "lease", name } : null;
+  // Refused for what the note on the text already says.
+  const told = waits !== null && session.conflictList().length === 0 && session.heldAt().every((h) => h.refusal.reason === (waits.for === "right" ? "missingPermission" : "draftLeased"));
   const leasedBy = session.warnings.filter((w) => w.code === "leasedBy");
   return (
     <>
@@ -90,9 +96,9 @@ export function StripNotices({
           </p>
         </div>
       ) : null}
-      {from === null ? null : <CarriedNotice from={from.from} fresh={from.fresh} saved={!saving.unsaved} onClose={onDismissFrom} />}
+      {from === null ? null : <CarriedNotice from={from.from} fresh={from.fresh} saved={!saving.unsaved} waits={waits} onClose={onDismissFrom} />}
       <MarkersNotice markers={session.markers} />
-      {carrying ? null : <UnsavedNotice session={session} model={model} type={type} />}
+      {carrying || told ? null : <UnsavedNotice session={session} model={model} type={type} />}
     </>
   );
 }
@@ -103,15 +109,18 @@ export interface Carried {
   fresh: boolean;
 }
 
+/** What the text can't be saved there without: the right to write, or the lease someone else has. */
+type CarriedWaits = { for: "right" } | { for: "lease"; name: string } | null;
+
 /** What happened to the changeset the person wrote in, and where their last words are: saved, or still waiting. */
-export function CarriedNotice({ from, fresh, saved, onClose }: { from: CameFrom; fresh: boolean; saved: boolean; onClose: () => void }) {
+export function CarriedNotice({ from, fresh, saved, waits = null, onClose }: { from: CameFrom; fresh: boolean; saved: boolean; waits?: CarriedWaits; onClose: () => void }) {
   const { t } = useI18n();
   return (
     <div className="editor-note" role="status" data-testid="editor-carried" data-saved={saved}>
       <Icon name={saved ? "changesets" : "alert"} />
       <p className="editor-note-text">
         <strong className="editor-note-title">{t(`carried.${from.by}`, { title: from.title ?? t("working.aChangeset") })}</strong>
-        <span>{t(!saved ? "carried.unsaved" : fresh ? "carried.newDraft" : "carried.draft")}</span>
+        <span>{waits?.for === "lease" ? t("carried.leased", { name: waits.name }) : t(waits ? "carried.notAllowed" : !saved ? "carried.unsaved" : fresh ? "carried.newDraft" : "carried.draft")}</span>
       </p>
       {saved ? (
         <Button size="sm" variant="quiet" onPress={onClose}>

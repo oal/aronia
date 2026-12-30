@@ -941,6 +941,8 @@ export const nb: Catalog = {
   "carried.newDraft": "Det ligger nå i et nytt utkast her, som ikke er på nettstedet ennå.",
   "carried.draft": "Det ligger nå i det felles utkastet her, som ikke er på nettstedet ennå.",
   "carried.unsaved": "Det er ikke lagret ennå. Det blir stående her, og i denne nettleseren, til det er lagret.",
+  "carried.notAllowed": "Du kan ikke skrive i det felles utkastet, så det er ikke lagret. Det blir stående her, og i denne nettleseren. Kopier det, eller be noen som kan skrive her, om å sette det inn.",
+  "carried.leased": "{name} redigerer det felles utkastet, så det er ikke lagret ennå. Det blir stående her, og i denne nettleseren. Ta over for å lagre det.",
   "working.withEditor": "Hos en redaktør:",
   "working.approved": "Godkjent:",
   "approval.asked": "Du ba om godkjenning {when}.",

@@ -953,6 +953,8 @@ export const en = {
   "carried.newDraft": "They are now in a new draft here, which isn't on the site yet.",
   "carried.draft": "They are now in the shared draft here, which isn't on the site yet.",
   "carried.unsaved": "They aren't saved yet. They stay here, and in this browser, until they are.",
+  "carried.notAllowed": "You may not write in the shared draft, so they aren't saved. They stay here, and in this browser. Copy them, or ask someone who may write here to put them in.",
+  "carried.leased": "{name} is editing the shared draft, so they aren't saved yet. They stay here, and in this browser. Take over to save them.",
   "working.withEditor": "With an editor:",
   "working.approved": "Approved:",
   "approval.asked": "You asked for approval {when}.",

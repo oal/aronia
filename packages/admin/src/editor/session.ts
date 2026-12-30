@@ -25,6 +25,7 @@ import {
   type Change,
   type FieldConflict,
   type Held,
+  type KeptChange,
   type ListOp,
   type Refusal,
   type Shape,
@@ -165,6 +166,9 @@ export function isTransient(error: unknown): boolean {
   return error.status === 0 || error.code === "unavailable" || error.code === "internal" || error.code === "rate_limited";
 }
 
+/** How many pages of events are read for who changed a field: further back it is said without a name. */
+const EVENT_PAGES = 5;
+
 function unescapePointer(segment: string): string {
   return segment.replace(/~1/g, "/").replace(/~0/g, "~");
 }
@@ -207,7 +211,7 @@ export class EditorSession {
   readonly me: string | null;
   readonly lostNote: string | undefined;
   /** Choices whose other text couldn't be kept in the history, by path: chosen again, they go on without it. */
-  private readonly unkept = new Map<string, Choice>();
+  private readonly unkept = new Map<string, { conflict: FieldConflict; choice: Choice }>();
   private readonly choosing = new Set<string>();
   /** Who last changed a conflicting path's field, by path. */
   private readonly changedBy = new Map<string, ActorLike>();
@@ -484,12 +488,14 @@ export class EditorSession {
   async choose(path: string, choice: Choice): Promise<boolean> {
     const c = this.buffer.conflicts.get(path);
     if (!c || this.choosing.has(path) || (this.readOnly && choice !== "theirs")) return false;
-    if (this.unkept.get(path) !== choice) {
+    // (A text typed since is another one, which has still to be kept.)
+    const unkept = this.unkept.get(path);
+    if (unkept?.conflict !== c || unkept.choice !== choice) {
       this.choosing.add(path);
       try {
         await this.keepLost(c, choice);
       } catch (error) {
-        this.unkept.set(path, choice);
+        this.unkept.set(path, { conflict: c, choice });
         throw error;
       } finally {
         this.choosing.delete(path);
@@ -517,15 +523,11 @@ export class EditorSession {
     }
     for (const value of lost) if (!isEmpty(value) && !same(value, c.theirs)) await keep({ set: { [c.path]: value } });
     if (choice !== "mine" && choice !== "typed") return;
-    // Saved by the person in another window: to the core that is their own draft written on.
-    const by = this.changedBy.get(c.path) ?? (await this.whoChanged([topOf(c.path)])).get(topOf(c.path));
-    if (by && by.id !== this.me) return;
-    try {
-      await keep({});
-    } catch (error) {
-      // No draft: theirs was published, and is in the history.
-      if (!(isAroniaError(error) && error.code === "not_found" && error.reason === "draft")) throw error;
-    }
+    // Saved by the person in another window: to the core that is their own draft written on. Someone else's it keeps in
+    // their name. No draft of the field: theirs was published, and is in the history.
+    const { items } = await this.api.call("drafts.list", { entry });
+    const draft = items.find((d) => (d.changeset?.id ?? null) === changeset && (d.locale === null || d.locale === locale) && d.changedFields.includes(topOf(c.path)));
+    if (draft !== undefined && draft.updatedBy.id === this.me) await keep({});
   }
 
   /** Keeps both after a conflict in a text: what is saved, then yours. */
@@ -897,7 +899,7 @@ export class EditorSession {
   }
 
   /** Makes these changes on the draft as read (text kept in the browser, or another layer's), and sends what applies. */
-  takeUp(changes: readonly Change[], now: Entry): void {
+  takeUp(changes: readonly KeptChange[], now: Entry): void {
     const fields = fieldsOf(now.fields);
     const conflicts = this.take(fields, false, () => this.buffer.takeUp(changes, fields, now.sys.revision));
     this.elsewhere.clear();
@@ -960,17 +962,21 @@ export class EditorSession {
     return this.api.call("entries.get", { entry: this.target.entry, locale: this.target.locale, changeset: this.target.changeset });
   }
 
-  /** Who last saved each of these fields in this layer, from the entry's events (newest first). */
+  /** Who last saved each of these fields in this layer and language, from the entry's events (newest first). */
   private async whoChanged(fields: readonly string[]): Promise<Map<string, ActorLike>> {
     const out = new Map<string, ActorLike>();
     try {
-      const events = await this.api.call("entries.events", { entry: this.target.entry, limit: 25 });
-      for (const event of events.items) {
-        if (event.type !== "entry.draftSaved" || (event.changeset ?? null) !== this.target.changeset) continue;
-        const written = Array.isArray(event.payload["fields"]) ? event.payload["fields"] : [];
-        for (const field of fields) {
-          if (!out.has(field) && written.includes(field)) out.set(field, event.actor);
+      const { entry, locale, changeset } = this.target;
+      let cursor: string | null = null;
+      for (let page = 0; page < EVENT_PAGES; page++) {
+        const events: AuthoringResult<"entries.events"> = await this.api.call("entries.events", { entry, limit: 100, ...(cursor === null ? {} : { cursor }) });
+        for (const event of events.items) {
+          const { fields: written, locale: part = null } = event.payload;
+          if (event.type !== "entry.draftSaved" || (event.changeset ?? null) !== changeset || (part !== null && part !== locale) || !Array.isArray(written)) continue;
+          for (const field of fields) if (!out.has(field) && written.includes(field)) out.set(field, event.actor);
         }
+        cursor = events.next;
+        if (cursor === null || fields.every((field) => out.has(field))) break;
       }
     } catch {
       // Without the events the conflict still shows, without a name.

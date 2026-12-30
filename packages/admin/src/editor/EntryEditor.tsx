@@ -443,6 +443,10 @@ function Editor({
   useEffect(() => {
     if (tookOver && own.status === "mine") void reread();
   }, [tookOver, own.status, reread]);
+  // What was refused because someone else had the lease goes again once it is the person's.
+  useEffect(() => {
+    if (own.status === "mine" && session.heldAt().some((h) => h.refusal.reason === "draftLeased")) void reread().then(() => session.retryHeld());
+  }, [own.status, session, reread]);
 
   // A write refused because the changeset no longer takes edits: the form goes on in the shared draft with what isn't saved.
   const { carried, carrying, dismiss: dismissCarried } = useCarryOn(saving, session, target, initial, onCarried);
@@ -1219,7 +1223,7 @@ function Editor({
           {createPortal(
             <>
               {elsewhere !== null ? <OtherEntryNote region={elsewhere} changeset={target.changeset} onEdit={() => editThere(elsewhere)} onClose={() => setElsewhere(null)} /> : null}
-              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried} carrying={carrying} onDismissFrom={dismissCarried} />
+              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried} carrying={carrying} mayWrite={canWrite} onDismissFrom={dismissCarried} />
               {target.changeset === null ? null : <ApprovalNote changeset={target.changeset} canWrite={canWrite} link={main?.kind !== "request"} />}
             </>,
             frame.strip,

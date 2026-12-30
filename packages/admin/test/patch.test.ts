@@ -674,3 +674,48 @@ describe("what isn't saved, made on another draft", () => {
     expect(over(waiting(), { heading: "Mine" }).conflicts).toEqual([]);
   });
 });
+
+describe("text kept over a reload", () => {
+  const insert = { op: "insert" as const, path: "sections", value: { key: "n", type: "quote", fields: { text: "A" } } };
+  /** A component put in and on its way, and typed on in; then the page is loaded again over the draft as it is. */
+  const reloaded = (text: string | null) => {
+    const before = new EditBuffer(fields(), 1, keys);
+    before.op(insert);
+    before.take();
+    before.set("sections[k:n].text", "A, and more");
+    const kept = JSON.parse(JSON.stringify(before.unsavedChanges())) as Change[];
+    const now = text === null ? fields() : { ...fields(), sections: [...fields().sections, { key: "n", type: "quote", fields: { text } }] };
+    const after = new EditBuffer(now, 2, keys);
+    return { after, conflicts: after.takeUp(kept, now, 2) };
+  };
+
+  it("has the words typed in a new component, when it was saved and its answer never came", () => {
+    const { after, conflicts } = reloaded("A");
+    expect(conflicts).toEqual([]);
+    expect(getAt(after.local(), "sections[k:n].text")).toBe("A, and more");
+    expect(toPatch(after.take()!.changes)).toEqual({ set: { "sections[k:n].text": "A, and more" } });
+  });
+
+  it("asks where someone else wrote in it since", () => {
+    const { after, conflicts } = reloaded("Theirs");
+    expect(conflicts).toMatchObject([{ path: "sections[k:n].text", mine: "A, and more", theirs: "Theirs" }]);
+    expect(after.pending).toEqual([]);
+  });
+
+  it("puts it in with all its words, when it wasn't saved", () => {
+    const { after, conflicts } = reloaded(null);
+    expect(conflicts).toEqual([]);
+    expect(toPatch(after.take()!.changes)).toEqual({ ops: [{ ...insert, value: { ...insert.value, fields: { text: "A, and more" } } }] });
+  });
+
+  it("goes on from a value that was saved and its answer never came", () => {
+    const before = new EditBuffer(fields(), 1, keys);
+    before.set("heading", "Hi");
+    before.take();
+    before.set("heading", "Hi there");
+    const now = { ...fields(), heading: "Hi" };
+    const after = new EditBuffer(now, 2, keys);
+    expect(after.takeUp(before.unsavedChanges(), now, 2)).toEqual([]);
+    expect(toPatch(after.take()!.changes)).toEqual({ set: { heading: "Hi there" } });
+  });
+});

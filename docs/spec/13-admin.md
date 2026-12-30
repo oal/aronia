@@ -407,14 +407,14 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
   an idempotency key, so a retry writes once. A save that didn't arrive is tried again every 30 seconds while the tab is visible, and when the
   connection comes back. The bar says Saving, Saved or Not saved, and a note says when there is no connection. Leaving with something unsaved asks first.
 - **Concurrent changes.** Every unsent change remembers the value it was based on. Whenever the form takes a newer draft, the change is kept
-  if its place still holds that value, dropped if it already holds the new one, and is otherwise a conflict. In rich text, changes to different blocks join from the text both started from.
+  if its place still holds that value, dropped if it already holds the new one, and is otherwise a conflict. In rich text, changes to different blocks join.
   So nobody's save is overwritten unseen.
 - **A value is compared by what it refers to**, never by a title a read filled in, so publishing a referenced entry is no conflict.
 - **A refused change is held.** When a write is refused, the draft is read again first, and if it has moved the change is rebased as after a conflict. Otherwise the changes the refusal names
   are held in their fields with the core's reason, and the rest is sent. A refusal that names none (a blocking lease, a missing permission) holds them all. The person tries a held
   change again, changes it or discards it.
-- **A changeset that closes under a writer** (published, scheduled, discarded, or the entry taken out): what isn't saved goes on in the shared draft, in the same form,
-  rebased as after a conflict, and a notice says so. The browser keeps it until it is saved.
+- **A changeset that closes under a writer** (published, scheduled, discarded, or the entry taken out): what isn't saved goes on in the shared draft, in the same form.
+  A notice says so, and what to do if it can't. The browser keeps it till it is.
 - **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note.
 - **Undo** is the field's own while it has the focus. Anything larger is History.
 - **Discard** removes the draft in the current layer (`drafts.discard`), for one language or every part, after a dry run. The history keeps it.
@@ -425,8 +425,8 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 field under the draft in a changeset (a conflict marker).
 
 - **The bar's 2 to decide leads there**, in Edit: over the page, or in the drawer where the page doesn't show the field.
-- **Keep mine, Take theirs, Keep both (theirs, then yours) in a text, or a third text and Done.** In rich text only the blocks both changed are asked about. The next one opens then.
-- **What isn't chosen is in the history** before it goes, in the name of who wrote it.
+- **Keep mine, Take theirs, Keep both (theirs, then yours) in a text, or a third text and Done.** In rich text only for blocks both changed. The next one opens then.
+- **What isn't chosen is in the history first**, in its writer's name.
 - **Typing never decides.**
 - Markers are resolved for each field (`drafts.resolveConflicts`).
 

@@ -2339,6 +2339,39 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   await shoot(c.page.locator('[data-path="body"]').first(), "rich-text-keep-both-en-light-desktop");
   await box.getByRole("button", { name: "Keep both" }).click();
   await until("Keep both didn't keep both", async () => paragraphs((await read(article)).body).slice(-2).join("|") === "Kari's ending, with her last words.|Kari's ending. Ola ends it too.");
+
+  // Her changes before and after the paragraph Ola writes in: the caret stays in Ola's words.
+  const para = (text) => ({ type: "paragraph", content: [{ type: "text", text }] });
+  await c.page.reload();
+  await ready(c.page);
+  await cBody.locator(":scope > p").nth(-2).click();
+  await c.page.keyboard.press("End");
+  await kariWrites((content, at) => content.map((n, i) => (i === at ? para("Kari's end.") : i === content.findIndex((b) => b.type === "paragraph") ? para("Kari's start.") : n)));
+  await c.page.keyboard.type(" Ola");
+  await cBody.getByText("Kari's end.").waitFor({ timeout: 15_000 }).catch(() => fail("Kari's paragraphs didn't come into the text"));
+  await c.page.keyboard.type(" goes on.");
+  await until("the caret left the paragraph Ola wrote in", async () => {
+    const now = paragraphs((await read(article)).body);
+    return now[0] === "Kari's start." && now.at(-2) === "Kari's ending, with her last words. Ola goes on." && now.at(-1) === "Kari's end.";
+  });
+  ok("Kari changed the paragraphs before and after the one Ola wrote in, and the caret stayed where it was");
+
+  // Keep mine, long after she wrote: her words are in the history in her name.
+  await c.page.reload();
+  await ready(c.page);
+  const { summary } = await read(article);
+  await kariWrites((content, at) => content.map((n, i) => (i === at ? para("Kari's words, long ago.") : n)));
+  for (let i = 1; i <= 30; i++) await asKari("PATCH", `entries/${article}`, { locale: "en", set: { summary: `Kari's summary ${i}` } });
+  await cBody.locator(":scope > p").last().click();
+  await c.page.keyboard.press("End");
+  await c.page.keyboard.type(" Ola's.");
+  await box.waitFor({ timeout: 15_000 }).catch(() => fail("both wrote in the last paragraph, and nobody was asked"));
+  await box.getByRole("button", { name: "Keep mine" }).click();
+  await until("Keep mine didn't write Ola's words", async () => paragraphs((await read(article)).body).at(-1) === "Kari's end. Ola's.");
+  const hers = await inHistory("Kari's words, long ago.");
+  if (!hers?.actor?.id?.startsWith("kari")) fail(`Kari's words aren't in the history in her name: ${JSON.stringify(hers)}`);
+  await asKari("PATCH", `entries/${article}`, { locale: "en", set: { summary } });
+  ok("Keep mine over words Kari wrote 30 saves ago: they are in the history, in her name");
   await c.context.close();
   ok("both wrote in the same paragraph: the choice showed that paragraph, and Keep both kept them one after the other");
 

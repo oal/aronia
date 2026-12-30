@@ -33,7 +33,7 @@ const print = (value: Value) => canonical(identityOf(value ?? null));
 const printAll = (blocks: Blocks) => blocks.map(print);
 
 /** A run of blocks replaced: `[from, to)` of the base by `[start, end)` of the side. */
-interface Hunk {
+export interface Hunk {
   from: number;
   to: number;
   start: number;
@@ -48,7 +48,7 @@ function paired(h: Hunk): Hunk[] {
 }
 
 /** What a side changed, by the longest run of blocks it has in common with the base. */
-function hunksOf(base: readonly string[], side: readonly string[]): Hunk[] {
+export function hunksOf(base: readonly string[], side: readonly string[]): Hunk[] {
   let head = 0;
   while (head < base.length && head < side.length && base[head] === side[head]) head++;
   let tail = 0;
@@ -199,6 +199,9 @@ export function joinTexts(base: Value, ours: Value, theirs: Value, newKey: () =>
   return {
     certain,
     pick: (side) => {
+      // Nothing left of it where the field is empty: empty as it is there, not a text without paragraphs.
+      const empty = side === "mine" ? ours : theirs;
+      if (pick[side].length === 0 && !isDoc(empty)) return empty ?? null;
       if (side !== "both") return doc(pick[side]);
       return (both ??= doc(unique(componentKeys(pick.both)) ? pick.both : keepBoth(pick.both, newKey)));
     },
