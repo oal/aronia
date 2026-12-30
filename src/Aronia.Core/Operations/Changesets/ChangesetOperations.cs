@@ -642,7 +642,7 @@ public sealed record ChangesetValidation(bool Valid, Problem? Problem, string Co
     /// <summary>How many problems there are in all, even when <see cref="Problems"/> stops at 100.</summary>
     public int ProblemCount { get; init; }
 
-    /// <summary>What publishing wouldn't refuse and is worth a look: <c>refNotLive</c>, a reference that would lead nowhere.</summary>
+    /// <summary>Warnings the operation noted while validating this changeset only: what publishing wouldn't refuse and is worth a look, such as <c>refNotLive</c>, a reference that would lead nowhere.</summary>
     public IReadOnlyList<WriteWarning> Warnings { get; init; } = [];
 }
 

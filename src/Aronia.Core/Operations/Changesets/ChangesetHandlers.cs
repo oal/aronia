@@ -280,6 +280,16 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
             }
         }
 
+        if (forked.Any(l => l is not null))
+        {
+            // A language forked into the changeset (from published, shared or alone) is aligned with the items the
+            // changeset's other languages have.
+            var entering = forked.Where(l => l is not null).Select(l => l!).Distinct(StringComparer.Ordinal).ToList();
+            var alignedRevision = revision ?? await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+            loaded = await MatchedWrites.AlignChangesetLocalesAsync(ctx, new ResolvedTarget(changeset), loaded, entering, alignedRevision,
+                loaded.CurrentParent, ct).ConfigureAwait(false);
+        }
+
         if (forked.Count > 0)
         {
             var entryChanges = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
@@ -497,13 +507,19 @@ internal sealed class ValidateChangesetHandler : IOperationHandler<ValidateChang
         var changeset = await ChangesetRules.GetAsync(ctx, op.Changeset, ct).ConfigureAwait(false);
         var hash = await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
         var collected = new List<ChangesetProblem>();
+        List<EntryOutcome>? outcomes = null;
         try
         {
-            await ChangesetPublishing.ValidateNowAsync(ctx, changeset, lockEntries: false, ct, problems: collected).ConfigureAwait(false);
+            outcomes = await ChangesetPublishing.ValidateNowAsync(ctx, changeset, lockEntries: false, ct, problems: collected).ConfigureAwait(false);
         }
         catch (ProblemException ex) when (!Fail.IsBusy(ex))
         {
             collected.Add(new ChangesetProblem(ex.Entry, ex.Problem));
+        }
+        if (outcomes is not null)
+        {
+            // Warnings only for this changeset's entries, never for another scheduled changeset checked alongside.
+            MatchedWrites.WarnSkipped(ctx, outcomes);
         }
         if (collected.Count == 0)
         {

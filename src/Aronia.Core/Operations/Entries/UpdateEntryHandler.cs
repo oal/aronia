@@ -236,10 +236,25 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
 
         // What this write carries to the entry's other languages (the fields the patch touched; a changeset's fork may
         // bring other shared-draft fields into its view without this write changing them).
-        var carryPlan = type.HasMatchedList
-            ? (matched ?? new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx))
-                .Plan(locale, writerBefore, outcome.Snapshot, TouchedFields(type, op).Select(f => f.Key).ToHashSet(StringComparer.Ordinal))
-            : MatchedWrites.CarryPlan.None;
+        var carryPlan = MatchedWrites.CarryPlan.None;
+        if (type.HasMatchedList)
+        {
+            var carryContext = matched ?? new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx);
+            carryPlan = carryContext.Plan(locale, writerBefore, outcome.Snapshot, TouchedFields(type, op).Select(f => f.Key).ToHashSet(StringComparer.Ordinal));
+            // A language forked into a changeset by this write takes the item structure of the changeset's other
+            // languages, keeping its own texts (rule 4 and rule 13's changeset side).
+            var entering = loaded.Variant(locale);
+            if (target.Changeset is not null && type.HasVariants && locale is not null && !ctx.MatchedCarryDisabled
+                && (entering is null || entering is { Draft: null, Published: null, SharedDraft: not null }))
+            {
+                var sources = carryContext.AlignmentSources(locale);
+                if (sources.Count > 0)
+                {
+                    // Restoring a version keeps the items added since; any other entering write takes the changeset's items.
+                    carryPlan = carryPlan with { Aligning = [new MatchedWrites.AlignLanguage(locale, sources, ctx.Operation.Name == "entries.restoreVersion")] };
+                }
+            }
+        }
 
         var completed = await DraftCompletion.CompleteAsync(ctx, target, loaded.Entry.Id, revision =>
         {
@@ -300,7 +315,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             Target = target.ToResult(),
             Draft = savedDraft,
             Changes = outcome.Changes,
-            OtherLocales = completed.OtherLocales,
+            OtherLocales = [.. completed.OtherLocales.Where(o => o.Locale != locale)],
             Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, kept is null ? outcome.Snapshot : after.CurrentFields(locale), ct).ConfigureAwait(false), .. outcome.Notes, .. InvariantOnly(type, op)],
             Links = new WriteLinks(null, null, null),
             Undo = Undo(loaded.Entry.Id, locale, current, outcome, completed.Revision, target, rights),

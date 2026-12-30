@@ -941,6 +941,19 @@ public static class MatchedLists
         bool LostFields(IFieldSet set, MatchedContext fieldsContext, JsonObject beforeFields, JsonObject? afterFields)
         {
             var any = false;
+            // A stored field the running model doesn't know is this language's too: kept when the same value stays,
+            // lost when the value goes or changes (an invariant value takes the writer's fields, which lack it).
+            foreach (var (key, beforeValue) in beforeFields)
+            {
+                if (!UnknownFields.IsUnknown(set, key) || IsEmptyUnknown(beforeValue))
+                {
+                    continue;
+                }
+                if (afterFields is null || !afterFields.TryGetPropertyValue(key, out var afterValue) || !SameNode(beforeValue, afterValue))
+                {
+                    any = true;
+                }
+            }
             foreach (var inner in set.Fields)
             {
                 if (inner.IsItemInvariant(fieldsContext) || !beforeFields.TryGetPropertyValue(inner.Key, out var beforeValue)) continue;
@@ -963,6 +976,10 @@ public static class MatchedLists
                         {
                             any |= LostIntoInvariant(inner, fieldsContext, beforeItem, afterItem);
                         }
+                        else if (itemKey is not null && afterIndex.TryGetValue(itemKey, out var moved) && SameItemShape(inner, beforeItem, moved))
+                        {
+                            any |= LostIntoInvariant(inner, fieldsContext, beforeItem, moved);
+                        }
                         else
                         {
                             any |= HasOwnedContent(inner, fieldsContext, beforeItem);
@@ -981,6 +998,12 @@ public static class MatchedLists
                              ItemSet(schema, inner, beforeComponent) is { } type && beforeComponent["fields"] is JsonObject beforeComponentFields)
                     {
                         any |= LostFields(type, inner.ChildContext(fieldsContext), beforeComponentFields, afterComponent["fields"] as JsonObject);
+                    }
+                    else if (Text(beforeComponent["key"]) is { } movedKey && afterIndex.TryGetValue(movedKey, out var movedComponent) &&
+                             !Shared(beforeComponent) && !Shared(movedComponent) && TypeOf(movedComponent) == TypeOf(beforeComponent) &&
+                             ItemSet(schema, inner, beforeComponent) is { } movedType && beforeComponent["fields"] is JsonObject movedFields)
+                    {
+                        any |= LostFields(movedType, inner.ChildContext(fieldsContext), movedFields, movedComponent["fields"] as JsonObject);
                     }
                     else
                     {
@@ -1005,6 +1028,8 @@ public static class MatchedLists
             }
             return any;
         }
+        static bool IsEmptyUnknown(JsonNode? value) =>
+            value is null || value is JsonValue text && text.GetValueKind() == JsonValueKind.String && text.GetValue<string>().Length == 0;
         bool HasOwnedContent(FieldSchema nodeField, MatchedContext parentContext, JsonObject beforeNode)
         {
             if (Shared(beforeNode)) return false;
@@ -1019,6 +1044,13 @@ public static class MatchedLists
         }
         bool HasOwnedFields(IFieldSet set, MatchedContext fieldsContext, JsonObject fields)
         {
+            foreach (var (key, value) in fields)
+            {
+                if (UnknownFields.IsUnknown(set, key) && !IsEmptyUnknown(value))
+                {
+                    return true;
+                }
+            }
             foreach (var inner in set.Fields)
             {
                 if (inner.IsItemInvariant(fieldsContext) || !fields.TryGetPropertyValue(inner.Key, out var value)) continue;

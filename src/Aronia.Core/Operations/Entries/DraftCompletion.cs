@@ -37,6 +37,12 @@ internal static class DraftCompletion
         /// <summary>The part as it stood before any fork into a changeset; a checkpoint is kept only if it had a draft.</summary>
         public PartState? CheckpointPart { get; init; }
 
+        /// <summary>True when the draft exists only because a matched-list carry wrote it (publishing its language needs it live).</summary>
+        public bool CarriedOnly { get; init; }
+
+        /// <summary>True for a write that publishing makes to another language's draft, which asks no grant or lease of its own.</summary>
+        public bool SkipAccessChecks { get; init; }
+
         public VariantCreatedPayload? VariantCreated { get; init; }
 
         /// <summary>
@@ -85,7 +91,7 @@ internal static class DraftCompletion
         }
 
         IReadOnlyList<OtherLocale> otherLocales = [];
-        if (plan.Carry is { Locales.Count: > 0 } carry)
+        if (plan.Carry is { HasWork: true } carry)
         {
             var carried = await carry.SaveAsync(ctx, after, target, revision, plan.ParentId, ct).ConfigureAwait(false);
             after = carried.Loaded;
@@ -140,7 +146,8 @@ internal static class DraftCompletion
         }
         var draft = await EntryWrites.SaveDraftAsync(ctx, part, write.View, parentId, revision, ct, write.ViewChanged,
             autosave: true, checkpointBeforeRemoval: write.CheckpointBeforeRemoval, checkpointBefore: write.CheckpointBefore,
-            unknownChanged: write.UnknownChanged, checkpointPart: write.CheckpointPart).ConfigureAwait(false);
+            unknownChanged: write.UnknownChanged, checkpointPart: write.CheckpointPart,
+            carriedOnly: write.CarriedOnly, checkAccess: !write.SkipAccessChecks).ConfigureAwait(false);
         var saved = part with { Draft = draft };
         if (write.VariantCreated is { } later && write.VariantCreatedAfterSave)
         {

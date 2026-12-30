@@ -595,7 +595,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
-    private const string DraftColumns = "entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions, beside";
+    private const string DraftColumns = "entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions, beside, carried_only";
 
     private static DraftRow MapDraft(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetInt64(3), r.GetObject(4), r.GetUuid(5),
@@ -603,6 +603,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         {
             FieldRevisions = r.IsDBNull(11) ? null : r.GetObject(11),
             Beside = r.IsDBNull(12) ? null : r.GetObject(12),
+            CarriedOnly = r.GetBoolean(13),
         };
 
     public async ValueTask<IReadOnlyList<DraftRow>> GetSharedDraftsAsync(Guid entryId, CancellationToken ct) =>
@@ -773,17 +774,18 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         }
         await WriteAsync(
             """
-            INSERT INTO drafts (entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions)
-            VALUES ($1, $2, $11, $3, $4, $5, $6, $7, $8, $9, $10, $12)
+            INSERT INTO drafts (entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions, carried_only)
+            VALUES ($1, $2, $11, $3, $4, $5, $6, $7, $8, $9, $10, $12, $13)
             ON CONFLICT ON CONSTRAINT drafts_part_changeset DO UPDATE SET
                 revision = EXCLUDED.revision, data = EXCLUDED.data, parent_id = EXCLUDED.parent_id,
                 changed_fields = EXCLUDED.changed_fields, bases = EXCLUDED.bases,
                 conflicts = EXCLUDED.conflicts, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at,
-                field_revisions = EXCLUDED.field_revisions, beside = NULL
+                field_revisions = EXCLUDED.field_revisions, beside = NULL, carried_only = EXCLUDED.carried_only
             """,
             ct, Sql.Uuid(draft.EntryId), Sql.Text(draft.Locale), Sql.Long(draft.Revision), Sql.Jsonb(draft.Data), Sql.Uuid(draft.ParentId),
             Sql.TextArray(draft.ChangedFields), Sql.Jsonb(draft.Bases), Sql.Jsonb(draft.Conflicts),
-            Sql.Actor(draft.UpdatedBy), Sql.Time(draft.UpdatedAt), Sql.Uuid(draft.ChangesetId), Sql.NullableJsonb(draft.FieldRevisions)).ConfigureAwait(false);
+            Sql.Actor(draft.UpdatedBy), Sql.Time(draft.UpdatedAt), Sql.Uuid(draft.ChangesetId), Sql.NullableJsonb(draft.FieldRevisions),
+            new NpgsqlParameter { Value = draft.CarriedOnly }).ConfigureAwait(false);
     }
 
     public async ValueTask RecordBesideAsync(Guid entryId, Guid? changesetId, long revision, CancellationToken ct) =>

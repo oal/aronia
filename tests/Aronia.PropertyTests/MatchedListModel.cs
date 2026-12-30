@@ -628,11 +628,21 @@ internal sealed class MatchedModel
             outcome.Reason = "draftLeased";
             return outcome;
         }
-        if (command.Actor == 2 && limitedActor && carried.Count > 0)
+        if (command.Actor == 2 && limitedActor)
         {
-            outcome.Reason = "missingPermission";
-            outcome.RefusedLocales = [.. carried.Select(c => LocaleCodes[c.Locale]).Order(StringComparer.Ordinal)];
-            return outcome;
+            // In a changeset, changing items or an invariant value needs the right to change every language the
+            // entry has, also ones rule 4 does not write to yet. A limited writer has only en.
+            List<int> refused = command.Changeset && carries
+                ? [.. Enumerable.Range(0, LocaleCodes.Length)
+                    .Where(l => l != command.Locale && (SharedExists(l) || _published[l] || Changeset[l] is not null))
+                    .OrderBy(l => LocaleCodes[l], StringComparer.Ordinal)]
+                : [.. carried.Select(c => c.Locale)];
+            if (refused.Count > 0)
+            {
+                outcome.Reason = "missingPermission";
+                outcome.RefusedLocales = [.. refused.Select(l => LocaleCodes[l]).Order(StringComparer.Ordinal)];
+                return outcome;
+            }
         }
         var carriedLeased = carried.Count(c => _leases.TryGetValue((command.Changeset, c.Locale), out var owner) && owner != command.Actor);
         if (blockingLeases && carriedLeased > 0)
@@ -673,8 +683,31 @@ internal sealed class MatchedModel
             }
             outcome.OtherLocales.Add(LocaleCodes[locale]);
         }
+        if (forkFromSharedDe)
+        {
+            AlignEnteringDe(outcome);
+        }
         outcome.OtherLocales.Sort(StringComparer.Ordinal);
         return outcome;
+    }
+
+    /// <summary>
+    /// A changeset write that forks de from the shared drafts aligns it with the changeset's en: en's items and
+    /// invariants, with de's own texts by key.
+    /// </summary>
+    private void AlignEnteringDe(MatchedOutcome outcome)
+    {
+        if (Changeset[De] is not { } target || View(true, En) is not { } source)
+        {
+            return;
+        }
+        var aligned = CarryInputs(target.Inputs, source.Inputs, target.Inputs);
+        if (!SameInputs(target.Inputs, aligned))
+        {
+            var updated = target.Clone();
+            updated.Inputs = aligned;
+            Store(true, De, updated);
+        }
     }
 
     private void RunLease(LeaseCommand command, MatchedOutcome outcome)
@@ -1813,6 +1846,7 @@ internal sealed class MatchedModel
                 ["detail"] = item.Detail is null ? null : new JsonObject { ["value"] = item.Detail.Value, ["text"] = item.Detail.Text },
                 ["extra"] = ExtraJson(item.Extra),
                 ["fixed"] = new JsonArray([.. item.Fixed.Select(c => (JsonNode?)ChoiceJson(c))]),
+                ["fixedOptions"] = new JsonArray(),
                 ["tag"] = null,
                 ["fixedTag"] = null,
                 ["shared"] = null,
