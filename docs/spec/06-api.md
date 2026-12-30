@@ -825,14 +825,12 @@ claimed with a lease (`FOR UPDATE SKIP LOCKED`), so a crashed worker's run conti
 lasts 30 s from the claim, each checkpoint and each heartbeat, which the worker sends a third of the way through it
 while it works on the run (a long chunk or the final publish can outlast one lease), so another worker, or the same
 host restarted, takes a crashed worker's run over within about half a minute. A chunk the database broke off (a restart or a failover
-while it ran) leaves the run running from its last checkpoint, for its lease to hand on, rather than failing it.
+while it ran) leaves the run running from its last checkpoint for its lease to hand on.
 A run that five workers took up since its last checkpoint, none of them getting any further, fails with `unavailable`/`runInterrupted`
 instead of being taken up again, so work that stops its host doesn't stop the next one too; applying the plan again resumes it, with
 five new tries. Only claims since the checkpoint that counts them are counted (its `claims`), so a run of an older version starts afresh. An actor has at most `Aronia:Plans:MaxUnfinishedRuns` runs (default 5) queued or running: starting or resuming one more is
 `conflict`/`tooManyRuns`, however many starts come at once. Actors take turns: a free worker takes the queued run of the actor with the fewest runs being worked on, then of the one whose
-last run ended longest ago (resuming a run doesn't change when it ended), then the oldest. The plan is stored beside its run (`run_plans`), so listing, claiming and checkpointing runs never read it, and
-a run takes time with its steps, however many there are. The publish
-the plan asks for is the last, atomic step. A run that leaves no drafts or changes in a changeset it made itself deletes it when it is still open, at version 1, with no live lease, no version saved in it (a discarded draft's, say) and no other unfinished run naming it, and emits `changeset.abandoned` for it; otherwise it keeps it, and its result names it unless the changeset is empty and was published or abandoned meanwhile. `runs.cancel` stops a run of the caller's own after its current chunk (`audit.read` reads everyone's runs and cancels none; disabling or
+last run ended longest ago (resuming a run doesn't change when it ended), then the oldest. Publishing is the last, atomic step. A run that leaves no drafts or changes in a changeset it made itself deletes it when it is still open, at version 1, with no live lease, no version saved in it (a discarded draft's, say) and no other unfinished run naming it, and emits `changeset.abandoned` for it; otherwise it keeps it, and its result names it unless the changeset is empty and was published or abandoned meanwhile. A run refused with a problem that wrote nothing deletes its changeset when recording the failure, unless recording the failure is refused (as when its actor was disabled or its token revoked; it stays, to resume); a cancelled run, a run given up as `runInterrupted` and an unexpected internal error keep theirs. A corrected plan over the untouched changeset of a failed or cancelled `plans.apply` run of the same actor replaces it: it is abandoned first, and the plan applies from step 0 in its own ([08](08-agents.md#plans)). `runs.cancel` stops a run of the caller's own after its current chunk (`audit.read` reads everyone's runs and cancels none; disabling or
 deleting a user ends theirs, and a service's stop at their next chunk once its token is revoked); applying the same plan
 again (same input, same actor) resumes a failed or cancelled run, or starts a fresh one when that run's changeset was
 published, abandoned or deleted since. A worker writes a run's checkpoint with a fenced update (the run must still be running
@@ -841,9 +839,7 @@ lost and a worker whose lease ran out rolls its chunk back instead of writing be
 `usage`/`notSupported`: its unpublished changeset is the reviewable result. `plans.check` is bounded separately by
 `Aronia:Plans:CheckStepLimit` (default 50,000 steps) and a work budget of 1,000,000 JSON nodes plus 20 times the plan's
 own nodes for values it walks and copies (over either `usage`/`tooComplex`), and what it allocates goes by the plan's size whatever
-its shape ([08](08-agents.md)). SSE run events come later. Schema plans'
-per-entry actions (`createVariants`, `rewriteDrafts`, rerouting) still apply in the schema apply's transaction; they
-are idempotent per batch, so moving them into runs needs no change to them.
+its shape ([08](08-agents.md)).
 
 ### Versioning and stability
 
