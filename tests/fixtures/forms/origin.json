@@ -1,0 +1,113 @@
+{
+  "note": "Whether a post comes from the site's own pages: Sec-Fetch-Site when sent, else Origin against the request's host or a forwarded host. No header means it isn't a browser.",
+  "url": "https://www.example.com/contact",
+  "cases": [
+    {
+      "name": "Sec-Fetch-Site same-origin",
+      "headers": {
+        "Sec-Fetch-Site": "same-origin"
+      },
+      "sameOrigin": true
+    },
+    {
+      "name": "Sec-Fetch-Site same-site",
+      "headers": {
+        "Sec-Fetch-Site": "same-site"
+      },
+      "sameOrigin": false
+    },
+    {
+      "name": "Sec-Fetch-Site cross-site",
+      "headers": {
+        "Sec-Fetch-Site": "cross-site"
+      },
+      "sameOrigin": false
+    },
+    {
+      "name": "Sec-Fetch-Site none",
+      "headers": {
+        "Sec-Fetch-Site": "none"
+      },
+      "sameOrigin": false
+    },
+    {
+      "name": "Sec-Fetch-Site wins over Origin",
+      "headers": {
+        "Sec-Fetch-Site": "cross-site",
+        "Origin": "https://www.example.com"
+      },
+      "sameOrigin": false
+    },
+    {
+      "name": "Origin with the same scheme, host and port",
+      "headers": {
+        "Origin": "https://www.example.com"
+      },
+      "sameOrigin": true
+    },
+    {
+      "name": "Origin with another host",
+      "headers": {
+        "Origin": "https://evil.example.net"
+      },
+      "sameOrigin": false
+    },
+    {
+      "name": "Origin with another port",
+      "headers": {
+        "Origin": "https://www.example.com:8443"
+      },
+      "sameOrigin": false
+    },
+    {
+      "name": "Origin with another scheme on the same host",
+      "headers": {
+        "Origin": "http://www.example.com"
+      },
+      "sameOrigin": true
+    },
+    {
+      "name": "An opaque Origin",
+      "headers": {
+        "Origin": "null"
+      },
+      "sameOrigin": false
+    },
+    {
+      "name": "A malformed Origin",
+      "headers": {
+        "Origin": "\\\\‮"
+      },
+      "sameOrigin": false
+    },
+    {
+      "name": "Forwarded host matches Origin",
+      "headers": {
+        "Origin": "https://public.example.com",
+        "X-Forwarded-Host": "public.example.com"
+      },
+      "sameOrigin": true
+    },
+    {
+      "name": "Forwarded host list uses the first",
+      "headers": {
+        "Origin": "https://public.example.com",
+        "X-Forwarded-Host": "public.example.com, internal.example.com"
+      },
+      "sameOrigin": true
+    },
+    {
+      "name": "Forwarded host does not match Origin",
+      "headers": {
+        "Origin": "https://evil.example.net",
+        "X-Forwarded-Host": "public.example.com"
+      },
+      "sameOrigin": false
+    },
+    {
+      "name": "Neither header",
+      "headers": {},
+      "sameOrigin": true
+    }
+  ]
+}

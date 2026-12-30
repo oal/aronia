@@ -28,8 +28,10 @@ namespace Aronia.Razor;
 /// of everything read while it rendered, so it is rendered whole before anything is sent.
 /// </summary>
 internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap map, SiteReaders readers, ReadScopes scopes, SiteOrigins origins, SchemaRegistry registry,
-    QueryOptions query, SiteAssets assets, OtherMethods methods, PageEndpoints pageEndpoints, IAssetUrls urls, MediaOptions media, PageCache cache, TimeProvider clock, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
+    QueryOptions query, SiteAssets assets, OtherMethods methods, PageEndpoints pageEndpoints, IAssetUrls urls, MediaOptions media, PageCache cache, TimeProvider clock, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger,
+    IEnumerable<IPageCacheBypass> bypass)
 {
+    private readonly IPageCacheBypass[] _bypass = [.. bypass];
     private readonly ConcurrentDictionary<Type, byte> _untemplated = new();
 
     private readonly FrontEndAssetUrls _urls = new(urls);
@@ -169,7 +171,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
 
     private async Task ResolveAndAnswerAsync(HttpContext context, SiteRequest request, RequestTarget target)
     {
-        var path = PathOf(context.Request);
+        var path = request.RenderPath is { } rendered ? RequestedPath.AsGiven(rendered) : PathOf(context.Request);
         var resolved = await request.Site.ResolveAsync(path, context.RequestAborted).ConfigureAwait(false);
         if (resolved is ResolvedNothing && pageEndpoints.Split(path.Path) is var (parent, name) && await EndpointAsync(context, request, RequestedPath.OfServer(parent, ParentOf(path.Written)), name).ConfigureAwait(false))
         {
@@ -183,7 +185,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             case ResolvedPage page:
                 request.Page = page;
                 request.Body = (TemplateFor(page), new Dictionary<string, object?> { ["Entry"] = page.Page.Entry });
-                await RenderAsync(context, request, StatusCodes.Status200OK).ConfigureAwait(false);
+                await RenderAsync(context, request, request.AnswerStatus ?? StatusCodes.Status200OK).ConfigureAwait(false);
                 break;
             case ResolvedRestricted restricted:
                 await RestrictedAsync(context, request, restricted).ConfigureAwait(false);
@@ -330,6 +332,79 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     }
 
     /// <summary>
+    /// The site and locale a path is on, for a post that comes to an address of the front end's own
+    /// (<c>/__aronia/form</c>): the request's host name picks the site, and the path (or the posted locale where
+    /// paths name none) picks the locale. Null when the host name is no site's.
+    /// </summary>
+    public async Task<(string Site, string Locale, PreviewSession? Preview)?> LocateAsync(HttpContext context, string path, string? askedLocale = null)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var url = UrlOf(context.Request);
+        var (preview, _) = await PreviewRoutes.ResolveAsync(context, context.RequestAborted).ConfigureAwait(false);
+        var site = Site(url, preview, out var known);
+        if (!known)
+        {
+            return null;
+        }
+        if (preview is not null && preview.Site != site.Id)
+        {
+            preview = null;
+        }
+        var address = origins.AddressOf(site.Id);
+        var target = HostRules.Target(site, address, url is null ? null : origins.Match(url), url,
+            preview is null ? null : PreviewRules.RequestedLocale(url ?? Nowhere, Header(context.Request)), preview is not null);
+        if (target.Unknown || target.OffOrigin)
+        {
+            return null;
+        }
+        var locale = target.Locale ?? (site.PathsNameLocale ? site.LocaleOfPath(path) : site.DefaultLocale);
+        if (!site.PathsNameLocale && !string.IsNullOrEmpty(askedLocale) && site.Locales.Contains(askedLocale, StringComparer.Ordinal))
+        {
+            locale = askedLocale;
+        }
+        return (site.Id, locale, preview);
+    }
+
+    /// <summary>
+    /// Renders the site's page at <paramref name="path"/> with <paramref name="status"/> for a form post: the posted
+    /// page in the site's document and layout, never from nor into the page cache and never kept by a shared cache.
+    /// What is there is resolved in the request's site and preview, in the path's locale.
+    /// </summary>
+    public async Task RenderPageAsync(HttpContext context, string path, int status, string? locale = null)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var request = context.RequestServices.GetRequiredService<SiteRequest>();
+        var (deadline, ownsDeadline) = PageDeadline.Start(context, options.PageTimeout, clock);
+        try
+        {
+            request.BypassCache = true;
+            request.CacheControl = "no-store";
+            request.AnswerStatus = status;
+            request.RenderPath = path;
+            request.RenderLocale = locale;
+            var target = await OpenAsync(context, request).ConfigureAwait(false);
+            if (target.Unknown)
+            {
+                await NotFoundAsync(context, request, gone: false).ConfigureAwait(false);
+                return;
+            }
+            await ResolveAndAnswerAsync(context, request, target).ConfigureAwait(false);
+            context.Response.Headers.CacheControl = "no-store";
+        }
+        catch (Exception exception) when (Handles(context, exception))
+        {
+            await FailAsync(context, request, AsPageTimeout(exception, deadline)).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (ownsDeadline)
+            {
+                deadline?.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
     /// Finds what the request is for and opens the site for reading; with <paramref name="named"/>, in the path's own locale
     /// though nothing is resolved there (a page of the app's).
     /// </summary>
@@ -351,7 +426,8 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         var address = origins.AddressOf(site.Id);
         var target = !known ? new RequestTarget(null, Unknown: true, OffOrigin: true)
             : HostRules.Target(site, address, url is null ? null : origins.Match(url), url, preview is null ? null : PreviewRules.RequestedLocale(url ?? Nowhere, Header(context.Request)), preview is not null);
-        var locale = target.Locale ?? (named && site.PathsNameLocale ? site.LocaleOfPath(context.Request.Path.Value ?? "/") : null);
+        var locale = (request.RenderLocale is { } posted && !site.PathsNameLocale && site.Locales.Contains(posted, StringComparer.Ordinal) ? posted : null)
+            ?? target.Locale ?? (named && site.PathsNameLocale ? site.LocaleOfPath(context.Request.Path.Value ?? "/") : null);
         var scope = await PageDeadline.Within(scopes.CreateAsync(new ReadRequest
         {
             Site = site.Id,
@@ -661,7 +737,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// </summary>
     private PageKey? KeyOf(HttpContext context, SiteRequest request)
     {
-        if (!cache.Enabled || request.Preview is not null || request.PreviewPresented || request.OffOrigin || request.Site.Personal || context.User.Identity?.IsAuthenticated == true
+        if (!cache.Enabled || request.BypassCache || _bypass.Any(rule => rule.Bypass(context)) || request.Preview is not null || request.PreviewPresented || request.OffOrigin || request.Site.Personal || context.User.Identity?.IsAuthenticated == true
             || context.Response.Headers is var early && (early.SetCookie.Count > 0 || KeptFromOthers(early.CacheControl.ToString()) || !PageCache.IsNeutral(early.Vary.ToString()))
             || !origins.Configured || UrlOf(context.Request) is not { } url || origins.Match(url) is not { Alias: false } match || match.Site.Id != request.Site.Scope.Site.Id
             || !url.IsDefaultPort && !(Uri.TryCreate(request.Address.OriginOf(match.Locale ?? match.Site.DefaultLocale), UriKind.Absolute, out var origin) && origin.Port == url.Port))

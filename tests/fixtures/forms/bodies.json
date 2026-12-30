@@ -1,0 +1,184 @@
+{
+  "note": "How a posted body becomes answers for /__aronia/form and the CMS submit endpoint. mode 'site' accepts JSON and application/x-www-form-urlencoded; mode 'cms' takes JSON with site and id.",
+  "form": "0195f0e0-0000-7000-8000-000000000001",
+  "id": "0195f0e0-0000-7000-8000-000000000002",
+  "cases": [
+    {
+      "name": "JSON with a text, a list, an empty text and a hidden input",
+      "mode": "site",
+      "contentType": "application/json",
+      "body": "{\"id\":\"0195f0e0-0000-7000-8000-000000000002\",\"form\":\"0195f0e0-0000-7000-8000-000000000001\",\"locale\":\"en\",\"page\":\"/contact\",\"instance\":\"0\",\"answers\":{\"name\":\"Ada\",\"topics\":[\"topic-a\",\"topic-b\"],\"note\":\"\"},\"hidden\":\"\",\"previewToken\":\"\"}",
+      "expected": {
+        "id": "0195f0e0-0000-7000-8000-000000000002",
+        "form": "0195f0e0-0000-7000-8000-000000000001",
+        "site": null,
+        "locale": "en",
+        "page": "/contact",
+        "instance": "0",
+        "answers": {
+          "name": [
+            "Ada"
+          ],
+          "topics": [
+            "topic-a",
+            "topic-b"
+          ],
+          "note": [
+            ""
+          ]
+        },
+        "hidden": "",
+        "previewToken": ""
+      }
+    },
+    {
+      "name": "JSON with null and an empty list answers",
+      "mode": "site",
+      "contentType": "application/json",
+      "body": "{\"form\":\"0195f0e0-0000-7000-8000-000000000001\",\"locale\":\"nb\",\"page\":\"/nb/kontakt\",\"answers\":{\"name\":\"Ada\",\"note\":null,\"topics\":[]}}",
+      "expected": {
+        "id": null,
+        "form": "0195f0e0-0000-7000-8000-000000000001",
+        "site": null,
+        "locale": "nb",
+        "page": "/nb/kontakt",
+        "instance": null,
+        "answers": {
+          "name": [
+            "Ada"
+          ],
+          "note": [],
+          "topics": []
+        },
+        "hidden": null,
+        "previewToken": null
+      }
+    },
+    {
+      "name": "The CMS endpoint's JSON with site and id",
+      "mode": "cms",
+      "contentType": "application/json",
+      "body": "{\"id\":\"0195f0e0-0000-7000-8000-000000000002\",\"form\":\"0195f0e0-0000-7000-8000-000000000001\",\"site\":\"main\",\"locale\":\"en\",\"page\":\"/contact\",\"answers\":{\"name\":\"Ada\"}}",
+      "expected": {
+        "id": "0195f0e0-0000-7000-8000-000000000002",
+        "form": "0195f0e0-0000-7000-8000-000000000001",
+        "site": "main",
+        "locale": "en",
+        "page": "/contact",
+        "instance": null,
+        "answers": {
+          "name": [
+            "Ada"
+          ]
+        },
+        "hidden": null,
+        "previewToken": null
+      }
+    },
+    {
+      "name": "A plain form post: repeated names become a list, no id",
+      "mode": "site",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "form=0195f0e0-0000-7000-8000-000000000001&locale=en&page=%2Fcontact&instance=1&answers%5Bname%5D=Ada&answers%5Btopics%5D=topic-a&answers%5Btopics%5D=topic-b&answers%5Bagree%5D=true&hidden=",
+      "expected": {
+        "id": null,
+        "form": "0195f0e0-0000-7000-8000-000000000001",
+        "site": null,
+        "locale": "en",
+        "page": "/contact",
+        "instance": "1",
+        "answers": {
+          "name": [
+            "Ada"
+          ],
+          "topics": [
+            "topic-a",
+            "topic-b"
+          ],
+          "agree": [
+            "true"
+          ]
+        },
+        "hidden": "",
+        "previewToken": null
+      }
+    },
+    {
+      "name": "A plain form post with an empty answer and an empty preview token",
+      "mode": "site",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "form=0195f0e0-0000-7000-8000-000000000001&locale=en&page=/contact&answers[name]=&previewToken=",
+      "expected": {
+        "id": null,
+        "form": "0195f0e0-0000-7000-8000-000000000001",
+        "site": null,
+        "locale": "en",
+        "page": "/contact",
+        "instance": null,
+        "answers": {
+          "name": [
+            ""
+          ]
+        },
+        "hidden": null,
+        "previewToken": ""
+      }
+    },
+    {
+      "name": "Not JSON",
+      "mode": "site",
+      "contentType": "application/json",
+      "body": "{",
+      "expectedStatus": 400
+    },
+    {
+      "name": "A content type neither accepts",
+      "mode": "site",
+      "contentType": "text/plain",
+      "body": "form=0195f0e0-0000-7000-8000-000000000001",
+      "expectedStatus": 415
+    },
+    {
+      "name": "The CMS endpoint does not take a plain form post",
+      "mode": "cms",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "id=0195f0e0-0000-7000-8000-000000000002&form=0195f0e0-0000-7000-8000-000000000001&site=main&locale=en&page=%2Fcontact&answers%5Bname%5D=Ada",
+      "expectedStatus": 415
+    },
+    {
+      "name": "A form that isn't a UUID",
+      "mode": "site",
+      "contentType": "application/json",
+      "body": "{\"form\":\"not-a-uuid\",\"locale\":\"en\",\"page\":\"/contact\",\"answers\":{\"name\":\"Ada\"}}",
+      "expectedStatus": 400
+    },
+    {
+      "name": "An answers object missing",
+      "mode": "site",
+      "contentType": "application/json",
+      "body": "{\"form\":\"0195f0e0-0000-7000-8000-000000000001\",\"locale\":\"en\",\"page\":\"/contact\"}",
+      "expectedStatus": 400
+    },
+    {
+      "name": "An answer value that isn't a text or a list of texts",
+      "mode": "site",
+      "contentType": "application/json",
+      "body": "{\"form\":\"0195f0e0-0000-7000-8000-000000000001\",\"locale\":\"en\",\"page\":\"/contact\",\"answers\":{\"name\":3}}",
+      "expectedStatus": 400
+    },
+    {
+      "name": "An input key over 200 characters",
+      "mode": "site",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "form=0195f0e0-0000-7000-8000-000000000001&locale=en&page=/contact&answers[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]=Ada",
+      "expectedStatus": 400
+    },
+    {
+      "name": "A NUL in the page text is refused and not repeated",
+      "mode": "site",
+      "contentType": "application/json",
+      "body": "{\"form\":\"0195f0e0-0000-7000-8000-000000000001\",\"locale\":\"en\",\"page\":\"/contact\\u0000\",\"answers\":{\"name\":\"Ada\"}}",
+      "expectedStatus": 400
+    }
+  ]
+}

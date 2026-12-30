@@ -22,12 +22,6 @@ namespace Aronia.AspNetCore;
 /// </summary>
 public static class RateLimiting
 {
-    /// <summary>The value prefix of a forms visitor's network and prefix keys, apart from the sender's own networks.</summary>
-    private const string VisitorPrefix = "visitor:";
-
-    /// <summary>The value prefix of the shared forms key used when a visitor's header is missing or invalid.</summary>
-    private const string SharedPrefix = "shared:";
-
     /// <summary>
     /// Counts the endpoints' requests against <paramref name="policy"/> (one of <see cref="RateLimitPolicies"/>). An
     /// endpoint's own policy wins over its group's (the last one added).
@@ -226,7 +220,7 @@ public static class RateLimiting
     /// <summary>The visitor keys among a forms request's keys: its visitor's network and prefix, or its shared key.</summary>
     private static RateLimitKey[] VisitorKeys(RateLimitKey[]? keys) =>
         keys is null ? [] : [.. keys.Where(k => k.Kind is RateLimitKind.Network or RateLimitKind.Prefix
-            && (k.Value.StartsWith(VisitorPrefix, StringComparison.Ordinal) || k.Value.StartsWith(SharedPrefix, StringComparison.Ordinal)))];
+            && (k.Value.StartsWith(FormRateLimit.VisitorPrefix, StringComparison.Ordinal) || k.Value.StartsWith(FormRateLimit.SharedPrefix, StringComparison.Ordinal)))];
 
     /// <summary>The network keys of a request without a token the API accepts: its network and the prefix it is in (an IPv4 /24, an IPv6 /48).</summary>
     internal static RateLimitKey[] Networks(HttpContext context) => context.Connection.RemoteIpAddress is { } address
@@ -284,15 +278,7 @@ public static class RateLimiting
         if (policy == RateLimitPolicies.Forms)
         {
             var header = context is not null && context.Request.Headers["Aronia-Visitor-Address"] is { Count: 1 } visit ? visit[0] : null;
-            if (VisitorAddress(header) is { } address)
-            {
-                keys.Add(RateLimitKey.Network(VisitorPrefix + ClientNetwork.Of(address)));
-                keys.Add(RateLimitKey.Prefix(VisitorPrefix + ClientNetwork.PrefixOf(address)));
-            }
-            else
-            {
-                keys.Add(RateLimitKey.Network(SharedPrefix + row.Id));
-            }
+            keys.AddRange(FormRateLimit.VisitorKeys(VisitorAddress(header), row.Id.ToString()));
         }
         return [.. keys];
     }
@@ -330,7 +316,7 @@ public static class RateLimiting
     /// <c>RateLimit-Policy: "authoring.actor";q=1200;w=60</c> and <c>RateLimit: "authoring.actor";r=1187;t=42</c>, one item
     /// per limit that applied (draft-ietf-httpapi-ratelimit-headers).
     /// </summary>
-    internal static void WriteHeaders(HttpResponse response, RateLimitDecision decision)
+    public static void WriteHeaders(HttpResponse response, RateLimitDecision decision)
     {
         if (decision.Limits.Count == 0)
         {

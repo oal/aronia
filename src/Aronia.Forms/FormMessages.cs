@@ -68,6 +68,15 @@ public sealed record FormMessages
     /// <summary>The message for a text with NUL or an unpaired surrogate.</summary>
     public string InvalidCharacters { get; init; } = "This text has characters that can't be used.";
 
+    /// <summary>The heading of the summary of problems above a form.</summary>
+    public string ErrorSummary { get; init; } = "There are problems with your answers.";
+
+    /// <summary>The message when the form is too busy or couldn't be sent, with the answers kept.</summary>
+    public string TryAgain { get; init; } = "Something went wrong. Your answers are still here. Please try again.";
+
+    /// <summary>The note a preview shows beside a form: everything is checked, nothing is sent or stored.</summary>
+    public string Preview { get; init; } = "Preview: nothing is sent or stored.";
+
     /// <summary>The built-in English messages.</summary>
     public static FormMessages English { get; } = new();
 
@@ -96,6 +105,9 @@ public sealed record FormMessages
         Checkbox = "Du må krysse av dette feltet.",
         Sent = "Takk. Svarene dine er sendt.",
         InvalidCharacters = "Denne teksten har tegn som ikke kan brukes.",
+        ErrorSummary = "Det er feil i svarene dine.",
+        TryAgain = "Noe gikk galt. Svarene dine er fortsatt her. Prøv igjen.",
+        Preview = "Forhåndsvisning: ingenting sendes eller lagres.",
     };
 
     /// <summary>Replaces only the literal <c>{0}</c> and <c>{1}</c> placeholders, leaving other braces and extra placeholders alone.</summary>
@@ -148,6 +160,9 @@ public sealed record FormMessages
         yield return (nameof(Checkbox), Checkbox, 0);
         yield return (nameof(Sent), Sent, 0);
         yield return (nameof(InvalidCharacters), InvalidCharacters, 0);
+        yield return (nameof(ErrorSummary), ErrorSummary, 0);
+        yield return (nameof(TryAgain), TryAgain, 0);
+        yield return (nameof(Preview), Preview, 0);
     }
 
     /// <summary>The first placeholder in a template that the message doesn't accept, or null.</summary>

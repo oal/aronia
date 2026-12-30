@@ -72,7 +72,7 @@ internal static partial class PreviewRules
     /// Whether a text is a path on whatever origin it is read against, and stays one when a URL parser normalizes it: a dot segment
     /// (<c>.</c>, <c>..</c>, their <c>%2e</c> forms) is taken out there, which leaves <c>//host</c> of <c>/.//host</c>. No page has one.
     /// </summary>
-    private static bool IsLocalPath(string value) =>
+    internal static bool IsLocalPath(string value) =>
         value.StartsWith('/') && !value.StartsWith("//", StringComparison.Ordinal) && !value.Any(c => c is '\\' or < ' ' or '\u007f') &&
         !value.Split('?', '#')[0].Split('/').Any(s => s.Replace("%2e", ".", StringComparison.OrdinalIgnoreCase) is "." or "..");
 
