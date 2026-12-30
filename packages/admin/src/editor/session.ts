@@ -199,6 +199,18 @@ function touchesPath(changed: string, path: string): boolean {
   return changed.startsWith(path) && (changed[path.length] === "." || changed[path.length] === "[");
 }
 
+/** A text that isn't saved, as the history gets it. */
+interface Words {
+  path: string;
+  value: JsonValue;
+  /** It goes in the one version with the others, or in one of its own. */
+  whole: boolean;
+  /** Its place is gone from the draft, so no version can hold it. */
+  nowhere: boolean;
+}
+
+const wordsKey = ({ path, value }: Pick<Words, "path" | "value">) => JSON.stringify([path, value]);
+
 export class EditorSession {
   readonly buffer: EditBuffer;
   sys: Sys;
@@ -228,10 +240,11 @@ export class EditorSession {
   /** When the first change that isn't sent yet was made. */
   private waitingSince: number | null = null;
   private keepTimer: ReturnType<typeof setTimeout> | undefined;
-  /** What isn't saved as it was last put in the history, on its way there, and refused there. */
-  private inHistoryAs: string | null = null;
-  private onItsWay: string | null = null;
-  private notTaken: string | null = null;
+  /** What became of each text that went to the history, and what is on its way there. */
+  private readonly fates = new Map<string, "kept" | "refused">();
+  private onItsWay: { as: string; outlives: boolean } | null = null;
+  /** Whether an entry as read is in someone else's hands (`useLeased`). */
+  othersHold: ((sys: Sys) => boolean) | null = null;
   private running: Promise<void> | null = null;
   private readonly listeners = new Set<() => void>();
   /** What reads one field's value, by path: told only when that path (or one around it) changes. */
@@ -578,41 +591,81 @@ export class EditorSession {
     return this.api.call("drafts.checkpoint", { entry, ...(locale === null ? {} : { locale }), ...(changeset ? { changeset } : { target: "shared" }), ...more }, keepalive ? { keepalive } : {});
   }
 
-  /** What was typed and isn't saved, by path, as a version of the draft can hold it: what was taken out holds no words. */
-  private words(): JsonObject {
-    const found = new Map<string, JsonValue>();
+  /**
+   * What was typed and isn't saved: what was taken out holds no words. Where the person typed on over a conflict there are
+   * two texts of one place, and a version holds one, so the first is a version of its own.
+   */
+  private words(): Words[] {
+    const found = new Map<string, Words & { met: boolean }>();
+    const add = (path: string, value: JsonValue | undefined, met: boolean, whole = true, nowhere = false) => {
+      if (value !== undefined && !isEmpty(value)) found.set(wordsKey({ path, value }), { path, value, met, whole, nowhere });
+    };
     for (const c of this.buffer.unsavedChanges()) {
-      if (c.kind === "unset" || (c.kind === "op" && c.op.op !== "insert")) continue;
-      const path = c.kind === "op" ? c.op.path : c.path;
-      const met = this.buffer.conflicts.get(path);
-      if (met?.gone) continue;
-      const value = met && !met.op ? (met.typed && !met.typed.unset ? met.typed.value : (sidesOf(met)?.pick("mine") ?? met.mine)) : this.valueAt(path);
-      if (value !== undefined && !isEmpty(value)) found.set(path, value);
+      if (c.kind === "op") {
+        if (c.op.op === "insert") add(c.op.path, this.valueAt(c.op.path), false);
+        continue;
+      }
+      const met = this.buffer.conflicts.get(c.path);
+      if (met && !met.op) {
+        const typed = met.typed && !met.typed.unset ? met.typed.value : undefined;
+        if (!met.unset) add(c.path, sidesOf(met)?.pick("mine") ?? met.mine, true, typed === undefined, met.gone === true);
+        if (typed !== undefined) add(c.path, typed, true, true, met.gone === true);
+      } else if (c.kind === "set") add(c.path, this.valueAt(c.path), false);
     }
-    return Object.fromEntries([...found].filter(([path]) => ![...found.keys()].some((around) => around !== path && isWithin(path, around))));
+    const all = [...found.values()];
+    return all.flatMap(({ met, ...w }) => {
+      const around = w.whole ? all.find((a) => a.whole && a.path !== w.path && isWithin(w.path, a.path)) : undefined;
+      if (around === undefined) return [w];
+      // What the form shows around it has it in it. A conflict's text isn't what the form shows.
+      return met || around.met ? [{ ...w, whole: false }] : [];
+    });
   }
 
   /** Whether everything typed that isn't saved is in the history. */
   get inHistory(): boolean {
-    return this.inHistoryAs !== null && this.inHistoryAs === JSON.stringify(this.words());
+    const words = this.words();
+    return words.length > 0 && words.every((w) => this.fates.get(wordsKey(w)) === "kept");
   }
 
-  /** Puts what someone else's lease keeps from being saved in the history, once. What didn't arrive goes with the next read. */
-  async keep(): Promise<void> {
+  /** The places whose words the history can't take, once all the others are there. */
+  get notInHistory(): string[] {
+    const words = this.words();
+    const out = words.filter((w) => w.nowhere || this.fates.get(wordsKey(w)) === "refused");
+    return words.every((w) => out.includes(w) || this.fates.get(wordsKey(w)) === "kept") && out.length < words.length ? [...new Set(out.map((w) => w.path))] : [];
+  }
+
+  /**
+   * Puts what someone else's lease keeps from being saved in the history, once. What didn't arrive goes with the next read.
+   * `closing`: the page goes away, so what is on its way in an ordinary request, which ends with the page, goes again.
+   */
+  async keep(closing = false): Promise<void> {
     clearTimeout(this.keepTimer);
     if (!this.takenOver) return;
-    const set = this.words();
-    const as = JSON.stringify(set);
-    if (Object.keys(set).length === 0 || [this.inHistoryAs, this.onItsWay, this.notTaken].includes(as)) return;
-    this.onItsWay = as;
-    try {
-      await this.checkpoint({ set, ...(this.takenNote ? { note: this.takenNote } : {}) }, this.leaving);
-      this.inHistoryAs = as;
-    } catch (error) {
-      // It stays on the screen, which says that it is nowhere else.
-      if (!isTransient(error)) this.notTaken = as;
-    }
-    if (this.onItsWay === as) this.onItsWay = null;
+    const words = this.words();
+    const as = JSON.stringify(words);
+    const left = words.filter((w) => !w.nowhere && !this.fates.has(wordsKey(w)));
+    if (left.length === 0 || (this.onItsWay?.as === as && (!closing || this.onItsWay.outlives))) return;
+    const outlives = closing || this.leaving;
+    const way = { as, outlives };
+    this.onItsWay = way;
+    const put = async (version: readonly Words[]): Promise<void> => {
+      try {
+        await this.checkpoint({ set: Object.fromEntries(version.map((w) => [w.path, w.value])), ...(this.takenNote ? { note: this.takenNote } : {}) }, outlives);
+        for (const w of version) this.fates.set(wordsKey(w), "kept");
+      } catch (error) {
+        // It stays on the screen, which says that it is nowhere else.
+        if (isTransient(error)) return;
+        if (version.length === 1) this.fates.set(wordsKey(version[0]!), "refused");
+        // One value the core refuses keeps none of the others out.
+        else for (const w of version) if (!this.fates.has(wordsKey(w))) await put([w]);
+      }
+    };
+    const versions = left.filter((w) => !w.whole).map((w) => [w]);
+    if (left.some((w) => w.whole)) versions.push(words.filter((w) => w.whole && !w.nowhere && this.fates.get(wordsKey(w)) !== "refused"));
+    // As the page goes away there is no time for one after the other.
+    if (outlives) await Promise.all(versions.map(put));
+    else for (const version of versions) await put(version);
+    if (this.onItsWay === way) this.onItsWay = null;
     this.changed(null);
   }
 
@@ -628,8 +681,14 @@ export class EditorSession {
    * the write refused should someone else have taken over just now.
    */
   lastWords(): void {
-    const set = this.dirty && !this.takenOver ? this.words() : {};
-    if (Object.keys(set).length > 0) void this.checkpoint({ set }, true).catch(() => undefined);
+    if (this.takenOver) {
+      void this.keep(true);
+      return;
+    }
+    const words = this.dirty || this.heldAt().some((h) => h.refusal.reason === LEASED) ? this.words().filter((w) => !w.nowhere) : [];
+    const whole = words.filter((w) => w.whole);
+    for (const version of [...words.filter((w) => !w.whole).map((w) => [w]), ...(whole.length > 0 ? [whole] : [])])
+      void this.checkpoint({ set: Object.fromEntries(version.map((w) => [w.path, w.value])) }, true).catch(() => undefined);
   }
 
   /** Puts in the history what a choice leaves out and the core doesn't keep by itself. */
@@ -805,6 +864,7 @@ export class EditorSession {
     this.takenOver = taken;
     this.goesOn = !taken ? null : this.place !== null && !this.place.closed ? this.place.path : lost.at;
     this.changed(null);
+    if (taken) for (const [key, fate] of this.fates) if (fate === "refused") this.fates.delete(key);
     if (taken) void this.flush().then(() => this.keepSoon());
   }
 
@@ -917,14 +977,43 @@ export class EditorSession {
       : this.api.call("entries.update", { entry, locale, ...layer, ...patch, baseRevision: batch.baseRevision }, options);
   }
 
+  /** Holds the batch, as someone else has the lease. */
+  private hold(): void {
+    this.buffer.refuse(new Set(), () => ({ code: "refused", reason: LEASED, message: "" }));
+  }
+
+  /** Whether all that is held for the lease was saved after all, by a write whose answer never came: then nothing waits. */
+  private landed(now: Entry): boolean {
+    if (this.dirty || this.buffer.conflicts.size > 0 || !this.buffer.heldIsIn(fieldsOf(now.fields))) return false;
+    this.buffer.discardHeld();
+    return true;
+  }
+
   private async run(): Promise<void> {
+    let theirs = false;
     for (let rounds = 0; rounds < 8; rounds++) {
       const again = this.buffer.retry();
       const batch = again ?? this.buffer.take();
       if (batch === null) break;
-      if (again === null && this.takenOver) {
-        // (What is on its way already may have landed, so that goes again.)
-        this.buffer.refuse(new Set(), () => ({ code: "refused", reason: LEASED, message: "" }));
+      // Nothing answered: someone may have taken over meanwhile, and the batch may have landed. The draft says both.
+      let now: Entry | null = null;
+      if (again !== null && this.othersHold !== null) {
+        try {
+          now = await this.read();
+          theirs = this.othersHold(now.sys);
+        } catch (error) {
+          if (!this.takenOver && isTransient(error)) {
+            this.failed(error);
+            return;
+          }
+        }
+      }
+      if (this.takenOver || theirs) {
+        this.hold();
+        if (now !== null) {
+          this.sys = now.sys;
+          if (this.landed(now)) this.refreshed(now);
+        }
         rounds--;
         continue;
       }
@@ -965,6 +1054,11 @@ export class EditorSession {
           this.buffer.refuse(new Set(), () => ({ code: "conflict", reason: "changesetSent", message: "" }));
           continue;
         }
+      }
+      // (Taken over while the questions above were asked.)
+      if (this.takenOver) {
+        this.hold();
+        continue;
       }
       try {
         const result = await this.write(batch);
@@ -1260,7 +1354,7 @@ export class EditorSession {
     if (entry.sys.revision < this.buffer.revision) return;
     this.sys = entry.sys;
     // Words that wait for the lease stay in their field as they were typed. They meet what is saved once it is the person's again.
-    if (this.takenOver && this.unsaved) {
+    if (this.takenOver && this.unsaved && !this.landed(entry)) {
       this.changed(null);
       return;
     }

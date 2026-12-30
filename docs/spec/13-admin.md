@@ -516,7 +516,7 @@ An **edit lease** tells others who is editing
 - **Someone else's lease makes the form read-only**, with who has it and **Take over**, also in a field open over the page. A takeover is an event
   (`draft.leaseTakenOver`). The previous holder's form learns of it from its next renewal, write or read.
 - **No word is lost to a takeover.** The field the person is writing in takes text until they leave it. It isn't sent: it is
-  held there as not saved, with **Copy**, and put in the history (`drafts.checkpoint`). Taken back, it is saved, or waits for a choice.
+  held there as not saved, with **Copy**, and put in the history (`drafts.checkpoint`). Only taking the lease back sends it.
 - **Writing under someone else's lease** gives other writers, agents and the CLI included, a `leasedBy` warning naming the holder. With
   `Aronia:Leases:Blocking` it is `refused`/`draftLeased` instead, dry runs included.
 

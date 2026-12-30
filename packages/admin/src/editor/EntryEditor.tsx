@@ -510,7 +510,7 @@ function Editor({
   // Who else edits is known without asking for the lease: the entry's reads say so.
   const otherLeases = othersLeases(session.sys.leases, target, me?.user.id ?? null, adminClient);
   const holder = me === null ? undefined : otherLeases.find((l) => l.locale === target.locale);
-  const lease: LeaseState = own.status === "pending" && canWrite && holder ? { status: "other", holder } : own;
+  const known: LeaseState = own.status === "pending" && canWrite && holder ? { status: "other", holder } : own;
   // What was typed is written as the person stops editing, and who edits now is read.
   const { forget } = own;
   const edited = useRef(false);
@@ -535,7 +535,7 @@ function Editor({
     };
   }, [editing, session, forget]);
   // (A form made in the picker is over this one, with a lease of its own.)
-  const readOnly = useLeased(session, { ...lease, check: own.check }, !canWrite || handing, (at) => (at.closest(".create-form") === null ? fieldPathAt(at) : null));
+  const { readOnly, lease, takeOver: take } = useLeased(session, { ...known, check: own.check, takeOver: own.takeOver }, !canWrite || handing, (at) => (at.closest(".create-form") === null ? fieldPathAt(at) : null));
   const [checkpointOpen, setCheckpointOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
@@ -568,7 +568,6 @@ function Editor({
   // the form read the draft again (what is typed is kept and rebased, as for a colleague's changes).
   useAssistantLink(away !== null ? null : { entry: target.entry, type: type.key, locale: target.locale, changeset: target.changeset }, () => void reread());
   // Taking over (or back): the other person may have written meanwhile, so the form reads the draft again first.
-  const { takeOver: take } = own;
   const takeOver = useCallback(() => {
     setTookOver(true);
     return take().then(reread);

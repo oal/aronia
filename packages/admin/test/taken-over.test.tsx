@@ -64,6 +64,8 @@ class Shared {
   readonly leases: { [id: string]: { by: Person; from: Person | null } | undefined } = {};
   readonly history: { entry: string; by: string; set: Fields; note?: string; keepalive: boolean }[] = [];
   readonly writes: { entry: string; by: string; set: Fields }[] = [];
+  /** What the core refuses in a version of the draft, by field. */
+  readonly refuses = new Set<string>();
   /** How soon a form asks about its lease again, in seconds. */
   renewAfter = 30;
 
@@ -102,6 +104,7 @@ class Shared {
       return { status: 200, body: { released: true } };
     }
     if (rest === "checkpoints") {
+      if (Object.keys(body.set ?? {}).some((field) => this.refuses.has(field))) return problem(422, "refused", "invalid", "Not this value.", "");
       this.history.push({ entry: id, by: who.name, set: body.set ?? {}, ...(body.note ? { note: body.note } : {}), keepalive: call.keepalive === true });
       return { status: 201, body: { versions: [] } };
     }
@@ -120,22 +123,27 @@ class Shared {
   }
 
   /** A person's own connection to the host. */
-  host(who: Person, gone: () => boolean = () => false): FakeHost {
+  host(who: Person, gone: (call: Call) => boolean = () => false): FakeHost {
     return fakeHost((call) => {
-      if (gone()) throw new TypeError("Failed to fetch");
+      if (gone(call)) throw new TypeError("Failed to fetch");
       return this.answer(call, who);
     }, { user: { ...who, email: who.id } });
   }
 
-  api(who: Person, gone?: () => boolean): AuthoringClient {
+  api(who: Person, gone?: (call: Call) => boolean): AuthoringClient {
     return servicesFor(this.host(who, gone)).api;
+  }
+
+  /** The holder closes the form. */
+  async leaves(id = PAGE): Promise<void> {
+    await this.api(anna).call("drafts.releaseLease", { entry: id, locale: null, target: "shared" });
   }
 
   async takeOver(id = PAGE): Promise<void> {
     await this.api(anna).call("drafts.lease", { entry: id, locale: null, target: "shared", takeOver: true });
   }
 
-  async session(who: Person, options: { delay?: number; gone?: () => boolean } = {}): Promise<EditorSession> {
+  async session(who: Person, options: { delay?: number; gone?: (call: Call) => boolean } = {}): Promise<EditorSession> {
     const api = this.api(who, options.gone);
     const entry = (await api.call("entries.get", { entry: PAGE })) as Entry;
     return new EditorSession(api, { entry: PAGE, locale: null, changeset: null }, entry, { delay: options.delay ?? 1e9, me: who.id, takenNote: "Typed after" });
@@ -232,6 +240,92 @@ describe("a session whose lease someone else took", () => {
     expect(site.history.slice(1)).toMatchObject([{ set: { summary: "Typed on." }, keepalive: true }]);
     told.dispose();
   });
+
+  it("holds a batch no answer came for, unless a read shows that it landed", async () => {
+    for (const lands of [false, true]) {
+      const site = new Shared();
+      let gone = true;
+      const session = await site.session(ingrid);
+      const { api } = session as unknown as { api: AuthoringClient };
+      const call = api.call.bind(api) as (...args: unknown[]) => Promise<unknown>;
+      vi.spyOn(api, "call").mockImplementation((async (...args: unknown[]) => {
+        if (args[0] !== "entries.update" || !gone) return call(...args);
+        if (lands) await call(...args);
+        throw new TypeError("Failed to fetch");
+      }) as never);
+      session.othersHold = (sys) => (sys.leases ?? []).some((l) => l.actor.id !== ingrid.id);
+      session.set("summary", "Typed offline.");
+      await session.flush();
+      gone = false;
+      await site.takeOver();
+      session.setReadOnly(true, { at: null });
+      await session.flush();
+      await vi.waitFor(() => expect(session.unsaved).toBe(!lands));
+      await session.retry();
+      expect(site.writes).toHaveLength(lands ? 1 : 0);
+      expect(session.valueAt("summary")).toBe("Typed offline.");
+      if (!lands) await vi.waitFor(() => expect(site.history).toMatchObject([{ set: { summary: "Typed offline." } }]));
+      else expect(site.history).toEqual([]);
+      session.dispose();
+    }
+  });
+
+  it("puts both texts in the history where the person typed on over a conflict", async () => {
+    const site = new Shared();
+    const session = await site.session(ingrid);
+    const other = await site.session(anna);
+    other.set("summary", "Anna's.");
+    await other.flush();
+    session.set("summary", "first");
+    await session.flush();
+    expect(session.conflictList()).toHaveLength(1);
+    session.set("summary", "second");
+    await site.takeOver();
+    site.refuses.add("summary");
+    session.setReadOnly(true, { at: null });
+    await session.keep();
+    expect(session.inHistory).toBe(false);
+    site.refuses.clear();
+    session.setReadOnly(false);
+    session.setReadOnly(true, { at: null });
+    await vi.waitFor(() => expect(session.inHistory).toBe(true));
+    expect(site.history.map((h) => h.set["summary"])).toEqual(["first", "second"]);
+    session.dispose();
+    other.dispose();
+  });
+
+  it("keeps every other text when the history refuses one, and says which", async () => {
+    const site = new Shared();
+    site.refuses.add("heading");
+    const session = await site.session(ingrid);
+    session.set("summary", "Kept.");
+    session.set("heading", "Refused");
+    await site.takeOver();
+    session.setReadOnly(true, { at: null });
+    await vi.waitFor(() => expect(session.notInHistory).toEqual(["heading"]));
+    expect(session.inHistory).toBe(false);
+    expect(site.history.map((h) => h.set)).toEqual([{ summary: "Kept." }]);
+    session.dispose();
+  });
+
+  it("sends the words again as the tab closes while they are on their way to the history", async () => {
+    const site = new Shared();
+    const session = await site.session(ingrid);
+    const { api } = session as unknown as { api: AuthoringClient };
+    const sent: boolean[] = [];
+    vi.spyOn(api, "call").mockImplementation(((operation: string, _input: unknown, options?: { keepalive?: boolean }) => {
+      if (operation === "drafts.checkpoint") sent.push(options?.keepalive === true);
+      return new Promise(() => undefined);
+    }) as never);
+    session.setReadOnly(true, { at: "summary" });
+    session.set("summary", "On its way.");
+    session.leaveField();
+    await vi.waitFor(() => expect(sent).toEqual([false]));
+    session.lastWords();
+    session.lastWords();
+    expect(sent).toEqual([false, true]);
+    session.dispose();
+  });
 });
 
 function viewport(width: number, height = 900) {
@@ -246,7 +340,7 @@ afterEach(() => {
 });
 
 /** Ingrid has the page open in Edit, with a field open over it. */
-async function open(site: Shared, path: string, gone?: () => boolean) {
+async function open(site: Shared, path: string, gone?: (call: Call) => boolean) {
   const fake = site.host(ingrid, gone);
   render(
     <FakeAdmin services={servicesFor(fake, { previewUrl: `${ORIGIN}/__aronia/preview?path=/#token={token}` })} queries={testQueryClient()}>
@@ -375,6 +469,107 @@ describe("someone takes over while a field is open over the page", () => {
     await waitFor(() => expect(site.history.at(-1)?.set).toEqual({ summary: "Typed offline." }));
     expect(field.value).toBe("Typed offline.");
     expect(site.entries[PAGE]!.fields).toMatchObject({ summary: "One.", heading: "Anna's heading" });
+  });
+
+  it("sends offline words to nobody's draft unasked, and Discard drops them for good", { timeout: 15_000 }, async () => {
+    for (const discards of [false, true]) {
+      const site = new Shared();
+      let gone = false;
+      const { surface } = await open(site, "summary", () => gone);
+      const field = within(surface).getByRole<HTMLTextAreaElement>("textbox", { name: /Summary/ });
+      act(() => field.focus());
+      await waitFor(() => expect(site.leases[PAGE]?.by).toBe(ingrid));
+      gone = true;
+      fireEvent.change(field, { target: { value: "Typed offline." } });
+      await screen.findByTestId("editor-offline", {}, { timeout: 4000 });
+      await site.takeOver();
+      gone = false;
+      act(() => void window.dispatchEvent(new Event("online")));
+      const notice = await screen.findByTestId("field-surface-lease");
+      if (discards) {
+        fireEvent.click(within(notice).getByRole("button", { name: "Discard these changes" }));
+        await waitFor(() => expect(field.value).toBe("One."));
+        act(() => void window.dispatchEvent(new Event("online")));
+      } else {
+        leave(notice);
+        await waitFor(() => expect(site.history.at(-1)?.set).toEqual({ summary: "Typed offline." }));
+        expect(field.value).toBe("Typed offline.");
+      }
+      await act(() => new Promise((r) => setTimeout(r, 200)));
+      expect(site.writes).toEqual([]);
+      expect(site.entries[PAGE]!.fields["summary"]).toBe("One.");
+      cleanup();
+    }
+  });
+
+  it("drops a batch whose write failed on Discard, also when the lease went by a renewal", async () => {
+    const site = new Shared();
+    site.renewAfter = 0.1;
+    let failing = false;
+    const { surface } = await open(site, "summary", (call) => failing && call.method === "PATCH");
+    const field = within(surface).getByRole<HTMLTextAreaElement>("textbox", { name: /Summary/ });
+    act(() => field.focus());
+    await waitFor(() => expect(site.leases[PAGE]?.by).toBe(ingrid));
+    failing = true;
+    fireEvent.change(field, { target: { value: "Not wanted." } });
+    await screen.findByTestId("editor-offline", {}, { timeout: 4000 });
+    await site.takeOver();
+    const notice = await screen.findByTestId("field-surface-lease");
+    fireEvent.click(within(notice).getByRole("button", { name: "Discard these changes" }));
+    await waitFor(() => expect(field.value).toBe("One."));
+    failing = false;
+    act(() => void window.dispatchEvent(new Event("online")));
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    expect([site.writes, field.value]).toEqual([[], "One."]);
+  });
+
+  it("sends nothing when the other person leaves, until the person takes it back, and is said aloud once", async () => {
+    const site = new Shared();
+    site.renewAfter = 0.1;
+    const { surface } = await open(site, "summary");
+    const field = within(surface).getByRole<HTMLTextAreaElement>("textbox", { name: /Summary/ });
+    act(() => field.focus());
+    await waitFor(() => expect(site.leases[PAGE]?.by).toBe(ingrid));
+    await site.takeOver();
+    const notice = await screen.findByTestId("field-surface-lease");
+    const aloud = within(notice).getByRole("alert").textContent;
+    expect(aloud).toContain("Anna Dahl took over editing");
+    fireEvent.change(field, { target: { value: "Mine." } });
+    leave(notice);
+    await within(notice).findByText(/They are in History/);
+    expect(within(notice).getByRole("alert").textContent).toBe(aloud);
+    await site.leaves();
+    await within(notice).findByText("Anna Dahl is no longer editing");
+    await act(() => new Promise((r) => setTimeout(r, 400)));
+    expect([site.writes, field.value, field.readOnly]).toEqual([[], "Mine.", true]);
+    for (const name of ["Copy what isn't saved", "Discard these changes"]) expect(within(notice).getByRole("button", { name })).toBeTruthy();
+    fireEvent.click(within(notice).getByRole("button", { name: "Take back" }));
+    await waitFor(() => expect(site.entries[PAGE]!.fields["summary"]).toBe("Mine."));
+    await waitFor(() => expect(field.readOnly).toBe(false));
+  });
+
+  it("names the field the history can't take", async () => {
+    const site = new Shared();
+    site.renewAfter = 0.1;
+    site.refuses.add("heading");
+    site.blocking = true;
+    const { surface } = await open(site, "summary");
+    const field = within(surface).getByRole<HTMLTextAreaElement>("textbox", { name: /Summary/ });
+    act(() => field.focus());
+    await waitFor(() => expect(site.leases[PAGE]?.by).toBe(ingrid));
+    fireEvent.click(screen.getByTestId("editor-drawer-toggle"));
+    const heading = await waitFor(() => {
+      const found = document.querySelector<HTMLInputElement>('#editor-drawer [data-path="heading"] input');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    await waitFor(() => expect(site.leases[PAGE]?.by).toBe(ingrid));
+    fireEvent.change(heading, { target: { value: "Refused" } });
+    const summary = document.querySelector<HTMLTextAreaElement>('#editor-drawer [data-path="summary"] textarea')!;
+    fireEvent.change(summary, { target: { value: "Kept." } });
+    await site.takeOver();
+    leave(await screen.findByTestId("lease-taken"));
+    await screen.findByText(/not what is in Heading/);
   });
 
   it("keeps a picture's text, with the notice beside it", async () => {

@@ -65,8 +65,8 @@ function PictureTextField({ picture, path, owner, field, type, def, readOnly }: 
   const release = useCallback((target: EditorTarget) => releaseLeaseOnExit(auth, target), [auth]);
   const own = useLease(api, entered && mayWrite ? session.target : null, release);
   const holder = own.status === "pending" ? othersLeases(session.sys.leases, session.target, me, adminClient).find((l) => l.locale === session.target.locale) : undefined;
-  const lease = holder ? { status: "other" as const, holder } : own;
-  const locked = useLeased(session, { ...lease, check: own.check }, !mayWrite, (at) => (at.id === id ? ALT : null));
+  const asked = holder ? { status: "other" as const, holder } : own;
+  const { readOnly: locked, lease, takeOver } = useLeased(session, { ...asked, check: own.check, takeOver: own.takeOver }, !mayWrite, (at) => (at.id === id ? ALT : null));
   const enter = () => {
     if (entered) return;
     setEntered(true);
@@ -113,7 +113,7 @@ function PictureTextField({ picture, path, owner, field, type, def, readOnly }: 
           onTakeOver={() => {
             setEntered(true);
             form.entered = true;
-            void own.takeOver().then(() => session.reread());
+            void takeOver().then(() => session.reread());
           }}
         />
       ) : null}

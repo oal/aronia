@@ -32,8 +32,8 @@ export function CreatedForm({ entry, type, changeset, onDone }: { entry: Entry; 
   const [saving] = useState(() => new FormSaving(api, { session, model, type }));
   useSyncExternalStore(saving.subscribe, saving.getVersion, saving.getVersion);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
-  const lease = useLease(api, target, release);
-  const readOnly = useLeased(session, lease, false, (at) => (at.closest(".create-form") === null ? null : fieldPathAt(at)));
+  const own = useLease(api, target, release);
+  const { readOnly, lease, takeOver } = useLeased(session, own, false, (at) => (at.closest(".create-form") === null ? null : fieldPathAt(at)));
   useLastWords(saving);
   const [busy, setBusy] = useState(false);
   // Closing writes what is left first (Done already has; anything else that closes the form waits for it).
@@ -52,7 +52,7 @@ export function CreatedForm({ entry, type, changeset, onDone }: { entry: Entry; 
     <FormContext.Provider value={ctx}>
       <div className="create-form" data-testid="create-form">
         <p className="muted">{t("picker.create.created", { type: typeLabel(model, type.key) })}</p>
-        <LeaseNotice lease={lease} form={{ session, model, type }} onTakeOver={() => void lease.takeOver().then(() => session.reread())} testId="create-lease" />
+        <LeaseNotice lease={lease} form={{ session, model, type }} onTakeOver={() => void takeOver().then(() => session.reread())} testId="create-lease" />
         {saysWhatWaits(lease, session) ? null : <UnsavedNotice session={session} model={model} type={type} />}
         <div className="create-form-fields" tabIndex={0} role="region" aria-label={t("picker.create.fields", { type: typeLabel(model, type.key) })}>
           <FormSections fields={type.fields} owner={{ type: type.key }} />

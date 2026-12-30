@@ -51,7 +51,7 @@ export function StripNotices({
   const adminClient = useAdminClient();
   const name = lease.holder ? holderName(lease.holder, t, adminClient) : t("lease.someone");
   // (What it says is about the shared draft: for text that went on elsewhere, the ordinary notices say it.)
-  const waits: CarriedWaits = from === null || SAYS[from.from.by] !== undefined || !saving.unsaved ? null : !mayWrite ? { for: "right" } : isElsewhere(lease) ? { for: "lease", name } : null;
+  const waits: CarriedWaits = from === null || SAYS[from.from.by] !== undefined || !saving.unsaved ? null : !mayWrite ? { for: "right" } : isElsewhere(lease) && lease.status !== "free" ? { for: "lease", name } : null;
   // Refused for what the note on the text already says.
   const told = (from === null && saysWhatWaits(lease, session)) || waits !== null && session.conflictList().length === 0 && session.heldAt().every((h) => h.refusal.reason === (waits.for === "right" ? "missingPermission" : "draftLeased"));
   const leasedBy = session.warnings.filter((w) => w.code === "leasedBy");

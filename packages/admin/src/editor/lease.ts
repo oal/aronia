@@ -26,8 +26,8 @@ export function othersLeases(leases: Sys["leases"], target: EditorTarget, user: 
 }
 
 export interface LeaseState {
-  /** `mine`: held by this person; `other`: someone else holds it; `takenOver`: taken from this person; `pending` before the first answer. */
-  status: "pending" | "mine" | "other" | "takenOver" | "unavailable";
+  /** `mine`: held by this person; `other`: someone else holds it; `takenOver`: taken from this person; `free`: nobody else has it any more, and words wait for the person's choice (`useLeased`); `pending` before the first answer. */
+  status: "pending" | "mine" | "other" | "takenOver" | "free" | "unavailable";
   holder: Lease | null;
 }
 
@@ -126,7 +126,7 @@ interface Stretch {
  * The lease while `target` is set (the person edits). Without a target nothing is asked for, and `takeOver` is kept for when
  * there is one. What was last said of someone else's lease stays after that, until `forget`.
  */
-export function useLease(api: AuthoringClient, target: EditorTarget | null, release: Releaser): LeaseState & { takeOver: () => Promise<void>; check: () => Promise<void>; forget: () => void } {
+export function useLease(api: AuthoringClient, target: EditorTarget | null, release: Releaser): LeaseState & { /** Whether it was given, or null where it is asked for later. */ takeOver: () => Promise<boolean | null>; check: () => Promise<void>; forget: () => void } {
   const [state, setState] = useState<LeaseState>({ status: "pending", holder: null });
   const renewAfter = useRef(DEFAULT_RENEW_S);
   const current = useRef<Stretch | null>(null);
@@ -146,13 +146,13 @@ export function useLease(api: AuthoringClient, target: EditorTarget | null, rele
   }, [api, key]);
 
   const ask = useCallback(
-    async (takeOver: boolean) => {
+    async (takeOver: boolean): Promise<boolean> => {
       const stretch = current.current;
-      if (!target || stretch === null || key === null) return;
+      if (!target || stretch === null || key === null) return false;
       stretch.asking++;
       try {
         await releasing.get(key);
-        if (stretch.over) return;
+        if (stretch.over) return false;
         const answer = await api.call("drafts.lease", {
           entry: target.entry,
           locale: target.locale,
@@ -162,13 +162,15 @@ export function useLease(api: AuthoringClient, target: EditorTarget | null, rele
         renewAfter.current = answer.renewAfter > 0 ? answer.renewAfter : DEFAULT_RENEW_S;
         if (stretch.over) {
           if (answer.held && !tabs().wanted(key)) giveUp();
-          return;
+          return false;
         }
         stretch.held = answer.held;
         setState({ status: answer.held ? "mine" : answer.takenOver ? "takenOver" : "other", holder: answer.lease });
+        return answer.held;
       } catch {
         // A lease is advisory: without an answer the form stays as it was and asks again at the next renewal.
         if (!stretch.over) setState((s) => (s.status === "pending" ? { status: "unavailable", holder: null } : s));
+        return false;
       } finally {
         stretch.asking--;
       }
@@ -225,11 +227,12 @@ export function useLease(api: AuthoringClient, target: EditorTarget | null, rele
   }, [key, ask, giveUp, release]);
 
   const takeOver = useCallback(async () => {
-    if (current.current === null) takeNext.current = true;
-    else await ask(true);
+    if (current.current !== null) return ask(true);
+    takeNext.current = true;
+    return null;
   }, [ask]);
   /** Asks now who has it, as something said that it may be someone else. */
-  const check = useCallback(() => ask(false), [ask]);
+  const check = useCallback(async () => void (await ask(false)), [ask]);
   const forget = useCallback(() => setState({ status: "pending", holder: null }), []);
   return { ...state, takeOver, check, forget };
 }

@@ -892,6 +892,8 @@ export const nb: Catalog = {
   "lease.other.text": "Du kan lese skjemaet. For å redigere må du ta over: de ser at du gjorde det, og skjemaet deres slutter å lagre.",
   "lease.taken.title": "{name} tok over redigeringen",
   "lease.taken.text": "Skjemaet ditt er skrivebeskyttet til du tar det tilbake. Det du har lagret, er i utkastet, og i Historikk hvis de skriver over det.",
+  "lease.free.title": "{name} redigerer ikke lenger",
+  "lease.words.partly": "Det siste du skrev, er ikke i utkastet. Det er i Historikk, men ikke det som står i {fields}. Kopier det for sikkerhets skyld. Alt blir stående her til du forkaster det.",
   "lease.words.kept": "Det siste du skrev, er ikke i utkastet. Det er i Historikk, og det blir stående her til du forkaster det.",
   "lease.words.waiting": "Det siste du skrev, er ikke lagret. Det blir stående her til du forkaster det. Kopier det for sikkerhets skyld.",
   "lease.words.note": "Skrevet etter at noen andre tok over",

@@ -904,6 +904,8 @@ export const en = {
   "lease.other.text": "You can read the form. To edit, take over: they see that you did, and their form stops saving.",
   "lease.taken.title": "{name} took over editing",
   "lease.taken.text": "Your form is read-only until you take it back. What you saved is in the draft, and in History if they write over it.",
+  "lease.free.title": "{name} is no longer editing",
+  "lease.words.partly": "Your last words aren't in the draft. They are in History, but not what is in {fields}. Copy that to be safe. It all stays here until you discard it.",
   "lease.words.kept": "Your last words aren't in the draft. They are in History, and they stay here until you discard them.",
   "lease.words.waiting": "Your last words aren't saved. They stay here until you discard them. Copy them to be safe.",
   "lease.words.note": "Typed after someone else took over",

@@ -2,19 +2,19 @@
 // the entry's, a picture's text, and that of an entry made in the picker. It locks the form without losing a word (the
 // field the person is writing in takes text until they leave it, and the session holds what is typed), asks about the lease as soon
 // as something says that it went, and says who has it, where the person's words are, and how to go on.
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { throughAgent, useAdminClient } from "../app.js";
 import { Icon } from "../components/icons.js";
 import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
-import { holderName, othersLeases, type LeaseState } from "./lease.js";
-import { looseConflict, useCopyUnsaved, type OpenForm } from "./leave.js";
+import { holderName, othersLeases, type LeaseState, type useLease } from "./lease.js";
+import { looseConflict, pathLabel, useCopyUnsaved, type OpenForm } from "./leave.js";
 import type { FormSaving } from "./saving.js";
 import { LEASED, type EditorSession } from "./session.js";
 
-/** Whether someone else has the lease. */
+/** Whether someone else has the lease, or had it and words of the person's wait for their choice. */
 export function isElsewhere(lease: LeaseState): boolean {
-  return lease.status === "other" || lease.status === "takenOver";
+  return lease.status === "other" || lease.status === "takenOver" || lease.status === "free";
 }
 
 /** The path of the form's field an element is in. A formatted text is one field, with the components in it. */
@@ -25,19 +25,33 @@ export function fieldPathAt(at: Element): string | null {
 }
 
 /**
- * Keeps the session as the lease says, and returns whether the form is read-only. `fieldAt` names the form's field an element
+ * Keeps the session as the lease says, and returns whether the form is read-only, with the lease as the form shows it: words
+ * that were held for someone else wait for Take back, also once that person has left (`free`). `fieldAt` names the form's field an element
  * is in. `otherwise`: it is read-only for another reason.
  */
-export function useLeased(session: EditorSession, lease: LeaseState & { check: () => Promise<void> }, otherwise: boolean, fieldAt: (at: Element) => string | null): boolean {
+export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnType<typeof useLease>, "check" | "takeOver">, otherwise: boolean, fieldAt: (at: Element) => string | null): { readOnly: boolean; lease: LeaseState; takeOver: () => Promise<void> } {
   const adminClient = useAdminClient();
-  const lost = !otherwise && isElsewhere(lease);
+  const { status, check, takeOver: take } = own;
+  const elsewhere = isElsewhere(own);
+  // The person chose to go on with their words.
+  const [chosen, setChosen] = useState(false);
+  useEffect(() => {
+    if (elsewhere) setChosen(false);
+  }, [elsewhere]);
+  const last = useRef<LeaseState>(own);
+  if (elsewhere) last.current = { status, holder: own.holder };
+  const waits = !elsewhere && !chosen && session.takenOver && (session.dirty || session.heldAt().some((h) => h.refusal.reason === LEASED));
+  const lease: LeaseState = !waits ? { status, holder: own.holder } : status === "mine" ? { status: "free", holder: last.current.holder } : last.current;
+  const lost = !otherwise && (elsewhere || waits);
   const readOnly = otherwise || lost;
   const told = useRef(false);
   const held = useRef(false);
   const where = useRef(fieldAt);
   where.current = fieldAt;
-  const { status, check } = lease;
   // Before anything is drawn read-only: a text that turns read-only gives up the focus, which says where the person was.
+  useLayoutEffect(() => {
+    session.othersHold = (sys) => othersLeases(sys.leases, session.target, session.me, adminClient).some((l) => l.locale === session.target.locale);
+  }, [session, adminClient]);
   useLayoutEffect(() => {
     const writing = told.current && !session.readOnly && (held.current || session.typed);
     const at = document.activeElement;
@@ -89,16 +103,20 @@ export function useLeased(session: EditorSession, lease: LeaseState & { check: (
     const theirs = warnings.some((w) => w.code === "leasedBy") || refused.some((h) => h.refusal.reason === LEASED) || othersLeases(sys.leases, target, session.me, adminClient).some((l) => l.locale === target.locale);
     if (theirs) void check();
   }, [sys, warnings, refused]);
-  // What was held because someone else had the lease goes again once it is the person's.
+  // What was held because someone else had the lease goes again once the person has taken it back.
   useEffect(() => {
-    if (status === "mine" && session.heldAt().some((h) => h.refusal.reason === LEASED)) void session.reread().then(() => session.retryHeld());
-  }, [status, session]);
+    if (chosen && status === "mine" && !lost && session.heldAt().some((h) => h.refusal.reason === LEASED)) void session.reread().then(() => session.retryHeld());
+  }, [chosen, status, lost, session]);
   useEffect(() => {
     const onOnline = () => void session.keep();
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
   }, [session]);
-  return readOnly && (!told.current || session.readOnly);
+  const takeOver = useCallback(async () => {
+    setChosen(true);
+    if ((await take()) === false) setChosen(false);
+  }, [take]);
+  return { readOnly: readOnly && (!told.current || session.readOnly), lease, takeOver };
 }
 
 /** Written at once as the tab is hidden or closes: the timer may not get its second. */
@@ -124,21 +142,30 @@ export function saysWhatWaits(lease: LeaseState, session: EditorSession): boolea
 
 /** Who has the lease, what happened to the person's words, and what they can do. Nothing while it is theirs. */
 export function LeaseNotice({ lease, form, onTakeOver, testId, quiet = false }: { lease: LeaseState; form: OpenForm; onTakeOver: () => void; testId?: string; /** Another one says it aloud. */ quiet?: boolean }) {
-  const { t } = useI18n();
+  const { t, list } = useI18n();
   const adminClient = useAdminClient();
-  const { session } = form;
+  const { session, model, type } = form;
   const waits = session.unsaved;
   const { copy, feedback, warning } = useCopyUnsaved(waits ? [form] : NONE);
-  if (!isElsewhere(lease)) return null;
+  // Said aloud once for each thing that happens to the lease. What the words on the screen say after that changes as the person types.
+  const spoken = useRef<{ title: string; text: string } | null>(null);
+  if (!isElsewhere(lease)) {
+    spoken.current = null;
+    return null;
+  }
   const other = lease.status === "other";
   const name = lease.holder ? holderName(lease.holder, t, adminClient) : t("lease.someone");
+  const title = t(other ? "lease.other.title" : lease.status === "free" ? "lease.free.title" : "lease.taken.title", { name });
+  const except = session.notInHistory.map((path) => pathLabel(model, type, session.values, session.buffer.shape, path));
+  const text = !waits ? t(other ? "lease.other.text" : "lease.taken.text") : session.inHistory ? t("lease.words.kept") : except.length > 0 ? t("lease.words.partly", { fields: list(except) }) : t("lease.words.waiting");
+  if (spoken.current?.title !== title) spoken.current = { title, text };
   return (
     <EditorNote
       agent={lease.holder ? throughAgent(lease.holder.actor, adminClient) : false}
       testId={testId ?? (other ? "lease-other" : "lease-taken")}
-      role={quiet ? undefined : "alert"}
-      title={t(other ? "lease.other.title" : "lease.taken.title", { name })}
-      text={t(waits ? (session.inHistory ? "lease.words.kept" : "lease.words.waiting") : other ? "lease.other.text" : "lease.taken.text")}
+      aloud={quiet ? null : `${spoken.current.title}. ${spoken.current.text}`}
+      title={title}
+      text={text}
       more={
         waits ? (
           <>
@@ -182,10 +209,16 @@ export function LeaseNotice({ lease, form, onTakeOver, testId, quiet = false }: 
 const NONE: readonly OpenForm[] = [];
 
 /** A note about someone else's work here: a person's as an attention notice; an agent's neutral, its spark and name carrying it (13, Look and layout). */
-function EditorNote({ agent, title, text, more, action, testId, role }: { agent: boolean; title: string; text: string; more: ReactNode; action: ReactNode; testId: string; role: "alert" | undefined }) {
+function EditorNote({ agent, title, text, more, action, testId, aloud }: { agent: boolean; title: string; text: string; more: ReactNode; action: ReactNode; testId: string; aloud: string | null }) {
+  const says = aloud === null ? null : (
+    <span role="alert" className="visually-hidden">
+      {aloud}
+    </span>
+  );
   if (!agent) {
     return (
-      <Notice tone="warning" role={role} testId={testId} title={title}>
+      <Notice tone="warning" testId={testId} title={title}>
+        {says}
         <p>{text}</p>
         {more}
         <div className="buttons">{action}</div>
@@ -193,7 +226,8 @@ function EditorNote({ agent, title, text, more, action, testId, role }: { agent:
     );
   }
   return (
-    <div className="editor-note" role={role} data-testid={testId}>
+    <div className="editor-note" data-testid={testId}>
+      {says}
       <Icon name="spark" className="agent-spark" />
       <div className="editor-note-text">
         <p className="editor-note-title">{title}</p>
