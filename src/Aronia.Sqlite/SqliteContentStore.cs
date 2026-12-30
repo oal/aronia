@@ -56,7 +56,43 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     private static string OnlyKeys(string column, string keys) =>
         $"(SELECT json_group_object(o.key, json({column} -> o.key)) FROM json_each({column}) o WHERE o.key IN (SELECT value FROM json_each({keys})))";
 
-    public async ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct, IReadOnlyCollection<string>? onlyKeys = null)
+    public async ValueTask<IReadOnlyDictionary<Guid, long>> GetEntrySizesAsync(IReadOnlyCollection<Guid> ids, Guid? changeset, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return new Dictionary<Guid, long>();
+        }
+        var rows = await ListAsync(
+            """
+            WITH ids(id) AS (SELECT value FROM json_each($1)),
+            drafts_size AS (
+                SELECT entry_id, sum(length(data) + length(bases) + length(conflicts)) AS size FROM drafts
+                WHERE entry_id IN (SELECT id FROM ids) AND (changeset_id IS NULL OR changeset_id = $2)
+                GROUP BY entry_id
+            ),
+            published_size AS (
+                SELECT p.entry_id, sum(length(v.data)) AS size FROM parts p JOIN versions v ON v.id = p.published_version_id
+                WHERE p.entry_id IN (SELECT id FROM ids) AND p.published_version_id IS NOT NULL
+                GROUP BY p.entry_id
+            ),
+            last_size AS (
+                SELECT entry_id, sum(length(data)) AS size FROM (
+                    SELECT p.entry_id, v.data, ROW_NUMBER() OVER (PARTITION BY v.entry_id, v.locale ORDER BY v.number DESC) AS rn
+                    FROM versions v JOIN parts p ON p.entry_id = v.entry_id AND p.locale = v.locale
+                    WHERE p.entry_id IN (SELECT id FROM ids) AND p.published_version_id IS NULL AND p.first_published_at IS NOT NULL AND v.kind = 'published'
+                ) WHERE rn = 1 GROUP BY entry_id
+            )
+            SELECT e.id, COALESCE(d.size, 0) + COALESCE(p.size, 0) + COALESCE(l.size, 0)
+            FROM entries e JOIN ids ON ids.id = e.id
+            LEFT JOIN drafts_size d ON d.entry_id = e.id
+            LEFT JOIN published_size p ON p.entry_id = e.id
+            LEFT JOIN last_size l ON l.entry_id = e.id
+            """,
+            r => (Id: r.GetGuid(0), Size: r.GetInt64(1)), ct, Sql.UuidArray(ids), Sql.Uuid(changeset)).ConfigureAwait(false);
+        return rows.ToDictionary(r => r.Id, r => r.Size);
+    }
+
+    public async ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct, IReadOnlyCollection<string>? onlyKeys = null, DraftsOf? only = null)
     {
         if (ids.Count == 0)
         {
@@ -68,8 +104,9 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         var entries = await ListAsync($"SELECT {EntryColumns} FROM entries WHERE id IN (SELECT value FROM json_each($1))", MapEntry, ct, Sql.UuidArray(ids)).ConfigureAwait(false);
         var parts = (await ListAsync($"SELECT {PartColumns} FROM parts WHERE entry_id IN (SELECT value FROM json_each($1)) ORDER BY entry_id, locale", MapPart, ct, Sql.UuidArray(ids)).ConfigureAwait(false))
             .ToLookup(p => p.EntryId);
-        var drafts = (await ListAsync($"SELECT {Columns(DraftColumns, "d")} FROM drafts d WHERE entry_id IN (SELECT value FROM json_each($1)) ORDER BY entry_id, changeset_id NULLS FIRST, locale", MapDraft, ct,
-            Values()).ConfigureAwait(false)).ToLookup(d => d.EntryId);
+        var layers = only is null ? "" : $" AND (d.changeset_id IS NULL OR d.changeset_id = ${(onlyKeys is null ? 2 : 3)})";
+        var drafts = (await ListAsync($"SELECT {Columns(DraftColumns, "d")} FROM drafts d WHERE entry_id IN (SELECT value FROM json_each($1)){layers} ORDER BY entry_id, changeset_id NULLS FIRST, locale", MapDraft, ct,
+            only is { } read ? [.. Values(), Sql.Uuid(read.Changeset)] : Values()).ConfigureAwait(false)).ToLookup(d => d.EntryId);
         var versions = (await ListAsync(
             $"SELECT {Columns(VersionColumns, "v")} FROM versions v WHERE id IN (SELECT published_version_id FROM parts WHERE entry_id IN (SELECT value FROM json_each($1)) AND published_version_id IS NOT NULL)",
             MapVersion, ct, Values()).ConfigureAwait(false)).ToLookup(v => v.EntryId);
@@ -613,15 +650,29 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         CancellationToken ct) =>
         ValueTask.FromResult(Session.Read(db => Referenced.Read(db, Aronia.Query.ReadSource.Published, siteId, locales, ids, whole, null), ct));
 
-    private const string ReferenceColumns = "from_entry_id, from_locale, from_version_id, from_changeset_id, draft, published, field_path, to_entry_id, kind, required";
+    public async ValueTask<IReadOnlyDictionary<Guid, long>> GetReferencedSizesAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? new Dictionary<Guid, long>() : (await ListAsync(
+            """
+            SELECT entry_id, size FROM (
+                SELECT d.entry_id, length(d.doc) AS size, row_number() OVER (PARTITION BY d.entry_id ORDER BY chain.key, d.site_id IS NULL) AS rn
+                FROM published_documents d JOIN json_each($3) chain ON chain.value = d.locale
+                WHERE d.entry_id IN (SELECT value FROM json_each($1)) AND ($2 IS NULL OR d.site_id = $2 OR d.site_id IS NULL)
+            ) WHERE rn = 1
+            """,
+            r => (Id: r.GetGuid(0), Size: r.GetInt64(1)), ct, Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales)).ConfigureAwait(false)).ToDictionary(r => r.Id, r => r.Size);
+
+    private const string ReferenceColumns = "from_entry_id, from_locale, from_version_id, from_changeset_id, draft, published, field_path, to_entry_id, kind, required, latest";
 
     /// <summary>The columns with the referring entry's type after them (<see cref="MapTypedReference"/>).</summary>
     private const string TypedReferenceColumns = ReferenceColumns + ", (SELECT t.type FROM entries t WHERE t.id = from_entry_id)";
 
     private static ReferenceRow MapReference(SqliteDataReader r) =>
-        new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetUuid(3), r.GetBoolean(4), r.GetBoolean(5), r.GetString(6), r.GetGuid(7), r.GetString(8), r.GetBoolean(9));
+        new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetUuid(3), r.GetBoolean(4), r.GetBoolean(5), r.GetString(6), r.GetGuid(7), r.GetString(8), r.GetBoolean(9))
+        {
+            Latest = r.GetBoolean(10),
+        };
 
-    private static ReferenceRow MapTypedReference(SqliteDataReader r) => MapReference(r) with { FromType = r.GetString(10) };
+    private static ReferenceRow MapTypedReference(SqliteDataReader r) => MapReference(r) with { FromType = r.GetString(11) };
 
     public async ValueTask ReplaceDraftReferencesAsync(Guid entryId, string locale, Guid? changesetId, IReadOnlyList<ReferenceRow> rows, CancellationToken ct)
     {
@@ -637,17 +688,25 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     {
         foreach (var r in rows)
         {
-            await WriteAsync($"INSERT INTO reference_index ({ReferenceColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)", ct,
+            await WriteAsync($"INSERT INTO reference_index ({ReferenceColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)", ct,
                 Sql.Uuid(r.FromEntryId), Sql.Text(r.FromLocale), Sql.Uuid(r.FromVersionId), Sql.Uuid(r.FromChangesetId), Sql.Bool(r.Draft), Sql.Bool(r.Published),
-                Sql.Text(r.FieldPath), Sql.Uuid(r.ToEntryId), Sql.Text(r.Kind), Sql.Bool(r.Required)).ConfigureAwait(false);
+                Sql.Text(r.FieldPath), Sql.Uuid(r.ToEntryId), Sql.Text(r.Kind), Sql.Bool(r.Required), Sql.Bool(r.Latest)).ConfigureAwait(false);
         }
     }
 
-    public async ValueTask SetPublishedReferencesAsync(Guid entryId, string locale, Guid? versionId, CancellationToken ct) =>
+    /// <summary>Each branch finds its rows by an index of its own: SQLite reads the whole table for an OR of them, and every publish runs this.</summary>
+    internal const string SetPublishedReferencesSql = """
+        UPDATE reference_index SET published = (from_version_id IS NOT DISTINCT FROM $3), latest = (from_version_id IS NOT DISTINCT FROM $4)
+        WHERE NOT draft AND from_entry_id = $1 AND from_locale = $2 AND id IN (
+            SELECT id FROM reference_index WHERE from_entry_id = $1 AND published
+            UNION ALL SELECT id FROM reference_index WHERE from_entry_id = $1 AND latest
+            UNION ALL SELECT id FROM reference_index WHERE from_version_id IN ($3, $4, $5))
+        """;
+
+    public async ValueTask SetPublishedReferencesAsync(Guid entryId, string locale, Guid? publishedVersionId, Guid latestVersionId, Guid? previousVersionId,
+        CancellationToken ct) =>
         await WriteAsync(
-            "UPDATE reference_index SET published = (from_version_id IS NOT DISTINCT FROM $3) " +
-            "WHERE NOT draft AND from_entry_id = $1 AND from_locale = $2 AND (published OR from_version_id = $3)",
-            ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(versionId)).ConfigureAwait(false);
+            SetPublishedReferencesSql, ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(publishedVersionId), Sql.Uuid(latestVersionId), Sql.Uuid(previousVersionId)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesToAsync(Guid entryId, bool publishedOnly, CancellationToken ct) =>
         await ListAsync(
@@ -1915,7 +1974,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         var referrerRows = await ListAsync(
             $"SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, e.site_id FROM reference_index ri JOIN entries e ON e.id = ri.from_entry_id " +
             $"WHERE ri.to_entry_id {entries} AND ri.published ORDER BY ri.to_entry_id, ri.from_entry_id, ri.from_locale, ri.draft, ri.field_path",
-            r => (Reference: MapReference(r), Site: r.GetText(10)), ct, Ids()).ConfigureAwait(false);
+            r => (Reference: MapReference(r), Site: r.GetText(11)), ct, Ids()).ConfigureAwait(false);
         var referrers = referrerRows.Select(r => r.Reference).ToList();
         var referrerSites = new Dictionary<Guid, string?>();
         foreach (var (reference, site) in referrerRows)

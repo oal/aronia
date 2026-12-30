@@ -388,6 +388,8 @@ Find entries (entries.find): by type, site, title text, status, locale, editor a
 | `--sort` `<key>` | createdAt, updatedAt (the last edit) or title (in the language's alphabet); a leading - for descending (default -createdAt). |
 | `--limit` `<n>` | How many per page (1 to 100, default 20). |
 | `--cursor` `<cursor>` | The next page: meta.next of the previous one. |
+| `--select`, `-s` `<fields>` | Only these fields in each summary (comma-separated), or * for all, as entries.get returns them. |
+| `--full` | Return long rich-text fields whole in JSON output (they are shortened to a preview otherwise). |
 
 ## `aronia get <ref>`
 
@@ -637,7 +639,7 @@ List a site's redirects (redirects.list): those people made, by address, then th
 
 ## `aronia refs <ref>`
 
-Where an entry is used (entries.whereUsed): the entries that reference it, as the current write target sees them (published, the shared drafts, and the target changeset's drafts).
+Where an entry is used (entries.whereUsed): the entries that reference it, as the current write target sees them (published, the shared drafts, the target changeset's drafts, and an unpublished part's last published version where its draft doesn't change the field).
 
 | Option | Description |
 |---|---|
