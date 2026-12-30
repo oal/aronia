@@ -531,8 +531,8 @@ public static class RichTextValidator
         {
             throw Invalid(fieldKey, path.With("/kind"), "must have a link kind of \"internal\" or \"external\"");
         }
-        CheckKeys(fieldKey, path, obj, kind == "internal" ? InternalLinkKeys : ExternalLinkKeys,
-            kind == "internal" ? InternalLinkWriteKeys : ExternalLinkKeys);
+        CheckKeys(fieldKey, path, obj, kind == "internal" ? LinkRules.RichTextInternalKeys : LinkRules.RichTextExternalKeys,
+            kind == "internal" ? LinkRules.RichTextInternalWriteKeys : LinkRules.RichTextExternalKeys);
         if (obj.ContainsKey("title") && (obj["title"] is not JsonValue title || title.GetValueKind() != JsonValueKind.String))
         {
             throw Invalid(fieldKey, path.With("/title"), "must have a string link title (omit it when there is none)");
@@ -619,9 +619,6 @@ public static class RichTextValidator
     private static readonly string[] TextKeys = ["type", "text", "marks"];
     private static readonly string[] MarkKeys = ["type"];
     private static readonly string[] LinkMarkKeys = ["type", "attrs"];
-    private static readonly string[] InternalLinkWriteKeys = ["kind", "ref", "title", "anchor", "query", "newTab"];
-    private static readonly string[] InternalLinkKeys = [.. InternalLinkWriteKeys, "url"];
-    private static readonly string[] ExternalLinkKeys = ["kind", "href", "title", "newTab"];
 
     private static void CheckKeys(string fieldKey, Pointer path, JsonObject obj, string[] allowed, string[]? listed = null)
     {

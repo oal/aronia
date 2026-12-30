@@ -283,7 +283,7 @@ internal static class ConstructorAssignmentChecker
                     if (!FieldDefaults.Matches(field, property, value, argument?.Value, compilation))
                     {
                         Report(targetConstructor.ContainingType?.Name ?? target.Name, property, field,
-                            argument?.Syntax.GetLocation() ?? callSyntax.GetLocation(), diagnostics);
+                            argument?.Syntax.GetLocation() ?? callSyntax.GetLocation());
                     }
                 }
             }
@@ -340,22 +340,24 @@ internal static class ConstructorAssignmentChecker
                     break;
                 case ICompoundAssignmentOperation compound when StoredTarget(compound.Target) is { } compoundTarget:
                     if (!compoundTarget.Field.Required &&
-                        !FieldDefaults.CompoundKeeps(compound, compoundTarget.Field, Resolve(compound.Value, parameters, 0)))
+                        !(compoundTarget.Stores && FieldDefaults.CompoundKeeps(compound, compoundTarget.Field, Resolve(compound.Value, parameters, 0))))
                     {
-                        Report(constructorType, compoundTarget.Property, compoundTarget.Field, compound.Target.Syntax.GetLocation(), diagnostics);
+                        Report(constructorType, compoundTarget, compound.Target);
                     }
                     break;
                 case ICoalesceAssignmentOperation coalescing when StoredTarget(coalescing.Target) is { } coalescingTarget:
+                    // It assigns only a field that holds null.
                     if (!coalescingTarget.Field.Required &&
-                        !FieldDefaults.CoalescingKeeps(coalescingTarget.Field, Resolve(coalescing.Value, parameters, 0)))
+                        !((coalescingTarget.Stores || coalescingTarget.Field.Default.Kind != "null") &&
+                            FieldDefaults.CoalescingKeeps(coalescingTarget.Field, Resolve(coalescing.Value, parameters, 0))))
                     {
-                        Report(constructorType, coalescingTarget.Property, coalescingTarget.Field, coalescing.Target.Syntax.GetLocation(), diagnostics);
+                        Report(constructorType, coalescingTarget, coalescing.Target);
                     }
                     break;
                 case IIncrementOrDecrementOperation increment when StoredTarget(increment.Target) is { } incrementTarget:
                     if (!incrementTarget.Field.Required)
                     {
-                        Report(constructorType, incrementTarget.Property, incrementTarget.Field, increment.Target.Syntax.GetLocation(), diagnostics);
+                        Report(constructorType, incrementTarget, increment.Target);
                     }
                     break;
             }
@@ -367,16 +369,16 @@ internal static class ConstructorAssignmentChecker
 
         private void CheckSimpleAssignment(IOperation target, IOperation value, IReadOnlyDictionary<string, ResolvedValue> parameters, string constructorType)
         {
-            if (StoredTarget(target) is not { } assignment)
+            if (StoredTarget(target) is { } assignment && !Keeps(assignment, value, parameters))
             {
-                return;
-            }
-            var resolved = Resolve(value, parameters, 0);
-            if (!FieldDefaults.Matches(assignment.Field, assignment.Property, resolved, value, compilation))
-            {
-                Report(constructorType, assignment.Property, assignment.Field, target.Syntax.GetLocation(), diagnostics);
+                Report(constructorType, assignment, target);
             }
         }
+
+        /// <summary>Whether a field still holds its manifest default after a constructor assigned it <paramref name="value"/>.</summary>
+        private bool Keeps(Assignment assignment, IOperation value, IReadOnlyDictionary<string, ResolvedValue> parameters) =>
+            assignment.Field.Required ||
+            assignment.Stores && FieldDefaults.Matches(assignment.Field, assignment.Property, Resolve(value, parameters, 0), value, compilation);
 
         private void CheckDeconstruction(IOperation target, IOperation value, IReadOnlyDictionary<string, ResolvedValue> parameters, string constructorType)
         {
@@ -391,22 +393,23 @@ internal static class ConstructorAssignmentChecker
                     {
                         CheckDeconstruction(leftTuple.Elements[i], rightTuple.Elements[i], parameters, constructorType);
                     }
-                    else if (StoredTarget(leftTuple.Elements[i]) is { } assignment &&
-                        !FieldDefaults.Matches(assignment.Field, assignment.Property, Resolve(rightTuple.Elements[i], parameters, 0), rightTuple.Elements[i], compilation))
+                    else if (StoredTarget(leftTuple.Elements[i]) is { } assignment && !Keeps(assignment, rightTuple.Elements[i], parameters))
                     {
-                        Report(constructorType, assignment.Property, assignment.Field,
-                            leftTuple.Elements[i].Syntax.GetLocation(), diagnostics);
+                        Report(constructorType, assignment, leftTuple.Elements[i]);
                     }
                 }
                 return;
             }
             if (StoredTarget(target) is { } fallback && !fallback.Field.Required)
             {
-                Report(constructorType, fallback.Property, fallback.Field, target.Syntax.GetLocation(), diagnostics);
+                Report(constructorType, fallback, target);
             }
         }
 
-        private (IPropertySymbol Property, FieldModel Field)? StoredTarget(IOperation target)
+        /// <summary>A stored field a constructor assigns, and whether the accessor that call reaches stores the value as it is.</summary>
+        private readonly record struct Assignment(IPropertySymbol Property, FieldModel Field, bool Stores);
+
+        private Assignment? StoredTarget(IOperation target)
         {
             var operation = Unwrap(target);
             if (operation is IPropertyReferenceOperation
@@ -417,7 +420,9 @@ internal static class ConstructorAssignmentChecker
                 fieldMap.TryGetValue(property.Name, out var field) &&
                 IsStoredFieldSymbol(storedFields, property))
             {
-                return (property, field);
+                // X = … calls the accessor of the most derived override, base.X = … the one it names.
+                var called = operation.Syntax is MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax } ? property : storedFields[property.Name];
+                return new Assignment(property, field, FieldDeclarations.StoresAssignedValue(called, compilation));
             }
             return null;
         }
@@ -484,8 +489,13 @@ internal static class ConstructorAssignmentChecker
         private static bool IsStoredFieldSymbol(IReadOnlyDictionary<string, IPropertySymbol> storedFields, IPropertySymbol property) =>
             storedFields.TryGetValue(property.Name, out var stored) && FieldDeclarations.IsOnOverrideChain(property, stored);
 
-        private static void Report(string constructorType, IPropertySymbol property, FieldModel field, Location? location, List<DiagnosticInfo> diagnostics) =>
+        private void Report(string constructorType, Assignment assignment, IOperation target) =>
+            Report(constructorType, assignment.Property, assignment.Field, target.Syntax.GetLocation(), assignment.Stores);
+
+        private void Report(string constructorType, IPropertySymbol property, FieldModel field, Location? location, bool stores = true) =>
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ConstructorAssignment, location, constructorType,
-                property.ContainingType?.Name ?? "", field.PropertyName));
+                property.ContainingType?.Name ?? "", field.PropertyName, stores
+                    ? "which the manifest doesn't record: give the field an initializer matching what a new instance holds"
+                    : "through an accessor that may store another value than the manifest records: give the field its default in the initializer and remove this assignment"));
     }
 }

@@ -31,6 +31,9 @@ internal static class DraftCompletion
 
         public JsonObject? CheckpointBefore { get; init; }
 
+        /// <summary>Unknown top-level fields this write changes; null keeps the part's own changed unknown fields.</summary>
+        public IReadOnlyList<string>? UnknownChanged { get; init; }
+
         /// <summary>The part as it stood before any fork into a changeset; a checkpoint is kept only if it had a draft.</summary>
         public PartState? CheckpointPart { get; init; }
 
@@ -143,7 +146,8 @@ internal static class DraftCompletion
         }
         var draft = await EntryWrites.SaveDraftAsync(ctx, part, write.View, parentId, revision, ct, write.ViewChanged,
             autosave: true, checkpointBeforeRemoval: write.CheckpointBeforeRemoval, checkpointBefore: write.CheckpointBefore,
-            checkpointPart: write.CheckpointPart, carriedOnly: write.CarriedOnly, checkAccess: !write.SkipAccessChecks).ConfigureAwait(false);
+            unknownChanged: write.UnknownChanged, checkpointPart: write.CheckpointPart,
+            carriedOnly: write.CarriedOnly, checkAccess: !write.SkipAccessChecks).ConfigureAwait(false);
         var saved = part with { Draft = draft };
         if (write.VariantCreated is { } later && write.VariantCreatedAfterSave)
         {

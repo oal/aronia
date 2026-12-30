@@ -19,6 +19,9 @@
   (`ProblemException.Entry`, set by `Publisher.ValidateAsync` and `Routing.PlanAsync`), then publishes on the next
   step. `sync.readPersonalData` is an explicit permission (`Permissions.Explicit`: `*` doesn't stand for it; the local
   developer holds it); a test source that should send personal data runs in development or grants it in a role.
-  A sync changeset that goes to review (or is found waiting) records the hash each entry will have once it
-  publishes (`sync_pending_bases`, computed with `Publisher.Prepare`); settling one a person published takes those as
-  the bases, never the entries' state when the next sync runs (an edit made after that publish must stay a conflict).
+  A sync changeset that goes to review (or is found waiting) records the base each entry will have once it
+  publishes, hash and state (`sync_pending_bases`, built from `Publisher.Prepare`); once recorded, a non-live entry
+  keeps that state while the changeset waits. Settling one a person published takes those as the bases, never the
+  entries' state when the next sync runs (an edit made after that publish must stay a conflict). A delete of a
+  page with no stored placement ignores a move recorded with it, so `PendingBaseAsync` corrects its parent to the stored
+  drafted place.

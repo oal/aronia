@@ -57,7 +57,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     public async Task PageAsync(HttpContext context)
     {
         var request = context.RequestServices.GetRequiredService<SiteRequest>();
-        var (deadline, ownsDeadline) = PageDeadline.Start(context, options.PageTimeout);
+        var (deadline, ownsDeadline) = PageDeadline.Start(context, options.PageTimeout, clock);
         try
         {
             var target = await OpenAsync(context, request).ConfigureAwait(false);
@@ -304,7 +304,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         // What the app puts in it is the app's to call cacheable: it sets Cache-Control itself, before or while it renders (Finish
         // keeps to the visitor what was read with their groups).
         request.CacheControl = "no-store";
-        var (deadline, ownsDeadline) = PageDeadline.Start(context, options.PageTimeout);
+        var (deadline, ownsDeadline) = PageDeadline.Start(context, options.PageTimeout, clock);
         try
         {
             var target = await OpenAsync(context, request, named: true).ConfigureAwait(false);

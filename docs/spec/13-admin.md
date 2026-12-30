@@ -2447,9 +2447,10 @@ the editor names Publish… right for them, and Content under All sites lists th
 
 ### Choosing the language
 
-The UI language is the person's preference (`users.setPreferences`, stored on the user), else the browser's
-`Accept-Language` among the shipped languages, else English. Emails use the recipient's preference; an invitation
-uses the language it was sent in. Content locales are separate: the form's locale is the content's.
+The UI language is the person's preference (`users.setPreferences`, stored on the user), else the browser's languages
+in their order (its `Accept-Language` on the host's pages, `navigator.languages` in the admin), with `no` and `nn`
+counted as `nb`, else English. The host's pages and the admin choose the same language for the same browser. Emails use
+the recipient's preference; an invitation uses the language it was sent in. Content locales are separate: the form's locale is the content's.
 
 *As built (M11-A)*: the shipped languages are one list in the core (`UiLanguages`: `en`, `nb`), which preferences and
 invitations are checked against. `users.setPreferences` (`PUT /users/me/preferences`, `{ "language": "nb" }`, null to
