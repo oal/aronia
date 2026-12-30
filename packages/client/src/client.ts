@@ -831,6 +831,12 @@ export const SITE_CACHE_MS = 60_000;
 export const SITE_STALE_MS = 24 * 60 * 60_000;
 
 /**
+ * The most kept `site()`/`sites()` answers a client holds across sites, URLs and tokens. Inserting prunes expired
+ * entries first, then evicts the oldest entries when the limit is reached; the entry being kept is never evicted.
+ */
+export const SITE_CACHE_MAX_ENTRIES = 100;
+
+/**
  * A kept `site()`/`sites()` answer: until when it is fresh, and the last answer that succeeded (when it came), which a
  * refresh that fails for a passing reason falls back on. A failed read with nothing to fall back on is never kept.
  */
@@ -965,17 +971,18 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
     }
     return id;
   };
-  const allTypes = (): string[] => Object.keys(config.schema?.types ?? {});
-  const pageTypes = (): string[] => allTypes().filter((k) => config.schema?.types?.[k]?.kind === "page");
+  // The schema is fixed for the client's life: its type lists are read once per client.
+  const allTypes: string[] = Object.keys(config.schema?.types ?? {});
+  const pageTypes: string[] = allTypes.filter((k) => config.schema?.types?.[k]?.kind === "page");
   const select = (types: readonly string[], value: unknown): string | undefined =>
     value === undefined ? undefined : compileSelect(config.schema, types, value as SelectInput);
 
   const q: QueryBuilder<S, TLocale> = {
     resolve(path, options) {
-      return { kind: "resolve", args: args<QueryArgs["resolve"]>({ site: siteFor(options?.site), path: withoutMarks(path), locale: options?.locale, select: select(pageTypes(), options?.select) }) };
+      return { kind: "resolve", args: args<QueryArgs["resolve"]>({ site: siteFor(options?.site), path: withoutMarks(path), locale: options?.locale, select: select(pageTypes, options?.select) }) };
     },
     resolveUrl(url, options) {
-      return { kind: "resolveUrl", args: args<QueryArgs["resolveUrl"]>({ url: withoutMarks(url), select: select(pageTypes(), options?.select) }) };
+      return { kind: "resolveUrl", args: args<QueryArgs["resolveUrl"]>({ url: withoutMarks(url), select: select(pageTypes, options?.select) }) };
     },
     entries(type, options) {
       const types: string[] = typeof type === "string" ? [type] : [...(type as readonly string[])];
@@ -991,11 +998,11 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       return { kind: "counts", args: args<QueryArgs["counts"]>({ site: siteFor(options?.site), type: types.join(","), by }, options) };
     },
     entry(id, options) {
-      const types = options?.type !== undefined ? [options.type] : allTypes();
+      const types = options?.type !== undefined ? [options.type] : allTypes;
       return { kind: "entry", args: args<QueryArgs["entry"]>({ site: siteFor(options?.site), id, select: select(types, options?.select) }, options, ["select", "type"]) };
     },
     tree(options) {
-      return { kind: "tree", args: args<QueryArgs["tree"]>({ site: siteFor(options?.site), select: select(pageTypes(), options?.select) }, options, ["select", "maxNodes", "pageSize"]) };
+      return { kind: "tree", args: args<QueryArgs["tree"]>({ site: siteFor(options?.site), select: select(pageTypes, options?.select) }, options, ["select", "maxNodes", "pageSize"]) };
     },
     singleton(type, options) {
       return {
@@ -1007,7 +1014,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       return { kind: "routes", args: args<QueryArgs["routes"]>({ site: siteFor(options?.site) }, options) };
     },
     search(text, options) {
-      const types: string[] = options?.type === undefined ? allTypes() : typeof options.type === "string" ? [options.type] : [...(options.type as readonly string[])];
+      const types: string[] = options?.type === undefined ? allTypes : typeof options.type === "string" ? [options.type] : [...(options.type as readonly string[])];
       return {
         kind: "search",
         args: args<QueryArgs["search"]>(
@@ -1094,6 +1101,33 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
     return good;
   };
 
+  /**
+   * Prunes expired kept answers that have no last good answer left to fall back on, then evicts the oldest beyond the
+   * limit; the key being kept stays. A stale entry within `SITE_STALE_MS` is kept so a blip still answers with it.
+   */
+  const keepSite = (key: string, entry: KeptSite): void => {
+    const now = Date.now();
+    for (const [keptKey, kept] of sitesKept) {
+      if (keptKey === key) continue;
+      if (kept.expires <= now && (kept.good === null || now - kept.good.at >= SITE_STALE_MS)) sitesKept.delete(keptKey);
+    }
+    if (!sitesKept.has(key)) {
+      for (const keptKey of sitesKept.keys()) {
+        if (sitesKept.size < SITE_CACHE_MAX_ENTRIES) break;
+        if (keptKey !== key) sitesKept.delete(keptKey);
+      }
+    }
+    sitesKept.set(key, entry);
+  };
+
+  /** Marks a fresh kept answer as the most recently used, so the oldest-unused are evicted first. */
+  const touchSite = (key: string, entry: KeptSite): void => {
+    if (sitesKept.get(key) === entry) {
+      sitesKept.delete(key);
+      sitesKept.set(key, entry);
+    }
+  };
+
   async function run<T>(query: Query<T>, options?: RequestOptions): Promise<T> {
     const deadline = deadlineFor(query.kind === "feed", options);
     const url = buildUrl(config.baseUrl, query);
@@ -1104,14 +1138,14 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       visitorOf(options);
       const token = options?.token ?? scope.token ?? "";
       const now = Date.now();
-      const urlNow = buildUrl(config.baseUrl, query);
-      const late = () => deadlineError("GET", urlNow);
+      const late = () => deadlineError("GET", url);
       if (query.kind === "site") {
         // A kept sites() answer already holds this site: answer from it rather than asking for the same item again.
         // While the list refreshes, wait for that answer; a failed refresh falls through to the site endpoint.
         const listKey = `${config.baseUrl}${QUERY_API_PATH}/sites\n${token}`;
         const keptSites = sitesKept.get(listKey);
         if (keptSites !== undefined && keptSites.expires > now) {
+          touchSite(listKey, keptSites);
           let listed: SiteList | undefined;
           try {
             listed = await beforeDeadline(keptSites.value as Promise<SiteList>, deadline, late, giveUpOn<SiteList>(listKey, keptSites));
@@ -1122,9 +1156,10 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
           if (site !== undefined) return site as T;
         }
       }
-      const key = `${buildUrl(config.baseUrl, query)}\n${token}`;
+      const key = `${url}\n${token}`;
       const kept = sitesKept.get(key);
       if (kept !== undefined && kept.expires > now) {
+        touchSite(key, kept);
         return await beforeDeadline(kept.value as Promise<T>, deadline, late, giveUpOn<T>(key, kept));
       }
       const good = goodOf<T>(kept);
@@ -1137,7 +1172,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       const entry: KeptSite = { expires: now + SITE_CACHE_MS, value: Promise.resolve(), good };
       // The answer is kept for every visitor: its own request is not limited by this caller's deadline.
       const sharedDeadline = config.deadlineMs === null ? null : Date.now() + config.deadlineMs;
-      const value = send_(query, options, sharedDeadline, (leave) => {
+      const value = send_(query, options, sharedDeadline, url, (leave) => {
         entry.leave = leave;
       }).then(
         (answer) => {
@@ -1147,7 +1182,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
             current.good = { value: answer, at: Date.now(), read };
             current.expires = Date.now() + SITE_CACHE_MS;
             current.value = Promise.resolve(answer);
-            sitesKept.set(key, current);
+            keepSite(key, current);
           }
           return answer;
         },
@@ -1160,14 +1195,14 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
         },
       );
       entry.value = value;
-      sitesKept.set(key, entry);
+      keepSite(key, entry);
       return await beforeDeadline(value, deadline, late, giveUpOn<T>(key, entry));
     }
-    return send_(query, options, deadline);
+    return send_(query, options, deadline, url);
   }
 
-  async function send_<T>(query: Query<T>, options: RequestOptions | undefined, deadline: number | null, onShared?: (leave: () => void) => void): Promise<T> {
-    let url = buildUrl(config.baseUrl, query);
+  async function send_<T>(query: Query<T>, options: RequestOptions | undefined, deadline: number | null, initialUrl: string, onShared?: (leave: () => void) => void): Promise<T> {
+    let url = initialUrl;
     let body: string | undefined;
     // Too long for a URL (a long select, a large where): the same JSON as a POST body (never stored by shared caches).
     // A batch posts itself; any other query a batch can hold goes as a batch of one, and its answer is unwrapped below.
