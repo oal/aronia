@@ -1,0 +1,207 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <data name="form">
+    <value>Skjema</value>
+  </data>
+  <data name="form.title">
+    <value>Tittel</value>
+  </data>
+  <data name="form.inputs">
+    <value>Inndata og tekst</value>
+  </data>
+  <data name="form.submitText">
+    <value>Tekst på sendeknappen</value>
+  </data>
+  <data name="form.successMessage">
+    <value>Melding etter sending</value>
+  </data>
+  <data name="form.successPage">
+    <value>Side etter sending</value>
+  </data>
+  <data name="form.retentionDays">
+    <value>Ta vare på innsendinger i dager</value>
+  </data>
+  <data name="formOption">
+    <value>Alternativ</value>
+  </data>
+  <data name="formOption.label">
+    <value>Etikett</value>
+  </data>
+  <data name="formShortTextInput">
+    <value>Kort tekst</value>
+  </data>
+  <data name="formShortTextInput.label">
+    <value>Etikett</value>
+  </data>
+  <data name="formShortTextInput.helpText">
+    <value>Hjelpetekst</value>
+  </data>
+  <data name="formShortTextInput.required">
+    <value>Obligatorisk</value>
+  </data>
+  <data name="formShortTextInput.name">
+    <value>Navn for integrasjoner</value>
+  </data>
+  <data name="formShortTextInput.minLength">
+    <value>Minste lengde</value>
+  </data>
+  <data name="formShortTextInput.maxLength">
+    <value>Største lengde</value>
+  </data>
+  <data name="formLongTextInput">
+    <value>Lang tekst</value>
+  </data>
+  <data name="formLongTextInput.label">
+    <value>Etikett</value>
+  </data>
+  <data name="formLongTextInput.helpText">
+    <value>Hjelpetekst</value>
+  </data>
+  <data name="formLongTextInput.required">
+    <value>Obligatorisk</value>
+  </data>
+  <data name="formLongTextInput.name">
+    <value>Navn for integrasjoner</value>
+  </data>
+  <data name="formLongTextInput.minLength">
+    <value>Minste lengde</value>
+  </data>
+  <data name="formLongTextInput.maxLength">
+    <value>Største lengde</value>
+  </data>
+  <data name="formEmailInput">
+    <value>E-post</value>
+  </data>
+  <data name="formEmailInput.label">
+    <value>Etikett</value>
+  </data>
+  <data name="formEmailInput.helpText">
+    <value>Hjelpetekst</value>
+  </data>
+  <data name="formEmailInput.required">
+    <value>Obligatorisk</value>
+  </data>
+  <data name="formEmailInput.name">
+    <value>Navn for integrasjoner</value>
+  </data>
+  <data name="formPhoneInput">
+    <value>Telefon</value>
+  </data>
+  <data name="formPhoneInput.label">
+    <value>Etikett</value>
+  </data>
+  <data name="formPhoneInput.helpText">
+    <value>Hjelpetekst</value>
+  </data>
+  <data name="formPhoneInput.required">
+    <value>Obligatorisk</value>
+  </data>
+  <data name="formPhoneInput.name">
+    <value>Navn for integrasjoner</value>
+  </data>
+  <data name="formNumberInput">
+    <value>Tall</value>
+  </data>
+  <data name="formNumberInput.label">
+    <value>Etikett</value>
+  </data>
+  <data name="formNumberInput.helpText">
+    <value>Hjelpetekst</value>
+  </data>
+  <data name="formNumberInput.required">
+    <value>Obligatorisk</value>
+  </data>
+  <data name="formNumberInput.name">
+    <value>Navn for integrasjoner</value>
+  </data>
+  <data name="formNumberInput.min">
+    <value>Minste verdi</value>
+  </data>
+  <data name="formNumberInput.max">
+    <value>Største verdi</value>
+  </data>
+  <data name="formDateInput">
+    <value>Dato</value>
+  </data>
+  <data name="formDateInput.label">
+    <value>Etikett</value>
+  </data>
+  <data name="formDateInput.helpText">
+    <value>Hjelpetekst</value>
+  </data>
+  <data name="formDateInput.required">
+    <value>Obligatorisk</value>
+  </data>
+  <data name="formDateInput.name">
+    <value>Navn for integrasjoner</value>
+  </data>
+  <data name="formDateInput.min">
+    <value>Tidligste dato</value>
+  </data>
+  <data name="formDateInput.max">
+    <value>Seneste dato</value>
+  </data>
+  <data name="formChoiceInput">
+    <value>Ett valg</value>
+  </data>
+  <data name="formChoiceInput.label">
+    <value>Etikett</value>
+  </data>
+  <data name="formChoiceInput.helpText">
+    <value>Hjelpetekst</value>
+  </data>
+  <data name="formChoiceInput.required">
+    <value>Obligatorisk</value>
+  </data>
+  <data name="formChoiceInput.name">
+    <value>Navn for integrasjoner</value>
+  </data>
+  <data name="formChoiceInput.options">
+    <value>Alternativer</value>
+  </data>
+  <data name="formMultipleChoiceInput">
+    <value>Flere valg</value>
+  </data>
+  <data name="formMultipleChoiceInput.label">
+    <value>Etikett</value>
+  </data>
+  <data name="formMultipleChoiceInput.helpText">
+    <value>Hjelpetekst</value>
+  </data>
+  <data name="formMultipleChoiceInput.required">
+    <value>Obligatorisk</value>
+  </data>
+  <data name="formMultipleChoiceInput.name">
+    <value>Navn for integrasjoner</value>
+  </data>
+  <data name="formMultipleChoiceInput.options">
+    <value>Alternativer</value>
+  </data>
+  <data name="formMultipleChoiceInput.minChoices">
+    <value>Minste antall valg</value>
+  </data>
+  <data name="formMultipleChoiceInput.maxChoices">
+    <value>Største antall valg</value>
+  </data>
+  <data name="formCheckboxInput">
+    <value>Avkrysningsboks</value>
+  </data>
+  <data name="formCheckboxInput.label">
+    <value>Etikett</value>
+  </data>
+  <data name="formCheckboxInput.helpText">
+    <value>Hjelpetekst</value>
+  </data>
+  <data name="formCheckboxInput.required">
+    <value>Obligatorisk</value>
+  </data>
+  <data name="formCheckboxInput.name">
+    <value>Navn for integrasjoner</value>
+  </data>
+  <data name="formRichTextInput">
+    <value>Riktekst</value>
+  </data>
+  <data name="formRichTextInput.text">
+    <value>Tekst</value>
+  </data>
+</root>

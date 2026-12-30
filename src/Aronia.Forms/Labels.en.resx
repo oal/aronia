@@ -1,0 +1,207 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <data name="form">
+    <value>Form</value>
+  </data>
+  <data name="form.title">
+    <value>Title</value>
+  </data>
+  <data name="form.inputs">
+    <value>Inputs and text</value>
+  </data>
+  <data name="form.submitText">
+    <value>Send button text</value>
+  </data>
+  <data name="form.successMessage">
+    <value>Message after sending</value>
+  </data>
+  <data name="form.successPage">
+    <value>Page after sending</value>
+  </data>
+  <data name="form.retentionDays">
+    <value>Keep submissions for days</value>
+  </data>
+  <data name="formOption">
+    <value>Option</value>
+  </data>
+  <data name="formOption.label">
+    <value>Label</value>
+  </data>
+  <data name="formShortTextInput">
+    <value>Short text</value>
+  </data>
+  <data name="formShortTextInput.label">
+    <value>Label</value>
+  </data>
+  <data name="formShortTextInput.helpText">
+    <value>Help text</value>
+  </data>
+  <data name="formShortTextInput.required">
+    <value>Required</value>
+  </data>
+  <data name="formShortTextInput.name">
+    <value>Name for integrations</value>
+  </data>
+  <data name="formShortTextInput.minLength">
+    <value>Shortest length</value>
+  </data>
+  <data name="formShortTextInput.maxLength">
+    <value>Longest length</value>
+  </data>
+  <data name="formLongTextInput">
+    <value>Long text</value>
+  </data>
+  <data name="formLongTextInput.label">
+    <value>Label</value>
+  </data>
+  <data name="formLongTextInput.helpText">
+    <value>Help text</value>
+  </data>
+  <data name="formLongTextInput.required">
+    <value>Required</value>
+  </data>
+  <data name="formLongTextInput.name">
+    <value>Name for integrations</value>
+  </data>
+  <data name="formLongTextInput.minLength">
+    <value>Shortest length</value>
+  </data>
+  <data name="formLongTextInput.maxLength">
+    <value>Longest length</value>
+  </data>
+  <data name="formEmailInput">
+    <value>Email</value>
+  </data>
+  <data name="formEmailInput.label">
+    <value>Label</value>
+  </data>
+  <data name="formEmailInput.helpText">
+    <value>Help text</value>
+  </data>
+  <data name="formEmailInput.required">
+    <value>Required</value>
+  </data>
+  <data name="formEmailInput.name">
+    <value>Name for integrations</value>
+  </data>
+  <data name="formPhoneInput">
+    <value>Phone</value>
+  </data>
+  <data name="formPhoneInput.label">
+    <value>Label</value>
+  </data>
+  <data name="formPhoneInput.helpText">
+    <value>Help text</value>
+  </data>
+  <data name="formPhoneInput.required">
+    <value>Required</value>
+  </data>
+  <data name="formPhoneInput.name">
+    <value>Name for integrations</value>
+  </data>
+  <data name="formNumberInput">
+    <value>Number</value>
+  </data>
+  <data name="formNumberInput.label">
+    <value>Label</value>
+  </data>
+  <data name="formNumberInput.helpText">
+    <value>Help text</value>
+  </data>
+  <data name="formNumberInput.required">
+    <value>Required</value>
+  </data>
+  <data name="formNumberInput.name">
+    <value>Name for integrations</value>
+  </data>
+  <data name="formNumberInput.min">
+    <value>Smallest value</value>
+  </data>
+  <data name="formNumberInput.max">
+    <value>Largest value</value>
+  </data>
+  <data name="formDateInput">
+    <value>Date</value>
+  </data>
+  <data name="formDateInput.label">
+    <value>Label</value>
+  </data>
+  <data name="formDateInput.helpText">
+    <value>Help text</value>
+  </data>
+  <data name="formDateInput.required">
+    <value>Required</value>
+  </data>
+  <data name="formDateInput.name">
+    <value>Name for integrations</value>
+  </data>
+  <data name="formDateInput.min">
+    <value>Earliest date</value>
+  </data>
+  <data name="formDateInput.max">
+    <value>Latest date</value>
+  </data>
+  <data name="formChoiceInput">
+    <value>One choice</value>
+  </data>
+  <data name="formChoiceInput.label">
+    <value>Label</value>
+  </data>
+  <data name="formChoiceInput.helpText">
+    <value>Help text</value>
+  </data>
+  <data name="formChoiceInput.required">
+    <value>Required</value>
+  </data>
+  <data name="formChoiceInput.name">
+    <value>Name for integrations</value>
+  </data>
+  <data name="formChoiceInput.options">
+    <value>Options</value>
+  </data>
+  <data name="formMultipleChoiceInput">
+    <value>Several choices</value>
+  </data>
+  <data name="formMultipleChoiceInput.label">
+    <value>Label</value>
+  </data>
+  <data name="formMultipleChoiceInput.helpText">
+    <value>Help text</value>
+  </data>
+  <data name="formMultipleChoiceInput.required">
+    <value>Required</value>
+  </data>
+  <data name="formMultipleChoiceInput.name">
+    <value>Name for integrations</value>
+  </data>
+  <data name="formMultipleChoiceInput.options">
+    <value>Options</value>
+  </data>
+  <data name="formMultipleChoiceInput.minChoices">
+    <value>Fewest choices</value>
+  </data>
+  <data name="formMultipleChoiceInput.maxChoices">
+    <value>Most choices</value>
+  </data>
+  <data name="formCheckboxInput">
+    <value>Checkbox</value>
+  </data>
+  <data name="formCheckboxInput.label">
+    <value>Label</value>
+  </data>
+  <data name="formCheckboxInput.helpText">
+    <value>Help text</value>
+  </data>
+  <data name="formCheckboxInput.required">
+    <value>Required</value>
+  </data>
+  <data name="formCheckboxInput.name">
+    <value>Name for integrations</value>
+  </data>
+  <data name="formRichTextInput">
+    <value>Rich text</value>
+  </data>
+  <data name="formRichTextInput.text">
+    <value>Text</value>
+  </data>
+</root>

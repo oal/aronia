@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aronia.Forms</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>Forms for Aronia (AddForms()): a form as content, with its inputs, their checks and the labels in English and Norwegian.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AroniaModelProject>true</AroniaModelProject>
+    <AroniaContentPackage>true</AroniaContentPackage>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.Core.Tests" />
+    <InternalsVisibleTo Include="Aronia.IntegrationTests" />
+  </ItemGroup>
+</Project>

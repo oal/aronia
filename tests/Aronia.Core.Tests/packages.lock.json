@@ -160,6 +160,13 @@
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.14, )"
         }
       },
+      "aronia.forms": {
+        "type": "Project",
+        "dependencies": {
+          "Aronia.Abstractions": "[0.1.0, )",
+          "Aronia.Core": "[0.1.0, )"
+        }
+      },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {
         "type": "CentralTransitive",
         "requested": "[10.0.14, )",
