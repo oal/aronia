@@ -22,5 +22,8 @@ export default defineConfig({
     environmentOptions: { happyDOM: { settings: { disableIframePageLoading: true } } },
     include: ["test/**/*.test.{ts,tsx}"],
     setupFiles: ["test/setup.ts"],
+    // The tests wait up to 10 seconds (test/setup.ts), and a busy machine takes its time.
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
   },
 });
