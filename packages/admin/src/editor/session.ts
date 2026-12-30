@@ -191,7 +191,7 @@ function isConflict(error: unknown): boolean {
 }
 
 /** How many pages of events are read for who changed a field: further back it is said without a name. */
-const EVENT_PAGES = 5;
+export const EVENT_PAGES = 5;
 
 function unescapePointer(segment: string): string {
   return segment.replace(/~1/g, "/").replace(/~0/g, "~");
@@ -250,6 +250,8 @@ export class EditorSession {
   private sentAt = Number.NEGATIVE_INFINITY;
   /** Until when nothing is written, as a write's answer said that someone else took over: the form is about to hear it. */
   private yieldsUntil = 0;
+  /** `yieldIfTaken` is asking, or sending the last words. */
+  private yielding = false;
   /** The host refuses what is written under someone else's lease: nothing comes after a takeover. */
   refusesOthers = false;
   private keepTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1013,7 +1015,8 @@ export class EditorSession {
     let theirs = false;
     let last = false;
     for (let rounds = 0; rounds < 8; rounds++) {
-      if (!this.takenOver && !this.leaving && Date.now() < this.yieldsUntil) break;
+      // (Only autosave waits for whoever took over: leaving a field or the page always sends.)
+      if (byItself && !this.takenOver && !this.leaving && Date.now() < this.yieldsUntil) break;
       const again = this.buffer.retry();
       const batch = again ?? this.buffer.take();
       if (batch === null) break;
@@ -1108,14 +1111,13 @@ export class EditorSession {
         // More than one batch takes: the ones that follow aren't new rounds.
         if (more) rounds--;
         else if (this.leaving) continue;
-        else if (result.warnings.some((w) => w.code === "leasedBy")) {
-          // Someone else took over, and waits for the last words: what was typed meanwhile goes too, once, and then nothing.
-          if (last || this.buffer.pending.length === 0) {
-            this.wroteLast();
-            break;
-          }
-          last = true;
-        } else if (byItself) break;
+        else {
+          // Someone else may have taken over, and wait for the last words: what was typed meanwhile goes too.
+          const warned = result.warnings.some((w) => w.code === "leasedBy");
+          if (warned) void this.yieldIfTaken();
+          if (byItself && (last || !warned || this.buffer.pending.length === 0)) break;
+          last = warned;
+        }
       } catch (error) {
         // (Someone else made the variant first: theirs is read, and written to.)
         if (isConflict(error) && (await this.takenOut())) {
@@ -1156,6 +1158,32 @@ export class EditorSession {
     if (this.buffer.pending.length > 0 && !this.disposed) this.schedule();
     if (this.takenOver) this.keepSoon();
     this.changed();
+  }
+
+  /**
+   * A write met someone's lease. That is also said of a field all languages share, when a colleague has another language open:
+   * only the draft as read says whether this form's own lease went. Then what is typed goes once more, and the form says that
+   * nothing more comes. The saving never waits for this question.
+   */
+  private async yieldIfTaken(): Promise<void> {
+    if (this.yielding) return;
+    this.yielding = true;
+    const { turn, target } = this;
+    try {
+      const { sys } = await this.read();
+      if (this.disposed || target !== this.target) return;
+      if (!this.takenOver) {
+        if (turn !== this.turn || !this.othersHold?.(sys)) return;
+        // (They may be typing still: what comes after this waits.)
+        await this.flush(true);
+        if (this.disposed || (this.state === "unsaved" && !this.takenOver)) return;
+      }
+      this.wroteLast();
+    } catch {
+      // Without an answer nothing is said, and whoever took over stops waiting by themselves.
+    } finally {
+      this.yielding = false;
+    }
   }
 
   /**

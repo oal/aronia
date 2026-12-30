@@ -44,6 +44,8 @@ function site({ created = false, named = false } = {}) {
     held: false,
     /** Someone else has the entry open in the changeset. */
     heldInside: false,
+    /** Who took the lease over in the changeset, the newest first. */
+    takeovers: [] as string[],
     /** It only warns about the lease, as a host does unless it is set to refuse. */
     warns: false,
     writes: [] as { changeset: string | null; set: Fields }[],
@@ -62,7 +64,7 @@ function site({ created = false, named = false } = {}) {
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: ["access.mine", "entries.get", "entries.update", "drafts.lease", "drafts.checkpoint", "changesets.get", "entries.versions", "changesets.list", "schema.get", "sites.list"] }) };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
     if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: { id: CS, kind: "manual", state: state.changeset, title: "Spring campaign", description: null, entries: named && state.changeset !== "published" ? [{ id: ID, type: "note", title: "Hello", parts: [{ locale: "en", action: "publish", revision: 5 }] }] : [], approvals: [], owner: null, publishAt: null } };
-    if (path === `${BASE}/entries/${ID}/events`) return { status: 200, body: { items: state.out ? [{ id: "x", type: "changeset.entryRemoved", changeset: CS, actor: null, at: "2026-11-29T09:01:00Z", payload: { entry: ID, parts: [null, "en"], from: null } }] : [], next: null } };
+    if (path === `${BASE}/entries/${ID}/events`) return { status: 200, body: { items: state.out ? [{ id: "x", type: "changeset.entryRemoved", changeset: CS, actor: null, at: "2026-11-29T09:01:00Z", payload: { entry: ID, parts: [null, "en"], from: null } }] : state.takeovers.map((id, n) => ({ id: `t${n}`, type: "draft.leaseTakenOver", changeset: CS, actor: { kind: "user", id, client: null }, at: "2026-11-29T09:01:00Z", payload: { locale: "en", from: null, since: "2026-11-29T09:00:00Z" } })), next: null } };
     // A published changeset names no entries any more. What it published is in their history.
     if (path === `${BASE}/entries/${ID}/versions`)
       return { status: 200, body: { items: state.changeset === "published" && named ? [{ id: "v2", number: 2, locale: "en", kind: "published", reason: null, note: null, changeset: CS, actor: { kind: "user", id: ME, client: null, name: "Ola" }, createdAt: "2026-11-29T09:02:00Z", parents: [], current: true }] : [], next: null } };
@@ -70,10 +72,13 @@ function site({ created = false, named = false } = {}) {
     if (path === `${BASE}/entries/${ID}/leases`) {
       const { changeset = null, takeOver = false } = call.body as { changeset?: string | null; takeOver?: boolean };
       if (takeOver && changeset === null) state.held = false;
-      else if (takeOver) state.heldInside = false;
+      else if (takeOver) {
+        state.heldInside = false;
+        state.takeovers.unshift(ME);
+      }
       const theirs = changeset === null ? state.held : state.heldInside;
       const actor = { kind: "user", id: theirs ? "anna@example.com" : ME, client: null };
-      return { status: 200, body: { entry: ID, locale: "en", changeset, held: !theirs, lease: { locale: "en", layer: changeset, actor, name: theirs ? "Anna" : "Ola", since: "2026-11-29T09:58:00Z", expiresAt: "2026-11-29T10:03:00Z" }, takenOver: false, renewAfter: 30 } };
+      return { status: 200, body: { entry: ID, locale: "en", changeset, held: !theirs, lease: { locale: "en", layer: changeset, actor, name: theirs ? "Anna" : "Ola", since: "2026-11-29T09:58:00Z", expiresAt: "2099-11-29T10:03:00Z" }, takenOver: false, renewAfter: 30 } };
     }
     if (path === `${BASE}/entries/${ID}/leases/release`) return { status: 200, body: { released: true } };
     if (path !== `${BASE}/entries/${ID}`) return undefined;
@@ -191,6 +196,25 @@ describe("a changeset that closes while someone writes in it", () => {
     await waitFor(() => expect(screen.getByTestId("working-in").dataset["layer"]).toBe("shared"), { timeout: 10_000 });
     await waitFor(() => expect(s.state.held).toBe(false), { timeout: 10_000 });
     await waitFor(() => expect(summary.readOnly).toBe(false));
+  });
+
+  it("leaves it with the other person when they took it back, also when this form hasn't heard of that", async () => {
+    const s = site({ named: true });
+    s.state.heldInside = true;
+    const summary = await open(s);
+    await waitFor(() => expect(summary.readOnly).toBe(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Take over" }));
+    await waitFor(() => expect(summary.readOnly).toBe(false), { timeout: 10_000 });
+    // Anna takes it back, and the changeset is published before this form asks again. Anna's form moves first, and gives
+    // the lease in the changeset up.
+    s.state.takeovers.unshift("anna@example.com");
+    s.state.held = true;
+    s.close("published");
+    looks();
+    await waitFor(() => expect(screen.getByTestId("working-in").dataset["layer"]).toBe("shared"), { timeout: 10_000 });
+    await waitFor(() => expect(summary.readOnly).toBe(true), { timeout: 10_000 });
+    await act(() => new Promise((r) => setTimeout(r, 500)));
+    expect(s.state.held).toBe(true);
   });
 
   it("leaves the lease with someone the person never took over from", async () => {

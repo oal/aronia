@@ -7,11 +7,12 @@ import { throughAgent, useAdminClient } from "../app.js";
 import { Icon } from "../components/icons.js";
 import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
+import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { holderName, othersLeases, type Lease, type LeaseState, type useLease } from "./lease.js";
 import { looseConflict, pathLabel, useCopyUnsaved, type OpenForm } from "./leave.js";
 import type { FormSaving } from "./saving.js";
-import { sameId } from "../model/review.js";
-import { AUTOSAVE_DELAY_MS, FIRST_WAIT, LEASED, LONGEST_WAIT, type EditorSession } from "./session.js";
+import { isPerson, sameId } from "../model/review.js";
+import { AUTOSAVE_DELAY_MS, EVENT_PAGES, FIRST_WAIT, LEASED, LONGEST_WAIT, type EditorSession } from "./session.js";
 
 /** How often the last words of the person taken over from are looked for. */
 const ARRIVING_READ_MS = 400;
@@ -38,6 +39,22 @@ async function lastWrite({ api, target }: Pick<EditorSession, "api" | "target">)
 async function wasLast({ api, target }: Pick<EditorSession, "api" | "target">, write: NonNullable<LastWrite>): Promise<boolean> {
   const { items } = await api.call("entries.versions", { entry: target.entry, kind: "checkpoint", limit: 10 });
   return items.some((v) => sameId(v.changeset, target.changeset) && v.locale === write.locale && v.actor.id === write.by && Date.parse(v.createdAt) >= Date.parse(write.at));
+}
+
+/**
+ * Whether this person was the last to take the lease over in a layer the form has left. The entry's events say so: its leases
+ * don't, once its changeset is published. (Taking it back is one too.)
+ */
+async function tookLast({ api, target, me }: Pick<EditorSession, "api" | "target" | "me">, layer: string | null, adminClient: string | null): Promise<boolean> {
+  let cursor: string | null = null;
+  for (let page = 0; page < EVENT_PAGES; page++) {
+    const events: AuthoringResult<"entries.events"> = await api.call("entries.events", { entry: target.entry, limit: 100, ...(cursor === null ? {} : { cursor }) });
+    const taken = events.items.find((e) => e.type === "draft.leaseTakenOver" && sameId(e.changeset ?? null, layer) && (e.payload["locale"] ?? null) === target.locale);
+    if (taken) return taken.actor !== null && isPerson(taken.actor, me, adminClient);
+    cursor = events.next;
+    if (cursor === null) break;
+  }
+  return false;
 }
 
 /**
@@ -81,11 +98,17 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
   /** From whom, and whether the form went on in another layer since, where that person's form may ask for the lease first. */
   const tookFrom = useRef<Lease | null>(null);
   const [layer, setLayer] = useState(session.target.changeset);
-  const [moved, setMoved] = useState(false);
+  const [moved, setMoved] = useState<{ from: string | null } | null>(null);
   if (layer !== session.target.changeset) {
     setLayer(session.target.changeset);
-    setMoved(tookFrom.current !== null);
+    if (tookFrom.current !== null) setMoved({ from: layer });
   }
+  const lastHeld = useRef<Lease | null>(null);
+  if (status === "mine" && own.holder !== null) lastHeld.current = own.holder;
+  // Once it went to someone else, the takeover is over.
+  useEffect(() => {
+    if (elsewhere && moved === null) tookFrom.current = null;
+  }, [elsewhere, moved]);
   const since = own.holder?.since ?? null;
   // Whatever becomes of the takeover and the reads, the wait ends.
   useEffect(() => {
@@ -101,7 +124,7 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
     }
     if (status !== "mine" || since === null) {
       // The form is on its way to another layer, where the lease is asked for: the wait goes on there.
-      if (moved) return;
+      if (moved !== null) return;
       // It went again, or there is no answer about it, or nothing to go by.
       if (began.current || status === "unavailable" || status === "mine") setArriving(null);
       return;
@@ -230,21 +253,36 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
       if (!session.refusesOthers) setArriving(own.holder);
     }
     if ((await take()) !== false) return;
+    tookFrom.current = null;
     setChosen(false);
     setArriving(null);
   }, [take, session, own.status, own.holder]);
-  // Both forms go to the shared draft when their changeset is published. Whoever took over keeps it there.
+  // Both forms go to the shared draft when their changeset is published. Whoever took over keeps it there, unless it was
+  // taken back, which this form may not have heard of.
   const { holder } = own;
   useEffect(() => {
-    if (!moved || holder === null || !sameId(holder.layer, layer)) return;
-    if (status === "mine") setMoved(false);
-    if (status !== "other") return;
-    setMoved(false);
+    if (moved === null || holder === null || !sameId(holder.layer, layer) || (status !== "mine" && status !== "other")) return;
     const from = tookFrom.current?.actor;
-    if (from?.kind !== holder.actor.kind || from.id !== holder.actor.id || from.client !== holder.actor.client) return;
-    setChosen(true);
-    void take();
-  }, [moved, layer, status, holder, take]);
+    const lapsed = lastHeld.current === null || Date.parse(lastHeld.current.expiresAt) < Date.now();
+    const over = () => {
+      tookFrom.current = null;
+      setMoved(null);
+    };
+    if (status === "mine" || lapsed || from?.kind !== holder.actor.kind || from.id !== holder.actor.id || from.client !== holder.actor.client) return over();
+    let wanted = true;
+    void tookLast(session, moved.from, adminClient)
+      .catch(() => false)
+      .then((mine) => {
+        if (!wanted) return;
+        over();
+        if (!mine) return;
+        setChosen(true);
+        void take();
+      });
+    return () => {
+      wanted = false;
+    };
+  }, [moved, layer, status, holder, take, session, adminClient]);
   return { readOnly: readOnly && (!told.current || session.readOnly), lease, takeOver };
 }
 

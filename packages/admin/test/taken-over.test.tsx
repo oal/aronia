@@ -73,6 +73,8 @@ class Shared {
   readonly versions: { entry: string; by: Person; at: string }[] = [];
   /** A write moves the entry's own time. One in a changeset doesn't. */
   movesEntry = true;
+  /** Anna has the entry open in Norwegian: another part, so Ingrid's lease stays hers. */
+  inNorwegian = false;
   /** How long Ingrid's requests are on their way, in milliseconds. */
   lag = 0;
   /** How soon a form asks about its lease again, in seconds. */
@@ -85,7 +87,7 @@ class Shared {
 
   private read(id: string): Json {
     const { type, fields, revision, updatedAt = "2026-11-29T09:00:00Z" } = this.entries[id]!;
-    const sys = { site: type === "image" ? null : "main", version: null, revision, status: "changed", title: String(fields["heading"] ?? fields["alt"]), url: type === "image" ? null : "/news/hello", locales: [], createdAt: "2026-11-01T08:00:00Z", updatedAt, publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: this.leases[id] ? [this.leaseOf(id)] : [] };
+    const sys = { site: type === "image" ? null : "main", version: null, revision, status: "changed", title: String(fields["heading"] ?? fields["alt"]), url: type === "image" ? null : "/news/hello", locales: [], createdAt: "2026-11-01T08:00:00Z", updatedAt, publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: [...(this.leases[id] ? [this.leaseOf(id)] : []), ...(this.inNorwegian ? [{ locale: "nb", layer: null, actor: { kind: "user", id: anna.id, client: ADMIN_CLIENT }, name: anna.name, since: "2026-11-29T09:00:00Z", expiresAt: "2099-12-01T10:00:00Z" }] : [])] };
     return { id, type, locale: null, sys, fields: { ...fields } };
   }
 
@@ -139,7 +141,9 @@ class Shared {
       entry.changed[field] = entry.revision;
     }
     this.writes.push({ entry: id, by: who.name, set });
-    return { status: 200, body: { entry: this.read(id), draft: null, warnings: theirs ? [{ code: "leasedBy", path: null, message: `${lease.by.name} is editing this.` }] : [] } };
+    // (Only a read names the leases: a write's answer doesn't. It warns of one in another language too, for a shared field.)
+    const { sys, ...written } = this.read(id) as { sys: Fields };
+    return { status: 200, body: { entry: { ...written, sys: { ...sys, leases: null } }, draft: null, warnings: theirs || this.inNorwegian ? [{ code: "leasedBy", path: null, message: `${anna.name} is editing this.` }] : [] } };
   }
 
   /** A person's own connection to the host. */
@@ -173,6 +177,9 @@ class Shared {
     return new EditorSession(api, { entry: PAGE, locale: null, changeset: null }, entry, { delay: options.delay ?? 1e9, me: who.id, takenNote: "Typed after" });
   }
 }
+
+/** As `useLeased` says it: someone else has the lease on the form's own part. */
+const ownPart = (sys: Entry["sys"]) => (sys.leases ?? []).some((l) => l.locale === null && l.actor.id !== ingrid.id);
 
 describe("a session whose lease someone else took", () => {
   it("holds what is typed in the field it goes on in, puts it in the history once, and sends none of it", async () => {
@@ -679,6 +686,7 @@ describe("taking over while the other person's last words are on their way", () 
     const site = new Shared();
     await site.api(ingrid).call("drafts.lease", { entry: PAGE, locale: null, target: "shared" });
     const writer = await site.session(ingrid, { delay: 1000, ...options });
+    writer.othersHold = ownPart;
     writer.set("summary", "First.");
     await writer.flush();
     const { surface } = await open(site, "summary", undefined, anna);
@@ -808,7 +816,8 @@ describe("taking over while the other person's last words are on their way", () 
     await writer.flush();
     expect(inDraft(site)).toBe("First. Anna adds this.");
     expect(field.value).toBe("First. Anna adds this.");
-    expect(writer.conflictList()).toMatchObject([{ path: "summary", mine: "First. Ingrid offline." }]);
+    // Hers are still in her form, for her to choose.
+    expect([writer.unsaved, writer.valueAt("summary")]).toEqual([true, "First. Ingrid offline."]);
     writer.dispose();
   });
 
@@ -835,6 +844,45 @@ describe("taking over while the other person's last words are on their way", () 
 });
 
 describe("when the form writes", () => {
+  it("goes on saving beside a colleague in another language, and adds nothing to the history for them", async () => {
+    const site = new Shared();
+    site.inNorwegian = true;
+    const session = await site.session(ingrid, { delay: 1000 });
+    session.othersHold = ownPart;
+    session.set("heading", "Shared");
+    await session.flush();
+    await new Promise((r) => setTimeout(r, 50));
+    session.set("summary", "Typed after.");
+    expect(await session.saved()).toBe(true);
+    expect(site.writes.map((w) => w.set)).toEqual([{ heading: "Shared" }, { summary: "Typed after." }]);
+    await new Promise((r) => setTimeout(r, 50));
+    // Autosave isn't held back either.
+    session.set("summary", "Typed later.");
+    await vi.waitFor(() => expect(site.writes).toHaveLength(3), { timeout: 3000 });
+    expect(site.versions).toEqual([]);
+    session.dispose();
+  });
+
+  it.each([
+    ["leaving a field", (s: EditorSession) => s.flush()],
+    ["leaving the page", (s: EditorSession) => s.saved()],
+    ["hiding the tab", (s: EditorSession) => s.flushLeaving()],
+  ])("sends at once on %s, also while it leaves the draft to whoever took over", async (_, leave) => {
+    const site = new Shared();
+    await site.api(ingrid).call("drafts.lease", { entry: PAGE, locale: null, target: "shared" });
+    const session = await site.session(ingrid, { delay: 1000 });
+    session.othersHold = ownPart;
+    await site.takeOver();
+    session.set("heading", "Mine");
+    await session.flush();
+    await vi.waitFor(() => expect(site.versions).toHaveLength(1));
+    session.set("summary", "Last.");
+    await leave(session);
+    expect(site.writes.at(-1)?.set).toEqual({ summary: "Last." });
+    expect(session.unsaved).toBe(false);
+    session.dispose();
+  });
+
   it("[timing] sends the first words after a pause soon, and then no write for each key", async () => {
     const site = new Shared();
     const session = await site.session(ingrid, { delay: 200 });
