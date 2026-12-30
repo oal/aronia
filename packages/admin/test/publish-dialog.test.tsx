@@ -519,7 +519,7 @@ describe("a step that fails", () => {
     await tickTwo(dialog);
     await askFor(dialog);
     const made = await within(dialog).findByTestId("publish-request-made");
-    expect(made.textContent).toContain("Some of what you ticked is in the changeset Planning a spring garden and 1 more");
+    expect(made.textContent).toContain("Some of what you ticked is in the request Planning a spring garden and 1 more");
     expect(within(made).getByRole("link").getAttribute("href")).toBe(`/admin/changesets/${CS}`);
     expect(within(dialog).getByText("It stopped at Pruning roses.")).toBeTruthy();
     expect(within(dialog).queryByTestId("publish-back")).toBeNull();
@@ -541,11 +541,11 @@ describe("a step that fails", () => {
     fireEvent.click(within(dialog).getByTestId("publish-schedule-confirm"));
     expect((await within(dialog).findByTestId("publish-request-made")).textContent).toContain("but it isn't scheduled yet");
     fireEvent.click(await button(dialog, "Close"));
-    expect((await screen.findByTestId("toast")).textContent).toContain("Your work is in the changeset “Planning a spring garden and 1 more” now.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Your work is in the request “Planning a spring garden and 1 more” now.");
     expect(sessionStorage.getItem("aronia:working-in")).toBe(CS);
   });
 
-  it("a changeset that needs an approval the entries didn't: asks for it there, with what was made", async () => {
+  it("a request that needs an approval the entries didn't: asks for it there, with what was made", async () => {
     const fake = host({ first: (call) => (pathOf(call) === `/changesets/${CS}/schedule` ? problem(403, "refused", "approvalRequired", "It needs an approval.", "Ask for one.") : undefined) });
     const dialog = await open(fake);
     await tickTwo(dialog);
@@ -648,7 +648,7 @@ describe("asking for approval", () => {
 });
 
 describe("scheduling", () => {
-  it("names the weekday, moves what is ticked into a changeset and schedules it", async () => {
+  it("names the weekday, moves what is ticked into a request and schedules it", async () => {
     const fake = host();
     const dialog = await open(fake);
     await tickTwo(dialog);
@@ -835,7 +835,7 @@ describe("what goes out is what was shown", () => {
     expect((await screen.findByTestId("toast")).textContent).toContain("2 pages are published.");
   });
 
-  it.each(["ask", "schedule"])("a page moved right before it goes into a changeset stops that, with nothing made (%s)", async (how) => {
+  it.each(["ask", "schedule"])("a page moved right before it goes into a request stops that, with nothing made (%s)", async (how) => {
     const { fake, moveIt } = movable();
     const dialog = await open(fake);
     await tickTwo(dialog);
@@ -892,7 +892,7 @@ describe("what goes out is what was shown", () => {
     expect((await screen.findByTestId("toast")).textContent).toContain("The page is published.");
   });
 
-  it("names only the new page whose draft went into a changeset, and links that", async () => {
+  it("names only the new page whose draft went into a request, and links that", async () => {
     const same: string[] = [];
     const refused: { [entry: string]: Answer } = {};
     const drafts: { [entry: string]: Json[] } = {};
@@ -907,7 +907,7 @@ describe("what goes out is what was shown", () => {
     await press(dialog, "Publish 2 pages");
     expect((await within(dialog).findByTestId("publish-changed")).textContent).toMatch(/^Pruning roses changed after you ticked it/);
     const away = within(row(dialog, MINE)).getByTestId("publish-away");
-    expect(away.textContent).toContain("Its edits aren't in the shared draft any more. They are in Frost.");
+    expect(away.textContent).toContain("Its edits aren't in the draft any more. They are in Frost.");
     expect(within(away).getByRole("link", { name: "Frost" }).getAttribute("href")).toContain(`/changesets/${CS}`);
     expect(within(dialog).queryByTestId("publish-problems")).toBeNull();
     fireEvent.click(await box(dialog, "Pruning roses"));
@@ -944,8 +944,8 @@ describe("text that isn't saved", () => {
   });
 });
 
-describe("what isn't in the shared draft, and what belongs to no site", () => {
-  it("leaves out an entry whose draft moved into a changeset", async () => {
+describe("what isn't in the draft, and what belongs to no site", () => {
+  it("leaves out an entry whose draft moved into a request", async () => {
     const dialog = await open(host({ rows: rows.map((r) => (r.id === MINE ? { ...r, movedAway: true } : r)) }));
     await within(dialog).findByText("Ingrid Berg");
     expect(within(dialog).queryByText("Pruning roses")).toBeNull();
@@ -1023,7 +1023,7 @@ describe("an entry that needs another", () => {
     const fake = host({ rows: rows.map((r) => (r.id === MINE ? { ...r, movedAway: true } : r)), refused: { [HERE]: needing("parentNotLive", MINE) }, same: [MINE], drafts: { [MINE]: [inChangeset("en")] } });
     const dialog = await open(fake);
     const notice = await within(dialog).findByTestId("publish-needs");
-    await waitFor(() => expect(notice.textContent).toContain("What would put it there is in the changeset Spring launch, so publish that first."));
+    await waitFor(() => expect(notice.textContent).toContain("What would put it there is in the request Spring launch, so publish that first."));
     expect(within(notice).getByRole("link", { name: "Spring launch" }).getAttribute("href")).toBe(`/admin/changesets/${CS}`);
     expect(within(notice).queryByRole("button")).toBeNull();
   });
@@ -1040,7 +1040,7 @@ describe("an entry that needs another", () => {
     });
     const dialog = await open(fake);
     const notice = await within(dialog).findByTestId("publish-needs");
-    await waitFor(() => expect(notice.textContent).toContain("Pruning roses, which isn't on the site in English yet. What would put it there is in the changeset Spring launch, so publish that first."));
+    await waitFor(() => expect(notice.textContent).toContain("Pruning roses, which isn't on the site in English yet. What would put it there is in the request Spring launch, so publish that first."));
     expect(within(notice).getByRole("link", { name: "Pruning roses" }).getAttribute("href")).toContain(`changeset=${CS}`);
     expect(within(notice).queryByRole("button")).toBeNull();
   });

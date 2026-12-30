@@ -162,7 +162,7 @@ describe("what can't be read or is refused", () => {
   });
 
   it("shows a refused Send back in its dialog, and not when it opens again", async () => {
-    const fake = host({ answer: (_call, path) => (path.endsWith("/reject") ? problem(409, "conflict", "changesetNotOpen", "The changeset isn't under review any more.", "Read it again.") : undefined) });
+    const fake = host({ answer: (_call, path) => (path.endsWith("/reject") ? problem(409, "conflict", "changesetNotOpen", "The request isn't under review any more.", "Read it again.") : undefined) });
     renderAt(AT, fake);
     const press = async () => {
       await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("compare-reject").disabled).toBe(false));
@@ -207,7 +207,7 @@ describe("where the person is", () => {
 });
 
 describe("whether publishing needs an approval", () => {
-  it.each(["open", "in_review"])("isn't asked when a changeset opens (%s), but when the person goes for Publish", async (state) => {
+  it.each(["open", "in_review"])("isn't asked when a request opens (%s), but when the person goes for Publish", async (state) => {
     const fake = host({ state, answer: (_call, path) => (path.endsWith("/publish") ? problem(403, "refused", "approvalRequired", "This changeset needs an approval before it publishes.", "Request a review.") : undefined) });
     const asked = () => fake.calls.filter((c) => c.path.includes("/publish")).length;
     renderAt(AT, fake);

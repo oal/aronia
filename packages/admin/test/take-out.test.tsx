@@ -193,7 +193,7 @@ describe("taking an entry out of a scheduled changeset", () => {
     expect(within(dialog).getByTestId("edits-keep").textContent).toContain("under Carry on writing");
     expect(within(dialog).getByTestId("take-out-confirm").textContent).toBe("Take out of the schedule");
     fireEvent.click(within(dialog).getByTestId("edits-discard").querySelector("input")!);
-    expect(within(dialog).getByTestId("take-out-steps").textContent).toContain("in this changeset are thrown away");
+    expect(within(dialog).getByTestId("take-out-steps").textContent).toContain("in this request are thrown away");
     const confirm = within(dialog).getByTestId("take-out-confirm");
     expect(confirm.textContent).toBe("Take out and throw away");
     expect(await axeViolations()).toEqual([]);
@@ -247,7 +247,7 @@ describe("taking an entry out of a scheduled changeset", () => {
     });
     const dialog = await start(host);
     fireEvent.click(await within(dialog).findByTestId("take-out-go-on"));
-    expect((await within(dialog).findByTestId("wider-readers")).textContent).toBe("In the changeset only signed-in visitors can read this. In the shared draft anyone can, once it is published. The restriction comes from Opening hours.");
+    expect((await within(dialog).findByTestId("wider-readers")).textContent).toBe("In the request only signed-in visitors can read this. In the draft anyone can, once it is published. The restriction comes from Opening hours.");
     expect(writes(host)).toEqual(["unschedule"]);
     fireEvent.click(within(dialog).getByTestId("take-out-go-on"));
     await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
@@ -264,11 +264,11 @@ describe("taking an entry out of a scheduled changeset", () => {
       return { status: 200, headers: { "aronia-confirm-token": token }, body: { ...viewOf({ ...w, entries: w.entries.slice(1) }), warnings: [{ code: "widerReaders", path: null, message: "More may read it.", readers: { in: "changeset", before: [["members"]], after, restrictedBy: [] } }] } };
     });
     const dialog = await start(host);
-    expect((await within(dialog).findByTestId("wider-readers")).textContent).toContain("In the shared draft signed-in visitors can");
+    expect((await within(dialog).findByTestId("wider-readers")).textContent).toContain("In the draft signed-in visitors can");
     // Someone makes the page above public while the question stands.
     after = [];
     fireEvent.click(within(dialog).getByTestId("take-out-go-on"));
-    await waitFor(() => expect(within(dialog).queryByTestId("wider-readers")?.textContent).toContain("In the shared draft anyone can"));
+    await waitFor(() => expect(within(dialog).queryByTestId("wider-readers")?.textContent).toContain("In the draft anyone can"));
     expect(writes(host)).toEqual(["unschedule"]);
     fireEvent.click(within(dialog).getByTestId("take-out-go-on"));
     await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
@@ -284,7 +284,7 @@ describe("taking an entry out of a scheduled changeset", () => {
     const w = world({ usedBy: [E3] });
     const host = hostOf(w);
     dialog = await open(host, "Bulbs for autumn");
-    expect((await within(dialog).findByTestId("edits-discard")).textContent).toContain("Opening hours in the changeset refers to it");
+    expect((await within(dialog).findByTestId("edits-discard")).textContent).toContain("Opening hours in the request refers to it");
     expect(within(dialog).getByTestId("edits-discard").querySelector("input")!.disabled).toBe(true);
     fireEvent.click(within(dialog).getByTestId("take-out-confirm"));
     await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
@@ -382,12 +382,12 @@ describe("taking an entry out of a scheduled changeset", () => {
     });
     const dialog = await start(host);
     expect((await within(dialog).findByTestId("take-out-stopped")).textContent).toContain("still in it");
-    expect(dialog.textContent).toContain("Someone changed the changeset meanwhile");
+    expect(dialog.textContent).toContain("Someone changed the request meanwhile");
     expect(writes(host)).toEqual(["unschedule"]);
     expect(within(dialog).queryByTestId("take-out-back")).toBeNull();
     expect(within(dialog).queryByTestId("take-out-go-on")).toBeNull();
     fireEvent.click(within(dialog).getByTestId("take-out-leave"));
-    expect(await screen.findByText("The changeset is not scheduled")).toBeTruthy();
+    expect(await screen.findByText("The request is not scheduled")).toBeTruthy();
   });
 
   it("asks before it takes along what someone is writing in the entry", async () => {
@@ -395,7 +395,7 @@ describe("taking an entry out of a scheduled changeset", () => {
     const host = hostOf(w);
     const dialog = await start(host);
     await within(dialog).findByText("Nora is editing it.");
-    expect(dialog.textContent).toContain("goes along to the shared draft");
+    expect(dialog.textContent).toContain("goes along to the draft");
     expect(writes(host)).toEqual(["unschedule"]);
     fireEvent.click(within(dialog).getByTestId("take-out-go-on"));
     await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
@@ -446,11 +446,11 @@ describe("taking an entry out of a scheduled changeset", () => {
     const off = ["open", "in_review", "approved"].includes(w.state);
     expect(words.includes("is not scheduled now")).toBe(off);
     expect(words.includes("is off its schedule and won't be published")).toBe(off);
-    expect(words.includes("The changeset is scheduled")).toBe(w.state === "scheduled");
+    expect(words.includes("The request is scheduled")).toBe(w.state === "scheduled");
     if (!off && w.state !== "scheduled") return;
     const still = w.entries.some((e) => e.id === E1);
     expect(words.includes("is out of it")).toBe(!still);
-    if (off) expect(words).toContain(still ? "The entry is still in the changeset" : "The entry is out, and the rest is not scheduled");
+    if (off) expect(words).toContain(still ? "The entry is still in the request" : "The entry is out, and the rest is not scheduled");
     expect(/is (still )?in it/.test(words)).toBe(still);
   }
 
@@ -463,7 +463,7 @@ describe("taking an entry out of a scheduled changeset", () => {
     if (unread) {
       const unknown = await within(dialog).findByTestId("take-out-unknown");
       expect(unknown.textContent).toContain("isn't known");
-      for (const state of ["is not scheduled now", "won't be published", "is out of it", "is still in", "The changeset is scheduled"]) expect(dialog.textContent).not.toContain(state);
+      for (const state of ["is not scheduled now", "won't be published", "is out of it", "is still in", "The request is scheduled"]) expect(dialog.textContent).not.toContain(state);
       expect(within(dialog).queryByTestId("take-out-go-on")).toBeNull();
       broken.down = false;
       fireEvent.click(within(dialog).getByTestId("take-out-read"));
@@ -504,7 +504,7 @@ describe("taking an entry out of a scheduled changeset", () => {
     await within(dialog).findByTestId("take-out-stopped");
     expect(writes(host)).toEqual(after === "the check" ? [] : STEPS.slice(0, STEPS.indexOf(after as Step) + 1));
     saysWhatIs(dialog, w);
-    expect(dialog.textContent).toContain("Someone changed the changeset meanwhile");
+    expect(dialog.textContent).toContain("Someone changed the request meanwhile");
     for (const id of ["take-out-go-on", "take-out-back", "take-out-ask", "take-out-time"]) expect(within(dialog).queryByTestId(id)).toBeNull();
   });
 
@@ -518,12 +518,12 @@ describe("taking an entry out of a scheduled changeset", () => {
     const dialog = await start(host);
     await within(dialog).findByTestId("take-out-stopped");
     saysWhatIs(dialog, w);
-    expect(dialog.textContent).toContain("Someone changed the changeset meanwhile");
+    expect(dialog.textContent).toContain("Someone changed the request meanwhile");
     expect(w.entries).toHaveLength(3);
     expect(within(dialog).queryByTestId("take-out-go-on")).toBeNull();
   });
 
-  it("names no state of a changeset it can't read before the first step, and leaves none on the review", async () => {
+  it("names no state of a request it can't read before the first step, and leaves none on the review", async () => {
     const w = world();
     let off = false;
     const host = hostOf(w, (step) => (off && step === "get" ? problem(503, "unavailable", "unavailable", "Not now.", "Try again.") : undefined));
@@ -536,7 +536,7 @@ describe("taking an entry out of a scheduled changeset", () => {
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("take-out-leave"));
     await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
-    expect(screen.queryByText("The changeset is not scheduled")).toBeNull();
+    expect(screen.queryByText("The request is not scheduled")).toBeNull();
     expect(writes(host)).toEqual([]);
   });
 
@@ -562,10 +562,10 @@ describe("taking an entry out of a scheduled changeset", () => {
     const host = hostOf(w, (step) => (step === "schedule" ? refused(422, "blocked", "No.") : undefined));
     const dialog = await start(host);
     fireEvent.click(await within(dialog).findByTestId("take-out-leave"));
-    expect(await screen.findByText("The changeset is not scheduled")).toBeTruthy();
+    expect(await screen.findByText("The request is not scheduled")).toBeTruthy();
     colleague["schedules it for another time"](w);
     act(() => void window.dispatchEvent(new Event("visibilitychange")));
-    await waitFor(() => expect(screen.queryByText("The changeset is not scheduled")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("The request is not scheduled")).toBeNull());
     expect((await screen.findByTestId("review-says")).textContent).toContain("Publishes");
   });
 

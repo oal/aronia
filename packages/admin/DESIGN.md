@@ -660,6 +660,8 @@ the publish dialog is done: that it is live, or which changeset the work went to
   focal point and the preview's scale do), read by rules in `styles.css`.
 - **Do** take every word from `src/i18n/en.ts` and `nb.ts` and lay out for Norwegian, which runs longer: let labels
   wrap or ellipsize, never fix widths to English.
+- **Do** write request (forespørsel) for a changeset and draft (utkast) for the shared draft. What is in a request is its
+  edits, never a draft, and Draft is never an entry's status (Not published).
 - **Do** give every new component stories in a `*.stories.tsx` in its own folder (every variant and state, long
   Norwegian text); `test/story-coverage.test.ts` fails otherwise, and the `test/stories*.test.tsx` files run axe on each story
   in English/light and Norwegian/dark.

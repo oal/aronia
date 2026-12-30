@@ -4,7 +4,7 @@ import { Button, Notice } from "./ui.js";
 const meta = {
   title: "Building blocks/Notice",
   component: Notice,
-  args: { tone: "info", title: "Edits go to the shared draft", children: <p>Everyone's edits meet here until they publish.</p> },
+  args: { tone: "info", title: "Edits go to the draft", children: <p>Everyone's edits meet here until they publish.</p> },
   argTypes: { tone: { control: "inline-radio", options: ["info", "success", "warning", "danger"] }, role: { control: "inline-radio", options: [undefined, "status", "alert"] } },
 } satisfies Meta<typeof Notice>;
 
