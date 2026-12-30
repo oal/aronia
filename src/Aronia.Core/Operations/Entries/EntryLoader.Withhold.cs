@@ -137,13 +137,17 @@ internal static partial class EntryLoader
 
         EntrySummary Summary(EntrySummary summary)
         {
-            if (summary.Fields is not { } fields || Hidden(summary.Type) is not { } hidden)
+            var result = summary with { PublishUntilFailed = StoredProblem(summary.PublishUntilFailed) };
+            if (result.Fields is not { } fields || Hidden(result.Type) is not { } hidden)
             {
-                return summary with { PublishUntilFailed = StoredProblem(summary.PublishUntilFailed) };
+                return result;
             }
             var shown = (JsonObject)fields.DeepClone();
-            TakeOut(shown, schema.FindType(summary.Type), hidden);
-            return summary with { PublishUntilFailed = StoredProblem(summary.PublishUntilFailed), Fields = shown };
+            if (TakeOut(shown, schema.FindType(result.Type), hidden) is { } taken)
+            {
+                result = result with { Withheld = result.Withheld is null ? taken : [.. result.Withheld.Union(taken)] };
+            }
+            return result with { Fields = shown };
         }
 
         RedirectItem Redirect(RedirectItem redirect) => redirect with { Entry = redirect.Entry is { } entry ? Summary(entry) : null };

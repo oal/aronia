@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:9e41b95078ba7ee3826487d461cb8854b8fef823bcb2d227b5ad20608b84d484"
+    "x-aronia-catalog-hash": "sha256:e0cde0b0e978420d3ebb4a1c4cbfa106b14fee8eabdc17b02560f7932b6a8572"
   },
   "servers": [
     {
@@ -30515,6 +30515,15 @@
                     "object",
                     "null"
                   ]
+                },
+                "withheld": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
@@ -35622,6 +35631,15 @@
                         "object",
                         "null"
                       ]
+                    },
+                    "withheld": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -40154,6 +40172,15 @@
                         "object",
                         "null"
                       ]
+                    },
+                    "withheld": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -43456,6 +43483,15 @@
                             "object",
                             "null"
                           ]
+                        },
+                        "withheld": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -43754,6 +43790,9 @@
                             "object",
                             "null"
                           ]
+                        },
+                        "withheld": {
+                          "$ref": "#/components/schemas/RedirectsCheckResult/properties/steps/items/properties/redirect/properties/entry/properties/withheld"
                         }
                       },
                       "required": [
@@ -44335,6 +44374,15 @@
                         "object",
                         "null"
                       ]
+                    },
+                    "withheld": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [

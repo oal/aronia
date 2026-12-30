@@ -3283,6 +3283,7 @@ export interface EntriesFindResult {
     publishUntilLocale?: string | null;
     publishUntilFailed?: { [key: string]: JsonValue } | null;
     fields?: { [key: string]: JsonValue } | null;
+    withheld?: string[] | null;
   })[];
   next: string | null;
 }
@@ -4223,6 +4224,7 @@ export interface EntriesSearchResult {
       publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       fields?: { [key: string]: JsonValue } | null;
+      withheld?: string[] | null;
     };
     matchedLocale: string;
     drafted: boolean;
@@ -5057,6 +5059,7 @@ export interface EntriesWhereUsedResult {
       publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       fields?: { [key: string]: JsonValue } | null;
+      withheld?: string[] | null;
     } | null;
   })[];
   next: string | null;
@@ -5764,6 +5767,7 @@ export interface RedirectsCheckResult {
         publishUntilLocale?: string | null;
         publishUntilFailed?: { [key: string]: JsonValue } | null;
         fields?: { [key: string]: JsonValue } | null;
+        withheld?: string[] | null;
       } | null;
       movedAt?: string | null;
       expiresAt?: string | null;
@@ -5848,6 +5852,7 @@ export interface RedirectsCheckResult {
         publishUntilLocale?: string | null;
         publishUntilFailed?: { [key: string]: JsonValue } | null;
         fields?: { [key: string]: JsonValue } | null;
+        withheld?: string[] | null;
       } | null;
       rights?: {
         variant: string[];
@@ -5945,6 +5950,7 @@ export interface RedirectsListResult {
       publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       fields?: { [key: string]: JsonValue } | null;
+      withheld?: string[] | null;
     } | null;
     rights?: {
       variant: string[];

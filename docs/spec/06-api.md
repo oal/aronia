@@ -1191,13 +1191,16 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   supported here). A key none of the asked types has (all entry types without `type`) is `badSelect`; a key only some
   have is absent from the others' `fields`. Each summary then carries `fields` with exactly the values `entries.get`
   returns for that entry in the summary's `locale`, with the same `changeset` and actor: draft over published,
-  references as stubs, computed and retired fields, field rights, personal data and nulls included. Without `select`
-  there is no `fields`. All of a page's entries and reference stubs are read in bulk, in a number of reads that doesn't
-  grow with the page. A page's selected fields are bounded at 4 000 000 characters of JSON: the entry that passes it is
-  the page's last, at least one entry is always returned, and `next` continues after the last entry given, so every sort
-  walks each entry once. `select` with `deleted` or `status: deleted` is `usage`/`badInput`, since `entries.get` doesn't
-  read deleted entries either. The CLI's `aronia find --select` and MCP's `find_entries` (`select`, with long rich text
-  shortened as `get_entry` does) pass it to this operation.
+  references as stubs, computed and retired fields, field rights, personal data and nulls included. Selected personal-data
+  fields left out for the actor are named in `withheld`, only for the selected keys, as `entries.get` names them. Without
+  `select` there is no `fields` or `withheld`. All of a page's entries and reference stubs are read in bulk, in a number
+  of reads that doesn't grow with the page. A page loads only the leading entries whose stored drafts in the layers read
+  and published versions fit 4 000 000 characters of JSON, always at least one, and ends there with `next`. The selected
+  fields of a page are bounded at 4 000 000 characters of JSON too: the entry that passes it is the page's last, at
+  least one entry is always returned, and `next` continues after the last entry given, so every sort walks each entry
+  once. `select` with `deleted` or `status: deleted` is `usage`/`badInput`, since `entries.get` doesn't read deleted
+  entries either. The CLI's `aronia find --select` and MCP's `find_entries` (`select`, with long rich text shortened as
+  `get_entry` does) pass it to this operation.
 - **Cost.** One statement finds a page (filters, sort and keyset position in SQL, with the schema facts it needs passed
   in: which types have variants, the blob fields' keys, each site's default locale); the page's entries and canonical
   routes are then read in bulk (`GetEntryInputsAsync`, one routes read) and summarised without further reads: no query

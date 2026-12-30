@@ -318,6 +318,14 @@ public interface IContentStore
     ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken, IReadOnlyCollection<string>? onlyKeys = null);
 
     /// <summary>
+    /// How much stored JSON loading these entries for a read would take (as <see cref="GetEntryInputsAsync"/> reads
+    /// them): each entry's drafts in the shared layer and in <paramref name="changeset"/>, and the versions its parts
+    /// publish (each part's published version, or its last published version when it is not published now). One statement
+    /// on each store. Missing ids are left out.
+    /// </summary>
+    ValueTask<IReadOnlyDictionary<Guid, long>> GetEntrySizesAsync(IReadOnlyCollection<Guid> ids, Guid? changeset, CancellationToken cancellationToken);
+
+    /// <summary>
     /// What publishing reads about the entries it writes (<see cref="PublishInputs"/>), in one round trip: checkpoints and
     /// layer publish numbers are the layer's (<paramref name="layer"/>, null for the shared drafts), placements those of
     /// <paramref name="placements"/>, and the sibling keys <paramref name="siblings"/> ask about among the placements of

@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Net;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
+using Aronia.Assistant;
 using Aronia.Content;
 using Aronia.Operations;
 using Aronia.Operations.Entries;
@@ -195,19 +198,36 @@ public sealed class FindEntriesSelectTests
         Assert.False(authorItem.Fields!.ContainsKey("email"));
         Assert.False(authorItem.Fields.ContainsKey("emailLine"));
         Assert.True(authorItem.Fields.ContainsKey("nickname"));
+        Assert.Equal(["email", "emailLine"], authorItem.Withheld);
         var selected = await host.Executor.ExecuteAsync(new FindEntries { Type = ["author"], Select = "email,emailLine,nickname", Limit = 100 }, new ExecutionOptions(withholding), Ct);
-        Assert.Equal(["nickname"], selected.Items.Single().Fields!.Select(p => p.Key));
+        var selectedAuthor = selected.Items.Single();
+        Assert.Equal(["nickname"], selectedAuthor.Fields!.Select(p => p.Key));
+        Assert.Equal(["email", "emailLine"], selectedAuthor.Withheld);
+        var plainSelected = await host.Executor.ExecuteAsync(new FindEntries { Type = ["author"], Select = "email,nickname", Limit = 100 }, new ExecutionOptions(withholding), Ct);
+        Assert.Equal(["nickname"], plainSelected.Items.Single().Fields!.Select(p => p.Key));
+        Assert.Equal(["email"], plainSelected.Items.Single().Withheld);
+        var nameOnly = await host.Executor.ExecuteAsync(new FindEntries { Type = ["author"], Select = "name", Limit = 100 }, new ExecutionOptions(withholding), Ct);
+        Assert.Null(nameOnly.Items.Single().Withheld);
         // Compare only what was selected in each case: entries.get gives the whole view.
         foreach (var item in found.Items)
         {
             var view = await GetAsync(host, item, null, withholding);
+            Assert.Equal(view.Withheld ?? [], item.Withheld ?? []);
             foreach (var (key, value) in item.Fields!)
             {
                 Assert.True(JsonNode.DeepEquals(view.Fields[key], value), $"{key} of {item.Id}: find {value?.ToJsonString() ?? "null"}, get {view.Fields[key]?.ToJsonString() ?? "null"}");
             }
         }
+        // The assistant's find_entries tool carries the same withheld names for the selected fields.
+        var assistant = host.Actor with { WithholdsPersonalData = true, Agent = true, Assistant = true };
+        var tools = new AssistantTools(host.Executor, Microsoft.Extensions.Logging.Abstractions.NullLogger<AssistantTools>.Instance, host.Clock);
+        var outcome = Assert.IsType<ToolOutcome.Done>(await tools.RunAsync(assistant, "find_entries",
+            new JsonObject { ["type"] = new JsonArray("author"), ["select"] = "email,nickname,name", ["limit"] = 100 }, null, Ct));
+        var assistantItem = outcome.Data["items"]![0]!;
+        Assert.Equal(["name", "nickname"], assistantItem["fields"]!.AsObject().Select(p => p.Key));
+        Assert.Equal(["email"], assistantItem["withheld"]!.AsArray().Select(p => (string?)p));
         // A direct check of the executor's withholding over a select result (an actor that reads no content can't run entries.find).
-        var list = await host.Executor.ExecuteAsync(new FindEntries { Type = ["author"], Select = "*", Limit = 100 }, new ExecutionOptions(host.Actor), Ct);
+        var list = await host.Executor.ExecuteAsync(new FindEntries { Type = ["author"], Select = "email,name", Limit = 100 }, new ExecutionOptions(host.Actor), Ct);
         Assert.Contains("kari@example.org", list.Items.Single().Fields!.ToJsonString(), StringComparison.Ordinal);
         var writing = host.Actor with
         {
@@ -216,6 +236,7 @@ public sealed class FindEntriesSelectTests
         var schema = host.Services.GetRequiredService<Aronia.Schema.SchemaRegistry>().Schema;
         var withheld = Assert.IsType<EntryList>(EntryLoader.Withhold(writing, schema, list));
         Assert.DoesNotContain(withheld.Items.Single().Fields!, f => f.Value is not null);
+        Assert.Equal(["name", "email"], withheld.Items.Single().Withheld);
         Assert.DoesNotContain("kari@example.org", withheld.Items.Single().Fields!.ToJsonString(), StringComparison.Ordinal);
     }
 
@@ -358,6 +379,104 @@ public sealed class FindEntriesSelectTests
         Assert.Equal("Long", (string?)shaped["items"]![0]!["fields"]!["heading"]);
         Assert.True((bool?)shaped["items"]![0]!["fields"]!["body"]!["$truncated"]);
         Assert.DoesNotContain(longText, shaped.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>Records the ids FindEntries loads with GetEntryInputsAsync and how often it read sizes.</summary>
+    private class SeenLoads : DispatchProxy
+    {
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Session>k__BackingField")]
+        private static extern ref IStorageSession SessionOf(OperationContext ctx);
+
+        private object _inner = null!;
+        private IContentStore? _content;
+        public List<Guid> Loaded { get; } = [];
+        public int SizeReads { get; private set; }
+
+        public static SeenLoads Of(OperationContext ctx)
+        {
+            ref var session = ref SessionOf(ctx);
+            var content = Create<IContentStore, SeenLoads>();
+            var seen = (SeenLoads)(object)content;
+            seen._inner = session.Content;
+            var proxy = Create<IStorageSession, SeenLoads>();
+            (((SeenLoads)(object)proxy)._inner, ((SeenLoads)(object)proxy)._content) = (session, content);
+            session = proxy;
+            return seen;
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (_content is not null && targetMethod!.Name == "get_Content")
+            {
+                return _content;
+            }
+            if (targetMethod!.Name == nameof(IContentStore.GetEntrySizesAsync))
+            {
+                SizeReads++;
+            }
+            if (targetMethod.Name == nameof(IContentStore.GetEntryInputsAsync))
+            {
+                Loaded.AddRange((IReadOnlyCollection<Guid>)args![0]!);
+            }
+            return targetMethod.Invoke(_inner, BindingFlags.DoNotWrapExceptions, null, args, null);
+        }
+    }
+
+    [Fact]
+    public async Task A_page_of_large_entries_ends_early_for_a_small_selected_field_and_loads_only_what_fits()
+    {
+        await using var host = await Hosts.StartAsync();
+        var text = new string('a', 1_500_000);
+        for (var i = 0; i < 5; i++)
+        {
+            await Entries.CreateAsync(host, new JsonObject
+            {
+                ["type"] = "author",
+                ["fields"] = new JsonObject { ["name"] = $"A{i}", ["bio"] = text },
+            });
+        }
+        var expected = (await host.Executor.ExecuteAsync(new FindEntries { Type = ["author"], Limit = 100 }, new ExecutionOptions(host.Actor), Ct))
+            .Items.Select(i => i.Id).ToList();
+        Assert.Equal(5, expected.Count);
+
+        // With select on a small field, a page still loads only the leading entries within the budget (two of 1.5 MB each).
+        var recorded = new List<Guid>();
+        var sizeReads = 0;
+        var page = default(EntryList);
+        var operation = host.Services.GetRequiredService<OperationCatalog>().Get(typeof(FindEntries));
+        await host.Executor.RunInTransactionAsync(operation, host.Actor,
+            new FindEntries { Type = ["author"], Select = "name", Limit = 100 }, async (ctx, ct) =>
+            {
+                var seen = SeenLoads.Of(ctx);
+                page = await operation.Invoke(host.Services, new FindEntries { Type = ["author"], Select = "name", Limit = 100 }, ctx, ct) as EntryList
+                    ?? throw new InvalidOperationException("expected an EntryList");
+                recorded = seen.Loaded;
+                sizeReads = seen.SizeReads;
+            }, Ct);
+        Assert.Equal(1, sizeReads);
+        Assert.InRange(page!.Items.Count, 1, 3);
+        Assert.Equal(page.Items.Select(i => i.Id), recorded);
+        Assert.NotNull(page.Next);
+        Assert.All(page.Items, item =>
+        {
+            Assert.Equal(["name"], item.Fields!.Select(p => p.Key));
+            Assert.Null(item.Withheld);
+        });
+
+        // Walking every page gives every entry once, in the unbounded order.
+        var walked = new List<Guid>();
+        string? cursor = null;
+        do
+        {
+            var next = await host.Executor.ExecuteAsync(new FindEntries { Type = ["author"], Select = "name", Limit = 100, Cursor = cursor },
+                new ExecutionOptions(host.Actor), Ct);
+            Assert.NotEmpty(next.Items);
+            walked.AddRange(next.Items.Select(i => i.Id));
+            cursor = next.Next;
+        }
+        while (cursor is not null);
+        Assert.Equal(expected, walked);
+        Assert.Equal(5, walked.Distinct().Count());
     }
 
     private static async Task<long> CountRoundTripsAsync(AroniaTestHost host, Func<Task> action)
