@@ -589,9 +589,9 @@ internal static class PlanMerge
         var creates = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
         var setForOriginal = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
         var originalOf = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
-        mapper = new PlanValueMapper(
-            export.Schema, folder, display, links, images.Values, images.ValueLocales, images.IdsByNode, export.ReferenceNodes, images.FileShas, IdOfKey, keyOf, connection, sharedTextFiles, files);
-        images.Attach(export, mapper);
+        mapper = new PlanValueMapper(new PlanValueMapper.Context(
+            export.Schema, folder, display, links, images.SnapshotReferences(), export.ReferenceNodes, IdOfKey, keyOf, connection, sharedTextFiles, files));
+        var imageContext = new PlanImages.Context(export, mapper, rules);
 
         // --- Step shells and their final order (docs/spec/08-agents.md#plans): every step keeps its place before any
         // value is merged. The only step that moves is a set step about an image only $asset values make, standing
@@ -846,9 +846,9 @@ internal static class PlanMerge
         }
         PlanOrder.PositionSynthetics(sequence, units.Values);
 
-        async Task MergeUnitAsync(PlanShells.Unit unit, IReadOnlyList<JsonObject> steps)
+        async Task MergeUnitAsync(PlanShells.Unit unit, PlanImages.WriterState imageWriters)
         {
-            var occurrences = await images.WritersAsync(unit.Id, steps).ConfigureAwait(false);
+            var occurrences = imageWriters.Of(unit.Id);
             var ordered = occurrences.Select(o => (o.Step, o.Writer)).ToList();
             var hostCreate = unit.HostCreateStep;
             var orderedVisibility = occurrences
@@ -938,7 +938,7 @@ internal static class PlanMerge
                 var rawKey = blobWriter?.RawKey
                     ?? unitRules.FirstWholeKey(unitType, unit.CreateFields.Select(p => p.Key), blobField)?.RawKey ?? "blob";
                 var planBlob = targetWriter.Target[rawKey];
-                var mergedBlob = await images.MergeBlobNodeAsync(unit.Id, read, blobField, storedBlob, planBlob).ConfigureAwait(false);
+                var mergedBlob = await images.MergeBlobNodeAsync(unit.Id, read, blobField, storedBlob, planBlob, imageContext).ConfigureAwait(false);
                 if (!ReferenceEquals(planBlob, mergedBlob))
                 {
                     targetWriter.Target[rawKey] = mergedBlob;
@@ -991,10 +991,11 @@ internal static class PlanMerge
             }
         }
         var shellSteps = sequence.SelectMany(item => item is string id ? (IEnumerable<JsonObject>)[creates[id]] : [(JsonObject)item]).ToList();
-        images.InvalidateWriters();
+        PlanImages.WriterState? shellWriters = null;
+        async Task<PlanImages.WriterState> ShellWritersAsync() => shellWriters ??= await images.BuildWritersAsync(shellSteps).ConfigureAwait(false);
         foreach (var id in export.Order)
         {
-            await MergeUnitAsync(units[id], shellSteps).ConfigureAwait(false);
+            await MergeUnitAsync(units[id], await ShellWritersAsync().ConfigureAwait(false)).ConfigureAwait(false);
         }
         foreach (var unit in units.Values)
         {
@@ -1024,7 +1025,6 @@ internal static class PlanMerge
         {
             Working(item);
         }
-        images.InvalidateWriters();
         JsonObject StepOf(JsonObject step) => replaced.GetValueOrDefault(step) ?? step;
         List<JsonObject> Projected() => sequence.SelectMany(item => item is string id ? (IEnumerable<JsonObject>)[creates[id]] : [StepOf((JsonObject)item)]).ToList();
 
@@ -1242,13 +1242,12 @@ internal static class PlanMerge
             }
             var present = currentSteps.ToHashSet(ReferenceEqualityComparer.Instance);
 
-            images.InvalidateWriters();
+            var oldWriters = await images.BuildWritersAsync(steps).ConfigureAwait(false);
             var oldOccurrences = new Dictionary<string, List<PlanImages.Occurrence>>(StringComparer.OrdinalIgnoreCase);
             foreach (var asset in candidates)
             {
-                oldOccurrences[asset] = [.. await images.WritersAsync(asset, steps).ConfigureAwait(false)];
+                oldOccurrences[asset] = [.. oldWriters.Of(asset)];
             }
-            images.InvalidateWriters();
 
             PlanWriters TypesFor(string asset)
             {
@@ -1360,21 +1359,29 @@ internal static class PlanMerge
 
         // Images the host has and the export covers whose fields or blob the plan's writers cannot say need a step of
         // their own. The decision is made before any image value is merged, on the order the steps will have.
+        PlanImages.WriterState? needWriters = null;
         foreach (var asset in images.Values.Keys.ToList())
         {
-            if (!converted.Contains(asset) && images.Reads.ContainsKey(asset) && await images.NeedsOwnStepAsync(asset, Projected()).ConfigureAwait(false))
+            if (!converted.Contains(asset) && images.Reads.ContainsKey(asset))
             {
-                await ConvertAssetAsync(asset, rewriteReferences: true).ConfigureAwait(false);
+                var stepsNow = Projected();
+                needWriters ??= await images.BuildWritersAsync(stepsNow).ConfigureAwait(false);
+                if (await images.NeedsOwnStepAsync(asset, needWriters, imageContext).ConfigureAwait(false))
+                {
+                    await ConvertAssetAsync(asset, rewriteReferences: true, needWriters).ConfigureAwait(false);
+                    needWriters = null;
+                }
             }
         }
 
-        async Task ConvertAssetAsync(string asset, bool rewriteReferences)
+        async Task ConvertAssetAsync(string asset, bool rewriteReferences, PlanImages.WriterState? writers = null)
         {
             if (!converted.Add(asset))
             {
                 return;
             }
-            var own = await images.OwnEntryAsync(asset, Projected(), publishedAt).ConfigureAwait(false);
+            var ownWriters = writers ?? await images.BuildWritersAsync(Projected()).ConfigureAwait(false);
+            var own = await images.OwnEntryAsync(asset, ownWriters, imageContext, publishedAt).ConfigureAwait(false);
             images.Forget(asset);
             var entry = own.Entry;
             export.Entries[asset] = entry;
@@ -1411,10 +1418,9 @@ internal static class PlanMerge
             }
             if (rewriteReferences)
             {
-                await images.RewriteAssetUsesAsync(Projected(), asset, key).ConfigureAwait(false);
-                images.InvalidateWriters();
+                // Replacing asset nodes stales held writer state; no state outlives this conversion.
+                _ = await images.RewriteAssetUsesAsync(Projected(), asset, key).ConfigureAwait(false);
             }
-            images.InvalidateWriters();
             InvalidateStepReferences();
         }
 
@@ -1513,13 +1519,14 @@ internal static class PlanMerge
         // The final order of all steps is the one writers are listed in. A converted image's own steps are merged now,
         // then every image value, its fields, blob and visibility, once on that order: the last writer gets the site's
         // value and the others stay.
-        images.InvalidateWriters();
         var projectedFinal = Projected();
+        PlanImages.WriterState? finalWriters = null;
+        async Task<PlanImages.WriterState> FinalWritersAsync() => finalWriters ??= await images.BuildWritersAsync(projectedFinal).ConfigureAwait(false);
         foreach (var asset in converted)
         {
             if (units.TryGetValue(asset, out var unit))
             {
-                await MergeUnitAsync(unit, projectedFinal).ConfigureAwait(false);
+                await MergeUnitAsync(unit, await FinalWritersAsync().ConfigureAwait(false)).ConfigureAwait(false);
                 unit.Synthetics.RemoveAll(synthetic =>
                 {
                     if (synthetic.Fields.Count > 0)
@@ -1537,7 +1544,11 @@ internal static class PlanMerge
             {
                 continue;
             }
-            await images.MergeAsync(asset, projectedFinal, publishedAt).ConfigureAwait(false);
+            var writersNow = finalWriters ??= await images.BuildWritersAsync(projectedFinal).ConfigureAwait(false);
+            if (await images.MergeAsync(asset, projectedFinal, writersNow, imageContext, publishedAt).ConfigureAwait(false))
+            {
+                finalWriters = null;
+            }
         }
 
         // Each step with the original step it stands for: an entry's create step and its set steps by locale.

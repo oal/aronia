@@ -59,9 +59,16 @@ public sealed class PlanValuesTests
     }
 
     /// <summary>What the export writes for a plan's value when the host has <paramref name="stored"/>.</summary>
-    private static JsonNode? Exported(string stored, string before, ManifestField field) =>
-        new PlanValueMapper(Schema, "/plan", "plan.yaml", new PlanLinks(_ => Guid.Empty, _ => null), [], new Dictionary<JsonObject, string?>(), [], [], [],
-            key => key, [], connection: null!, []).MapField(JsonNode.Parse(stored), JsonNode.Parse(before), beforePresent: true, field, "/steps/0");
+    private static JsonNode? Exported(string stored, string before, ManifestField field)
+    {
+        var references = new PlanImages.References(
+            new Dictionary<string, IReadOnlyList<JsonObject>>(), new Dictionary<JsonObject, IReadOnlyList<string>>(),
+            new Dictionary<JsonObject, string?>(), new Dictionary<string, IReadOnlyList<string>>());
+        var mapper = new PlanValueMapper(new PlanValueMapper.Context(
+            Schema, "/plan", "plan.yaml", new PlanLinks(_ => Guid.Empty, _ => null), references, new HashSet<JsonNode>(),
+            key => key, new Dictionary<string, string>(), Connection: null!, new HashSet<string>()));
+        return mapper.MapField(JsonNode.Parse(stored), JsonNode.Parse(before), beforePresent: true, field, "/steps/0");
+    }
 
     [Theory]
     [InlineData("paragraph", true)]
