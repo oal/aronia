@@ -210,7 +210,7 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
         ids.Count == 0 ? [] : await WriteListAsync(
             """
             UPDATE forms_submissions SET handled_by = $4, handled_at = $3
-            WHERE site_id = $1 AND form_id = $2 AND id IN (SELECT value FROM json_each($6)) AND delete_at > $5
+            WHERE +site_id = $1 AND +form_id = $2 AND id IN (SELECT value FROM json_each($6)) AND delete_at > $5
               AND (handled_at IS NULL) = $7
             RETURNING id
             """,
@@ -232,13 +232,13 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
                 spam
                     ? """
                       SELECT id, normal_delete_at FROM forms_submissions
-                      WHERE site_id = $1 AND form_id = $2 AND id IN (SELECT value FROM json_each($3))
+                      WHERE +site_id = $1 AND +form_id = $2 AND id IN (SELECT value FROM json_each($3))
                         AND delete_at > $4 AND spam = 0
                       ORDER BY id
                       """
                     : """
                       SELECT id, normal_delete_at FROM forms_submissions
-                      WHERE site_id = $1 AND form_id = $2 AND id IN (SELECT value FROM json_each($3))
+                      WHERE +site_id = $1 AND +form_id = $2 AND id IN (SELECT value FROM json_each($3))
                         AND delete_at > $4 AND spam = 1
                       ORDER BY id
                       """,
@@ -266,7 +266,7 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
         ids.Count == 0 ? [] : await WriteListAsync(
             """
             DELETE FROM forms_submissions
-            WHERE site_id = $1 AND form_id = $2 AND id IN (SELECT value FROM json_each($3)) AND delete_at > $4
+            WHERE +site_id = $1 AND +form_id = $2 AND id IN (SELECT value FROM json_each($3)) AND delete_at > $4
             RETURNING id
             """,
             r => r.GetGuid(0), ct, Sql.Text(site), Sql.Uuid(formId), Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);

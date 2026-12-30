@@ -13,8 +13,9 @@ namespace Aronia.Forms;
 /// changed or was removed gets a column of its own, two inputs with the same label don't merge, and an input named
 /// <c>received</c> or <c>locale</c> stays its own column. A cell or header that starts with <c>=</c>, <c>+</c>, <c>-</c>,
 /// <c>@</c>, a tab, a line break or the full-width forms <c>＝</c>, <c>＋</c>, <c>－</c>, <c>＠</c> gets an apostrophe
-/// before it, unless it is a plain number or phone number; so does a formula character after <c>;</c>, a tab or a line
-/// break inside a value, also with spaces or quotes between them.
+/// before it, unless it is a plain number or phone number. A formula character after <c>;</c>, a tab or a line break
+/// inside a value always gets an apostrophe, also with spaces or quotes between them. A row with an answer that has
+/// no column is left out whole.
 /// </summary>
 internal static class FormCsv
 {
@@ -71,7 +72,7 @@ internal static class FormCsv
             if (c is ';' or '\t' or '\r' or '\n')
             {
                 // A spreadsheet with ";" as its separator makes a cell after it, so a formula there needs
-                // an apostrophe too. Spaces and quotes between the separator and the formula character skip.
+                // an apostrophe too. The number and phone exception holds only at the start of the value.
                 var j = i + 1;
                 while (j < value.Length && value[j] is ' ' or '"' or '\'')
                 {
@@ -80,12 +81,7 @@ internal static class FormCsv
                 }
                 if (j < value.Length && IsFormula(value[j]))
                 {
-                    var end = value.IndexOfAny([';', '\t', '\r', '\n'], j);
-                    var segment = (end < 0 ? value[j..] : value[j..end]).Trim(' ', '"', '\'');
-                    if (!IsPlainNumberOrPhone(segment))
-                    {
-                        sb.Append('\'');
-                    }
+                    sb.Append('\'');
                 }
                 i = j - 1;
             }
@@ -159,11 +155,10 @@ internal static class FormCsv
     /// Opens the export: the columns and the newest position are found in a first streaming pass, then the CSV is read
     /// in batches, each from a short read session of its own. Nothing is held while the client is being written to.
     /// </summary>
-    public static async Task<AssetResponse> OpenAsync(IStorage storage, TimeProvider clock, IReadOnlyList<string> sites, Guid form, bool? spam,
-        CancellationToken ct)
+    public static async Task<AssetResponse> OpenAsync(IStorage storage, TimeProvider clock, string site, Guid form, bool? spam, CancellationToken ct)
     {
-        var (columns, upper) = await ColumnsAsync(storage, clock, sites, form, spam, ct).ConfigureAwait(false);
-        var stream = new CsvStream(storage, clock, sites, form, spam, upper, columns);
+        var (columns, upper) = await ColumnsAsync(storage, clock, site, form, spam, ct).ConfigureAwait(false);
+        var stream = new CsvStream(storage, clock, site, form, spam, upper, columns);
         return new AssetResponse(
             stream, MediaType, null, $"\"{Guid.NewGuid():N}\"", "no-store",
             MediaTypes.ContentDisposition("attachment", $"form-{form:D}.csv"), [], false);
@@ -175,86 +170,77 @@ internal static class FormCsv
             ? candidate : current;
 
     private static async ValueTask<(IReadOnlyList<Column> Columns, FormSubmissionPosition? Upper)> ColumnsAsync(IStorage storage, TimeProvider clock,
-        IReadOnlyList<string> sites, Guid form, bool? spam, CancellationToken ct)
+        string site, Guid form, bool? spam, CancellationToken ct)
     {
         var columns = new List<Column>();
         var seen = new HashSet<(string Key, string Header)>();
         FormSubmissionPosition? upper = null;
-        foreach (var site in sites)
+        (DateTimeOffset ReceivedAt, Guid Id)? after = null;
+        while (true)
         {
-            (DateTimeOffset ReceivedAt, Guid Id)? after = null;
-            while (true)
+            var now = clock.GetUtcNow();
+            var afterPosition = after is { } cursor ? new FormSubmissionPosition(cursor.ReceivedAt, cursor.Id) : null;
+            IReadOnlyList<FormSubmissionRow> rows;
+            await using (var session = await storage.BeginReadAsync(ct).ConfigureAwait(false))
             {
-                var now = clock.GetUtcNow();
-                var afterPosition = after is { } cursor ? new FormSubmissionPosition(cursor.ReceivedAt, cursor.Id) : null;
-                IReadOnlyList<FormSubmissionRow> rows;
-                await using (var session = await storage.BeginReadAsync(ct).ConfigureAwait(false))
+                rows = await session.Forms.ListAsync(site, form, spam, null, now, afterPosition, null, Batch,
+                    FormSubmissionOrder.OldestFirst, includeAnswers: true, ct).ConfigureAwait(false);
+            }
+            if (rows.Count == 0)
+            {
+                break;
+            }
+            foreach (var row in rows)
+            {
+                after = (row.ReceivedAt, row.Id);
+                upper = Later(upper, new FormSubmissionPosition(row.ReceivedAt, row.Id));
+                foreach (var answer in row.Answers)
                 {
-                    rows = await session.Forms.ListAsync(site, form, spam, null, now, afterPosition, null, Batch,
-                        FormSubmissionOrder.OldestFirst, includeAnswers: true, ct).ConfigureAwait(false);
-                }
-                if (rows.Count == 0)
-                {
-                    break;
-                }
-                foreach (var row in rows)
-                {
-                    after = (row.ReceivedAt, row.Id);
-                    upper = Later(upper, new FormSubmissionPosition(row.ReceivedAt, row.Id));
-                    foreach (var answer in row.Answers)
+                    var header = HeaderOf(answer);
+                    if (seen.Add((answer.Key, header)))
                     {
-                        var header = HeaderOf(answer);
-                        if (seen.Add((answer.Key, header)))
-                        {
-                            columns.Add(new Column(answer.Key, header));
-                        }
+                        columns.Add(new Column(answer.Key, header));
                     }
                 }
-                if (rows.Count < Batch)
-                {
-                    break;
-                }
+            }
+            if (rows.Count < Batch)
+            {
+                break;
             }
         }
         return (columns, upper);
-    }
-
-    private sealed class SiteRows(string site)
-    {
-        public string Site { get; } = site;
-
-        public Queue<FormSubmissionRow> Rows { get; } = new();
-
-        public FormSubmissionPosition? FetchedAfter { get; set; }
-
-        public bool Exhausted { get; set; }
     }
 
     private sealed class CsvStream : Stream
     {
         private readonly IStorage _storage;
         private readonly TimeProvider _clock;
-        private readonly IReadOnlyList<SiteRows> _sites;
+        private readonly string _site;
         private readonly Guid _form;
         private readonly bool? _spam;
         private readonly FormSubmissionPosition? _upper;
         private readonly IReadOnlyList<Column> _columns;
+        private readonly HashSet<(string Key, string Header)> _columnKeys;
+        private readonly Queue<FormSubmissionRow> _rows = new();
+        private FormSubmissionPosition? _fetchedAfter;
+        private bool _exhausted;
         private byte[] _pending = [];
         private int _offset;
         private bool _headerDone;
         private bool _done;
         private bool _disposed;
 
-        public CsvStream(IStorage storage, TimeProvider clock, IReadOnlyList<string> sites, Guid form, bool? spam,
+        public CsvStream(IStorage storage, TimeProvider clock, string site, Guid form, bool? spam,
             FormSubmissionPosition? upper, IReadOnlyList<Column> columns)
         {
             _storage = storage;
             _clock = clock;
-            _sites = [.. sites.Select(site => new SiteRows(site))];
+            _site = site;
             _form = form;
             _spam = spam;
             _upper = upper;
             _columns = columns;
+            _columnKeys = [.. columns.Select(c => (c.Key, c.Header))];
         }
 
         public override bool CanRead => true;
@@ -309,49 +295,37 @@ internal static class FormCsv
                 return _pending.Length > 0;
             }
             var text = new StringBuilder();
-            var rows = 0;
-            while (rows < Batch)
+            var written = 0;
+            while (written < Batch)
             {
-                await FillHeadsAsync(ct).ConfigureAwait(false);
-                SiteRows? oldestSite = null;
-                FormSubmissionRow? oldest = null;
-                foreach (var site in _sites)
-                {
-                    if (site.Rows.Count == 0)
-                    {
-                        continue;
-                    }
-                    var candidate = site.Rows.Peek();
-                    if (oldest is null || candidate.ReceivedAt < oldest.ReceivedAt
-                        || (candidate.ReceivedAt == oldest.ReceivedAt
-                            && string.CompareOrdinal(candidate.Id.ToString("N"), oldest.Id.ToString("N")) < 0))
-                    {
-                        oldest = candidate;
-                        oldestSite = site;
-                    }
-                }
-                if (oldest is null)
+                if (_rows.Count == 0 && !await FetchAsync(ct).ConfigureAwait(false))
                 {
                     break;
                 }
-                oldestSite!.Rows.Dequeue();
+                var row = _rows.Dequeue();
+                if (!HasEveryColumn(row))
+                {
+                    // An answer with no column (a row that left spam or arrived during the export): leave the
+                    // whole row out instead of writing it with an answer missing.
+                    continue;
+                }
                 var cells = new string[_columns.Count + 2];
-                cells[0] = oldest.ReceivedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
-                cells[1] = oldest.Locale;
+                cells[0] = row.ReceivedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+                cells[1] = row.Locale;
                 for (var i = 0; i < _columns.Count; i++)
                 {
                     var column = _columns[i];
-                    var answer = oldest.Answers.FirstOrDefault(a => a.Key == column.Key && HeaderOf(a) == column.Header);
+                    var answer = row.Answers.FirstOrDefault(a => a.Key == column.Key && HeaderOf(a) == column.Header);
                     cells[i + 2] = answer is null ? "" : ValueOf(answer);
                 }
                 text.Append(Line(cells)).Append('\n');
-                rows++;
+                written++;
                 if (text.Length >= BatchCharacters)
                 {
                     break;
                 }
             }
-            if (rows == 0)
+            if (written == 0)
             {
                 _done = true;
                 return false;
@@ -360,46 +334,47 @@ internal static class FormCsv
             return _pending.Length > 0;
         }
 
-        /// <summary>Gives each site its next row, reading a batch with a short read session of its own.</summary>
-        private async ValueTask FillHeadsAsync(CancellationToken ct)
+        private bool HasEveryColumn(FormSubmissionRow row)
         {
-            if (_upper is null)
+            foreach (var answer in row.Answers)
             {
-                // The first pass found no rows, so later arrivals stay out too.
-                foreach (var site in _sites)
+                if (!_columnKeys.Contains((answer.Key, HeaderOf(answer))))
                 {
-                    site.Exhausted = true;
-                }
-                return;
-            }
-            foreach (var site in _sites)
-            {
-                if (site.Rows.Count > 0 || site.Exhausted)
-                {
-                    continue;
-                }
-                var now = _clock.GetUtcNow();
-                IReadOnlyList<FormSubmissionRow> rows;
-                await using (var session = await _storage.BeginReadAsync(ct).ConfigureAwait(false))
-                {
-                    rows = await session.Forms.ListAsync(site.Site, _form, _spam, null, now, site.FetchedAfter, _upper, Batch,
-                        FormSubmissionOrder.OldestFirst, includeAnswers: true, ct).ConfigureAwait(false);
-                }
-                if (rows.Count == 0)
-                {
-                    site.Exhausted = true;
-                    continue;
-                }
-                site.FetchedAfter = new FormSubmissionPosition(rows[^1].ReceivedAt, rows[^1].Id);
-                foreach (var row in rows)
-                {
-                    site.Rows.Enqueue(row);
-                }
-                if (rows.Count < Batch)
-                {
-                    site.Exhausted = true;
+                    return false;
                 }
             }
+            return true;
+        }
+
+        /// <summary>Reads the next batch of rows with a short read session of its own.</summary>
+        private async ValueTask<bool> FetchAsync(CancellationToken ct)
+        {
+            if (_upper is null || _exhausted)
+            {
+                return false;
+            }
+            var now = _clock.GetUtcNow();
+            IReadOnlyList<FormSubmissionRow> rows;
+            await using (var session = await _storage.BeginReadAsync(ct).ConfigureAwait(false))
+            {
+                rows = await session.Forms.ListAsync(_site, _form, _spam, null, now, _fetchedAfter, _upper, Batch,
+                    FormSubmissionOrder.OldestFirst, includeAnswers: true, ct).ConfigureAwait(false);
+            }
+            if (rows.Count == 0)
+            {
+                _exhausted = true;
+                return false;
+            }
+            _fetchedAfter = new FormSubmissionPosition(rows[^1].ReceivedAt, rows[^1].Id);
+            foreach (var row in rows)
+            {
+                _rows.Enqueue(row);
+            }
+            if (rows.Count < Batch)
+            {
+                _exhausted = true;
+            }
+            return true;
         }
 
         public override void Flush()

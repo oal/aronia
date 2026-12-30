@@ -37,6 +37,13 @@ public sealed class FormsOperationsTests
             ["Aronia:Access:Grants:locale@example.com:Roles:0"] = "formsReader",
             ["Aronia:Access:Grants:locale@example.com:Site"] = "main",
             ["Aronia:Access:Grants:locale@example.com:Locales:0"] = "en",
+            // Readers the types and own-entries limits leave out of forms.
+            ["Aronia:Access:Grants:type-limited@example.com:Roles:0"] = "formsReader",
+            ["Aronia:Access:Grants:type-limited@example.com:Site"] = "main",
+            ["Aronia:Access:Grants:type-limited@example.com:Types:0"] = "article",
+            ["Aronia:Access:Grants:own-limited@example.com:Roles:0"] = "formsReader",
+            ["Aronia:Access:Grants:own-limited@example.com:Site"] = "main",
+            ["Aronia:Access:Grants:own-limited@example.com:OwnOnly"] = "true",
             // Two people who may read and change submissions everywhere.
             ["Aronia:Access:Grants:first@example.com:Roles:0"] = "formsReader",
             ["Aronia:Access:Grants:second@example.com:Roles:0"] = "formsReader",
@@ -223,6 +230,7 @@ public sealed class FormsOperationsTests
         using var agentClient = host.CreateAuthoringClient(agent);
         var agentList = await ListFormsAsync(agentClient);
         Assert.Equal(3, agentList["items"]!.AsArray().Count);
+        Assert.All(agentList["items"]!.AsArray(), item => Assert.Equal("none", (string?)item!["access"]));
         Assert.DoesNotContain("Ada", agentList.ToJsonString(), StringComparison.Ordinal);
     }
 
@@ -1094,28 +1102,23 @@ public sealed class FormsOperationsTests
     }
 
     [Fact]
-    public async Task A_form_gone_for_good_answers_each_submission_by_its_own_site()
+    public async Task A_form_gone_for_good_takes_the_site_of_its_submissions()
     {
         await using var host = await StartAsync();
         var formId = Guid.CreateVersion7();
-        var mainId = Guid.CreateVersion7();
-        var otherId = Guid.CreateVersion7();
+        var submissionId = Guid.CreateVersion7();
         var at = host.Clock.GetUtcNow();
         var storage = host.Services.GetRequiredService<IStorage>();
         await using (var write = await storage.BeginAsync(Ct))
         {
-            await write.Forms.StoreAsync(new FormSubmissionRow(mainId, "main", "en", formId, "Main form",
+            await write.Forms.StoreAsync(new FormSubmissionRow(submissionId, "main", "en", formId, "Main form",
                 [new FormSubmissionAnswer("name", "Name", "name", ["Main answer"], [], null)], at, at.AddDays(30), at.AddDays(30), false, null, null, "Thank you.", null), Ct);
-            await write.Forms.StoreAsync(new FormSubmissionRow(otherId, "other", "en", formId, "Other form",
-                [new FormSubmissionAnswer("name", "Name", "name", ["Other answer"], [], null)], at.AddMinutes(1), at.AddDays(30), at.AddDays(30), false, null, null, "Thank you.", null), Ct);
             await write.CommitAsync(Ct);
         }
 
         var everything = await ListFormsAsync(host.Authoring);
-        var items = everything["items"]!.AsArray().OfType<JsonObject>().Where(i => (string?)i["id"] == formId.ToString()).ToList();
-        Assert.Equal(2, items.Count);
-        Assert.Equal(["main", "other"], items.Select(i => (string?)i["site"]).OrderBy(s => s, StringComparer.Ordinal));
-        Assert.All(items, i => Assert.Equal((1L, "whole"), ((long?)i["submissions"], (string?)i["access"])));
+        var item = Assert.Single(everything["items"]!.AsArray().OfType<JsonObject>(), i => (string?)i["id"] == formId.ToString());
+        Assert.Equal(("main", 1L, "whole"), ((string?)item["site"], (long?)item["submissions"], (string?)item["access"]));
 
         using var reader = host.CreateAuthoringClient(await UserTokenAsync(host, "reader@example.com", "content:read", "forms:read"));
         var readerList = await ListFormsAsync(reader);
@@ -1123,24 +1126,15 @@ public sealed class FormsOperationsTests
         Assert.Equal("main", (string?)readerItem["site"]);
 
         var listed = await ListSubmissionsAsync(reader, formId.ToString());
-        Assert.Equal([mainId.ToString()], listed["items"]!.AsArray().Select(i => (string?)i!["id"]));
-        (await reader.GetJson($"forms/{formId}/submissions/{mainId}")).Expect(HttpStatusCode.OK);
-        (await reader.GetJson($"forms/{formId}/submissions/{otherId}")).Problem(HttpStatusCode.NotFound, "not_found", "submission");
+        Assert.Equal([submissionId.ToString()], listed["items"]!.AsArray().Select(i => (string?)i!["id"]));
+        (await reader.GetJson($"forms/{formId}/submissions/{submissionId}")).Expect(HttpStatusCode.OK);
         (await reader.PostJson($"forms/{formId}/submissions/handled", new JsonObject
         {
-            ["form"] = formId.ToString(), ["submissions"] = new JsonArray(otherId.ToString()), ["handled"] = true,
-        })).Problem(HttpStatusCode.NotFound, "not_found", "submission");
-        (await reader.PostJson($"forms/{formId}/submissions/handled", new JsonObject
-        {
-            ["form"] = formId.ToString(), ["submissions"] = new JsonArray(mainId.ToString()), ["handled"] = true,
+            ["form"] = formId.ToString(), ["submissions"] = new JsonArray(submissionId.ToString()), ["handled"] = true,
         })).Expect(HttpStatusCode.OK);
-
-        var all = await ListSubmissionsAsync(host.Authoring, formId.ToString());
-        Assert.Equal([otherId.ToString(), mainId.ToString()], all["items"]!.AsArray().Select(i => (string?)i!["id"]));
         var (response, text) = await ExportAsync(host.Authoring, formId.ToString());
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("Main answer", text, StringComparison.Ordinal);
-        Assert.Contains("Other answer", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1222,7 +1216,7 @@ public sealed class FormsOperationsTests
         var deleted = await SendAsync(root, token, form, new JsonObject { ["a"] = "deleted", ["b"] = "deleted b" });
 
         var storage = host.Services.GetRequiredService<IStorage>();
-        var opened = await FormCsv.OpenAsync(storage, host.Clock, ["main"], formId, null, Ct);
+        var opened = await FormCsv.OpenAsync(storage, host.Clock, "main", formId, null, Ct);
         var first = new byte[8192];
         var read = await opened.Content.ReadAsync(first, Ct);
         var header = Encoding.UTF8.GetString(first, 0, read);
@@ -1269,6 +1263,151 @@ public sealed class FormsOperationsTests
         Assert.Single(list);
         Assert.Single(await read.Forms.GetManyAsync([id], now, Ct));
         await Assert.ThrowsAsync<System.Text.Json.JsonException>(async () => await read.Forms.GetAsync(id, now, Ct));
+    }
+
+    [Fact]
+    public async Task Changing_submissions_with_an_empty_list_still_checks_the_grant()
+    {
+        await using var host = await StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var main = await FormAsync(host);
+        await SendAsync(root, token, main, FormsSubmissions.GoodAnswers());
+        var other = await FormAsync(host, site: "other");
+
+        async Task<Reply> CallAsync(HttpClient client, string form, string operation)
+        {
+            return operation switch
+            {
+                "handled" => await client.PostJson($"forms/{form}/submissions/handled", new JsonObject
+                {
+                    ["form"] = form, ["submissions"] = new JsonArray(), ["handled"] = true,
+                }),
+                "spam" => await client.PostJson($"forms/{form}/submissions/spam", new JsonObject
+                {
+                    ["form"] = form, ["submissions"] = new JsonArray(), ["spam"] = true,
+                }),
+                _ => await client.PostJson($"forms/{form}/submissions/delete?dryRun=true", new JsonObject
+                {
+                    ["form"] = form, ["submissions"] = new JsonArray(),
+                }),
+            };
+        }
+
+        // A form of another site, and a form left out by the types or own-entries limit, is not found even with no ids.
+        var otherReader = await UserTokenAsync(host, "reader@example.com", "content:read", "forms:read");
+        using (var client = host.CreateAuthoringClient(otherReader))
+        {
+            foreach (var operation in new[] { "handled", "spam", "delete" })
+            {
+                (await CallAsync(client, other, operation)).Problem(HttpStatusCode.NotFound, "not_found", "submission");
+            }
+        }
+        foreach (var user in new[] { "type-limited@example.com", "own-limited@example.com" })
+        {
+            using var client = host.CreateAuthoringClient(await UserTokenAsync(host, user, "content:read", "forms:read"));
+            foreach (var operation in new[] { "handled", "spam", "delete" })
+            {
+                (await CallAsync(client, main, operation)).Problem(HttpStatusCode.NotFound, "not_found", "submission");
+            }
+        }
+        // The same empty call on a form the actor reaches is an ordinary no-op.
+        using (var client = host.CreateAuthoringClient(await UserTokenAsync(host, "reader@example.com", "content:read", "forms:read")))
+        {
+            foreach (var operation in new[] { "handled", "spam", "delete" })
+            {
+                var reply = await CallAsync(client, main, operation);
+                reply.Expect(HttpStatusCode.OK);
+                Assert.Equal(0L, (long?)reply.Json["changed"]);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Export_protects_a_formula_after_a_semicolon_even_when_the_value_was_a_number()
+    {
+        await using var host = await StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var inputs = new JsonArray(
+            FormsSubmissions.Input("a", "formShortTextInput", new JsonObject { ["label"] = "A", ["name"] = "a" }),
+            FormsSubmissions.Input("b", "formShortTextInput", new JsonObject { ["label"] = "B", ["name"] = "b" }));
+        var form = await FormAsync(host, inputs);
+        await SendAsync(root, token, form, new JsonObject
+        {
+            ["a"] = "x;-5",
+            ["b"] = "1+cmd|'/C calc'!A0",
+        });
+        var (_, text) = await ExportAsync(host.Authoring, form);
+        Assert.Contains("x;'-5,1+cmd|'/C calc'!A0", text, StringComparison.Ordinal);
+        // With ; as the separator, the second fake cell no longer starts with -5,1+cmd.
+        var bySemicolon = ParseCsv(text, ';');
+        Assert.All(bySemicolon.SelectMany(r => r), cell =>
+            Assert.False("=+-@＝＋－＠".Contains(cell.TrimStart(' ', '"').FirstOrDefault())));
+    }
+
+    [Fact]
+    public async Task Export_leaves_out_a_row_with_an_answer_that_has_no_column()
+    {
+        await using var host = await StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var inputs = new JsonArray(FormsSubmissions.Input("a", "formShortTextInput", new JsonObject { ["label"] = "A", ["name"] = "a" }));
+        var form = await FormAsync(host, inputs);
+        await SendAsync(root, token, form, new JsonObject { ["a"] = "kept" });
+        var storage = host.Services.GetRequiredService<IStorage>();
+        var formId = Guid.Parse(form);
+        var opened = await FormCsv.OpenAsync(storage, host.Clock, "main", formId, null, Ct);
+        var head = new byte[8192];
+        var read = await opened.Content.ReadAsync(head, Ct);
+        Assert.Equal("\uFEFFreceived,locale,a\n", Encoding.UTF8.GetString(head, 0, read));
+
+        // A row from before the upper position with a new input: it has no column, so the whole row is left out.
+        var at = host.Clock.GetUtcNow().AddSeconds(-1);
+        await using (var write = await storage.BeginAsync(Ct))
+        {
+            await write.Forms.StoreAsync(new FormSubmissionRow(Guid.CreateVersion7(at), "main", "en", formId, "Contact us",
+                [new FormSubmissionAnswer("b", "Later", "b", ["leak"], [], null)], at, at.AddDays(30), at.AddDays(30), false, null, null, "Thank you.", null), Ct);
+            await write.CommitAsync(Ct);
+        }
+        using var rest = new MemoryStream();
+        await opened.Content.CopyToAsync(rest, Ct);
+        var text = Encoding.UTF8.GetString(rest.ToArray());
+        Assert.Contains("kept", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("leak", text, StringComparison.Ordinal);
+        Assert.Equal(2, ParseCsv("\uFEFFreceived,locale,a\n" + text).Count);
+        await opened.Content.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Sqlite_marks_one_submission_using_its_primary_key()
+    {
+        Assert.SkipWhen(!SqliteTestStorage.Selected, "SQLite's EXPLAIN QUERY PLAN; Postgres uses its own plan test.");
+        await using var host = await StartAsync();
+        var form = await FormAsync(host);
+        var formId = Guid.Parse(form);
+        var ids = new[] { Guid.CreateVersion7() };
+        var now = host.Clock.GetUtcNow();
+        await using var db = await TestDb.OpenAsync(host);
+        (string Sql, object?[] Arguments)[] queries =
+        [
+            ("EXPLAIN QUERY PLAN SELECT id, normal_delete_at FROM forms_submissions WHERE +site_id = $1 AND +form_id = $2 AND id IN (SELECT value FROM json_each($3)) AND delete_at > $4 AND spam = 0 ORDER BY id",
+                ["main", formId, ids, now]),
+            ("EXPLAIN QUERY PLAN UPDATE forms_submissions SET spam = 1, delete_at = $1 WHERE +site_id = $2 AND +form_id = $3 AND id IN (SELECT value FROM json_each($4)) AND delete_at > $5 AND spam = 0",
+                [now, "main", formId, ids, now]),
+        ];
+        foreach (var (query, arguments) in queries)
+        {
+            await using var command = db.Command(query, arguments);
+            await using var reader = await command.ExecuteReaderAsync(Ct);
+            var lines = new List<string>();
+            while (await reader.ReadAsync(Ct))
+            {
+                lines.Add(reader.GetString(3));
+            }
+            Assert.Contains(lines, line => line.Contains("USING PRIMARY KEY", StringComparison.Ordinal));
+            Assert.DoesNotContain(lines, line => line.Contains("forms_submissions_form", StringComparison.Ordinal));
+        }
     }
 
     /// <summary>How many SQL statements the host sent while <paramref name="act"/> ran (a Postgres batch counts once).</summary>

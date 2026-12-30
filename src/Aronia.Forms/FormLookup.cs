@@ -6,17 +6,17 @@ using Aronia.Storage;
 namespace Aronia.Forms;
 
 /// <summary>
-/// A form found by id: when its entry exists, its own site (null for a shared form); when the entry is gone for
-/// good, the distinct sites its submissions kept.
+/// A form found by id: its own site (null for a shared form), whether its entry still exists, and when it is gone for
+/// good the site its submissions kept.
 /// </summary>
-internal sealed record ResolvedForm(Guid Id, string? Site, bool Exists, IReadOnlyList<string> Sites);
+internal sealed record ResolvedForm(Guid Id, string? Site, bool Exists);
 
 /// <summary>What the forms operations read of forms: where a form is and what its entries say.</summary>
 internal static class FormLookup
 {
     /// <summary>
     /// Finds a form for its submissions and recipients. An existing form answers from its entry alone: a form
-    /// without a site is never placed by guessing from submissions. Only an entry gone for good takes its sites
+    /// without a site is never placed by guessing from submissions. Only an entry gone for good takes its site
     /// from the submissions it kept. Null when neither has it.
     /// </summary>
     public static async ValueTask<ResolvedForm?> FindAsync(OperationContext ctx, Guid form, CancellationToken ct)
@@ -24,15 +24,10 @@ internal static class FormLookup
         var head = (await ctx.Content.GetEntryHeadsAsync([form], ct).ConfigureAwait(false)).GetValueOrDefault(form);
         if (head is not null)
         {
-            return head.Type != FormAccess.FormType ? null : new ResolvedForm(form, head.SiteId, Exists: true, Sites: []);
+            return head.Type != FormAccess.FormType ? null : new ResolvedForm(form, head.SiteId, Exists: true);
         }
         var rows = await ctx.Session.Forms.CountByFormAsync(null, [form], ctx.Now, ct).ConfigureAwait(false);
-        if (rows.Count == 0)
-        {
-            return null;
-        }
-        return new ResolvedForm(form, null, Exists: false,
-            Sites: [.. rows.Select(r => r.Site).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]);
+        return rows.Count == 0 ? null : new ResolvedForm(form, rows[0].Site, Exists: false);
     }
 
     /// <summary>The current fields of one part of a form: the published version with the shared draft's changed fields over it.</summary>
