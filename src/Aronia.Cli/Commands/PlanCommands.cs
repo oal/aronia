@@ -461,7 +461,7 @@ internal static class PlanCommands
         {
             var count = (int?)data?["problemCount"] ?? problems.Count;
             throw new CliProblemException(new CliProblem("validation", "planInvalid",
-                $"The seed plan has {count} {(count == 1 ? "problem" : "problems")}, so the reset stopped. Nothing was deleted. Fix the seed, or run {Invocation.Prefix} reset --no-seed to delete the content and leave the database empty.",
+                $"The seed plan has {count} {(count == 1 ? "problem" : "problems")}.",
                 Details: data is JsonObject check ? (JsonObject)check.DeepClone() : null));
         }
         if (!valid)
@@ -483,15 +483,14 @@ internal static class PlanCommands
 
     private static CliProblem NothingDeleted(CliProblem problem) => problem with
     {
-        Message = $"{problem.Message} Nothing was deleted. Run {Invocation.Prefix} reset --no-seed to delete the content and leave the database empty.",
+        Message = $"{problem.Message} Nothing was deleted. To delete the content without the seed, run {Invocation.Prefix} reset --no-seed.",
     };
 
     private static CliProblem AfterReset(CliProblem problem) => problem with
     {
-        Message = $"The content was deleted, but applying the seed failed: {problem.Message} Fix the seed, then run {Invocation.Prefix} seed to apply it.",
-        Hint = problem.Hint is null
-            ? $"The content was deleted. Fix the seed, then run {Invocation.Prefix} seed to apply it."
-            : $"{problem.Hint} The content was deleted. Fix the seed, then run {Invocation.Prefix} seed to apply it.",
+        Message = $"The content was deleted, but the seed wasn't applied: {problem.Message}",
+        // Not the hint of plans.apply: it would confirm this command, which deletes again.
+        Hint = $"Run {Invocation.Prefix} seed to apply it, once what stopped it is fixed.",
         Fix = Invocation.Fix("seed"),
     };
 

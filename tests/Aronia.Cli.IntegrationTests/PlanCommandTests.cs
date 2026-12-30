@@ -1746,7 +1746,7 @@ public sealed class PlanCommandTests
         Assert.Equal("unavailable", (string?)failed.Problem["code"]);
         var message = (string)failed.Problem["message"]!;
         Assert.Contains("content was deleted", message, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("aronia seed", message, StringComparison.Ordinal);
+        Assert.Contains("aronia seed", (string?)failed.Problem["hint"], StringComparison.Ordinal);
         Assert.Equal("aronia seed", (string?)failed.Problem["fix"]!["command"]);
         Assert.False((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
     }
@@ -1771,7 +1771,7 @@ public sealed class PlanCommandTests
         Assert.Equal("confirmTokenRequired", (string?)failed.Problem["reason"]);
         var message = (string)failed.Problem["message"]!;
         Assert.Contains("content was deleted", message, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("aronia seed", message, StringComparison.Ordinal);
+        Assert.Contains("aronia seed", (string?)failed.Problem["hint"], StringComparison.Ordinal);
         Assert.Equal("aronia seed", (string?)failed.Problem["fix"]!["command"]);
         Assert.False((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
     }
