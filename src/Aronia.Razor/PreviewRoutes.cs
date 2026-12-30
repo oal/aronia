@@ -127,19 +127,26 @@ internal static class PreviewRoutes
     }
 
     /// <summary>The preview a request is in: the token its slot's cookie holds, while it works; null outside preview.</summary>
-    public static async Task<PreviewSession?> SessionAsync(HttpContext context, CancellationToken cancellationToken = default)
+    public static async Task<PreviewSession?> SessionAsync(HttpContext context, CancellationToken cancellationToken = default) =>
+        (await ResolveAsync(context, cancellationToken).ConfigureAwait(false)).Preview;
+
+    /// <summary>
+    /// The preview a request is in and whether it carries a preview token at all, read once: the token's cookie is
+    /// looked at, and resolved only when there is one.
+    /// </summary>
+    public static async Task<(PreviewSession? Preview, bool Present)> ResolveAsync(HttpContext context, CancellationToken cancellationToken = default)
     {
         var cookies = CookieHeader(context);
         if (cookies is null || SitePages.UrlOf(context.Request) is not { } url)
         {
-            return null;
+            return (null, false);
         }
         var header = SitePages.Header(context.Request);
         var slot = PreviewRules.RequestedSlot(url, header);
         var selector = PreviewRules.ReadsSelector(header);
         if (PreviewRules.TokenFrom(cookies, slot, selector) is not { } token)
         {
-            return null;
+            return (null, false);
         }
         var stopping = cancellationToken.CanBeCanceled ? cancellationToken : context.RequestAborted;
         try
@@ -148,18 +155,28 @@ internal static class PreviewRoutes
             var named = PreviewRules.AdminOriginFrom(cookies, slot, selector);
             // Before the page reads anything: what is committed while it renders is new to this cursor.
             var events = await QueryEndpoints.StackEventsAsync(context, row, cancellationToken: stopping).ConfigureAwait(false);
-            return new PreviewSession(QueryEndpoints.PreviewSessionJson(row, named is not null && named == AdminOrigin(context) ? named : null, events.Cursor), token, row.ExpiresAt);
+            return (new PreviewSession(QueryEndpoints.PreviewSessionJson(row, named is not null && named == AdminOrigin(context) ? named : null, events.Cursor), token, row.ExpiresAt), true);
         }
         catch (ProblemException problem) when (problem.Problem.Code == ProblemCode.Unauthenticated)
         {
             // Expired or revoked: the published site.
-            return null;
+            return (null, true);
         }
     }
 
     private static string? AdminOrigin(HttpContext context) => PreviewRules.NormalizeOrigin(context.RequestServices.GetService<IPreviewAdminOrigin>()?.Of(context));
 
-    private static string? CookieHeader(HttpContext context) => context.Request.Headers.Cookie is { Count: > 0 } cookies ? string.Join("; ", cookies.AsEnumerable()) : null;
+    private static string? CookieHeader(HttpContext context)
+    {
+        var cookies = context.Request.Headers.Cookie;
+        if (cookies.Count == 0)
+        {
+            return null;
+        }
+        var header = cookies.Count == 1 ? cookies[0] : string.Join("; ", cookies.AsEnumerable());
+        // Every preview cookie's name starts with PreviewRules.Cookie, so anything else holds no preview.
+        return header is { Length: > 0 } text && text.Contains(PreviewRules.Cookie, StringComparison.Ordinal) ? text : null;
+    }
 
     /// <summary>What was posted, by name; null when it is longer than <see cref="MaxForm"/>.</summary>
     private static async Task<Func<string, string?>?> PostedAsync(HttpContext context)

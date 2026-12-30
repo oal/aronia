@@ -21,6 +21,7 @@ internal sealed class Connection : IDisposable
     private readonly CliOutput _output;
     private MetaInfo? _meta;
     private Catalog? _catalog;
+    private Catalog? _dispatchCatalog;
 
     private Connection(CliContext context, CliOutput output, ProjectConfig? config, string name, Uri baseUrl, bool agent)
     {
@@ -397,7 +398,34 @@ internal sealed class Connection : IDisposable
         }
     }
 
-    private async Task<Catalog> ReadCatalogAsync(MetaInfo meta, CancellationToken cancellationToken)
+    /// <summary>
+    /// The catalog as calling an operation needs it: everything but the input and result schemas, examples, reasons
+    /// and MCP tool that only <c>op</c>, <c>ops</c>, <c>mcp</c> and <c>skill</c> read. A cached catalog is read
+    /// without building those.
+    /// </summary>
+    public async Task<Catalog> DispatchCatalogAsync(CancellationToken cancellationToken)
+    {
+        if (_catalog is not null)
+        {
+            return _catalog;
+        }
+        if (_dispatchCatalog is not null)
+        {
+            return _dispatchCatalog;
+        }
+        var meta = await MetaAsync(cancellationToken).ConfigureAwait(false);
+        await _catalogLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return _catalog ?? (_dispatchCatalog ??= await ReadCatalogAsync(meta, cancellationToken, detailed: false).ConfigureAwait(false));
+        }
+        finally
+        {
+            _catalogLock.Release();
+        }
+    }
+
+    private async Task<Catalog> ReadCatalogAsync(MetaInfo meta, CancellationToken cancellationToken, bool detailed = true)
     {
         var host = CredentialStore.Key(BaseUrl);
         var cache = Path.Combine(_context.ConfigDirectory, "cache", $"catalog-{CachedCatalog.KeyOf(host, meta.CatalogHash)}.json");
@@ -410,7 +438,7 @@ internal sealed class Connection : IDisposable
                 if (cached is not null && cached.Host == host && cached.CatalogHash == meta.CatalogHash && cached.Content is { } content
                     && CachedCatalog.Sha256(content) == cached.ContentSha256)
                 {
-                    list = JsonSerializer.Deserialize(content, CliJsonContext.Default.CatalogList);
+                    list = AsList(content, detailed);
                 }
             }
             catch (JsonException)
@@ -421,7 +449,8 @@ internal sealed class Connection : IDisposable
         if (list is null)
         {
             var response = await Client.SendAsync(HttpMethod.Get, HostClient.AuthoringBase + "operations", null, null, cancellationToken).ConfigureAwait(false);
-            list = response.Json.Deserialize(CliJsonContext.Default.CatalogList) ?? new CatalogList();
+            list = response.Json is { } json ? AsList(json, detailed) : null;
+            list ??= new CatalogList();
             if (meta.CatalogHash.Length > 0)
             {
                 try
@@ -447,6 +476,28 @@ internal sealed class Connection : IDisposable
             CatalogPaths.Require(operation.Http!.Path, $"'{operation.Name}'");
         }
         return new Catalog(list.Items, meta.CatalogHash);
+    }
+
+    private static CatalogList? AsList(string content, bool detailed)
+    {
+        if (detailed)
+        {
+            return JsonSerializer.Deserialize(content, CliJsonContext.Default.CatalogList);
+        }
+        return JsonSerializer.Deserialize(content, CliJsonContext.Default.CatalogSummaryList) is { } summary
+            ? new CatalogList { Items = [.. summary.Items.Select(o => o.ToOperation())] }
+            : null;
+    }
+
+    private static CatalogList? AsList(System.Text.Json.Nodes.JsonNode json, bool detailed)
+    {
+        if (detailed)
+        {
+            return json.Deserialize(CliJsonContext.Default.CatalogList);
+        }
+        return json.Deserialize(CliJsonContext.Default.CatalogSummaryList) is { } summary
+            ? new CatalogList { Items = [.. summary.Items.Select(o => o.ToOperation())] }
+            : null;
     }
 
     /// <summary>The project's write target in this environment (<c>aronia cs use</c>): a changeset id, <c>shared</c>, or null.</summary>
