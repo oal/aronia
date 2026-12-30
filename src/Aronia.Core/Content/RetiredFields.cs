@@ -66,6 +66,53 @@ public static class RetiredFields
         }
     }
 
+    /// <summary>
+    /// A copy of <paramref name="values"/> with only the retired fields that <paramref name="reads"/> can't read left
+    /// out: every retired value that can be read stays. Null when there are no retired values, or when the values still
+    /// can't be read with every retired field out (so what can't be read is outside them).
+    /// </summary>
+    public static JsonObject? WithoutUnreadable(ContentSchema schema, IFieldSet type, JsonObject values, Func<JsonObject, bool> reads)
+    {
+        var copy = (JsonObject)values.DeepClone();
+        var retired = new List<(JsonObject Fields, string Key, JsonNode Value)>();
+        Collect(schema, type, copy, retired);
+        if (retired.Count == 0)
+        {
+            return null;
+        }
+        Strip(schema, type, copy);
+        if (!reads(copy))
+        {
+            return null;
+        }
+        foreach (var (fields, key, value) in retired)
+        {
+            fields[key] = value.DeepClone();
+            if (!reads(copy))
+            {
+                fields.Remove(key);
+            }
+        }
+        return copy;
+    }
+
+    private static void Collect(ContentSchema schema, IFieldSet type, JsonObject values, List<(JsonObject Fields, string Key, JsonNode Value)> retired)
+    {
+        foreach (var field in type.Fields)
+        {
+            if (!values.TryGetPropertyValue(field.Key, out var value) || value is null)
+            {
+                continue;
+            }
+            if (field.Retired)
+            {
+                retired.Add((values, field.Key, value.DeepClone()));
+                continue;
+            }
+            Walk(schema, field, value, (set, fields) => Collect(schema, set, fields, retired));
+        }
+    }
+
     /// <summary>Whether any field a value of this field can hold is retired.</summary>
     private static bool HoldsRetired(ContentSchema schema, FieldSchema field, HashSet<string> seen)
     {
