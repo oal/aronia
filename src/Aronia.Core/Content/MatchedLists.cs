@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Json;
@@ -12,11 +13,25 @@ public sealed record MatchedListCarry(JsonArray List, bool Changed, bool WriterL
 /// <summary>
 /// Matched lists (docs/spec/03-content-model.md#components): one pure function takes the list a write changed in one
 /// language, the list before the write, and another language's list, and gives that language's new list. It applies only
-/// the difference; nothing here reads storage or knows a layer.
+/// the difference; nothing here reads storage or knows a layer. The key rules a write settles are here too.
 /// </summary>
 public static class MatchedLists
 {
     private enum ItemMode { Carry, Reuse, Fresh }
+
+    private const string Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+    /// <summary>Gives a new key that isn't in <paramref name="taken"/> (which it extends).</summary>
+    internal static string NewKey(HashSet<string> taken)
+    {
+        string key;
+        do
+        {
+            key = RandomNumberGenerator.GetString(Alphabet, 4);
+        }
+        while (!taken.Add(key));
+        return key;
+    }
 
     /// <summary>Carries the difference between <paramref name="before"/> and <paramref name="after"/> (one language's
     /// matched list in one field) into <paramref name="other"/> (another language's list of the same field).</summary>
@@ -52,21 +67,42 @@ public static class MatchedLists
     }
 
     /// <summary>
-    /// Settles keys in a written value against what the snapshot held at the same place: matched lists at every level
-    /// compare with the list the item with the same key (or position when the outer list was paired so) held before, and
-    /// a keyless component or object item keeps its stored key when its type is the same. Lists that aren't matched
-    /// keep the pointer rule, and named keys stay.
+    /// The context one patch's keys settle in: the schema, warnings and used keys shared across the patch's changes,
+    /// scoped per change to the top-level field it writes and the whole field value before and after the patch (read
+    /// only when a keyless list loses an item).
     /// </summary>
-    internal static void SettleKeys(ContentSchema schema, FieldSchema field, MatchedContext context, JsonNode? previous, JsonNode? next, string pointer,
-        List<WriteWarning> warnings, HashSet<string> used, bool inheritUnmatched = true, FieldSchema? rootField = null, JsonNode? wholePrevious = null,
-        Func<JsonNode?>? wholeNext = null) =>
-        SettleKeys(new KeyContext(schema, warnings, used, rootField, wholePrevious, wholeNext), field, context, previous, next, pointer, inheritUnmatched);
+    internal readonly record struct KeySettlement(ContentSchema Schema, List<WriteWarning> Warnings, HashSet<string> Used,
+        FieldSchema? RootField, JsonNode? WholePrevious, Func<JsonNode?>? WholeNext)
+    {
+        public KeySettlement(ContentSchema schema, List<WriteWarning> warnings, HashSet<string> used)
+            : this(schema, warnings, used, null, null, null)
+        {
+        }
 
-    internal static void SettleItem(ContentSchema schema, FieldSchema field, MatchedContext context, JsonObject? previousItem, JsonObject nextItem,
-        string pointer, List<WriteWarning> warnings, HashSet<string> used, bool inheritUnmatched = true, FieldSchema? rootField = null,
-        JsonNode? wholePrevious = null, Func<JsonNode?>? wholeNext = null) =>
-        SettleItem(new KeyContext(schema, warnings, used, rootField, wholePrevious, wholeNext), field, context, previousItem, nextItem, pointer,
-            inheritUnmatched);
+        /// <summary>The settlement for one change, with the top-level field it writes and the value that field has before
+        /// and after the whole patch (read only when a keyless list loses an item).</summary>
+        public KeySettlement For(FieldSchema? rootField, JsonNode? wholePrevious, Func<JsonNode?>? wholeNext) =>
+            this with { RootField = rootField, WholePrevious = wholePrevious, WholeNext = wholeNext };
+
+        /// <summary>
+        /// Settles keys in a written value against what the snapshot held at the same place: matched lists at every level
+        /// compare with the list the item with the same key (or position when the outer list was paired so) held before,
+        /// and a keyless component or object item keeps its stored key when its type is the same. Lists that aren't
+        /// matched keep the pointer rule, and named keys stay. <paramref name="replaceItem"/> is a path that replaces one
+        /// item of a list, which settles its fields under the item's context.
+        /// </summary>
+        public void Settle(FieldSchema field, MatchedContext context, JsonNode? previous, JsonNode? next, string pointer,
+            bool inheritUnmatched, bool replaceItem)
+        {
+            var keys = new KeyContext(Schema, Warnings, Used, RootField, WholePrevious, WholeNext);
+            if (replaceItem && next is JsonObject item)
+            {
+                SettleItem(keys, field, context, previous as JsonObject, item, pointer, inheritUnmatched);
+                return;
+            }
+            SettleKeys(keys, field, context, previous, next, pointer, inheritUnmatched);
+        }
+    }
 
     private static void SettleKeys(KeyContext keys, FieldSchema field, MatchedContext context, JsonNode? previous, JsonNode? next, string pointer,
         bool inheritUnmatched)

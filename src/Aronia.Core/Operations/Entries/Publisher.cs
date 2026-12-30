@@ -689,8 +689,7 @@ internal static class Publisher
         await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct, rerouted,
             endTimesChanged).ConfigureAwait(false);
         await ObservePlacesAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
-        var drafted = await LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
-        return await WriteAsync(ctx, outcomes, null, drafted, ct, earlier).ConfigureAwait(false);
+        return await PublishFinalization.FinalizeDirectAsync(ctx, outcomes, ct, earlier: earlier).ConfigureAwait(false);
     }
 
     /// <summary>

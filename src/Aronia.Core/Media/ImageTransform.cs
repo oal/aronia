@@ -136,8 +136,23 @@ public sealed record ImageTransform(int? Width, int? Height, string? Fit, string
     /// <summary>The signature of a transform URL: base64url of the first 16 bytes of HMAC-SHA256 over <c>{assetId}?{the other parameters, sorted, as name=value joined by &amp;}</c>.</summary>
     public static string Sign(byte[] key, Guid assetId, IReadOnlyDictionary<string, string> query)
     {
-        var canonical = assetId.ToString("D") + "?" + string.Join('&', query.Where(p => p.Key != "sig").OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value}"));
-        return Convert.ToBase64String(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(canonical)).AsSpan(0, 16)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        Span<byte> stack = stackalloc byte[256];
+        var input = new MediaMac(key, stack);
+        input.Append(assetId);
+        input.AppendAscii('?');
+        var first = true;
+        foreach (var pair in query.Where(p => p.Key != "sig").OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            if (!first)
+            {
+                input.AppendAscii('&');
+            }
+            first = false;
+            input.Append(pair.Key);
+            input.AppendAscii('=');
+            input.Append(pair.Value);
+        }
+        return input.Finish();
     }
 
     public static bool Verify(byte[] key, Guid assetId, IReadOnlyDictionary<string, string> query) =>

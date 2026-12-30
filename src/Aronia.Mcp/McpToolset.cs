@@ -67,6 +67,8 @@ public sealed partial class McpToolset
     private readonly HostInfo _host;
     private readonly AroniaMcpOptions _options;
     private readonly Aronia.Schema.SchemaRegistry _schema;
+    private readonly AgentConfirmation _confirmation;
+    private readonly Func<Actor, CancellationToken, Task<Actor>> _recheck;
     private readonly List<ToolEntry> _tools = [];
 
     private readonly Microsoft.Extensions.Logging.ILogger<McpToolset> _logger;
@@ -82,6 +84,8 @@ public sealed partial class McpToolset
         _host = host;
         _options = options.Value;
         _schema = schema;
+        _confirmation = new AgentConfirmation(executor, clock);
+        _recheck = (current, token) => AgentConfirmation.RecheckActorAsync(_storage, _access, _clock, current, token);
         Build();
     }
 
@@ -354,19 +358,32 @@ public sealed partial class McpToolset
         var confirmToken = AgentTools.Words(AgentTools.Take(input, "confirmToken"), "confirmToken");
         var extras = AgentTools.TakeExtras(toolName, input);
         var isRead = operation.Metadata.Effect == Effect.Read;
-        var needsConfirmation = ConfirmationRules.AsksFirst(operation.Metadata);
-        if (!isRead && !dryRun && confirmToken is null && needsConfirmation)
-        {
-            return await ConfirmAsync(actor, server, toolName, operation, input, ct).ConfigureAwait(false);
-        }
         OperationOutcome outcome;
-        try
+        if (isRead || dryRun || confirmToken is not null)
         {
-            outcome = await RunAsync(actor, operation, input, dryRun && !isRead, confirmToken, ct).ConfigureAwait(false);
+            outcome = await AgentTools.RunAsync(_executor, actor, operation, input, dryRun && !isRead, confirmToken, ct).ConfigureAwait(false);
         }
-        catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.NeedsConfirmation && !dryRun && confirmToken is null)
+        else
         {
-            return await ConfirmAsync(actor, server, toolName, operation, input, ct).ConfigureAwait(false);
+            var step = await _confirmation.RunAsync(
+                actor, operation, input, false, null,
+                ask: prompt => PrepareAsk(server, prompt),
+                recheck: _recheck,
+                cancellationToken: ct).ConfigureAwait(false);
+            if (step is ConfirmationStep.Asked asked)
+            {
+                return NeedsConfirmationJson(toolName, asked.Prompt);
+            }
+            if (step is ConfirmationStep.Declined)
+            {
+                return new JsonObject { ["declined"] = true, ["message"] = "The user didn't confirm, so nothing changed. Don't retry unless they ask." };
+            }
+            var ran = (ConfirmationStep.Ran)step;
+            if (ran.FromConfirmation)
+            {
+                return Serialize(operation, ran.Outcome.Result);
+            }
+            outcome = ran.Outcome;
         }
         var data = AgentTools.ShapeEntry(Serialize(operation, outcome.Result), extras);
         if (!isRead)
@@ -381,53 +398,49 @@ public sealed partial class McpToolset
     /// A publishing or destructive call without a token: its dry run, then the user's answer through form elicitation
     /// where the host supports it, else the dry run and the token for the agent to show the user (08, human in the loop).
     /// </summary>
-    private async Task<JsonObject> ConfirmAsync(Actor actor, McpServer server, string toolName, OperationDescriptor operation, JsonObject input, CancellationToken ct)
+    private ConfirmationQuestion? PrepareAsk(McpServer server, ConfirmationPrompt prompt)
     {
-        var dry = await RunAsync(actor, operation, input, true, null, ct).ConfigureAwait(false);
-        var dryData = Serialize(operation, dry.Result);
-        if (dry.ConfirmToken is null)
-        {
-            // The policy asks for no confirmation here: run it.
-            var done = await RunAsync(actor, operation, input, false, null, ct).ConfigureAwait(false);
-            return Serialize(operation, done.Result);
-        }
         // A host that only opens URLs shows no forms; the SDK reads a bare elicitation capability as forms.
-        if (server.ClientCapabilities?.Elicitation?.Form is not null)
+        if (server.ClientCapabilities?.Elicitation?.Form is null)
         {
-            var summary = dryData.ToJsonString();
-            var answer = await ElicitAsync(server, new ElicitRequestParams
-            {
-                Message = $"{operation.Name} in {_host.Environment}: confirm?\n{(summary.Length > 1500 ? summary[..1500] + "…" : summary)}",
-                RequestedSchema = new ElicitRequestParams.RequestSchema
-                {
-                    Properties = new Dictionary<string, ElicitRequestParams.PrimitiveSchemaDefinition>
-                    {
-                        ["confirm"] = new ElicitRequestParams.BooleanSchema { Title = "Yes, go ahead", Description = $"Run {operation.Name} as shown." },
-                    },
-                    Required = ["confirm"],
-                },
-            }, ct).ConfigureAwait(false);
-            if (answer.Action == "accept" && answer.Content is { } content && content.TryGetValue("confirm", out var confirm) && confirm.ValueKind == JsonValueKind.True)
-            {
-                // The answer can take minutes: the call runs with what the person may do now.
-                var current = await RecheckAsync(actor, ct).ConfigureAwait(false);
-                var done = await RunAsync(current, operation, input, false, dry.ConfirmToken, ct).ConfigureAwait(false);
-                return Serialize(operation, done.Result);
-            }
-            return new JsonObject { ["declined"] = true, ["message"] = "The user didn't confirm, so nothing changed. Don't retry unless they ask." };
+            return null;
         }
-        return new JsonObject
+        var operation = prompt.Operation;
+        var summary = Serialize(operation, prompt.DryRun.Result).ToJsonString();
+        var request = new ElicitRequestParams
         {
-            ["needsConfirmation"] = true,
-            ["message"] = $"Nothing changed yet. Show the user this dry run and ask. Only if they agree, call {toolName} again with the same arguments and confirmToken. They can also publish it themselves.",
-            ["confirmToken"] = dry.ConfirmToken,
-            ["dryRun"] = dryData,
+            Message = $"{operation.Name} in {_host.Environment}: confirm?\n{(summary.Length > 1500 ? summary[..1500] + "…" : summary)}",
+            RequestedSchema = new ElicitRequestParams.RequestSchema
+            {
+                Properties = new Dictionary<string, ElicitRequestParams.PrimitiveSchemaDefinition>
+                {
+                    ["confirm"] = new ElicitRequestParams.BooleanSchema { Title = "Yes, go ahead", Description = $"Run {operation.Name} as shown." },
+                },
+                Required = ["confirm"],
+            },
         };
+        return ct => AskAsync(server, request, ct);
     }
 
+    private async Task<ConfirmationAnswer> AskAsync(McpServer server, ElicitRequestParams request, CancellationToken ct)
+    {
+        var answer = await server.ElicitAsync(request, ct).ConfigureAwait(false);
+        return answer.Action == "accept" && answer.Content is { } content && content.TryGetValue("confirm", out var confirm) && confirm.ValueKind == JsonValueKind.True
+            ? ConfirmationAnswer.Accepted
+            : ConfirmationAnswer.Declined;
+    }
+
+    private JsonObject NeedsConfirmationJson(string toolName, ConfirmationPrompt prompt) => new()
+    {
+        ["needsConfirmation"] = true,
+        ["message"] = $"Nothing changed yet. Show the user this dry run and ask. Only if they agree, call {toolName} again with the same arguments and confirmToken. They can also publish it themselves.",
+        ["confirmToken"] = prompt.Token,
+        ["dryRun"] = Serialize(prompt.Operation, prompt.DryRun.Result),
+    };
+
     /// <summary>
-    /// Asks the MCP host's user and ends the question after the confirm token's lifetime: a token that stops working while
-    /// the question is open must not leave the call waiting forever (the host's timer is the host's clock).
+    /// Asks the MCP host's user to open a URL and ends the question after the confirm token's lifetime: a token that stops
+    /// working while the question is open must not leave the call waiting forever (the host's timer is the host's clock).
     /// </summary>
     private async Task<ElicitResult> ElicitAsync(McpServer server, ElicitRequestParams request, CancellationToken ct)
     {
@@ -443,23 +456,6 @@ public sealed partial class McpToolset
                 $"The person didn't answer within {OperationExecutor.ConfirmTokenLifetime.TotalMinutes:0} minutes, so the question ended. Nothing changed.",
                 "Ask again: the answer came too late, and the confirm token expired with the question.");
         }
-    }
-
-    /// <summary>
-    /// The actor after waiting for a person, as stored work's actor is read again: the rights they hold now, or an
-    /// <c>unauthenticated</c> problem when their connection was revoked or they were disabled meanwhile.
-    /// </summary>
-    private async Task<Actor> RecheckAsync(Actor actor, CancellationToken ct)
-    {
-        await using var read = await _storage.BeginReadAsync(ct).ConfigureAwait(false);
-        // Without the access lock: nothing is written here, and the executor takes it for the write.
-        return await StoredActors.RecheckAsync(read, _access, actor, _clock.GetUtcNow(), ct, lockAccess: false).ConfigureAwait(false);
-    }
-
-    private async Task<OperationOutcome> RunAsync(Actor actor, OperationDescriptor operation, JsonObject input, bool dryRun, string? confirmToken, CancellationToken ct)
-    {
-        var value = await _executor.BindInputAsync(operation, input, actor, ct).ConfigureAwait(false);
-        return await _executor.RunAsync(operation, value, new ExecutionOptions(actor, dryRun) { ConfirmToken = confirmToken }, ct).ConfigureAwait(false);
     }
 
     private JsonObject Serialize(OperationDescriptor operation, object? result) => AgentTools.Serialize(_executor, operation, result);
@@ -505,7 +501,7 @@ public sealed partial class McpToolset
     private async Task<JsonObject> DescribeSchemaAsync(Actor actor, McpServer server, JsonObject args, CancellationToken ct)
     {
         var operation = _executor.Catalog.Find("schema.get")!;
-        var result = Serialize(operation, (await RunAsync(actor, operation, [], false, null, ct).ConfigureAwait(false)).Result);
+        var result = Serialize(operation, (await AgentTools.RunAsync(_executor, actor, operation, [], false, null, ct).ConfigureAwait(false)).Result);
         var manifest = result["manifest"] as JsonObject ?? [];
         if (AgentTools.Words(args["type"], "type") is { } key)
         {
@@ -524,7 +520,7 @@ public sealed partial class McpToolset
             ?? throw Fail.Usage(UsageReason.BadInput, "Name the site: this host serves more than one.",
                 $"Pass site: {string.Join(", ", served)}.");
         var input = new JsonObject { ["site"] = site, ["shared"] = args["shared"] is not { } shared || AgentTools.Flag(shared, "shared"), ["changesets"] = args["changesets"]?.DeepClone() ?? new JsonArray() };
-        var created = Serialize(operation, (await RunAsync(actor, operation, input, false, null, ct).ConfigureAwait(false)).Result);
+        var created = Serialize(operation, (await AgentTools.RunAsync(_executor, actor, operation, input, false, null, ct).ConfigureAwait(false)).Result);
         var secret = (string?)created["secret"];
         var result = new JsonObject
         {

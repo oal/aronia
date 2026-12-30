@@ -119,7 +119,7 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
             foreach (var key in sorting ? field.Split(',').Select(k => k.Trim().TrimStart('-', '+')).Where(k => k.Length > 0) : new[] { field })
             {
                 // The engine reads a key as a content field first, if any of the types has one: that is the model's to say.
-                if (key != "slug" && !types.Any(t => ModelParser.FieldProperties(t).Any(p => Key(p.Name) == key)) && SystemProblem(key, sorting, op, method) is { } system)
+                if (key != "slug" && !types.Any(t => FieldDeclarations.Fields(t).Any(p => Key(p.Name) == key)) && SystemProblem(key, sorting, op, method) is { } system)
                 {
                     context.ReportDiagnostic(Diagnostic.Create(FieldRefused, lambda.Syntax.GetLocation(), method.Name, key, system));
                 }
@@ -169,13 +169,13 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
         }
         if (sorting)
         {
-            if (!ModelParser.HasAttribute(property, "Aronia.SortableAttribute"))
+            if (!FieldDeclarations.HasAttribute(property, "Aronia.SortableAttribute"))
             {
                 return $"it isn't [Sortable] on {type.Name}; mark the field [Sortable]";
             }
             return KindOf(property.Type) == "decimal" ? "a decimal field can't be sorted on" : null;
         }
-        if (!ModelParser.HasAttribute(property, "Aronia.FilterableAttribute"))
+        if (!FieldDeclarations.HasAttribute(property, "Aronia.FilterableAttribute"))
         {
             return $"it isn't [Filterable] on {type.Name}; mark the field [Filterable]";
         }
@@ -265,7 +265,7 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
 
     /// <summary>A field's property by name, as the model reads fields: the most derived declaration, with an override's inherited attributes.</summary>
     private static IPropertySymbol? FieldProperty(INamedTypeSymbol type, string name) =>
-        ModelParser.FieldProperties(type).FirstOrDefault(p => p.Name == name);
+        FieldDeclarations.Field(type, name);
 
     private static string Key(string name) => ModelParser.CamelCase(name);
 

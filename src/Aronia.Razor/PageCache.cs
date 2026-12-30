@@ -38,7 +38,10 @@ internal readonly record struct PageKey(string Site, string Path, string Variant
     private static bool IsTracking(string parameter)
     {
         var name = parameter.Split('=')[0];
-        return name.StartsWith("utm_", StringComparison.OrdinalIgnoreCase) || name.ToLowerInvariant() is "gclid" or "fbclid" or "msclkid" or "mc_cid" or "mc_eid";
+        return name.StartsWith("utm_", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("gclid", StringComparison.OrdinalIgnoreCase) || name.Equals("fbclid", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("msclkid", StringComparison.OrdinalIgnoreCase) || name.Equals("mc_cid", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("mc_eid", StringComparison.OrdinalIgnoreCase);
     }
 }
 
@@ -315,7 +318,11 @@ internal sealed class PageCache
     {
         stale = false;
         // The site's own tag purges all of its pages, whether they name it or not.
-        page = page with { Tags = [.. page.Tags.Append("s:" + key.Site).Distinct(StringComparer.Ordinal)] };
+        var siteTag = "s:" + key.Site;
+        if (!page.Tags.Contains(siteTag, StringComparer.Ordinal))
+        {
+            page = page with { Tags = [.. page.Tags, siteTag] };
+        }
         var bytes = SizeOf(key, page);
         if (key.Tracked || bytes > _maxBytes / 4)
         {
@@ -458,12 +465,13 @@ internal sealed class PageCache
     /// kept pages too, and so does one that answers other origins: <c>Origin</c> is fine where it was there before the page.
     /// </summary>
     public static bool CoversVary(string vary, string allowed = "") =>
-        Names(vary).All(n => n is "accept-encoding" or "host" || Names(allowed).Contains(n));
+        Names(vary).All(n => n.Equals("accept-encoding", StringComparison.OrdinalIgnoreCase) || n.Equals("host", StringComparison.OrdinalIgnoreCase)
+            || Names(allowed).Contains(n, StringComparer.OrdinalIgnoreCase));
 
     /// <summary>Whether what varies an answer before its page is rendered is only what every answer, kept or not, passes through.</summary>
     public static bool IsNeutral(string vary) => CoversVary(vary, "origin");
 
-    private static IEnumerable<string> Names(string vary) => vary.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(n => n.ToLowerInvariant());
+    private static IEnumerable<string> Names(string vary) => vary.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     /// <summary>Whether a page has a <c>nonce</c> attribute: its value is in a header too, and new in every answer.</summary>
     public static bool HasNonce(ReadOnlySpan<byte> html) => html.IndexOf("nonce=\""u8) >= 0 || html.IndexOf("nonce='"u8) >= 0;

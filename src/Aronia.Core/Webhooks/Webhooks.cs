@@ -232,115 +232,111 @@ public static class WebhookPayloads
 /// event into deliveries for the webhooks it matches (created no later than the event), with a message id per event, so
 /// a batch processed again after a crash adds nothing twice. Deliveries are then sent by <see cref="WebhookSender"/>.
 /// </summary>
-public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, TimeProvider clock, Hosting.EnvironmentState? environment = null,
-    Query.QueryEngine? engine = null, Operations.Access.AccessOptions? access = null, Schema.SchemaRegistry? registry = null, Hosting.SchemaFollower? follower = null,
-    Events.EventCatalog? eventCatalog = null)
+public sealed class WebhookDispatcher
 {
-    private readonly Events.EventCatalog _eventCatalog = eventCatalog ?? Events.EventCatalog.Core;
-    private readonly WebhookDocumentReader? _documents = engine is null ? null
-        : new WebhookDocumentReader(storage, engine, access ?? new Operations.Access.AccessOptions(), clock, eventCatalog ?? Events.EventCatalog.Core);
+    private readonly IStorage _storage;
+    private readonly WebhookOptions _options;
+    private readonly TimeProvider _clock;
+    private readonly Events.EventCatalog _eventCatalog;
+    private readonly WebhookDocumentReader? _documents;
+    private readonly EventConsumerLoop _loop;
+
+    public WebhookDispatcher(IStorage storage, WebhookOptions options, TimeProvider clock, Hosting.EnvironmentState? environment = null,
+        Query.QueryEngine? engine = null, Operations.Access.AccessOptions? access = null, Schema.SchemaRegistry? registry = null, Hosting.SchemaFollower? follower = null,
+        Events.EventCatalog? eventCatalog = null)
+    {
+        _storage = storage;
+        _options = options;
+        _clock = clock;
+        _eventCatalog = eventCatalog ?? Events.EventCatalog.Core;
+        _documents = engine is null ? null
+            : new WebhookDocumentReader(storage, engine, access ?? new Operations.Access.AccessOptions(), clock, _eventCatalog);
+        // Nothing on a restored database until it is adopted, and not beside an applied model this host can't work beside
+        // (docs/spec/02-architecture.md#hosts-on-an-older-model).
+        _loop = new EventConsumerLoop(
+            storage,
+            Consumer,
+            BatchSize,
+            registry,
+            follow: follower is null ? null : follower.FollowAsync,
+            canStart: environment is null ? null : environment.AllowsOutboundAsync);
+    }
 
     public const string Consumer = "webhooks";
 
     public const int BatchSize = 200;
 
-    /// <summary>Dispatches everything after the consumer's cursor (nothing on a restored database until it is adopted). Returns how many events it read.</summary>
-    public async Task<int> RunAsync(CancellationToken cancellationToken = default)
+    /// <summary>Dispatches everything after the consumer's cursor (nothing on a restored database until it is adopted). Returns how many events it acknowledged.</summary>
+    public Task<int> RunAsync(CancellationToken cancellationToken = default) => _loop.RunAsync(ProcessBatchAsync, cancellationToken);
+
+    private async ValueTask<EventBatchResult> ProcessBatchAsync(IEventBatch batch, int limit, CancellationToken cancellationToken)
     {
-        var processed = 0;
-        var size = BatchSize;
-        if (environment is not null && !await environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false))
+        IReadOnlyList<WebhookRow> webhooks;
+        IReadOnlyDictionary<Guid, string> visibilities = new Dictionary<Guid, string>();
+        await using (var read = await _storage.BeginAsync(cancellationToken).ConfigureAwait(false))
         {
-            return 0;
+            webhooks = [.. (await read.Platform.ListWebhooksAsync(cancellationToken).ConfigureAwait(false)).Where(w => w.Enabled)];
+            if (webhooks.Any(w => w.Kind == WebhookKinds.Events))
+            {
+                visibilities = await WebhookPayloads.VisibilitiesAsync(read, batch.Events, cancellationToken, _eventCatalog).ConfigureAwait(false);
+            }
+            await read.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
-        // Not beside an applied model this host can't work beside (docs/spec/02-architecture.md#hosts-on-an-older-model).
-        while (!cancellationToken.IsCancellationRequested && registry?.AcceptsWork != false)
+        var deliveries = new List<DeliveryRow>();
+        var now = _clock.GetUtcNow();
+        foreach (var logged in batch.Events)
         {
-            await using var batch = await storage.EventLog.ClaimAsync(Consumer, size, cancellationToken).ConfigureAwait(false);
-            if (batch is null || batch.Events.Count == 0)
+            if (logged.Event.CacheTags.Count > 0)
             {
-                return processed;
+                WorkerTelemetry.CacheTagFanOut.Record(logged.Event.CacheTags.Count, new KeyValuePair<string, object?>("type", logged.Event.Type));
             }
-            if (storage.IsShared && follower is not null)
+            foreach (var webhook in webhooks.Where(w => w.CreatedAt <= logged.Event.At && w.Include is null))
             {
-                // Another host may have applied a plan this one hasn't seen yet: deliveries carry documents by the applied model.
-                await follower.FollowAsync(cancellationToken).ConfigureAwait(false);
-                if (registry?.AcceptsWork == false)
+                if (webhook.Kind == WebhookKinds.Revalidate)
                 {
-                    return processed;
-                }
-            }
-            IReadOnlyList<WebhookRow> webhooks;
-            IReadOnlyDictionary<Guid, string> visibilities = new Dictionary<Guid, string>();
-            await using (var read = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
-            {
-                webhooks = [.. (await read.Platform.ListWebhooksAsync(cancellationToken).ConfigureAwait(false)).Where(w => w.Enabled)];
-                if (webhooks.Any(w => w.Kind == WebhookKinds.Events))
-                {
-                    visibilities = await WebhookPayloads.VisibilitiesAsync(read, batch.Events, cancellationToken, _eventCatalog).ConfigureAwait(false);
-                }
-                await read.CommitAsync(cancellationToken).ConfigureAwait(false);
-            }
-            var deliveries = new List<DeliveryRow>();
-            var now = clock.GetUtcNow();
-            foreach (var logged in batch.Events)
-            {
-                if (logged.Event.CacheTags.Count > 0)
-                {
-                    WorkerTelemetry.CacheTagFanOut.Record(logged.Event.CacheTags.Count, new KeyValuePair<string, object?>("type", logged.Event.Type));
-                }
-                foreach (var webhook in webhooks.Where(w => w.CreatedAt <= logged.Event.At && w.Include is null))
-                {
-                    if (webhook.Kind == WebhookKinds.Revalidate)
+                    var parts = WebhookPayloads.ForRevalidation(logged, _options.MaxTagsPerDelivery);
+                    for (var i = 0; i < parts.Count; i++)
                     {
-                        var parts = WebhookPayloads.ForRevalidation(logged, options.MaxTagsPerDelivery);
-                        for (var i = 0; i < parts.Count; i++)
-                        {
-                            deliveries.Add(NewDelivery(webhook, $"msg_{logged.Event.Id:N}" + (parts.Count > 1 ? $"_{i + 1}" : ""), logged.Event.Id, WebhookKinds.RevalidateType, parts[i], now));
-                        }
-                    }
-                    else if (WebhookPayloads.Matches(webhook, logged.Event))
-                    {
-                        deliveries.Add(NewDelivery(webhook, $"msg_{logged.Event.Id:N}", logged.Event.Id, logged.Event.Type, WebhookPayloads.ForEvent(logged, visibilities, _eventCatalog), now));
+                        deliveries.Add(NewDelivery(webhook, $"msg_{logged.Event.Id:N}" + (parts.Count > 1 ? $"_{i + 1}" : ""), logged.Event.Id, WebhookKinds.RevalidateType, parts[i], now));
                     }
                 }
-            }
-            // Webhooks that carry documents: read in bulk for the batch, at dispatch (docs/spec/10-platform.md#documents-in-deliveries-m18-b).
-            var documentWebhooks = webhooks.Where(w => w.Include is not null).ToList();
-            IReadOnlyDictionary<Guid, string?> warnings = new Dictionary<Guid, string?>();
-            if (documentWebhooks.Count > 0)
-            {
-                var documents = _documents ?? throw new InvalidOperationException("Aronia: webhooks that carry documents need the query engine.");
-                if (await documents.DeliverAsync(documentWebhooks, batch.Events, now, cancellationToken, visibilities).ConfigureAwait(false) is not var (more, found))
+                else if (WebhookPayloads.Matches(webhook, logged.Event))
                 {
-                    // Their documents are too much at once: the same events again, fewer at a time, down to one.
-                    size = Math.Max(1, batch.Events.Count / 2);
-                    continue;
+                    deliveries.Add(NewDelivery(webhook, $"msg_{logged.Event.Id:N}", logged.Event.Id, logged.Event.Type, WebhookPayloads.ForEvent(logged, visibilities, _eventCatalog), now));
                 }
-                deliveries.AddRange(more);
-                warnings = found;
-                // Inserted in the order of the events, whichever kind of webhook a delivery is for.
-                var order = batch.Events.Select((e, i) => (e.Event.Id, i)).ToDictionary(x => x.Id, x => x.i);
-                deliveries = [.. deliveries.OrderBy(d => d.EventId is { } id && order.TryGetValue(id, out var i) ? i : int.MaxValue)];
             }
-            if (deliveries.Count > 0 || warnings.Count > 0)
-            {
-                await using var write = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
-                if (deliveries.Count > 0)
-                {
-                    await write.Platform.InsertDeliveriesAsync(deliveries, cancellationToken).ConfigureAwait(false);
-                }
-                if (warnings.Count > 0)
-                {
-                    await write.Platform.SetWebhookDocumentWarningsAsync(warnings, now, cancellationToken).ConfigureAwait(false);
-                }
-                await write.CommitAsync(cancellationToken).ConfigureAwait(false);
-            }
-            await batch.AcknowledgeAsync(batch.Events[^1].Cursor, cancellationToken).ConfigureAwait(false);
-            processed += batch.Events.Count;
-            size = Math.Min(BatchSize, size * 2);
         }
-        return processed;
+        // Webhooks that carry documents: read in bulk for the batch, at dispatch (docs/spec/10-platform.md#documents-in-deliveries-m18-b).
+        var documentWebhooks = webhooks.Where(w => w.Include is not null).ToList();
+        IReadOnlyDictionary<Guid, string?> warnings = new Dictionary<Guid, string?>();
+        if (documentWebhooks.Count > 0)
+        {
+            var documents = _documents ?? throw new InvalidOperationException("Aronia: webhooks that carry documents need the query engine.");
+            if (await documents.DeliverAsync(documentWebhooks, batch.Events, now, cancellationToken, visibilities).ConfigureAwait(false) is not var (more, found))
+            {
+                // Their documents are too much at once: the same events again, fewer at a time, down to one.
+                return EventBatchResult.Retry(Math.Max(1, batch.Events.Count / 2));
+            }
+            deliveries.AddRange(more);
+            warnings = found;
+            // Inserted in the order of the events, whichever kind of webhook a delivery is for.
+            var order = batch.Events.Select((e, i) => (e.Event.Id, i)).ToDictionary(x => x.Id, x => x.i);
+            deliveries = [.. deliveries.OrderBy(d => d.EventId is { } id && order.TryGetValue(id, out var i) ? i : int.MaxValue)];
+        }
+        if (deliveries.Count > 0 || warnings.Count > 0)
+        {
+            await using var write = await _storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+            if (deliveries.Count > 0)
+            {
+                await write.Platform.InsertDeliveriesAsync(deliveries, cancellationToken).ConfigureAwait(false);
+            }
+            if (warnings.Count > 0)
+            {
+                await write.Platform.SetWebhookDocumentWarningsAsync(warnings, now, cancellationToken).ConfigureAwait(false);
+            }
+            await write.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        return EventBatchResult.Acknowledge(Math.Min(BatchSize, limit * 2));
     }
 
     internal static DeliveryRow NewDelivery(WebhookRow webhook, string messageId, Guid? eventId, string type, JsonObject payload, DateTimeOffset now) =>

@@ -18,6 +18,7 @@ import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Badge, Button, CheckboxField, EmptyState, Notice, PageHeader, RelativeTime, SelectField, TextInputField, type Option, type Tone } from "../components/ui.js";
 import { useDocumentTitle, useI18n, type I18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
+import { captureDryRun, confirmed } from "../confirmation.js";
 import { GrantLimitsText, grantInput, isLimited, LimitedGrants, useLimitNames, type Grant } from "./Grants.js";
 import { keepPeopleIntent, takePeopleIntent, type InviteForm, type PeopleIntent, type RolesForm } from "./peopleIntent.js";
 import { stepUpLink, stepUpWithResume, useResume } from "../stepUp.js";
@@ -442,9 +443,8 @@ export function emailUnavailable(error: unknown): boolean {
  * idempotency key. The dry run makes no link; the real call's link is shown once.
  */
 async function handedLink<T>(run: (options: AuthoringCallOptions) => Promise<T>, idempotencyKey: string): Promise<T> {
-  const confirm: { token: string | null } = { token: null };
-  await run({ dryRun: true, onConfirmToken: (token) => (confirm.token = token) });
-  return run({ ...(confirm.token !== null ? { confirmToken: confirm.token } : {}), idempotencyKey });
+  const { token } = await captureDryRun(run);
+  return run(confirmed(token, { idempotencyKey }));
 }
 
 /** A link shown in a dialog: for whom, the URL, and until when. */
@@ -874,16 +874,14 @@ export function AccessDialog({ action, onClose, onDone, resumed = false }: { act
     setDry(null);
     setAsked(null);
     setError(null);
-    let token: string | null = null;
-    const onConfirmToken = (tk: string) => (token = tk);
-    const run =
+    captureDryRun((options) =>
       action.kind === "disable"
-        ? api.call("users.disable", { user: action.user.id }, { dryRun: true, onConfirmToken }).then((r) => ({ tokens: r.tokens, connections: r.connections, sessions: r.sessions }))
+        ? api.call("users.disable", { user: action.user.id }, options).then((r) => ({ tokens: r.tokens, connections: r.connections, sessions: r.sessions }))
         : action.kind === "delete"
-          ? api.call("users.delete", { user: action.user.id }, { dryRun: true, onConfirmToken }).then(() => null)
-          : Promise.resolve(null);
-    run
-      .then((revokes) => {
+          ? api.call("users.delete", { user: action.user.id }, options).then(() => null)
+          : Promise.resolve(null),
+    )
+      .then(({ result: revokes, token }) => {
         if (live) setDry({ token, revokes });
       })
       .catch((err: unknown) => {
@@ -901,7 +899,7 @@ export function AccessDialog({ action, onClose, onDone, resumed = false }: { act
     if (kind === "delete" && asked !== null && confirmFirst(asked, { kind, user: user.id })) return;
     setBusy(true);
     setError(null);
-    const options = dry?.token ? { confirmToken: dry.token } : {};
+    const options = confirmed(dry?.token);
     const call: Promise<string> =
       kind === "disable"
         ? api.call("users.disable", { user: user.id }, options).then(() => t("people.disabled", { name }))

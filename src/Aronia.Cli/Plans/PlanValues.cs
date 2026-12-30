@@ -10,24 +10,20 @@ namespace Aronia.Cli.Plans;
 /// list, else null) when the plan is applied, so only a value that is exactly that may be left out. Rich text and JSON are
 /// written with everything they hold.
 /// </summary>
-internal sealed class PlanValues(SchemaManifest schema)
+internal sealed class PlanValues
 {
-    private static readonly HashSet<string> Lists = new(StringComparer.Ordinal) { "components", "refs", "objects", "list" };
+    private readonly PlanRules _rules;
 
     private static readonly HashSet<string> ReferenceNames = new(StringComparer.Ordinal) { "$key" };
 
-    /// <summary>What a field left out of a create step, a component or an object is when the plan is applied.</summary>
-    internal static JsonNode? Fill(ManifestField field) =>
-        field.Default is { } d && d.ValueKind != JsonValueKind.Null ? JsonNode.Parse(d.GetRawText()) : Lists.Contains(field.Kind) ? new JsonArray() : null;
+    public PlanValues(SchemaManifest schema) : this(new PlanRules(schema))
+    {
+    }
 
-    private List<ManifestField>? ObjectFields(string? name) => schema.Objects?.FirstOrDefault(o => o.Name == name)?.Fields;
-
-    private List<ManifestField>? TypeFields(JsonNode? key) => Text(key) is { } type ? schema.Types.FirstOrDefault(t => t.Key == type)?.Fields : null;
-
-    private HashSet<string>? TypeComputed(JsonNode? key) =>
-        Text(key) is { } name && schema.Types.FirstOrDefault(t => t.Key == name)?.Computed is { Count: > 0 } computed
-            ? new HashSet<string>(computed.Select(c => c.Key), StringComparer.Ordinal)
-            : null;
+    public PlanValues(PlanRules rules)
+    {
+        _rules = rules;
+    }
 
     /// <summary>
     /// A field's value written again in the plan's shape: an object's keys in the plan's order (a component's <c>type</c> and
@@ -37,8 +33,8 @@ internal sealed class PlanValues(SchemaManifest schema)
     public JsonNode? Shape(JsonNode? node, JsonNode? before, ManifestField? field) => field?.Kind switch
     {
         "component" or "components" => Each(node, before, Component),
-        "object" => node is JsonObject o && ObjectFields(field.Object) is { } fields ? Fields(o, before as JsonObject, fields, null) : Ordered(node, before),
-        "objects" when ObjectFields(field.Object) is { } item => Each(node, before, (o, plan) => Envelope(o, plan, item, null)),
+        "object" => node is JsonObject o && _rules.ObjectFields(field.Object) is { } fields ? Fields(o, before as JsonObject, fields, null) : Ordered(node, before),
+        "objects" when _rules.ObjectFields(field.Object) is { } item => Each(node, before, (o, plan) => Envelope(o, plan, item, null)),
         "richText" => Document(node, before),
         "json" => node?.DeepClone(),
         null => Ordered(node, before),
@@ -52,10 +48,14 @@ internal sealed class PlanValues(SchemaManifest schema)
         _ => node?.DeepClone(),
     };
 
-    private JsonNode Component(JsonObject component, JsonObject? plan) => Envelope(component, plan, TypeFields(component["type"]), TypeComputed(component["type"]));
+    private JsonNode Component(JsonObject component, JsonObject? plan)
+    {
+        var type = Text(component["type"]);
+        return Envelope(component, plan, type is null ? null : _rules.TypeFields(type), type is null ? null : _rules.Computed(_rules.Type(type)));
+    }
 
     /// <summary>A component (<c>{ type, key, fields, sys }</c>) or an item of a list of objects (<c>{ key, fields }</c>).</summary>
-    private JsonObject Envelope(JsonObject item, JsonObject? plan, List<ManifestField>? fields, HashSet<string>? computed)
+    private JsonObject Envelope(JsonObject item, JsonObject? plan, List<ManifestField>? fields, IReadOnlySet<string>? computed)
     {
         var result = new JsonObject();
         foreach (var key in Order(item, plan))
@@ -64,7 +64,7 @@ internal sealed class PlanValues(SchemaManifest schema)
                 ? Fields(inner, plan?[key] as JsonObject, fields, computed)
                 : Ordered(item[key], plan?[key]);
             // No fields to give, and a component that isn't shared (sys: { ref: null }), say nothing.
-            if (plan?.ContainsKey(key) != true && (key == "fields" && value is JsonObject { Count: 0 } || key == "sys" && IsEmpty(value)))
+            if (plan?.ContainsKey(key) != true && (key == "fields" && value is JsonObject { Count: 0 } || key == "sys" && PlanRules.IsEmpty(value)))
             {
                 continue;
             }
@@ -73,14 +73,13 @@ internal sealed class PlanValues(SchemaManifest schema)
         return result;
     }
 
-    private JsonObject Fields(JsonObject values, JsonObject? plan, List<ManifestField> fields, HashSet<string>? computed)
+    private JsonObject Fields(JsonObject values, JsonObject? plan, List<ManifestField> fields, IReadOnlySet<string>? computed)
     {
         var result = new JsonObject();
         foreach (var key in Order(values, plan))
         {
-            var field = fields.FirstOrDefault(f => f.Key == key)
-                ?? (computed?.Contains(key) == true ? null : fields.FirstOrDefault(f => f.RenamedFrom?.Contains(key) == true));
-            if (plan?.ContainsKey(key) != true && field is not null && JsonNode.DeepEquals(values[key], Fill(field)))
+            var field = PlanRules.Field(fields, key, computed);
+            if (plan?.ContainsKey(key) != true && field is not null && PlanRules.IsExactDefault(values[key], field))
             {
                 continue;
             }
@@ -98,8 +97,9 @@ internal sealed class PlanValues(SchemaManifest schema)
             {
                 var plan = before as JsonObject;
                 var result = new JsonObject();
-                var component = Text(obj["componentType"]) is not null ? TypeFields(obj["componentType"]) : null;
-                var computed = Text(obj["componentType"]) is not null ? TypeComputed(obj["componentType"]) : null;
+                var componentType = Text(obj["componentType"]);
+                var component = componentType is not null ? _rules.TypeFields(componentType) : null;
+                var computed = componentType is not null ? _rules.Computed(_rules.Type(componentType)) : null;
                 foreach (var key in Order(obj, plan))
                 {
                     result[key] = key == "fields" && obj[key] is JsonObject inner && component is not null
@@ -142,7 +142,7 @@ internal sealed class PlanValues(SchemaManifest schema)
             case JsonObject obj:
             {
                 var plan = before as JsonObject;
-                var result = new JsonObject(Order(obj, plan).Where(k => plan?.ContainsKey(k) == true || !IsEmpty(obj[k]))
+                var result = new JsonObject(Order(obj, plan).Where(k => plan?.ContainsKey(k) == true || !PlanRules.IsEmpty(obj[k]))
                     .Select(k => KeyValuePair.Create(k, Short(obj[k], plan?[k]))));
                 Carry(result, obj, plan);
                 return result;
@@ -181,12 +181,4 @@ internal sealed class PlanValues(SchemaManifest schema)
 
     private static string? Text(JsonNode? node) => node is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null;
 
-    public static bool IsEmpty(JsonNode? node) => node switch
-    {
-        null => true,
-        JsonValue v => v.GetValueKind() is JsonValueKind.False or JsonValueKind.Null || (v.GetValueKind() == JsonValueKind.String && v.GetValue<string>().Length == 0),
-        JsonArray a => a.Count == 0,
-        JsonObject o => o.All(p => IsEmpty(p.Value)),
-        _ => false,
-    };
 }
