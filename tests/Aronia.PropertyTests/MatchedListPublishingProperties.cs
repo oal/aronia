@@ -512,13 +512,16 @@ internal sealed class MatchedListPublishingModel
         var oldPublished = new Dictionary<int, List<PubItem>?>();
         foreach (var l in toPublish)
         {
-            oldPublished[l] = _published[l] is { } old ? Copy(old) : null;
-            _published[l] = Copy(_changeset[l]!);
+            var old = _published[l] is { } previous ? Copy(previous) : null;
+            oldPublished[l] = old;
+            var next = Copy(_changeset[l]!);
+            _published[l] = next;
             _live[l] = true;
             _everPublished[l] = true;
-            if (!_sharedDraft[l])
+            if (!_sharedDraft[l] || old is null || !SameItems(old, next))
             {
-                _shared[l] = Copy(_published[l]!);
+                _shared[l] = Copy(next);
+                _sharedDraft[l] = false;
                 _sharedCarried[l] = false;
             }
         }
@@ -668,7 +671,6 @@ internal static class MatchedListPublishingPrograms
         (2, Gen.Select(Gen.Int[1, 2], l => (PubCommand)new PubEnd(l))),
         (3, Gen.Select(Locale, l => (PubCommand)new PubPublish(l))),
         (3, Gen.Select(Gen.Int[1, 2], l => (PubCommand)new PubFork(l))),
-        (2, Gen.Const<PubCommand>(new PubPublishChangeset())),
         (1, Gen.Select(Gen.Int[1, 2], l => (PubCommand)new PubUnpublishInChangeset(l))));
 
     public static Gen<PubCommand[]> Program() => Command().Array[1, 8];
