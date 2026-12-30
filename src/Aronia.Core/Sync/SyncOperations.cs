@@ -1210,9 +1210,26 @@ internal static class SyncApplier
         await ctx.Platform.UpsertSyncSourceAsync(new SyncSourceRow(key, direction, page.Environment.Id, page.Environment.Name, page.Environment.Kind, page.Next, changeset,
             CaughtUp: !page.More, ctx.Now, row?.LastPublishedAt, ctx.Now), ct).ConfigureAwait(false);
         await ctx.Platform.UpsertSyncEntriesAsync(key, [.. settled ?? [], .. unchanged], ctx.Now, ct).ConfigureAwait(false);
-        // Hashes recorded for a changeset in review are stale once a page writes: it settled that changeset (published,
-        // abandoned or failed) or writes into an open one, which records them again when it goes to review.
-        await ctx.Platform.DeleteSyncPendingBasesAsync(key, ct).ConfigureAwait(false);
+        // A page that writes into the same open changeset drops the pending bases it names and settles what the page
+        // settled. A non-live entry it doesn't name keeps the state recorded when the changeset went to review: the
+        // changeset still publishes that state, and a change made here since is still a conflict.
+        if (pending is { } openChangeset)
+        {
+            var recorded = await ctx.Platform.GetSyncPendingBasesAsync(key, openChangeset, ct).ConfigureAwait(false);
+            var keep = recorded.Where(p => !ids.Contains(p.Key) && PendingNotLive(p.Value)).Select(p => (p.Key, p.Value)).ToList();
+            if (keep.Count > 0)
+            {
+                await ctx.Platform.ReplaceSyncPendingBasesAsync(key, openChangeset, keep, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await ctx.Platform.DeleteSyncPendingBasesAsync(key, ct).ConfigureAwait(false);
+            }
+        }
+        else
+        {
+            await ctx.Platform.DeleteSyncPendingBasesAsync(key, ct).ConfigureAwait(false);
+        }
         await ctx.Platform.MarkSyncConflictsAsync(key, [.. conflicts.Where(c => c.Reason == "changedHere").Select(c => c.Entry)], ctx.Now, ct).ConfigureAwait(false);
         // Whatever the page settled (written, unchanged, gone, reported for another reason) no longer waits as a conflict.
         var stillConflicted = conflicts.Where(c => c.Reason == "changedHere").Select(c => c.Entry).ToHashSet();
@@ -1381,12 +1398,14 @@ internal static class SyncApplier
     }
 
     /// <summary>
-    /// The bases a sync changeset a person published leaves: the hash each entry was going to have once it published,
-    /// recorded when it went to review (<see cref="RecordPendingBasesAsync"/>). An entry without one (the changeset was
-    /// published before it went to review, or it was pending before hashes were recorded) gets the hash of what
-    /// the changeset published (<see cref="PublishedStateHashAsync"/>), never its state now, so a change made here since is
-    /// never mistaken for the base: the next sync's three-way check reports it. An entry the changeset only took down (no
-    /// version of it) gets no new base.
+    /// The bases a sync changeset a person published leaves: the hash and state each entry was going to have once it
+    /// published, recorded when it went to review (<see cref="RecordPendingBasesAsync"/>). A pending base that isn't live
+    /// is that recorded base. A live pending entry keeps its current base when its hash still matches and it is live,
+    /// else the pending hash alone. An entry without one (the changeset was published before it went to review, or it was
+    /// pending before hashes were recorded) gets the hash of what the changeset published
+    /// (<see cref="PublishedStateHashAsync"/>), never its state now, so a change made here since is never mistaken for the
+    /// base: the next sync's three-way check reports it. An entry the changeset only took down (no version of it) gets no
+    /// new base.
     /// </summary>
     private static async ValueTask<(IReadOnlyList<(Guid Entry, SyncBaseRow Base)> Bases, int Entries)> PublishedBasesAsync(OperationContext ctx, string source, ChangesetRow changeset,
         CancellationToken ct)
@@ -1503,18 +1522,21 @@ internal static class SyncApplier
     }
 
     /// <summary>
-    /// The base an entry will have once the changeset publishes, from its prepared after-state. A delete of an unpublished
-    /// page drops a move recorded with it and keeps the page's stored drafted place, so the after-state's parent is
-    /// corrected to what publishing leaves.
+    /// The base an entry will have once the changeset publishes, from its prepared after-state. A delete of a page with
+    /// no stored placement drops a move recorded with it and keeps the page's stored drafted place, so the after-state's
+    /// parent is corrected to what publishing leaves.
     /// </summary>
     internal static async ValueTask<SyncBaseRow> PendingBaseAsync(OperationContext ctx, EntryOutcome outcome, CancellationToken ct)
     {
         var after = outcome.After;
-        if (outcome.Plan.Lifecycle == "deleted" && outcome.Before.Moved && !SyncItems.From(outcome.Before).Live && outcome.Before.Entry.CreatedIn is null)
+        if (outcome.Plan.Lifecycle == "deleted" && outcome.Before.Moved && outcome.Before.Entry.CreatedIn is null)
         {
+            using var everySite = ctx.ReadEverySite();
             var stored = await EntryLoader.LoadAsync(ctx, new EntryRef(after.Entry.Id), lockEntry: false, ct, includeDeleted: true).ConfigureAwait(false);
-            var parent = stored.Placement?.ParentId ?? stored.CurrentParent;
-            after = after with { Placement = parent is { } id ? new PlacementRow(after.Entry.Id, id, "", after.Entry.SiteId ?? "") : null };
+            if (stored.Placement is null)
+            {
+                after = after with { Placement = new PlacementRow(after.Entry.Id, stored.CurrentParent, "", after.Entry.SiteId ?? "") };
+            }
         }
         return SyncItems.Base(after);
     }

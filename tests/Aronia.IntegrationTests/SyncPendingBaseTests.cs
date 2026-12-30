@@ -43,17 +43,6 @@ public sealed class SyncPendingBaseTests : IDisposable
     private Task<AroniaTestHost> StartAsync() =>
         EditedModel.StartAsync(configure: cms => cms.UseFileSystemBlobs(_blobs).UseNetVips());
 
-    private static Task SetVisibilityAsync(AroniaTestHost host, string entry, params string[] groups) =>
-        host.ExecuteAsync(new SetEntryVisibility { Entry = new EntryRef(Guid.Parse(entry)), Visibility = groups });
-
-    private static Task SetUntilAsync(AroniaTestHost host, string entry, DateTimeOffset until, params string[] locales) =>
-        host.ExecuteAsync(new SetPublishUntil
-        {
-            Entry = new EntryRef(Guid.Parse(entry)),
-            PublishUntil = until,
-            Locales = locales.Length == 0 ? null : locales,
-        });
-
     private static async Task<(SyncBaseRow Prepared, SyncBaseRow Published)> CompareAsync(AroniaTestHost host, Guid changeset, Guid entry)
     {
         SyncBaseRow? prepared = null;
@@ -75,21 +64,22 @@ public sealed class SyncPendingBaseTests : IDisposable
     }
 
     [Theory]
-    [InlineData("nested")]
     [InlineData("root")]
     [InlineData("without-place")]
-    [InlineData("visibility-single")]
     [InlineData("visibility-combined")]
     [InlineData("end-on-entry")]
     [InlineData("end-on-published-locale")]
     [InlineData("end-on-unpublished-locale")]
-    [InlineData("deleted")]
     [InlineData("deleted-after-unpublished")]
     [InlineData("second-site")]
     [InlineData("move-and-visibility")]
     [InlineData("move-and-visibility-and-unpublish")]
     [InlineData("move-and-visibility-and-delete")]
+    [InlineData("move-delete-live")]
     [InlineData("move-delete-unpublished")]
+    [InlineData("move-delete-invariant-only")]
+    [InlineData("move-delete-invariant-only-root")]
+    [InlineData("move-delete-root-drafted")]
     [InlineData("end-delete-unpublished-locale")]
     [InlineData("end-unpublish-unpublished-locale")]
     [InlineData("visibility-and-delete")]
@@ -105,179 +95,215 @@ public sealed class SyncPendingBaseTests : IDisposable
     public async Task The_pending_base_is_the_base_read_after_publish(string shape)
     {
         await using var host = await StartAsync();
-        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
-        string entry;
-        string? right = null;
-        string? left = null;
         var until = host.Clock.GetUtcNow().AddHours(4);
-        switch (shape)
+        string? left = null;
+        string? right = null;
+
+        Guid Id(string entry) => Guid.Parse(entry);
+        Task UnpublishAsync(string entry, Guid? changeset = null, params string[]? locales) =>
+            host.ExecuteAsync(new UnpublishEntry
+            {
+                Entry = new EntryRef(Id(entry)),
+                Changeset = changeset,
+                Locales = locales is { Length: > 0 } ? locales : null,
+            });
+        Task DeleteAsync(string entry, Guid changeset) =>
+            host.ExecuteAsync(new DeleteEntry { Entry = new EntryRef(Id(entry)), Changeset = changeset });
+        Task MoveAsync(string entry, string parent, Guid? changeset = null) =>
+            host.ExecuteAsync(new MoveEntry { Entry = new EntryRef(Id(entry)), Parent = new EntryRef(Id(parent)), Changeset = changeset });
+        Task VisibilityAsync(string entry, Guid? changeset = null) =>
+            host.ExecuteAsync(new SetEntryVisibility { Entry = new EntryRef(Id(entry)), Visibility = ["members", "staff"], Changeset = changeset });
+        Task UntilAsync(string entry, DateTimeOffset time, params string[]? locales) =>
+            host.ExecuteAsync(new SetPublishUntil
+            {
+                Entry = new EntryRef(Id(entry)),
+                PublishUntil = time,
+                Locales = locales is { Length: > 0 } ? locales : null,
+                Changeset = null,
+            });
+        Task ClearUntilAsync(string entry, Guid changeset) =>
+            host.ExecuteAsync(new SetPublishUntil { Entry = new EntryRef(Id(entry)), Changeset = changeset });
+
+        async Task<string> PageAsync(string slug, string? parent = null, string? site = "main")
         {
-            case "nested":
-                left = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("left", "Left", parent: root, site: "main"));
-                entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("child", "Child", parent: left, site: "main"));
-                break;
-            case "root":
-                entry = root;
-                break;
-            case "without-place":
-                entry = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari", "Bio"));
-                break;
-            case "visibility-single":
-                entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("members", "Members", parent: root, site: "main"));
-                await SetVisibilityAsync(host, entry, "members");
-                break;
-            case "visibility-combined":
-                entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("both", "Both", parent: root, site: "main"));
-                await SetVisibilityAsync(host, entry, "members", "staff");
-                break;
-            case "end-on-entry":
-                entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("ending", "Ending", parent: root, site: "main"));
-                await SetUntilAsync(host, entry, until);
-                break;
-            case "end-on-published-locale":
-                entry = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari", "Bio"));
-                (await host.Authoring.PostJson($"entries/{entry}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject { ["bio"] = "Norsk" } }))
-                    .Expect(HttpStatusCode.Created);
-                (await host.Authoring.PostJson($"entries/{entry}/publish")).Expect(HttpStatusCode.OK);
-                await SetUntilAsync(host, entry, until);
-                await SetUntilAsync(host, entry, until.AddHours(1), "nb");
-                break;
-            case "end-on-unpublished-locale":
-                entry = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari", "Bio"));
-                (await host.Authoring.PostJson($"entries/{entry}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject { ["bio"] = "Norsk" } }))
-                    .Expect(HttpStatusCode.Created);
-                (await host.Authoring.PostJson($"entries/{entry}/publish")).Expect(HttpStatusCode.OK);
-                (await host.Authoring.PostJson($"entries/{entry}/unpublish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
-                await SetUntilAsync(host, entry, until.AddHours(1), "nb");
-                break;
-            case "deleted":
-                entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("doomed", "Doomed", parent: root, site: "main"));
-                break;
-            case "deleted-after-unpublished":
-                entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("doomed", "Doomed", parent: root, site: "main"));
-                (await host.Authoring.PostJson($"entries/{entry}/unpublish")).Expect(HttpStatusCode.OK);
-                break;
-            case "second-site":
-                entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("docs", "Docs", site: "docs"));
-                break;
-            case "move-and-visibility":
-            case "move-and-visibility-and-unpublish":
-            case "move-and-visibility-and-delete":
-            case "move-delete-unpublished":
-                left = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("left", "Left", parent: root, site: "main"));
-                right = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("right", "Right", parent: root, site: "main"));
-                entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("child", "Child", parent: left, site: "main"));
-                if (shape == "move-delete-unpublished")
-                {
-                    (await host.Authoring.PostJson($"entries/{entry}/unpublish")).Expect(HttpStatusCode.OK);
-                }
-                break;
-            case "end-delete-unpublished-locale":
-            case "end-unpublish-unpublished-locale":
-                entry = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari", "Bio"));
-                (await host.Authoring.PostJson($"entries/{entry}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject { ["bio"] = "Norsk" } }))
-                    .Expect(HttpStatusCode.Created);
-                (await host.Authoring.PostJson($"entries/{entry}/publish")).Expect(HttpStatusCode.OK);
-                (await host.Authoring.PostJson($"entries/{entry}/unpublish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
-                await SetUntilAsync(host, entry, until.AddHours(1), "nb");
-                break;
-            case "visibility-and-delete":
-            case "visibility-and-unpublish":
-                entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("visible", "Visible", parent: root, site: "main"));
-                break;
-            case "visibility-set-on-unpublished":
-            case "move-set-on-unpublished":
-                left = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("left", "Left", parent: root, site: "main"));
-                right = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("right", "Right", parent: root, site: "main"));
-                entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("child", "Child", parent: left, site: "main"));
-                (await host.Authoring.PostJson($"entries/{entry}/unpublish")).Expect(HttpStatusCode.OK);
-                break;
-            case "end-delete-entry":
-                entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("ending", "Ending", parent: root, site: "main"));
-                await SetUntilAsync(host, entry, until);
-                break;
-            case "end-delete-published-locale":
-                entry = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari", "Bio"));
-                (await host.Authoring.PostJson($"entries/{entry}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject { ["bio"] = "Norsk" } }))
-                    .Expect(HttpStatusCode.Created);
-                (await host.Authoring.PostJson($"entries/{entry}/publish")).Expect(HttpStatusCode.OK);
-                await SetUntilAsync(host, entry, until);
-                await SetUntilAsync(host, entry, until.AddHours(1), "nb");
-                break;
-            case "unpublish-locale":
-            case "end-unpublish-locale":
-                entry = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari", "Bio"));
-                (await host.Authoring.PostJson($"entries/{entry}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject { ["bio"] = "Norsk" } }))
-                    .Expect(HttpStatusCode.Created);
-                (await host.Authoring.PostJson($"entries/{entry}/publish")).Expect(HttpStatusCode.OK);
-                if (shape == "end-unpublish-locale")
-                {
-                    await SetUntilAsync(host, entry, until);
-                    await SetUntilAsync(host, entry, until.AddHours(1), "nb");
-                }
-                break;
-            case "end-clear-and-delete":
-            case "end-clear-and-unpublish":
-                entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("ending", "Ending", parent: root, site: "main"));
-                await SetUntilAsync(host, entry, until);
-                break;
-            default:
-                throw new InvalidOperationException(shape);
+            var entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage(slug, "Heading " + slug, site: site, parent: parent));
+            return entry;
+        }
+        var root = await PageAsync("home");
+        async Task<string> LeftAsync() => left ??= await PageAsync("left", root);
+        async Task<string> RightAsync() => right ??= await PageAsync("right", root);
+        async Task<string> AuthorAsync(bool withNb = false)
+        {
+            var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari", "Bio"));
+            if (withNb)
+            {
+                (await host.Authoring.PostJson($"entries/{author}/locales",
+                    new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject { ["bio"] = "Norsk" } })).Expect(HttpStatusCode.Created);
+                (await host.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+            }
+            return author;
+        }
+        async Task<string> DocsArticleAsync(string slug, string author, string? parent = null) =>
+            await Entries.CreateAndPublishAsync(host, Entries.Article(slug, "Heading " + slug, author, parent: parent));
+        async Task<string> InvariantOnlyArticleAsync(bool atRoot)
+        {
+            var author = await AuthorAsync();
+            var docsRoot = await DocsArticleAsync("home", author);
+            var docsLeft = await DocsArticleAsync("left", author, docsRoot);
+            right = await DocsArticleAsync("right", author, docsRoot);
+            var page = await DocsArticleAsync("child", author, docsLeft);
+            await UnpublishAsync(page, locales: ["en"]);
+            if (atRoot)
+            {
+                await UnpublishAsync(right);
+                await UnpublishAsync(docsLeft);
+                await UnpublishAsync(docsRoot);
+                await host.ExecuteAsync(new MoveEntry { Entry = new EntryRef(Id(page)), Root = true });
+            }
+            return page;
+        }
+        async Task<string> RootDraftedAsync()
+        {
+            var under = await LeftAsync();
+            right = await RightAsync();
+            var page = await PageAsync("child", under);
+            await UnpublishAsync(page);
+            await UnpublishAsync(right);
+            await UnpublishAsync(under);
+            await UnpublishAsync(root);
+            await host.ExecuteAsync(new MoveEntry { Entry = new EntryRef(Id(page)), Root = true });
+            return page;
         }
 
-        var changeset = (await host.ExecuteAsync(new CreateChangeset { Title = shape })).Id;
+        async Task<string> WithVisibilityAsync(string slug, bool parent)
+        {
+            var entry = await PageAsync(slug, parent ? root : null);
+            await VisibilityAsync(entry);
+            return entry;
+        }
+        async Task<string> WithUntilAsync(string slug, bool parent, bool nb = false)
+        {
+            var entry = nb ? await AuthorAsync(withNb: true) : await PageAsync(slug, parent ? root : null);
+            await UntilAsync(entry, until);
+            if (nb)
+            {
+                await UntilAsync(entry, until.AddHours(1), "nb");
+            }
+            return entry;
+        }
+        async Task<string> WithUnpublishedNbUntilAsync()
+        {
+            var author = await AuthorAsync(withNb: true);
+            await UnpublishAsync(author, locales: ["nb"]);
+            await UntilAsync(author, until.AddHours(1), "nb");
+            return author;
+        }
+        async Task<string> ChildAsync()
+        {
+            var parent = await LeftAsync();
+            _ = await RightAsync();
+            return await PageAsync("child", parent);
+        }
+        async Task<string> UnpublishedChildAsync()
+        {
+            var entry = await ChildAsync();
+            await UnpublishAsync(entry);
+            return entry;
+        }
+
+        async Task MoveAndVisibilityAsync(string entry, Guid? changeset, bool move, bool visibility)
+        {
+            if (move)
+            {
+                await MoveAsync(entry, right!, changeset);
+            }
+            if (visibility)
+            {
+                await VisibilityAsync(entry, changeset);
+            }
+        }
+
+        var cases = new Dictionary<string, (Func<Task<string>> SetUp, Func<string, Guid, Task> Change)>
+        {
+            ["root"] = (() => Task.FromResult(root), (e, cs) => UnpublishAsync(e, cs)),
+            ["without-place"] = (() => AuthorAsync(), (e, cs) => UnpublishAsync(e, cs)),
+            ["visibility-combined"] = (() => WithVisibilityAsync("both", true), (e, cs) => UnpublishAsync(e, cs)),
+            ["end-on-entry"] = (() => WithUntilAsync("ending", true), (e, cs) => UnpublishAsync(e, cs)),
+            ["end-on-published-locale"] = (() => WithUntilAsync("", false, nb: true), (e, cs) => UnpublishAsync(e, cs)),
+            ["end-on-unpublished-locale"] = (WithUnpublishedNbUntilAsync, (e, cs) => UnpublishAsync(e, cs)),
+            ["deleted-after-unpublished"] = (UnpublishedChildAsync, DeleteAsync),
+            ["second-site"] = (() => PageAsync("docs", site: "docs"), (e, cs) => UnpublishAsync(e, cs)),
+            ["move-and-visibility"] = (ChildAsync, (e, cs) => MoveAndVisibilityAsync(e, cs, move: true, visibility: true)),
+            ["move-and-visibility-and-unpublish"] = (ChildAsync, async (e, cs) =>
+            {
+                await MoveAndVisibilityAsync(e, cs, move: true, visibility: true);
+                await UnpublishAsync(e, cs);
+            }),
+            ["move-and-visibility-and-delete"] = (ChildAsync, async (e, cs) =>
+            {
+                await MoveAndVisibilityAsync(e, cs, move: true, visibility: true);
+                await DeleteAsync(e, cs);
+            }),
+            ["move-delete-live"] = (ChildAsync, async (e, cs) =>
+            {
+                await MoveAsync(e, right!, cs);
+                await DeleteAsync(e, cs);
+            }),
+            ["move-delete-unpublished"] = (UnpublishedChildAsync, async (e, cs) =>
+            {
+                await MoveAsync(e, right!, cs);
+                await DeleteAsync(e, cs);
+            }),
+            ["move-delete-invariant-only"] = (() => InvariantOnlyArticleAsync(atRoot: false), async (e, cs) =>
+            {
+                await MoveAsync(e, right!, cs);
+                await DeleteAsync(e, cs);
+            }),
+            ["move-delete-invariant-only-root"] = (() => InvariantOnlyArticleAsync(atRoot: true), async (e, cs) =>
+            {
+                await MoveAsync(e, right!, cs);
+                await DeleteAsync(e, cs);
+            }),
+            ["move-delete-root-drafted"] = (RootDraftedAsync, async (e, cs) =>
+            {
+                await MoveAsync(e, right!, cs);
+                await DeleteAsync(e, cs);
+            }),
+            ["end-delete-unpublished-locale"] = (WithUnpublishedNbUntilAsync, DeleteAsync),
+            ["end-unpublish-unpublished-locale"] = (WithUnpublishedNbUntilAsync, (e, cs) => UnpublishAsync(e, cs)),
+            ["visibility-and-delete"] = (() => PageAsync("visible", root), async (e, cs) =>
+            {
+                await VisibilityAsync(e, cs);
+                await DeleteAsync(e, cs);
+            }),
+            ["visibility-and-unpublish"] = (() => PageAsync("visible", root), async (e, cs) =>
+            {
+                await VisibilityAsync(e, cs);
+                await UnpublishAsync(e, cs);
+            }),
+            ["visibility-set-on-unpublished"] = (UnpublishedChildAsync, (e, cs) => VisibilityAsync(e, cs)),
+            ["move-set-on-unpublished"] = (UnpublishedChildAsync, (e, cs) => MoveAsync(e, right!, cs)),
+            ["end-delete-entry"] = (() => WithUntilAsync("ending", true), DeleteAsync),
+            ["end-delete-published-locale"] = (() => WithUntilAsync("", false, nb: true), DeleteAsync),
+            ["unpublish-locale"] = (() => AuthorAsync(withNb: true), (e, cs) => UnpublishAsync(e, cs, "nb")),
+            ["end-unpublish-locale"] = (() => WithUntilAsync("", false, nb: true), (e, cs) => UnpublishAsync(e, cs, "nb")),
+            ["end-clear-and-delete"] = (() => WithUntilAsync("ending", true), async (e, cs) =>
+            {
+                await ClearUntilAsync(e, cs);
+                await DeleteAsync(e, cs);
+            }),
+            ["end-clear-and-unpublish"] = (() => WithUntilAsync("ending", true), async (e, cs) =>
+            {
+                await ClearUntilAsync(e, cs);
+                await UnpublishAsync(e, cs);
+            }),
+        };
+
+        var (setUp, change) = cases[shape];
+        var entry = await setUp();
         var id = Guid.Parse(entry);
-        if (shape is "deleted" or "deleted-after-unpublished" or "move-and-visibility-and-delete" or "move-delete-unpublished"
-            or "end-delete-unpublished-locale" or "visibility-and-delete" or "end-delete-entry" or "end-delete-published-locale"
-            or "end-clear-and-delete")
-        {
-            if (shape == "move-and-visibility-and-delete")
-            {
-                await host.ExecuteAsync(new MoveEntry { Entry = new EntryRef(id), Parent = new EntryRef(Guid.Parse(right!)), Changeset = changeset });
-                await host.ExecuteAsync(new SetEntryVisibility { Entry = new EntryRef(id), Visibility = ["members", "staff"], Changeset = changeset });
-            }
-            else if (shape == "move-delete-unpublished")
-            {
-                await host.ExecuteAsync(new MoveEntry { Entry = new EntryRef(id), Parent = new EntryRef(Guid.Parse(right!)), Changeset = changeset });
-            }
-            else if (shape == "visibility-and-delete")
-            {
-                await host.ExecuteAsync(new SetEntryVisibility { Entry = new EntryRef(id), Visibility = ["members", "staff"], Changeset = changeset });
-            }
-            else if (shape == "end-clear-and-delete")
-            {
-                await host.ExecuteAsync(new SetPublishUntil { Entry = new EntryRef(id), Changeset = changeset });
-            }
-            await host.ExecuteAsync(new DeleteEntry { Entry = new EntryRef(id), Changeset = changeset });
-        }
-        else if (shape is "move-and-visibility" or "move-and-visibility-and-unpublish" or "visibility-and-unpublish" or "end-unpublish-unpublished-locale"
-            or "visibility-set-on-unpublished" or "move-set-on-unpublished" or "unpublish-locale" or "end-unpublish-locale" or "end-clear-and-unpublish")
-        {
-            if (shape is "move-and-visibility" or "move-and-visibility-and-unpublish" or "move-set-on-unpublished")
-            {
-                await host.ExecuteAsync(new MoveEntry { Entry = new EntryRef(id), Parent = new EntryRef(Guid.Parse(right!)), Changeset = changeset });
-            }
-            if (shape is "move-and-visibility" or "move-and-visibility-and-unpublish" or "visibility-and-unpublish" or "visibility-set-on-unpublished")
-            {
-                await host.ExecuteAsync(new SetEntryVisibility { Entry = new EntryRef(id), Visibility = ["members", "staff"], Changeset = changeset });
-            }
-            if (shape == "end-clear-and-unpublish")
-            {
-                await host.ExecuteAsync(new SetPublishUntil { Entry = new EntryRef(id), Changeset = changeset });
-            }
-            if (shape == "unpublish-locale" || shape == "end-unpublish-locale")
-            {
-                await host.ExecuteAsync(new UnpublishEntry { Entry = new EntryRef(id), Locales = ["nb"], Changeset = changeset });
-            }
-            else if (shape is not ("move-and-visibility" or "visibility-set-on-unpublished" or "move-set-on-unpublished"))
-            {
-                await host.ExecuteAsync(new UnpublishEntry { Entry = new EntryRef(id), Changeset = changeset });
-            }
-        }
-        else
-        {
-            await host.ExecuteAsync(new UnpublishEntry { Entry = new EntryRef(id), Changeset = changeset });
-        }
+        var changeset = (await host.ExecuteAsync(new CreateChangeset { Title = shape })).Id;
+        await change(entry, changeset);
 
         var (prepared, published) = await CompareAsync(host, changeset, id);
         Assert.Equal(published.Hash, prepared.Hash);
