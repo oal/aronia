@@ -268,7 +268,7 @@ export function environmentForStep(step, callerEnv, dynamic = {}) {
   return env;
 }
 
-// The quick check: what one branch runs before its review. SQLite needs no container and takes half the time, so it stands for both
+// The quick check: what a batch runs after a fix, before the steps that failed. SQLite needs no container and takes half the time, so it stands for both
 // storages unless the change is to what only Postgres has. No E2E scripts and no timing tests: those are the full gate's.
 const NPM_PATH = /^(packages|samples\/web)\//;
 const NO_SUITE_PATH = /^(scripts|\.github|\.claude|deploy|packaging)\//;

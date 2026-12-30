@@ -1,11 +1,12 @@
 # The gate, CI and the end-to-end scripts
 
-- **The local gate is `scripts/gate.sh`** ([11](../docs/spec/11-dx-testing.md#the-local-gate) has how it works). Full gates are what made every branch wait an hour, so
-  there are two, and who runs which is a rule:
-  - **One branch: the quick check.** While working, run the tests you touch (`dotnet test tests/X --filter …`, one Vitest file). Then commit and run
-    `scripts/gate.sh` once: build, unit tests, the suites on SQLite, `pnpm test`, by the changed paths. That is all a branch needs before its review; never
-    run a full gate, a whole suite by hand or every E2E script for one. A change to one flow runs that flow (`E2E_ONLY=… scripts/e2e-admin.sh`).
-  - **A review** starts on the quick check's result (`scripts/gate.sh --plan` in any worktree with the same content) and runs only its own probing tests.
+- **The local gate is `scripts/gate.sh`** ([11](../docs/spec/11-dx-testing.md#the-local-gate) has how it works). Gates of unreviewed branches are what made every branch wait an hour, and
+  were run again after the review, so only approved work gets one:
+  - **One branch, before its review: no gate.** Run the tests you touch (`dotnet test tests/X --filter …`, one Vitest file), and build the solution. Say in the pull
+    request which tests ran. Never run `scripts/gate.sh`, a whole suite by hand or every E2E script. A change to one flow runs that flow
+    (`E2E_ONLY=… scripts/e2e-admin.sh`).
+  - **A review** relies on those tests and runs only its own probing tests.
+  - **The quick check** (`scripts/gate.sh`: build, unit tests, the suites on SQLite, `pnpm test`, by the changed paths) is the coordinator's, for a batch that was fixed.
   - **Approved branches: one full gate together.** Whoever coordinates (never an implementer or a reviewer) merges the approved branches, 4–8 if there are
     as many, on `origin/main` into `gate/<name>` and runs `scripts/gate.sh --full` there: every suite on both storages, the timing tests one at a time, and the E2E
     scripts of the changed paths, side by side. The script refuses `--full`, `--all` and `--nightly` on any other branch than `main`, `gate/*` and `release/*`, and lets one run at
@@ -22,8 +23,7 @@
     by hand, without the variable, a script builds for itself. A new or changed script follows it: one that doesn't read the variable runs alone.
     A step that needs what only one can use takes a `nameLocks` entry in its row (`e2eRow` in `scripts/gate-lib.mjs`). `e2e-aot`'s admin browser run is nightly
     only, so a release's `--all` goes without it on purpose; `scripts/e2e-aot.sh` by hand runs it too.
-  - **Never write a gate script or a lock of your own.** If someone stopped your full gate, ask whoever coordinates before you start another; an interrupted quick
-    check may simply be run again. The queue is what keeps the worktrees of this clone from
+  - **Never write a gate script or a lock of your own.** If someone stopped your full gate, ask whoever coordinates before you start another. The queue is what keeps the worktrees of this clone from
     overloading the machine.
   - **A test with a tight time bound is a timing test**: `[Trait("Timing", "true")]`, or `[timing]` first in a Vitest name. The full gate runs those one at a time, outside the suites, since a
     busy machine fails them for nothing. Prefer counting (statements, steps, allocations) to measuring time, and give a time that only stops a hang 15 seconds or more.

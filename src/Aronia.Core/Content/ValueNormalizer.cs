@@ -237,7 +237,8 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
                         Source = (string?)node["id"] is { } id && links?.GetValueOrDefault(id) is { } link
                             ? $"Markdown line {link.Line}, column {link.Column}{(link.Key is null ? "" : $", {Markdown.KeyLinkPrefix}{link.Key}")}" : null,
                     }),
-                    field.Components.Count == 0 ? null : (node, at) => RichTextComponent(field, node, at, depth), budget, copy: converted is null && html is null), pointer);
+                    field.Components.Count == 0 ? null : (node, at) => RichTextComponent(field, node, at, depth), budget, copy: converted is null && html is null,
+                    budgetPointer: converted is not null ? pointer + "/$markdown" : null), pointer);
             case FieldKind.Blob:
                 return Blob(field, value, pointer);
             case FieldKind.Ref:
