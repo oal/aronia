@@ -20,7 +20,7 @@ internal sealed class GetEntryHandler : IOperationHandler<GetEntry, EntryView>
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: op.Changeset).ConfigureAwait(false);
         var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, op.Locale ?? op.Entry.Locale);
         var drafts = loaded.PartsFor(locale).Where(p => p.Draft is not null).ToList();
-        var conflicts = drafts.Count == 0 ? new System.Text.Json.Nodes.JsonArray() : UpdateEntryHandler.DraftInfo(drafts, loaded.Revision(locale)).Conflicts;
+        var conflicts = drafts.Count == 0 ? new System.Text.Json.Nodes.JsonArray() : DraftCompletion.DraftInfo(drafts, loaded.Revision(locale)).Conflicts;
         var view = await EntryLoader.BuildViewAsync(ctx, loaded, locale, ct, conflicts).ConfigureAwait(false);
         var leases = await EditLeases.LoadAsync(ctx, [loaded.Entry.Id], ct).ConfigureAwait(false);
         var rights = await EntryLimits.RightsAsync(ctx, loaded, locale, ct).ConfigureAwait(false);

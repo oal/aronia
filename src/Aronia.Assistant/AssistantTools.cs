@@ -33,6 +33,9 @@ internal abstract record ToolOutcome(string Content)
 
     /// <summary>A write that needs the person's confirmation: its dry run and the token (kept by the host).</summary>
     public sealed record Confirm(string Operation, JsonObject Input, JsonObject DryRun, string Token, DateTimeOffset Expires) : ToolOutcome("");
+
+    /// <summary>The tool result when the person declined a write that needed confirmation.</summary>
+    public const string DeclinedContent = "{\"declined\":true,\"message\":\"The person declined, so nothing changed. Don't try it again unless they ask.\"}";
 }
 
 /// <summary>
@@ -47,12 +50,16 @@ public sealed partial class AssistantTools
 
     private readonly OperationExecutor _executor;
     private readonly ILogger<AssistantTools> _logger;
+    private readonly AgentConfirmation _confirmation;
     private readonly SortedDictionary<string, ToolEntry> _tools = new(StringComparer.Ordinal);
 
-    public AssistantTools(OperationExecutor executor, ILogger<AssistantTools> logger)
+    private static readonly Func<ConfirmationPrompt, ConfirmationQuestion?> WaitForPerson = _ => null;
+
+    public AssistantTools(OperationExecutor executor, ILogger<AssistantTools> logger, TimeProvider clock)
     {
         _executor = executor;
         _logger = logger;
+        _confirmation = new AgentConfirmation(executor, clock);
         foreach (var operation in executor.Catalog.Operations.Where(o => o.Metadata.McpTool is { Assistant: true } && !o.Metadata.NoAgents))
         {
             var tool = operation.Metadata.McpTool!;
@@ -150,24 +157,22 @@ public sealed partial class AssistantTools
                     input["changeset"] = (changeset ?? throw new InvalidOperationException($"'{name}' writes to a changeset and was given none.")).ToString();
                 }
             }
-            if (ConfirmationRules.AsksFirst(operation.Metadata) && await AskAsync(actor, operation, input, ct).ConfigureAwait(false) is { } ask)
+            var step = await _confirmation.RunAsync(
+                actor, operation, input, dryRun: false, confirmToken: null, WaitForPerson,
+                rerunAfterRefusedWithoutToken: false, cancellationToken: ct).ConfigureAwait(false);
+            if (step is ConfirmationStep.Asked asked)
             {
-                return ask;
+                return new ToolOutcome.Confirm(
+                    operation.Name, input,
+                    AgentTools.TrimWrite(AgentTools.Serialize(_executor, operation, asked.Prompt.DryRun.Result)),
+                    asked.Prompt.Token, asked.Prompt.Expires);
             }
-            OperationOutcome outcome;
-            try
+            if (step is ConfirmationStep.Declined)
             {
-                outcome = await RunAsync(actor, operation, input, dryRun: false, null, ct).ConfigureAwait(false);
+                return new ToolOutcome.Refused(ToolOutcome.DeclinedContent, "declined");
             }
-            catch (ProblemException ex) when (writes && ex.Problem.Code == ProblemCode.NeedsConfirmation)
-            {
-                if (await AskAsync(actor, operation, input, ct).ConfigureAwait(false) is { } needed)
-                {
-                    return needed;
-                }
-                throw;
-            }
-            return await ShapeAsync(actor, operation, outcome.Result, input, extras, ct).ConfigureAwait(false);
+            var ran = (ConfirmationStep.Ran)step;
+            return await ShapeAsync(actor, operation, ran.Outcome.Result, input, extras, ct).ConfigureAwait(false);
         }
         catch (ProblemException ex)
         {
@@ -180,15 +185,6 @@ public sealed partial class AssistantTools
         }
     }
 
-    /// <summary>The call's dry run and its confirm token, for the person to answer; null when there is nothing to confirm.</summary>
-    private async Task<ToolOutcome.Confirm?> AskAsync(Actor actor, OperationDescriptor operation, JsonObject input, CancellationToken ct)
-    {
-        var dry = await RunAsync(actor, operation, input, dryRun: true, null, ct).ConfigureAwait(false);
-        return dry.ConfirmToken is { } token
-            ? new ToolOutcome.Confirm(operation.Name, input, AgentTools.TrimWrite(AgentTools.Serialize(_executor, operation, dry.Result)), token, dry.ConfirmTokenExpires ?? DateTimeOffset.MaxValue)
-            : null;
-    }
-
     /// <summary>Runs a confirmed write with the dry run's token. With a token that was used already, the executor answers with the first call's result.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "A tool's failure is its result, never a dead turn.")]
     internal async Task<ToolOutcome> ConfirmAsync(Actor actor, string toolName, string operationName, JsonObject input, Guid? changeset, string token, CancellationToken ct)
@@ -197,7 +193,9 @@ public sealed partial class AssistantTools
         actor = Confined(actor, changeset);
         try
         {
-            var outcome = await RunAsync(actor, operation, input, dryRun: false, token, ct).ConfigureAwait(false);
+            var step = await _confirmation.RunAsync(
+                actor, operation, input, dryRun: false, confirmToken: token, WaitForPerson, cancellationToken: ct).ConfigureAwait(false);
+            var outcome = step is ConfirmationStep.Ran ran ? ran.Outcome : throw new InvalidOperationException("A confirmed call ran without an outcome.");
             return await ShapeAsync(actor, operation, outcome.Result, input, AgentTools.TakeExtras("", input), ct).ConfigureAwait(false);
         }
         catch (ProblemException ex)
@@ -209,12 +207,6 @@ public sealed partial class AssistantTools
             LogFailure(_logger, toolName, ex);
             return new ToolOutcome.Unknown();
         }
-    }
-
-    private async Task<OperationOutcome> RunAsync(Actor actor, OperationDescriptor operation, JsonObject input, bool dryRun, string? confirmToken, CancellationToken ct)
-    {
-        var value = await _executor.BindInputAsync(operation, input, actor, ct).ConfigureAwait(false);
-        return await _executor.RunAsync(operation, value, new ExecutionOptions(actor, dryRun) { ConfirmToken = confirmToken }, ct).ConfigureAwait(false);
     }
 
     private async Task<ToolOutcome.Done> ShapeAsync(Actor actor, OperationDescriptor operation, object? result, JsonObject input, AgentTools.Extras extras, CancellationToken ct)

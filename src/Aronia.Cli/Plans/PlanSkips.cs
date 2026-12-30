@@ -14,7 +14,7 @@ namespace Aronia.Cli.Plans;
 internal sealed class PlanSkips
 {
     private readonly JsonObject _document;
-    private readonly SchemaManifest _schema;
+    private readonly PlanRules _rules;
     private readonly Dictionary<string, PlanAssets.RefusedFile> _refused;
     private readonly List<JsonObject> _warnings = [];
     private readonly List<string> _kept = [];
@@ -25,7 +25,7 @@ internal sealed class PlanSkips
     private PlanSkips(JsonObject document, IReadOnlyList<PlanAssets.RefusedFile> refused, SchemaManifest schema)
     {
         _document = document;
-        _schema = schema;
+        _rules = new PlanRules(schema);
         _refused = refused.ToDictionary(f => f.Path, StringComparer.Ordinal);
     }
 
@@ -93,7 +93,7 @@ internal sealed class PlanSkips
             }
             // An asset entry the plan makes is its file: without it there would be an empty asset that other steps refer to.
             var needsFile = created && type.AssetKind is not null;
-            skips.VisitFields(fields, type.Fields, $"/steps/{index}/fields", Describe(step, index), skips.Computed(type), needsFile);
+            skips.VisitFields(fields, type.Fields, $"/steps/{index}/fields", Describe(step, index), skips._rules.Computed(type), needsFile);
         }
         return new Result(skips._warnings, skips._kept);
     }
@@ -103,7 +103,7 @@ internal sealed class PlanSkips
     {
         if (Text(step["create"]) is { } create)
         {
-            return (Type(create), true);
+            return (_rules.Type(create), true);
         }
         var (key, id) = Target(step["set"]);
         var target = key is null ? id : IdOf(key);
@@ -113,21 +113,16 @@ internal sealed class PlanSkips
                 && ((key is not null && Text(candidate["key"]) == key)
                     || (target is not null && string.Equals(Text(candidate["id"]) ?? (Text(candidate["key"]) is { } other ? IdOf(other) : null), target, StringComparison.OrdinalIgnoreCase))))
             {
-                return (Type(made), true);
+                return (_rules.Type(made), true);
             }
         }
-        return (Guid.TryParse(target, out _) && await typeOfEntry(target, cancellationToken).ConfigureAwait(false) is { } actual ? Type(actual) : null, false);
+        return (Guid.TryParse(target, out _) && await typeOfEntry(target, cancellationToken).ConfigureAwait(false) is { } actual ? _rules.Type(actual) : null, false);
     }
 
     private string? IdOf(string key) =>
         Guid.TryParse(Text(_document["namespace"]), out var ns) ? DeterministicIds.Create(ns, key).ToString() : null;
 
-    private ManifestType? Type(string? key) => key is null ? null : _schema.Types.FirstOrDefault(t => t.Key == key);
-
-    private HashSet<string>? Computed(ManifestType? type) =>
-        type?.Computed is { Count: > 0 } computed ? new HashSet<string>(computed.Select(c => c.Key), StringComparer.Ordinal) : null;
-
-    private void VisitFields(JsonObject fields, IReadOnlyList<ManifestField> definitions, string pointer, string step, HashSet<string>? computed,
+    private void VisitFields(JsonObject fields, IReadOnlyList<ManifestField> definitions, string pointer, string step, IReadOnlySet<string>? computed,
         bool needsFile = false)
     {
         foreach (var (key, value) in fields.ToList())
@@ -138,8 +133,7 @@ internal sealed class PlanSkips
             }
             var at = $"{pointer}/{key}";
             // A renamed field's earlier key is still taken in input; a computed value's whole key is no field's.
-            var field = definitions.FirstOrDefault(f => f.Key == key)
-                ?? (computed?.Contains(key) == true ? null : definitions.FirstOrDefault(f => f.RenamedFrom?.Contains(key) == true));
+            var field = PlanRules.Field(definitions, key, computed);
             if (field is null)
             {
                 Keep(value, at);
@@ -175,10 +169,10 @@ internal sealed class PlanSkips
                     VisitItem(components[i], null, $"{pointer}/{i}", step);
                 }
                 break;
-            case "object" when value is JsonObject plain && Object(field) is { } definition:
+            case "object" when value is JsonObject plain && _rules.Object(field.Object) is { } definition:
                 VisitFields(plain, definition.Fields, pointer, step, null);
                 break;
-            case "objects" when value is JsonArray objects && Object(field) is { } definition:
+            case "objects" when value is JsonArray objects && _rules.Object(field.Object) is { } definition:
                 for (var i = 0; i < objects.Count; i++)
                 {
                     VisitItem(objects[i], definition.Fields, $"{pointer}/{i}", step);
@@ -202,10 +196,10 @@ internal sealed class PlanSkips
         }
         if (item is JsonObject o && o["fields"] is JsonObject fields)
         {
-            var type = definitions is null ? Type(Text(o["type"])) : null;
+            var type = definitions is null ? _rules.Type(Text(o["type"])) : null;
             if ((definitions ?? type?.Fields) is { } known)
             {
-                VisitFields(fields, known, $"{pointer}/fields", step, type is null ? null : Computed(type));
+                VisitFields(fields, known, $"{pointer}/fields", step, type is null ? null : _rules.Computed(type));
                 return;
             }
         }
@@ -228,8 +222,6 @@ internal sealed class PlanSkips
             Warn(file, $"{pointer}/{i}", step);
         }
     }
-
-    private ManifestObject? Object(ManifestField field) => _schema.Objects?.FirstOrDefault(o => o.Name == field.Object);
 
     private void Keep(JsonNode? value, string pointer)
     {

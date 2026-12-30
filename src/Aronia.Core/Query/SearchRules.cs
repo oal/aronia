@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Aronia.Schema;
 
 namespace Aronia.Query;
@@ -173,10 +174,45 @@ public sealed class SearchRules
     public static SearchRules FromFields(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields) => new(fields.ToDictionary(
         p => p.Key, p => new SearchRuleSet(p.Key, [.. p.Value.Select(f => new SearchRule(f.Key, f, null))]), StringComparer.Ordinal));
 
+    // Registered ContentSchema instances never change once published; schema follow builds on a copy before swapping.
+    private static readonly ConditionalWeakTable<ContentSchema, RuleCache> Cached = new();
+
+    private sealed class RuleCache
+    {
+        private readonly SearchRules?[] _rules = new SearchRules?[2];
+        private readonly object _gate = new();
+
+        public SearchRules Get(ContentSchema schema, bool personal)
+        {
+            var index = personal ? 1 : 0;
+            var existing = Volatile.Read(ref _rules[index]);
+            if (existing is not null)
+            {
+                return existing;
+            }
+            lock (_gate)
+            {
+                existing = _rules[index];
+                if (existing is not null)
+                {
+                    return existing;
+                }
+                var built = BuildCore(schema, personal);
+                Volatile.Write(ref _rules[index], built);
+                return built;
+            }
+        }
+    }
+
     /// <summary>Builds the rules of a schema, with the model's own and followed rules and <paramref name="personal"/> applied.</summary>
     public static SearchRules Build(ContentSchema schema, bool personal = true)
     {
         ArgumentNullException.ThrowIfNull(schema);
+        return Cached.GetValue(schema, static _ => new RuleCache()).Get(schema, personal);
+    }
+
+    private static SearchRules BuildCore(ContentSchema schema, bool personal)
+    {
         var components = new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal);
         foreach (var type in schema.Types.Where(t => t.IsComponent))
         {

@@ -166,6 +166,23 @@ public static partial class Drafts
 
         if (normalizer is not null)
         {
+            List<PreparedChange>?[]? inners = null;
+            for (var i = 0; i < changes.Count; i++)
+            {
+                var outer = changes[i];
+                if (outer.Value is null || outer.Schema is null)
+                {
+                    continue;
+                }
+                for (var j = 0; j < changes.Count; j++)
+                {
+                    if (j != i && IsInside(changes[j].Path, outer.Path))
+                    {
+                        (inners ??= new List<PreparedChange>?[changes.Count])[i] ??= [];
+                        inners[i]!.Add(changes[j]);
+                    }
+                }
+            }
             var used = new HashSet<string>(StringComparer.Ordinal);
             for (var i = 0; i < changes.Count; i++)
             {
@@ -177,8 +194,7 @@ public static partial class Drafts
                 // An inner path's value takes the place of the matching part of an outer value: the outer value's keys
                 // there are not named by this write, so they don't keep a keyless list from reusing them.
                 var value = change.Value;
-                var replaced = changes.Where((other, j) => j != i && IsInside(other.Path, change.Path)).ToList();
-                if (replaced.Count > 0)
+                if (inners?[i] is { } replaced)
                 {
                     value = value.DeepClone();
                     var places = new ItemPositions();
@@ -198,6 +214,7 @@ public static partial class Drafts
             // position and type. Applying the same input twice then changes nothing.
             var wholeNexts = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
             var previousPositions = new ItemPositions();
+            var keySettlement = new MatchedLists.KeySettlement(normalizer.Schema, normalizer.Notes, used);
             foreach (var change in changes)
             {
                 if (change.Value is null || change.Unset || change.Schema is not { } field)
@@ -209,17 +226,10 @@ public static partial class Drafts
                 var wholePrevious = rootField is null ? null : snapshot[rootField.Key];
                 Func<JsonNode?>? wholeNext = rootField is null ? null : () => WholeNext(rootField);
                 var inheritUnmatched = change.Segments.Count == 1;
-                if (change.Segments[^1].Key is not null && change.Value is JsonObject item)
-                {
-                    MatchedLists.SettleItem(normalizer.Schema, field, change.Matched, hadPrevious ? previous as JsonObject : null,
-                        item, change.Pointer, normalizer.Notes, used, inheritUnmatched: field.IsMatchedList(change.Matched) || inheritUnmatched,
-                        rootField: rootField, wholePrevious: wholePrevious, wholeNext: wholeNext);
-                }
-                else
-                {
-                    MatchedLists.SettleKeys(normalizer.Schema, field, change.Matched, hadPrevious ? previous : null, change.Value,
-                        change.Pointer, normalizer.Notes, used, inheritUnmatched, rootField, wholePrevious, wholeNext);
-                }
+                keySettlement.For(rootField, wholePrevious, wholeNext).Settle(field, change.Matched,
+                    hadPrevious ? previous : null, change.Value, change.Pointer,
+                    inheritUnmatched: field.IsMatchedList(change.Matched) || inheritUnmatched,
+                    replaceItem: change.Segments[^1].Key is not null);
             }
 
             // The field as it stands after the write. Asked for only when a list without keys loses an item, since it copies the field.

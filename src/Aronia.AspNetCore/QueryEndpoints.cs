@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -582,6 +583,8 @@ internal static class QueryEndpoints
         return header.Trim() == "*" || header.Split(',').Select(t => t.Trim()).Select(t => t.StartsWith("W/", StringComparison.Ordinal) ? t[2..] : t).Contains(etag);
     }
 
+    private static readonly ConditionalWeakTable<ContentSchema, Lazy<byte[]>> SchemaJson = [];
+
     /// <summary>The schema manifest, for codegen in other repositories.</summary>
     internal static async Task SchemaAsync(HttpContext context)
     {
@@ -595,7 +598,8 @@ internal static class QueryEndpoints
             return;
         }
         context.Response.ContentType = "application/json; charset=utf-8";
-        await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(view.Schema.Json), context.RequestAborted).ConfigureAwait(false);
+        var bytes = SchemaJson.GetValue(view.Schema, static schema => new Lazy<byte[]>(() => Encoding.UTF8.GetBytes(schema.Json))).Value;
+        await context.Response.Body.WriteAsync(bytes, context.RequestAborted).ConfigureAwait(false);
     }
 
     /// <summary>

@@ -64,7 +64,6 @@ internal readonly record struct Surfaces(bool Cms, bool Site, bool Health)
 internal sealed class HostNames : ISharedAddresses
 {
     private readonly SiteOrigins _origins;
-    private readonly SchemaRegistry _registry;
     private readonly RenderedSite? _rendered;
     private readonly bool _siteOnly;
     private readonly IReadOnlyList<(string Origin, string Host, int? Port)> _cms;
@@ -72,13 +71,21 @@ internal sealed class HostNames : ISharedAddresses
     /// <summary>Whether no rendered site shares an address with the CMS: a name that is nobody's then gets none of the CMS's APIs.</summary>
     private readonly Lazy<bool> _apart;
 
+    private readonly (string? Host, int? Port)[] _renderedHosts;
+
     public HostNames(SiteOrigins origins, SchemaRegistry registry, ICmsOrigin cms, IOptions<AroniaHostOptions> host, RenderedSite? rendered = null)
     {
-        (_origins, _registry, _rendered, _siteOnly) = (origins, registry, rendered, host.Value.SiteOnly);
+        (_origins, _rendered, _siteOnly) = (origins, rendered, host.Value.SiteOnly);
         var own = SiteOrigins.ParseOrigin(OriginOf(cms.Configured) ?? "");
         Cms = own?.Origin;
         _cms = [.. new[] { own, SiteOrigins.ParseOrigin(OriginOf(cms.Issuer) ?? "") }.OfType<(string, string, int?)>().Distinct()];
-        _apart = new Lazy<bool>(() => _cms.Count > 0 && _rendered is not null && !_siteOnly && Rendered().All(l => Of(l.Site, l.Locale) is null));
+        _renderedHosts = rendered is null ? [] : [.. registry.ServedSites.Where(s => rendered.Renders(s.Id)).SelectMany(s => s.Locales.Select(l =>
+        {
+            var origin = _origins.AddressOf(s.Id).OriginOf(l) is { } text ? SiteOrigins.ParseOrigin(text) : null;
+            return (origin?.Host, origin?.Port);
+        }))];
+        _apart = new Lazy<bool>(() => _cms.Count > 0 && _rendered is not null && !_siteOnly
+            && !_renderedHosts.Any(l => l.Host is null || _cms.Any(c => c.Host == l.Host && c.Port == l.Port)));
     }
 
     /// <summary>The CMS's origin (<c>https://cms.example.com</c>), or null when none is configured.</summary>
@@ -94,9 +101,6 @@ internal sealed class HostNames : ISharedAddresses
         }
         return renders ? new SharedAddress(null, renders) : null;
     }
-
-    private IEnumerable<(string Site, string Locale)> Rendered() =>
-        _registry.ServedSites.Where(s => _rendered!.Renders(s.Id)).SelectMany(s => s.Locales.Select(l => (s.Id, l)));
 
     private static string NameOf(string host, int? port) => port is { } p ? string.Create(CultureInfo.InvariantCulture, $"{host}:{p}") : host;
 
@@ -117,10 +121,10 @@ internal sealed class HostNames : ISharedAddresses
         }
         if (SiteOrigins.Parse(request.Host.Value ?? "") is { } name)
         {
-            bool IsHere((string Origin, string Host, int? Port) origin) => origin.Host == name.Host && (origin.Port == name.Port || origin.Port is null && name.Port is 80 or 443);
-            if (_cms.Any(IsHere))
+            bool IsHere(string host, int? port) => host == name.Host && (port == name.Port || port is null && name.Port is 80 or 443);
+            if (_cms.Any(c => IsHere(c.Host, c.Port)))
             {
-                return new Surfaces(Cms: true, Site: Rendered().Any(l => _origins.AddressOf(l.Site).OriginOf(l.Locale) is not { } origin || IsHere(SiteOrigins.ParseOrigin(origin)!.Value)), Health: true);
+                return new Surfaces(Cms: true, Site: _renderedHosts.Any(l => l.Host is null || IsHere(l.Host, l.Port)), Health: true);
             }
         }
         if (Uri.TryCreate($"{request.Scheme}://{request.Host}", UriKind.Absolute, out var url) && _origins.Match(url) is { } match && _rendered.Renders(match.Site.Id))

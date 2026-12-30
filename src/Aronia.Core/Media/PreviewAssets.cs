@@ -73,8 +73,15 @@ public static class PreviewAssets
         ? (Math.Round(f.X, 4).ToString(CultureInfo.InvariantCulture), Math.Round(f.Y, 4).ToString(CultureInfo.InvariantCulture))
         : ("", "");
 
-    private static string Mac(byte[] key, Guid assetId, string head) =>
-        Convert.ToBase64String(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes($"{assetId:D}~{head}")).AsSpan(0, 16)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    private static string Mac(byte[] key, Guid assetId, string head)
+    {
+        Span<byte> stack = stackalloc byte[256];
+        var input = new MediaMac(key, stack);
+        input.Append(assetId);
+        input.AppendAscii('~');
+        input.Append(head);
+        return input.Finish();
+    }
 }
 
 /// <summary>
