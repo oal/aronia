@@ -774,7 +774,7 @@ public sealed record EntryInputs(EntryRow Entry, IReadOnlyList<PartRow> Parts, I
 /// (<see cref="IContentStore.GetPublishInputsAsync"/>): each entry's revision, drafts in every layer, document stubs,
 /// routes (canonical and fallback), and the published references to it with each referrer's site; per part, the last
 /// version number, the publishing layer's latest checkpoint and the number of the layer's last publish; the placements
-/// of the entries and of their parents; and the sort keys of the siblings outside the publish that placing its tree pages
+/// of the entries, of their parents and of every page above those; and the sort keys of the siblings outside the publish that placing its tree pages
 /// asks about (<see cref="Aronia.Content.SiblingProbe"/>). Parts are keyed <c>(entry, locale)</c> with <c>""</c> for the invariant part.
 /// </summary>
 public sealed record PublishInputs(
