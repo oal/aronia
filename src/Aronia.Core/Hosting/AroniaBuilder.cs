@@ -150,6 +150,29 @@ public sealed class AroniaBuilder
 
     private readonly List<OperationDescriptor> _operations = [.. CoreOperations.Descriptors];
     private readonly List<System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver> _json = [];
+    private readonly List<Operations.Entries.ValidatorRegistration> _validators = [];
+
+    /// <summary>
+    /// Registers a publish check for a content type (docs/spec/04-schema.md#validation): a module or a site adds its
+    /// <see cref="IValidator{T}"/> here, and the core runs it in every publish, once for each language published (or once
+    /// without a language for a type without variants), after the core's own checks. The validator is resolved from a DI
+    /// scope created for the publish validation and gets no database session. Registering the same validator for the same
+    /// entry type again does nothing. A class registered for several entry types that match a concrete entry runs once for
+    /// that entry, through the registration added first.
+    /// </summary>
+    public AroniaBuilder AddValidator<TEntry, [System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] TValidator>()
+        where TEntry : class
+        where TValidator : class, IValidator<TEntry>
+    {
+        var registration = Operations.Entries.ValidatorRegistration.For<TEntry, TValidator>();
+        if (_validators.Any(r => r.EntryType == registration.EntryType && r.ValidatorType == registration.ValidatorType))
+        {
+            return this;
+        }
+        Services.TryAddScoped<TValidator>();
+        _validators.Add(registration);
+        return this;
+    }
 
     /// <summary>
     /// Adds a module's operations (docs/spec/10-platform.md#modules): its generated catalog's descriptors, the method
@@ -192,6 +215,11 @@ public sealed class AroniaBuilder
 
         var registry = new SchemaRegistry(_model, [.. _sites]);
         Services.AddSingleton(registry);
+        Operations.Entries.EntryValidators.CheckRegistrations(_validators, registry);
+        Services.AddSingleton(sp => new Operations.Entries.EntryValidators(_validators, sp,
+            sp.GetService(typeof(Microsoft.Extensions.Logging.ILogger<Operations.Entries.EntryValidators>)) as Microsoft.Extensions.Logging.ILogger<Operations.Entries.EntryValidators>
+                ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<Operations.Entries.EntryValidators>.Instance,
+            sp.GetRequiredService<SchemaRegistry>()));
         Services.AddSingleton(new Events.EventCatalog(_eventTypes));
         Services.AddSingleton(new OperationCatalog(_operations, _json));
         CoreOperations.AddHandlers(Services);

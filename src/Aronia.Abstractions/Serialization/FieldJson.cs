@@ -133,7 +133,9 @@ public static class FieldJson
     public static IReadOnlyList<T> ToList<T>(JsonObject fields, string key, Func<JsonNode, T> read) =>
         Get(fields, key) is not JsonArray items ? []
         : t_level is { } level ? [.. items.OfType<JsonNode>().Where(i => i is not JsonValue v || !v.TryGetValue<string>(out var member) || level.HasMember(key, member)).Select(read)]
-        : [.. items.Select(i => i ?? throw Missing(key)).Where(i => t_removedMembers == 0 || !IsRemovedMember(i, read)).Select(read)];
+        : t_defaultRemovedInLists > 0
+            ? [.. items.Select(i => i ?? throw Missing(key)).Select(i => IsRemovedMember(i, read) ? default! : read(i))]
+            : [.. items.Select(i => i ?? throw Missing(key)).Where(i => t_removedMembers == 0 || !IsRemovedMember(i, read)).Select(read)];
 
     /// <summary>Whether a list's item is a member its enum no longer has: the only text a generated reader refuses as JSON.</summary>
     private static bool IsRemovedMember<T>(JsonNode item, Func<JsonNode, T> read)
@@ -331,6 +333,9 @@ public static class FieldJson
     private static int t_removedMembers;
 
     [ThreadStatic]
+    private static int t_defaultRemovedInLists;
+
+    [ThreadStatic]
     private static ReadLevel? t_level;
 
     /// <summary>
@@ -395,14 +400,23 @@ public static class FieldJson
     /// required this way, so they can backfill it. Only for synchronous reads (<c>FromFields</c>) inside the scope.
     /// </summary>
     /// <param name="removedMembers">Whether a member its enum no longer has is no value too, as in a read of the query engine; a list leaves it out.</param>
-    public static IDisposable Lenient(bool removedMembers = false)
+    /// <param name="defaultRemovedInLists">
+    /// When <paramref name="removedMembers"/> is true, read a removed enum member in a list as the item's default value
+    /// instead of leaving it out, so the list's positions stay (publish checks). Requires <paramref name="removedMembers"/>.
+    /// </param>
+    public static IDisposable Lenient(bool removedMembers = false, bool defaultRemovedInLists = false)
     {
+        if (defaultRemovedInLists && !removedMembers)
+        {
+            throw new ArgumentException("defaultRemovedInLists needs removedMembers.", nameof(defaultRemovedInLists));
+        }
         t_lenient++;
         t_removedMembers += removedMembers ? 1 : 0;
-        return new LenientScope(removedMembers);
+        t_defaultRemovedInLists += defaultRemovedInLists ? 1 : 0;
+        return new LenientScope(removedMembers, defaultRemovedInLists);
     }
 
-    private sealed class LenientScope(bool removedMembers) : IDisposable
+    private sealed class LenientScope(bool removedMembers, bool defaultRemovedInLists) : IDisposable
     {
         private bool _disposed;
 
@@ -413,6 +427,7 @@ public static class FieldJson
                 _disposed = true;
                 t_lenient--;
                 t_removedMembers -= removedMembers ? 1 : 0;
+                t_defaultRemovedInLists -= defaultRemovedInLists ? 1 : 0;
             }
         }
     }

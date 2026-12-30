@@ -23,20 +23,17 @@ public enum DocumentSource
 }
 
 /// <summary>An event type as <c>events.types</c> describes it: its retention, its document source, whether it is about an entry, and its label.</summary>
-public sealed record EventTypeDescription(string Name, EventRetention Retention, DocumentSource Document, bool Entry, EventTypeLabel Label);
-
-/// <summary>An event type's label in each language the admin speaks.</summary>
-public sealed record EventTypeLabel(string En, string Nb);
+public sealed record EventTypeDescription(string Name, EventRetention Retention, DocumentSource Document, bool Entry, LocalizedText Label);
 
 /// <summary>
 /// An event type a module registers with <c>cms.AddEventTypes(…)</c> (docs/spec/10-platform.md#modules): its name, its
 /// retention class and its labels in English and Norwegian. Module event types carry no document and are not about an
 /// entry; adding either later breaks nobody.
 /// </summary>
-public sealed record ModuleEventType(EventType Type, EventTypeLabel Label)
+public sealed record ModuleEventType(EventType Type, LocalizedText Label)
 {
     public ModuleEventType(string name, EventRetention retention, string labelEn, string labelNb)
-        : this(new EventType(name, retention), new EventTypeLabel(labelEn, labelNb))
+        : this(new EventType(name, retention), new LocalizedText(labelEn, labelNb))
     {
     }
 }
@@ -128,7 +125,7 @@ public sealed class EventCatalog
         foreach (var type in EventTypes.All)
         {
             var description = Rows.TryGetValue(type.Name, out var row)
-                ? new EventTypeDescription(type.Name, type.Retention, row.Source, row.Entry, new EventTypeLabel(row.En, row.Nb))
+                ? new EventTypeDescription(type.Name, type.Retention, row.Source, row.Entry, new LocalizedText(row.En, row.Nb))
                 : throw new InvalidOperationException($"The event type {type.Name} has no row in EventCatalog.");
             all.Add(description);
             byName.Add(description.Name, description);
