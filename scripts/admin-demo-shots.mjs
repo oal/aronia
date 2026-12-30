@@ -135,6 +135,8 @@ const shots = {
   preview: {
     scene: "preview",
     alt: "A page opened by its address: the site on the stage in Browse, with its links working, over the bar with the modes, the save state and what there is to publish.",
+    // The address leads to the page's entry first.
+    steps: [{ wait: '[data-testid="editor-canvas"]' }],
     pins: { page: '[data-testid="editor-canvas"]', modes: '[data-testid="editor-mode"]', view: '[data-testid="preview-view"]', panel: '[data-testid="panel-toggle"]' },
   },
 };
