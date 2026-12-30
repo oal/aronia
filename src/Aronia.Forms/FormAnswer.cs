@@ -22,8 +22,8 @@ public sealed class FormAnswer : IEquatable<FormAnswer>
     public bool IsEmpty => Values.All(value => string.IsNullOrWhiteSpace(value));
 
     /// <summary>
-    /// Whether a checkbox answer is ticked: <c>true</c> for <c>true</c> or <c>on</c>, <c>false</c> for nothing posted
-    /// or an empty value, and null for anything else.
+    /// Whether a checkbox answer is ticked: <c>true</c> for <c>true</c> or <c>on</c>, <c>false</c> for nothing posted,
+    /// an empty value or <c>false</c>, and null for anything else.
     /// </summary>
     public bool? IsChecked
     {
@@ -38,7 +38,7 @@ public sealed class FormAnswer : IEquatable<FormAnswer>
                 return null;
             }
             var value = Values[0];
-            if (string.IsNullOrWhiteSpace(value))
+            if (string.IsNullOrWhiteSpace(value) || value == "false")
             {
                 return false;
             }

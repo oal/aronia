@@ -62,7 +62,7 @@ public sealed class FormInputChecksTests
         Assert.True(FormAnswer.FromText("on").IsChecked);
         Assert.Null(FormAnswer.FromText("yes").IsChecked);
         Assert.Null(FormAnswer.FromText("1").IsChecked);
-        Assert.Null(FormAnswer.FromText("false").IsChecked);
+        Assert.False(FormAnswer.FromText("false").IsChecked);
         Assert.Null(FormAnswer.FromText("TRUE").IsChecked);
         Assert.Null(new FormAnswer(["true", "on"]).IsChecked);
     }
@@ -118,7 +118,7 @@ public sealed class FormInputChecksTests
     {
         var context = Context();
         var shortText = new ShortTextInput { Label = "Name" };
-        foreach (var value in new[] { "a\tb", "a\nb", "a\rb", "a\u0007b", "a\u000Bb", "\t", "\n" })
+        foreach (var value in new[] { "a\tb", "a\nb", "a\rb", "a\u0007b", "a\u000Bb", "a\u2028b", "a\u2029b", "\t", "\n" })
         {
             Assert.Equal(FormMessages.English.InvalidCharacters, shortText.Check(FormAnswer.FromText(value), context));
         }
@@ -347,7 +347,7 @@ public sealed class FormInputChecksTests
 
         var optional = new CheckboxInput { Label = "I agree" };
         Assert.Null(optional.Check(FormAnswer.FromText(null), context));
-        Assert.Equal(FormMessages.English.Checkbox, optional.Check(FormAnswer.FromText("false"), context));
+        Assert.Null(optional.Check(FormAnswer.FromText("false"), context));
         Assert.Equal(FormMessages.English.Checkbox, optional.Check(FormAnswer.FromText("yes"), context));
     }
 

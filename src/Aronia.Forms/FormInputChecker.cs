@@ -155,7 +155,7 @@ internal static class FormInputRules
             return context.Messages.OneValue;
         }
         var value = answer.Text;
-        if (value is not null && (singleLine ? value.Any(char.IsControl) : value.Any(c => char.IsControl(c) && c is not ('\t' or '\r' or '\n'))))
+        if (value is not null && (singleLine ? value.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029') : value.Any(c => char.IsControl(c) && c is not ('\t' or '\r' or '\n'))))
         {
             return context.Messages.InvalidCharacters;
         }
