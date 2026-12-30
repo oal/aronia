@@ -1476,8 +1476,12 @@ describe("the @ menu", () => {
     type(editor, "@");
     await screen.findByRole("listbox", { name: "Link to an entry in Text" });
     occupied = true;
+    // The person is writing in it: it takes their text until they leave it.
+    await screen.findByTestId("lease-other", {}, { timeout: 3000 });
+    expect(dom.getAttribute("contenteditable")).toBe("true");
+    act(() => dom.blur());
     await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull(), { timeout: 3000 });
-    expect(dom.getAttribute("contenteditable")).toBe("false");
+    await waitFor(() => expect(dom.getAttribute("contenteditable")).toBe("false"));
     cleanup();
 
     const second = host({ find: () => findAnswer(summary(OTHER, "article", TITLE, "/another-article")) });
@@ -1862,8 +1866,12 @@ describe("the @ menu", () => {
     fireEvent.keyDown(dom, { key: "Enter" });
     await waitFor(() => expect(within(screen.getByTestId("slash-menu")).getByRole("status").textContent).toBe("Linking…"));
     occupied = true;
+    // The person is writing in it: it takes their text until they leave it.
+    await screen.findByTestId("lease-other", {}, { timeout: 3000 });
+    expect(dom.getAttribute("contenteditable")).toBe("true");
+    act(() => dom.blur());
     await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull(), { timeout: 3000 });
-    expect(dom.getAttribute("contenteditable")).toBe("false");
+    await waitFor(() => expect(dom.getAttribute("contenteditable")).toBe("false"));
     read.resolve({ status: 200, body: { id: OTHER, type: "article", locale: "en", sys: { title: TITLE, url: "/another-article" }, fields: {} } });
     await new Promise((r) => setTimeout(r, 100));
     expect(editor.state.doc.lastChild!.textContent).toBe("See @an");

@@ -34,6 +34,8 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   A change to `entries.update`'s patch rules (ops, paths, refusals, conflicts) changes its host too; extend its
   commands when the editor gains a way to change content. `ARONIA_PROPERTY_ITERATIONS`/`ARONIA_PROPERTY_SEED` work
   there as in the .NET suites.
+- Never lock the field a person is writing in because the lease went: `EditorSession.goesOn` keeps it open until they leave it, or their
+  keys are dropped with no word said. Whatever turns an editor read-only asks it (`editor/TakenOver.tsx`).
 - The admin's rich-text editor (`packages/admin/src/editor/richtext`, M13-A) is TipTap with its schema named and shaped
   as the document format, so nothing converts: keep extensions open-source, MIT and pinned exactly, and keep
   `test/richtext-roundtrip.test.ts` green over `tests/fixtures/richtext` (a new node, mark or attribute in the format

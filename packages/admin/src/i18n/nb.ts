@@ -507,7 +507,6 @@ export const nb: Catalog = {
   "preview.other.closed": "Dette hører til en annen oppføring, som du ikke kan åpne.",
 
   // Et felt åpent over siden på scenen (M23)
-  "surface.heldBy": "{name} redigerer denne siden",
   "surface.all": "Alt i {list}",
   "surface.done": "Ferdig",
   "surface.undo": "Angre endringene",
@@ -881,6 +880,7 @@ export const nb: Catalog = {
   "refused.title": "Ikke lagret",
   "refused.retry": "Prøv igjen",
   "refused.discard": "Forkast din",
+  "refused.leased": "Noen andre redigerer dette, så det du skrev, er ikke lagret.",
   "refused.summary": { one: "{count} endring er ikke lagret", other: "{count} endringer er ikke lagret" },
   "refused.summaryText": "Endringene dine ligger fortsatt i skjemaet. Rett de markerte problemene og prøv igjen, eller forkast endringene.",
   "refused.retryAll": "Prøv igjen",
@@ -892,6 +892,9 @@ export const nb: Catalog = {
   "lease.other.text": "Du kan lese skjemaet. For å redigere må du ta over: de ser at du gjorde det, og skjemaet deres slutter å lagre.",
   "lease.taken.title": "{name} tok over redigeringen",
   "lease.taken.text": "Skjemaet ditt er skrivebeskyttet til du tar det tilbake. Det du har lagret, er i utkastet, og i Historikk hvis de skriver over det.",
+  "lease.words.kept": "Det siste du skrev, er ikke i utkastet. Det er i Historikk, og det blir stående her til du forkaster det.",
+  "lease.words.waiting": "Det siste du skrev, er ikke lagret. Det blir stående her til du forkaster det. Kopier det for sikkerhets skyld.",
+  "lease.words.note": "Skrevet etter at noen andre tok over",
   "lease.someone": "Noen",
   "lease.takeOver": "Ta over",
   "lease.takeBack": "Ta tilbake",

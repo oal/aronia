@@ -67,8 +67,10 @@ export interface FieldSurfaceProps {
   type: TypeDef;
   target: EditorTarget;
   channel: PreviewChannel;
-  /** Why nothing in the entry can be changed, in words (someone else has it, no permission); null when it can. */
+  /** Why nothing in the entry can be changed, in words; null when it can, or when `notice` says it. */
   why: string | null;
+  /** Who has the lease, and what became of the person's words; null while it is theirs. */
+  notice?: ReactNode;
   control: Ref<SurfaceControl>;
   /** The whole list or object around it. */
   onWiden: (path: string) => void;
@@ -144,7 +146,7 @@ function focusField(root: HTMLElement, caret?: CaretPlace): (() => void) | undef
   return stop;
 }
 
-export function FieldSurface({ open, type, target, channel, why, control, onWiden, onFields, onClose, onDone, problem }: FieldSurfaceProps) {
+export function FieldSurface({ open, type, target, channel, why, notice = null, control, onWiden, onFields, onClose, onDone, problem }: FieldSurfaceProps) {
   const { t } = useI18n();
   const form = useForm();
   const { session } = form;
@@ -302,6 +304,7 @@ export function FieldSurface({ open, type, target, channel, why, control, onWide
     rows: (
       <UnfinishedContext.Provider value={addUnfinished}>
         {problem === null ? null : <ProblemNotice error={problem} />}
+        {notice}
         <Rows
           key={undone}
           ctx={ctx}

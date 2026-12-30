@@ -6,14 +6,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { releaseLeaseOnExit } from "../api.js";
 import { mayRun, useAccess, useAdminClient, useApp, useSessionInfo } from "../app.js";
-import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { fieldLabel, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../model/form.js";
 import { rightsFor, writes } from "../model/rights.js";
 import { FormContext, useForm } from "./context.js";
 import { FieldProblems } from "./FieldProblems.js";
 import { ConflictBox, RefusedBox } from "./Form.js";
-import { holderName, othersLeases, useLease } from "./lease.js";
+import { othersLeases, useLease } from "./lease.js";
+import { LeaseNotice, useLeased } from "./TakenOver.js";
 import type { Entry, EditorTarget } from "./session.js";
 
 /** The field of a picture's type that its text is in, as the core gives it to pages (`alt`). */
@@ -66,8 +66,7 @@ function PictureTextField({ picture, path, owner, field, type, def, readOnly }: 
   const own = useLease(api, entered && mayWrite ? session.target : null, release);
   const holder = own.status === "pending" ? othersLeases(session.sys.leases, session.target, me, adminClient).find((l) => l.locale === session.target.locale) : undefined;
   const lease = holder ? { status: "other" as const, holder } : own;
-  const locked = !mayWrite || lease.status === "other" || lease.status === "takenOver";
-  useEffect(() => session.setReadOnly(locked), [session, locked]);
+  const locked = useLeased(session, { ...lease, check: own.check }, !mayWrite, (at) => (at.id === id ? ALT : null));
   const enter = () => {
     if (entered) return;
     setEntered(true);
@@ -106,29 +105,24 @@ function PictureTextField({ picture, path, owner, field, type, def, readOnly }: 
       <label className="field-sublabel" htmlFor={id}>
         {t("picture.text")}
       </label>
-      {mayWrite && (lease.status === "other" || lease.status === "takenOver") ? (
-        <Notice tone="warning" role="alert" testId="picture-lease" title={t(lease.status === "other" ? "lease.other.title" : "lease.taken.title", { name: lease.holder ? holderName(lease.holder, t, adminClient) : t("lease.someone") })}>
-          <div className="buttons">
-            <Button
-              size="sm"
-              variant="primary"
-              onPress={() => {
-                setEntered(true);
-                form.entered = true;
-                void own.takeOver().then(() => session.reread());
-              }}
-            >
-              {t(lease.status === "other" ? "lease.takeOver" : "lease.takeBack")}
-            </Button>
-          </div>
-        </Notice>
+      {mayWrite ? (
+        <LeaseNotice
+          lease={lease}
+          form={form}
+          testId="picture-lease"
+          onTakeOver={() => {
+            setEntered(true);
+            form.entered = true;
+            void own.takeOver().then(() => session.reread());
+          }}
+        />
       ) : null}
       <textarea
         id={id}
         className="input textarea"
         rows={2}
         value={text}
-        readOnly={locked}
+        readOnly={locked && session.goesOn === null}
         aria-invalid={held.length > 0 || problems.length > 0 ? true : undefined}
         aria-describedby={`${id}-says${problems.length > 0 ? ` ${id}-problems` : ""}${held.length > 0 ? ` ${id}-refused` : ""}`}
         {...(def.constraints.maxLength !== undefined ? { maxLength: def.constraints.maxLength } : {})}

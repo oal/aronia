@@ -98,6 +98,9 @@ export const CLOSED_REASONS: readonly (string | null)[] = ["changesetNotOpen", "
 /** The reason of a refusal where the layer has nothing of the entry any more, and another has (`foundIn`). */
 export const ELSEWHERE = "elsewhere";
 
+/** The reason of a refusal because someone else has the lease: the core's, and the form's own once it knows. */
+export const LEASED = "draftLeased";
+
 /** Where the form reads and writes: the entry, its locale (null for a type without variants) and the layer. */
 export interface EditorTarget {
   entry: string;
@@ -107,6 +110,12 @@ export interface EditorTarget {
 
 /** How long after the last change the form writes. */
 export const AUTOSAVE_DELAY_MS = 1000;
+
+/** How long the form waits at most while the person goes on typing. The answer also says when someone else took over. */
+const LONGEST_WAIT = 5;
+
+/** How long after the last key text that can't be saved goes into the history, while the person is still in its field. */
+const KEEP_DELAY_MS = 5000;
 
 /** How often an open form reads the draft again: another editor's saved changes, status, leases. */
 export const REFRESH_MS = 30_000;
@@ -154,6 +163,8 @@ export interface SessionOptions {
   me?: string | null;
   /** The note in the history on a text that wasn't chosen, in the person's language. */
   lostNote?: string;
+  /** The note in the history on a text typed while someone else had the lease. */
+  takenNote?: string;
   /**
    * Whether what is typed may be written into the changeset, read before the first write there: one that was sent for
    * approval gets no entry by typing. It fails where the changeset can't be read, and the text waits, unsaved.
@@ -201,6 +212,12 @@ export class EditorSession {
   version = 0;
   /** The form can't be written (someone else's lease, no permission). */
   readOnly = false;
+  /** It is someone else's lease: what is typed is held in the form and put in the history, and nothing new is sent. */
+  takenOver = false;
+  /** The field the person was writing in as the lease went: it takes text until they leave it, or their next words would be lost. */
+  goesOn: string | null = null;
+  /** Whether the person has changed anything here. */
+  typed = false;
   /** Conflict markers publishes left on the draft (shown on their fields until resolved). */
   markers: readonly Marker[] = [];
 
@@ -208,6 +225,13 @@ export class EditorSession {
   readonly decided = new Set<string>();
 
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** When the first change that isn't sent yet was made. */
+  private waitingSince: number | null = null;
+  private keepTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What isn't saved as it was last put in the history, on its way there, and refused there. */
+  private inHistoryAs: string | null = null;
+  private onItsWay: string | null = null;
+  private notTaken: string | null = null;
   private running: Promise<void> | null = null;
   private readonly listeners = new Set<() => void>();
   /** What reads one field's value, by path: told only when that path (or one around it) changes. */
@@ -233,6 +257,7 @@ export class EditorSession {
   foundIn: { changeset: string | null } | null = null;
   readonly me: string | null;
   readonly lostNote: string | undefined;
+  readonly takenNote: string | undefined;
   /** Texts a choice has put in the history already, by path: where the next one couldn't be kept, choosing again keeps only that. */
   private readonly kept = new Map<string, JsonValue[]>();
   private readonly choosing = new Set<string>();
@@ -263,6 +288,7 @@ export class EditorSession {
     }
     this.me = options.me ?? null;
     this.lostNote = options.lostNote;
+    this.takenNote = options.takenNote;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -486,9 +512,15 @@ export class EditorSession {
     return back;
   }
 
+  /** Whether a change at a path is taken: also in the field the person was writing in as someone else took over. */
+  private mayType(path: string): boolean {
+    return !this.readOnly || (this.goesOn !== null && isWithin(path, this.goesOn));
+  }
+
   /** Sets a value at a path; written about a second later (or on blur). */
   set(path: string, value: JsonValue, unset = false): void {
-    if (this.readOnly) return;
+    if (!this.mayType(path)) return;
+    this.typed = true;
     if (this.place?.closed && this.place.path === path) this.place = null;
     this.own(() => this.buffer.set(path, value, unset));
     this.schedule();
@@ -497,7 +529,8 @@ export class EditorSession {
 
   /** Sets several values as one change (the title and the slug made from it): one notification, one autosave timer. */
   setMany(changes: readonly { path: string; value: JsonValue; unset?: boolean }[]): void {
-    if (this.readOnly) return;
+    if (!changes.some((c) => this.mayType(c.path))) return;
+    this.typed = true;
     for (const c of changes) if (this.place?.closed && this.place.path === c.path) this.place = null;
     this.own(() => {
       for (const c of changes) this.buffer.set(c.path, c.value, c.unset ?? false);
@@ -508,7 +541,8 @@ export class EditorSession {
 
   /** A list operation (insert, move, remove); written about a second later. */
   op(op: ListOp): void {
-    if (this.readOnly) return;
+    if (!this.mayType(op.path)) return;
+    this.typed = true;
     this.own(() => this.buffer.op(op));
     this.schedule();
     this.changed(op.path);
@@ -538,11 +572,68 @@ export class EditorSession {
     return true;
   }
 
+  /** Puts a version in the history: the draft with these values, or as it was written. */
+  private checkpoint(more: { set: JsonObject; note?: string } | { asWritten: true }, keepalive = false): Promise<unknown> {
+    const { entry, locale, changeset } = this.target;
+    return this.api.call("drafts.checkpoint", { entry, ...(locale === null ? {} : { locale }), ...(changeset ? { changeset } : { target: "shared" }), ...more }, keepalive ? { keepalive } : {});
+  }
+
+  /** What was typed and isn't saved, by path, as a version of the draft can hold it: what was taken out holds no words. */
+  private words(): JsonObject {
+    const found = new Map<string, JsonValue>();
+    for (const c of this.buffer.unsavedChanges()) {
+      if (c.kind === "unset" || (c.kind === "op" && c.op.op !== "insert")) continue;
+      const path = c.kind === "op" ? c.op.path : c.path;
+      const met = this.buffer.conflicts.get(path);
+      if (met?.gone) continue;
+      const value = met && !met.op ? (met.typed && !met.typed.unset ? met.typed.value : (sidesOf(met)?.pick("mine") ?? met.mine)) : this.valueAt(path);
+      if (value !== undefined && !isEmpty(value)) found.set(path, value);
+    }
+    return Object.fromEntries([...found].filter(([path]) => ![...found.keys()].some((around) => around !== path && isWithin(path, around))));
+  }
+
+  /** Whether everything typed that isn't saved is in the history. */
+  get inHistory(): boolean {
+    return this.inHistoryAs !== null && this.inHistoryAs === JSON.stringify(this.words());
+  }
+
+  /** Puts what someone else's lease keeps from being saved in the history, once. What didn't arrive goes with the next read. */
+  async keep(): Promise<void> {
+    clearTimeout(this.keepTimer);
+    if (!this.takenOver) return;
+    const set = this.words();
+    const as = JSON.stringify(set);
+    if (Object.keys(set).length === 0 || [this.inHistoryAs, this.onItsWay, this.notTaken].includes(as)) return;
+    this.onItsWay = as;
+    try {
+      await this.checkpoint({ set, ...(this.takenNote ? { note: this.takenNote } : {}) }, this.leaving);
+      this.inHistoryAs = as;
+    } catch (error) {
+      // It stays on the screen, which says that it is nowhere else.
+      if (!isTransient(error)) this.notTaken = as;
+    }
+    if (this.onItsWay === as) this.onItsWay = null;
+    this.changed(null);
+  }
+
+  private keepSoon(): void {
+    clearTimeout(this.keepTimer);
+    if (this.disposed) return;
+    if (this.goesOn === null) void this.keep();
+    else this.keepTimer = setTimeout(() => void this.keep(), KEEP_DELAY_MS);
+  }
+
+  /**
+   * The page goes away for good with words that no answer came for: they go into the history too, as nobody is here to see
+   * the write refused should someone else have taken over just now.
+   */
+  lastWords(): void {
+    const set = this.dirty && !this.takenOver ? this.words() : {};
+    if (Object.keys(set).length > 0) void this.checkpoint({ set }, true).catch(() => undefined);
+  }
+
   /** Puts in the history what a choice leaves out and the core doesn't keep by itself. */
   private async keepLost(c: FieldConflict, choice: Choice): Promise<void> {
-    const { entry, locale, changeset } = this.target;
-    const layer = changeset ? { changeset } : { target: "shared" };
-    const keep = (more: { set: JsonObject; note?: string } | { asWritten: true }) => this.api.call("drafts.checkpoint", { entry, ...(locale === null ? {} : { locale }), ...layer, ...more });
     // An item taken out holds no text of yours, and what is gone from the draft has no place in a version of it.
     const lost: JsonValue[] = [];
     if (!c.op && !c.gone) {
@@ -552,14 +643,14 @@ export class EditorSession {
     // (Not twice, where the one after it couldn't be kept.)
     let kept = this.kept.get(c.path) ?? [];
     for (const value of lost) if (!isEmpty(value) && !same(value, c.theirs) && !kept.some((k) => same(k, value))) {
-      await keep({ set: { [c.path]: value }, ...(this.lostNote ? { note: this.lostNote } : {}) });
+      await this.checkpoint({ set: { [c.path]: value }, ...(this.lostNote ? { note: this.lostNote } : {}) });
       this.kept.set(c.path, (kept = [...kept, value]));
     }
     if (choice !== "mine" && choice !== "typed") return;
     // Theirs, in its writer's name: the core knows who that is. It does so by itself too as a draft is written over, but not
     // for the person's own from another window.
     try {
-      await keep({ asWritten: true });
+      await this.checkpoint({ asWritten: true });
     } catch (error) {
       // No draft: theirs was published, and is in the history.
       if (!(isAroniaError(error) && error.code === "not_found" && error.reason === "draft")) throw error;
@@ -649,7 +740,7 @@ export class EditorSession {
 
   /** What was typed on the page over another person's change there: a conflict (yours the latest typed), not a write. */
   collide(value: JsonValue): void {
-    if (this.place === null || this.readOnly) return;
+    if (this.place === null || !this.mayType(this.place.path)) return;
     const { path } = this.place;
     const conflict = this.buffer.collide(path, value);
     if (!this.changedBy.has(path)) this.noteConflicts([conflict]);
@@ -706,10 +797,23 @@ export class EditorSession {
     return conflicts;
   }
 
-  setReadOnly(readOnly: boolean): void {
-    if (this.readOnly === readOnly) return;
+  /** `lost`: because someone else has the lease, with the field the person was writing in then. */
+  setReadOnly(readOnly: boolean, lost: { at: string | null } | null = null): void {
+    const taken = readOnly && lost !== null;
+    if (this.readOnly === readOnly && this.takenOver === taken) return;
     this.readOnly = readOnly;
+    this.takenOver = taken;
+    this.goesOn = !taken ? null : this.place !== null && !this.place.closed ? this.place.path : lost.at;
     this.changed(null);
+    if (taken) void this.flush().then(() => this.keepSoon());
+  }
+
+  /** The person left the field that still took text after someone else took over. */
+  leaveField(): void {
+    if (this.goesOn === null) return;
+    this.goesOn = null;
+    this.changed(null);
+    void this.flush().then(() => this.keep());
   }
 
   private updateState(): void {
@@ -721,14 +825,17 @@ export class EditorSession {
   private schedule(): void {
     if (this.disposed) return;
     // A batch that didn't arrive goes again with the next write (its idempotency key keeps it to one write).
-    this.state = this.state === "unsaved" ? "unsaved" : "saving";
+    this.state = this.state === "unsaved" ? "unsaved" : this.takenOver ? "attention" : "saving";
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.flush(), this.delay);
+    const now = Date.now();
+    this.waitingSince ??= now;
+    this.timer = setTimeout(() => void this.flush(), Math.max(0, Math.min(this.delay, this.waitingSince + LONGEST_WAIT * this.delay - now)));
   }
 
   /** Writes now whatever isn't written yet, and waits for it (and for anything typed meanwhile). */
   async flush(): Promise<void> {
     clearTimeout(this.timer);
+    this.waitingSince = null;
     while (this.running) await this.running;
     if (!this.buffer.dirty) {
       // What waited came to nothing (an item put in and taken out again): it is saved as it is.
@@ -753,6 +860,7 @@ export class EditorSession {
     this.hurry?.();
     try {
       await this.flush();
+      await this.keep();
     } finally {
       this.leaving = false;
     }
@@ -811,8 +919,15 @@ export class EditorSession {
 
   private async run(): Promise<void> {
     for (let rounds = 0; rounds < 8; rounds++) {
-      const batch = this.buffer.retry() ?? this.buffer.take();
+      const again = this.buffer.retry();
+      const batch = again ?? this.buffer.take();
       if (batch === null) break;
+      if (again === null && this.takenOver) {
+        // (What is on its way already may have landed, so that goes again.)
+        this.buffer.refuse(new Set(), () => ({ code: "refused", reason: LEASED, message: "" }));
+        rounds--;
+        continue;
+      }
       const more = this.buffer.pending.length > 0;
       this.state = "saving";
       this.changed(null);
@@ -906,6 +1021,7 @@ export class EditorSession {
     this.state = this.buffer.dirty ? (this.buffer.inflight ? "unsaved" : "saving") : "saved";
     if (this.state === "saved") this.updateState();
     if (this.buffer.pending.length > 0 && !this.disposed) this.schedule();
+    if (this.takenOver) this.keepSoon();
     this.changed();
   }
 
@@ -1143,6 +1259,11 @@ export class EditorSession {
   refreshed(entry: Entry): void {
     if (entry.sys.revision < this.buffer.revision) return;
     this.sys = entry.sys;
+    // Words that wait for the lease stay in their field as they were typed. They meet what is saved once it is the person's again.
+    if (this.takenOver && this.unsaved) {
+      this.changed(null);
+      return;
+    }
     if (entry.sys.conflicts !== undefined) this.markers = readMarkers(entry.sys.conflicts);
     const before = this.buffer.server;
     const fields = fieldsOf(entry.fields);
@@ -1154,6 +1275,7 @@ export class EditorSession {
 
   /** Reads the draft again now (as `refreshed`); one that can't be read is left to the next time. */
   async reread(): Promise<void> {
+    void this.keep();
     try {
       const now = await this.readHere();
       if (now !== null) this.refreshed(now);
@@ -1219,6 +1341,7 @@ export class EditorSession {
   dispose(): void {
     this.disposed = true;
     clearTimeout(this.timer);
+    clearTimeout(this.keepTimer);
   }
 }
 

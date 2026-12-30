@@ -1184,17 +1184,25 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   await c.context.close();
   ok("under Kari's lease the form was read-only with Take over; taking over made it editable and Kari was told");
 
-  // 10. Kari takes the article over from Ola: Ola's form says so and turns read-only until she takes it back.
+  // 10. Kari takes the article over while Ola writes: Ola's form says so and turns read-only, but not under her words,
+  // which stay and are saved when she takes it back.
+  const writing = a.page.locator('[data-path="summary"] textarea');
+  await writing.focus();
+  await a.page.keyboard.press("Control+End");
   await asKari("POST", `entries/${article}/leases`, { locale: "en", takeOver: true });
   await a.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   const taken = a.page.getByTestId("lease-taken");
   await taken.waitFor({ timeout: 15_000 });
   if (!(await a.page.locator('[data-path="heading"] input').evaluate((el) => el.readOnly))) fail("the form isn't read-only after the takeover");
+  await a.page.keyboard.type(" Written after the takeover.", { delay: 15 });
+  if (!(await writing.inputValue()).endsWith(" Written after the takeover.")) fail("what Ola typed after the takeover isn't in the form");
   await taken.getByRole("button", { name: "Take back" }).click();
   await taken.waitFor({ state: "detached", timeout: 15_000 });
+  await saved(a.page, "what Ola typed during the takeover");
+  if (!(await read(article)).summary.endsWith(" Written after the takeover.")) fail("what Ola typed during the takeover wasn't saved when she took it back");
   await check(a.page, a.errors, "editor after taking back (en, light, desktop)");
   await a.context.close();
-  ok("when Kari took the article over, Ola's form turned read-only until she took it back");
+  ok("when Kari took the article over, Ola's form turned read-only until she took it back, and kept what she typed");
 
   // 11. Norwegian, dark; and at phone width.
   const nb = await open({ lang: "nb", theme: "dark" });
@@ -6889,12 +6897,41 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   const h = await start({ theme: "dark" });
   await body(h).scrollIntoViewIfNeeded();
   await opens(h, "a held entry's field didn't open to be read", () => body(h).locator("p").first().dblclick(), open1(h));
-  await h.page.getByTestId("field-surface-why").waitFor({ timeout: 5_000 }).catch(() => fail("a held entry's field doesn't say why it can't be changed"));
+  const lease = h.surface.getByTestId("field-surface-lease");
+  await lease.waitFor({ timeout: 5_000 }).catch(() => fail("a held entry's field doesn't say who has it"));
   await h.page.waitForTimeout(400);
   await shoot(h.page, "held-en-dark-desktop");
   await check(h.page, h.errors, "a held entry's field (en, dark)", { strict: true });
-  await h.context.close();
   ok("an entry someone else is editing shows its field read-only, with who has it");
+
+  // Taken over there, and taken back by the other while the person writes: no word goes, and the field says so itself.
+  await lease.getByRole("button", { name: /^Take (over|back)$/ }).click();
+  await lease.waitFor({ state: "detached", timeout: 15_000 }).catch(() => fail("taking over in the field didn't unlock it"));
+  const typing = h.surface.locator('.ProseMirror[contenteditable="true"]');
+  await typing.waitFor({ timeout: 15_000 });
+  await typing.click();
+  await h.page.keyboard.press("Control+End");
+  await h.page.keyboard.type(" Pack it last.", { delay: 15 });
+  await until("what was typed after taking over was never saved", async () => plain((await read()).fields.body).includes("Pack it last."));
+  await asDev("POST", `entries/${article}/leases`, { locale: "en", takeOver: true });
+  await h.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await h.page.keyboard.type(" It is the first thing you need.", { delay: 60 });
+  await lease.waitFor({ timeout: 15_000 }).catch(() => fail("the open field doesn't say it was taken over"));
+  await h.page.keyboard.type(" Rain comes fast.", { delay: 15 });
+  const all = "It is the first thing you need. Rain comes fast.";
+  if (!(await h.surface.locator(".ProseMirror").textContent()).includes(all)) fail("words typed around the takeover are gone from the field");
+  await until("what was typed after the takeover isn't in the history", async () => {
+    const { items } = await asDev("GET", `entries/${article}/versions?locale=en&kind=checkpoint`);
+    for (const v of items) if (plain((await asDev("GET", `entries/${article}/versions/${v.id}`)).fields.body).includes(all)) return true;
+    return false;
+  });
+  await lease.getByText("They are in History", { exact: false }).waitFor({ timeout: 5_000 }).catch(() => fail("the field doesn't say its words are in the history"));
+  await lease.getByRole("button", { name: /^Copy/ }).waitFor({ timeout: 5_000 });
+  await h.page.waitForTimeout(400);
+  await shoot(h.page, "taken-over-en-dark-desktop");
+  await check(h.page, h.errors, "a field taken over while it is written in (en, dark)", { strict: true });
+  await h.context.close();
+  ok("a field taken over while the person writes keeps every word, puts them in the history and says so");
   return written;
 }
 

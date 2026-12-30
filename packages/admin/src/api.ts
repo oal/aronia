@@ -314,11 +314,12 @@ function explainProvider(reason: string | null | undefined, facts: { readonly [k
  * English message.
  */
 export function errorText(
-  error: { readonly code: string; readonly message: string; readonly title?: { readonly en?: string; readonly nb?: string } | null },
+  error: { readonly code: string; readonly reason?: string | null; readonly message: string; readonly title?: { readonly en?: string; readonly nb?: string } | null },
   i18n: Pick<I18n, "t" | "lang">,
   field: FieldName | null = null,
 ): string {
   if (error.code === "addressReserved") return i18n.t("reason.addressReserved.error");
+  if (error.reason === "draftLeased") return i18n.t("refused.leased");
   const title = error.title?.[i18n.lang];
   if (title) return title;
   if (field === null) return error.message;

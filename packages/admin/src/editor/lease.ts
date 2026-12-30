@@ -2,7 +2,7 @@
 // while the tab is visible, released when they stop, unless another tab of this browser still has the same form open
 // (the same person's tabs share one lease; a BroadcastChannel tells the tabs about each other). When someone else holds
 // it the form says who and offers to take over; when it is taken from this form, the form says so and turns read-only
-// until it is taken back. The core decides who holds it; this only asks and shows the answer.
+// until it is taken back (TakenOver.tsx). The core decides who holds it; this only asks and shows the answer.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { isPerson, throughAgent } from "../model/review.js";
@@ -126,7 +126,7 @@ interface Stretch {
  * The lease while `target` is set (the person edits). Without a target nothing is asked for, and `takeOver` is kept for when
  * there is one. What was last said of someone else's lease stays after that, until `forget`.
  */
-export function useLease(api: AuthoringClient, target: EditorTarget | null, release: Releaser): LeaseState & { takeOver: () => Promise<void>; forget: () => void } {
+export function useLease(api: AuthoringClient, target: EditorTarget | null, release: Releaser): LeaseState & { takeOver: () => Promise<void>; check: () => Promise<void>; forget: () => void } {
   const [state, setState] = useState<LeaseState>({ status: "pending", holder: null });
   const renewAfter = useRef(DEFAULT_RENEW_S);
   const current = useRef<Stretch | null>(null);
@@ -205,13 +205,16 @@ export function useLease(api: AuthoringClient, target: EditorTarget | null, rele
       // One still asked for may be given after this page is gone.
       if ((stretch.held || stretch.asking > 0) && !shared) release(target);
     };
+    // Someone may have taken over while there was no connection.
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onVisible);
     window.addEventListener("pagehide", onHide);
     return () => {
       stretch.over = true;
       if (current.current === stretch) current.current = null;
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onVisible);
       window.removeEventListener("pagehide", onHide);
       const shared = tabs().shared(key!);
       tabs().close(key!);
@@ -225,6 +228,8 @@ export function useLease(api: AuthoringClient, target: EditorTarget | null, rele
     if (current.current === null) takeNext.current = true;
     else await ask(true);
   }, [ask]);
+  /** Asks now who has it, as something said that it may be someone else. */
+  const check = useCallback(() => ask(false), [ask]);
   const forget = useCallback(() => setState({ status: "pending", holder: null }), []);
-  return { ...state, takeOver, forget };
+  return { ...state, takeOver, check, forget };
 }

@@ -519,7 +519,6 @@ export const en = {
   "preview.other.closed": "This belongs to another entry, which you can't open.",
 
   // A field open over the page on the stage (M23)
-  "surface.heldBy": "{name} is editing this page",
   "surface.all": "All of {list}",
   "surface.done": "Done",
   "surface.undo": "Undo changes",
@@ -893,6 +892,7 @@ export const en = {
   "refused.title": "Not saved",
   "refused.retry": "Try again",
   "refused.discard": "Discard yours",
+  "refused.leased": "Someone else is editing this, so what you typed isn't saved.",
   "refused.summary": { one: "{count} change isn't saved", other: "{count} changes aren't saved" },
   "refused.summaryText": "Your edits are still in the form. Fix the highlighted issues and try again, or discard your changes.",
   "refused.retryAll": "Try again",
@@ -904,6 +904,9 @@ export const en = {
   "lease.other.text": "You can read the form. To edit, take over: they see that you did, and their form stops saving.",
   "lease.taken.title": "{name} took over editing",
   "lease.taken.text": "Your form is read-only until you take it back. What you saved is in the draft, and in History if they write over it.",
+  "lease.words.kept": "Your last words aren't in the draft. They are in History, and they stay here until you discard them.",
+  "lease.words.waiting": "Your last words aren't saved. They stay here until you discard them. Copy them to be safe.",
+  "lease.words.note": "Typed after someone else took over",
   "lease.someone": "Someone",
   "lease.takeOver": "Take over",
   "lease.takeBack": "Take back",
