@@ -89,13 +89,14 @@ What needs the person now, and what they were doing. The sections come in this o
 One box at the top of the Site tab. Ctrl-K, or Cmd-K on a Mac, focuses it from anywhere and opens the panel. Two places take the key
 first: rich text, where it is the link picker, and an open dialog.
 
-- **It finds** entries in the current layer by title and full text, drafts included (`entries.search`), changesets, people for those who
-  manage them, and sections, and asks the assistant. When nothing has all the words it shows what has some. Creating comes last.
-- **A path or a URL** offers the page there. The core resolves it ([06](06-api.md#the-operation-catalog)), and its refusal shows.
-- **Enter waits for the answer** to what is typed, and never takes an older result.
-- **Escape** clears the text. Pressed again, it gives back the panel, the tab and the focus as they were.
-- **The entries opened lately** show before anything is typed. Each opens in the layer it was opened in, since an entry made in a
-  changeset exists only there. They are kept per person in the browser, and signing out forgets every person's.
+- **It finds** the current layer's entries, drafts included (`entries.search`), changesets, people for those who manage them, and
+  sections, and asks the assistant. If nothing has all the words, it shows what has some. Creating comes last.
+- **Titles come before texts**, whatever the type, and Enter opens the best match.
+- **A path or a URL** offers the page there, as the core resolves it, or shows its refusal.
+- **Enter waits for the answer** to what is typed, never an older one.
+- **Escape** clears the text. Pressed again, it gives back the panel, tab and focus as they were.
+- **The entries opened lately** show before anything is typed. Each opens in the layer it was opened in. They are kept per
+  person in the browser. Signing out forgets everyone's.
 
 ### On a phone
 
@@ -373,9 +374,10 @@ An attribute that a node was stored without is left out again while it holds its
 **Links.** Link in the toolbar, or Mod-K, opens a picker beside the words.
 
 - **The chosen words stay marked** while it is open, and its heading names them. One box finds a page or takes an address.
-- Choosing makes the link at once, on exactly those words. At a bare caret the page's title goes in.
-- With the caret in a link it says where the link leads, and changes or removes it. Removing it keeps the words.
-- The anchor, the title and **Open in a new tab** (`newTab`) are options. A stored query is kept, but not shown. A pasted `target="_blank"` never becomes `newTab`.
+- **What looks like a web or email address comes first**, also without `https://`. "Node.js" is a title.
+- Choosing links exactly those words at once. At a bare caret the page's title goes in.
+- In a link it says where that leads, and changes or removes it. Removing it keeps the words.
+- The anchor, the title and **Open in a new tab** (`newTab`) are options. A stored query is kept, not shown. A pasted `target="_blank"` is never `newTab`.
 - **If someone else changes the words meanwhile, it says so and links nothing.**
 
 #### The / menu

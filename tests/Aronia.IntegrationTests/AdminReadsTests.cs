@@ -208,7 +208,7 @@ public sealed partial class AdminReadsTests : IDisposable
             hits.AddRange(page["items"]!.AsArray().Select(h => ((string)h!["entry"]!["id"]!, (bool)h["drafted"]!, (string)h["matchedLocale"]!)));
             cursor = (string?)page["next"];
         }
-        while (cursor is not null && hits.Count < 100);
+        while (cursor is not null && hits.Count < 2_000);
         return hits;
     }
 
@@ -257,5 +257,106 @@ public sealed partial class AdminReadsTests : IDisposable
         Assert.NotEmpty(await SearchAsync(viewer, "q=harbour"));
         (await host.Authoring.GetJson("entries/search?q=")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
         (await host.Authoring.GetJson("entries/search?q=x&cursor=nope")).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+    }
+
+    [Fact]
+    public async Task Entries_search_puts_a_title_with_the_words_before_a_text_with_them()
+    {
+        await using var host = await StartAsync();
+        static JsonObject Text(string text) => new()
+        {
+            ["body"] = JsonNode.Parse($$"""{"type":"doc","attrs":{"schemaVersion":1},"content":[{"type":"paragraph","content":[{"type":"text","text":"{{text}}"}]}]}"""),
+        };
+        var many = string.Concat(Enumerable.Repeat("rain jacket ", 60));
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var published = await Entries.CreateAndPublishAsync(host, Entries.Article("care", "Look after your rain jacket", author, parent: root));
+        var draft = await Entries.CreateAsync(host, Entries.Article("new", "A new rain jacket", author, parent: root));
+        var person = await Entries.CreateAndPublishAsync(host, Entries.Author("Jacket Rain"));
+        var workshop = await Entries.CreateAndPublishAsync(host, Entries.Article("workshop", "Our workshop", author, parent: root, extra: Text(many)));
+        // One of the words in the title, both in the text.
+        var layers = await Entries.CreateAsync(host, Entries.Article("layers", "What to wear in rain", author, parent: root, extra: Text(many)));
+        var summary = await Entries.CreateAndPublishAsync(host, Entries.Article("summary", "Autumn", author, parent: root, extra: new JsonObject { ["summary"] = many[..240] }));
+        var one = await Entries.CreateAsync(host, Entries.Article("one", "Rain", author, parent: root));
+        var view = await Cs.CreateAsync(host, "Spring");
+        await IndexAsync(host);
+
+        async Task CheckAsync(string query)
+        {
+            var items = (await host.Authoring.GetJson($"entries/search?{query}")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+            var found = items.Select(i => ((string)i!["entry"]!["id"]!, (bool)i["inTitle"]!)).ToList();
+            Assert.Equal(new[] { published, draft, person }.Order(), found.Take(3).Select(f => f.Item1).Order());
+            Assert.Equal(new[] { workshop, layers, summary }.Order(), found.Skip(3).Select(f => f.Item1).Order());
+            Assert.Equal([true, true, true, false, false, false], found.Select(f => f.Item2));
+            // The texts say it so often that they rank higher: the title alone puts the others first.
+            Assert.True((float)items[3]!["rank"]! > (float)items[0]!["rank"]!);
+            Assert.Equal(found.Select(f => f.Item1), (await SearchAsync(host.Authoring, query + "&limit=1")).Select(h => h.Id));
+            Assert.Equal(found.Select(f => f.Item1), (await SearchAsync(host.Authoring, query + "&limit=2")).Select(h => h.Id));
+        }
+        await CheckAsync("q=rain+jacket&locale=en");
+        await CheckAsync("q=rain+jacket");
+        await CheckAsync($"q=rain+jacket&changeset={view}");
+        // A page with one of the words isn't among them; asked for by either, it is.
+        Assert.Contains(one, (await SearchAsync(host.Authoring, "q=rain+or+jacket")).Select(h => h.Id));
+
+        // A field with the title's weight is still text.
+        var storage = host.Services.GetRequiredService<Aronia.Storage.IStorage>();
+        var rules = Aronia.Query.SearchRules.Of("article", new Aronia.Query.SearchField("summary", "A", false), new Aronia.Query.SearchField("body", "A", true));
+        await storage.Query.IndexSearchDocumentsAsync(null, rules, DateTimeOffset.UtcNow, Ct);
+        await CheckAsync("q=rain+jacket&locale=en");
+    }
+
+    /// <summary>A host from before titles were kept may index first after the upgrade, and record the configurations as built.</summary>
+    [Theory]
+    [InlineData("search_documents")]
+    [InlineData("draft_search_documents")]
+    public async Task Search_documents_without_a_title_are_built_again(string table)
+    {
+        await using var host = await StartAsync();
+        var published = await Entries.CreateAndPublishAsync(host, Entries.Author("Rain Jacket"));
+        var draft = await Entries.CreateAsync(host, Entries.Author("Jacket Rain"));
+        await IndexAsync(host);
+        async Task<List<(string, bool)>> FindAsync() => [.. (await host.Authoring.GetJson("entries/search?q=rain+jacket")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray()
+            .Select(i => ((string)i!["entry"]!["id"]!, (bool)i["inTitle"]!)).Order()];
+        var all = new[] { (published, true), (draft, true) }.Order();
+        Assert.Equal(all, await FindAsync());
+
+        await Database.ExecuteAsync(host, $"UPDATE aronia.{table} SET title = NULL");
+        Assert.Contains(await FindAsync(), f => !f.Item2);
+        await IndexAsync(host);
+        Assert.Equal(all, await FindAsync());
+        Assert.Equal(0, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.{table} WHERE title IS NULL"));
+    }
+
+    /// <summary>A search reads the newest 1 000 matches of a language: an entry whose title matches is found whatever its age.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Entries_search_finds_an_old_title_among_more_newer_texts_than_it_reads(bool published)
+    {
+        await using var host = await StartAsync();
+        Task<string> MakeAsync(string name, string bio) =>
+            published ? Entries.CreateAndPublishAsync(host, Entries.Author(name, bio)) : Entries.CreateAsync(host, Entries.Author(name, bio));
+        var oldest = await MakeAsync("Rain jacket", "Autumn");
+        // Its title has the words, and its text one that is asked not to be there.
+        var without = await MakeAsync("Jacket for rain", "With a hood");
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        await Parallel.ForEachAsync(Enumerable.Range(0, 1_010), new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = Ct },
+            async (i, _) => await MakeAsync($"Author {i}", "a rain jacket"));
+        var rules = Aronia.Query.SearchRules.Of("author", new Aronia.Query.SearchField("name", "A", false), new Aronia.Query.SearchField("bio", "C", false));
+        await host.Services.GetRequiredService<Aronia.Storage.IStorage>().Query.IndexSearchDocumentsAsync(null, rules, DateTimeOffset.UtcNow, Ct);
+
+        foreach (var query in new[] { "q=rain+jacket&locale=en", "q=rain+jacket" })
+        {
+            var items = (await host.Authoring.GetJson($"entries/search?{query}&limit=3")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+            Assert.Equal([(oldest, true), (without, true)], items.Take(2).Select(i => ((string)i!["entry"]!["id"]!, (bool)i["inTitle"]!)).OrderBy(i => i.Item1 == without));
+            Assert.False((bool)items[2]!["inTitle"]!);
+        }
+        // Every match read is on one page, once, and the pages have the titles first.
+        var all = (await SearchAsync(host.Authoring, "q=rain+jacket&limit=50")).Select(h => h.Id).ToList();
+        Assert.Equal(1_002, all.Count);
+        Assert.Equal(all.Count, all.Distinct().Count());
+        Assert.Equal(new[] { oldest, without }.Order(), all.Take(2).Order());
+        Assert.Equal(oldest, (await SearchAsync(host.Authoring, "q=rain+jacket+-hood&limit=50"))[0].Id);
+        Assert.DoesNotContain(without, (await SearchAsync(host.Authoring, "q=rain+jacket+-hood&limit=50")).Select(h => h.Id));
     }
 }

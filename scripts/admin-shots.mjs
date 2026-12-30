@@ -10072,6 +10072,12 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     await picker(page).getByRole("combobox").fill("https://example.com/bread");
     await page.keyboard.press("Enter");
     await until(async () => `${where}: an address typed in the box gave ${JSON.stringify(await linked(page, 1))}`, async () => JSON.stringify(await linked(page, 1)) === JSON.stringify([{ text: "good bread", bold: false, link: "https://example.com/bread" }]));
+    // Without https:// it is still the address, before any entry that mentions it.
+    await hit(tool(page, "Link"));
+    await picker(page).getByRole("combobox").fill("example.com");
+    want(/^Link to https:\/\/example\.com$/.test(((await picker(page).getByRole("option").first().textContent()) ?? "").trim()), `${where}: "example.com" isn't offered as an address first`);
+    await page.keyboard.press("Enter");
+    await until(async () => `${where}: example.com typed in the box gave ${JSON.stringify(await linked(page, 1))}`, async () => JSON.stringify(await linked(page, 1)) === JSON.stringify([{ text: "good bread", bold: false, link: "https://example.com" }]));
     await hit(tool(page, "Link"));
     await hit(picker(page).getByRole("button", { name: "Remove link" }));
     await until(async () => `${where}: removing the link gave ${JSON.stringify(await runs(page, 1))}`, async () => (await linked(page, 1)).length === 0 && (await blocks(page))[1] === SERVE);

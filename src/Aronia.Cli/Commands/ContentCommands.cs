@@ -200,7 +200,7 @@ internal static class ContentCommands
         var changeset = Common.Changeset();
         var limit = new Option<int?>("--limit") { Description = "How many per page (1 to 50, default 20).", HelpName = "n" };
         var cursor = new Option<string?>("--cursor") { Description = "The next page: meta.next of the previous one.", HelpName = "cursor" };
-        var command = new Command("search", "Search entries' text (entries.search), drafts and unpublished entries included, best match first, with a snippet of each.")
+        var command = new Command("search", "Search entries' text (entries.search), drafts and unpublished entries included, those whose title matches first, with a snippet of each.")
         {
             q, type, site, locale, changeset, limit, cursor,
         };

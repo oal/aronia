@@ -44,6 +44,8 @@ internal static class SqliteChecks
     [
         "INSERT INTO search_index (search_index, rank) VALUES ('integrity-check', 1)",
         "INSERT INTO draft_search_index (draft_search_index, rank) VALUES ('integrity-check', 1)",
+        "INSERT INTO search_title_index (search_title_index, rank) VALUES ('integrity-check', 1)",
+        "INSERT INTO draft_search_title_index (draft_search_title_index, rank) VALUES ('integrity-check', 1)",
     ];
 
     /// <summary><see cref="Invariants.FindKeysSql"/>.</summary>

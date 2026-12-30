@@ -134,7 +134,7 @@ function unsound(file) {
     if (check !== 'ok') return check;
     if (db.prepare('PRAGMA foreign_key_check').all().length) return 'a foreign key points nowhere';
     if (db.prepare('SELECT count(*) AS n FROM deferred_checks').get().n) return 'rows that were never checked';
-    for (const index of ['search_index', 'draft_search_index']) db.exec(`INSERT INTO ${index} (${index}, rank) VALUES ('integrity-check', 1)`);
+    for (const index of ['search_index', 'draft_search_index', 'search_title_index', 'draft_search_title_index']) db.exec(`INSERT INTO ${index} (${index}, rank) VALUES ('integrity-check', 1)`);
     return null;
   } catch (e) { return e.message; } finally { db?.close(); }
 }

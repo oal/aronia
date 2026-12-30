@@ -10,7 +10,7 @@ namespace Aronia.Operations.Entries;
 
 [McpTool("search", Assistant = true, Title = "Search entries", Description = "Full-text search over entries as the shared drafts (or a changeset) have them, drafts and unpublished entries included: each match with its title, status and a snippet. Read one with get_entry.")]
 [Operation("entries.search", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "Full-text search over entries in a layer (the shared drafts, or a changeset), drafts and unpublished entries included, best match first: each entry once, with its summary, the locale it matched in and a snippet. Draft documents are indexed by the search indexer, so a draft write shows up after its interval.")]
+    Summary = "Full-text search over entries in a layer (the shared drafts, or a changeset), drafts and unpublished entries included. Entries whose title matches come before those that match only in their text, best match first in both. Each entry comes once, with its summary, the locale it matched in and a snippet. Draft documents are indexed by the search indexer, so a draft write shows up after its interval.")]
 [HttpEndpoint("GET", "entries/search")]
 [OperationExample("Search the shared drafts", """{ "q": "spring campaign" }""")]
 [OperationExample("Articles in nb, in a changeset", """{ "q": "vår", "locale": "nb", "type": ["article"], "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
@@ -64,9 +64,9 @@ public sealed record EntrySearchResult(IReadOnlyList<EntrySearchHit> Items, stri
 
 /// <summary>
 /// A match: the entry's summary in the view (in the locale it matched in), whether the document matched is the layer's
-/// draft (<see cref="Drafted"/>) or the published one, its rank, and a snippet of its searchable text with the matches marked.
+/// draft (<see cref="Drafted"/>) or the published one, whether its title alone matches (<see cref="InTitle"/>: these come first), its rank, and a snippet of its searchable text with the matches marked.
 /// </summary>
-public sealed record EntrySearchHit(EntrySummary Entry, string MatchedLocale, bool Drafted, float Rank, SearchSnippet Snippet);
+public sealed record EntrySearchHit(EntrySummary Entry, string MatchedLocale, bool Drafted, bool InTitle, float Rank, SearchSnippet Snippet);
 
 /// <summary>A snippet's text and where in it the matches are (character offsets, end exclusive).</summary>
 public sealed record SearchSnippet(string Text, IReadOnlyList<SnippetMatch> Matches);
@@ -127,7 +127,7 @@ internal sealed class SearchEntriesHandler : IOperationHandler<SearchEntries, En
                 Layer = shared ? FindEntriesHandler.SharedLayerName : null,
             };
             var snippet = SearchSnippets.ToJson(row.Snippet);
-            items.Add(new EntrySearchHit(summary, row.Locale, row.Drafted, float.Parse(row.Rank, System.Globalization.CultureInfo.InvariantCulture),
+            items.Add(new EntrySearchHit(summary, row.Locale, row.Drafted, row.InTitle, float.Parse(row.Rank, System.Globalization.CultureInfo.InvariantCulture),
                 new SearchSnippet((string)snippet["text"]!, [.. snippet["matches"]!.AsArray().Select(m => new SnippetMatch((int)m!["start"]!, (int)m["end"]!))])));
         }
         var next = rows.Count > limit ? EncodeCursor(page[^1]) : null;
@@ -135,9 +135,9 @@ internal sealed class SearchEntriesHandler : IOperationHandler<SearchEntries, En
     }
 
     private static string EncodeCursor(EntrySearchRow row) =>
-        Convert.ToBase64String(Encoding.UTF8.GetBytes($"s|{row.Rank}|{row.EntryId:N}")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        Convert.ToBase64String(Encoding.UTF8.GetBytes($"s|{(row.InTitle ? 1 : 0)}|{row.Rank}|{row.EntryId:N}")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    private static (string Rank, Guid Id)? DecodeCursor(string? cursor)
+    private static (bool InTitle, string Rank, Guid Id)? DecodeCursor(string? cursor)
     {
         if (cursor is null)
         {
@@ -147,8 +147,8 @@ internal sealed class SearchEntriesHandler : IOperationHandler<SearchEntries, En
         {
             var base64 = cursor.Replace('-', '+').Replace('_', '/');
             var parts = Encoding.UTF8.GetString(Convert.FromBase64String(base64.PadRight(base64.Length + (4 - base64.Length % 4) % 4, '='))).Split('|');
-            return parts.Length == 3 && parts[0] == "s" && float.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _)
-                ? (parts[1], Guid.ParseExact(parts[2], "N"))
+            return parts.Length == 4 && parts[0] == "s" && parts[1] is "0" or "1" && float.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _)
+                ? (parts[1] == "1", parts[2], Guid.ParseExact(parts[3], "N"))
                 : throw new FormatException("not a search cursor");
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException)

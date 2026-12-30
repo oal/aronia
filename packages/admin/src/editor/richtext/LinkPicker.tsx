@@ -26,6 +26,7 @@ import { entryLinkAttrs, ENTRY_LINK_MAX_QUERY, readEntryTitle, searchEntryLinks,
 import type { ChosenWords, Drawn } from "./chosenWords.js";
 import { RichIcon } from "./icons.js";
 import type { LinkRef } from "./schema.js";
+import { typedAddress } from "./typedAddress.js";
 
 /** A link mark's attributes, as the format has them. */
 export type LinkAttrs =
@@ -40,20 +41,6 @@ export function LinkTarget({ link }: { link: LinkAttrs }) {
   const read = useEntryTitle(link.kind === "external" || link.ref.sys?.title ? null : link.ref.id);
   if (link.kind === "external") return <>{link.href}</>;
   return <>{(link.ref.sys?.title ?? read ?? t("entry.untitled")) + (present(link.query) ? `?${link.query}` : "") + (present(link.anchor) ? `#${link.anchor}` : "")}</>;
-}
-
-/**
- * The address typed in the box, or null for words to search for. `sure`: it can't be anything else (a scheme, a path);
- * "example.org" may be a title too, so it is offered after what the search finds.
- */
-export function typedAddress(text: string): { href: string; sure: boolean } | null {
-  const typed = text.trim();
-  if (typed.length === 0 || /\s/.test(typed)) return null;
-  if (/^([a-z][a-z0-9+.-]*:|[/\\#?]|\.\.?\/)/i.test(typed)) return { href: typed, sure: true };
-  if (/^[^@/]+@[^@/]+\.[a-z]{2,}$/i.test(typed)) return { href: `mailto:${typed}`, sure: true };
-  if (/^www\./i.test(typed)) return { href: `https://${typed}`, sure: true };
-  if (/^[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)*\.\p{L}{2,}([/?#].*)?$/u.test(typed)) return { href: `https://${typed}`, sure: false };
-  return null;
 }
 
 type Choice = { kind: "address"; href: string } | { kind: "entry"; entry: EntryLink };
@@ -225,6 +212,8 @@ function standOnBottom(el: HTMLElement, visible: Visible, anchor: () => Drawn | 
   };
 }
 
+const keyOf = (choice: Choice) => (choice.kind === "address" ? "address" : choice.entry.id);
+
 function useSettled(value: string, ms: number): string {
   const [settled, setSettled] = useState(value);
   useEffect(() => {
@@ -243,7 +232,8 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
   const current = words.link;
   const first = current?.kind === "external" ? current.href : "";
   const [text, setText] = useState(first);
-  const [active, setActive] = useState<number | null>(null);
+  /** What the arrows chose, by its key and not by its place: an answer that comes late puts others there. */
+  const [active, setActive] = useState<string | null>(null);
   const [title, setTitle] = useState(current?.title ?? "");
   const [anchor, setAnchor] = useState(current?.anchor ?? "");
   const [anchorTyped, setAnchorTyped] = useState(false);
@@ -276,7 +266,7 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
   const address = changed ? typedAddress(typed) : null;
   const unsafe = address !== null && !isSafeHref(address.href);
   // An address that is one for sure isn't searched for; neither is the one the link has.
-  const query = address?.sure === true || !changed ? "" : typed.slice(0, ENTRY_LINK_MAX_QUERY);
+  const query = address?.place === "only" || !changed ? "" : typed.slice(0, ENTRY_LINK_MAX_QUERY);
   const q = useSettled(query, 250);
   const found = useQuery({
     queryKey: ["link-picker", targets, ctx.changeset, ctx.site, q],
@@ -284,11 +274,11 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
     placeholderData: keepPreviousData,
   });
   const waiting = q !== query || found.isPending || found.isPlaceholderData;
-  const entries = address?.sure === true ? [] : (found.data ?? []).map((entry): Choice => ({ kind: "entry", entry }));
+  const entries = address?.place === "only" ? [] : (found.data ?? []).map((entry): Choice => ({ kind: "entry", entry }));
   const typedChoice: Choice[] = address !== null && !unsafe ? [{ kind: "address", href: address.href }] : [];
-  const choices = address?.sure === true ? typedChoice : [...entries, ...typedChoice];
+  const choices = address?.place === "last" ? [...entries, ...typedChoice] : [...typedChoice, ...entries];
   // Something typed makes its first answer the one Enter takes; with nothing typed Enter takes none until an arrow does.
-  const chosen = active !== null ? Math.min(active, choices.length - 1) : query.length > 0 || address !== null ? Math.min(0, choices.length - 1) : -1;
+  const chosen = active !== null ? choices.findIndex((c) => keyOf(c) === active) : query.length > 0 || address !== null ? Math.min(0, choices.length - 1) : -1;
 
   const options = () => ({ title: title.trim() || undefined, newTab: newTab || undefined });
   const apply = (link: LinkAttrs, name: string) => {
@@ -317,8 +307,8 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
   const choose = (choice: Choice) => (choice.kind === "address" ? toAddress(choice.href) : void toEntry(choice.entry));
   /** Enter in the box, or in an option: what the list has active, else the options on the link there is. */
   const submit = () => {
-    // Its answer isn't here: the first of it, when it comes.
-    if (query !== "" && waiting && active === null) {
+    // Its answer isn't here: the first of it, when it comes. Only an address that stands before the answer has nothing to wait for.
+    if (query !== "" && waiting && active === null && (choices[0]?.kind !== "address" || address?.place === "last")) {
       setEntered(text);
       return;
     }
@@ -432,7 +422,7 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
             e.preventDefault();
             const next = chosen < 0 ? (e.key === "ArrowDown" ? 0 : choices.length - 1) : slashMove(e.key, chosen, choices.length);
             if (next === null) return;
-            setActive(next);
+            setActive(keyOf(choices[next]!));
             setEntered(null);
             document.getElementById(id(`choice-${next}`))?.scrollIntoView?.({ block: "nearest" });
           }}
@@ -445,7 +435,7 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
       </div>
       <div className="link-picker-rest">
       {named ? null : <p className="link-picker-note">{t("rt.link.noWords")}</p>}
-      {found.isError && address?.sure !== true ? <ProblemNotice error={found.error} /> : null}
+      {found.isError && address?.place !== "only" ? <ProblemNotice error={found.error} /> : null}
       {adding.error ? <ProblemNotice error={adding.error.error} /> : null}
       <p className="link-picker-status" role="status" data-shown={!listed && !unsafe && !found.isError ? "" : undefined}>
         {busy ? t("at.linking") : waiting && !listed ? t("at.searching") : listed ? t("rt.link.found", { count: choices.length }) : unsafe || found.isError ? "" : t("at.none")}
@@ -453,7 +443,7 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
       <ul className="link-picker-list" role="listbox" id={id("list")} aria-label={t("picker.results")} aria-busy={waiting || busy} hidden={!listed}>
         {choices.map((choice, i) => (
           <li
-            key={choice.kind === "address" ? "address" : choice.entry.id}
+            key={keyOf(choice)}
             id={id(`choice-${i}`)}
             role="option"
             aria-selected={i === chosen}
