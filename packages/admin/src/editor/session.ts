@@ -47,6 +47,8 @@ export type SaveState = "saved" | "saving" | "unsaved" | "attention";
 /** A conflict shown on its field: yours, theirs, and who changed it (when the entry's events tell). */
 export interface ConflictView extends FieldConflict {
   by: ActorLike | null;
+  /** Nobody wrote over it: the text came from a changeset that closed, and the draft here has another. */
+  elsewhere: boolean;
 }
 
 /**
@@ -87,6 +89,9 @@ function isEmpty(value: JsonValue | undefined): boolean {
   if (Array.isArray(value)) return value.length === 0;
   return isObject(value) && value["type"] === "doc" && !/"type":"(text|component)"/.test(JSON.stringify(value));
 }
+
+/** The reasons a refusal has when the changeset takes no more of the entry's edits: it closed, or the entry was taken out of it. */
+export const CLOSED_REASONS: readonly (string | null)[] = ["changesetNotOpen", "takenOut"];
 
 /** Where the form reads and writes: the entry, its locale (null for a type without variants) and the layer. */
 export interface EditorTarget {
@@ -206,13 +211,15 @@ export class EditorSession {
   private readonly choosing = new Set<string>();
   /** Who last changed a conflicting path's field, by path. */
   private readonly changedBy = new Map<string, ActorLike>();
+  private readonly elsewhere = new Set<string>();
   private place: PlaceEdit | null = null;
   /** The draft as it was before the last reads that changed it. */
   private earlier: JsonObject[] = [];
 
   constructor(
     private readonly api: AuthoringClient,
-    readonly target: EditorTarget,
+    /** Where the form reads and writes: another layer once its changeset closed (`moveTo`). */
+    public target: EditorTarget,
     entry: Entry,
     options: SessionOptions = {},
   ) {
@@ -301,12 +308,12 @@ export class EditorSession {
   /** A conflict at a path. */
   conflictAt(path: string): ConflictView | undefined {
     const c = this.buffer.conflicts.get(path);
-    return c ? { ...c, by: this.changedBy.get(path) ?? null } : undefined;
+    return c ? { ...c, by: this.changedBy.get(path) ?? null, elsewhere: this.elsewhere.has(path) } : undefined;
   }
 
   /** Every conflict, in the order they came. */
   conflictList(): ConflictView[] {
-    return [...this.buffer.conflicts.values()].map((c) => ({ ...c, by: this.changedBy.get(c.path) ?? null }));
+    return [...this.buffer.conflicts.values()].map((c) => ({ ...c, by: this.changedBy.get(c.path) ?? null, elsewhere: this.elsewhere.has(c.path) }));
   }
 
   /** Changes the core refused, held: at a path (a value there, or a list operation on the list there), or all. */
@@ -527,6 +534,7 @@ export class EditorSession {
     this.own(() => this.buffer.keepBoth(path));
     this.decided.add(path);
     this.changedBy.delete(path);
+    this.elsewhere.delete(path);
     if (this.buffer.pending.length > 0) this.schedule();
     this.changed(path);
   }
@@ -537,6 +545,7 @@ export class EditorSession {
     this.own(() => this.buffer.keepMine(path));
     this.decided.add(path);
     this.changedBy.delete(path);
+    this.elsewhere.delete(path);
     if (this.buffer.pending.length > 0) this.schedule();
     this.changed(path);
   }
@@ -547,6 +556,7 @@ export class EditorSession {
     this.own(() => this.buffer.keepTyped(path));
     this.decided.add(path);
     this.changedBy.delete(path);
+    this.elsewhere.delete(path);
     if (this.buffer.pending.length > 0) this.schedule();
     this.changed(path);
   }
@@ -556,6 +566,7 @@ export class EditorSession {
     this.own(() => this.buffer.takeTheirs(path));
     this.decided.add(path);
     this.changedBy.delete(path);
+    this.elsewhere.delete(path);
     if (this.buffer.pending.length > 0) this.schedule();
     else this.updateState();
     this.changed(path);
@@ -755,6 +766,11 @@ export class EditorSession {
         if (more) rounds--;
       } catch (error) {
         // (Someone else made the variant first: theirs is read, and written to.)
+        if (isConflict(error) && (await this.takenOut())) {
+          // Written there, the entry would be in the changeset again, which someone took it out of.
+          this.buffer.refuse(new Set(), () => ({ code: "conflict", reason: "takenOut", message: error instanceof Error ? error.message : String(error) }));
+          continue;
+        }
         if (isConflict(error) || (this.missing && isAroniaError(error) && error.reason === "variantExists")) {
           if (!(await this.settle())) return;
           continue;
@@ -845,6 +861,54 @@ export class EditorSession {
     this.changed(null);
   }
 
+  /** Whether the entry (or the language written here) was taken out of the changeset, by its latest event there. */
+  private async takenOut(): Promise<boolean> {
+    const { entry, locale, changeset } = this.target;
+    if (changeset === null) return false;
+    try {
+      const events = await this.api.call("entries.events", { entry, limit: 25 });
+      for (const { type, changeset: at, payload } of events.items) {
+        if (at !== changeset) continue;
+        if (type === "entry.draftSaved" || type === "changeset.entryAdded") return false;
+        const parts = payload["parts"];
+        if (type === "changeset.entryRemoved" && Array.isArray(parts) && parts.includes(locale)) return true;
+      }
+    } catch {
+      // Without the events it is a conflict like any other.
+    }
+    return false;
+  }
+
+  /**
+   * Goes on in another layer, with what isn't saved made on the draft there: it is sent, or waits for the ordinary choice
+   * where that draft holds something else. The form stays open, so what the person is typing goes on.
+   */
+  async moveTo(changeset: string | null, now: Entry): Promise<void> {
+    while (this.running) await this.running;
+    this.target = { ...this.target, changeset };
+    this.sys = now.sys;
+    this.markers = readMarkers(now.sys.conflicts);
+    this.warnings = [];
+    this.placedWarnings = [];
+    this.earlier = [];
+    this.unkept.clear();
+    this.changedBy.clear();
+    this.takeUp(this.buffer.unsavedChanges(), now);
+  }
+
+  /** Makes these changes on the draft as read (text kept in the browser, or another layer's), and sends what applies. */
+  takeUp(changes: readonly Change[], now: Entry): void {
+    const fields = fieldsOf(now.fields);
+    const conflicts = this.take(fields, false, () => this.buffer.takeUp(changes, fields, now.sys.revision));
+    this.elsewhere.clear();
+    for (const c of conflicts) this.elsewhere.add(c.path);
+    this.noteConflicts(conflicts);
+    this.state = "saved";
+    if (this.buffer.pending.length > 0) this.schedule();
+    else this.updateState();
+    this.changed();
+  }
+
   /** Reads the draft again after a conflict; what still applies goes again, the rest is shown on its field. */
   private async settle(): Promise<boolean> {
     let now: Entry;
@@ -877,9 +941,11 @@ export class EditorSession {
     }
     if (conflicts.length === 0) return;
     this.changed(null);
-    void this.whoChanged(conflicts.map((c) => topOf(c.path))).then((by) => {
+    const changed = conflicts.filter((c) => !this.elsewhere.has(c.path));
+    if (changed.length === 0) return;
+    void this.whoChanged(changed.map((c) => topOf(c.path))).then((by) => {
       let any = false;
-      for (const c of conflicts) {
+      for (const c of changed) {
         const name = by.get(topOf(c.path));
         if (name && this.buffer.conflicts.has(c.path)) {
           this.changedBy.set(c.path, name);

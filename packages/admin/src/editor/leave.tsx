@@ -107,6 +107,8 @@ export function useLeaveCheck(saving: FormSaving, target: EditorTarget, passed =
   // Leaving with unsent changes: written first; asked only when they still can't be.
   const blocks = async (to: Parameters<typeof samePart>[0]) => {
     const { mode, changeset } = to.next.search as EditorSearch;
+    // The form went on in another layer by itself, and the address follows it there.
+    if ((changeset ?? null) === target.changeset && !samePart(to) && samePart({ ...to, current: { ...to.current, search: { ...(to.current.search as EditorSearch), changeset: target.changeset ?? undefined } } })) return false;
     if (samePart(to)) return fields.redrawn(mode ?? null) && !(await askUnfinished());
     if (saving.unsaved && !(await leaving.ask(saving.forms))) return true;
     if (switched.current === (changeset ?? null)) return false;
@@ -353,7 +355,7 @@ function UnsavedList({ form: { session, model, type } }: { form: OpenForm }) {
       {conflicts.map((c) => (
         <li key={`c${c.path}`}>
           <strong>{pathLabel(model, type, values, shape, c.path) || pathLabel(model, type, session.buffer.server, shape, c.path)}</strong>:{" "}
-          {c.by ? t("conflict.changedBy", { name: actorName(c.by, { t }) }) : t("conflict.changed")}
+          {c.elsewhere ? t("conflict.elsewhere") : c.by ? t("conflict.changedBy", { name: actorName(c.by, { t }) }) : t("conflict.changed")}
         </li>
       ))}
     </ul>

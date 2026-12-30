@@ -1079,6 +1079,33 @@ export class EditBuffer {
     if (this.inflight) this.inflight = { ...this.inflight, changes: this.inflight.changes.map(move) };
   }
 
+  /**
+   * What isn't saved as changes that stand alone, each with what it was made from, to be made on another draft (`takeUp`).
+   * A value that waits for a choice goes as the person's: met by another value there, it waits for one again.
+   */
+  unsavedChanges(): Change[] {
+    const waiting = [...this.conflicts.values()].flatMap((c): Change[] => {
+      if (c.op) return [];
+      const { value, unset } = c.typed ?? { value: c.mine, unset: c.unset };
+      return [{ kind: unset ? "unset" : "set", path: c.path, value, base: "base" in c ? c.base : c.mine }];
+    });
+    const sent = this.inflight?.changes ?? [];
+    return [...normalise([...sent, ...this.pending], this.server, this.shape), ...this.held.map((h) => h.change), ...waiting];
+  }
+
+  /** Goes on over another draft, whatever its revision, with these changes made on it as after a conflict. */
+  takeUp(changes: readonly Change[], fields: JsonObject, revision: number): FieldConflict[] {
+    this.clear();
+    this.undone = null;
+    this.server = fields;
+    this.revision = revision;
+    // An item there already was saved after all.
+    const left = changes.filter((c) => c.kind !== "op" || c.op.op !== "insert" || getAt(fields, pathOf(c), this.shape) === undefined);
+    const { resend, conflicts } = rebase(left, fields, this.shape);
+    this.pending = normalise(resend, fields, this.shape);
+    return this.note(conflicts);
+  }
+
   /** Drops everything that isn't saved: the form shows the draft as it was last read. */
   clear(): void {
     this.pending = [];

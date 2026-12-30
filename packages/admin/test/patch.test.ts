@@ -1,3 +1,4 @@
+import type { JsonValue } from "@aronia-cms/client";
 import { describe, expect, it } from "vitest";
 import { applyAsPatch, EditBuffer, formatPath, getAt, identityOf, parsePath, pathOf, rebase, setAt, toPatch, type Change, type FieldShape, type Shape } from "../src/model/patch.js";
 import { merge } from "../src/model/undo.js";
@@ -623,5 +624,53 @@ describe("references compared by identity", () => {
     // Someone else saved; the read has the author's new title and the shared component's new fields.
     expect(buffer.conflicted({ heading: "H", summary: "Kari's", author: stub("Ann Berg"), sections: [shared("New")] }, 2)).toEqual([]);
     expect(toPatch(buffer.take()!.changes)).toEqual({ set: { author: { id: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e09", type: "author" }, heading: "Mine" }, ops: [{ op: "remove", path: "sections", key: "s3" }] });
+  });
+});
+
+describe("what isn't saved, made on another draft", () => {
+  const list = (...keys: string[]) => keys.map((key) => ({ key, type: "hero", fields: { headline: key } }));
+  const over = (buffer: EditBuffer, fields: { [key: string]: JsonValue }) => {
+    const conflicts = buffer.takeUp(JSON.parse(JSON.stringify(buffer.unsavedChanges())) as Change[], fields, 1);
+    return { conflicts, shown: buffer.local() };
+  };
+
+  it("goes on with what was sent, typed since, and refused, whatever the revision", () => {
+    const buffer = new EditBuffer({ heading: "A", summary: "S", sections: list("a", "b") }, 40, () => "n");
+    buffer.set("summary", "Refused");
+    buffer.take();
+    buffer.refuse(new Set(), () => ({ code: "conflict", reason: "changesetNotOpen", message: "Closed." }));
+    buffer.set("heading", "Sent");
+    buffer.op({ op: "insert", path: "sections", value: list("new")[0]!, after: "a" });
+    buffer.take();
+    buffer.set("heading", "Typed since");
+    buffer.set("sections[k:new].headline", "In the new one");
+    const shown = buffer.local();
+    const { conflicts, shown: there } = over(buffer, { heading: "A", summary: "S", sections: list("a", "b") });
+    expect(conflicts).toEqual([]);
+    expect(there).toEqual(shown);
+    expect(buffer.revision).toBe(1);
+    expect(buffer.held).toEqual([]);
+    expect(buffer.inflight).toBeNull();
+  });
+
+  it("makes an item once when it was saved after all", () => {
+    const buffer = new EditBuffer({ sections: list("a") }, 4, () => "n");
+    buffer.op({ op: "insert", path: "sections", value: list("new")[0]!, after: "a" });
+    buffer.take();
+    const { shown } = over(buffer, { sections: list("a", "new") });
+    expect(shown).toEqual({ sections: list("a", "new") });
+    expect(buffer.unsaved).toBe(false);
+  });
+
+  it("asks again about a choice that wasn't made, unless the draft holds the person's text", () => {
+    const waiting = () => {
+      const buffer = new EditBuffer({ heading: "Start" }, 4, () => "n");
+      buffer.set("heading", "Mine");
+      buffer.refresh({ heading: "Theirs" }, 5);
+      expect(buffer.conflicts.size).toBe(1);
+      return buffer;
+    };
+    expect(over(waiting(), { heading: "Theirs" }).conflicts).toMatchObject([{ path: "heading", mine: "Mine", theirs: "Theirs" }]);
+    expect(over(waiting(), { heading: "Mine" }).conflicts).toEqual([]);
   });
 });

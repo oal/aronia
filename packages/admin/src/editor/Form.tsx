@@ -411,7 +411,7 @@ export function ConflictBox({ path, field }: { path: string; field: FieldDef }) 
   return (
     <div className="conflict" role="alert" data-testid="field-conflict">
       <p className="conflict-q">
-        <strong className="conflict-title">{conflict.by ? t("conflict.changedBy", { name: actorName(conflict.by, { t }) }) : t("conflict.changed")}</strong>{" "}
+        <strong className="conflict-title">{conflict.elsewhere ? t("conflict.elsewhere") : conflict.by ? t("conflict.changedBy", { name: actorName(conflict.by, { t }) }) : t("conflict.changed")}</strong>{" "}
         {same || conflict.gone ? null : t(part ? "conflict.pickPart" : "conflict.pick")}
       </p>
       {same ? (

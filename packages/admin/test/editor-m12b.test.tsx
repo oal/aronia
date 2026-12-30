@@ -1278,9 +1278,12 @@ describe("working in a changeset", () => {
   });
 
   it("asks before switching away from a refused value: keep editing, copy, or discard and switch", async () => {
+    let shared = true;
     const h = host(((call) => {
       const path = pathOf(call);
       if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: changeset };
+      // Made in the changeset: there is no shared draft for its text to go on in (carry-on.test.tsx has the others).
+      if (path === `${BASE}/entries/${ID}` && call.method === "GET" && shared && url(call).searchParams.get("changeset") !== CS) return { status: 404, body: { type: "about:blank", title: "Not found", status: 404, code: "not_found", reason: "entry", detail: "There is no such entry." } };
       if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
         return { status: 409, body: { type: "about:blank", title: "Not open", status: 409, code: "conflict", reason: "changesetNotOpen", detail: "The changeset isn't open." } };
       }
@@ -1313,6 +1316,7 @@ describe("working in a changeset", () => {
     expect(sessionStorage.getItem("aronia:working-in")).toBe(CS);
     expect(screen.getByRole("textbox", { name: /^Heading/ })).toHaveProperty("value", "Typed in the changeset");
     // Discard and switch: the form opens in the shared draft.
+    shared = false;
     await backToShared();
     fireEvent.click(within(await screen.findByTestId("leave-dialog")).getByRole("button", { name: "Discard and switch" }));
     await waitFor(() => expect(inChangeset()).toBe(false));

@@ -129,6 +129,24 @@ export class FormSaving {
     await Promise.all(read.filter((f) => !f.session.dirty).map((f) => f.session.reread()));
   }
 
+  /**
+   * The pictures described here go on in the shared draft: all, or those a changeset refused for this reason. One that
+   * can't be read there keeps its text, unsaved, where it is.
+   */
+  async movePictures(refusedFor?: string): Promise<void> {
+    await Promise.all(
+      this.pictureForms.map(async ({ session }) => {
+        if (refusedFor !== undefined && !session.heldAt().some((h) => h.refusal.reason === refusedFor)) return;
+        const { entry, locale } = session.target;
+        try {
+          await session.moveTo(null, await this.api.call("entries.get", { entry, locale, changeset: null }));
+        } catch {
+          // Still held, with what the core said.
+        }
+      }),
+    );
+  }
+
   /** Takes no more text: another form of the same entry comes in its place. */
   handOver(): void {
     for (const s of this.sessions) s.setReadOnly(true);
