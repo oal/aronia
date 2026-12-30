@@ -3658,10 +3658,6 @@ table.list tbody tr:hover td {
   .table-caption {
     display: block;
   }
-  .handler-parked {
-    margin-inline: calc(-1 * var(--space-4));
-    margin-bottom: calc(-1 * var(--space-4));
-  }
   /* A list's rows on a phone: one panel, each row a block of its labelled values, apart by hairlines. */
   .table-card {
     overflow: visible;
@@ -10564,6 +10560,12 @@ table.list tbody tr:hover th {
   margin: var(--space-2) calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
   border-top: 1px solid var(--border);
   overflow-x: auto;
+}
+@media (max-width: 760px) {
+  .handler-parked {
+    margin-inline: calc(-1 * var(--space-4));
+    margin-bottom: calc(-1 * var(--space-4));
+  }
 }
 .table-caption {
   padding: var(--space-3) var(--space-4);
