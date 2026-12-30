@@ -204,7 +204,16 @@ internal sealed class FormSubmissionEndpoints : IAroniaEndpoints
         {
             throw Bad(StatusCodes.Status400BadRequest, $"'{name}' is longer than {maxLength} characters.");
         }
+        CheckUsable(name, text);
         return text.Trim();
+    }
+
+    private static void CheckUsable(string name, string text)
+    {
+        if (!FormText.IsUsable(text))
+        {
+            throw Bad(StatusCodes.Status400BadRequest, $"'{name}' has characters that can't be used.");
+        }
     }
 
     private static string? OptionalText(JsonObject body, string name, int maxLength)
@@ -222,6 +231,7 @@ internal sealed class FormSubmissionEndpoints : IAroniaEndpoints
         {
             throw Bad(StatusCodes.Status400BadRequest, $"'{name}' is longer than {maxLength} characters.");
         }
+        CheckUsable(name, text);
         return text;
     }
 
@@ -234,9 +244,9 @@ internal sealed class FormSubmissionEndpoints : IAroniaEndpoints
         var result = new Dictionary<string, FormAnswer>(StringComparer.Ordinal);
         foreach (var (key, node) in answers)
         {
-            if (key.Length == 0 || key.Length > 200)
+            if (key.Length is 0 or > 200 || !FormText.IsUsable(key))
             {
-                throw Bad(StatusCodes.Status400BadRequest, "Each answer's input key is 1 to 200 characters.");
+                throw Bad(StatusCodes.Status400BadRequest, "Each answer's input key is 1 to 200 characters without unusable characters.");
             }
             switch (node)
             {

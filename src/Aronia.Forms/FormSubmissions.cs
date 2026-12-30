@@ -28,12 +28,15 @@ public sealed partial class FormSubmissions(
 
     private readonly IReadOnlyList<IFormSpamCheck> _spamChecks = [.. spamChecks];
 
+    private sealed record FoundForm(SiteReader Reader, EntryRead<FormEntry> Read);
+
     /// <summary>
     /// Receives one submission. Never puts an answer or the visitor's address in a problem, exception, metric or log.
     /// </summary>
     public async ValueTask<FormSubmissionResult> SubmitAsync(FormSubmissionRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ValidateRequest(request);
         var now = clock.GetUtcNow();
         var preview = request.PreviewToken is { Length: > 0 };
         if (!preview)
@@ -51,19 +54,21 @@ public sealed partial class FormSubmissions(
             }
         }
 
-        var readForm = await ReadFormAsync(request, cancellationToken).ConfigureAwait(false);
-        if (readForm is null)
+        var foundForm = await ReadFormAsync(request, cancellationToken).ConfigureAwait(false);
+        if (foundForm is null)
         {
             return FormSubmissionResult.Unavailable;
         }
-        var form = readForm.Entry;
+        var form = foundForm.Read.Entry;
         var (answers, problems) = BuildAnswers(form, request.Answers, request.Locale, cancellationToken);
         if (problems.Count > 0)
         {
             return FormSubmissionResult.WithProblems(problems);
         }
-        var successMessage = form.SuccessMessage;
-        var successPage = form.SuccessPage?.Url;
+        // The page after sending is used only when it is live in the visitor's language and the visitor may see it.
+        // Otherwise the form's own message is shown, and without one the built-in sent message.
+        var successMessage = string.IsNullOrWhiteSpace(form.SuccessMessage) ? checker.Messages.For(request.Locale).Sent : form.SuccessMessage!;
+        var successPage = await SuccessPageAsync(foundForm.Reader, form, request.Locale, cancellationToken).ConfigureAwait(false);
         if (preview)
         {
             // Everything is checked and nothing is stored or sent on: no spam check is asked, as it may call outside.
@@ -98,7 +103,7 @@ public sealed partial class FormSubmissions(
     }
 
     /// <summary>The form as published now (or in the preview), in exactly the language asked, or null when it isn't available.</summary>
-    private async ValueTask<EntryRead<FormEntry>?> ReadFormAsync(FormSubmissionRequest request, CancellationToken cancellationToken)
+    private async ValueTask<FoundForm?> ReadFormAsync(FormSubmissionRequest request, CancellationToken cancellationToken)
     {
         var visitorGroups = request.PreviewToken is { Length: > 0 } ? null : request.VisitorGroups;
         try
@@ -112,11 +117,34 @@ public sealed partial class FormSubmissions(
             }, cancellationToken: cancellationToken).ConfigureAwait(false);
             var read = await reader.EntryAsync<FormEntry>(request.Form, cancellationToken: cancellationToken).ConfigureAwait(false);
             // A fallback language is not the language posted: a form missing in it isn't available.
-            return read is not null && string.Equals(read.Locale, request.Locale, StringComparison.Ordinal) ? read : null;
+            return read is not null && string.Equals(read.Locale, request.Locale, StringComparison.Ordinal) ? new FoundForm(reader, read) : null;
         }
         catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.NotFound or ProblemCode.Refused or ProblemCode.Unauthenticated)
         {
             // Another site's form, unpublished, past its end time, not in the language, or not admitted: the same answer, with no reason.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The URL of the form's page after sending, when it is live on the site in the visitor's language and the visitor
+    /// may see it; null otherwise.
+    /// </summary>
+    private static async ValueTask<string?> SuccessPageAsync(SiteReader reader, FormEntry form, string locale, CancellationToken cancellationToken)
+    {
+        if (form.SuccessPage is not { } reference || reference.Id == Guid.Empty)
+        {
+            return null;
+        }
+        try
+        {
+            var read = await reader.EntryAsync<IPage>(reference.Id, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return read is not null && string.Equals(read.Locale, locale, StringComparison.Ordinal) && !string.IsNullOrEmpty(read.Url)
+                ? read.Url : null;
+        }
+        catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.NotFound or ProblemCode.Refused or ProblemCode.Unauthenticated)
+        {
+            // Not live or not admitted to the visitor: the form's message is used instead.
             return null;
         }
     }
@@ -169,7 +197,7 @@ public sealed partial class FormSubmissions(
             {
                 if (IsChecked(answer))
                 {
-                    answers.Add(new FormSubmissionAnswer(key, input.Label, NameOf(input), ["true"], [], input.Label));
+                    answers.Add(new FormSubmissionAnswer(key, input.Label, NameOf(input), answer.Values, [], input.Label));
                 }
                 continue;
             }
@@ -177,13 +205,29 @@ public sealed partial class FormSubmissions(
             {
                 continue;
             }
-            var options = OptionsOf(input, answer);
-            var values = input is ChoiceInput or MultipleChoiceInput
-                ? [.. answer.Values.Select(v => v.Trim()).Where(v => v.Length > 0).Distinct(StringComparer.Ordinal)]
-                : answer.Values;
-            answers.Add(new FormSubmissionAnswer(key, input.Label, NameOf(input), values, options, null));
+            // Stored as the visitor wrote it, with preview marks already removed: no trimming, phone formatting or
+            // line-ending changes.
+            answers.Add(new FormSubmissionAnswer(key, input.Label, NameOf(input), answer.Values, OptionsOf(input, answer), null));
         }
         return (answers, problems);
+    }
+
+    private static void ValidateRequest(FormSubmissionRequest request)
+    {
+        if (!FormText.IsUsable(request.Site) || !FormText.IsUsable(request.Locale) || !FormText.IsUsable(request.Page)
+            || !FormText.IsUsable(request.Hidden) || !FormText.IsUsable(request.PreviewToken))
+        {
+            throw Fail.Usage(UsageReason.BadInput, "The submission has characters that can't be used.",
+                "Send text without NUL or an unpaired surrogate.");
+        }
+        foreach (var key in request.Answers.Keys)
+        {
+            if (key.Length is 0 or > 200 || !FormText.IsUsable(key))
+            {
+                throw Fail.Usage(UsageReason.BadInput, "An answer's input key has characters that can't be used.",
+                    "Send each answer under the key of an input of the form.");
+            }
+        }
     }
 
     private static FormAnswer Clean(FormAnswer answer) => new([.. answer.Values.Select(Stega.Unmark)]);

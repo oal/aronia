@@ -110,15 +110,18 @@ internal static class FormsSubmissions
     ];
 
     public static JsonObject FormFields(JsonArray? inputs = null, int? retentionDays = null, string title = "Contact us",
-        string successMessage = "Thank you for your message.", string? successPage = null)
+        string? successMessage = "Thank you for your message.", string? successPage = null)
     {
         var fields = new JsonObject
         {
             ["title"] = title,
             ["submitText"] = "Send",
-            ["successMessage"] = successMessage,
             ["inputs"] = inputs?.DeepClone() ?? DefaultInputs(),
         };
+        if (successMessage is not null)
+        {
+            fields["successMessage"] = successMessage;
+        }
         if (retentionDays is not null)
         {
             fields["retentionDays"] = retentionDays;
@@ -131,7 +134,7 @@ internal static class FormsSubmissions
     }
 
     public static async Task<string> CreateFormAsync(AroniaTestHost host, JsonArray? inputs = null, int? retentionDays = null, bool publish = true,
-        string site = "main", string locale = "en", string title = "Contact us", string successMessage = "Thank you for your message.", string? successPage = null)
+        string site = "main", string locale = "en", string title = "Contact us", string? successMessage = "Thank you for your message.", string? successPage = null)
     {
         var created = (await host.Authoring.PostJson("entries", new JsonObject
         {
@@ -149,7 +152,7 @@ internal static class FormsSubmissions
         return id;
     }
 
-    public static async Task<string> CreatePageAsync(AroniaTestHost host, string slug, string locale = "en", string site = "main", string? parent = null)
+    public static async Task<string> CreatePageAsync(AroniaTestHost host, string slug, string locale = "en", string site = "main", string? parent = null, bool publish = true)
     {
         var body = new JsonObject
         {
@@ -165,7 +168,10 @@ internal static class FormsSubmissions
         }
         var created = (await host.Authoring.PostJson("entries", body)).Expect(HttpStatusCode.Created);
         var id = (string)created.Json["entry"]!["id"]!;
-        (await host.Authoring.PostJson($"entries/{id}/publish", new JsonObject { ["locales"] = new JsonArray(locale) })).Expect(HttpStatusCode.OK);
+        if (publish)
+        {
+            (await host.Authoring.PostJson($"entries/{id}/publish", new JsonObject { ["locales"] = new JsonArray(locale) })).Expect(HttpStatusCode.OK);
+        }
         return id;
     }
 

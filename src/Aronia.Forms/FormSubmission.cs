@@ -122,3 +122,9 @@ public sealed record FormSpamCheckContext
     /// <summary>The visitor's address from the request, when the site sent one; null otherwise.</summary>
     public string? VisitorAddress { get; init; }
 }
+
+/// <summary>Checks the request's strings for characters that can't be used: NUL and unpaired surrogates.</summary>
+internal static class FormText
+{
+    public static bool IsUsable(string? text) => text is null || !FormInputChecker.HasUnusableCharacters([text]);
+}

@@ -8,6 +8,7 @@ using Aronia.FormsModel;
 using Aronia.Hosting;
 using Aronia.Operations;
 using Aronia.Operations.Tokens;
+using Aronia.Problems;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestStorage;
@@ -92,7 +93,34 @@ public sealed class FormsSubmissionTests
         Assert.Equal(["Help", "General"], topics.Options.Select(o => o.Label));
         var agree = stored.Answers[3];
         Assert.Equal(("I agree to the terms", "I agree to the terms"), (agree.Label, agree.AgreedText));
-        Assert.Equal(["true"], agree.Values);
+        Assert.Equal(["on"], agree.Values);
+    }
+
+    [Fact]
+    public async Task Answers_are_stored_as_written_with_only_preview_marks_removed()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var inputs = new JsonArray(
+            FormsSubmissions.ShortText("Name", required: true, name: "name"),
+            FormsSubmissions.Input("phone", "formPhoneInput", new JsonObject { ["label"] = "Phone", ["required"] = true, ["name"] = "phone" }),
+            FormsSubmissions.LongText("Message", required: true, name: "message"));
+        var form = await FormsSubmissions.CreateFormAsync(host, inputs);
+        const string Phone = "+47 12\u00a034 56 78";
+        const string Message = "First line\r\nSecond line\nThird";
+        var id = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, form, new JsonObject
+        {
+            ["name"] = Stega.Mark("  Ada  ", Stega.Address(Guid.Parse(form), "en", "/contact")),
+            ["phone"] = Phone,
+            ["message"] = Message,
+        })));
+        var stored = await StoredAsync(host, id);
+        var answers = stored!.Answers.ToDictionary(a => a.Key, a => a.Values, StringComparer.Ordinal);
+        Assert.Equal(["  Ada  "], answers["name"]);
+        Assert.Equal([Phone], answers["phone"]);
+        Assert.Equal([Message], answers["message"]);
     }
 
     [Fact]
@@ -427,6 +455,111 @@ public sealed class FormsSubmissionTests
         var stored = await StoredAsync(host, id);
         Assert.False(stored!.Spam);
         Assert.Equal(TimeSpan.FromDays(30), stored.DeleteAt - stored.ReceivedAt);
+    }
+
+    [Fact]
+    public async Task Success_goes_to_the_page_when_it_is_live_visible_and_in_the_language_else_the_message_or_sent()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var home = await FormsSubmissions.CreatePageAsync(host, "home");
+        var livePage = await FormsSubmissions.CreatePageAsync(host, "thanks", parent: home);
+        var draftPage = await FormsSubmissions.CreatePageAsync(host, "draft", parent: home, publish: false);
+        var answers = FormsSubmissions.GoodAnswers();
+
+        // The page is live in the language: the visitor goes there.
+        var withLivePage = await FormsSubmissions.CreateFormAsync(host, successMessage: "Thanks", successPage: livePage);
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), withLivePage, answers)), "Thanks", "/en/thanks");
+
+        // The page isn't live: the form's message is shown.
+        var withDraftPage = await FormsSubmissions.CreateFormAsync(host, successMessage: "Still thanks", successPage: draftPage);
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), withDraftPage, answers)), "Still thanks", null);
+
+        // No message and no live page: the built-in sent message.
+        var withoutMessage = await FormsSubmissions.CreateFormAsync(host, successMessage: null, successPage: draftPage);
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), withoutMessage, answers)), FormMessages.English.Sent, null);
+
+        // The form is in Norwegian but the page is only in English: the form's message.
+        var norwegian = await FormsSubmissions.CreateFormAsync(host, locale: "nb", successMessage: "Takk", successPage: livePage);
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), norwegian, answers, locale: "nb")), "Takk", null);
+
+        // The page is in the language but members only: anonymous visitors get the message, signed-in ones the page.
+        var membersPage = await FormsSubmissions.CreatePageAsync(host, "members", parent: home);
+        (await host.Authoring.PostJson($"entries/{membersPage}/visibility", new JsonObject { ["visibility"] = new JsonArray("signedIn") }))
+            .Expect(HttpStatusCode.OK);
+        var withMembersPage = await FormsSubmissions.CreateFormAsync(host, successMessage: "Message for visitors", successPage: membersPage);
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), withMembersPage, answers)), "Message for visitors", null);
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), withMembersPage, answers),
+            r => r.Headers.TryAddWithoutValidation("Aronia-Visitor-Groups", "signedIn")), "Message for visitors", "/en/members");
+    }
+
+    [Fact]
+    public async Task Request_strings_refuse_nul_and_unpaired_surrogates_before_storage_or_logs()
+    {
+        var logs = new SubmissionLogs();
+        await using var host = await FormsSubmissions.StartAsync(logs: logs);
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        const string Nul = "\0";
+        var bad = new[]
+        {
+            FormsSubmissions.Submission(Guid.CreateVersion7(), form, new JsonObject { ["na" + Nul + "me"] = "Ada", ["email"] = "ada@example.com" }),
+            FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers(), site: "main" + Nul),
+            FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers(), locale: "en" + Nul),
+            FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers(), page: "/contact" + Nul),
+            FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers(), hidden: "bot" + Nul),
+            FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers(), previewToken: "arp_preview" + Nul),
+        };
+        foreach (var body in bad)
+        {
+            var reply = await FormsSubmissions.SubmitAsync(root, token, body);
+            reply.Expect(HttpStatusCode.BadRequest);
+            Assert.Equal("usage", (string?)reply.Json["code"]);
+            Assert.DoesNotContain(Nul, reply.Body!.ToJsonString(), StringComparison.Ordinal);
+        }
+        Assert.Equal(0, await SubmissionCountAsync(host));
+
+        // An answer with NUL is refused by the input checker, by its localized message, and stored nowhere.
+        FormsSubmissions.ExpectProblems(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers("Ada" + Nul, "ada@example.com"))),
+            ("name", FormMessages.English.InvalidCharacters));
+        Assert.Equal(0, await SubmissionCountAsync(host));
+
+        // The same care in a direct in-process call: a bad site string is a usage problem, an unpaired surrogate in an
+        // answer is a problem on that input. Neither passes on to storage or logs.
+        using var scope = host.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<FormSubmissions>();
+        var badSite = await Assert.ThrowsAsync<ProblemException>(() => service.SubmitAsync(new FormSubmissionRequest
+        {
+            Id = Guid.CreateVersion7(),
+            Form = Guid.Parse(form),
+            Site = "main\ud800",
+            Locale = "en",
+            Page = "/contact",
+            Answers = new Dictionary<string, FormAnswer>(StringComparer.Ordinal) { ["name"] = "Ada", ["email"] = "ada@example.com" },
+        }, Ct).AsTask());
+        Assert.Equal(ProblemCode.Usage, badSite.Problem.Code);
+        var badAnswer = await service.SubmitAsync(new FormSubmissionRequest
+        {
+            Id = Guid.CreateVersion7(),
+            Form = Guid.Parse(form),
+            Site = "main",
+            Locale = "en",
+            Page = "/contact",
+            Answers = new Dictionary<string, FormAnswer>(StringComparer.Ordinal) { ["name"] = "Ada\ud800", ["email"] = "ada@example.com" },
+        }, Ct);
+        Assert.Equal(FormSubmissionStatus.Problems, badAnswer.Status);
+        Assert.Equal(FormMessages.English.InvalidCharacters, badAnswer.Problems["name"]);
+        Assert.Equal(0, await SubmissionCountAsync(host));
+        Assert.DoesNotContain(logs.Lines, line => line.Contains(Nul, StringComparison.Ordinal) || line.Contains('\ud800'));
     }
 
     // -----------------------------------------------------------------------------------------------------------
