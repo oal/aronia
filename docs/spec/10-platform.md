@@ -432,7 +432,7 @@ A small scheduler kept in the database, with no external dependency.
   ```
 - Runs are claimed with `SKIP LOCKED`, have heartbeats, are retried on failure, and are recorded in `job_runs`.
   `aronia jobs run <name>` exists, and destructive jobs need `--allow-destructive`, which nothing else implies.
-- **Restored databases don't run jobs** until an operator turns the scheduler on for that environment. A copy of
+- **Restored databases don't run jobs** until an operator turns the scheduler on for that environment, unless the job sets `RunsWhenRestored = true`. A copy of
   production started on a laptop never empties a recycle bin or sends emails. Local copies need the scheduler off for exactly this reason.
 - As built (M6-A): schedules are five-field cron in UTC (`*`, lists, ranges, steps) or intervals (`30s`, `5m`, `2h`,
   `1d`). The jobs loop (the worker role's `JobService`, with `Aronia:Jobs:Enabled`, default on) turns every
@@ -468,7 +468,7 @@ A small scheduler kept in the database, with no external dependency.
   returns to `/admin/system/jobs`); a token without a session isn't asked, and a session can't mint one to get past it
   (`tokens.create`, `clients.create` and `clients.rotateSecret` from a session need the step-up too, [09](09-security.md#approvals)). `jobs.list` says whether a restored database
   holds jobs back (`restored`), beside `schedulerOn` ([13](13-admin.md#system)). Since M10-B a restored database is detected ([11](11-dx-testing.md#environment-sync)): its scheduler queues and runs
-  nothing until `aronia env adopt` (outside production), and `Aronia:Jobs:Enabled` still turns jobs off by hand.
+  only jobs that set `RunsWhenRestored = true` until `aronia env adopt` (outside production), and `Aronia:Jobs:Enabled` still turns jobs off by hand.
   Built-in jobs: `retention.expired` (5 m: expired idempotency keys and confirm tokens, sign-in leftovers, and since M11-D lapsed edit leases), `retention.prune` (03:30:
   the retention table, 05), `versions.prune` (03:15, destructive: draft checkpoints past
   `Aronia:Retention:DraftCheckpoints`, keeping the ones published versions name as parents), `runs.prune` (03:20, destructive: runs that finished more than
@@ -1504,6 +1504,7 @@ things to do in the [admin](13-admin.md#statistics). The exact contract is the [
 - **Answer checks.** A required answer can't be empty or only white space. An answer has at most 200 values, each at most 20 000 UTF-16 code units; a short text takes at most 500 characters and a long text 10 000 by default, with an editor's longest length above 20 000 refused at publish. Email takes at most 254 characters, phone at most 32; email must be an email address with no line breaks, separators or direction marks, and phone allows any white space between digits, slashes, dots, parentheses and dashes, with one plus before the first digit and 5 to 15 digits. A number is at most 64 characters; numbers and dates are in the invariant culture, dates as `yyyy-MM-dd`. Short text refuses control characters; long text allows only tab and line breaks. A choice takes one option's key, several choices take allowed keys within their count, and a checkbox is ticked only by `true` or `on`; `false` or nothing is unticked. NUL and unpaired surrogates are refused in every answer, and one choice that gets several values is refused.
 - **Publish checks.** A form needs at least one input that asks something (rich text alone doesn't count), non-blank visitor texts, integration names with no control characters or outer spaces that are unique without regard to case, a smallest length, value or date not above the largest, options for every choice, multiple-choice counts within the options (a higher maximum is allowed), and retention days of at least 1. Each problem points at the field and has a title in English and Norwegian.
 - **Pages and labels.** A page refers to a form through an optional `[RequiresTargetLanguage]` reference, so the page needs the form's language but not its live state. Package labels ship in English and Norwegian, and a site's own label wins key by key.
+- **One id, one submission.** `POST /api/authoring/v1/forms/submit`; contract in [09](09-security.md#forms). `id` and `form` are non-empty UUIDs. One id repeats only for the same site and form: at once or after a change it gets the first result and stores nothing more; another site, form or a missing form is `unavailable` with no reason; another language still repeats. `forms_submissions` is made at startup; reads skip past rows, destructive `forms.prune` removes them (restored too), and suspected spam is deleted 7 days after it was received or marked, or earlier when the form's retention is shorter.
 
 ## Observability
 

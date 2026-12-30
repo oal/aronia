@@ -1,9 +1,11 @@
 using System.Globalization;
 using System.Text;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Aronia.Hosting;
 using Aronia.Operations.Users;
 using Aronia.Schema;
+using Aronia.Storage;
 using Aronia.Webhooks;
 
 namespace Aronia.Forms;
@@ -176,10 +178,35 @@ public sealed record FormMessages
 }
 
 /// <summary>
-/// The options of <c>cms.AddForms</c>: the languages a site adds messages for, with English and Norwegian built in.
+/// The options of <c>cms.AddForms</c> (<c>Aronia:Forms</c> or the configure delegate): the languages a site adds
+/// messages for, with English and Norwegian built in, and how long submissions are kept.
 /// </summary>
 public sealed class FormsOptions
 {
+    /// <summary>The configuration section: <c>Aronia:Forms</c>.</summary>
+    public const string Section = "Aronia:Forms";
+
+    /// <summary>The days a submission is kept when the form does not choose its own (default 30).</summary>
+    public int DefaultRetentionDays { get; set; } = 30;
+
+    /// <summary>The most days a form may keep its submissions (default 365, at most 3650): a form asking for more gets this.</summary>
+    public int MaxRetentionDays { get; set; } = 365;
+
+    /// <summary>How long suspected spam is kept, unless the form's own time is shorter.</summary>
+    public const int SpamRetentionDays = FormSubmissionRetention.SpamDays;
+
+    /// <summary>
+    /// How many days a submission of a form is kept: the form's own days, at most <see cref="MaxRetentionDays"/>, or
+    /// <see cref="DefaultRetentionDays"/> when it names none. Suspected spam is kept for
+    /// <see cref="SpamRetentionDays"/> at most.
+    /// </summary>
+    public int RetentionDaysFor(int? formDays, bool spam = false)
+    {
+        var max = Math.Max(1, MaxRetentionDays);
+        var chosen = formDays is { } days ? Math.Clamp(days, 1, max) : Math.Clamp(DefaultRetentionDays, 1, max);
+        return spam ? Math.Min(SpamRetentionDays, chosen) : chosen;
+    }
+
     private readonly Dictionary<string, FormMessages> _messages = new(StringComparer.OrdinalIgnoreCase)
     {
         [FormMessages.EnglishLocale] = FormMessages.English,
@@ -214,6 +241,33 @@ public sealed class FormsOptions
         }
         _messages[language] = messages;
         return this;
+    }
+}
+
+/// <summary>Checks the retention settings of <see cref="FormsOptions"/>.</summary>
+internal sealed class FormsOptionsValidator : IValidateOptions<FormsOptions>
+{
+    public ValidateOptionsResult Validate(string? name, FormsOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var failures = new List<string>();
+        if (options.DefaultRetentionDays < 1)
+        {
+            failures.Add($"{FormsOptions.Section}:DefaultRetentionDays is {options.DefaultRetentionDays}; use 1 or more.");
+        }
+        if (options.MaxRetentionDays < 1)
+        {
+            failures.Add($"{FormsOptions.Section}:MaxRetentionDays is {options.MaxRetentionDays}; use 1 or more.");
+        }
+        else if (options.MaxRetentionDays > 3650)
+        {
+            failures.Add($"{FormsOptions.Section}:MaxRetentionDays is {options.MaxRetentionDays}; use at most 3650.");
+        }
+        if (options.DefaultRetentionDays > options.MaxRetentionDays)
+        {
+            failures.Add($"{FormsOptions.Section}:DefaultRetentionDays ({options.DefaultRetentionDays}) is above MaxRetentionDays ({options.MaxRetentionDays}).");
+        }
+        return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }
 

@@ -1578,6 +1578,17 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   whole site (searches, missing pages, referrers, bots) need it for the whole site, and `statistics.findings` gives only what the actor may see.
   Dismissing a finding needs the `content:write` scope too. Cursors are encrypted: a position in a list can be a page outside the reader's reach.
 
+## Forms
+
+`Aronia.Forms` keeps what visitors send in its own tables.
+
+- **The endpoint.** `POST /api/authoring/v1/forms/submit` takes a JSON body `{ id, form, site, locale, page, answers, hidden?, previewToken? }`: `id` and `form` are non-empty UUIDs, `answers` maps an input key to a string or a list of strings, `hidden` is its hidden input and `previewToken` reads a preview. It takes a `forms:submit` service token ([Permissions](#permissions)) under the `forms` rate limit; `Aronia-Visitor-Address` is used only by the rate limit and a site's spam check, and `Aronia-Visitor-Groups` gives the visitor's groups; without it the visitor is not signed in (the Query API then uses all its read token's groups). Answers `200` `{ "status": "sent", "successMessage": "…", "successPage": "/path" | null }`, `422` `{ "status": "problems", "problems": { "<inputKey>": "<message in the visitor's language>" } }`, `404` `{ "status": "unavailable" }` with no reason when the form isn't live there in that language or isn't visible, `429` from the rate limit, `413` over 256 KiB, `400` for a malformed submission, and `401`/`403` for the token. An unserved locale is `unavailable`. The sent page returns only when live in the visitor's language and visible, else the form's message or `FormMessages.Sent`.
+- **What is stored.** In `forms_submissions`: id, site, language, form id and title, the answers by input key, each input's label and a choice's option labels as they were, a checkbox's agreed text, when it was received, when it will be deleted and its normal delete time, whether it is suspected spam, who handled it and when, and the form's sent message and page. The visitor's address and hidden value are not stored.
+- **The visitor's address.** It is never in a problem, log line, exception, metric, trace, event, job or stored row.
+- **Answers are never elsewhere.** No answer goes in a problem, log line, exception, metric, trace, event, job input or result, webhook delivery, search index, sync answer or idempotency key. A problem names an input key and message, never a value. Failing checks and database errors log only type names, never the exception's message or a value.
+- **Retention.** 30 days by default, with the host's `Aronia:Forms:DefaultRetentionDays` and `Aronia:Forms:MaxRetentionDays` (365 by default). A form may ask for less; more is capped at the maximum. Suspected spam is deleted 7 days after it was received or marked, or earlier when the form's retention is shorter. Every read leaves out past rows; destructive `forms.prune` removes them, also in restored mode.
+- **The credential and preview.** A send-only token runs no operation. A preview token reads a preview, checks every answer and stores and sends nothing. A suspect post gets the same answer as a genuine one ([10](10-platform.md#forms)).
+
 ## Web hardening (on by default)
 
 - Host header validation (`RequireHost`). Forwarded headers are trusted only from configured proxies (the host sets
@@ -1765,6 +1776,8 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 
 | Threat | Handled by |
 |---|---|
+| A stranger fills a form with spam, or sends it again and again (issue 829) | The site checks the origin; the CMS checks a hidden input and every registered `IFormSpamCheck`, under the `forms` rate limit counted per visitor's network from `Aronia-Visitor-Address`; suspected spam gets the ordinary answer |
+| An answer or visitor address leaks through a problem, log, job, event or database error (issue 829) | The endpoint is not an operation; answers never go outside `forms_submissions`; failing checks and store errors log only type names, and store failures give a generic problem |
 | A prompt-injected agent publishes or deletes | Scopes, per-client agent changesets, confirm tokens, environment policy, person-only approvals, "content is data" instructions |
 | An agent works around a refusal (other ref spelling, env, token) | Refusals are checked on the server against the actor and the resource, not the spelling. Attempts are audited. |
 | Draft content leaks to the public | Separate Query API, preview tokens only, `private, no-store` for previews |

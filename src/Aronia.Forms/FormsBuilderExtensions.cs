@@ -1,6 +1,10 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Aronia.AspNetCore;
 using Aronia.Hosting;
+using Aronia.Operations.Users;
 using Aronia.Webhooks;
 
 namespace Aronia.Forms;
@@ -9,27 +13,38 @@ namespace Aronia.Forms;
 public static class FormsBuilderExtensions
 {
     /// <summary>
-    /// Adds the forms package: the publish checks of a form and the input checker. A site's model names the package
+    /// Adds the forms package: the publish checks of a form, the input checker, the submissions store and cleanup job,
+    /// the endpoint a site sends submissions to, and the spam check extension point. A site's model names the package
     /// with <c>[ContentModel(Include = typeof(IFormInput))]</c>. Pass <paramref name="configure"/> to add messages for
-    /// languages beyond English and Norwegian, for example <c>cms.AddForms(forms =&gt; forms.AddMessages("sv", new FormMessages { ... }))</c>.
-    /// Calling it more than once keeps the messages from every call.
+    /// languages beyond English and Norwegian or change retention, for example
+    /// <c>cms.AddForms(forms =&gt; forms.AddMessages("sv", new FormMessages { ... }))</c>. Calling it more than once
+    /// keeps the messages from every call. Settings also bind from <c>Aronia:Forms</c>.
     /// </summary>
     public static AroniaBuilder AddForms(this AroniaBuilder builder, Action<FormsOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        var existing = builder.Services
-            .LastOrDefault(d => d.ServiceType == typeof(FormsOptions) && d.ImplementationInstance is FormsOptions);
-        var options = existing?.ImplementationInstance as FormsOptions;
-        if (options is null)
+        var services = builder.Services;
+        services.AddOptions<FormsOptions>()
+            .BindResumable(FormsOptions.Section, static (configuration, options) => configuration.Bind(options))
+            .ValidateOnStart();
+        if (configure is not null)
         {
-            options = new FormsOptions();
-            builder.Services.AddSingleton(options);
+            services.Configure(configure);
         }
-        configure?.Invoke(options);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<FormsOptions>, FormsOptionsValidator>());
+        services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<FormsOptions>>().Value);
+        services.TryAddSingleton(sp => new FormMessagesRegistry(sp.GetRequiredService<FormsOptions>()));
         builder.AddValidator<FormEntry, FormEntryValidator>();
-        builder.Services.TryAddSingleton<FormMessagesRegistry>();
-        builder.Services.TryAddScoped(sp => new FormInputChecker(sp.GetRequiredService<FormMessagesRegistry>()));
-        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, FormMessagesStartup>());
+        services.TryAddScoped(sp => new FormInputChecker(sp.GetRequiredService<FormMessagesRegistry>()));
+        services.TryAddScoped<FormSubmissions>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, FormMessagesStartup>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, FormsStartup>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IUserRecords, FormsUserRecords>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, FormSubmissionEndpoints>());
+        if (!services.Any(d => d.ServiceType == typeof(FormsPruneJob)))
+        {
+            builder.AddJob<FormsPruneJob>();
+        }
         return builder;
     }
 }
