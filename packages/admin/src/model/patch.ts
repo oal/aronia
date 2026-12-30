@@ -1027,9 +1027,9 @@ export class EditBuffer {
     this.sendAgain((h) => path === undefined || isWithin(pathOf(h.change), path));
   }
 
-  /** Whether the draft as read has every held change in it. */
-  heldIsIn(fields: JsonObject): boolean {
-    return this.held.length > 0 && this.held.every(({ change }) => {
+  /** Whether the draft as read has every one of these changes in it. (Of a move it can't be told.) */
+  isIn(changes: readonly Change[], fields: JsonObject): boolean {
+    return changes.every((change) => {
       if (change.kind !== "op") return same(getAt(fields, change.path, this.shape) ?? null, change.value ?? null);
       return !isMove(change) && (getAt(fields, pathOf(change), this.shape) !== undefined) === (change.op.op === "insert");
     });

@@ -64,6 +64,8 @@ class Shared {
   readonly leases: { [id: string]: { by: Person; from: Person | null } | undefined } = {};
   readonly history: { entry: string; by: string; set: Fields; note?: string; keepalive: boolean }[] = [];
   readonly writes: { entry: string; by: string; set: Fields }[] = [];
+  /** Holds back what a read of the page answered. */
+  slow: Promise<void> | null = null;
   /** What the core refuses in a version of the draft, by field. */
   readonly refuses = new Set<string>();
   /** How soon a form asks about its lease again, in seconds. */
@@ -124,9 +126,11 @@ class Shared {
 
   /** A person's own connection to the host. */
   host(who: Person, gone: (call: Call) => boolean = () => false): FakeHost {
-    return fakeHost((call) => {
+    return fakeHost(async (call) => {
       if (gone(call)) throw new TypeError("Failed to fetch");
-      return this.answer(call, who);
+      const answer = this.answer(call, who);
+      if (call.method === "GET" && pathOf(call) === `${BASE}/entries/${PAGE}`) await this.slow;
+      return answer;
     }, { user: { ...who, email: who.id } });
   }
 
@@ -268,6 +272,36 @@ describe("a session whose lease someone else took", () => {
       else expect(site.history).toEqual([]);
       session.dispose();
     }
+  });
+
+  it("goes on from what landed without an answer, so the person never chooses against their own words", async () => {
+    const site = new Shared();
+    const session = await site.session(ingrid);
+    session.othersHold = (sys) => (sys.leases ?? []).some((l) => l.actor.id !== ingrid.id);
+    const { api } = session as unknown as { api: AuthoringClient };
+    const call = api.call.bind(api) as (...args: unknown[]) => Promise<unknown>;
+    let silent = true;
+    vi.spyOn(api, "call").mockImplementation((async (...args: unknown[]) => {
+      const answer = await call(...args);
+      if (args[0] === "entries.update" && silent) throw new TypeError("Failed to fetch");
+      return answer;
+    }) as never);
+    session.set("summary", "Half.");
+    await session.flush();
+    silent = false;
+    session.set("summary", "Half. And more.");
+    await site.takeOver();
+    session.setReadOnly(true, { at: "summary" });
+    await session.flush();
+    expect([session.valueAt("summary"), session.heldAt().length, site.writes.length]).toEqual(["Half. And more.", 1, 1]);
+    await site.api(ingrid).call("drafts.lease", { entry: PAGE, locale: null, target: "shared", takeOver: true });
+    session.setReadOnly(false);
+    await session.reread();
+    session.retryHeld();
+    await session.flush();
+    expect(session.conflictList()).toEqual([]);
+    expect(site.entries[PAGE]!.fields["summary"]).toBe("Half. And more.");
+    session.dispose();
   });
 
   it("puts both texts in the history where the person typed on over a conflict", async () => {
@@ -521,6 +555,34 @@ describe("someone takes over while a field is open over the page", () => {
     act(() => void window.dispatchEvent(new Event("online")));
     await act(() => new Promise((r) => setTimeout(r, 300)));
     expect([site.writes, field.value]).toEqual([[], "One."]);
+  });
+
+  it("saves the words when the person takes it back while an earlier read is still out", async () => {
+    const site = new Shared();
+    let failing = false;
+    const { fake, surface } = await open(site, "summary", (call) => failing && call.method === "PATCH");
+    const field = within(surface).getByRole<HTMLTextAreaElement>("textbox", { name: /Summary/ });
+    act(() => field.focus());
+    await waitFor(() => expect(site.leases[PAGE]?.by).toBe(ingrid));
+    failing = true;
+    fireEvent.change(field, { target: { value: "Mine." } });
+    await screen.findByTestId("editor-offline", {}, { timeout: 4000 });
+    await site.takeOver();
+    failing = false;
+    let answer = () => {};
+    site.slow = new Promise((resolve) => (answer = resolve));
+    const reads = () => fake.calls.filter((c) => c.method === "GET" && pathOf(c) === `${BASE}/entries/${PAGE}`).length;
+    const before = reads();
+    act(() => void window.dispatchEvent(new Event("online")));
+    const notice = await screen.findByTestId("field-surface-lease");
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    fireEvent.click(within(notice).getByRole("button", { name: "Take back" }));
+    await waitFor(() => expect(screen.queryByTestId("field-surface-lease")).toBeNull());
+    site.slow = null;
+    await act(async () => answer());
+    await waitFor(() => expect(site.entries[PAGE]!.fields["summary"]).toBe("Mine."));
+    await waitFor(() => expect(screen.queryByText(/Someone else is editing this/)).toBeNull());
+    expect(field.value).toBe("Mine.");
   });
 
   it("sends nothing when the other person leaves, until the person takes it back, and is said aloud once", async () => {

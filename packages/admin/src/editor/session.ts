@@ -226,6 +226,8 @@ export class EditorSession {
   readOnly = false;
   /** It is someone else's lease: what is typed is held in the form and put in the history, and nothing new is sent. */
   takenOver = false;
+  /** Counts each time the lease went or came back. */
+  private turn = 0;
   /** The field the person was writing in as the lease went: it takes text until they leave it, or their next words would be lost. */
   goesOn: string | null = null;
   /** Whether the person has changed anything here. */
@@ -862,6 +864,7 @@ export class EditorSession {
     if (this.readOnly === readOnly && this.takenOver === taken) return;
     this.readOnly = readOnly;
     this.takenOver = taken;
+    this.turn++;
     this.goesOn = !taken ? null : this.place !== null && !this.place.closed ? this.place.path : lost.at;
     this.changed(null);
     if (taken) for (const [key, fate] of this.fates) if (fate === "refused") this.fates.delete(key);
@@ -984,7 +987,7 @@ export class EditorSession {
 
   /** Whether all that is held for the lease was saved after all, by a write whose answer never came: then nothing waits. */
   private landed(now: Entry): boolean {
-    if (this.dirty || this.buffer.conflicts.size > 0 || !this.buffer.heldIsIn(fieldsOf(now.fields))) return false;
+    if (this.dirty || this.buffer.conflicts.size > 0 || this.buffer.held.length === 0 || !this.buffer.isIn(this.buffer.held.map((h) => h.change), fieldsOf(now.fields))) return false;
     this.buffer.discardHeld();
     return true;
   }
@@ -998,8 +1001,11 @@ export class EditorSession {
       // Nothing answered: someone may have taken over meanwhile, and the batch may have landed. The draft says both.
       let now: Entry | null = null;
       if (again !== null && this.othersHold !== null) {
+        const { turn } = this;
         try {
           now = await this.read();
+          // The lease went or came back since the question: the answer is about before that.
+          if (turn !== this.turn) continue;
           theirs = this.othersHold(now.sys);
         } catch (error) {
           if (!this.takenOver && isTransient(error)) {
@@ -1009,11 +1015,16 @@ export class EditorSession {
         }
       }
       if (this.takenOver || theirs) {
-        this.hold();
-        if (now !== null) {
-          this.sys = now.sys;
-          if (this.landed(now)) this.refreshed(now);
-        }
+        const read = now;
+        const fields = fieldsOf(read?.fields);
+        if (read !== null && this.buffer.isIn(batch.changes, fields)) {
+          // It landed: what was typed since goes on from it.
+          const conflicts = this.take(fields, true, () => this.buffer.succeeded(fields, read.sys.revision));
+          this.ownAnswered(batch.changes, fields);
+          this.noteConflicts(conflicts);
+          this.markers = readMarkers(read.sys.conflicts);
+        } else this.hold();
+        if (read !== null) this.sys = read.sys;
         rounds--;
         continue;
       }
