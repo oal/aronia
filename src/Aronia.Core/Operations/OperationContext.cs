@@ -216,10 +216,14 @@ public sealed class OperationContext
         RichText = services.GetService(typeof(Content.RichTextOptions)) as Content.RichTextOptions ?? new();
         JobQueue = services.GetService(typeof(Jobs.JobQueue)) as Jobs.JobQueue;
         EventCatalog = services.GetService(typeof(EventCatalog)) as EventCatalog ?? global::Aronia.Events.EventCatalog.Core;
+        Validators = services.GetService(typeof(Entries.EntryValidators)) as Entries.EntryValidators ?? Entries.EntryValidators.None;
     }
 
     /// <summary>The host's event catalog (core types and module-registered ones).</summary>
     public EventCatalog EventCatalog { get; private set; } = global::Aronia.Events.EventCatalog.Core;
+
+    /// <summary>The publish checks registered for content types.</summary>
+    internal Entries.EntryValidators Validators { get; private set; } = Entries.EntryValidators.None;
 
     /// <summary>Builds asset URLs for the stubs authoring reads return (null when the host has none).</summary>
     public Media.IAssetUrls? AssetUrls { get; private set; }

@@ -261,6 +261,18 @@ public sealed partial class McpToolset
                 error["error"]!["errors"] = new JsonArray([.. p.Errors.Select(e =>
                 {
                     var item = new JsonObject { ["pointer"] = e.Pointer, ["code"] = e.Code, ["message"] = e.Message };
+                    if (e.Detail is { } detail)
+                    {
+                        item["detail"] = detail;
+                    }
+                    if (e.Hint is { } hint)
+                    {
+                        item["hint"] = hint;
+                    }
+                    if (e.Title is { } title)
+                    {
+                        item["title"] = new JsonObject { ["en"] = title.En, ["nb"] = title.Nb };
+                    }
                     if (e.Entry is { } entry)
                     {
                         item["entry"] = entry.ToString();

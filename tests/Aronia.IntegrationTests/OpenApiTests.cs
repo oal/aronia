@@ -88,6 +88,9 @@ public sealed class OpenApiTests
         Assert.Equal("The changeset version the change is based on; fills version.", IfMatch("/changesets/{changeset}/abandon", "post"));
         var reasons = document["components"]!["schemas"]!["Problem"]!["x-aronia-reasons"]!.AsArray();
         Assert.Contains(reasons, r => (string?)r!["reason"] == "idempotencyKeyReused" && ((string?)r["hint"])!.Length > 0);
+        var errorProperties = document["components"]!["schemas"]!["Problem"]!["properties"]!["errors"]!["items"]!["properties"]!.AsObject();
+        Assert.Equal(new[] { "string", "null" }, errorProperties["detail"]!["type"]!.AsArray().Select(t => (string?)t));
+        Assert.Equal(new[] { "string", "null" }, errorProperties["hint"]!["type"]!.AsArray().Select(t => (string?)t));
         // Every $ref resolves inside the document.
         foreach (var reference in Refs(document))
         {
