@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { WorkingInSwitch } from "../src/components/WorkingIn.js";
 import { readForm } from "../src/model/form.js";
 import { readText } from "../src/model/keptText.js";
-import { readRecent } from "../src/model/recent.js";
+import { readRecent, rememberRecent } from "../src/model/recent.js";
 import { NewEntryDialog } from "../src/pages/content/NewEntry.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
 import { FakeAdmin, servicesFor, testQueryClient } from "../testing/fakeHost.js";
@@ -396,6 +396,7 @@ describe("a new page made while the tab works in a request that was sent", () =>
 describe("a page that only the request has", () => {
   it.each([{ created: true }, { moved: true }])("opens there from an address without it, never as an empty one (%o)", async (how) => {
     const { fake, saved } = host({ ...how, live: false });
+    rememberRecent("ola@example.com", { id: INSIDE, title: "Opening hours", type: "note", locale: null, changeset: null });
     const { router } = renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
     await screen.findByTestId("approval-note");
     expect(layerOf(router)).toBe(SENT);

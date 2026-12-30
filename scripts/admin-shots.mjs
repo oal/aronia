@@ -9151,9 +9151,10 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await check(i, ingrid.errors, "an article only the request has, from an address without it", { strict: true });
   await shoot(i, "only-in-the-request-en-light-desktop");
   await i.keyboard.press("ControlOrMeta+k");
-  const recent = i.getByRole("dialog").getByRole("option").filter({ hasText: heading });
+  const recent = i.getByTestId("palette").getByRole("option").filter({ hasText: heading });
   await seen(recent, "the article isn't among the recent entries by its title");
-  if ((await i.getByRole("dialog").innerText()).includes("Untitled")) fail("the recent entries have an Untitled one");
+  if ((await recent.count()) !== 1) fail(`the recent entries have the article ${await recent.count()} times`);
+  if ((await i.getByTestId("palette").innerText()).includes("Untitled")) fail("the recent entries have an Untitled one");
   await i.keyboard.press("Escape");
   // A copy of it can only be in the request: the dialog says so, and nothing is made until she says yes.
   await i.getByTestId("editor-more").click();
@@ -9318,6 +9319,8 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   if ((await summaryOf(loan)) !== "Boots in all sizes, for three weeks.") fail("what she wrote on another page after a correction isn't in its shared draft");
   if ((await inRequest()).join() !== hours) fail(`the request has ${await inRequest()}, not only the page she asked about`);
   // Another page is open in a changeset that is sent meanwhile, from another tab: what she types next goes to the shared draft.
+  // (With another text in the shared draft she would be asked which to keep.)
+  await asDev("POST", `entries/${loan}/drafts/discard`, { target: "shared" });
   const winter = (await asDev("POST", "changesets", { title: "Boots for the winter" })).id;
   await asDev("PATCH", `entries/${hours}`, { changeset: winter, locale: "en", set: { summary: "Monday to Friday, 10 to 16." } });
   await i.goto(`${host}/admin/entries/${loan}?locale=en&mode=edit&changeset=${winter}`);

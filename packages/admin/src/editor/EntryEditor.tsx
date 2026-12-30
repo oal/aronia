@@ -80,7 +80,7 @@ import { neverPublished, onlyIn } from "../model/onlyIn.js";
 import { takesEntry } from "../model/review.js";
 import { siteAddress } from "../model/site.js";
 import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
-import { rememberRecent } from "../model/recent.js";
+import { dropRecent, rememberRecent } from "../model/recent.js";
 import { useAssistantLink, useAssistantPage } from "../assistant/AssistantProvider.js";
 import type { PointedSession } from "../assistant/pointing.js";
 
@@ -153,6 +153,7 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   const { data: sent, isError: unread, refetch: readSent } = useWorkingChangeset();
   const readChangeset = useReadChangeset();
   const { stepOut, chosen } = working;
+  const userId = useSessionInfo()?.user.id ?? null;
   const access = useAccess();
   const openedId = settled ? (entry.data?.id ?? null) : null;
   const layerKey = `${id}|${changeset}`;
@@ -174,6 +175,7 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
       ? !maybeEmpty || (only === null && (drafts.data !== undefined || (drafts.isError && !draftsUnread)))
       : admitted.current === layerKey || (sent !== undefined && openedId !== null && takesEntry(sent, openedId, chosen.current));
   useEffect(() => {
+    if (only !== null && openedId !== null) dropRecent(userId, openedId, null);
     if (only !== null) void navigate({ to: "/entries/$id", params: { id }, search: { ...search, changeset: only }, replace: true });
   }, [only]);
   const [, setRead] = useState(0);
@@ -295,7 +297,6 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   useDocumentTitle((only === null ? entry.data?.sys.title : null) ?? (entry.isPending ? null : t("editor.title")));
   // The palette's Recent group: the entries this person opened last in this browser, each in its layer.
   const opened = belongs ? entry.data : undefined;
-  const userId = useSessionInfo()?.user.id ?? null;
   useEffect(() => {
     if (opened) rememberRecent(userId, { id: opened.id, title: opened.sys.title, type: opened.type, locale: search.locale ?? null, changeset });
   }, [opened, search.locale, changeset, userId]);
