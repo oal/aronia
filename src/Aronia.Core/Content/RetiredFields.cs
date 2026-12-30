@@ -68,7 +68,7 @@ public static class RetiredFields
 
     /// <summary>
     /// A copy of <paramref name="values"/> with only the retired fields that <paramref name="reads"/> can't read left
-    /// out: every retired value that can be read stays. Null when there are no retired values, or when the values still
+    /// out: each is left out or kept whole, with the retired fields inside it. Null when there are no retired values, or when the values still
     /// can't be read with every retired field out (so what can't be read is outside them).
     /// </summary>
     public static JsonObject? WithoutUnreadable(ContentSchema schema, IFieldSet type, JsonObject values, Func<JsonObject, bool> reads)

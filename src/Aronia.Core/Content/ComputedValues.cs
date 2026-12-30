@@ -10,8 +10,8 @@ namespace Aronia.Content;
 /// published, stored in its published documents beside the fields, and returned (and typed) with them. Authoring reads
 /// and draft documents compute them too, as null when the draft can't be read as the C# type yet. A required value missing inside a retired
 /// field, which nobody can fill in, stops neither: there a getter reads null, or a value type's default (<see cref="FieldJson.Lenient"/>).
-/// A value the C# type can't read in a retired field is left out of the read too, at every depth and in every locale, while a
-/// retired value it can read still reaches the getter (<see cref="RetiredFields.WithoutUnreadable"/>). Nor does
+/// A retired field that holds a value the C# type can't read is left out of the read whole, wherever it is, while one it can
+/// read still reaches the getter (<see cref="RetiredFields.WithoutUnreadable"/>). Nor does
 /// an enum member the model no longer has (#407), which is no value: publishing refuses it by the field's own check.
 /// </summary>
 public static class ComputedValues
@@ -107,7 +107,7 @@ public static class ComputedValues
         {
             thrown = ex;
         }
-        // What the generated reader can't read in a retired field is left out, at every depth; a retired value it can
+        // What the generated reader can't read in a retired field takes that whole field out; a retired field it can
         // read still reaches the getter. A value it can't read outside them still fails as before.
         if (!ReadsLenient(info, fields)
             && RetiredFields.WithoutUnreadable(type.Schema!, type, fields, copy => ReadsLenient(info, copy)) is { } readable)

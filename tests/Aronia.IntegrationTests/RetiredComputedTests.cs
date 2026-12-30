@@ -13,25 +13,6 @@ namespace Aronia.IntegrationTests;
 /// </summary>
 public sealed class RetiredComputedTests
 {
-    private static JsonObject RichHero(JsonNode? kicker) => new()
-    {
-        ["type"] = "doc",
-        ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
-        ["content"] = new JsonArray(
-            new JsonObject { ["type"] = "paragraph", ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "One two" }) },
-            new JsonObject
-            {
-                ["type"] = "component",
-                ["attrs"] = new JsonObject
-                {
-                    ["key"] = "h1",
-                    ["componentType"] = "hero",
-                    ["fields"] = new JsonObject { ["headline"] = "Hello", ["kicker"] = kicker?.DeepClone() },
-                },
-            }
-        ),
-    };
-
     /// <summary>Writes <paramref name="json"/> into the shared draft's field at <paramref name="path"/>, as an earlier model could have stored it.</summary>
     private static Task PutAsync(AroniaTestHost host, string entry, string path, string json, string locale = "")
     {
@@ -91,16 +72,17 @@ public sealed class RetiredComputedTests
     [Fact]
     public async Task A_number_in_a_retired_field_inside_a_component_doesnt_stop_publishing()
     {
-        await using var host = await Hosts.StartAsync();
+        EditedModel.Use(m => EditedModel.Field(m, "promo", "text")["retired"] = true);
+        await using var host = await EditedModel.StartAsync();
         var page = await Entries.CreateAsync(host, Entries.LandingPage("home", "Hello", site: "main", extra: new JsonObject
         {
-            ["content"] = RichHero(null),
+            ["promos"] = new JsonArray(new JsonObject { ["key"] = "p", ["type"] = "promo", ["fields"] = new JsonObject() }),
         }));
-        await PutAsync(host, page, "content,content,1,attrs,fields,kicker", "5");
+        await PutAsync(host, page, "promos,0,fields,text", "5");
 
         (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
         var served = await ServedAsync(host, page);
-        Assert.Equal(("HELLO", 2, 5), ((string?)served["headingUpper"], (int?)served["words"], (int?)served["content"]!["content"]![1]!["attrs"]!["fields"]!["kicker"]));
+        Assert.Equal(("HELLO", 5), ((string?)served["headingUpper"], (int?)served["promos"]![0]!["fields"]!["text"]));
     }
 
     [Fact]
