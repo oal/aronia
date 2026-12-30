@@ -4,7 +4,7 @@ import { EmptyState } from "./ui.js";
 const meta = {
   title: "Building blocks/EmptyState",
   component: EmptyState,
-  args: { icon: "changesets", title: "You have no open changesets.", children: "Start one from the working-in switch, or from Changesets." },
+  args: { icon: "changesets", title: "You have no open requests.", children: "Start one from the working-in switch, or from Requests." },
 } satisfies Meta<typeof EmptyState>;
 
 export default meta;

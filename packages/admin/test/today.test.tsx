@@ -37,7 +37,7 @@ describe("sorting changesets", () => {
     expect(sorted.withEditor.map((r) => [r.item.id, r.as])).toEqual([["b", "asked"]]);
   });
 
-  it("holds a changeset back until it is known who asked, and shows it when that can't be read", () => {
+  it("holds a request back until it is known who asked, and shows it when that can't be read", () => {
     const sorted = sort([review("a"), review("b")], [], { a: undefined, b: "unknown" });
     expect(sorted.deciding).toBe(true);
     expect(sorted.waiting.map((c) => c.id)).toEqual(["b"]);
@@ -87,7 +87,7 @@ describe("Today", () => {
     fireEvent.click(tab);
     const waiting = await section("Waiting for you");
     expect(titles(waiting)).toEqual(["Autumn newsletter"]);
-    expect(waiting.textContent).toContain("Nora Berg asked for a review");
+    expect(waiting.textContent).toContain("Nora Berg asked for approval");
     expect(within(waiting).getByText("3 entries")).toBeTruthy();
     const editor = await section("With an editor");
     expect(titles(editor)).toEqual(["Reading hour for families"]);
@@ -102,7 +102,7 @@ describe("Today", () => {
     expect(titles(await section("In progress"))).toEqual(["Claude's changes for Kari Nilsen"]);
     expect((await section("Scheduled")).textContent).toContain("Publishes ");
     expect(within(await section("Published lately")).getByTestId("today-compare").getAttribute("href")).toMatch(/\/compare$/);
-    expect(screen.getByRole("link", { name: "All changesets" }).getAttribute("href")).toBe("/admin/changesets");
+    expect(screen.getByRole("link", { name: "All requests" }).getAttribute("href")).toBe("/admin/changesets");
     expect(await axeViolations()).toEqual([]);
     // Each list once.
     const lists = of(fake.calls, "/changesets").map((q) => JSON.stringify(q)).filter((q) => q.includes('"limit":"10"') || q.includes('"limit":"20"') || q.includes('"limit":"50"'));
@@ -217,7 +217,7 @@ describe("Today", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: /Volunteer with us/ }).getAttribute("aria-current")).toBe("page"));
   });
 
-  it("opens the shared draft's entry from a changeset's form with typing on its way, which is saved first", async () => {
+  it("opens the shared draft's entry from a request's form with typing on its way, which is saved first", async () => {
     sessionStorage.setItem("aronia:working-in", changesets.april);
     // The editor's code loads when it is first opened.
     await import("../src/editor/EntryEditor.js");
@@ -236,7 +236,7 @@ describe("Today", () => {
     fireEvent.change(await screen.findByRole("textbox", { name: /^Title/ }), { target: { value: "Garden talk in May" } });
     fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
     const row = await screen.findByRole("link", { name: /Volunteer with us/ });
-    expect(row.textContent).toContain("Leaves the changeset");
+    expect(row.textContent).toContain("Leaves the request");
     fireEvent.click(row);
     await waitFor(() => expect(router.state.location.pathname).toContain(ids.volunteer));
     await act(() => new Promise((r) => setTimeout(r, 300)));
@@ -244,7 +244,7 @@ describe("Today", () => {
     expect(router.state.location.search).not.toHaveProperty("changeset");
     expect(patched).toHaveLength(1);
     expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
-    expect(screen.getByRole("link", { name: /Volunteer with us/ }).textContent).not.toContain("Leaves the changeset");
+    expect(screen.getByRole("link", { name: /Volunteer with us/ }).textContent).not.toContain("Leaves the request");
   }, 20_000);
 
   const waitingHost = (count: number, answer: (id: string) => Promise<void> = () => Promise.resolve()): Handler => {
@@ -337,9 +337,9 @@ describe("Today", () => {
     fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
     await section("Carry on writing");
     const row = await screen.findByRole("link", { name: /Kari's plans/ });
-    expect(row.textContent).toContain("Kari Nilsen's changeset");
-    expect(row.textContent).not.toContain("Your changeset");
-    expect(within(await section("Carry on writing")).getByRole("link", { name: /April programme/ }).textContent).toContain("Your changeset");
+    expect(row.textContent).toContain("Kari Nilsen's request");
+    expect(row.textContent).not.toContain("Your request");
+    expect(within(await section("Carry on writing")).getByRole("link", { name: /April programme/ }).textContent).toContain("Your request");
   });
 
   it("says that the person's rights couldn't be read", async () => {

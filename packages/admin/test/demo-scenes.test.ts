@@ -371,7 +371,7 @@ describe("the demonstration's unsupported features", () => {
 });
 
 describe("the assistant world", () => {
-  it("has the assistant on, grants its use, and answers a turn with a changeset", async () => {
+  it("has the assistant on, grants its use, and answers a turn with a request", async () => {
     const host = assistantWorld();
     const state = await ask(host, "GET", "/assistant");
     expect(state["on"]).toBe(true);

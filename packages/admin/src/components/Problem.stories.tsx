@@ -11,7 +11,7 @@ const meta = {
   title: "Building blocks/Problem",
   component: ProblemNotice,
   args: {
-    error: problem("refused", 403, "approvalRequired", "Approval required", "This changeset needs an approval before it publishes.", "Request a review; a reviewer approves it, then publish."),
+    error: problem("refused", 403, "approvalRequired", "Approval required", "This request needs an approval before it publishes.", "Ask for approval, then publish once it is approved."),
   },
 } satisfies Meta<typeof ProblemNotice>;
 
@@ -22,7 +22,7 @@ type Story = StoryObj<typeof meta>;
 export const Refused: Story = {};
 /** A conflict is a refusal too: something to decide. */
 export const Conflict: Story = {
-  args: { error: problem("conflict", 409, "contentChanged", "Content changed", "The changeset changed since you opened it.", "Look at the changes again, then publish.") },
+  args: { error: problem("conflict", 409, "contentChanged", "Content changed", "The request changed since you opened it.", "Look at the changes again, then publish.") },
 };
 /** Anything else is an error: red. */
 export const Failure: Story = { args: { error: problem("unavailable", 0, "unreachable", "Unavailable", "The host can't be reached.", "Check your connection and try again.") } };
