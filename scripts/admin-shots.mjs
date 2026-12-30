@@ -1950,7 +1950,7 @@ export async function m12b2Flow({ browser, host, storageState, out, ola, kari, d
   // 4. A changeset that closes while someone writes in it: what they typed goes on in the shared draft, in the same field.
   const original = await read(article);
   const doomed = (await asOla("POST", "changesets", { title: "Short-lived copy" })).id;
-  await asOla("PATCH", `entries/${article}`, { changeset: doomed, locale: "en", set: { summary: "A summary in a short-lived changeset." } });
+  await asOla("PATCH", `entries/${article}`, { changeset: doomed, locale: "en", set: { heading: original.heading, summary: "A summary in a short-lived changeset." } });
   const d = await open();
   await d.page.goto(editorUrl(article, "en", doomed));
   await ready(d.page);
@@ -1964,7 +1964,7 @@ export async function m12b2Flow({ browser, host, storageState, out, ola, kari, d
   await heading.pressSequentially(" the changeset closed", { delay: 90 });
   const typed = "Typed after the changeset closed";
   const carried = d.page.getByTestId("editor-carried");
-  await d.page.locator('[data-testid="editor-carried"][data-saved="true"]').waitFor({ timeout: 15_000 }).catch(() => fail("nothing says that the changeset closed and the words were saved elsewhere"));
+  await d.page.locator('[data-testid="editor-carried"][data-saved="true"]').waitFor({ timeout: 15_000 }).catch(async () => fail(`nothing says that the changeset closed and the words were saved elsewhere: ${JSON.stringify(await d.page.locator('.editor-note, [data-testid="unsaved-changes"], [data-testid="field-conflict"], [data-testid="working-closed"]').allInnerTexts())}`));
   if (!(await carried.innerText()).includes("“Short-lived copy” was discarded before your last words were saved")) fail(`the notice reads ${JSON.stringify(await carried.innerText())}`);
   await d.page.waitForURL((u) => !u.searchParams.has("changeset"), { timeout: 10_000 });
   await framed(d.page, null).waitFor({ timeout: 10_000 });
@@ -2346,13 +2346,13 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   await ready(c.page);
   await cBody.locator(":scope > p").nth(-2).click();
   await c.page.keyboard.press("End");
-  await kariWrites((content, at) => content.map((n, i) => (i === at ? para("Kari's end.") : i === content.findIndex((b) => b.type === "paragraph") ? para("Kari's start.") : n)));
+  await kariWrites((content, at) => content.map((n, i) => (i === at ? para("Kari's end.") : i === content.findIndex((b) => b.type === "paragraph") ? para("Kari's opening, once more.") : n)));
   await c.page.keyboard.type(" Ola");
   await cBody.getByText("Kari's end.").waitFor({ timeout: 15_000 }).catch(() => fail("Kari's paragraphs didn't come into the text"));
   await c.page.keyboard.type(" goes on.");
   await until("the caret left the paragraph Ola wrote in", async () => {
     const now = paragraphs((await read(article)).body);
-    return now[0] === "Kari's start." && now.at(-2) === "Kari's ending, with her last words. Ola goes on." && now.at(-1) === "Kari's end.";
+    return now[0] === "Kari's opening, once more." && now.at(-2) === "Kari's ending, with her last words. Ola goes on." && now.at(-1) === "Kari's end.";
   });
   ok("Kari changed the paragraphs before and after the one Ola wrote in, and the caret stayed where it was");
 
