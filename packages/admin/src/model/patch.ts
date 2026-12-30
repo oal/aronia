@@ -911,11 +911,6 @@ export class EditBuffer {
     this.server = now;
     this.revision = Math.max(this.revision, revision);
     const first = rebase(sent, now, this.shape);
-    // Typed on after a change that collides: based on what that was made from, so its words aren't taken for the draft's.
-    this.pending = this.pending.map((p) => {
-      const c = p.kind === "op" ? undefined : first.conflicts.find((f) => f.path === p.path && "base" in f);
-      return c ? { ...p, base: c.base } : p;
-    });
     // Written over whole (or removed) since: the collision is with that, which is what the form shows.
     // Typed over since with what the draft holds: that is what the person wants there, and there is nothing to ask.
     const settled = (c: FieldConflict, p: Change) => !c.gone && p.kind !== "op" && !p.back && p.path === c.path && same(p.value, c.theirs);

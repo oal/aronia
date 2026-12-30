@@ -39,6 +39,8 @@ function site({ created = false } = {}) {
     mayWriteShared: true,
     /** Someone else has the shared draft open, and the host refuses writes there until it is taken over. */
     held: false,
+    /** It only warns about the lease, as a host does unless it is set to refuse. */
+    warns: false,
     writes: [] as { changeset: string | null; set: Fields }[],
   };
   const body = (fields: Fields, revision: number, status: string): Json => ({
@@ -77,7 +79,7 @@ function site({ created = false } = {}) {
     state.writes.push({ changeset, set });
     if (changeset && state.changeset !== "open") return problem(409, "conflict", "changesetNotOpen", "The changeset isn't open.", "Work in an open changeset.");
     if (!changeset && !state.mayWriteShared) return problem(403, "refused", "missingPermission", "You may not write here.", "Ask for the permission.");
-    if (!changeset && state.held) return problem(409, "refused", "draftLeased", "Anna is editing it.", "Take it over.");
+    if (!changeset && state.held && !state.warns) return problem(409, "refused", "draftLeased", "Anna is editing it.", "Take it over.");
     const layer = changeset && !state.out ? state.inside : state.shared;
     if (baseRevision !== layer.revision) return problem(409, "conflict", "revisionMismatch", "Read in another view.", "Read it again.");
     layer.fields = { ...layer.fields, ...set };
@@ -237,6 +239,18 @@ describe("a changeset that closes while someone writes in it", () => {
     fireEvent.click(within(screen.getByTestId("lease-other")).getByRole("button", { name: "Take over" }));
     await waitFor(() => expect(s.state.shared.fields["summary"]).toBe("My last words"), { timeout: 10_000 });
     await waitFor(() => expect(readText(ME, ID, "en")).toBeNull());
+    expect(summary.value).toBe("My last words");
+  });
+
+  it("saves it at once while someone else has the shared draft open, where the host only warns about that", async () => {
+    const s = site();
+    const summary = await open(s);
+    s.close("published");
+    Object.assign(s.state, { held: true, warns: true });
+    fireEvent.change(summary, { target: { value: "My last words" } });
+    await screen.findByTestId("lease-other", {}, { timeout: 10_000 });
+    await waitFor(() => expect(s.state.shared.fields["summary"]).toBe("My last words"), { timeout: 10_000 });
+    await waitFor(() => expect(screen.getByTestId("editor-carried").dataset["saved"]).toBe("true"), { timeout: 10_000 });
     expect(summary.value).toBe("My last words");
   });
 });
