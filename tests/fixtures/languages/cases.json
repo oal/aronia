@@ -24,6 +24,7 @@
     { "preference": null, "browser": ["de-DE", "fr"], "acceptLanguage": "de-DE,fr", "language": "en" },
     { "preference": null, "browser": ["de-DE", "fr", "nb"], "acceptLanguage": "de-DE,fr,nb", "language": "nb" },
     { "preference": null, "browser": ["*", "nb"], "acceptLanguage": "*,nb", "language": "nb" },
+    { "preference": null, "browser": ["nb_NO", "en"], "acceptLanguage": "nb_NO,en", "language": "nb" },
     { "preference": "xx", "browser": ["nb-NO"], "acceptLanguage": "nb-NO", "language": "nb" },
     { "preference": null, "browser": [], "acceptLanguage": "", "language": "en" }
   ]
