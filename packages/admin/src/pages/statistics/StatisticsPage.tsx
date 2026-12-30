@@ -5,6 +5,8 @@ import type { ReactNode } from "react";
 import { DocumentPage } from "../../components/DocumentPage.js";
 import { ListFiltersButton, ListPanel } from "../../components/ListPanel.js";
 import { SelectField } from "../../components/ui.js";
+import { useSite } from "../../app.js";
+import { siteLabelOf } from "../../model/site.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
 import { DAYS, DEFAULT_DAYS, type Days } from "../../model/statistics.js";
@@ -29,12 +31,22 @@ export interface StatisticsFilters {
 
 /** `filters` is left out by the page that is always about the last 28 days (To do). */
 export function StatisticsPage({ title, lede, filters, problem, children }: { title: string; lede?: ReactNode; filters?: StatisticsFilters; problem?: unknown; children: ReactNode }) {
-  const { t } = useI18n();
-  const { collecting } = useStatisticsSite();
+  const { t, lang } = useI18n();
+  const { sites } = useSite();
+  const { site, collecting } = useStatisticsSite();
   const active = filters ? (filters.active ?? 0) + (filters.days === DEFAULT_DAYS ? 0 : 1) : 0;
+  // What the numbers are for: the filters that say it aren't always in sight.
+  const about = filters ? (
+    <>
+      <span data-testid="stats-about">{[...(site ? [siteLabelOf(sites, site, lang)] : []), site ? t(DAY_LABELS[filters.days]).toLocaleLowerCase(lang) : t(DAY_LABELS[filters.days])].join(", ")}</span>
+      {lede ? <>. {lede}</> : null}
+    </>
+  ) : (
+    lede
+  );
   return (
     // To do is the section's own first page: the section's step leads there from the others.
-    <DocumentPage title={title} trail={[{ label: t("nav.statistics"), to: filters ? "/statistics" : undefined }]} lede={lede} tools={filters ? <ListFiltersButton active={active} search={false} /> : null} problem={problem}>
+    <DocumentPage title={title} trail={[{ label: t("nav.statistics"), to: filters ? "/statistics" : undefined }]} lede={about} tools={filters ? <ListFiltersButton active={active} search={false} /> : null} problem={problem}>
       {filters ? (
         <ListPanel name={title} active={active} onClear={filters.onClear} count={filters.count ?? null}>
           {filters.children}

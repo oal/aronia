@@ -291,8 +291,10 @@ describe("Pages", () => {
     expect(panel.getByRole("heading", { name: "Pages" })).toBeTruthy();
     await waitFor(() => expect(panel.getByTestId("list-count").textContent).toBe("2 in the list"));
     expect(within(screen.getByRole("main")).queryByRole("radio")).toBeNull();
+    expect(screen.getByTestId("stats-about").textContent).toMatch(/^.+, last 7 days$/);
     fireEvent.click(panel.getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(router.state.location.search).toEqual({ sort: "fetches" }));
+    expect(screen.getByTestId("stats-about").textContent).toMatch(/, last 28 days$/);
   });
 
   it("is a step under Statistics, which leads back to To do", async () => {

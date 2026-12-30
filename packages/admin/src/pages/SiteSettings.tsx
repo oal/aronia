@@ -33,7 +33,7 @@ export function SiteSettings() {
         const noPreview = (perLocale ? site.locales : [null]).filter((locale) => previewTemplateOf(site, locale) === null);
         return (
           <DocumentPart key={site.id} id={`site-${site.id}-heading`} title={siteLabel(site, lang)}>
-            <dl className="facts">
+            <dl className="facts site-facts">
               <div>
                 <dt>{t("settings.sites.id")}</dt>
                 <dd className="mono">{site.id}</dd>

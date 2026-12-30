@@ -447,7 +447,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 
 ### A document (`DocumentPage`)
 - People, Statistics, System, the person's settings and the schema plan: the section's tabs (`DocumentSection`), then one `h1` with its state as a badge beside it, a lede in
-  `--text-2`, and the parts as cards (`DocumentPart`, an `h2` in each, with its state and its own buttons on that row) or a table card, never a card in a card, `--space-5` apart. Tabs and page are at most `--document-width` (960 px).
+  `--text-2`, and the parts as cards (`DocumentPart`, an `h2` in each, with its state and its own buttons on that row) or a table card, never a card in a card, `--space-5` apart. A name that leads to its page is a link in `--accent`, underlined. Tabs and page are at most `--document-width` (960 px).
 - The main action is a `BarAction` in the bar. Buttons on the page are secondary, and danger ones come last.
 - `Read` shows what loads, failed or is there; `EmptyDocument` and `NoAccess` say why there is nothing, in a card with an icon.
 
@@ -460,24 +460,22 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   empty picture place, the globe is alone. The full sentence is the globe's title. No "Optional".
 - **Focus:** violet border, a 2 px violet outline and a 4 px `--accent-soft` halo. Focus never changes what takes room:
   a message or hint that shows on focus or on leaving a field has its room beforehand (the rich text's `.rt-hint` at
-  `opacity: 0`, the slug's `.field-local-error-held`), or something pressed below moves before it is released.
+  `opacity: 0`, the slug's `.field-local-error-held`).
 - **Reached field** (from the preview or Go to field, `.form-field[data-target]`): a 3 px `--accent` edge in the
   panel's gutter and a 7 % `--accent` wash across the field to the panel's edges (to a list item's edges inside one),
   until focus or a click leaves it. A group editor's group takes the focus, without a ring of its own. A list item reached
   for a problem of its own (`.item-card[data-target]`) has the edge on its card, and its toggle takes the focus.
 - **Edited on the page** (M17-C, `.form-field[data-on-page]`): the reached field's edge and wash while the preview's page
   edits the field in place, and `.field-on-page` beside the label (the preview icon and "Being edited on the page" in
-  `--accent`, `--text-xs`, medium); gone when the edit ends.
+  `--accent`, `--text-xs`, medium).
 - **A list item's own problem** (a component of a type its list doesn't take): the core's words under the card's head
   (`FieldProblems`, `.field-problems`), in sight while the card is collapsed, the card's border in `--danger`
-  (`.item-card-invalid`), and the toggle described by it. Over the page, where an item's fields have no card, it is above them.
+  (`.item-card-invalid`), and the toggle described by it.
 - **Error:** red border and halo, the message under it (`FieldError`). **Disabled:** `--surface-2`, `--text-3`.
 - **Rows render when their own value or shared state changes:** `FieldRow` and list items compare their value, place and
   `sameFormShared` before rendering, so a key press never repaints the whole form. An editor that reads another field's
   value subscribes with `useFormValueAt` (the slug reads its title, the blob editor reads its alt text). A folded list
-  item stays mounted, hidden, so half-typed text, uploads and nested folds survive; its memoised rows don't render while
-  typing elsewhere, and a reveal from the preview, Problems or the field path still opens it. An answered save replaces
-  the draft's values, so every row renders once then.
+  item stays mounted, hidden, so half-typed text, uploads and nested folds survive.
 
 ### Notices
 - A tinted box in its tone (success, warning, danger, info) with a 3 px edge; words stay in ink, the title takes the
@@ -497,7 +495,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 ### The working-in switch (signature)
 - "Edits go to **{layer}**" in the bar, 40 px, 6 px. Shared draft: a `--bar-line` edge. A changeset: `--bar-cs-soft` with a
   `--bar-cs` edge, an agent's changeset with the spark. Closed: `--bar-attn-soft` with the alert icon. Its menu opens upwards. Its words are its
-  accessible description.
+  accessible description. A document has no switch and no teal edge (`data-plain`): what is changed there is changed at once.
 
 ### Popovers, menus and dialogs
 - White, 10 px, `--shadow-lg`; items 36 px with 4 px corners, focused on `--hover`, a violet outline when focus is
@@ -518,7 +516,8 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 - **A link handed to you** (`HandedLink`, People's invitation and recovery links): shown once in the dialog that made
   it, in place of its form. The URL in a read-only `.input` (mono, `--text-sm`; focusing selects it) beside a secondary
   Copy button that turns to Copied with a check; a status line under it says Copied, or that the field is selected to
-  copy by hand when the clipboard refuses.
+  copy by hand when the clipboard refuses. Then until when it works, and a warning notice that whoever opens it signs in
+  as the person. The dialog's only action is then Done.
 - **A secret shown once** (`SecretDialog`, a new webhook's signing secret): `HandedLink`'s field, Copy and status line,
   with one action, "I have copied it".
 - **The System section's dialogs** (`SystemDialog` in `pages/system/Webhooks.tsx`): the People dialogs' frame; a

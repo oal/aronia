@@ -28,6 +28,8 @@ export type PagePath =
 export interface Crumb {
   label: string;
   to?: PagePath | undefined;
+  /** The filters the page is gone back to with. */
+  search?: Readonly<Record<string, unknown>> | undefined;
 }
 
 /** The bar's places for a page: its modes after the address, its save state beside where edits go, and its main action at the end. */
@@ -82,13 +84,15 @@ export interface ShellControls {
   setStagedTitle: (title: string | null) => void;
   /** The page's breadcrumbs (null: the section's name). */
   setCrumbs: (crumbs: readonly Crumb[] | null) => void;
+  /** The page has nothing that goes to a draft (a DocumentPage): the bar doesn't say where edits go. */
+  setPlain: (plain: boolean) => void;
   slots: Slots;
   panel: PagePanel;
   /** Finds these words everywhere: Find takes them, with the focus. */
   findText: (text: string) => void;
 }
 
-export const ShellContext = createContext<ShellControls>({ barSize: "wide", setStaged: () => {}, setStagedTitle: () => {}, setCrumbs: () => {}, slots: NO_SLOTS, panel: NO_PANEL, findText: () => {} });
+export const ShellContext = createContext<ShellControls>({ barSize: "wide", setStaged: () => {}, setStagedTitle: () => {}, setCrumbs: () => {}, setPlain: () => {}, slots: NO_SLOTS, panel: NO_PANEL, findText: () => {} });
 
 /** The entry on the stage, and apart from it its title, which changes with every keystroke: only what shows it is drawn again. */
 export const StagedContext = createContext<Staged | null>(null);

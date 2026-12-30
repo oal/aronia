@@ -44,7 +44,9 @@ describe("the System section", () => {
     cleanup();
     renderAt("/system/jobs/versions.prune", fakeHost(systemHost()));
     await screen.findByTestId("run-list");
-    expect(within(document.querySelector<HTMLElement>(".bar")!).getByTestId("job-run")).toBeTruthy();
+    // It removes data.
+    expect(within(document.querySelector<HTMLElement>(".bar")!).getByTestId("job-run").className).toContain("button-danger");
+    expect(screen.queryByTestId("working-in")).toBeNull();
   });
 
   it("has the sites, for everybody, and their address from before", async () => {

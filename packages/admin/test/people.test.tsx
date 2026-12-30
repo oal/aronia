@@ -179,6 +179,25 @@ describe("People", () => {
     expect(await screen.findByTestId("people-list")).toBeTruthy();
   });
 
+  it("goes back to the list with its search and state", async () => {
+    renderAt("/admin/people?q=per&state=active", peopleHost());
+    fireEvent.click(await screen.findByRole("link", { name: "Per Hansen" }));
+    await screen.findByRole("heading", { level: 1, name: /Per Hansen/ });
+    expect(within(screen.getByTestId("breadcrumbs")).getByRole("link", { name: "People" }).getAttribute("href")).toBe("/admin/people?q=per&state=active");
+  });
+
+  it("doesn't say where edits go, and the tab's request is there again on the next page with content", async () => {
+    sessionStorage.setItem("aronia:working-in", "cs_1");
+    const writer = accessOf({ operations: [...(accessOf()["operations"] as string[]), ...PEOPLE_OPS, "entries.update"], permissions: ["users.manage"] });
+    renderAt("/admin/people", peopleHost((call) => (call.path === `${BASE}/changesets/cs_1` ? { status: 200, body: { id: "cs_1", title: "Spring", state: "open", kind: "user", entries: [] } } : undefined), writer));
+    await screen.findByTestId("people-list");
+    expect(screen.queryByTestId("working-in")).toBeNull();
+    expect(document.querySelector(".app")?.getAttribute("data-layer")).toBe("shared");
+    fireEvent.click(screen.getByRole("tab", { name: /^Today/ }));
+    fireEvent.click(await screen.findByRole("link", { name: /requests/i }));
+    expect((await screen.findByTestId("working-in")).dataset["changeset"]).toBe("cs_1");
+  });
+
   it("offers what fits the person's state and the permissions held", async () => {
     const { personActions } = await import("../src/pages/People.js");
     const access = accessOf({ operations: PEOPLE_OPS, permissions: ["users.manage"] }) as never;
@@ -191,8 +210,9 @@ describe("People", () => {
 
   it("says that somebody isn't here, with nothing to try again", async () => {
     renderAt("/admin/people/nobody%40example.com", fakeHost(libraryPeople()));
-    expect(await screen.findByRole("alert")).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 1, name: "nobody@example.com" })).toBeTruthy();
+    expect((await screen.findByTestId("document-empty")).textContent).toContain("There is no such person here");
+    expect(document.body.textContent).not.toContain("users.list");
+    expect(screen.getByRole("heading", { level: 1, name: "Person" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
@@ -220,6 +240,7 @@ describe("People", () => {
     renderAt("/admin/people", alone);
     expect(await screen.findByRole("heading", { level: 1, name: "Connected apps" })).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "People sections" })).toBeNull();
+    expect(within(screen.getByTestId("breadcrumbs")).queryByRole("link")).toBeNull();
     expect(alone.calls.some((c) => c.path.startsWith(`${BASE}/users`))).toBe(false);
     cleanup();
     renderAt("/admin/people/connections", peopleHost(undefined, accessOf({ permissions: ["users.manage"] })));
@@ -361,6 +382,8 @@ describe("People", () => {
     fireEvent.click(within(dialog).getByTestId("disable-confirm"));
     await waitFor(() => expect(fake.calls.find((c) => c.method === "POST" && c.path.endsWith("/disable"))?.confirmToken).toBe("ct_disable"));
     expect((await screen.findByTestId("document-said")).textContent).toBe("Per Hansen is disabled.");
+    // The button that was pressed is gone.
+    await waitFor(() => expect(document.activeElement?.tagName).toBe("H1"));
   });
 
   it("deletes with the dry run's token, and resends or revokes a pending invitation", async () => {

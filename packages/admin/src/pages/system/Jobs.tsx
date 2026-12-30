@@ -358,7 +358,7 @@ export function JobPage({ name }: { name: string }) {
       trail={trail}
       mark={j?.destructive ? <Badge tone="danger">{t("jobs.destructive")}</Badge> : null}
       lede={j?.description}
-      action={j ? <BarAction icon="play" label={t("jobs.runNow")} onPress={() => setRunning(true)} testId="job-run" /> : null}
+      action={j ? <BarAction icon="play" danger={j.destructive} label={t("jobs.runNow")} onPress={() => setRunning(true)} testId="job-run" /> : null}
     >
       {queued ? <QueuedNotice run={queued} resumed={false} /> : null}
       <Read query={job}>{({ job: j, runs }) => <JobFacts job={j} runs={runs} />}</Read>

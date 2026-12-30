@@ -1709,27 +1709,12 @@ html:has(.bar) {
   font-size: var(--text-md);
   font-weight: var(--weight-semibold);
 }
-.section-subtitle {
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-}
 .section-text {
   color: var(--text-2);
 }
 .section-head {
   display: grid;
   gap: var(--space-1);
-}
-.section-head-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-3);
-}
-.section-count {
-  color: var(--text-3);
-  font-size: var(--text-sm);
 }
 .buttons {
   display: flex;
@@ -2594,9 +2579,6 @@ table.list tbody tr:hover td {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
-.changes > .section-head-row {
-  margin-bottom: 0;
-}
 .entry {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -3091,8 +3073,17 @@ table.list tbody tr:hover td {
   > .notice {
     margin: 0;
   }
+  /* An email address or an address on the web is one long word. */
+  h1,
+  .page-lede {
+    overflow-wrap: anywhere;
+  }
   h1 .badge {
     vertical-align: middle;
+  }
+  a.cell-title {
+    color: var(--accent);
+    text-decoration: underline;
   }
   [role="status"] > .notice {
     margin: var(--space-5) 0 0;
@@ -3232,6 +3223,10 @@ table.list tbody tr:hover td {
 .facts dd {
   margin: 0;
 }
+/* Hosts and preview addresses are long words. */
+.site-facts dd {
+  overflow-wrap: anywhere;
+}
 /* A list of like things (your passkeys): one panel, its rows apart by hairlines, never cards in a stack. */
 .cards {
   list-style: none;
@@ -3353,6 +3348,21 @@ table.list tbody tr:hover td {
     grid-area: layer;
     align-self: start;
     gap: 4px;
+  }
+  /* A page where nothing goes to a draft: its name alone, in the middle. */
+  &[data-plain] .bar-layer {
+    display: none;
+  }
+  &[data-plain] .crumbs {
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+  &[data-plain] .crumb-link {
+    min-height: 44px;
+    translate: 0;
+  }
+  &[data-plain] .crumb-link::after {
+    inset: 0 -8px;
   }
   .bar-save:has(.review-open) {
     min-width: 0;
