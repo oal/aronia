@@ -7,7 +7,8 @@
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { isAroniaError, type JsonValue } from "@aronia-cms/client";
 import { isObject, type JsonObject } from "../model/diff.js";
-import type { ActorLike } from "../model/review.js";
+import { isTransient, neverPublished, whereIs } from "../model/onlyIn.js";
+import { sameId, type ActorLike } from "../model/review.js";
 import {
   applyAsPatch,
   applyChanges,
@@ -93,6 +94,9 @@ function isEmpty(value: JsonValue | undefined): boolean {
 /** The reasons a refusal has when the changeset takes no more of the entry's edits: it closed, or the entry was taken out of it. */
 export const CLOSED_REASONS: readonly (string | null)[] = ["changesetNotOpen", "takenOut", "changesetSent"];
 
+/** The reason of a refusal where the layer has nothing of the entry any more, and another has (`foundIn`). */
+export const ELSEWHERE = "elsewhere";
+
 /** Where the form reads and writes: the entry, its locale (null for a type without variants) and the layer. */
 export interface EditorTarget {
   entry: string;
@@ -164,12 +168,6 @@ function isConflict(error: unknown): boolean {
   return isAroniaError(error) && error.code === "conflict" && (error.reason === "fieldConflict" || error.reason === "revisionMismatch");
 }
 
-/** Failures worth trying again as they are (the connection, the host being unavailable or failing). */
-export function isTransient(error: unknown): boolean {
-  if (!isAroniaError(error)) return true;
-  return error.status === 0 || error.code === "unavailable" || error.code === "internal" || error.code === "rate_limited";
-}
-
 function unescapePointer(segment: string): string {
   return segment.replace(/~1/g, "/").replace(/~0/g, "~");
 }
@@ -214,6 +212,8 @@ export class EditorSession {
   private taken: string | null = null;
   /** The changeset couldn't be read, so nothing was written there: the text is on the screen only. */
   unread = false;
+  /** The layer that has the entry, once the form's own has nothing of it (`whereIs`): the form goes on there (`useCarryOn`). */
+  foundIn: { changeset: string | null } | null = null;
   readonly me: string | null;
   readonly lostNote: string | undefined;
   /** Choices whose other text couldn't be kept in the history, by path: chosen again, they go on without it. */
@@ -760,6 +760,19 @@ export class EditorSession {
       this.state = "saving";
       this.changed(null);
       const { changeset } = this.target;
+      // Written where nothing of the entry is left, it would be in two places.
+      let here = true;
+      try {
+        // (Nothing to ask of a published one: it goes out at once, as the tab may be closing.)
+        if (neverPublished(this)) here = await this.isHere(this);
+      } catch (error) {
+        this.failed(error);
+        return;
+      }
+      if (!here) {
+        this.buffer.refuse(new Set(), () => ({ code: "conflict", reason: ELSEWHERE, message: "" }));
+        continue;
+      }
       if (changeset !== null && this.takes !== undefined && this.taken !== changeset) {
         let takes: boolean;
         try {
@@ -811,7 +824,8 @@ export class EditorSession {
         // someone else removed): read it again and rebase, as for a conflict. Otherwise what it names is held.
         let now: Entry | null = null;
         try {
-          now = await this.read();
+          now = await this.readHere();
+          if (now === null) continue;
         } catch (readError) {
           if (isTransient(readError)) {
             this.failed(readError);
@@ -920,6 +934,7 @@ export class EditorSession {
     while (this.running) await this.running;
     this.target = { ...this.target, changeset };
     this.unread = false;
+    this.foundIn = null;
     this.sys = now.sys;
     this.markers = readMarkers(now.sys.conflicts);
     this.warnings = [];
@@ -945,13 +960,15 @@ export class EditorSession {
 
   /** Reads the draft again after a conflict; what still applies goes again, the rest is shown on its field. */
   private async settle(): Promise<boolean> {
-    let now: Entry;
+    let now: Entry | null;
     try {
-      now = await this.read();
+      now = await this.readHere();
     } catch (error) {
       this.failed(error);
       return false;
     }
+    // (The next round holds what is typed.)
+    if (now === null) return true;
     this.noteConflicts(this.rebasedOn(now));
     this.sys = now.sys;
     return true;
@@ -994,6 +1011,28 @@ export class EditorSession {
     return this.api.call("entries.get", { entry: this.target.entry, locale: this.target.locale, changeset: this.target.changeset });
   }
 
+  /**
+   * Whether the form's layer has the entry, by what was read of it there. Where another has it, the form is told to go there
+   * and nothing is taken from here: an empty stand-in is no draft, neither to show nor to write in.
+   */
+  private async isHere(read: Pick<Entry, "sys">): Promise<boolean> {
+    const { target } = this;
+    const at = await whereIs(this.api, target, read);
+    // The form went on elsewhere meanwhile: what was asked is about a layer it left.
+    if (this.target !== target) return false;
+    const here = sameId(at, target.changeset);
+    if (here && this.foundIn === null) return true;
+    this.foundIn = here ? null : { changeset: at };
+    this.changed(null);
+    return here;
+  }
+
+  /** The draft as it is now, or null where the form's layer has nothing of the entry. */
+  private async readHere(): Promise<Entry | null> {
+    const now = await this.read();
+    return (await this.isHere(now)) ? now : null;
+  }
+
   /** Who last saved each of these fields in this layer, from the entry's events (newest first). */
   private async whoChanged(fields: readonly string[]): Promise<Map<string, ActorLike>> {
     const out = new Map<string, ActorLike>();
@@ -1032,7 +1071,8 @@ export class EditorSession {
   /** Reads the draft again now (as `refreshed`); one that can't be read is left to the next time. */
   async reread(): Promise<void> {
     try {
-      this.refreshed(await this.read());
+      const now = await this.readHere();
+      if (now !== null) this.refreshed(now);
     } catch {
       // Read again later.
     }
@@ -1054,7 +1094,8 @@ export class EditorSession {
     try {
       const result = await write(this.buffer.revision);
       try {
-        this.refreshed(await this.read());
+        const now = await this.readHere();
+        if (now !== null) this.refreshed(now);
       } catch {
         // Not read now: the next refresh brings it (and an answer older than the form's is ignored).
       }

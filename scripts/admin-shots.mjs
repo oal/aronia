@@ -9349,6 +9349,45 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await asDev("POST", `changesets/${down}/unschedule`, {});
   for (const id of [request, winter, down]) await asDev("POST", `changesets/${id}/abandon`, {});
   ok("a page open while its changeset is sent goes on in the shared draft with what is typed, and one that will be taken down says when");
+  // A page that was never on the site is open in the shared draft while it moves into a request: the form goes along, with what is typed.
+  const newPage = async (slug, heading, layer = {}) =>
+    (await asDev("POST", "entries", { type: "landingPage", site: "main", locale: "en", parent: front, fields: { slug, heading, summary: "Bring them on a Tuesday." }, ...layer })).entry.id;
+  const repairs = await newPage("boot-repairs", "We mend boots");
+  const mending = (await asDev("POST", "changesets", { title: "Mending week" })).id;
+  await i.goto(`${host}/admin/entries/${repairs}?locale=en&mode=edit`);
+  await openDrawer(i);
+  await typing.waitFor({ timeout: 15_000 });
+  await asDev("POST", `changesets/${mending}/entries`, { entry: repairs, move: true });
+  await asDev("POST", `changesets/${mending}/request-review`, {});
+  await typing.fill("Bring them on a Wednesday.");
+  await seen(carried.filter({ hasText: "This page was moved to “Mending week”" }), "nothing says that the page moved into the request");
+  if ((await typing.inputValue()) !== "Bring them on a Wednesday.") fail("the text is gone from the field after the page moved");
+  if ((await i.locator('[data-path="heading"] :is(input, textarea)').first().inputValue()) !== "We mend boots") fail("the page that moved is empty");
+  if ((await summaryOf(repairs, `&changeset=${mending}`)) !== "Bring them on a Wednesday.") fail("what she typed isn't in the request the page moved into");
+  if ((await summaryOf(repairs)) !== null) fail("what she typed went to what is left of the page in the shared draft");
+  if ((await worksIn()) !== mending) fail("the tab didn't follow the page into the request");
+  await check(i, ingrid.errors, "a page that moved into a request while it was open", { strict: true });
+  await shoot(i, "moved-while-open-en-light-desktop");
+  // Opened while the tab works in another changeset, such a page opens where it is: moved there, made there, or only in the shared draft.
+  const other = (await asDev("POST", "changesets", { title: "Plans for the spring" })).id;
+  const workshop = await newPage("boot-workshop", "Learn to mend boots", { changeset: mending });
+  const polish = await newPage("boot-polish", "Polish your boots");
+  for (const [id, heading, layer, says] of [
+    [repairs, "We mend boots", mending, "This page is only in “Mending week”"],
+    [workshop, "Learn to mend boots", mending, "This page is only in “Mending week”"],
+    [polish, "Polish your boots", null, "This page is only in the shared draft"],
+  ]) {
+    await i.goto(`${host}/admin/entries/${id}?locale=en&mode=edit&changeset=${other}`);
+    await seen(carried.filter({ hasText: says }), `nothing says that ${heading} opened where it is`);
+    await openDrawer(i);
+    await until(`${heading} is empty`, async () => (await i.locator('[data-path="heading"] :is(input, textarea)').first().inputValue()) === heading);
+    if ((await worksIn()) !== layer) fail(`the tab isn't where ${heading} is`);
+    if (id === repairs) await shoot(i, "only-in-another-en-light-desktop");
+  }
+  await check(i, ingrid.errors, "pages that only another layer has", { strict: true });
+  if ((await asDev("GET", `changesets/${other}`)).entries.length > 0) fail("a page joined a changeset by being opened from it");
+  for (const id of [mending, other]) await asDev("POST", `changesets/${id}/abandon`, {});
+  ok("a page that moves into a request while it is open is followed there with what is typed, and one only another layer has opens there");
   ok("after asking for approval she is outside the request; pages she opens and writes on don't join it, and the page that waits says so and leads back in");
 
   // 6. Anna approves and publishes: the way to the page on the site, there and in the entry's menu.

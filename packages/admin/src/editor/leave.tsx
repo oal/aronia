@@ -21,7 +21,7 @@ import { actorName } from "../model/review.js";
 import type { EditorMode, EditorSearch } from "./search.js";
 import type { FormSaving } from "./saving.js";
 import { useChoice } from "./useChoice.js";
-import type { ConflictView, EditorSession, EditorTarget } from "./session.js";
+import { ELSEWHERE, type ConflictView, type EditorSession, type EditorTarget } from "./session.js";
 
 /** An open form, as the leave check names what isn't saved in it. */
 export interface OpenForm {
@@ -30,12 +30,12 @@ export interface OpenForm {
   type: TypeDef;
 }
 
-/** How long to wait for text to be on its way to the shared draft, before the person is asked about it. */
+/** How long to wait for text to be on its way to another layer, before the person is asked about it. */
 const GOES_ON_MS = 10_000;
 
-/** Waits for text its changeset didn't take, as it was sent for approval, to be saved in the shared draft (`useCarryOn`). */
+/** Waits for text its layer didn't take, as the changeset was sent for approval or the entry is in another, to be saved where the form goes on (`useCarryOn`). */
 async function wentOn(session: EditorSession): Promise<void> {
-  const refused = () => session.heldAt().some((h) => h.refusal.reason === "changesetSent");
+  const refused = () => session.heldAt().some((h) => h.refusal.reason === "changesetSent" || h.refusal.reason === ELSEWHERE);
   if (!refused()) return;
   await new Promise<void>((resolve) => {
     const done = () => {

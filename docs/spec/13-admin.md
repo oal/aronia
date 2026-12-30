@@ -172,7 +172,7 @@ The core refuses the rest.
 The choice is per tab, and is forgotten when the person signs out. An entry's address carries it (`?changeset=`):
 
 - An entry opened while the tab works in a changeset opens there, and a link into one makes the tab work in it.
-- **Switching asks the open form first**, as leaving the page does: it writes what is typed, and asks when something still isn't saved.
+- **Switching asks the open form first**, as leaving the page does.
 
 **The frame says which it is**: the switch and the bar's edge have the changeset colour, and screen readers get the words. A person who may only
 read can only go back to the shared draft.
@@ -186,13 +186,14 @@ read can only go back to the shared draft.
   before the first write: once it is sent, the text goes to the shared draft ([Saving](#saving)), and while it can't be read, nothing is written.
   Adding an entry takes a choice: the switch, or **Add to changeset**.
 - **New content goes to the shared draft too**, unless its parent or original is only in the changeset. The dialog says so.
-- **An entry that only a changeset has opens there.**
+- **A never published entry opens, and is written, only in the layer that has it.** When it moves to another, the open form follows with
+  what is typed, and says so.
 - **In the shared draft, an entry says that changes of its wait or go live later**, or when it is taken down.
-- When the admin starts in a changeset, or follows an address into one, it reads the changeset first. A published or abandoned one isn't
-  taken up: the tab goes to the shared draft and a line says so once.
+- When the admin starts in a changeset, or follows an address into one, it reads the changeset first. From a finished
+  one the tab goes to the shared draft, and a line says so once.
 
-**An entry that exists only as a shared draft** is marked **Shared draft only** in a changeset's view, with **Add to changeset**. Choosing it
-in a picker adds it first, so that the reference publishes too.
+**An entry that exists only as a shared draft** is marked **Shared draft only** in a changeset's view, with **Add to changeset**. A picker adds
+it first, so that the reference publishes too.
 
 ## The entry editor
 
@@ -498,12 +499,12 @@ Who may read an entry ([09](09-security.md#visibility-m20)) is in the drawer's D
 
 - **It shows** the entry's own visibility, what it inherits and from which page, the type's minimum, and who reads it in the end.
 - **Changing it** is a dry run of `entries.setVisibility`. Narrowing applies at once. Widening asks first, naming how many pages become readable to
-  whom. Without `content.visibility` it is read-only.
+  whom. It asks again if the layer changes meanwhile. Without `content.visibility` it is read-only.
 - **In the shared draft, a change to a live entry is on the site at once**, and the panel says so. In a changeset it is a change like a move.
 - **The tree and the library** mark what is restricted. A field with `[Visibility]` says who reads it beside its label.
 - **A review** shows a change of visibility as a change of its own, and highlights widening ("Makes 14 pages readable by everyone"). It also shows a move
   under a page that other readers read.
-- A preview shows every visibility. Previewing as a visitor in a given group comes later.
+- A preview shows every visibility.
 
 ## Edit leases
 

@@ -9,7 +9,7 @@ import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { FormModel, TypeDef } from "../model/form.js";
 import { siteLabelOf } from "../model/site.js";
-import type { CameFrom } from "../model/keptText.js";
+import type { CameFrom, ClosedBy } from "../model/keptText.js";
 import { holderName, type LeaseState } from "./lease.js";
 import { UnsavedNotice } from "./leave.js";
 import { MarkersNotice } from "./markers.js";
@@ -97,23 +97,28 @@ export function StripNotices({
   );
 }
 
-/** Text that went on in the shared draft, as its changeset closed before it was saved. */
+/** Text that went on in another layer, as its changeset closed before it was saved or the entry moved, or an entry that opened in the only layer that has it. */
 export interface Carried {
   from: CameFrom;
   fresh: boolean;
 }
 
+/** What each says once nothing waits to be saved, where it isn't the shared draft the words are in. */
+const SAYS: { readonly [by in ClosedBy]?: "carried.goesOn" | "carried.awayText" | "carried.goesThere" } = { moved: "carried.goesOn", movedOut: "carried.goesOn", movedAway: "carried.awayText", only: "carried.goesThere", onlyShared: "carried.goesThere" };
+
 /** What happened to the changeset the person wrote in, and where their last words are: saved, or still waiting. */
 export function CarriedNotice({ from, fresh, saved, onClose }: { from: CameFrom; fresh: boolean; saved: boolean; onClose: () => void }) {
   const { t } = useI18n();
+  // An entry that opened in another layer brought no words with it.
+  const settled = saved || from.by === "only" || from.by === "onlyShared";
   return (
-    <div className="editor-note" role="status" data-testid="editor-carried" data-saved={saved}>
-      <Icon name={saved ? "changesets" : "alert"} />
+    <div className="editor-note" role="status" data-testid="editor-carried" data-saved={settled}>
+      <Icon name={settled ? "changesets" : "alert"} />
       <p className="editor-note-text">
         <strong className="editor-note-title">{t(`carried.${from.by}`, { title: from.title ?? t("working.aChangeset") })}</strong>
-        <span>{t(!saved ? "carried.unsaved" : fresh ? "carried.newDraft" : "carried.draft")}</span>
+        <span>{t(!settled ? "carried.unsaved" : SAYS[from.by] ?? (fresh ? "carried.newDraft" : "carried.draft"))}</span>
       </p>
-      {saved ? (
+      {settled ? (
         <Button size="sm" variant="quiet" onPress={onClose}>
           {t("common.close")}
         </Button>

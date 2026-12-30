@@ -147,6 +147,22 @@ export class FormSaving {
     );
   }
 
+  /** The pictures described here that are in another layer than their form's go on there. */
+  async followPictures(): Promise<void> {
+    await Promise.all(
+      this.pictureForms.map(async ({ session }) => {
+        if (session.foundIn === null) return;
+        const { entry, locale } = session.target;
+        const { changeset } = session.foundIn;
+        try {
+          await session.moveTo(changeset, await this.api.call("entries.get", { entry, locale, changeset }));
+        } catch {
+          // Tried again when it is read again.
+        }
+      }),
+    );
+  }
+
   /** Takes no more text: another form of the same entry comes in its place. */
   handOver(): void {
     for (const s of this.sessions) s.setReadOnly(true);

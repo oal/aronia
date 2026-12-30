@@ -1,8 +1,9 @@
 // Where edits go once approval is asked for (docs/spec/13-admin.md#where-edits-go): the person is back in the shared draft, a
 // page that wasn't sent never joins what was by being opened and typed in, and a page whose changes wait or are scheduled says so.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkingInSwitch } from "../src/components/WorkingIn.js";
+import { REFRESH_MS } from "../src/editor/session.js";
 import { readForm } from "../src/model/form.js";
 import { readText } from "../src/model/keptText.js";
 import { readRecent, rememberRecent } from "../src/model/recent.js";
@@ -13,6 +14,7 @@ import { ADMIN_CLIENT, accessOf, axeViolations, fakeHost, renderAt, type Call, t
 
 const BASE = "/api/authoring/v1";
 const SENT = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e10";
+const OTHER = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e11";
 const INSIDE = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01";
 const OUTSIDE = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e02";
 const COPY = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e03";
@@ -31,14 +33,18 @@ interface Options {
   created?: boolean;
   /** It was moved there as approval was asked for: not marked as made there, with an empty shared draft left behind. */
   moved?: boolean;
+  /** Only the shared draft has it, never published. */
+  onlyShared?: boolean;
+  /** The person may not read the request. */
+  closed?: boolean;
   /** What the request records about the page without a draft of it. */
   change?: string;
   /** The languages the page has drafts in there. */
   drafts?: (string | null)[];
 }
 
-function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, change, drafts = change ? [] : [null] }: Options = {}) {
-  const now = { fails: false, state, returned, entries: [INSIDE], asked: state !== "open" || returned };
+function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, onlyShared = false, closed = false, change, drafts = change ? [] : [null] }: Options = {}) {
+  const now = { fails: false, state, returned, entries: onlyShared ? [] : [INSIDE], asked: state !== "open" || returned, moved, onlyShared, live };
   const me: Json = { kind: "user", id: "ola@example.com", client: ADMIN_CLIENT, name: "Ola Nordmann" };
   const kari: Json = { kind: "user", id: "kari@example.com", client: ADMIN_CLIENT, name: "Kari Nordmann" };
   const view = (): Json => ({
@@ -49,12 +55,22 @@ function host({ state = "in_review", returned = false, live = true, may = operat
   });
   const saved: { entry: string; layer: string | null }[] = [];
   const texts = new Map<string, string>();
+  /** Whether only another layer has the entry: this one answers with an empty stand-in, or not at all. */
+  const nothingIn = (id: string, layer: string | null) => id === INSIDE && (created || now.moved ? layer !== SENT : now.onlyShared && layer !== null);
+  /** Somebody asks for approval of a page that was never on the site, which moves its text into the request. */
+  const moveIn = () => {
+    texts.set(`${INSIDE}|${SENT}`, texts.get(`${INSIDE}|null`) ?? NAMES[INSIDE]!);
+    texts.delete(`${INSIDE}|null`);
+    Object.assign(now, { moved: true, onlyShared: false, entries: [INSIDE], state: "in_review", asked: true });
+  };
+  const other = (): Json => ({ ...(view() as { [key: string]: Json }), id: OTHER, title: "Winter news", state: "open", publishAt: null, reviewRequestedAt: null, entries: [], review: null });
+  const missing = (reason: string) => ({ status: 404, body: { status: 404, code: "not_found", reason, title: "Not found.", detail: "There is nothing there." } });
   const entry = (id: string, layer: string | null): Json => {
-    const nothing = (created || moved) && layer === null && id === INSIDE;
+    const nothing = nothingIn(id, layer);
     return {
     id, type: "note", locale: null,
-    sys: { site: "main", version: null, revision: 2, status: layer === null && live ? "published" : "changed", title: nothing ? null : (NAMES[id] ?? "New"), url: null, locales: [], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: live ? "2026-11-01T08:00:00Z" : null, firstPublishedAt: null, parent: null, leases: [] },
-    fields: nothing ? {} : { heading: texts.get(`${id}|${layer}`) ?? NAMES[id] ?? "New" },
+    sys: { site: "main", version: null, revision: now.moved && layer === null ? 3 : 2, status: layer === null && live ? "published" : "changed", title: nothing ? null : (NAMES[id] ?? "New"), url: null, locales: [], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: live ? "2026-11-01T08:00:00Z" : null, firstPublishedAt: null, parent: null, leases: [] },
+    fields: nothing ? { heading: null } : { heading: texts.get(`${id}|${layer}`) ?? NAMES[id] ?? "New" },
     };
   };
   const made: { path: string; changeset: string | null; parent: string | null }[] = [];
@@ -63,6 +79,8 @@ function host({ state = "in_review", returned = false, live = true, may = operat
     const path = url.pathname.slice(BASE.length);
     if (path === "/access") return { status: 200, body: accessOf({ operations: may, approve: false, publishDirectly: false }) };
     if (path === "/schema") return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (path === `/changesets/${OTHER}`) return { status: 200, body: other() };
+    if (path.startsWith(`/changesets/${SENT}`) && closed) return missing("changeset");
     if (path === `/changesets/${SENT}/request-review`) {
       Object.assign(now, { state: "in_review", returned: false, asked: true });
       return { status: 200, body: view() };
@@ -81,14 +99,17 @@ function host({ state = "in_review", returned = false, live = true, may = operat
     }
     const [, id = "", rest = ""] = /^\/entries\/([^/]+)(?:\/(.*))?$/.exec(path) ?? [];
     if (id === "" || NAMES[id] === undefined) return undefined;
+    if (rest === "events") return { status: 200, body: { items: created && id === INSIDE && !closed ? [{ id: "e1", type: "entry.created", changeset: SENT, actor: me, at: "2026-11-01T08:00:00Z", payload: {} }] : [], next: null } };
+    if (created && id === INSIDE && (rest === "drafts" || (rest === "" && call.method === "GET" && nothingIn(id, url.searchParams.get("changeset"))))) return missing("entry");
     if (rest === "drafts") {
       const open = now.entries.includes(id) && now.state !== "published";
-      return { status: 200, body: { entry: id, items: [...(moved ? [{ changeset: null, locale: null, revision: 3, changedFields: [], conflicts: 0, updatedBy: me, updatedAt: "2026-12-01T09:00:00Z" }] : []), ...(open ? drafts.map((locale) => ({ changeset: { id: SENT, title: "Summer news", kind: "standard", state: now.state, owner: me }, locale, revision: 2, changedFields: ["heading"], conflicts: 0, updatedBy: me, updatedAt: "2026-12-01T09:00:00Z" })) : [])] } };
+      return { status: 200, body: { entry: id, items: [...(id === INSIDE && (now.moved || now.onlyShared) ? [{ changeset: null, locale: null, revision: 3, changedFields: now.moved ? [] : ["heading"], conflicts: 0, updatedBy: me, updatedAt: "2026-12-01T09:00:00Z" }] : []), ...(open ? drafts.map((locale) => ({ changeset: { id: SENT, title: "Summer news", kind: "standard", state: now.state, owner: me }, locale, revision: 2, changedFields: ["heading"], conflicts: 0, updatedBy: me, updatedAt: "2026-12-01T09:00:00Z" })) : [])] } };
     }
     if (rest === "leases") return { status: 200, body: { entry: id, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
     if (rest !== "") return undefined;
     if (call.method === "PATCH") {
       const layer = (call.body as { changeset?: string }).changeset ?? null;
+      if (nothingIn(id, layer) && (call.body as { baseRevision: number }).baseRevision < 3) return { status: 409, body: { status: 409, code: "conflict", reason: "fieldConflict", title: "Changed since.", detail: "Someone changed it.", errors: [] } };
       saved.push({ entry: id, layer });
       texts.set(`${id}|${layer}`, (call.body as { set: { heading: string } }).set.heading);
       if (layer !== null && !now.entries.includes(id)) now.entries.push(id);
@@ -96,7 +117,7 @@ function host({ state = "in_review", returned = false, live = true, may = operat
     }
     return { status: 200, body: entry(id, url.searchParams.get("changeset")) };
   });
-  return { fake, now, saved, made };
+  return { fake, now, saved, made, moveIn };
 }
 
 const heading = () => screen.findByRole<HTMLInputElement>("textbox", { name: /Heading/ });
@@ -437,4 +458,126 @@ describe("what a page says of a request's other changes", () => {
     const note = await screen.findByTestId("sent-note");
     await waitFor(() => expect(note.textContent).toMatch(/Your changes to Opening hours in Norwegian.* are waiting for approval\. You asked for approval/));
   });
+});
+
+describe("a page whose text moves into a request while it is open in the shared draft", () => {
+  const openShared = async () => {
+    const all = host({ onlyShared: true, live: false, state: "open" });
+    const { router } = renderAt(`/admin/entries/${INSIDE}?mode=edit`, all.fake);
+    return { ...all, router, field: await heading() };
+  };
+  it("follows it there as the form reads it again, and says so", async () => {
+    const every = vi.spyOn(globalThis, "setInterval");
+    const { router, moveIn, saved, field } = await openShared();
+    moveIn();
+    // The form reads the draft again, as it does every 30 seconds.
+    for (const [read, ms] of every.mock.calls) if (ms === REFRESH_MS && typeof read === "function") read();
+    every.mockRestore();
+    const note = await screen.findByTestId("editor-carried", {}, { timeout: 5000 });
+    expect(note.textContent).toContain("This page was moved to “Summer news”");
+    await waitFor(() => expect(layerOf(router)).toBe(SENT));
+    expect(sessionStorage.getItem(KEY)).toBe(SENT);
+    expect(saved).toEqual([]);
+    expect(field.isConnected).toBe(true);
+    expect(field.value).toBe("Opening hours");
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("takes what is typed meanwhile along, in the same field, with nothing to choose", async () => {
+    const { router, moveIn, saved, field } = await openShared();
+    moveIn();
+    field.focus();
+    fireEvent.change(field, { target: { value: "Opening hours in May" } });
+    await waitFor(() => expect(saved).toEqual([{ entry: INSIDE, layer: SENT }]), { timeout: 5000 });
+    expect(screen.getByTestId("editor-carried").textContent).toContain("This page was moved to “Summer news”");
+    expect(field.isConnected).toBe(true);
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("Opening hours in May");
+    expect(screen.queryByText("Empty")).toBeNull();
+    await waitFor(() => expect(layerOf(router)).toBe(SENT));
+    expect((router.state.location.search as { mode?: string }).mode).toBe("edit");
+    expect(screen.queryByTestId("leave-dialog")).toBeNull();
+  });
+
+  it("writes nothing into what is left behind, also after an earlier save there", async () => {
+    const { moveIn, saved, field } = await openShared();
+    fireEvent.change(field, { target: { value: "Opening hours in May" } });
+    await waitFor(() => expect(saved).toEqual([{ entry: INSIDE, layer: null }]), { timeout: 5000 });
+    moveIn();
+    fireEvent.change(field, { target: { value: "Opening hours in June" } });
+    await waitFor(() => expect(saved).toEqual([{ entry: INSIDE, layer: null }, { entry: INSIDE, layer: SENT }]), { timeout: 5000 });
+    expect(field.value).toBe("Opening hours in June");
+  });
+
+  it("keeps the words on the screen, unsaved, where the person can't open the request", async () => {
+    const all = host({ onlyShared: true, live: false, state: "open", closed: true });
+    renderAt(`/admin/entries/${INSIDE}?mode=edit`, all.fake);
+    const field = await heading();
+    all.moveIn();
+    fireEvent.change(field, { target: { value: "Opening hours in May" } });
+    const note = await screen.findByTestId("editor-carried", {}, { timeout: 5000 });
+    expect(note.textContent).toContain("This page isn't available here any more");
+    expect(note.textContent).not.toContain("Summer news");
+    expect(field.value).toBe("Opening hours in May");
+    expect(all.saved).toEqual([]);
+  });
+});
+
+describe("a page that only another changeset has, opened while the tab works in one", () => {
+  it.each([{ created: true }, { moved: true }])("opens where it is, which the bar says, and never joins the one the tab was in (%o)", async (how) => {
+    sessionStorage.setItem(KEY, OTHER);
+    const { fake, saved } = host({ ...how, live: false });
+    const { router } = renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
+    const note = await screen.findByTestId("editor-carried", {}, { timeout: 5000 });
+    expect(note.textContent).toContain("This page is only in “Summer news”");
+    expect(layerOf(router)).toBe(SENT);
+    expect(sessionStorage.getItem(KEY)).toBe(SENT);
+    expect(screen.getByTestId("working-in").textContent).toContain("Summer news");
+    expect((await heading()).value).toBe("Opening hours");
+    expect(readRecent("ola@example.com").map((r) => [r.title, r.changeset])).toEqual([["Opening hours", SENT]]);
+    fireEvent.change(await heading(), { target: { value: "Opening hours in May" } });
+    await waitFor(() => expect(saved).toEqual([{ entry: INSIDE, layer: SENT }]), { timeout: 5000 });
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("opens in the shared draft where only that has it", async () => {
+    sessionStorage.setItem(KEY, OTHER);
+    const { fake, saved } = host({ onlyShared: true, live: false });
+    const { router } = renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
+    expect((await screen.findByTestId("editor-carried", {}, { timeout: 5000 })).textContent).toContain("This page is only in the shared draft");
+    expect(layerOf(router)).toBeUndefined();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    fireEvent.change(await heading(), { target: { value: "Opening hours in May" } });
+    await waitFor(() => expect(saved).toEqual([{ entry: INSIDE, layer: null }]), { timeout: 5000 });
+  });
+
+  it.each([{ created: true }, { moved: true }])("isn't available where the person can't open that one (%o)", async (how) => {
+    sessionStorage.setItem(KEY, OTHER);
+    const { fake } = host({ ...how, live: false, closed: true });
+    renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
+    expect((await screen.findByTestId("entry-unavailable", {}, { timeout: 5000 })).textContent).toContain("This page isn't available here");
+    expect(screen.queryByRole("textbox", { name: /Heading/ })).toBeNull();
+    expect(document.body.textContent).not.toContain("Summer news");
+    expect(sessionStorage.getItem(KEY)).toBe(OTHER);
+    expect(await axeViolations()).toEqual([]);
+  });
+});
+
+it("says once, with its name, that a changeset that couldn't be read was sent meanwhile", async () => {
+  sessionStorage.setItem(KEY, SENT);
+  const first = host({ state: "open" });
+  renderAt(`/admin/entries/${OUTSIDE}?changeset=${SENT}&mode=edit`, first.fake);
+  const field = await heading();
+  first.now.fails = true;
+  fireEvent.change(field, { target: { value: "Careers with us" } });
+  await waitFor(() => expect(readText("ola@example.com", OUTSIDE, null)).not.toBeNull(), { timeout: 5000 });
+  const kept = { ...localStorage };
+  cleanup();
+  for (const [key, value] of Object.entries(kept)) localStorage.setItem(key, value as string);
+  sessionStorage.setItem(KEY, SENT);
+  const { fake, saved } = host();
+  renderAt(`/admin/entries/${OUTSIDE}?changeset=${SENT}&mode=edit`, fake);
+  await waitFor(() => expect(saved).toEqual([{ entry: OUTSIDE, layer: null }]), { timeout: 5000 });
+  await waitFor(() => expect(screen.getByTestId("editor-carried").textContent).toContain("“Summer news” was sent for approval before your last words were saved"));
+  expect(screen.queryByTestId("working-left")).toBeNull();
 });
