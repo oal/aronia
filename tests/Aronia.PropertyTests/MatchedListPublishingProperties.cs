@@ -516,9 +516,11 @@ internal sealed class MatchedListPublishingModel
             _published[l] = Copy(_changeset[l]!);
             _live[l] = true;
             _everPublished[l] = true;
-            _shared[l] = Copy(_published[l]!);
-            _sharedDraft[l] = false;
-            _sharedCarried[l] = false;
+            if (!_sharedDraft[l])
+            {
+                _shared[l] = Copy(_published[l]!);
+                _sharedCarried[l] = false;
+            }
         }
         foreach (var l in _unpublishedInChangeset)
         {
