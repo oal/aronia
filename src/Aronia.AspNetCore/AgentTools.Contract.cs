@@ -164,7 +164,7 @@ internal static partial class AgentTools
         _ => node?.DeepClone(),
     };
 
-    /// <summary>A document's first words on one line, its blocks a space apart.</summary>
+    /// <summary>The start of a document's text, as its text nodes have it (a code block keeps its newlines), with a space after each paragraph, heading and list item.</summary>
     private static string Preview(JsonObject doc)
     {
         var text = new StringBuilder();

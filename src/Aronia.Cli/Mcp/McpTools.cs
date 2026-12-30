@@ -106,7 +106,7 @@ internal sealed class McpTools
             },
             Annotations("preview.createToken"), async (args, ct) =>
             {
-                var changesets = args["changesets"]?.AsArray().Select(c => (string)c!).ToList() ?? [];
+                var changesets = Changesets(args["changesets"]);
                 return await ChangesetCommands.PreviewLinkAsync(_server.Connection, changesets, AgentTools.Words(args["site"], "site"), args["shared"] is not { } shared || AgentTools.Flag(shared, "shared"), ct).ConfigureAwait(false);
             });
 
@@ -349,31 +349,48 @@ internal sealed class McpTools
         return result.Data as JsonObject ?? [];
     }
 
+    /// <summary>preview_link's changesets: a JSON array of strings, or absent; anything else is a usage problem.</summary>
+    private static List<string> Changesets(JsonNode? value)
+    {
+        var bad = new CliProblem("usage", "badInput", "'changesets' is a list of changeset ids.", Hint: "Send changesets as a JSON array of strings, or leave it out.");
+        return value switch
+        {
+            null => [],
+            JsonArray array => [.. array.Select(c => c is JsonValue v && v.TryGetValue<string>(out var id) ? id : throw new CliProblemException(bad))],
+            _ => throw new CliProblemException(bad),
+        };
+    }
+
     private async Task<JsonObject> UploadAssetAsync(JsonObject args, CancellationToken ct)
     {
         var connection = _server.Connection;
         var folder = connection.Config is { } config ? System.IO.Path.GetDirectoryName(config.Path)! : _server.Context.WorkingDirectory;
-        var relative = ((string?)args["path"] ?? "").Replace('\\', '/');
+        var relative = (AgentTools.Words(args["path"], "path") ?? "").Replace('\\', '/');
         if (relative.Length == 0)
         {
             throw new CliProblemException(new CliProblem("usage", "badInput", "upload_asset needs the file's path."));
         }
+        // All of them before the upload: a call refused for one has done nothing.
+        var alt = AgentTools.Words(args["alt"], "alt");
+        var assetType = AgentTools.Words(args["type"], "type");
+        var locale = AgentTools.Words(args["locale"], "locale");
+        var changeset = AgentTools.Words(args["changeset"], "changeset");
         var path = Plans.PlanFile.ResolveReference("@" + relative, folder, "upload_asset");
         var sha = await Plans.PlanAssets.EnsureUploadedAsync(connection, path, ct).ConfigureAwait(false);
         var blob = await CallOperationAsync("uploads.get", new JsonObject { ["sha256"] = sha }, ct).ConfigureAwait(false);
         var mediaType = (string?)blob["mediaType"] ?? "application/octet-stream";
-        var type = (string?)args["type"] ?? (mediaType.Split('/')[0] is "image" or "video" or "audio" ? mediaType.Split('/')[0] : "file");
+        var type = assetType ?? (mediaType.Split('/')[0] is "image" or "video" or "audio" ? mediaType.Split('/')[0] : "file");
         var fields = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha, ["name"] = System.IO.Path.GetFileName(path) } };
-        if ((string?)args["alt"] is { } alt)
+        if (alt is not null)
         {
             fields["alt"] = alt;
         }
         var input = new JsonObject { ["type"] = type, ["fields"] = fields };
-        if ((string?)args["locale"] is { } locale)
+        if (locale is not null)
         {
             input["locale"] = locale;
         }
-        if ((string?)args["changeset"] is { } changeset)
+        if (changeset is not null)
         {
             input["changeset"] = changeset;
         }
@@ -384,11 +401,12 @@ internal sealed class McpTools
 
     private async Task<JsonObject> CodegenAsync(JsonObject args, CancellationToken ct)
     {
+        var check = AgentTools.Flag(args["check"], "check");
         var context = _server.Context;
         var buffer = new StringWriter();
         var quiet = new CliContext { Out = buffer, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = context.WorkingDirectory, GetEnvironmentVariable = context.GetEnvironmentVariable };
         var output = new CliOutput(quiet, OutputFormat.Json);
-        var code = await CliRunner.RunAsync(output, () => CodegenCommand.RunAsync(quiet, output, new CodegenCommand.CodegenOptions(null, null, null, false, (bool?)args["check"] == true), ct), ct).ConfigureAwait(false);
+        var code = await CliRunner.RunAsync(output, () => CodegenCommand.RunAsync(quiet, output, new CodegenCommand.CodegenOptions(null, null, null, false, check), ct), ct).ConfigureAwait(false);
         var envelope = JsonNode.Parse(buffer.ToString().Trim().Split('\n')[^1])!.AsObject();
         if (code != ExitCodes.Ok && envelope["error"] is JsonObject error)
         {

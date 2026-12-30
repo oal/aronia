@@ -1296,7 +1296,7 @@ the user and call again with `confirmToken`. A problem is a tool result with `is
 hint and fix. Read tools return the API's JSON (long rich text shortened unless `full`); Markdown out isn't offered
 by the tools. A result's JSON comes
 once, as text content (the tools declare no output schema, so there is no `structuredContent` for a host to pass along
-twice), and a write's result names the entry it wrote (`entry: { id, type, locale, sys }`) beside its `changes`
+twice), and a write's result names the entry it wrote (`entry: { id, type, locale, sys }`, and any `withheld`) beside its `changes`
 instead of repeating its fields; `get_entry` reads them. The input schemas carry the catalog's property descriptions
 (`[Description]`, and `[AllowedValues]` as an `enum`): `update_entry` documents its `set` paths, its `ops` (`insert`,
 `move`, `remove`) and `$markdown` with directives. `get_entry`'s `select` and the CLI's `--select` pick fields on the client: the Authoring
