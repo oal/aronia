@@ -1010,10 +1010,6 @@ internal static class FieldDefaults
         {
             return true;
         }
-        if (!FieldDeclarations.StoresAssignedValue(property, compilation))
-        {
-            return false;
-        }
         if (!value.Known)
         {
             var origin = value.Origin ?? valueOperation;

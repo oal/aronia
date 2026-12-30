@@ -204,7 +204,7 @@ internal static class Diagnostics
 
     public static readonly DiagnosticDescriptor ConstructorAssignment = new(
         "ARN0052", "A constructor assigns a stored field",
-        "A constructor of '{0}' assigns the stored field '{1}.{2}', which the manifest doesn't record: give the field an initializer matching what a new instance holds, or add ARN0052 to NoWarn in the model project if a constructor value is meant",
+        "A constructor of '{0}' assigns the stored field '{1}.{2}', {3}, or add ARN0052 to NoWarn in the model project if a constructor value is meant",
         Model, DiagnosticSeverity.Warning, true);
 
     public static readonly DiagnosticDescriptor MissingHandler = new(

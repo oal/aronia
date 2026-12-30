@@ -335,6 +335,8 @@ public sealed class FieldDefaultsTests
     [InlineData("{ get; init; }")]
     [InlineData("{ get => field; init => field = value; }")]
     [InlineData("{ get => field; set { field = value!; } }")]
+    [InlineData("{ get; init => field = value ?? throw new System.ArgumentNullException(nameof(value)); }")]
+    [InlineData("{ get; init => (field) = value; }")]
     public void An_accessor_that_stores_the_value_lets_a_constructor_assign_the_default(string accessors)
     {
         var run = GeneratorHarness.RunGenerator(new ModelGenerator(), $$$"""
@@ -417,6 +419,139 @@ public sealed class FieldDefaultsTests
         Assert.Empty(run.CompileErrors);
         Assert.Equal(warns ? ["ARN0052"] : [], run.GeneratorDiagnostics.Select(d => d.Id));
         Assert.Equal("\"y\"", FieldDefault(Manifest(run), "thing", "x")!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("{ get; init; }", "{ get; init => field = value + \"!\"; }", "X = \"y\";", true)]
+    [InlineData("{ get; init; }", "{ get => base.X; init => base.X = value + \"!\"; }", "this.X = \"y\";", true)]
+    [InlineData("{ get; init => field = value + \"!\"; }", "{ get; init; }", "X = \"y\";", false)]
+    public void A_base_constructor_calls_the_overrides_accessor(string baseAccessors, string accessors, string assignment, bool warns)
+    {
+        var initializer = accessors.Contains("base.X", StringComparison.Ordinal) ? "" : " = \"y\";";
+        var run = Defaults($$"""
+            public abstract record Above
+            {
+                [Title] public string? Name { get; init; }
+                public virtual string X {{baseAccessors}} = "y";
+                protected Above() { {{assignment}} }
+            }
+            [Entry("thing")]
+            public sealed record Thing : Above, IEntry
+            {
+                public override string X {{accessors}}{{initializer}}
+            }
+            """);
+        Assert.Equal(warns ? ["ARN0052"] : [], run.GeneratorDiagnostics.Select(d => d.Id));
+    }
+
+    [Theory]
+    [InlineData("base.X = \"y\";", false)]
+    [InlineData("X = \"y\";", true)]
+    public void Assigning_the_base_skips_the_overrides_accessor(string assignment, bool warns)
+    {
+        var run = Defaults($$"""
+            public abstract record Above
+            {
+                [Title] public string? Name { get; init; }
+                public virtual string X { get; init; } = "y";
+            }
+            [Entry("thing")]
+            public sealed record Thing : Above, IEntry
+            {
+                public override string X { get => base.X; init => base.X = value + "!"; }
+                public Thing() { {{assignment}} }
+            }
+            """);
+        Assert.Equal(warns ? ["ARN0052"] : [], run.GeneratorDiagnostics.Select(d => d.Id));
+    }
+
+    [Theory]
+    [InlineData("int X { get; init => field = value + 1; } = 1;", "X += 0;", true)]
+    [InlineData("string X { get; init => field = value + \"!\"; } = \"y\";", "X += \"\";", true)]
+    [InlineData("bool X { get; init => field = !value; } = true;", "X |= false;", true)]
+    [InlineData("string? X { get; init => field = value ?? \"x\"; }", "X ??= null;", true)]
+    [InlineData("string X { get; init => field = value + \"!\"; } = \"y\";", "X ??= \"y\";", false)]
+    [InlineData("int X { get; init; } = 1;", "X += 0;", false)]
+    public void Compound_assignments_call_the_accessor_too(string property, string assignment, bool warns)
+    {
+        var run = Defaults($$"""
+            [Entry("thing")]
+            public sealed record Thing : IEntry
+            {
+                [Title] public string? Name { get; init; }
+                public {{property}}
+                public Thing() { {{assignment}} }
+            }
+            """);
+        Assert.Equal(warns ? ["ARN0052"] : [], run.GeneratorDiagnostics.Select(d => d.Id));
+    }
+
+    [Fact]
+    public void A_primary_constructors_argument_sets_the_field_without_the_accessor()
+    {
+        var run = Defaults("""
+            public abstract record Above(int X)
+            {
+                [Title] public string? Name { get; init; }
+                [Default(3)] public int X { get; init => field = value + 1; } = X;
+            }
+            [Entry("thing")] public sealed record Thing() : Above(3), IEntry { }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+    }
+
+    [Fact]
+    public void An_override_without_a_getter_is_reported_as_no_field()
+    {
+        var run = Defaults("""
+            public abstract record Above
+            {
+                [Title] public string? Name { get; init; }
+                public virtual string X { get; init; } = "y";
+            }
+            public abstract record Middle : Above
+            {
+                protected string Other { get; private set; } = "";
+                public override string X { init => Other = value; }
+            }
+            [Entry("thing")]
+            public sealed record Thing : Middle, IEntry
+            {
+                public override string X { get => base.X; init => base.X = value; }
+                public Thing() { X = "y"; }
+            }
+            """);
+        Assert.Contains("ARN0051", run.GeneratorDiagnostics.Select(d => d.Id));
+    }
+
+    [Fact]
+    public void The_warning_says_to_move_the_value_to_the_initializer()
+    {
+        var run = Defaults("""
+            [Entry("thing")]
+            public sealed record Thing : IEntry
+            {
+                [Title] public string? Name { get; init; }
+                public string X { get; init => field = value.Trim(); } = "y";
+                public Thing() { X = "y"; }
+            }
+            """);
+        var message = Assert.Single(run.GeneratorDiagnostics).GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Contains("remove this assignment", message, StringComparison.Ordinal);
+    }
+
+    private static GeneratorHarness.Run Defaults(string types)
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), $$"""
+            using System;
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            {{types}}
+            """);
+        Assert.Empty(run.CompileErrors);
+        return run;
     }
 
     private static JsonNode? FieldDefault(JsonObject manifest, string typeKey, string fieldKey) =>

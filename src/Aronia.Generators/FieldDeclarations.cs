@@ -282,8 +282,8 @@ internal static class FieldDeclarations
 
     /// <summary>
     /// Whether assigning a property gives it that value: its <c>init</c> or <c>set</c> has no body, or only assigns
-    /// <c>value</c> to what the getter reads, or to a <c>base.X</c> of which the same holds. A property without source counts
-    /// as one that does.
+    /// <c>value</c> (or <c>value ?? throw …</c>) to what the getter reads, or to a <c>base.X</c> of which the same holds. A
+    /// property without source counts as one that does.
     /// </summary>
     public static bool StoresAssignedValue(IPropertySymbol property, Compilation compilation)
     {
@@ -296,23 +296,30 @@ internal static class FieldDeclarations
                 return true;
             }
             if (OnlyExpression(setter) is not AssignmentExpressionSyntax assignment || !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression)
-                || Unwrap(assignment.Right) is not IdentifierNameSyntax { Identifier.ValueText: "value" })
+                || AssignedValue(assignment.Right) is not IdentifierNameSyntax { Identifier.ValueText: "value" })
             {
                 return false;
             }
-            if (assignment.Left is MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax } above && above.Name.Identifier.ValueText == current.Name)
+            var written = Unwrap(assignment.Left);
+            if (written is MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax } above && above.Name.Identifier.ValueText == current.Name)
             {
                 continue;
             }
-            if (assignment.Left is FieldExpressionSyntax)
-            {
-                return true;
-            }
-            var getter = syntax!.AccessorList!.Accessors.First(a => a.Keyword.IsKind(SyntaxKind.GetKeyword));
-            return OnlyExpression(getter) is { } read && MemberName(read) is { } name && name == MemberName(assignment.Left);
+            // An override may have no getter of its own; what it reads then isn't what is written here.
+            var getter = syntax!.AccessorList!.Accessors.FirstOrDefault(a => a.Keyword.IsKind(SyntaxKind.GetKeyword));
+            var read = getter is null ? null : OnlyExpression(getter);
+            return written is FieldExpressionSyntax
+                ? read is FieldExpressionSyntax || getter is { Body: null, ExpressionBody: null }
+                : read is not null && MemberName(read) is { } name && name == MemberName(written);
         }
         return true;
     }
+
+    /// <summary>What an assignment stores when it stores anything: <c>x</c> in <c>x ?? throw …</c>.</summary>
+    private static ExpressionSyntax AssignedValue(ExpressionSyntax expression) =>
+        Unwrap(expression) is BinaryExpressionSyntax { Right: ThrowExpressionSyntax } guarded && guarded.IsKind(SyntaxKind.CoalesceExpression)
+            ? Unwrap(guarded.Left)
+            : Unwrap(expression);
 
     /// <summary>The one expression an accessor's body is, if it is one.</summary>
     private static ExpressionSyntax? OnlyExpression(AccessorDeclarationSyntax accessor)
