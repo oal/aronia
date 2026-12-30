@@ -392,6 +392,9 @@ public sealed partial record FormOption : IComponent
 
     public Components<FormOption> Options { get; init; } = [];
 
+    /// <summary>The same component type in a single field: it moves between the list and this field by key.</summary>
+    public Component<FormOption>? Child { get; init; }
+
     public Component<FormExtra>? Extra { get; init; }
 }
 

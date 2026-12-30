@@ -117,7 +117,7 @@ export const STEPS = [
   row("pnpm-test", "pnpm -r --no-bail test -t '^(?!.*\\[timing\\])'"),
   row("storybook", "pnpm --filter @aronia-cms/admin build-storybook"),
   row("admin-demo-shots", "pnpm --filter @aronia-cms/admin build:demo && scripts/admin-demo-shots.sh", { deps: ["pnpm-build", "playwright"] }),
-  row("gate-tests", "node --test scripts/gate.test.mjs", { deps: [] }),
+  row("gate-tests", "node --test scripts/gate.test.mjs scripts/coverage.test.mjs", { deps: [] }),
   ...TIMING_SUITES.map(([p, sqlite]) => timingTest(p, sqlite)),
   // Only the files that have such a test: loading the others takes most of the time. No file at all is an error.
   row("timing-npm", TIMING_PACKAGES.map((p) => `(cd packages/${p.split("/")[1]} && files=$(grep -rlF '[timing]' test src --include='*.test.*') && pnpm exec vitest run --no-file-parallelism -t '\\[timing\\]' $files)`).join(" && "),
@@ -185,6 +185,7 @@ export const SELECTION_ROWS = [
   [/^tests\//, [], "tests"],
   [/^(docs|\.claude|\.github|deploy)\//, [], "docs, skills, workflows and deployment"],
   [/^scripts\/(perf|stress)\//, [], "measuring and stress scripts"],
+  [/^scripts\/coverage\.(sh|xml|mjs|test\.mjs)$/, [], "coverage script"],
   [/^scripts\/e2e-m1\.sh$/, ["e2e-m1"], "e2e-m1"],
   [/^scripts\/e2e-mcp\.sh$/, ["e2e-mcp", "e2e-aot"], "e2e-mcp (used by e2e-aot)"],
   [/^scripts\/e2e-admin\.sh$/, [...ADMIN_STEPS, "e2e-aot"], "e2e-admin (used by e2e-aot)"],

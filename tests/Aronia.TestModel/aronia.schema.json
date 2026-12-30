@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:e0ba1ed6b20e9b27eb6653f93f85b3f6079c20dcac799b83f1cdb7d361c6f458",
+  "hash": "sha256:f80aca394d2048579cfea2f595615f9feaaebcdd62a4169e0e7309f24a0f6cb6",
   "sites": [
     {
       "id": "canonical",
@@ -993,6 +993,18 @@
           "nullable": false,
           "localized": false,
           "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["formOption"]
+        },
+        {
+          "key": "child",
+          "kind": "component",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
           "constraints": {},
           "builtIn": false,
           "components": ["formOption"]

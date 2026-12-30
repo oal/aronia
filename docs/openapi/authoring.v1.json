@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:720fdff21c334a15f92b446e21a306af56603ade48ab6648f42865a11c8fc83e"
+    "x-aronia-catalog-hash": "sha256:ff32b14c8ed03e95fb833ea6783b7c02b7866d49bd6990f6046af8db066cb1aa"
   },
   "servers": [
     {
@@ -2659,7 +2659,7 @@
       },
       "get": {
         "operationId": "entries.find",
-        "summary": "Find entries as the Authoring API sees them (drafts included): by type and site, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); read one with entries.get.",
+        "summary": "Find entries as the Authoring API sees them (drafts included): by type and site, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.",
         "tags": [
           "entries"
         ],
@@ -2822,6 +2822,19 @@
               ]
             },
             "explode": false
+          },
+          {
+            "name": "select",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000
+            },
+            "explode": false
           }
         ],
         "responses": {
@@ -2860,7 +2873,8 @@
           "usage/unknownType",
           "not_found/site",
           "not_found/changeset",
-          "usage/badInput"
+          "usage/badInput",
+          "usage/badSelect"
         ],
         "x-aronia-examples": [
           {
@@ -2880,7 +2894,7 @@
             }
           },
           {
-            "summary": "As a changeset has them",
+            "summary": "Articles as a changeset has them",
             "value": {
               "type": [
                 "article"
@@ -2907,6 +2921,15 @@
             "summary": "Images",
             "value": {
               "mediaType": "image/*"
+            }
+          },
+          {
+            "summary": "Articles with their heading and summary",
+            "value": {
+              "type": [
+                "article"
+              ],
+              "select": "heading,summary"
             }
           }
         ]
@@ -5361,7 +5384,7 @@
     "/entries/{entry}/references": {
       "get": {
         "operationId": "entries.whereUsed",
-        "summary": "List references to an entry (direction 'in', the default: where it is used) or from it ('out'), from the reference index, a page at a time. Published references only with published=true; otherwise the layer's drafts' too (the shared drafts', and a changeset's when one is named). Each item carries the other entry's summary as the layer has it; deleted entries are left out.",
+        "summary": "List references to an entry (direction 'in', the default: where it is used) or from it ('out'), from the reference index, a page at a time. Published references only with published=true; otherwise the layer's drafts' too (the shared drafts', and a changeset's when one is named), and an unpublished part's last published version for the fields its draft doesn't change (published and draft are false on those items). Each item carries the other entry's summary as the layer has it; deleted entries are left out.",
         "tags": [
           "entries"
         ],
@@ -30136,6 +30159,13 @@
               "string",
               "null"
             ]
+          },
+          "select": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
           }
         },
         "additionalProperties": false
@@ -30485,6 +30515,21 @@
                     "object",
                     "null"
                   ]
+                },
+                "fields": {
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "withheld": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
@@ -35586,6 +35631,21 @@
                         "object",
                         "null"
                       ]
+                    },
+                    "fields": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "withheld": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -40112,6 +40172,21 @@
                         "object",
                         "null"
                       ]
+                    },
+                    "fields": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "withheld": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -43408,6 +43483,21 @@
                             "object",
                             "null"
                           ]
+                        },
+                        "fields": {
+                          "type": [
+                            "object",
+                            "null"
+                          ]
+                        },
+                        "withheld": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -43700,6 +43790,15 @@
                             "object",
                             "null"
                           ]
+                        },
+                        "fields": {
+                          "type": [
+                            "object",
+                            "null"
+                          ]
+                        },
+                        "withheld": {
+                          "$ref": "#/components/schemas/RedirectsCheckResult/properties/steps/items/properties/redirect/properties/entry/properties/withheld"
                         }
                       },
                       "required": [
@@ -44275,6 +44374,21 @@
                         "object",
                         "null"
                       ]
+                    },
+                    "fields": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "withheld": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [

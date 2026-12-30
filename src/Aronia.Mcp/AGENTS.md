@@ -8,4 +8,6 @@
 - The SDK keeps the MCP sessions; what bounds them is ours ([08](../../docs/spec/08-agents.md#sessions)): `McpMessages` (how large a message may be,
   before the SDK reads it) and `McpSessions` (how many a person has; it ends one through the SDK's own `DELETE`). Anything new a session keeps
   of what a client sends needs a bound there. Tests: `RemoteMcpTests.Sessions.cs`.
-- `AgentTools` (`Aronia.AspNetCore`) is what both MCP servers' host side and the admin's assistant do to a tool's input and result: a change there is a change for both.
+- What a tool looks like to an agent (its input schema and extras, a result's shape, an error's fields) is one contract for both MCP servers and the admin's
+  assistant: `AgentTools.Contract.cs` (`Aronia.AspNetCore`), which `Aronia.Cli` compiles too, so it uses nothing of the core. Each host's own `AgentTools.cs`
+  makes its problems. Change the contract with `tests/fixtures/agent-tools/cases.json`, never in one server.

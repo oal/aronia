@@ -408,6 +408,12 @@ public sealed record ReferenceRow(
 {
     /// <summary>The stored type of the referring entry, where a read of the references to an entry, or of a where-used page, says it.</summary>
     public string? FromType { get; init; }
+
+    /// <summary>
+    /// Whether the row belongs to the part's last published version: its current published version, or for an unpublished
+    /// part the one it was last published as. Older versions keep their rows as history, unmarked.
+    /// </summary>
+    public bool Latest { get; init; }
 }
 
 /// <summary>
@@ -417,7 +423,16 @@ public sealed record ReferenceRow(
 public sealed record ReferencePageQuery(Guid EntryId, bool Incoming, bool PublishedOnly, Guid? Changeset, int Limit)
 {
     public ReferenceKey? After { get; init; }
+
+    /// <summary>
+    /// The stored field keys that mean one field, by content type: a draft that changes one key overrides a version row
+    /// under any of its keys (versions keep the key they were written with after a rename).
+    /// </summary>
+    public IReadOnlyList<ReferenceFieldKey>? FieldKeys { get; init; }
 }
+
+/// <summary>One key of a field and another key the same field's versions may hold its value under.</summary>
+public sealed record ReferenceFieldKey(string Type, string Key, string VersionKey);
 
 /// <summary>
 /// A reference row's place in a where-used page: the other entry (the referring one for incoming rows, the referenced
@@ -744,6 +759,9 @@ public sealed record DraftRouteRow(Guid LayerId, string SiteId, string Locale, s
 
     public Guid? DerivedFrom { get; init; }
 }
+
+/// <summary>The drafts one layer's view of an entry reads: the shared ones, and those of <paramref name="Changeset"/> when it is a changeset's.</summary>
+public readonly record struct DraftsOf(Guid? Changeset);
 
 /// <summary>
 /// Everything an entry's view is built from (<see cref="IContentStore.GetEntryInputsAsync"/>): the entry, its parts, its

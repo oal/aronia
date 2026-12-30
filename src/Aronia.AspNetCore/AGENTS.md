@@ -10,4 +10,4 @@
   `Routing`: a new top-level path the host serves joins `ReservedAddresses.Cms`.
 - Deploy a host as a single replica ([02](../../docs/spec/02-architecture.md#processes-and-roles)): remote MCP sessions are stateful and the token cache is per
   replica. The Data Protection key ring lives in Postgres (`data_protection_keys`), so sign-ins survive restarts. The blob directory must persist.
-- `AgentTools` (`Aronia.AspNetCore`) is what both MCP servers' host side and the admin's assistant do to a tool's input and result: a change there is a change for both.
+- `AgentTools.Contract.cs` is the tool contract of the remote MCP server, the admin's assistant and the CLI's stdio server ([Aronia.Mcp](../Aronia.Mcp/AGENTS.md)); `AgentTools.cs` is the host's part.

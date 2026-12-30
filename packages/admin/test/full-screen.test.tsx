@@ -6,6 +6,7 @@
 // page's entry gets an editor session without a form that takes edits from the page; a region of another entry offers
 // Edit {title}; the entry points (the editor's preview toolbar, a changeset's page, the tree's menu); and pointing
 // (`aronia:point`) on the channel and the frame. The page holds no rule.
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -225,7 +226,7 @@ function fromSite(iframe: HTMLIFrameElement, data: Json, gesture = true) {
   });
 }
 
-const ready = (path: string, features = ["stega", "patch", "edit", "point"]): Json => ({ type: "aronia:ready", version: 2, path, features });
+const ready = (path: string, features = ["stega", "patch", "edit", "point"]): Json => ({ type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path, features });
 const at = (path: string, extra = "") => `/admin/preview?site=main&layer=${CS}&path=${encodeURIComponent(path)}&locale=en${extra}`;
 
 describe("the full-screen preview", () => {
@@ -344,7 +345,7 @@ describe("the full-screen preview", () => {
     const router = open(host(), at("/news/hello"));
     const iframe = await frame();
     fromSite(iframe, ready("/news/hello"));
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: AUTHOR, locale: "en", path: "name" });
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: AUTHOR, locale: "en", path: "name" });
     const offer = await screen.findByRole("button", { name: "Edit Ingrid" });
     fireEvent.click(offer);
     await waitFor(() => expect(location(router).pathname).toBe(`/entries/${AUTHOR}`));
@@ -395,7 +396,7 @@ describe("the full-screen preview", () => {
 });
 
 describe("editing on the page in full screen", () => {
-  const edit = (phase: string, value: string): Json => ({ type: "aronia:edit", version: 2, entry: ID, locale: "en", path: "heading", value, phase });
+  const edit = (phase: string, value: string): Json => ({ type: "aronia:edit", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading", value, phase });
   const fieldsSent = (post: ReturnType<typeof vi.fn>) => post.mock.calls.map((c) => c[0] as { type: string; entry: string; editable: { path: string }[] }).filter((m) => m.type === "aronia:fields");
   const updates = (fake: ReturnType<typeof fakeHost>) => fake.calls.filter((c) => c.method === "PATCH" && pathOf(c) === `${BASE}/entries/${ID}`);
   const leases = (fake: ReturnType<typeof fakeHost>) => fake.calls.filter((c) => pathOf(c).endsWith("/leases"));
@@ -484,7 +485,7 @@ describe("editing on the page in full screen", () => {
 });
 
 describe("an edit on the page that isn't saved, or not yet", () => {
-  const edit = (phase: string, value: string, entry = ID): Json => ({ type: "aronia:edit", version: 2, entry, locale: "en", path: "heading", value, phase });
+  const edit = (phase: string, value: string, entry = ID): Json => ({ type: "aronia:edit", version: PREVIEW_PROTOCOL_VERSION, entry, locale: "en", path: "heading", value, phase });
   const fieldsFor = (iframe: HTMLIFrameElement, entry: string) =>
     waitFor(() => {
       const sent = siteOf(iframe).postMessage.mock.calls.map((c) => c[0] as { type: string; entry: string; editable: { path: string }[] }).filter((m) => m.type === "aronia:fields");
@@ -1049,23 +1050,23 @@ describe("pointing (M22-A)", () => {
     expect(posted).toEqual([]);
     channel.ready(["stega", "patch", "edit", "point"]);
     expect(channel.point(true)).toBe(true);
-    expect(posted).toEqual([{ type: "aronia:point", version: 2, on: true }]);
+    expect(posted).toEqual([{ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: true }]);
     channel.ready(["point"]);
-    expect(posted.at(-1)).toEqual({ type: "aronia:point", version: 2, on: true });
+    expect(posted.at(-1)).toEqual({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: true });
     // A frame that goes and a new one (a Reload): still pointing, asked again once its overlay says it points.
     channel.attach(null);
     channel.attach(iframe);
     expect(channel.pointing).toBe(true);
     posted.length = 0;
     expect(channel.ready(["point"])).toBe(false);
-    expect(posted).toEqual([{ type: "aronia:point", version: 2, on: true }]);
+    expect(posted).toEqual([{ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: true }]);
     expect(channel.takePoint()).toBe(true);
     expect(channel.pointing).toBe(false);
     expect(channel.takePoint()).toBe(false);
     channel.point(true);
     channel.point(false);
-    expect(posted.at(-1)).toEqual({ type: "aronia:point", version: 2, on: false });
-    expect(readPreviewMessage({ type: "aronia:point", version: 2, on: false })).toEqual({ kind: "point", on: false });
+    expect(posted.at(-1)).toEqual({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: false });
+    expect(readPreviewMessage({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: false })).toEqual({ kind: "point", on: false });
     expect(readPreviewMessage({ type: "aronia:point", version: 1, on: false })).toBeNull();
   });
 
@@ -1099,16 +1100,16 @@ describe("pointing (M22-A)", () => {
     fromSite(iframe, ready("/news/hello"));
     fireEvent.click(screen.getByRole("button", { name: "Point" }));
     expect(screen.getByTestId("pointing").textContent).toBe("on");
-    expect(siteOf(iframe).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: 2, on: true }, SITE_ORIGIN);
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading" });
+    expect(siteOf(iframe).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: true }, SITE_ORIGIN);
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading" });
     expect(onPoint).toHaveBeenCalledWith({ entry: ID, locale: "en", path: "heading" });
     expect(onFocus).not.toHaveBeenCalled();
     // Pointing ended with the region: the next click is a focus again.
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: AUTHOR, locale: "en", path: "name" });
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: AUTHOR, locale: "en", path: "name" });
     expect(onFocus).toHaveBeenCalledWith({ entry: AUTHOR, locale: "en", path: "name" });
     // Escape in the page ends it: the pointer hears null.
     fireEvent.click(screen.getByRole("button", { name: "Point" }));
-    fromSite(iframe, { type: "aronia:point", version: 2, on: false });
+    fromSite(iframe, { type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: false });
     expect(onPoint).toHaveBeenLastCalledWith(null);
   });
 
@@ -1126,7 +1127,7 @@ describe("pointing (M22-A)", () => {
     await waitFor(() => expect(screen.getByTestId("preview-frame")).not.toBe(first));
     const second = await frame();
     fromSite(second, ready("/news/hello"));
-    expect(siteOf(second).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: 2, on: true }, SITE_ORIGIN);
+    expect(siteOf(second).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: true }, SITE_ORIGIN);
     expect(onPoint).not.toHaveBeenCalled();
     // The page there now, without pointing: it ends, and the pointer hears it.
     fromSite(second, ready("/news/hello", ["stega", "patch", "edit"]));

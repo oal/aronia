@@ -17,21 +17,8 @@
 
 import { parseEditableRef } from "./editable.js";
 import type { MarkIndex } from "./marks.js";
+import type { PatchMessage } from "./protocol.js";
 import { hasStega, stegaClean, stegaSplit } from "./stega.js";
-
-/**
- * Admin to preview: a plain text field's value as the editor types (`previous`: the value the form showed before).
- * `locale` is null for an entry without variants, whose fields read the same in every locale the page shows.
- */
-export interface PatchMessage {
-  type: "aronia:patch";
-  version: number;
-  entry: string;
-  locale: string | null;
-  path: string;
-  value: string;
-  previous: string;
-}
 
 const DELIMITER = "⁤";
 

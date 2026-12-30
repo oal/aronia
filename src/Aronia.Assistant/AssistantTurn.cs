@@ -741,10 +741,7 @@ internal sealed partial class AssistantTurn(
         }
         catch (ProblemException ex)
         {
-            return new ToolOutcome.Refused(new JsonObject
-            {
-                ["error"] = new JsonObject { ["code"] = ex.Problem.Code.WireName(), ["reason"] = ex.Problem.Reason, ["message"] = ex.Problem.Detail ?? ex.Problem.Title },
-            }.ToJsonString(Conversation.ModelJson), ex.Problem.Reason ?? ex.Problem.Code.WireName());
+            return AssistantTools.Problem(ex.Problem);
         }
     }
 
