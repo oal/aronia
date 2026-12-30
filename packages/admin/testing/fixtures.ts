@@ -564,6 +564,7 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
       return ok({
         items: hits.filter((h) => site === null || h.site === null || h.site === site).map((h) => ({
           entry: { id: h.id, type: h.type, locale: "en", title: h.title, status: "published", site: h.site, url: h.url, locales: ["en", "nb"], parent: h.site ? ids.home : null, updatedAt: ago(60) },
+          inTitle: true,
           score: 1,
           highlights: [],
         })),

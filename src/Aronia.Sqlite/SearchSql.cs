@@ -18,7 +18,11 @@ internal static class SearchSql
     private static string Config(SqliteDb db, string locale) =>
         db.List("SELECT fts_config FROM locales WHERE code = $1", r => r.GetString(0), Sql.Text(locale)).FirstOrDefault() ?? SearchText.Simple;
 
-    private sealed record Hit(Guid Entry, string? Site, string Locale, bool Drafted, float Rank);
+    private sealed record Hit(Guid Entry, string? Site, string Locale, bool Drafted, float Rank)
+    {
+        /// <summary>Whether the document's title alone matches (entries.search).</summary>
+        public bool InTitle { get; init; }
+    }
 
     /// <summary>The parameters of a statement, in the order they are named.</summary>
     private sealed class Parameters
@@ -248,12 +252,13 @@ internal static class SearchSql
         var hits = new List<Hit>();
         foreach (var locale in query.Locales)
         {
-            var asked = terms[locale] = new SearchTerms(Config(db, locale), query.Text);
+            var config = Config(db, locale);
+            var asked = terms[locale] = new SearchTerms(config, query.Text);
             if (asked.IsEmpty)
             {
                 continue;
             }
-            List<Hit> Side(bool drafted, string from, string where, string? of = null)
+            IEnumerable<Hit> Side(bool drafted, string from, string where, string? of = null)
             {
                 var p = new Parameters();
                 var table = drafted ? "draft_search_documents" : "search_documents";
@@ -262,12 +267,22 @@ internal static class SearchSql
                     + (query.SiteId is { } site ? $" AND (s.site_id = {p.Add(Sql.Text(site))} OR s.site_id IS NULL)" : "")
                     + (query.ReadableSites is { } sites ? $" AND (s.site_id IS NULL OR s.site_id IN (SELECT value FROM json_each({p.Add(Sql.TextArray(sites))})))" : "")
                     + (query.Types is { Count: > 0 } types ? $" AND s.type IN (SELECT value FROM json_each({p.Add(Sql.TextArray(types))}))" : "");
-                return db.List(
+                var found = db.List(
                     $"""
                     SELECT s.entry_id, s.site_id, s.locale, s.tsv FROM {Newest(db, asked, p, condition, drafted)} m CROSS JOIN {table} s ON s.id = m.id{from}
                     WHERE {where.Replace("$layer", p.Add(Sql.Text(layer)), StringComparison.Ordinal)} LIMIT {MaxCandidates}
                     """,
-                    r => new Hit(r.GetGuid(0), r.GetText(1), r.GetString(2), drafted, asked.Rank(r.GetString(3), null) ?? 0), p.ToArray());
+                    r =>
+                    {
+                        var vector = r.GetString(3);
+                        // Searchable fields may have the title's weight too, so what matches at it is then asked of the title itself.
+                        return new Hit(r.GetGuid(0), r.GetText(1), r.GetString(2), drafted, asked.Rank(vector, null) ?? 0)
+                        {
+                            InTitle = asked.Rank(vector.StartsWith(SearchText.Weights[0]) ? vector[..vector.IndexOf('\n', StringComparison.Ordinal)] : "", null) is not null,
+                        };
+                    }, p.ToArray());
+                var titled = TitlesMatched(db, [.. found.Where(h => h.InTitle)], of, asked, config);
+                return found.Select(h => h with { InTitle = titled.Contains((h.Entry, h.Site)) });
             }
             const string draft = """
                  CROSS JOIN draft_documents dd ON dd.layer_id = s.layer_id AND coalesce(dd.site_id, '') = coalesce(s.site_id, '') AND dd.entry_id = s.entry_id
@@ -290,10 +305,10 @@ internal static class SearchSql
             }
         }
         // The best document of each live entry; a snippet only for the page's, from the document matched.
-        var best = hits.GroupBy(h => h.Entry).Select(g => g.OrderByDescending(h => h.Rank).ThenByDescending(h => h.Drafted).ThenBy(h => h.Locale, StringComparer.Ordinal).First());
+        var best = hits.GroupBy(h => h.Entry).Select(g => g.OrderByDescending(h => h.InTitle).ThenByDescending(h => h.Rank).ThenByDescending(h => h.Drafted).ThenBy(h => h.Locale, StringComparer.Ordinal).First());
         var rows = new List<EntrySearchRow>();
         var stamp = SearchSections.Stamp(query.Fields);
-        foreach (var hit in Best(best, query.After))
+        foreach (var hit in TitlesFirst(best.ToList(), query.After))
         {
             if (db.List("SELECT 1 FROM entries WHERE id = $1 AND lifecycle = 'active' AND (created_in IS NULL OR created_in = $2)", r => r.GetInt32(0), Sql.Uuid(hit.Entry), Sql.Text(layer)).Count == 0)
             {
@@ -317,13 +332,39 @@ internal static class SearchSql
                 }
                 source = SearchSections.SourceOf(document, query.Fields, type);
             }
-            rows.Add(new EntrySearchRow(hit.Entry, hit.Site, hit.Locale, hit.Drafted, RankText(hit.Rank), terms[hit.Locale].Excerpt(source.Text, 24, 10)));
+            rows.Add(new EntrySearchRow(hit.Entry, hit.Site, hit.Locale, hit.Drafted, hit.InTitle, RankText(hit.Rank), terms[hit.Locale].Excerpt(source.Text, 24, 10)));
             if (rows.Count > query.Limit)
             {
                 break;
             }
         }
         return rows;
+    }
+
+    /// <summary>The matches whose title has what is asked for, then the rest, each best first; after the last hit of the page before.</summary>
+    private static IEnumerable<Hit> TitlesFirst(IReadOnlyList<Hit> hits, (bool InTitle, string Rank, Guid Id)? after)
+    {
+        var last = after is { } position ? (position.Rank, position.Id) : ((string, Guid)?)null;
+        var titles = after is { InTitle: false } ? [] : Best(hits.Where(h => h.InTitle), last);
+        return titles.Concat(Best(hits.Where(h => !h.InTitle), after is { InTitle: true } ? null : last));
+    }
+
+    /// <summary>Those of the hits whose document has a title that matches by itself: a layer's draft, or the published one without a layer.</summary>
+    private static HashSet<(Guid Entry, string? Site)> TitlesMatched(SqliteDb db, IReadOnlyList<Hit> hits, string? layer, SearchTerms terms, string config)
+    {
+        if (hits.Count == 0)
+        {
+            return [];
+        }
+        var documents = layer is null ? "published_documents d ON" : "draft_documents d ON d.layer_id = $2 AND";
+        SqliteParameter[] parameters = [Sql.TextRows(hits.Select(h => new[] { Sql.Id(h.Entry), h.Locale, h.Site })), .. layer is null ? Array.Empty<SqliteParameter>() : [Sql.Text(layer)]];
+        return [.. db.List(
+            $"""
+            SELECT d.entry_id, d.site_id, d.head -> 'sys' ->> 'title' FROM json_each($1) k
+            CROSS JOIN {documents} d.entry_id = k.value ->> 0 AND d.locale = k.value ->> 1 AND d.site_id IS (k.value ->> 2)
+            """,
+            r => (Entry: r.GetGuid(0), Site: r.GetText(1), Title: r.GetText(2)), parameters)
+            .Where(d => terms.Rank(SearchText.Vector(SearchTexts.Title(d.Title), config), null) is not null).Select(d => (d.Entry, d.Site))];
     }
 
     private static (string Type, string Document) Document(SqliteDataReader r) => (r.GetString(0), r.GetString(1));

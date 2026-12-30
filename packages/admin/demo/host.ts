@@ -715,11 +715,8 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     // Entries (entries.find and entries.search: the types asked for, the site's entries and the shared ones, in the layer)
     const inType = (row: { [key: string]: Json }, types: readonly string[]) => types.length === 0 || types.includes(String(row["type"] ?? ""));
     const inSite = (row: { [key: string]: Json }, site: string | null) => site === null || row["site"] === null || row["site"] === site;
-    const matchesText = (row: { [key: string]: Json }, text: string) => {
-      const words = text.toLowerCase().split(/\s+/).filter((w) => w.length > 0);
-      const hay = `${String(row["title"] ?? "")} ${String(row["url"] ?? "")}`.toLowerCase();
-      return words.length === 0 || words.every((w) => hay.includes(w));
-    };
+    const hasWords = (hay: string, text: string) => text.toLowerCase().split(/\s+/).every((w) => hay.toLowerCase().includes(w));
+    const matchesText = (row: { [key: string]: Json }, text: string) => hasWords(`${String(row["title"] ?? "")} ${String(row["url"] ?? "")}`, text);
     if (path === "/entries" && get) {
       const layer = layerOf(q.get("changeset"));
       const types = q.getAll("type");
@@ -748,7 +745,9 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       const rows = [...(inType({ type: "article", site: SITE }, types) && inSite({ site: SITE }, site) ? [{ ...summaryOf(layer, "en") }] : []), ...extra.rows(layer).filter((row) => inType(row, types) && inSite(row, site))];
       const hits = rows
         .filter((row) => matchesText(row, text))
-        .map((entry) => ({ entry, score: 1, highlights: [] }));
+        .map((entry) => ({ entry, inTitle: hasWords(String((entry as { title?: Json }).title ?? ""), text) }))
+        .sort((a, b) => Number(b.inTitle) - Number(a.inTitle))
+        .map((hit) => ({ ...hit, score: 1, highlights: [] }));
       return ok({ items: hits, next: null });
     }
     const extraAnswer = extra.handler(call);

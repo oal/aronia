@@ -1,6 +1,6 @@
 // Find (docs/spec/13-admin.md#structure), one box at the top of the panel's Site tab. Ctrl/Cmd-K focuses it from anywhere,
-// opening the panel where it is closed. Its results take the tab's place under the box: the pages and other entries of the
-// tab's layer (entries.search, drafts included), changesets by their title, people for those who manage them, the admin's
+// opening the panel where it is closed. Its results take the tab's place under the box: the entries of the tab's layer, those
+// with the words in their title before those with them in their text (entries.search, drafts included), changesets by their title, people for those who manage them, the admin's
 // sections, the entries this person opened last in this browser, each in the layer it was opened in (model/recent.ts),
 // New … and Ask the assistant. A pasted address or path (`/about`, `https://www.example.com/about`) offers to open the page
 // there: the published one (entries.get takes a path or URL wherever it takes an entry), else the one a preview of the tab's layer has. It is a combobox over
@@ -55,7 +55,7 @@ export function isAddress(text: string): boolean {
 
 interface Option {
   id: string;
-  group: "address" | "pages" | "results" | "close" | "changesets" | "people" | "recent" | "assistant" | "actions" | "sections" | "newPage";
+  group: "address" | "titles" | "texts" | "close" | "changesets" | "people" | "recent" | "assistant" | "actions" | "sections" | "newPage";
   label: string;
   icon: IconName;
   detail?: ReactNode;
@@ -65,7 +65,7 @@ interface Option {
 }
 
 /** The groups in the order they are drawn. What nothing answers may be made, after everything there is. */
-const GROUPS: readonly Option["group"][] = ["address", "pages", "results", "close", "changesets", "people", "recent", "assistant", "actions", "sections", "newPage"];
+const GROUPS: readonly Option["group"][] = ["address", "titles", "texts", "close", "changesets", "people", "recent", "assistant", "actions", "sections", "newPage"];
 /** How many of the latest changesets are matched by name, and how many changesets and people show. */
 const LATEST_CHANGESETS = 200;
 
@@ -478,7 +478,7 @@ function Results({
       const where = whereOf(entry.site);
       options.push({
         id: `e:${entry.id}`,
-        group: none ? "close" : model?.types.get(entry.type)?.tree ? "pages" : "results",
+        group: none ? "close" : hit.inTitle ? "titles" : "texts",
         label: entry.title ?? t("entry.untitled"),
         icon: "content",
         description: [type, where, t(`status.${entry.status}` as PlainKey), entry.address].filter(Boolean).join(", "),

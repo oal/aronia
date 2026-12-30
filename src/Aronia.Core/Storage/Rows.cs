@@ -712,14 +712,14 @@ public sealed record EntrySearchQuery(string Text, Guid Layer, IReadOnlyList<str
     /// <summary>The sites the reader may read (a grant's site limit); entries of no site are read too. Null for every site.</summary>
     public IReadOnlyList<string>? ReadableSites { get; init; }
 
-    /// <summary>The last row of the previous page: its rank (as text, exactly) and entry id.</summary>
-    public (string Rank, Guid Id)? After { get; init; }
+    /// <summary>The last row of the previous page: whether its title matched, its rank (as text, exactly) and entry id.</summary>
+    public (bool InTitle, string Rank, Guid Id)? After { get; init; }
 
     public required Query.SearchRules Fields { get; init; }
 }
 
-/// <summary>A match: the entry, the document it matched best (site, locale, drafted in the layer or published), its rank as text, and a marked snippet.</summary>
-public sealed record EntrySearchRow(Guid EntryId, string? SiteId, string Locale, bool Drafted, string Rank, string Snippet);
+/// <summary>A match: the entry, the document it matched best (site, locale, drafted in the layer or published), whether that document's title alone matches the search (those come first), its rank as text, and a marked snippet.</summary>
+public sealed record EntrySearchRow(Guid EntryId, string? SiteId, string Locale, bool Drafted, bool InTitle, string Rank, string Snippet);
 
 /// <summary>An event in the log, with its position.</summary>
 public sealed record EntryEventRow(long Position, Guid Id, string Type, Guid? ChangesetId, ActorRef Actor, System.Text.Json.Nodes.JsonObject Payload, DateTimeOffset At);

@@ -7,7 +7,8 @@ import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { typedAddress } from "../src/editor/richtext/LinkPicker.js";
+import { isSafeHref } from "@aronia-cms/richtext";
+import { typedAddress } from "../src/editor/richtext/typedAddress.js";
 import { withStylesRenamed } from "../src/editor/richtext/convert.js";
 import { EXTERNAL_CHANGE } from "../src/editor/richtext/entryLinks.js";
 import { accessOf, axeViolations, fakeHost, renderAt, type Answer, type Call, type Json } from "./harness.js";
@@ -373,6 +374,51 @@ describe("the rich-text editor", () => {
     fireEvent.blur(dom);
     await waitFor(() => expect(patches(fake)).toHaveLength(1));
     expect((patches(fake)[0]!.body as { set: Fields }).set["note"]).toEqual(doc(p(text("A "), text("note", [toOther()]), text("."))));
+  });
+
+  it("links to an address first, at once, and lists the pages after it", async () => {
+    const fake = host({ search: () => searchAnswer(summary(OTHER, "article", "Your first night in a hammock", "/hammock")) });
+    await open(fake);
+    const { editor } = editorOf("note");
+    const choose = () =>
+      act(() => {
+        editor.commands.focus();
+        editor.commands.setTextSelection({ from: 3, to: 7 });
+      });
+    choose();
+    let picker = await pressLink();
+    fireEvent.change(picker.getByRole("combobox"), { target: { value: "example.com" } });
+    await picker.findByRole("option", { name: /hammock/ });
+    const listed = picker.getAllByRole("option");
+    expect(listed.map((o) => o.textContent)).toEqual(["Link to https://example.com", expect.stringContaining("hammock")]);
+    expect(listed[0]!.getAttribute("aria-selected")).toBe("true");
+    expect(picker.getByRole("combobox").getAttribute("aria-activedescendant")).toBe(listed[0]!.id);
+    fireEvent.submit(picker.getByRole("combobox"));
+    await gone();
+    expect(JSON.stringify(editor.getJSON())).toContain('"href":"https://example.com"');
+    // Enter before the search has answered.
+    choose();
+    picker = await pressLink();
+    fireEvent.change(picker.getByRole("combobox"), { target: { value: "example.org" } });
+    fireEvent.submit(picker.getByRole("combobox"));
+    await gone();
+    expect(JSON.stringify(editor.getJSON())).toContain('"href":"https://example.org"');
+  });
+
+  it("links to a page with a dot in its title", async () => {
+    const fake = host({ search: () => searchAnswer(summary(OTHER, "article", "Node.js", "/node")), get: () => ({ status: 200, body: { id: OTHER, type: "article", locale: "en", sys: { title: "Node.js", url: "/node" }, fields: {} } }) });
+    await open(fake);
+    const { editor } = editorOf("note");
+    act(() => {
+      editor.commands.focus();
+      editor.commands.setTextSelection({ from: 3, to: 7 });
+    });
+    const picker = await pressLink();
+    fireEvent.change(picker.getByRole("combobox"), { target: { value: "Node.js" } });
+    fireEvent.submit(picker.getByRole("combobox"));
+    await gone();
+    const link = editor.getJSON().content![0]!.content!.flatMap((n) => n.marks ?? []).find((m) => m.type === "link");
+    expect(link?.attrs).toMatchObject({ kind: "internal", ref: { id: OTHER } });
   });
 
   it("puts the page's title in where no words are chosen, or a text of one's own, and typing on isn't linked", async () => {
@@ -1947,19 +1993,59 @@ describe("the @ menu", () => {
 });
 
 describe("what is typed in the link picker's box", () => {
-  it("is an address only when it can be one", () => {
-    const cases: [string, string | null, boolean?][] = [
-      ["https://example.com/a", "https://example.com/a", true],
-      ["/about", "/about", true],
-      ["#top", "#top", true],
-      ["ola@example.com", "mailto:ola@example.com", true],
-      ["www.example.com", "https://www.example.com", true],
-      ["example.org/a?b", "https://example.org/a?b", false],
+  type Place = "only" | "first" | "last";
+  const check = (cases: [string, string | null, Place?][]) => {
+    for (const [typed, href, place] of cases) {
+      expect([typed, typedAddress(typed)]).toEqual([typed, href === null ? null : { href, place }]);
+      if (href !== null) expect([href, isSafeHref(href)]).toEqual([href, true]);
+    }
+  };
+
+  it("is an address where it looks like one, also without https://", () => {
+    check([
+      ["https://example.com/a", "https://example.com/a", "only"],
+      ["/about", "/about", "only"],
+      ["#top", "#top", "only"],
+      ["ola@example.com", "mailto:ola@example.com", "only"],
+      ["ola.nordmann+news@mail.example.co.uk", "mailto:ola.nordmann+news@mail.example.co.uk", "only"],
+      ["mailto:ola@example.com", "mailto:ola@example.com", "only"],
+      ["www.example.com", "https://www.example.com", "only"],
+      ["example.com:8080/a", "https://example.com:8080/a", "only"],
+      ["example.com", "https://example.com", "first"],
+      [" example.com ", "https://example.com", "first"],
+      ["Example.com", "https://Example.com", "first"],
+      ["EXAMPLE.COM", "https://EXAMPLE.COM", "first"],
+      ["example.org/a?b", "https://example.org/a?b", "first"],
+      ["shop.example.co.uk", "https://shop.example.co.uk", "first"],
+      ["my-shop.no", "https://my-shop.no", "first"],
+      ["blåbær.no", "https://blåbær.no", "first"],
+      ["xn--blbr-roah.no", "https://xn--blbr-roah.no", "first"],
+      // An ending nobody knows, but a path after it.
+      ["example.unknown/about", "https://example.unknown/about", "first"],
+    ]);
+  });
+
+  it("is a title, with a dot or without, where it doesn't", () => {
+    check([
       ["opening hours", null],
       ["Bread: a guide", null],
+      ["Meet us at example.com", null],
       ["bread", null],
       ["  ", null],
-    ];
-    for (const [typed, href, sure] of cases) expect([typed, typedAddress(typed)]).toEqual([typed, href === null ? null : { href, sure }]);
+      ["3.5", null],
+      ["v2.0", null],
+      ["1.2.3", null],
+      ["e.g.", null],
+      ["Hello...", null],
+      ["J.R.R", null],
+      // They could be addresses, so that is offered, after what the search finds.
+      ["Node.js", "https://Node.js", "last"],
+      ["ASP.NET", "https://ASP.NET", "last"],
+      ["Dr.No", "https://Dr.No", "last"],
+      ["St.Olav", "https://St.Olav", "last"],
+      ["README.md", "https://README.md", "last"],
+      ["report.pdf", "https://report.pdf", "last"],
+      ["Org.nr", "https://Org.nr", "last"],
+    ]);
   });
 });

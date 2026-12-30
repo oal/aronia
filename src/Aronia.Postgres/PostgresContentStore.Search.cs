@@ -70,7 +70,7 @@ internal sealed partial class PostgresContentStore
             }
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                var (entry, site, locale, drafted, rank) = (reader.GetGuid(0), reader.GetText(1), reader.GetString(2), reader.GetBoolean(3), reader.GetString(4));
+                var (entry, site, locale, drafted, rank, inTitle) = (reader.GetGuid(0), reader.GetText(1), reader.GetString(2), reader.GetBoolean(3), reader.GetString(4), reader.GetBoolean(9));
                 var snippet = reader.GetText(5) ?? "";
                 if (reader.GetBoolean(6))
                 {
@@ -78,7 +78,7 @@ internal sealed partial class PostgresContentStore
                     fallback.Add((locale, source.Text));
                     fallbackAt.Add(rows.Count);
                 }
-                rows.Add(new EntrySearchRow(entry, site, locale, drafted, rank, snippet));
+                rows.Add(new EntrySearchRow(entry, site, locale, drafted, inTitle, rank, snippet));
             }
         }
         if (fallback.Count > 0)
@@ -94,6 +94,19 @@ internal sealed partial class PostgresContentStore
         }
         return rows;
     }
+
+    /// <summary>The weight a title is indexed at. Searchable fields may have it too, so what matches at it is then asked of the title itself.</summary>
+    private const string TitleWeight = "'{a}'";
+
+    /// <summary>The title of the document a match (<c>x</c>) was found by.</summary>
+    private const string Title = """
+        CASE WHEN x.layer_id IS NULL
+             THEN (SELECT t.head -> 'sys' ->> 'title' FROM published_documents t
+                   WHERE t.entry_id = x.entry_id AND t.locale = x.locale AND t.site_id IS NOT DISTINCT FROM x.site_id)
+             ELSE (SELECT t.head -> 'sys' ->> 'title' FROM draft_documents t
+                   WHERE t.layer_id = x.layer_id AND t.entry_id = x.entry_id AND t.locale = x.locale AND t.site_id IS NOT DISTINCT FROM x.site_id)
+        END
+        """;
 
     /// <summary>entries.search's statement and its parameters.</summary>
     private static (string Sql, NpgsqlParameter[] Parameters) SearchStatement(EntrySearchQuery query)
@@ -122,23 +135,25 @@ internal sealed partial class PostgresContentStore
         var branches = query.Locales.Select(locale =>
         {
             var code = Param(Sql.Text(locale));
-            var tsquery = $"websearch_to_tsquery(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = {code}), 'simple'::regconfig), {text})";
+            var config = SearchSql.Config(code);
+            var tsquery = $"websearch_to_tsquery({config}, {text})";
             return $"""
-                SELECT x.entry_id, x.site_id, x.locale, x.drafted, ts_rank_cd(x.tsv, {tsquery}) AS rank FROM (
-                    (SELECT s.entry_id, s.site_id, s.locale, false AS drafted, s.tsv FROM search_documents s
+                SELECT x.entry_id, x.site_id, x.locale, x.drafted, ts_rank_cd(x.tsv, {tsquery}) AS rank,
+                       CASE WHEN ts_filter(x.tsv, {TitleWeight}) @@ {tsquery} THEN to_tsvector({config}, coalesce({Title}, '')) @@ {tsquery} ELSE false END AS in_title FROM (
+                    (SELECT s.entry_id, s.site_id, s.locale, false AS drafted, NULL::uuid AS layer_id, s.tsv FROM search_documents s
                      WHERE s.locale = {code} AND s.tsv @@ {tsquery}{site}{types}
                        AND NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = {layer} AND dd.entry_id = s.entry_id AND dd.locale = s.locale
                                        AND dd.site_id IS NOT DISTINCT FROM s.site_id)
                      ORDER BY s.entry_id DESC LIMIT {candidates})
                     UNION ALL
-                    (SELECT s.entry_id, s.site_id, s.locale, true, s.tsv FROM draft_search_documents s
+                    (SELECT s.entry_id, s.site_id, s.locale, true, s.layer_id, s.tsv FROM draft_search_documents s
                      JOIN draft_documents dd ON dd.layer_id = s.layer_id AND dd.entry_id = s.entry_id AND dd.locale = s.locale
                                             AND dd.site_id IS NOT DISTINCT FROM s.site_id AND NOT dd.tombstone
                      WHERE s.layer_id = {layer} AND s.locale = {code} AND s.tsv @@ {tsquery}{site}{types}
                      ORDER BY s.entry_id DESC LIMIT {candidates}){(changeset ? $"""
 
                     UNION ALL
-                    (SELECT s.entry_id, s.site_id, s.locale, true, s.tsv FROM draft_search_documents s
+                    (SELECT s.entry_id, s.site_id, s.locale, true, s.layer_id, s.tsv FROM draft_search_documents s
                      JOIN draft_documents dd ON dd.layer_id = s.layer_id AND dd.entry_id = s.entry_id AND dd.locale = s.locale
                                             AND dd.site_id IS NOT DISTINCT FROM s.site_id AND NOT dd.tombstone
                      WHERE s.layer_id = {shared} AND s.locale = {code} AND s.tsv @@ {tsquery}{site}{types}
@@ -155,7 +170,8 @@ internal sealed partial class PostgresContentStore
         {
             var rank = Param(new NpgsqlParameter { Value = after.Rank, NpgsqlDbType = NpgsqlDbType.Text }) + "::real";
             var id = Param(Sql.Uuid(after.Id));
-            keyset = $"(b.rank < {rank} OR (b.rank = {rank} AND b.entry_id > {id}))";
+            var last = Param(Sql.Bool(after.InTitle));
+            keyset = $"(b.in_title < {last} OR (b.in_title = {last} AND (b.rank < {rank} OR (b.rank = {rank} AND b.entry_id > {id}))))";
         }
         var limit = Param(Sql.Int(query.Limit + 1));
         // The row past the page only says there is another: it needs no snippet.
@@ -171,14 +187,15 @@ internal sealed partial class PostgresContentStore
             best AS (
                 SELECT DISTINCT ON (h.entry_id) h.* FROM hits h
                 JOIN entries e ON e.id = h.entry_id AND e.lifecycle = 'active' AND (e.created_in IS NULL OR e.created_in = {layer})
-                ORDER BY h.entry_id, h.rank DESC, h.drafted DESC, h.locale
+                ORDER BY h.entry_id, h.in_title DESC, h.rank DESC, h.drafted DESC, h.locale
             ),
-            page AS (SELECT *, row_number() OVER (ORDER BY b.rank DESC, b.entry_id) AS n FROM best b WHERE {keyset} ORDER BY b.rank DESC, b.entry_id LIMIT {limit})
+            page AS (SELECT *, row_number() OVER (ORDER BY b.in_title DESC, b.rank DESC, b.entry_id) AS n FROM best b WHERE {keyset} ORDER BY b.in_title DESC, b.rank DESC, b.entry_id LIMIT {limit})
             SELECT p.entry_id, p.site_id, p.locale, p.drafted, p.rank::text,
                    CASE WHEN p.n > {shown} THEN '' WHEN k.text IS NULL THEN NULL ELSE ts_headline(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = p.locale), 'simple'::regconfig),
                        k.text, websearch_to_tsquery(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = p.locale), 'simple'::regconfig), {text}), {options}) END,
                    (p.n <= {shown} AND k.text IS NULL), d.type,
-                   CASE WHEN p.n <= {shown} AND k.text IS NULL THEN {sourceDocument} ELSE NULL END
+                   CASE WHEN p.n <= {shown} AND k.text IS NULL THEN {sourceDocument} ELSE NULL END,
+                   p.in_title
             FROM page p
             CROSS JOIN LATERAL (
                 SELECT dd.doc, dd.head, dd.type FROM draft_documents dd
@@ -193,7 +210,7 @@ internal sealed partial class PostgresContentStore
                 LIMIT 1
             ) d
             LEFT JOIN LATERAL {SearchSql.Kept("p", stamp)} k ON NOT p.drafted AND p.n <= {shown}
-            ORDER BY p.rank DESC, p.entry_id
+            ORDER BY p.in_title DESC, p.rank DESC, p.entry_id
             """;
         return (sql, [.. parameters]);
     }

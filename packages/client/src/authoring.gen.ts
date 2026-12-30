@@ -4988,6 +4988,7 @@ export interface EntriesSearchResult {
     };
     matchedLocale: string;
     drafted: boolean;
+    inTitle: boolean;
     rank: number;
     snippet: {
       text: string;
@@ -8794,7 +8795,7 @@ export interface AuthoringOperations {
   "entries.restore": { input: EntriesRestoreInput; result: EntriesRestoreResult };
   /** Restore an earlier version (published or a checkpoint) into a draft (the shared draft or a changeset's): its values are written as a patch through the normal write path (forking, field permissions, validation, conflicts), never in place. Fields the version doesn't have, and placement, stay as they are. A version holds one part: with names a language's beside the shared fields', and both are restored in one write, or neither. */
   "entries.restoreVersion": { input: EntriesRestoreVersionInput; result: EntriesRestoreVersionResult };
-  /** Full-text search over entries in a layer (the shared drafts, or a changeset), drafts and unpublished entries included, best match first: each entry once, with its summary, the locale it matched in and a snippet. Draft documents are indexed by the search indexer, so a draft write shows up after its interval. */
+  /** Full-text search over entries in a layer (the shared drafts, or a changeset), drafts and unpublished entries included. Entries whose title matches come before those that match only in their text, best match first in both. Each entry comes once, with its summary, the locale it matched in and a snippet. Draft documents are indexed by the search indexer, so a draft write shows up after its interval. */
   "entries.search": { input: EntriesSearchInput; result: EntriesSearchResult };
   /** Set when an entry stops being published, or cancel it (publishUntil: null), for the whole entry or the chosen locales. Changes published state through the publishing pipeline, makes no version, needs content.publish and the approval a publish needs; in a changeset it is recorded as a publishUntil change applied when the changeset publishes. A time is refused when the unpublish would be refused then (a required reference, live pages below, or a mount), and a later publish may not make an end time impossible. */
   "entries.setPublishUntil": { input: EntriesSetPublishUntilInput; result: EntriesSetPublishUntilResult };

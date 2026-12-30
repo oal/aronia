@@ -258,4 +258,50 @@ public sealed partial class AdminReadsTests : IDisposable
         (await host.Authoring.GetJson("entries/search?q=")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
         (await host.Authoring.GetJson("entries/search?q=x&cursor=nope")).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
     }
+
+    [Fact]
+    public async Task Entries_search_puts_a_title_with_the_words_before_a_text_with_them()
+    {
+        await using var host = await StartAsync();
+        static JsonObject Text(string text) => new()
+        {
+            ["body"] = JsonNode.Parse($$"""{"type":"doc","attrs":{"schemaVersion":1},"content":[{"type":"paragraph","content":[{"type":"text","text":"{{text}}"}]}]}"""),
+        };
+        var many = string.Concat(Enumerable.Repeat("rain jacket ", 60));
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var published = await Entries.CreateAndPublishAsync(host, Entries.Article("care", "Look after your rain jacket", author, parent: root));
+        var draft = await Entries.CreateAsync(host, Entries.Article("new", "A new rain jacket", author, parent: root));
+        var person = await Entries.CreateAndPublishAsync(host, Entries.Author("Jacket Rain"));
+        var workshop = await Entries.CreateAndPublishAsync(host, Entries.Article("workshop", "Our workshop", author, parent: root, extra: Text(many)));
+        // One of the words in the title, both in the text.
+        var layers = await Entries.CreateAsync(host, Entries.Article("layers", "What to wear in rain", author, parent: root, extra: Text(many)));
+        var summary = await Entries.CreateAndPublishAsync(host, Entries.Article("summary", "Autumn", author, parent: root, extra: new JsonObject { ["summary"] = many[..240] }));
+        var one = await Entries.CreateAsync(host, Entries.Article("one", "Rain", author, parent: root));
+        var view = await Cs.CreateAsync(host, "Spring");
+        await IndexAsync(host);
+
+        async Task CheckAsync(string query)
+        {
+            var items = (await host.Authoring.GetJson($"entries/search?{query}")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+            var found = items.Select(i => ((string)i!["entry"]!["id"]!, (bool)i["inTitle"]!)).ToList();
+            Assert.Equal(new[] { published, draft, person }.Order(), found.Take(3).Select(f => f.Item1).Order());
+            Assert.Equal(new[] { workshop, layers, summary }.Order(), found.Skip(3).Select(f => f.Item1).Order());
+            Assert.Equal([true, true, true, false, false, false], found.Select(f => f.Item2));
+            // The texts say it so often that they rank higher: the title alone puts the others first.
+            Assert.True((float)items[3]!["rank"]! > (float)items[0]!["rank"]!);
+            Assert.Equal(found.Select(f => f.Item1), (await SearchAsync(host.Authoring, query + "&limit=1")).Select(h => h.Id));
+            Assert.Equal(found.Select(f => f.Item1), (await SearchAsync(host.Authoring, query + "&limit=2")).Select(h => h.Id));
+        }
+        await CheckAsync("q=rain+jacket&locale=en");
+        await CheckAsync("q=rain+jacket");
+        await CheckAsync($"q=rain+jacket&changeset={view}");
+        // A page with one of the words isn't among them; asked for by either, it is.
+        Assert.Contains(one, (await SearchAsync(host.Authoring, "q=rain+or+jacket")).Select(h => h.Id));
+
+        // A field with the title's weight is still text.
+        var storage = host.Services.GetRequiredService<Aronia.Storage.IStorage>();
+        var rules = Aronia.Query.SearchRules.Of("article", new Aronia.Query.SearchField("summary", "A", false), new Aronia.Query.SearchField("body", "A", true));
+        await storage.Query.IndexSearchDocumentsAsync(null, rules, DateTimeOffset.UtcNow, Ct);
+        await CheckAsync("q=rain+jacket&locale=en");
+    }
 }

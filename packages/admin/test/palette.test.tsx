@@ -82,8 +82,8 @@ function host(extra: Handler = () => undefined) {
         status: 200,
         body: {
           items: [
-            { entry: summary(ABOUT, "About us", "page", "published", "/about"), matchedLocale: "en", score: 2 },
-            { entry: summary(STORY, "About the team", "page", "changed", "/about/team"), matchedLocale: "en", score: 1 },
+            { entry: summary(ABOUT, "About us", "page", "published", "/about"), matchedLocale: "en", inTitle: true, score: 2 },
+            { entry: summary(STORY, "About the team", "page", "changed", "/about/team"), matchedLocale: "en", inTitle: true, score: 1 },
           ],
           next: null,
         },
@@ -162,7 +162,7 @@ describe("global search", () => {
     await frame();
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "about" } });
-    const results = await within(palette).findByRole("group", { name: "Pages" });
+    const results = await within(palette).findByRole("group", { name: "In the title" });
     const found = within(results).getAllByRole("option");
     expect(found.map((o) => o.querySelector(".palette-option-label")?.textContent)).toEqual(["About us", "About the team"]);
     expect(within(found[0]!).getByText("Page")).toBeTruthy();
@@ -189,6 +189,26 @@ describe("global search", () => {
     await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${ABOUT}`)).toBe(true));
   });
 
+  it("lists the entries with the words in their title first, whatever their type, and Enter opens the best of them", async () => {
+    const hit = (id: string, title: string, type: string, inTitle: boolean) => ({ entry: summary(id, title, type, "published", null), matchedLocale: "en", inTitle, score: 1 });
+    const h = host((call) =>
+      pathOf(call) === `${BASE}/entries/search`
+        ? { status: 200, body: { items: [hit(STORY, "Rain Jacket", "author", true), hit(ABOUT, "Our workshop", "page", false)], next: null } }
+        : undefined,
+    );
+    const { router } = renderAt("/admin/", h);
+    await frame();
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "rain jacket" } });
+    const titles = await within(palette).findByRole("group", { name: "In the title" });
+    expect(within(titles).getByRole("option").textContent).toContain("Rain Jacket");
+    expect(within(within(palette).getByRole("group", { name: "In the text" })).getByRole("option").textContent).toContain("Our workshop");
+    expect(input.getAttribute("aria-activedescendant")).toBe(options(palette)[0]!.id);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(router.state.location.pathname).toContain(`/entries/${STORY}`));
+  });
+
   it("searches the changeset the tab works in", async () => {
     sessionStorage.setItem("aronia:working-in", CS);
     const h = host((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: { id: CS, title: "Spring", state: "open", kind: "named" } } : undefined));
@@ -196,7 +216,7 @@ describe("global search", () => {
     await frame();
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "team" } });
-    await within(palette).findByRole("group", { name: "Pages" });
+    await within(palette).findByRole("group", { name: "In the title" });
     expect(url(h.calls.find((c) => pathOf(c) === `${BASE}/entries/search`)!).searchParams.get("changeset")).toBe(CS);
   });
 
