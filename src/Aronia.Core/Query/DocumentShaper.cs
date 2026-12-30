@@ -477,22 +477,9 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             {
                 // The document is the same whichever locale's URL the row carries.
                 loaded[(readLocale, row.Id)] = row;
-                if (row.DocumentJson is { } referenced && scope.Reader.Sees(row.Visibility) && StoredJson.Parse(referenced) is JsonObject target)
+                if (ReferencedEntryOf(row, readLocale, markRestricted) is { } entry)
                 {
-                    if (target["fields"] is JsonObject targetFields)
-                    {
-                        // A stub's values (an asset's alt) follow the target's field visibility too.
-                        var restricted = Restricted;
-                        HideFields(Schema.FindType(row.Type), targetFields);
-                        if (!markRestricted)
-                        {
-                            Restricted = restricted;
-                        }
-                    }
-                    // The published document's own URL isn't the page's in a preview that leaves it without an address.
-                    var url = row.Url ?? (scope.Source is StackSource ? null : (string?)target["sys"]?["url"]);
-                    known[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)target["sys"]?["title"], url, true, target["fields"] as JsonObject,
-                        row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole, Size = referenced.Length };
+                    known[row.Id] = entry;
                     if (row.AnchorRouteId is { } anchor)
                     {
                         // The URL hangs off an anchor: moving the anchor changes it without a publish of the entry.
@@ -537,6 +524,84 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             PlainRichText = plain is { Count: > 0 } ? plain.Contains : null, Budget = _budget,
             Removed = _removed is null ? null : (parent, key) => _removed.Add((parent, key)),
         }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A referenced row as the expander sees it: null when it isn't live in the chain or is hidden from this reader. A
+    /// stub of an ordinary entry only carries its title and URL, so it is read with a JsonDocument and no JsonNode tree;
+    /// a whole entry, or an asset or component stub (whose fields are read), is parsed as a node.
+    /// </summary>
+    private ReferencedEntry? ReferencedEntryOf(ReferencedRow row, string readLocale, bool markRestricted)
+    {
+        if (row.DocumentJson is not { } referenced || !scope.Reader.Sees(row.Visibility))
+        {
+            return null;
+        }
+        var type = Schema.FindType(row.Type);
+        if (!row.Whole && (type is null || (type.Kind != ContentTypeKind.Asset && !type.IsComponent)))
+        {
+            string? title = null, url = null;
+            using var parsed = JsonDocument.Parse(referenced, StoredJson.Options);
+            var root = parsed.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+            if (root.TryGetProperty("sys", out var sys) && sys.ValueKind == JsonValueKind.Object)
+            {
+                if (sys.TryGetProperty("title", out var titleValue) && titleValue.ValueKind == JsonValueKind.String)
+                {
+                    title = titleValue.GetString();
+                }
+                if (sys.TryGetProperty("url", out var urlValue) && urlValue.ValueKind == JsonValueKind.String)
+                {
+                    url = urlValue.GetString();
+                }
+            }
+            if (type is not null && root.TryGetProperty("fields", out var fields) && fields.ValueKind == JsonValueKind.Object)
+            {
+                // The same visibility rule as HideFields (a stub only holds alt and blob), on a document we don't build.
+                var restricted = Restricted;
+                foreach (var field in type.DocumentFields)
+                {
+                    if (field.Visibility is null)
+                    {
+                        continue;
+                    }
+                    if (field.Admits(scope.Reader))
+                    {
+                        if (fields.TryGetProperty(field.Key, out _))
+                        {
+                            Restricted = true;
+                        }
+                    }
+                }
+                if (!markRestricted)
+                {
+                    Restricted = restricted;
+                }
+            }
+            return new ReferencedEntry(row.Id, row.Type, title, row.Url ?? (scope.Source is StackSource ? null : url), true, null,
+                row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole, Size = referenced.Length };
+        }
+        if (StoredJson.Parse(referenced) is not JsonObject target)
+        {
+            return null;
+        }
+        if (target["fields"] is JsonObject targetFields)
+        {
+            // A stub's values (an asset's alt) follow the target's field visibility too.
+            var restricted = Restricted;
+            HideFields(type, targetFields);
+            if (!markRestricted)
+            {
+                Restricted = restricted;
+            }
+        }
+        // The published document's own URL isn't the page's in a preview that leaves it without an address.
+        var resolvedUrl = row.Url ?? (scope.Source is StackSource ? null : (string?)target["sys"]?["url"]);
+        return new ReferencedEntry(row.Id, row.Type, (string?)target["sys"]?["title"], resolvedUrl, true, target["fields"] as JsonObject,
+            row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole, Size = referenced.Length };
     }
 
     /// <summary>
