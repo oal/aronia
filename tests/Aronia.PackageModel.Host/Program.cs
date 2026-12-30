@@ -17,7 +17,8 @@ builder.AddAronia(cms =>
     }
     cms.UseSqlite(database[sqlite.Length..])
         .AddContentModel<PackageSiteModel>()
-        .AddSite<MainSite>();
+        .AddSite<MainSite>()
+        .AddValidator<SurveyForm, SurveyFormCheck>();
 });
 var app = builder.Build();
 app.MapAronia();

@@ -416,6 +416,7 @@ by the text, `spark` among them.
 ### Notices
 - A tinted box in its tone (success, warning, danger, info) with a 3 px edge; words stay in ink, the title takes the
   tone.
+- A problem list puts problems 16 px apart, each problem's hint 4 px under its own message (`--space-1`, `--space-4`).
 
 ### Navigation
 - **Sidebar:** 44 px links in `--rail-dim`, hover a 7 % white wash, current `--rail-2` with `--rail-ink` and 600.

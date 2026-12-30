@@ -147,16 +147,17 @@ internal static partial class EntryLoader
 
         EntryView View(EntryView view)
         {
+            var sys = view.Sys with { PublishUntilFailed = StoredProblem(view.Sys.PublishUntilFailed) };
+            if (!actor.ReadsContent)
+            {
+                sys = sys with { Title = null };
+            }
             if (Hidden(view.Type) is not { } hidden)
             {
-                return view;
+                // The type holds no personal data, but the stored failure may tell of another type's check.
+                return view with { Sys = sys };
             }
             var fields = (JsonObject)view.Fields.DeepClone();
-            var sys = (actor.ReadsContent ? view.Sys : view.Sys with { Title = null, PublishUntilFailed = StoredProblem(view.Sys.PublishUntilFailed) });
-            if (actor.ReadsContent)
-            {
-                sys = sys with { PublishUntilFailed = StoredProblem(sys.PublishUntilFailed) };
-            }
             return view with
             {
                 Sys = sys.Conflicts is { } markers ? sys with { Conflicts = WithholdMarkers(hidden, markers) } : sys,
@@ -347,6 +348,25 @@ internal static partial class EntryLoader
             }
         }
 
+        if (WithholdsCheckText(actor, schema, type, problem))
+        {
+            var withheld = ForeignText(actor);
+            return problem with
+            {
+                Extensions = extensions,
+                Detail = null,
+                Hint = null,
+                Errors = [.. problem.Errors.Select(e => e with
+                {
+                    Pointer = HiddenKey(actor, schema, type, e.Pointer) is not null ? "/entry" : e.Pointer,
+                    Message = withheld,
+                    Title = new LocalizedText(withheld),
+                    Detail = null,
+                    Hint = null,
+                })],
+            };
+        }
+
         var replaced = new List<(string From, string To)>();
         var targets = new HashSet<string>(StringComparer.Ordinal);
         List<ProblemError> errors = [];
@@ -359,7 +379,7 @@ internal static partial class EntryLoader
                 {
                     targets.Add(target.ToString());
                 }
-                errors.Add(error with { Message = WithheldMessage(actor, key), Target = null });
+                errors.Add(error with { Message = WithheldMessage(actor, key), Target = null, Title = null, Detail = null, Hint = null });
             }
             else
             {
@@ -370,7 +390,7 @@ internal static partial class EntryLoader
         if (foreign)
         {
             // A scheduled changeset's problem is repeated whole in the first error of the one that tells of it.
-            errors = [.. errors.Select(e => e.Pointer.StartsWith("/scheduled/", StringComparison.Ordinal) ? e with { Message = ForeignText(actor, problem) } : e)];
+            errors = [.. errors.Select(e => e.Pointer.StartsWith("/scheduled/", StringComparison.Ordinal) ? e with { Message = ForeignText(actor, problem), Title = null, Detail = null, Hint = null } : e)];
         }
         if (replaced.Count == 0)
         {
@@ -403,6 +423,18 @@ internal static partial class EntryLoader
     private static bool HoldsForeignText(Actor actor, ContentSchema schema, ContentTypeSchema? type, Problem problem) =>
         (problem.Reason == "syncSourceUnavailable" && actor.WithholdsPersonalData)
         || problem.Errors.Any(e => e.Message == ComputedValues.NotComputed) && (!actor.ReadsContent || QuotesSitesNotRead(actor, problem) || (type?.HoldsPersonalData ?? schema.Types.Any(t => t.HoldsPersonalData)));
+
+    /// <summary>
+    /// Whether all text of a publish check's problem is withheld from the actor: a check can quote anything it reads, so
+    /// for an actor that withholds personal data it is withheld as a whole when the entry's type holds personal data
+    /// anywhere; a problem kept without its type counts when any type does. An actor that reads no content gets no check
+    /// text either. A problem that repeats a check's problem (<c>breaksScheduled</c>) is withheld the same way.
+    /// </summary>
+    private static bool WithholdsCheckText(Actor actor, ContentSchema schema, ContentTypeSchema? type, Problem problem) =>
+        (problem.Reason == "checkFailed"
+            || problem.Errors.Any(e => e.Code == "checkFailed")
+            || problem.Extensions?["cause"] is JsonObject cause && (string?)cause["reason"] == "checkFailed")
+        && (!actor.ReadsContent || (actor.WithholdsPersonalData && (type?.HoldsPersonalData ?? schema.Types.Any(t => t.HoldsPersonalData))));
 
     private static IReadOnlyList<FieldChange> WithholdChanges(Func<string, bool> hidden, IReadOnlyList<FieldChange> changes) =>
         [.. changes.Select(c => hidden(EntryWrites.ChangedField(c.Path)) ? c with { Before = null, After = null, Withheld = true } : c)];
