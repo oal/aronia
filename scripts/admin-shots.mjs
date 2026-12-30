@@ -9650,7 +9650,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await shoot(i, "live-while-open-en-light-desktop");
   ok("a page open while its changeset is published goes back to the shared draft and says that it is live, with a link");
   // Published while she types: every letter is in the field and in the shared draft.
-  const words = " while seven wizards box and judge my vow of quiet patience";
+  const typedOn = " while seven wizards box and judge my vow of quiet patience";
   for (const n of [1, 2, 3]) {
     const mud = (await asDev("POST", "changesets", { title: `Boots in the mud ${n}` })).id;
     await asDev("PATCH", `entries/${loan}`, { changeset: mud, locale: "en", set: { summary: `Boots ${n}` } });
@@ -9658,15 +9658,15 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
     await typing.waitFor({ timeout: 15_000 });
     await typing.click();
     await i.keyboard.press("Control+End");
-    const keys = i.keyboard.type(words, { delay: 45 });
+    const keys = i.keyboard.type(typedOn, { delay: 45 });
     await i.waitForTimeout(600);
     await asDev("POST", `changesets/${mud}/publish`, {});
     await i.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
     await keys;
     await i.waitForURL((u) => !u.searchParams.has("changeset"), { timeout: 10_000 });
     await i.waitForTimeout(2000);
-    if ((await typing.inputValue()) !== `Boots ${n}${words}`) fail(`a letter typed while the changeset was published is gone: ${await typing.inputValue()}`);
-    if ((await summaryOf(loan)) !== `Boots ${n}${words}`) fail(`a letter typed while the changeset was published isn't saved: ${await summaryOf(loan)}`);
+    if ((await typing.inputValue()) !== `Boots ${n}${typedOn}`) fail(`a letter typed while the changeset was published is gone: ${await typing.inputValue()}`);
+    if ((await summaryOf(loan)) !== `Boots ${n}${typedOn}`) fail(`a letter typed while the changeset was published isn't saved: ${await summaryOf(loan)}`);
     await asDev("POST", `entries/${loan}/drafts/discard`, { target: "shared" });
   }
   ok("no letter is lost when the changeset is published while she types");

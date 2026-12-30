@@ -517,7 +517,7 @@ An **edit lease** tells others who is editing
 - **Seeing:** `entries.get`, `entries.find` and the tree carry live leases.
 - **Someone else's lease makes the form read-only**, with who has it and **Take over**, an event
   (`draft.leaseTakenOver`). The previous holder's form learns of it from its next renewal, write or read.
-- **Whoever takes over waits for the last words**, eight seconds at most: until they are saved, or autosave would have saved them.
+- **Whoever takes over waits for the last words**, eight seconds at most: until that form marks its last write, or none can come.
 - **No word is lost to a takeover.** The field the person is writing in takes text until they leave it. It is held there as not saved,
   with **Copy**, and put in the history (`drafts.checkpoint`). Only taking the lease back sends it.
 - **Writing under someone else's lease** gives other writers, agents and the CLI included, a `leasedBy` warning naming the holder. With

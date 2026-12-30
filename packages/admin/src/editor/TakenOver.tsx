@@ -74,6 +74,8 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
   // Taken over just now, from this holder: the form waits for their last words, so nobody writes over what is about to come.
   const [arriving, setArriving] = useState<Lease | null>(null);
   const began = useRef(false);
+  /** When, by the host's clock. In another layer the lease starts anew, and their last words may be there already. */
+  const tookAt = useRef<string | null>(null);
   /** Taken over here: whatever still comes from the other person, the person's own text stays in its field. */
   const tookOver = useRef(false);
   /** From whom, and whether the form went on in another layer since, where that person's form may ask for the lease first. */
@@ -94,14 +96,18 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
   useEffect(() => {
     if (arriving === null) {
       began.current = false;
+      tookAt.current = null;
       return;
     }
     if (status !== "mine" || since === null) {
+      // The form is on its way to another layer, where the lease is asked for: the wait goes on there.
+      if (moved) return;
       // It went again, or there is no answer about it, or nothing to go by.
       if (began.current || status === "unavailable" || status === "mine") setArriving(null);
       return;
     }
     began.current = true;
+    const from = (tookAt.current ??= since);
     let over = false;
     const start = Date.now();
     const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
@@ -113,12 +119,12 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
       while (Date.now() - start < LONGEST_ARRIVING_MS) {
         const write = await soon(lastWrite(session));
         if (over) return;
-        if (write && write.by !== session.me && Date.parse(write.at) > Date.parse(since)) {
+        if (write && write.by !== session.me && Date.parse(write.at) > Date.parse(from)) {
           if (write.at !== seen) [seen, seenAt] = [write.at, Date.now()];
           if ((await soon(wasLast(session, write))) || Date.now() - seenAt > QUIET_MS) break;
         } else {
           const { updatedAt } = session.sys;
-          const wait = write === undefined ? mayStillCome(updatedAt, since, session.savedAt === updatedAt) : mayStillCome(write?.at ?? null, since, write?.by === session.me);
+          const wait = write === undefined ? mayStillCome(updatedAt, from, session.savedAt === updatedAt) : mayStillCome(write?.at ?? null, from, write?.by === session.me);
           if (Date.now() - start > wait) break;
         }
         await pause(ARRIVING_READ_MS);
@@ -130,7 +136,7 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
     return () => {
       over = true;
     };
-  }, [arriving, status, since, session]);
+  }, [arriving, status, since, moved, layer, session]);
   // The person chose to go on with their words.
   const [chosen, setChosen] = useState(false);
   useEffect(() => {

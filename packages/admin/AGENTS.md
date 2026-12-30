@@ -34,7 +34,10 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   A change to `entries.update`'s patch rules (ops, paths, refusals, conflicts) changes its host too; extend its
   commands when the editor gains a way to change content. `ARONIA_PROPERTY_ITERATIONS`/`ARONIA_PROPERTY_SEED` work
   there as in the .NET suites.
-- `LONGEST_WAIT` and `FIRST_WAIT` (`session.ts`) say when a write must have gone. A takeover waits by them (`useLeased`): change them together.
+- `LONGEST_WAIT` and `FIRST_WAIT` (`session.ts`) say when a write must have gone. A takeover (`useLeased`) waits for the other form's
+  `wroteLast`, and by these where no write comes: change them together.
+- Never set state from a native `input` listener below React's root: a waiting redraw puts the old text back before React sees the key, and the letter
+  is lost. Listen on `document`.
 - Never lock the field a person is writing in because the lease went: `EditorSession.goesOn` keeps it open until they leave it, or their
   keys are dropped with no word said. Whatever turns an editor read-only asks it (`editor/TakenOver.tsx`).
 - The admin's rich-text editor (`packages/admin/src/editor/richtext`, M13-A) is TipTap with its schema named and shaped
