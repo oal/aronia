@@ -1,7 +1,7 @@
 // What a writer and an editor meet first: where New content is and which site it goes to, what a review counts and shows
 // first, and a problem that is gone once it is fixed.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readLastSite } from "../src/model/site.js";
 import { changesets, compareHost, editorHost, ids, libraryHost } from "../testing/fixtures.js";
 import { axeViolations, fakeHost, renderAt, sizeWindow, type Call, type Handler, type Json } from "./harness.js";
@@ -127,5 +127,65 @@ describe("a review of a page and a new picture", () => {
       await waitFor(() => expect(progress()).toBe(`Change ${n} of ${total}`));
     }
     expect(screen.getAllByTestId("compare-entry-pick").at(-1)!.getAttribute("aria-current")).toBe("true");
+  });
+});
+
+describe("where a review is scrolled to", () => {
+  const FIRST = 2_000;
+  let scrolls: { box: string; top: number }[] = [];
+  /** Every change is far below what is in view, and what scrolls says where it went. */
+  beforeEach(() => {
+    scrolls = [];
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 300, width: 300, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    const at = new WeakMap<Element, number>();
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const box = this.closest("[data-testid=compare-diff], .side-panel-body");
+      return this === box || box === null ? rect(0, 600) : rect(FIRST - (at.get(box) ?? 0), 40);
+    });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(9_000);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "scrollTop", "get").mockImplementation(function (this: HTMLElement) {
+      return at.get(this) ?? 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "scrollTop", "set").mockImplementation(function (this: HTMLElement, top: number) {
+      at.set(this, top);
+      if (this.matches("[data-testid=compare-diff]")) scrolls.push({ box: "text", top });
+      else if (this.matches(".side-panel-body")) scrolls.push({ box: "panel", top });
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const open = async (search = "") => {
+    renderAt(`/admin/changesets/${changesets.newsletter}${search}`, fakeHost(compareHost(changesets.newsletter)), { previewUrl: PREVIEW });
+    await waitFor(() => expect(document.querySelectorAll("[data-change-key]").length).toBeGreaterThan(0));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+  };
+  const picks = () => screen.getAllByTestId("compare-entry-pick");
+
+  it("opens with the writer's message in view, and goes to a change when asked to", async () => {
+    await open();
+    expect(screen.getAllByText(/Ready for a look before the newsletter goes out/).length).toBeGreaterThan(0);
+    // The panel itself begins at its top.
+    expect(scrolls.filter((s) => s.top !== 0)).toEqual([]);
+    scrolls = [];
+    fireEvent.click(screen.getByTestId("compare-next-change"));
+    await waitFor(() => expect(scrolls).toEqual([{ box: "panel", top: FIRST - 12 }]));
+  });
+
+  it("begins another entry at its first change, not where the one before was scrolled to", async () => {
+    await open("?view=text");
+    const inText = () => scrolls.filter((s) => s.box === "text");
+    expect(inText()).toEqual([]);
+    const pane = screen.getByTestId("compare-diff");
+    pane.scrollTop = 900;
+    scrolls = [];
+    fireEvent.click(picks()[1]!);
+    await waitFor(() => expect(picks()[1]!.getAttribute("aria-current")).toBe("true"));
+    await waitFor(() => expect(inText()).toEqual([{ box: "text", top: FIRST - 12 }]));
+    // The first again, once it was left.
+    pane.scrollTop = 900;
+    scrolls = [];
+    fireEvent.click(picks()[0]!);
+    await waitFor(() => expect(inText()).toEqual([{ box: "text", top: FIRST - 12 }]));
   });
 });

@@ -65,12 +65,14 @@ function readWording(): boolean {
   }
 }
 
-/** How many changes an entry has. Kept with its diff, which is another object once it is read again. */
-const counted = new WeakMap<EntryDiff, number>();
+/** How many changes an entry has. Kept with its diff and the model it was listed by, each another object once it is read again. */
+const counted = new WeakMap<FormModel, WeakMap<EntryDiff, number>>();
 function countChanges(diff: EntryDiff, model: FormModel): number {
-  const known = counted.get(diff) ?? listEntryChanges(diff, model).length;
-  counted.set(diff, known);
-  return known;
+  const known = counted.get(model) ?? new WeakMap<EntryDiff, number>();
+  counted.set(model, known);
+  const count = known.get(diff) ?? listEntryChanges(diff, model).length;
+  known.set(diff, count);
+  return count;
 }
 
 /** The states whose pages can be shown as they will be: until it is published or abandoned. */
@@ -194,6 +196,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const enterRef = useRef<(entry: string, edge: "first" | "last" | null) => void>(() => {});
   const steps = useSteps({
     entry: selected,
+    asked: search.entry ?? null,
     changes,
     start,
     neighbour: (delta) => rows[at + delta]?.id ?? null,

@@ -892,6 +892,7 @@ export const nb: Catalog = {
   "problems.checkAgain": "Se etter på nytt",
   "problems.idle": "Sjekk hva som ville hindret at dette ble publisert.",
   "problems.running": "Sjekker …",
+  "problems.recheckFailed": "Endringen din kunne ikke sjekkes.",
   "problems.none": "Fant ingen problemer.",
   "problems.found": { one: "Fant {count} problem.", other: "Fant {count} problemer." },
   "problems.goTo": "Gå til feltet",

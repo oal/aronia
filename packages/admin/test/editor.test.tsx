@@ -1,5 +1,6 @@
 // The entry editor against the fake host: the generated form, autosave as patches, conflicts, leases, problems and
 // nested lists. The editor holds no rules; these check what it sends and how it shows what the host answers.
+import { errorText } from "../src/api.js";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { accessOf, axeViolations, fakeHost, invalidEntry, renderAt, type Answer, type Call, type Handler, type Json } from "./harness.js";
@@ -577,6 +578,79 @@ describe("a problem once its field is changed", () => {
     fireEvent.blur(heading);
     await waitFor(() => expect(asked).toBe(3));
     expect(screen.queryByText(says)).toBeNull();
+  });
+
+  const missingHeading = () => invalidEntry(ID, { type: "about:blank", title: "Not valid", status: 422, code: "validation", reason: "requiredMissing", errors: [{ pointer: "/fields/heading", code: "requiredMissing", message: "'heading' is required to publish", entry: ID }] });
+  const says = "“Heading” must be filled in before this can be published.";
+  const rowText = () => document.querySelector('[data-path="heading"]')!.textContent ?? "";
+
+  /** The editor with an empty heading, checked once; `answer` gives what each check says, from the first. */
+  async function checked(answer: (n: number) => Answer | Promise<Answer>) {
+    let asked = 0;
+    const fake = host({
+      access: { operations: [...editorOperations, "entries.publish"] },
+      read: () => entryBody({ ...startFields(), heading: "" }, 3),
+      more: (call) => (pathOf(call) === PUBLISHED ? answer(++asked) : undefined),
+    });
+    const heading = await open(fake);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
+    const panel = await screen.findByTestId("problems-panel");
+    await within(panel).findByText(says);
+    return { heading, panel, asked: () => asked };
+  }
+
+  it("is being checked until the core answers, which alone says that there are none", async () => {
+    let answer: (a: Answer) => void = () => {};
+    const { heading, panel, asked } = await checked((n) => (n === 1 ? missingHeading() : new Promise((r) => (answer = r))));
+    fireEvent.change(heading, { target: { value: "Welcome" } });
+    expect(within(panel).getByText("Checking…")).toBeTruthy();
+    expect(within(panel).queryByText("No problems found.")).toBeNull();
+    fireEvent.blur(heading);
+    await waitFor(() => expect(asked()).toBe(2));
+    expect(within(panel).getByText("Checking…")).toBeTruthy();
+    expect(within(panel).queryByText("No problems found.")).toBeNull();
+    await act(async () => answer({ status: 200, body: { valid: true, problem: null, problems: [], warnings: [] } }));
+    await within(panel).findByText("No problems found.");
+    expect(within(panel).queryByText("Checking…")).toBeNull();
+  });
+
+  it("says when the change couldn't be checked, and tries again when asked to", async () => {
+    const { heading, panel, asked } = await checked((n) => (n === 2 ? { status: 503, body: { type: "about:blank", title: "Unavailable", status: 503, code: "unavailable" } } : missingHeading()));
+    fireEvent.change(heading, { target: { value: " " } });
+    fireEvent.blur(heading);
+    const failed = await within(panel).findByTestId("problems-recheck-failed");
+    expect(failed.textContent).toContain("Your change couldn't be checked.");
+    expect(within(panel).queryByText("No problems found.")).toBeNull();
+    expect(within(panel).queryByText("Checking…")).toBeNull();
+    const before = asked();
+    fireEvent.click(within(failed).getByRole("button", { name: "Try again" }));
+    await within(panel).findByText(says);
+    expect(asked()).toBe(before + 1);
+    expect(within(panel).queryByTestId("problems-recheck-failed")).toBeNull();
+  });
+
+  it("is about the value the core was sent, not one typed before the answer came", async () => {
+    let answer: (a: Answer) => void = () => {};
+    const { heading, panel, asked } = await checked((n) => (n === 1 ? missingHeading() : n === 2 ? new Promise((r) => (answer = r)) : { status: 200, body: { valid: true, problem: null, problems: [], warnings: [] } }));
+    fireEvent.change(heading, { target: { value: " " } });
+    fireEvent.blur(heading);
+    await waitFor(() => expect(asked()).toBe(2));
+    fireEvent.change(heading, { target: { value: "Welcome" } });
+    await act(async () => answer(missingHeading()));
+    expect(rowText()).not.toContain(says);
+    fireEvent.blur(heading);
+    await waitFor(() => expect(asked()).toBe(3));
+    await within(panel).findByText("No problems found.");
+    expect(rowText()).not.toContain(says);
+  });
+
+  it("keeps a reason of its own", async () => {
+    const field = { key: "to", label: "To" };
+    const i18n = { t: ((key: string, values?: { field?: string }) => `${key}:${values?.field}`) as never };
+    const required = (message: string) => errorText({ code: "requiredMissing", message }, i18n, field);
+    expect(required("'to' is required to publish")).toBe("problem.field.required:To");
+    expect(required("'to' is required to publish a redirect that isn't 410 (gone).")).toBe("problem.field.name:To is required to publish a redirect that isn't 410 (gone).");
   });
 
   it("is named by its label in Norwegian too", async () => {

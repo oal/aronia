@@ -34,13 +34,13 @@ interface FoundProblemBase {
 
 /** Problems a check found, for this entry: a field error, or a problem about the entry as a whole. */
 export type FoundProblem =
-  | (FoundProblemBase & { error: ProblemError; notice?: undefined; /** The field's label, for the core's words with its key. */ label: FieldName | null; /** The value it was about. */ was: JsonValue | undefined })
+  | (FoundProblemBase & { error: ProblemError; notice?: undefined; /** The field's label, for the core's words with its key. */ label: FieldName | null; /** The saved value the core was asked about. */ was: JsonValue | undefined })
   | (FoundProblemBase & { error?: undefined; notice: EntryProblem });
 
 export type Check =
   | { state: "idle" }
   | { state: "running" }
-  | { state: "done"; problems: FoundProblem[]; /** References of this entry that would lead nowhere: nothing stops it, but readers get nothing there. */ notLive?: readonly NotLive[]; other: unknown; elsewhere?: { changeset: string; count: number } | null };
+  | { state: "done"; problems: FoundProblem[]; /** References of this entry that would lead nowhere: nothing stops it, but readers get nothing there. */ notLive?: readonly NotLive[]; other: unknown; elsewhere?: { changeset: string; count: number } | null; /** A problem's value changed since: the core is being asked again, or that couldn't be done. */ recheck?: "running" | "failed" };
 
 const NONE: FoundProblem[] = [];
 
@@ -51,6 +51,8 @@ export function useEntryCheck({ session, target, model, type, announce }: { sess
   const [check, setCheck] = useState<Check>({ state: "idle" });
   /** The draft's revision the last check looked at: what is written after it isn't in its answer. */
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
+  /** The revision a check after a change got no answer for. */
+  const [failedAt, setFailedAt] = useState<number | null>(null);
   const latest = useRef(0);
   /** `quietly`: the answer takes the last one's place when it comes, without a word. */
   const runCheck = async (quietly = false) => {
@@ -62,7 +64,10 @@ export function useEntryCheck({ session, target, model, type, announce }: { sess
     await session.flush();
     if (run !== latest.current) return;
     const revision = session.sys.revision;
+    // What the core has and answers about, whatever is typed before the answer comes.
+    const sent = session.buffer.server;
     setCheckedAt(revision);
+    setFailedAt(null);
     try {
       const errors: ProblemError[] = [];
       const notices: EntryProblem[] = [];
@@ -110,9 +115,9 @@ export function useEntryCheck({ session, target, model, type, announce }: { sess
         ...mine.map((error): FoundProblem => {
           const locale = error.locale ?? null;
           const here = locale === null || locale === target.locale;
-          const path = here ? pointerToPath(model, type.fields, session.values, error.pointer) : null;
+          const path = here ? pointerToPath(model, type.fields, sent, error.pointer) : null;
           const field = error.pointer.startsWith("/fields/") ? (error.pointer.split("/")[2] ?? null) : null;
-          return { error, path, field, locale, label: pointerLabel(model, type, session.values, error.pointer, builtInLabel(t)), was: path === null ? undefined : getAt(session.values, path, session.buffer.shape) };
+          return { error, path, field, locale, label: pointerLabel(model, type, sent, error.pointer, builtInLabel(t)), was: path === null ? undefined : getAt(sent, path, session.buffer.shape) };
         }),
         ...notices.map((notice): FoundProblem => ({ notice, path: null, field: null, locale: null })),
       ];
@@ -120,8 +125,8 @@ export function useEntryCheck({ session, target, model, type, announce }: { sess
       set({ state: "done", problems, notLive, other, elsewhere });
       if (!quietly && run === latest.current) announce(problems.length === 0 && !other && notLive.length > 0 ? t("notLive.title") : problems.length === 0 && !other && !elsewhere ? t("problems.none") : problems.length === 0 && elsewhere ? t("problems.elsewhere") : t("problems.found", { count: problems.length }));
     } catch (error) {
-      // Asked for by nobody, and no answer: what was found stands.
       if (!quietly) set({ state: "done", problems: [], other: error });
+      else if (run === latest.current) setFailedAt(revision);
     }
   };
   // A problem is about the value the check saw. Once that is another, it is gone from the field at once, and after the save the
@@ -135,9 +140,12 @@ export function useEntryCheck({ session, target, model, type, announce }: { sess
   }, [found, session]);
   const holds = found.map((p) => p.error === undefined || p.path === null || same(p.was, getAt(session.values, p.path, session.buffer.shape)));
   const gone = holds.map((h) => (h ? "1" : "0")).join("");
-  const shown = useMemo((): Check => (check.state !== "done" || !gone.includes("0") ? check : { ...check, problems: check.problems.filter((_, i) => gone[i] === "1") }), [check, gone]);
   const revision = session.sys.revision;
-  const again = gone.includes("0") && session.state === "saved" && !session.unsaved && checkedAt !== null && checkedAt < revision;
+  const changed = gone.includes("0");
+  // What isn't saved can't be checked either: refused, in conflict or not sent.
+  const recheck = !changed ? undefined : failedAt === revision || session.state === "unsaved" || session.state === "attention" ? ("failed" as const) : ("running" as const);
+  const shown = useMemo((): Check => (check.state !== "done" || recheck === undefined ? check : { ...check, problems: check.problems.filter((_, i) => gone[i] === "1"), recheck }), [check, gone, recheck]);
+  const again = changed && session.state === "saved" && !session.unsaved && checkedAt !== null && checkedAt < revision;
   const ask = useRef(runCheck);
   ask.current = runCheck;
   useEffect(() => {

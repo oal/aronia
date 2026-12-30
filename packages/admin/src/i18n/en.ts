@@ -904,6 +904,7 @@ export const en = {
   "problems.checkAgain": "Check again",
   "problems.idle": "Check what would stop this from being published.",
   "problems.running": "Checking…",
+  "problems.recheckFailed": "Your change couldn't be checked.",
   "problems.none": "No problems found.",
   "problems.found": { one: "{count} problem found.", other: "{count} problems found." },
   "problems.goTo": "Go to field",

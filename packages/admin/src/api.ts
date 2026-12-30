@@ -313,9 +313,9 @@ function explainProvider(reason: string | null | undefined, facts: { readonly [k
 export function errorText(error: { readonly code: string; readonly message: string }, i18n: Pick<I18n, "t">, field: FieldName | null = null): string {
   if (error.code === "addressReserved") return i18n.t("reason.addressReserved.error");
   if (field === null) return error.message;
-  if (error.code === "requiredMissing") return i18n.t("problem.field.required", { field: field.label });
-  // The core begins with the field's key in quotes.
+  // The core begins with the field's key in quotes. What says no more than that it is required is said in the page's words.
   const key = `'${field.key}'`;
+  if (error.code === "requiredMissing" && error.message.replace(/\.$/, "") === `${key} is required to publish`) return i18n.t("problem.field.required", { field: field.label });
   return error.message.startsWith(key) ? i18n.t("problem.field.name", { field: field.label }) + error.message.slice(key.length) : error.message;
 }
 

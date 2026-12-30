@@ -44,11 +44,12 @@ export interface Steps {
 }
 
 /**
- * `start`: the change to begin at (back from the editor). `onEntry` selects a neighbouring entry. `container` is what the
+ * `asked`: the entry the address names. `start`: the change to begin at (back from the editor). `onEntry` selects a neighbouring entry. `container` is what the
  * changes' text scrolls in; `shown` changes when the text shows anew.
  */
 export function useSteps({
   entry,
+  asked,
   changes,
   start,
   neighbour,
@@ -57,6 +58,7 @@ export function useSteps({
   shown,
 }: {
   entry: string;
+  asked: string | null;
   changes: readonly EntryChange[];
   start: string | null;
   neighbour: (delta: 1 | -1) => string | null;
@@ -64,12 +66,16 @@ export function useSteps({
   container: () => HTMLElement | null;
   shown: string;
 }): Steps {
-  const [state, setState] = useState<{ entry: string; key: string | null; edge: Edge }>({ entry, key: start, edge: null });
-  const at = state.entry === entry ? state : { entry, key: null, edge: null as Edge };
+  const [state, setState] = useState<{ entry: string; key: string | null; edge: Edge; picked?: boolean }>({ entry, key: start, edge: null });
+  const at: typeof state = state.entry === entry ? state : { entry, key: null, edge: null };
   const index = changes.length === 0 ? -1 : at.edge === "last" ? changes.length - 1 : at.edge === "first" ? 0 : Math.max(0, changes.findIndex((c) => c.key === at.key));
   const current = index >= 0 ? changes[index]! : null;
-  // Before the person goes to a change, what is at the top stays there: the message that came with the review.
-  const went = at.key !== null || at.edge !== null;
+  // While the review is as it opened, what is at the top stays there: the message that came with it. Any entry the person goes
+  // to begins at its first change.
+  const opened = useRef(asked);
+  const left = useRef(false);
+  if (asked !== opened.current) left.current = true;
+  const went = left.current || at.picked === true || at.key !== null || at.edge !== null;
   const key = current?.key ?? null;
   // A programmatic scroll that lands on its target is not the person's.
   const fromScroll = useRef(false);
@@ -87,7 +93,7 @@ export function useSteps({
   );
   const enter = useCallback((next: string, edge: Edge) => {
     fromScroll.current = false;
-    setState({ entry: next, key: null, edge });
+    setState({ entry: next, key: null, edge, picked: true });
   }, []);
   const move = (delta: 1 | -1) => {
     const next = index < 0 ? undefined : changes[index + delta];
@@ -100,7 +106,12 @@ export function useSteps({
     const scrolled = fromScroll.current;
     fromScroll.current = false;
     const box = latest.current();
-    if (scrolled || !went || box === null || key === null) return;
+    if (scrolled || !went || box === null) return;
+    if (key === null) {
+      // No change to go to: the text begins at its top.
+      if (shown.startsWith("text")) box.scrollTop = 0;
+      return;
+    }
     const el = [...box.querySelectorAll<HTMLElement>("[data-change-key]")].find((node) => node.dataset["changeKey"] === key);
     if (!el) return;
     // A field's first change keeps the field's label in sight; a later one of it may scroll to the top.
