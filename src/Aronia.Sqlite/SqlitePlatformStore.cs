@@ -716,15 +716,15 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         foreach (var (entry, entryBase) in entries)
         {
             await WriteAsync("""
-                INSERT INTO sync_pending_bases (source, changeset_id, entry_id, hash, state) VALUES ($1, $2, $3, $4, $5)
-                ON CONFLICT (source, changeset_id, entry_id) DO UPDATE SET hash = excluded.hash, state = excluded.state
-                """, ct, Sql.Text(source), Sql.Uuid(changeset), Sql.Uuid(entry), Sql.Text(entryBase.Hash), Sql.Text(entryBase.State)).ConfigureAwait(false);
+                INSERT INTO sync_pending_bases (source, changeset_id, entry_id, hash, state, content) VALUES ($1, $2, $3, $4, $5, $6)
+                ON CONFLICT (source, changeset_id, entry_id) DO UPDATE SET hash = excluded.hash, state = excluded.state, content = excluded.content
+                """, ct, Sql.Text(source), Sql.Uuid(changeset), Sql.Uuid(entry), Sql.Text(entryBase.Hash), Sql.Text(entryBase.State), Sql.Text(entryBase.Content)).ConfigureAwait(false);
         }
     }
 
     public async ValueTask<IReadOnlyDictionary<Guid, SyncBaseRow>> GetSyncPendingBasesAsync(string source, Guid changeset, CancellationToken ct) =>
-        (await ListAsync("SELECT entry_id, hash, state FROM sync_pending_bases WHERE source = $1 AND changeset_id = $2",
-            r => (r.GetGuid(0), new SyncBaseRow(r.GetString(1), r.GetText(2))), ct,
+        (await ListAsync("SELECT entry_id, hash, state, content FROM sync_pending_bases WHERE source = $1 AND changeset_id = $2",
+            r => (r.GetGuid(0), new SyncBaseRow(r.GetString(1), r.GetText(2), r.GetText(3))), ct,
             Sql.Text(source), Sql.Uuid(changeset)).ConfigureAwait(false)).ToDictionary(r => r.Item1, r => r.Item2);
 
     public async ValueTask DeleteSyncPendingBasesAsync(string source, CancellationToken ct) =>

@@ -19,9 +19,15 @@
   (`ProblemException.Entry`, set by `Publisher.ValidateAsync` and `Routing.PlanAsync`), then publishes on the next
   step. `sync.readPersonalData` is an explicit permission (`Permissions.Explicit`: `*` doesn't stand for it; the local
   developer holds it); a test source that should send personal data runs in development or grants it in a role.
-  A sync changeset that goes to review (or is found waiting) records the base each entry will have once it
-  publishes, hash and state (`sync_pending_bases`, built from `Publisher.Prepare`); once recorded, a non-live entry
-  keeps that state while the changeset waits. Settling one a person published takes those as the bases, never the
-  entries' state when the next sync runs (an edit made after that publish must stay a conflict). A delete of a
-  page with no stored placement ignores a move recorded with it, so `PendingBaseAsync` corrects its parent to the stored
-  drafted place.
+  Each page sync writes records, for the entries sync itself wrote, the base they will have once their changeset
+  publishes, hash, state and the written item (`sync_pending_bases`, from `Publisher.Prepare`). Never record a
+  reviewer's entry or further edit: settlement for a person's publish and for the sync's own publish step takes only
+  those pending bases; an entry sync didn't write keeps its earlier base (or none), a reviewer's further edit of a
+  written one stays a conflict, and an entry with no earlier base gets none. Once recorded, a non-live entry keeps that
+  state while the changeset waits. A stored item is read under the current model (`SyncItems.ContentHash`) so a model
+  change while waiting isn't a false conflict. Old pending rows without an item are still settled by hash. A page the
+  changeset creates gets its parent in `PendingBaseAsync`; a page not live in any language gets no placement in the
+  hash and keeps its place here. End times are carried for unpublished languages too (`TimeChanges` covers
+  `VariantPublishUntil` keys), and a changeset applies them while the part stays unpublished. A delete of a page with no
+  stored placement ignores a move recorded with it, so `PendingBaseAsync` corrects its parent to the stored drafted
+  place.

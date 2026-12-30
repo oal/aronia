@@ -765,16 +765,16 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         if (entries.Count > 0)
         {
             await ExecuteAsync("""
-                INSERT INTO sync_pending_bases (source, changeset_id, entry_id, hash, state) SELECT $1, $2, e, h, s FROM unnest($3::uuid[], $4::text[], $5::text[]) AS t(e, h, s)
-                ON CONFLICT (source, changeset_id, entry_id) DO UPDATE SET hash = excluded.hash, state = excluded.state
+                INSERT INTO sync_pending_bases (source, changeset_id, entry_id, hash, state, content) SELECT $1, $2, e, h, s, c FROM unnest($3::uuid[], $4::text[], $5::text[], $6::text[]) AS t(e, h, s, c)
+                ON CONFLICT (source, changeset_id, entry_id) DO UPDATE SET hash = excluded.hash, state = excluded.state, content = excluded.content
                 """, ct, Sql.Text(source), Sql.Uuid(changeset), Sql.UuidArray(entries.Select(e => e.Entry)), Sql.TextArray(entries.Select(e => e.Base.Hash)),
-                Sql.NullableTextArray(entries.Select(e => e.Base.State))).ConfigureAwait(false);
+                Sql.NullableTextArray(entries.Select(e => e.Base.State)), Sql.NullableTextArray(entries.Select(e => e.Base.Content))).ConfigureAwait(false);
         }
     }
 
     public async ValueTask<IReadOnlyDictionary<Guid, SyncBaseRow>> GetSyncPendingBasesAsync(string source, Guid changeset, CancellationToken ct) =>
-        (await ListAsync("SELECT entry_id, hash, state FROM sync_pending_bases WHERE source = $1 AND changeset_id = $2",
-            r => (r.GetGuid(0), new SyncBaseRow(r.GetString(1), r.GetText(2))), ct,
+        (await ListAsync("SELECT entry_id, hash, state, content FROM sync_pending_bases WHERE source = $1 AND changeset_id = $2",
+            r => (r.GetGuid(0), new SyncBaseRow(r.GetString(1), r.GetText(2), r.GetText(3))), ct,
             Sql.Text(source), Sql.Uuid(changeset)).ConfigureAwait(false)).ToDictionary(r => r.Item1, r => r.Item2);
 
     public async ValueTask DeleteSyncPendingBasesAsync(string source, CancellationToken ct) =>

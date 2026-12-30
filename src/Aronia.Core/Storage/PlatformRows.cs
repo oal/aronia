@@ -530,8 +530,8 @@ public interface IPlatformStore
 public sealed record SyncSourceRow(string Name, string Direction, Guid? SourceId, string? SourceName, string? SourceKind, string? Cursor, Guid? PendingChangeset,
     bool CaughtUp, DateTimeOffset? LastSyncedAt, DateTimeOffset? LastPublishedAt, DateTimeOffset UpdatedAt);
 
-/// <summary>A sync base: the published-state hash, and the published versions and non-value state it was recorded with (both null for bases recorded before they were).</summary>
-public sealed record SyncBaseRow(string Hash, string? State = null);
+/// <summary>A sync base: the published-state hash, and the published versions and non-value state it was recorded with (both null for bases recorded before they were). A pending base also keeps the sync item sync wrote, for telling it from a reviewer's further edit after a model change.</summary>
+public sealed record SyncBaseRow(string Hash, string? State = null, string? Content = null);
 
 /// <summary>
 /// The environment a database belongs to (<c>environment</c>, docs/spec/11-dx-testing.md#environment-sync): an id of its
