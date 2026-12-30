@@ -955,6 +955,47 @@ public sealed class PublishUntilTests
         Assert.Null((await host.Authoring.GetJson($"entries/{author}?locale=en")).Expect(HttpStatusCode.OK).Json["sys"]!["publishUntilFailed"]);
     }
 
+    [Fact]
+    public async Task An_unchanged_draft_in_a_changeset_does_not_keep_up_a_part_that_ends_at_its_moment()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, root) = await DocsAsync(host);
+        var until = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, root, until)).Expect(HttpStatusCode.OK);
+        var cs = await Cs.CreateAsync(host, "Holds the article unchanged");
+        (await host.Authoring.PostJson($"changesets/{cs}/entries", new JsonObject { ["entry"] = root, ["move"] = true })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = until })).Expect(HttpStatusCode.OK);
+
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await RunDueAsync(host);
+        Assert.False(await LiveAsync(host, root, "docs", "en"));
+        Assert.Null(await StoredUntilAsync(host, root));
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, cs))["state"]);
+    }
+
+    [Fact]
+    public async Task An_unchanged_draft_in_a_changeset_does_not_clear_an_end_time_refused_at_its_moment()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, _) = await DocsAsync(host);
+        var until = At(host, TimeSpan.FromHours(1));
+        // Stored directly, as a later deploy can: the author's en variant ends while the root article requires it.
+        await Database.ExecuteAsync(host, "UPDATE aronia.parts SET publish_until = $1 WHERE entry_id = $2 AND locale = 'en'", Parse(until), Guid.Parse(author));
+        var cs = await Cs.CreateAsync(host, "Holds the author unchanged");
+        (await host.Authoring.PostJson($"changesets/{cs}/entries", new JsonObject { ["entry"] = author, ["move"] = true })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = until })).Expect(HttpStatusCode.OK);
+
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await RunDueAsync(host);
+        Assert.True(await LiveAsync(host, author, "docs", "en"));
+        Assert.Equal(Parse(until), await StoredUntilAsync(host, author, "en"));
+        var changeset = await Cs.GetAsync(host, cs);
+        Assert.Equal("failed", (string?)changeset["state"]);
+        Assert.Contains("publishUntilPassed", changeset.ToJsonString(), StringComparison.Ordinal);
+        var view = (await host.Authoring.GetJson($"entries/{author}?locale=en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("referenced", (string?)view["sys"]!["publishUntilFailed"]!["reason"]);
+    }
+
     // Rule 11.
     [Fact]
     public async Task Rule11_a_page_is_not_taken_down_with_its_children_and_each_needs_a_time_of_its_own()

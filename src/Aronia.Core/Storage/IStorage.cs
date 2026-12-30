@@ -1166,7 +1166,7 @@ public interface IContentStore
     /// </summary>
     ValueTask<(IReadOnlyList<Guid> Ids, int Total)> ListChangesetEntriesAsync(Guid changesetId, Guid? after, int limit, CancellationToken cancellationToken);
 
-    /// <summary>The structural changes that name an entry, in every changeset.</summary>
+    /// <summary>The structural changes that name an entry, in every unfinished changeset.</summary>
     ValueTask<IReadOnlyList<ChangeRow>> GetEntryChangesAsync(Guid entryId, CancellationToken cancellationToken);
 
     /// <summary>

@@ -81,6 +81,36 @@ public sealed partial class RemoteMcpTests
     }
 
     [Fact]
+    public async Task Deleting_a_user_pseudonymizes_the_clients_they_registered_and_leaves_others()
+    {
+        await using var setup = await StartAsync(extra: new()
+        {
+            ["Aronia:Access:Roles:registrar:0"] = "tokens.manage",
+            ["Aronia:Access:Roles:registrar:1"] = "content.read",
+            ["Aronia:Access:Grants:vic@example.com:Roles:0"] = "registrar",
+            ["Aronia:Access:Grants:ola@example.com:Roles:0"] = "registrar",
+        });
+        var host = setup.Host;
+        await InviteAsync(setup, "vic@example.com", "Vic");
+        await InviteAsync(setup, "ola@example.com", "Ola");
+        using var vic = host.CreateAuthoringClient(await TokenForAsync(setup, "vic@example.com", ["content:read", "admin"]));
+        using var ola = host.CreateAuthoringClient(await TokenForAsync(setup, "ola@example.com", ["content:read", "admin"]));
+        var pipeline = new JsonObject { ["name"] = "Pipeline", ["roles"] = new JsonArray("registrar") };
+        var vicClient = (string)(await vic.PostJson("clients", pipeline)).Expect(HttpStatusCode.Created).Json["client"]!["id"]!;
+        var olaClient = (string)(await ola.PostJson("clients", pipeline)).Expect(HttpStatusCode.Created).Json["client"]!["id"]!;
+        var olaBefore = await Database.ScalarTextAsync(host, "SELECT created_by::text FROM aronia.clients WHERE id = $1", olaClient);
+        Assert.NotNull(olaBefore);
+
+        (await host.Authoring.PostJson("users/vic@example.com/delete")).Expect(HttpStatusCode.OK);
+
+        var vicAfter = (await Database.ScalarTextAsync(host, "SELECT created_by::text FROM aronia.clients WHERE id = $1", vicClient))!;
+        Assert.StartsWith("deleted-user:", (string?)JsonNode.Parse(vicAfter)!["id"], StringComparison.Ordinal);
+        Assert.DoesNotContain("vic@example.com", vicAfter, StringComparison.Ordinal);
+        Assert.Equal(olaBefore, await Database.ScalarTextAsync(host, "SELECT created_by::text FROM aronia.clients WHERE id = $1", olaClient));
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.clients WHERE created_by::text LIKE '%vic@example.com%'"));
+    }
+
+    [Fact]
     public async Task A_users_token_never_works_for_a_later_user_with_the_same_id()
     {
         await using var setup = await StartAsync(extra: new() { ["Aronia:Access:Grants:vic@example.com:Roles:0"] = "editor" });

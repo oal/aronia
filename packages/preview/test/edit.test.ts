@@ -146,6 +146,149 @@ describe("editing a region in place", () => {
     expect(stegaDecode(node.data)).toBe("e1:en:heading");
   });
 
+  it("keeps the text typed after clearing, when a render arrives", async () => {
+    const { parent, posted } = frame();
+    const { h1 } = page();
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send(fields(), parent);
+    dbl(h1);
+    // Cleared: the browser replaces the text node with a <br>.
+    h1.replaceChildren(document.createElement("br"));
+    h1.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(edits(posted).at(-1)).toBe("input:heading:");
+    // Typed again: a new text node.
+    const again = document.createTextNode("New");
+    h1.replaceChildren(again);
+    h1.dispatchEvent(new Event("input", { bubbles: true }));
+    document.getSelection()!.collapse(again, 3);
+    document.dispatchEvent(new Event("selectionchange"));
+    // A render that was under way writes the old marked text.
+    h1.textContent = m("Hello world", "e1:en:heading");
+    await Promise.resolve();
+    expect(h1.childNodes.length).toBe(1);
+    expect((h1.firstChild as Text).data).toBe("New");
+    expect([document.getSelection()!.anchorNode, document.getSelection()!.anchorOffset]).toEqual([again, 3]);
+    again.data = "New title";
+    h1.dispatchEvent(new Event("input", { bubbles: true }));
+    key(h1, { key: "Enter" });
+    expect(edits(posted).at(-1)).toBe("commit:heading:New title");
+  });
+
+  it("keeps cleared text cleared, when a render arrives before the next words", async () => {
+    const { parent, posted } = frame();
+    const { h1 } = page();
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send(fields(), parent);
+    dbl(h1);
+    const br = document.createElement("br");
+    h1.replaceChildren(br);
+    h1.dispatchEvent(new Event("input", { bubbles: true }));
+    h1.textContent = m("Hello world", "e1:en:heading");
+    await Promise.resolve();
+    expect(h1.firstChild).toBe(br);
+    expect(h1.textContent).toBe("");
+    const typed = document.createTextNode("New title");
+    h1.replaceChildren(typed);
+    h1.dispatchEvent(new Event("input", { bubbles: true }));
+    key(h1, { key: "Enter" });
+    expect(edits(posted).at(-1)).toBe("commit:heading:New title");
+  });
+
+  it("keeps a new line's several text nodes and the caret in them when a render arrives", async () => {
+    const { parent, posted } = frame();
+    const { summary } = page();
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send(fields(), parent);
+    dbl(summary);
+    const first = summary.firstChild as Text;
+    const br = document.createElement("br");
+    const second = document.createTextNode("two");
+    summary.replaceChildren(first, br, second);
+    summary.dispatchEvent(new Event("input", { bubbles: true }));
+    document.getSelection()!.collapse(second, 3);
+    document.dispatchEvent(new Event("selectionchange"));
+    // A render writes the old marked text over all of them.
+    summary.textContent = m("A first article.", "e1:en:summary");
+    await Promise.resolve();
+    expect([...summary.childNodes]).toEqual([first, br, second]);
+    expect([first.data, second.data]).toEqual(["A first article.", "two"]);
+    expect([document.getSelection()!.anchorNode, document.getSelection()!.anchorOffset]).toEqual([second, 3]);
+    second.data = "two lines";
+    summary.dispatchEvent(new Event("input", { bubbles: true }));
+    key(summary, { key: "Enter", ctrlKey: true });
+    expect(edits(posted).at(-1)).toBe("commit:summary:A first article.\ntwo lines");
+  });
+
+  it("keeps the typed text in an unmarked data-aronia region when a render arrives", async () => {
+    const { parent, posted } = frame();
+    const { intro } = page();
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send(fields([{ path: "intro", label: "Intro", multiLine: false }]), parent);
+    dbl(intro);
+    type(intro, "New intro");
+    document.getSelection()!.collapse(intro.firstChild!, 9);
+    document.dispatchEvent(new Event("selectionchange"));
+    intro.textContent = "Old intro";
+    await Promise.resolve();
+    expect(intro.textContent).toBe("New intro");
+    expect([document.getSelection()!.anchorNode, document.getSelection()!.anchorOffset]).toEqual([intro.firstChild, 9]);
+    key(intro, { key: "Enter" });
+    expect(edits(posted).at(-1)).toBe("commit:intro:New intro");
+  });
+
+  it("keeps the composed words when a render arrives while an input method is composing", async () => {
+    const { parent, posted } = frame();
+    const { h1 } = page();
+    const node = h1.firstChild as Text;
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send(fields(), parent);
+    dbl(h1);
+    h1.dispatchEvent(new Event("compositionstart"));
+    node.data = "Hello world ni";
+    h1.dispatchEvent(new Event("input", { bubbles: true }));
+    h1.textContent = m("Hello world", "e1:en:heading");
+    await Promise.resolve();
+    expect((h1.firstChild as Text).data).toBe("Hello world");
+    (h1.firstChild as Text).data = "Hello world ni";
+    h1.dispatchEvent(new Event("compositionend"));
+    h1.dispatchEvent(new Event("input", { bubbles: true }));
+    key(h1, { key: "Enter" });
+    expect(edits(posted).at(-1)).toBe("commit:heading:Hello world ni");
+  });
+
+  it("keeps a different render shown when Escape cancels, and remembers that text for patches", async () => {
+    const { parent, posted } = frame();
+    const { h1 } = page();
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send(fields(), parent);
+    dbl(h1);
+    type(h1, "Hello there");
+    h1.textContent = m("Changed elsewhere", "e1:en:heading");
+    await Promise.resolve();
+    expect(h1.textContent).toBe("Hello there");
+    key(h1, { key: "Escape" });
+    expect(edits(posted).at(-1)).toBe("cancel:heading:Hello world");
+    expect(stegaClean(h1.textContent ?? "")).toBe("Changed elsewhere");
+    expect(stegaDecode(h1.textContent ?? "")).toBe("e1:en:heading");
+    send({ type: "aronia:patch", version: PREVIEW_PROTOCOL_VERSION, entry: "e1", locale: "en", path: "heading", previous: "Changed elsewhere", value: "Patched" }, parent);
+    expect(stegaClean(h1.textContent ?? "")).toBe("Patched");
+  });
+
+  it("keeps a different render shown when Enter commits without a change", async () => {
+    const { parent, posted } = frame();
+    const { h1 } = page();
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send(fields(), parent);
+    dbl(h1);
+    h1.textContent = m("Changed elsewhere", "e1:en:heading");
+    await Promise.resolve();
+    expect(h1.textContent).toBe("Hello world");
+    key(h1, { key: "Enter" });
+    expect(edits(posted).at(-1)).toBe("commit:heading:Hello world");
+    expect(stegaClean(h1.textContent ?? "")).toBe("Changed elsewhere");
+    expect(stegaDecode(h1.textContent ?? "")).toBe("e1:en:heading");
+  });
+
   it("cancels on Escape, putting the start value back", async () => {
     const { parent, posted } = frame();
     const { h1 } = page();

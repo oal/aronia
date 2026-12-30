@@ -61,6 +61,124 @@ public sealed class TreeFixTests
         Assert.Equal([other, p, a, b, q], await ChildrenAsync(host, root));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_page_one_changeset_takes_down_and_moves_and_a_later_one_puts_back_is_where_it_moved(bool moveFirst)
+    {
+        await using var host = await Hosts.StartAsync();
+        var (root, top) = await Cs.PagesAsync(host, "other", "a", "b");
+        var (other, a, b) = (top[0], top[1], top[2]);
+        var p = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("p", "P", site: "main", parent: other));
+        var first = await Cs.CreateAsync(host, "First");
+        var second = await Cs.CreateAsync(host, "Second");
+        async Task Down() => (await host.Authoring.PostJson($"entries/{p}/unpublish", new JsonObject { ["changeset"] = first })).Expect(HttpStatusCode.OK);
+        if (!moveFirst)
+        {
+            await Down();
+        }
+        await MoveAsync(host, p, new JsonObject { ["parent"] = root, ["after"] = a }, first);
+        if (moveFirst)
+        {
+            await Down();
+        }
+        (await host.Authoring.PatchJson($"entries/{p}", new JsonObject { ["changeset"] = second, ["set"] = new JsonObject { ["slug"] = "p-again" } })).Expect(HttpStatusCode.OK);
+
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: false, first, second);
+        var preview = await ChildrenAsync(host, root, token);
+        (await host.Authoring.PostJson($"changesets/{first}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal([other, a, b], await ChildrenAsync(host, root));
+        (await host.Authoring.PostJson($"changesets/{second}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal([other, a, p, b], await ChildrenAsync(host, root));
+        Assert.Equal([other, a, p, b], preview);
+    }
+
+    [Fact]
+    public async Task A_page_taken_down_then_moved_while_unplaced_then_put_back_is_where_it_moved()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (root, top) = await Cs.PagesAsync(host, "other", "a", "b");
+        var (other, a, b) = (top[0], top[1], top[2]);
+        var p = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("p", "P", site: "main", parent: other));
+        var down = await Cs.CreateAsync(host, "Down");
+        var moved = await Cs.CreateAsync(host, "Moved");
+        var back = await Cs.CreateAsync(host, "Back");
+        (await host.Authoring.PostJson($"entries/{p}/unpublish", new JsonObject { ["changeset"] = down })).Expect(HttpStatusCode.OK);
+        await MoveAsync(host, p, new JsonObject { ["parent"] = root, ["after"] = a }, moved);
+        (await host.Authoring.PatchJson($"entries/{p}", new JsonObject { ["changeset"] = back, ["set"] = new JsonObject { ["slug"] = "p-again" } })).Expect(HttpStatusCode.OK);
+
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: false, down, moved, back);
+        var preview = await ChildrenAsync(host, root, token);
+        (await host.Authoring.PostJson($"changesets/{down}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal([other, a, b], await ChildrenAsync(host, root));
+        (await host.Authoring.PostJson($"changesets/{moved}/publish")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{back}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal([other, a, p, b], await ChildrenAsync(host, root));
+        Assert.Equal([other, a, p, b], preview);
+    }
+
+    [Fact]
+    public async Task A_page_a_changeset_takes_down_and_moves_without_a_key_and_a_later_one_puts_back_matches_publishing()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (root, top) = await Cs.PagesAsync(host, "other", "a", "b");
+        var (other, a, b) = (top[0], top[1], top[2]);
+        var p = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("p", "P", site: "main", parent: other));
+        var first = await Cs.CreateAsync(host, "First");
+        var second = await Cs.CreateAsync(host, "Second");
+        (await host.Authoring.PostJson($"entries/{p}/unpublish", new JsonObject { ["changeset"] = first })).Expect(HttpStatusCode.OK);
+        await MoveAsync(host, p, new JsonObject { ["parent"] = root, ["after"] = a }, first);
+        (await host.Authoring.PatchJson($"entries/{p}", new JsonObject { ["changeset"] = second, ["set"] = new JsonObject { ["slug"] = "p-again" } })).Expect(HttpStatusCode.OK);
+        var payload = JsonNode.Parse((await Database.ScalarTextAsync(host,
+            "SELECT payload::text FROM aronia.changes WHERE changeset_id = $1::uuid AND entry_id = $2::uuid AND kind = 'move'", first, p))!)!.AsObject();
+        payload["sortKey"] = "";
+        await Database.ExecuteAsync(host, "UPDATE aronia.changes SET payload = $1::jsonb WHERE changeset_id = $2::uuid AND entry_id = $3::uuid AND kind = 'move'",
+            payload.ToJsonString(), first, p);
+
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: false, first, second);
+        var preview = await ChildrenAsync(host, root, token);
+        (await host.Authoring.PostJson($"changesets/{first}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal([other, a, b], await ChildrenAsync(host, root));
+        (await host.Authoring.PostJson($"changesets/{second}/publish")).Expect(HttpStatusCode.OK);
+        var published = await ChildrenAsync(host, root);
+        Assert.Equal(published, preview);
+    }
+
+    [Fact]
+    public async Task A_page_taken_down_then_moved_while_unplaced_without_a_key_then_put_back_matches_publishing()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (root, top) = await Cs.PagesAsync(host, "other", "a", "b");
+        var (other, a, b) = (top[0], top[1], top[2]);
+        var body = Entries.LandingPage("p", "P", site: "main", parent: root);
+        body["after"] = other;
+        var p = await Entries.CreateAndPublishAsync(host, body);
+        var down = await Cs.CreateAsync(host, "Down");
+        var moved = await Cs.CreateAsync(host, "Moved");
+        var back = await Cs.CreateAsync(host, "Back");
+        (await host.Authoring.PostJson($"entries/{p}/unpublish", new JsonObject { ["changeset"] = down })).Expect(HttpStatusCode.OK);
+        await MoveAsync(host, p, new JsonObject { ["parent"] = root, ["after"] = b }, moved);
+        (await host.Authoring.PatchJson($"entries/{p}", new JsonObject { ["changeset"] = back, ["set"] = new JsonObject { ["slug"] = "p-again" } })).Expect(HttpStatusCode.OK);
+        // The move layer has no document of p: publishing it leaves p unplaced and only updates its drafted place, keeping
+        // its key when the move recorded none.
+        var payload = JsonNode.Parse((await Database.ScalarTextAsync(host,
+            "SELECT payload::text FROM aronia.changes WHERE changeset_id = $1::uuid AND entry_id = $2::uuid AND kind = 'move'", moved, p))!)!.AsObject();
+        payload["sortKey"] = "";
+        await Database.ExecuteAsync(host, "UPDATE aronia.changes SET payload = $1::jsonb WHERE changeset_id = $2::uuid AND entry_id = $3::uuid AND kind = 'move'",
+            payload.ToJsonString(), moved, p);
+        await Database.ExecuteAsync(host, "DELETE FROM aronia.draft_documents WHERE layer_id = $1::uuid AND entry_id = $2::uuid", moved, p);
+
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: false, down, moved, back);
+        var preview = await ChildrenAsync(host, root, token);
+        (await host.Authoring.PostJson($"changesets/{down}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal([other, a, b], await ChildrenAsync(host, root));
+        (await host.Authoring.PostJson($"changesets/{moved}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal([other, a, b], await ChildrenAsync(host, root));
+        (await host.Authoring.PostJson($"changesets/{back}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal([other, p, a, b], await ChildrenAsync(host, root));
+        Assert.Equal([other, p, a, b], preview);
+    }
+
     [Fact]
     public async Task One_publish_moves_several_recorded_keys_past_the_siblings_that_took_them()
     {

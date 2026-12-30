@@ -144,9 +144,9 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
     if (!listed.some((r) => r.id === entry)) return undefined;
     if (rest === "drafts") {
       const row = listed.find((r) => r.id === entry)!;
-      if (changeset.entries.includes(entry)) return { status: 200, body: { entry, items: [{ changeset: { id: CS, title: changeset.title, kind: "named", state: changeset.state, owner: ola }, locale: "en", revision: revision(entry), changedFields: ["summary"], conflicts: 0, updatedBy: row.by, updatedAt: "2026-11-29T09:00:00Z" }] } };
+      if (changeset.entries.includes(entry)) return { status: 200, body: { entry, items: [{ changeset: { id: CS, title: changeset.title, kind: "named", state: changeset.state, owner: ola }, locale: "en", revision: revision(entry), changedFields: ["summary"], conflicts: 0, updatedBy: row.by, updatedAt: "2026-11-29T09:00:00Z" }], changes: [] } };
       const shared: Json[] = row.movedAway || same.includes(entry) ? [] : [{ changeset: null, locale: "en", revision: revision(entry), changedFields: ["summary"], conflicts: 0, updatedBy: row.by, updatedAt: "2026-11-29T09:00:00Z" }];
-      return { status: 200, body: { entry, items: [...shared, ...(drafts[entry] ?? [])] } };
+      return { status: 200, body: { entry, items: [...shared, ...(drafts[entry] ?? [])], changes: [] } };
     }
     if (rest === "") return { status: 200, body: entryBody(entry) };
     if (rest === "events") return { status: 200, body: { items: [], next: null } };

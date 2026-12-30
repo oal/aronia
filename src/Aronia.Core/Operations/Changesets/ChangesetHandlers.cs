@@ -660,6 +660,85 @@ internal sealed class UnscheduleChangesetHandler : IOperationHandler<UnscheduleC
     }
 }
 
+/// <summary>
+/// What abandoning a changeset does, shared by <see cref="AbandonChangesetHandler"/> and the plan runs that replace a
+/// failed or cancelled run's changeset (<see cref="Aronia.Plans.FailedRunChangesets"/>).
+/// </summary>
+internal static class ChangesetAbandoning
+{
+    /// <summary>A changeset locked for abandoning, with the entries in it and those it created.</summary>
+    internal sealed record Gathered(ChangesetRow Changeset, IReadOnlyList<Guid> Entries, HashSet<Guid> Created);
+
+    /// <summary>
+    /// Reads what abandoning the changeset removes: every entry that exists only in it, whether or not a create change
+    /// still names it (none may be left behind pointing at an abandoned changeset, where nothing can reach it and a
+    /// plan's upsert by the same id would find it in the way), and which of them were created in it.
+    /// </summary>
+    public static async ValueTask<Gathered> GatherAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct)
+    {
+        var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
+        var drafts = await ctx.Content.GetChangesetDraftsAsync(changeset.Id, ct).ConfigureAwait(false);
+        var createdIn = await ctx.Content.GetEntriesCreatedInAsync(changeset.Id, ct).ConfigureAwait(false);
+        var entries = drafts.Select(d => d.EntryId).Concat(changes.Select(c => c.EntryId)).Concat(createdIn).Distinct().Order().ToList();
+        var created = changes.Where(c => c.Kind == ChangeKinds.Create).Select(c => c.EntryId).Concat(createdIn).ToHashSet();
+        return new Gathered(changeset, entries, created);
+    }
+
+    /// <summary>Abandoning drops everyone's work in it: grant limits must cover every entry where the changeset has it (ADR 0033).</summary>
+    public static async ValueTask RequireLimitsAsync(OperationContext ctx, Gathered gathered, CancellationToken ct)
+    {
+        if (EntryLimits.Unlimited(ctx))
+        {
+            return;
+        }
+        var places = new List<Access.EntryPlace>();
+        foreach (var id in gathered.Entries)
+        {
+            var loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct, includeDeleted: true, layer: gathered.Changeset.Id).ConfigureAwait(false);
+            places.Add(await EntryLimits.PlaceAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false));
+        }
+        EntryLimits.Decide(ctx, places);
+    }
+
+    /// <summary>
+    /// Removes the changeset's content and the entries created in it, then marks it abandoned with <paramref name="hash"/>.
+    /// Its entries are already locked (the caller locks them with any others it holds, before its first write).
+    /// </summary>
+    public static async ValueTask<ChangesetRow> RemoveAsync(OperationContext ctx, Gathered gathered, string hash, CancellationToken ct)
+    {
+        var changeset = gathered.Changeset;
+        // A publish may be deriving routes into the layer: it goes first, or finds the layer gone (ADR 0022, #195).
+        await ctx.Content.LockDraftRoutesAsync(changeset.Id, ct).ConfigureAwait(false);
+        // Who sees it afterwards goes by the sites it had.
+        await ctx.Content.RecordClosedSitesAsync(changeset.Id, ct).ConfigureAwait(false);
+        await ctx.Content.DeleteChangesetContentAsync(changeset.Id, ct).ConfigureAwait(false);
+        foreach (var id in gathered.Entries)
+        {
+            if (gathered.Created.Contains(id))
+            {
+                await ctx.Content.PurgeUnpublishedEntryAsync(id, changeset.Id, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await ctx.Content.DeleteChangesAsync(changeset.Id, id, null, ct).ConfigureAwait(false);
+            }
+        }
+        var abandoned = ChangesetRules.Touch(ctx, changeset) with
+        {
+            State = ChangesetStates.Abandoned,
+            PublishAt = null,
+            ContentHash = hash,
+        };
+        await ctx.Content.UpdateChangesetAsync(abandoned, ct).ConfigureAwait(false);
+        ChangesetRules.EmitTransition(ctx, EventTypes.ChangesetAbandoned, abandoned);
+        if (abandoned.Kind == ChangesetKinds.Sync)
+        {
+            await Aronia.Sync.SyncApplier.DiscardPendingAsync(ctx, abandoned.Id, ct).ConfigureAwait(false);
+        }
+        return abandoned;
+    }
+}
+
 internal sealed class AbandonChangesetHandler : IOperationHandler<AbandonChangeset, ChangesetView>
 {
     public async ValueTask<ChangesetView> Handle(AbandonChangeset op, OperationContext ctx, CancellationToken ct)
@@ -673,61 +752,16 @@ internal sealed class AbandonChangesetHandler : IOperationHandler<AbandonChanges
                 : "Only an open or failed changeset can be abandoned.");
         }
 
-        var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
-        var drafts = await ctx.Content.GetChangesetDraftsAsync(changeset.Id, ct).ConfigureAwait(false);
-        // Every entry that exists only in the changeset goes with it, whether or not a create change still names it: none
-        // may be left behind pointing at an abandoned changeset, where nothing can reach it and a plan's upsert by the same
-        // id would find it in the way.
-        var createdIn = await ctx.Content.GetEntriesCreatedInAsync(changeset.Id, ct).ConfigureAwait(false);
-        var entries = drafts.Select(d => d.EntryId).Concat(changes.Select(c => c.EntryId)).Concat(createdIn).Distinct().Order().ToList();
-        var created = changes.Where(c => c.Kind == ChangeKinds.Create).Select(c => c.EntryId).Concat(createdIn).ToHashSet();
-        await ctx.Content.LockEntriesAsync(entries, ct).ConfigureAwait(false);
-        // Abandoning drops everyone's work in it: grant limits must cover every entry where the changeset has it (ADR 0033).
-        if (!EntryLimits.Unlimited(ctx))
-        {
-            var places = new List<Access.EntryPlace>();
-            foreach (var id in entries)
-            {
-                var loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct, includeDeleted: true, layer: changeset.Id).ConfigureAwait(false);
-                places.Add(await EntryLimits.PlaceAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false));
-            }
-            EntryLimits.Decide(ctx, places);
-        }
+        var gathered = await ChangesetAbandoning.GatherAsync(ctx, changeset, ct).ConfigureAwait(false);
+        await ctx.Content.LockEntriesAsync(gathered.Entries, ct).ConfigureAwait(false);
+        await ChangesetAbandoning.RequireLimitsAsync(ctx, gathered, ct).ConfigureAwait(false);
         var hash = await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
         // Nothing abandoned can be restored (no checkpoint is written, and the entries created in it are purged): everyone
         // confirms with the dry run's token, bound to the content the dry run showed, so an edit since makes it stale.
-        ctx.Observe($"changeset-content:{changeset.Id}", $"{hash}:{string.Join(',', entries)}");
+        ctx.Observe($"changeset-content:{changeset.Id}", $"{hash}:{string.Join(',', gathered.Entries)}");
         ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Abandoning a changeset needs confirming",
             $"Abandoning changeset '{changeset.Title}' discards its drafts and removes the entries created in it, and can't be undone.");
-        // A publish may be deriving routes into the layer: it goes first, or finds the layer gone (ADR 0022, #195).
-        await ctx.Content.LockDraftRoutesAsync(changeset.Id, ct).ConfigureAwait(false);
-        // Who sees it afterwards goes by the sites it had.
-        await ctx.Content.RecordClosedSitesAsync(changeset.Id, ct).ConfigureAwait(false);
-        await ctx.Content.DeleteChangesetContentAsync(changeset.Id, ct).ConfigureAwait(false);
-        foreach (var id in entries)
-        {
-            if (created.Contains(id))
-            {
-                await ctx.Content.PurgeUnpublishedEntryAsync(id, changeset.Id, ct).ConfigureAwait(false);
-            }
-            else
-            {
-                await ctx.Content.DeleteChangesAsync(changeset.Id, id, null, ct).ConfigureAwait(false);
-            }
-        }
-
-        var abandoned = ChangesetRules.Touch(ctx, changeset) with
-        {
-            State = ChangesetStates.Abandoned,
-            PublishAt = null,
-            ContentHash = hash,
-        };
-        await ctx.Content.UpdateChangesetAsync(abandoned, ct).ConfigureAwait(false);
-        ChangesetRules.EmitTransition(ctx, EventTypes.ChangesetAbandoned, abandoned);
-        if (changeset.Kind == ChangesetKinds.Sync)
-        {
-            await Aronia.Sync.SyncApplier.DiscardPendingAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
-        }
+        var abandoned = await ChangesetAbandoning.RemoveAsync(ctx, gathered, hash, ct).ConfigureAwait(false);
         return await ChangesetViews.BuildAsync(ctx, abandoned, ct).ConfigureAwait(false);
     }
 }

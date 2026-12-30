@@ -147,7 +147,7 @@ public sealed class ExternalConfirmTests
         var storage = host.Services.GetRequiredService<IStorage>();
         await using (var session = await storage.BeginAsync(Ct))
         {
-            Assert.True(await session.Operations.ClaimConfirmTokenAsync(OperationExecutor.HashToken(token), host.Clock.GetUtcNow(), null, Ct));
+            Assert.True(await session.Operations.ClaimConfirmTokenAsync(OperationExecutor.HashToken(token), host.Clock.GetUtcNow(), null, null, Ct));
             await session.CommitAsync(Ct);
         }
         var again = (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token)))

@@ -238,27 +238,60 @@ internal static class PlanExecutor
             // publish holding it may be waiting for those entries, or for the lock that covers them all.
             await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
         }
-        // The changeset: the open one the plan names, or a new one. A plan naming one that already exists takes its lock
-        // exclusively before any entry or placement lock, whatever the plan does, so it has the changeset to itself and
-        // its state is read under the lock (ADR 0022); publishing it in the steps' transaction relies on that too.
-        ChangesetRow? existing = null;
-        if (plan.Changeset?.Id is { } named)
+        // The changeset: the open one the plan names, or a new one. What a corrected plan replaces (the untouched
+        // changesets of failed or cancelled runs of the same actor that hold entries it creates) is found first, then
+        // the named changeset and those candidates are locked exclusively together, in id order, before any entry or
+        // placement lock: a plan naming a changeset has it to itself and reads its state under the lock, and plans
+        // locking several changesets take them in one order so they can't deadlock (ADR 0022).
+        Guid? namedId = plan.Changeset?.Id;
+        ChangesetRow? existing = namedId is { } named
+            ? await ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false)
+            : null;
+        IReadOnlyList<Guid> candidates = kind == ChangesetKinds.Sync
+            ? []
+            : await FailedRunChangesets.FindAsync(ctx, CreateIds(plan, IdOf), namedId, ct).ConfigureAwait(false);
+        var changesetLocks = new SortedSet<Guid>(candidates);
+        var lockNamed = namedId is { } lockedName && existing is not null && !ctx.CreatedChangesets.Contains(lockedName);
+        if (lockNamed)
         {
-            existing = await ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false);
-            if (existing is not null && !ctx.CreatedChangesets.Contains(named))
+            changesetLocks.Add(namedId!.Value);
+        }
+        var candidateRows = new List<ChangesetRow>();
+        foreach (var id in changesetLocks)
+        {
+            if (lockNamed && id == namedId)
             {
-                existing = await ChangesetRules.LockAsync(ctx, named, exclusive: true, ct).ConfigureAwait(false);
+                existing = await ChangesetRules.LockAsync(ctx, id, exclusive: true, ct).ConfigureAwait(false);
             }
-            if (existing is not null && existing.State != ChangesetStates.Open)
+            else if (await ctx.Content.LockChangesetAsync(id, exclusive: true, ct).ConfigureAwait(false) is { } candidate)
             {
-                throw ChangesetRules.NotOpen(existing, "Apply the plan into a new changeset (leave out changeset.id).");
+                candidateRows.Add(candidate);
             }
         }
-        var locked = await LockAsync(ctx, plan, IdOf, ct, keyless.Values, plan.Publish ? existing?.Id : null).ConfigureAwait(false);
+        if (existing is not null && existing.State != ChangesetStates.Open)
+        {
+            throw ChangesetRules.NotOpen(existing, "Apply the plan into a new changeset (leave out changeset.id).");
+        }
+        // A corrected plan applied over the changeset of a failed or cancelled run of the same actor replaces that
+        // changeset: its entries are locked with the plan's own, and it is abandoned before the new changeset is made.
+        IReadOnlyList<FailedRunChangesets.Replacement> replacing = [];
+        foreach (var candidate in candidateRows)
+        {
+            if (await FailedRunChangesets.ReplacementAsync(ctx, candidate, ct).ConfigureAwait(false) is { } replacement)
+            {
+                replacing = [.. replacing, replacement];
+            }
+        }
+        var locked = await LockAsync(ctx, plan, IdOf, ct, keyless.Values, plan.Publish ? existing?.Id : null,
+            replacing.SelectMany(r => r.Entries)).ConfigureAwait(false);
         if (plan.Publish && existing is not null)
         {
             // A publishing plan's confirm token binds to what the changeset holds, not only to the plan's own entries.
             ctx.Observe($"changeset-content:{existing.Id}", await ChangesetRules.ContentHashAsync(ctx, existing.Id, ct).ConfigureAwait(false));
+        }
+        foreach (var replacement in replacing)
+        {
+            await FailedRunChangesets.RemoveAsync(ctx, replacement, ct).ConfigureAwait(false);
         }
 
         Guid changesetId;
@@ -1169,7 +1202,8 @@ internal static class PlanExecutor
     /// Locks, in one statement and in id order, the entries the plan's steps name (and parents), and, when it publishes,
     /// everything publishing it may lock: the entries its changeset already holds (<paramref name="changeset"/>), the
     /// stored subtrees of the tree pages among them, the pages drafted below those, and the drafted entries with
-    /// anchors a publish may move. Returns the entries the steps name (the rest left out), which the steps then read
+    /// anchors a publish may move. Entries in <paramref name="also"/> (those of changesets a corrected plan replaces)
+    /// join only the final lock call. Returns the entries the steps name (the rest left out), which the steps then read
     /// from <see cref="PlanEntries"/>.
     /// </summary>
     internal static async ValueTask<IReadOnlyCollection<Guid>> LockAsync(OperationContext ctx, PlanDocument plan, Func<string, Guid> idOf, CancellationToken ct,
@@ -1179,28 +1213,18 @@ internal static class PlanExecutor
         ctx.PlacesInSteps = true;
         // The entries keyless create steps make (their ids are made before this, KeylessIds) are written too; so are
         // any the caller names (sync's entries leaving its changeset).
-        var ids = new SortedSet<Guid>([.. keyless ?? [], .. also ?? []]);
+        var ids = CreateIds(plan, idOf);
+        ids.UnionWith(keyless ?? []);
+        ids.UnionWith(also ?? []);
         foreach (var step in plan.Steps)
         {
-            if (step.Action == "create")
-            {
-                if ((step.Id ?? (step.Key is { } key ? idOf(key) : null)) is { } id)
-                {
-                    ids.Add(id);
-                }
-            }
-            else if ((step.Set ?? step.Move ?? step.Delete ?? step.Unpublish) is { } target)
+            if (step.Action != "create" && (step.Set ?? step.Move ?? step.Delete ?? step.Unpublish) is { } target)
             {
                 ids.Add(Target(target, idOf));
             }
             if (step.Parent is { } parent && !(parent is JsonObject o && o.ContainsKey("path")))
             {
                 ids.Add(Target(parent, idOf));
-            }
-            // The asset entries $asset values upsert are written by this step too.
-            foreach (var asset in AssetValues(step.Fields))
-            {
-                ids.Add(AssetId(asset.Sha256, idOf));
             }
         }
         IReadOnlyCollection<Guid> named = [.. ids];
@@ -1232,8 +1256,64 @@ internal static class PlanExecutor
                 ids.UnionWith(parents);
             }
         }
+        if (also is not null)
+        {
+            ids.UnionWith(also);
+        }
         await ctx.Content.LockEntriesAsync([.. ids], ct).ConfigureAwait(false);
         return named;
+    }
+
+    /// <summary>
+    /// The entries the plan creates or upserts by id: its create steps' ids and the asset entries of its <c>$asset</c>
+    /// values. With <paramref name="skipUnresolved"/>, what can't be worked out (a key without a namespace, a malformed
+    /// <c>$asset</c>) is skipped instead of thrown: a plan check reports those as problems itself.
+    /// </summary>
+    internal static SortedSet<Guid> CreateIds(PlanDocument plan, Func<string, Guid> idOf, bool skipUnresolved = false)
+    {
+        var ids = new SortedSet<Guid>();
+        foreach (var step in plan.Steps)
+        {
+            if (step.Action == "create")
+            {
+                Guid? id = step.Id;
+                if (id is null && step.Key is { } key)
+                {
+                    try
+                    {
+                        id = idOf(key);
+                    }
+                    catch (ProblemException) when (skipUnresolved)
+                    {
+                    }
+                }
+                if (id is { } value)
+                {
+                    ids.Add(value);
+                }
+            }
+            if (skipUnresolved)
+            {
+                foreach (var (asset, _) in AssetValuesAt(step.Fields, ""))
+                {
+                    try
+                    {
+                        ids.Add(AssetId(asset.Sha256, idOf));
+                    }
+                    catch (ProblemException)
+                    {
+                    }
+                }
+            }
+            else
+            {
+                foreach (var asset in AssetValues(step.Fields))
+                {
+                    ids.Add(AssetId(asset.Sha256, idOf));
+                }
+            }
+        }
+        return ids;
     }
 
     /// <summary>An asset a plan names with <c>$asset</c>: the blob, the file name, the asset type (null: by the blob's kind), and the asset's other fields.</summary>
