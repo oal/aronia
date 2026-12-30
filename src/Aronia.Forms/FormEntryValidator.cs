@@ -14,6 +14,14 @@ internal sealed class FormEntryValidator : IValidator<FormEntry>
     public IEnumerable<ValidationProblem> Validate(FormEntry value, ValidationContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(context.Site))
+        {
+            yield return Problem("/site",
+                "The form must belong to a site",
+                "Skjemaet må tilhøre et nettsted",
+                "A shared form belongs to no site, so its submissions, recipients and page after sending have nowhere to belong.",
+                "Create the form in a site.");
+        }
         if (string.IsNullOrWhiteSpace(value.Title))
         {
             yield return Problem("/fields/title",

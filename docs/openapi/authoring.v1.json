@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:163423dc4539168a6f219acc68e6ccf58d8212cc2392de56e547bdeff6ad0800"
+    "x-aronia-catalog-hash": "sha256:2d4e03fa4553e2236ca555dccc261b8d17c25a21a52feb2b6089b3b63836accc"
   },
   "servers": [
     {
@@ -6740,6 +6740,862 @@
           {
             "summary": "Every event type",
             "value": {}
+          }
+        ]
+      }
+    },
+    "/forms": {
+      "get": {
+        "operationId": "forms.list",
+        "summary": "List the forms with how many submissions each has, how many are unhandled and how many are spam. Submissions and unhandled leave out suspected spam, which spam counts. A deleted form stays in the list under the title its latest submission kept while it still has submissions, and each says whether it is live.",
+        "tags": [
+          "forms"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormsListResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:read",
+        "x-aronia-permissions": [
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-module": "forms",
+        "x-aronia-reasons": [
+          "refused/missingPermission"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "Every form",
+            "value": {}
+          }
+        ]
+      }
+    },
+    "/forms/{form}/recipients": {
+      "get": {
+        "operationId": "forms.getRecipients",
+        "summary": "The email addresses a form passes its submissions on to. Agents may not run it.",
+        "tags": [
+          "forms"
+        ],
+        "parameters": [
+          {
+            "name": "form",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormsGetRecipientsResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "forms:read",
+        "x-aronia-permissions": [
+          "forms.readSubmissions"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": true,
+        "x-aronia-module": "forms",
+        "x-aronia-reasons": [
+          "not_found/entry",
+          "refused/missingPermission",
+          "refused/agentNotAllowed"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "A form's recipients",
+            "value": {
+              "form": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "forms.setRecipients",
+        "summary": "Replace the email addresses a form passes its submissions on to: at most 50 plain email addresses, applied at once. The event log records who changed them, never the addresses. Agents may not run it.",
+        "tags": [
+          "forms"
+        ],
+        "parameters": [
+          {
+            "name": "form",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormsSetRecipientsBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Set two recipients",
+                  "value": {
+                    "recipients": [
+                      "owner@example.com",
+                      "backup@example.com"
+                    ]
+                  }
+                },
+                "example2": {
+                  "summary": "Clear the recipients",
+                  "value": {
+                    "recipients": []
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormsSetRecipientsResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "forms:read",
+        "x-aronia-permissions": [
+          "forms.readSubmissions"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": true,
+        "x-aronia-module": "forms",
+        "x-aronia-reasons": [
+          "not_found/entry",
+          "usage/badInput",
+          "refused/missingPermission",
+          "refused/agentNotAllowed"
+        ]
+      }
+    },
+    "/forms/{form}/submissions": {
+      "get": {
+        "operationId": "forms.listSubmissions",
+        "summary": "List a form's submissions across languages, newest first, a page at a time, with optional filters for spam and handled state. A cursor belongs to its filters. Each submission says when it will be deleted. Agents may not run it.",
+        "tags": [
+          "forms"
+        ],
+        "parameters": [
+          {
+            "name": "form",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "spam",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "handled",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "explode": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormsListSubmissionsResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "forms:read",
+        "x-aronia-permissions": [
+          "forms.readSubmissions"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": true,
+        "x-aronia-module": "forms",
+        "x-aronia-reasons": [
+          "not_found/entry",
+          "not_found/submission",
+          "usage/badInput",
+          "usage/badCursor",
+          "refused/missingPermission",
+          "refused/agentNotAllowed"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "A form's submissions",
+            "value": {
+              "form": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"
+            }
+          },
+          {
+            "summary": "Only spam",
+            "value": {
+              "form": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+              "spam": true
+            }
+          }
+        ]
+      }
+    },
+    "/forms/{form}/submissions/delete": {
+      "post": {
+        "operationId": "forms.deleteSubmissions",
+        "summary": "Delete a form's submissions now. It can't be undone. The result holds only the ids removed and their count. Agents may not run it.",
+        "tags": [
+          "forms"
+        ],
+        "parameters": [
+          {
+            "name": "form",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormsDeleteSubmissionsBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Delete a submission",
+                  "value": {
+                    "submissions": [
+                      "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormsDeleteSubmissionsResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "destructive",
+        "x-aronia-scope": "forms:read",
+        "x-aronia-permissions": [
+          "forms.readSubmissions"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": true,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": true,
+        "x-aronia-module": "forms",
+        "x-aronia-reasons": [
+          "not_found/entry",
+          "not_found/submission",
+          "usage/badInput",
+          "refused/missingPermission",
+          "refused/agentNotAllowed"
+        ]
+      }
+    },
+    "/forms/{form}/submissions/export": {
+      "get": {
+        "operationId": "forms.exportSubmissions",
+        "summary": "Export a form's submissions as CSV: one row per submission, one column per input as it was, with an input's name as header or else its label. Cells a spreadsheet would read as a formula are made plain text. Agents may not run it.",
+        "tags": [
+          "forms"
+        ],
+        "parameters": [
+          {
+            "name": "form",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "spam",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "explode": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "forms:read",
+        "x-aronia-permissions": [
+          "forms.readSubmissions"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": true,
+        "x-aronia-module": "forms",
+        "x-aronia-reasons": [
+          "not_found/entry",
+          "refused/missingPermission",
+          "refused/agentNotAllowed"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "Export a form's submissions",
+            "value": {
+              "form": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"
+            }
+          },
+          {
+            "summary": "Export only spam",
+            "value": {
+              "form": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+              "spam": true
+            }
+          }
+        ]
+      }
+    },
+    "/forms/{form}/submissions/handled": {
+      "post": {
+        "operationId": "forms.setHandled",
+        "summary": "Mark a form's submissions as handled, or take that back. The result holds only the ids changed and their count. Agents may not run it.",
+        "tags": [
+          "forms"
+        ],
+        "parameters": [
+          {
+            "name": "form",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormsSetHandledBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Mark handled",
+                  "value": {
+                    "submissions": [
+                      "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+                    ]
+                  }
+                },
+                "example2": {
+                  "summary": "Take it back",
+                  "value": {
+                    "submissions": [
+                      "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+                    ],
+                    "handled": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormsSetHandledResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "forms:read",
+        "x-aronia-permissions": [
+          "forms.readSubmissions"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": true,
+        "x-aronia-module": "forms",
+        "x-aronia-reasons": [
+          "not_found/entry",
+          "not_found/submission",
+          "usage/badInput",
+          "refused/missingPermission",
+          "refused/agentNotAllowed"
+        ]
+      }
+    },
+    "/forms/{form}/submissions/spam": {
+      "post": {
+        "operationId": "forms.setSpam",
+        "summary": "Move a form's submissions into spam or out of it. Spam is deleted at the earlier of the normal time and 7 days after marking, and marking it again does not extend that; not spam restores the normal time. The result holds only the ids changed and their count. Agents may not run it.",
+        "tags": [
+          "forms"
+        ],
+        "parameters": [
+          {
+            "name": "form",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormsSetSpamBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Mark as spam",
+                  "value": {
+                    "submissions": [
+                      "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+                    ],
+                    "spam": true
+                  }
+                },
+                "example2": {
+                  "summary": "Say it isn't spam",
+                  "value": {
+                    "submissions": [
+                      "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+                    ],
+                    "spam": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormsSetSpamResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "forms:read",
+        "x-aronia-permissions": [
+          "forms.readSubmissions"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": true,
+        "x-aronia-module": "forms",
+        "x-aronia-reasons": [
+          "not_found/entry",
+          "not_found/submission",
+          "usage/badInput",
+          "refused/missingPermission",
+          "refused/agentNotAllowed"
+        ]
+      }
+    },
+    "/forms/{form}/submissions/{submission}": {
+      "get": {
+        "operationId": "forms.getSubmission",
+        "summary": "Read one of a form's submissions: its answers with the labels they had, when it was received and will be deleted, and whether it is handled or spam. Agents may not run it.",
+        "tags": [
+          "forms"
+        ],
+        "parameters": [
+          {
+            "name": "form",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "submission",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormsGetSubmissionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "forms:read",
+        "x-aronia-permissions": [
+          "forms.readSubmissions"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": true,
+        "x-aronia-module": "forms",
+        "x-aronia-reasons": [
+          "not_found/entry",
+          "not_found/submission",
+          "refused/missingPermission",
+          "refused/agentNotAllowed"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "Read a submission",
+            "value": {
+              "form": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+              "submission": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+            }
           }
         ]
       }
@@ -46036,6 +46892,743 @@
           "items"
         ]
       },
+      "FormsDeleteSubmissionsInput": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "submissions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 1000
+          }
+        },
+        "required": [
+          "form",
+          "submissions"
+        ],
+        "additionalProperties": false
+      },
+      "FormsDeleteSubmissionsResult": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "submissions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "changed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "form",
+          "submissions",
+          "changed"
+        ]
+      },
+      "FormsDeleteSubmissionsBody": {
+        "type": "object",
+        "properties": {
+          "submissions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 1000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "submissions"
+        ]
+      },
+      "FormsExportSubmissionsInput": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "spam": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "form"
+        ],
+        "additionalProperties": false
+      },
+      "FormsExportSubmissionsResult": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "form"
+        ]
+      },
+      "FormsGetRecipientsInput": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "form"
+        ],
+        "additionalProperties": false
+      },
+      "FormsGetRecipientsResult": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "site": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipients": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "form",
+          "site",
+          "recipients"
+        ]
+      },
+      "FormsGetSubmissionInput": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "submission": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "form",
+          "submission"
+        ],
+        "additionalProperties": false
+      },
+      "FormsGetSubmissionResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "form": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "site": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "formTitle": {
+            "type": "string"
+          },
+          "answers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "label"
+                    ]
+                  }
+                },
+                "agreedText": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "label",
+                "name",
+                "values",
+                "options",
+                "agreedText"
+              ]
+            }
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deleteAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "spam": {
+            "type": "boolean"
+          },
+          "handled": {
+            "type": "boolean"
+          },
+          "handledBy": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "user",
+                  "service",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "client": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "client",
+              "name"
+            ]
+          },
+          "handledAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "successMessage": {
+            "type": "string"
+          },
+          "successPage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "form",
+          "site",
+          "locale",
+          "formTitle",
+          "answers",
+          "receivedAt",
+          "deleteAt",
+          "spam",
+          "handled",
+          "handledBy",
+          "handledAt",
+          "successMessage",
+          "successPage"
+        ]
+      },
+      "FormsListInput": {
+        "type": "object"
+      },
+      "FormsListResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "site": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "live": {
+                  "type": "boolean"
+                },
+                "deleted": {
+                  "type": "boolean"
+                },
+                "access": {
+                  "enum": [
+                    "none",
+                    "locales",
+                    "whole"
+                  ]
+                },
+                "submissions": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "unhandled": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "spam": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "site",
+                "title",
+                "live",
+                "deleted",
+                "access",
+                "submissions",
+                "unhandled",
+                "spam"
+              ]
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "FormsListSubmissionsInput": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "spam": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "handled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "form"
+        ],
+        "additionalProperties": false
+      },
+      "FormsListSubmissionsResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "form": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "site": {
+                  "type": "string"
+                },
+                "formTitle": {
+                  "type": "string"
+                },
+                "locale": {
+                  "type": "string"
+                },
+                "receivedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "deleteAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "spam": {
+                  "type": "boolean"
+                },
+                "handled": {
+                  "type": "boolean"
+                },
+                "handledBy": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "user",
+                        "service",
+                        "system"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "client": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "client",
+                    "name"
+                  ]
+                },
+                "handledAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "id",
+                "form",
+                "site",
+                "formTitle",
+                "locale",
+                "receivedAt",
+                "deleteAt",
+                "spam",
+                "handled",
+                "handledBy",
+                "handledAt"
+              ]
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ]
+      },
+      "FormsSetHandledInput": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "submissions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 1000
+          },
+          "handled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "form",
+          "submissions"
+        ],
+        "additionalProperties": false
+      },
+      "FormsSetHandledResult": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "submissions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "changed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "form",
+          "submissions",
+          "changed"
+        ]
+      },
+      "FormsSetHandledBody": {
+        "type": "object",
+        "properties": {
+          "submissions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 1000
+          },
+          "handled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "submissions"
+        ]
+      },
+      "FormsSetRecipientsInput": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recipients": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50
+          }
+        },
+        "required": [
+          "form",
+          "recipients"
+        ],
+        "additionalProperties": false
+      },
+      "FormsSetRecipientsResult": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "form",
+          "count"
+        ]
+      },
+      "FormsSetRecipientsBody": {
+        "type": "object",
+        "properties": {
+          "recipients": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "recipients"
+        ]
+      },
+      "FormsSetSpamInput": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "submissions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 1000
+          },
+          "spam": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "form",
+          "submissions"
+        ],
+        "additionalProperties": false
+      },
+      "FormsSetSpamResult": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "submissions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "changed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "form",
+          "submissions",
+          "changed"
+        ]
+      },
+      "FormsSetSpamBody": {
+        "type": "object",
+        "properties": {
+          "submissions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 1000
+          },
+          "spam": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "submissions"
+        ]
+      },
       "GraphqlListDocumentsInput": {
         "type": "object",
         "properties": {
@@ -59017,6 +60610,7 @@
               "singletonExists",
               "site",
               "stepUpRequired",
+              "submission",
               "syncChangesetWaiting",
               "syncPushNotAccepted",
               "syncSource",
@@ -59590,6 +61184,12 @@
             "reason": "handlerFailure",
             "description": "The event handler has no parked event (or failing one) with the id.",
             "hint": "List its parked events with handlers.failures (aronia handlers failures)."
+          },
+          {
+            "code": "not_found",
+            "reason": "submission",
+            "description": "There is no form submission with the id, or it is past its time, or the actor's grant for forms.readSubmissions doesn't reach its site or form.",
+            "hint": "List a form's submissions with forms.listSubmissions; a submission outside the grant answers as one that doesn't exist."
           },
           {
             "code": "not_found",

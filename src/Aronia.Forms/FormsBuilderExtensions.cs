@@ -34,6 +34,8 @@ public static class FormsBuilderExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<FormsOptions>, FormsOptionsValidator>());
         services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<FormsOptions>>().Value);
         services.TryAddSingleton(sp => new FormMessagesRegistry(sp.GetRequiredService<FormsOptions>()));
+        var first = !services.Any(d => d.ServiceType == typeof(FormAccess));
+        services.TryAddSingleton<FormAccess>();
         builder.AddValidator<FormEntry, FormEntryValidator>();
         services.TryAddScoped(sp => new FormInputChecker(sp.GetRequiredService<FormMessagesRegistry>()));
         services.TryAddScoped<FormSubmissions>();
@@ -44,6 +46,11 @@ public static class FormsBuilderExtensions
         if (!services.Any(d => d.ServiceType == typeof(FormsPruneJob)))
         {
             builder.AddJob<FormsPruneJob>();
+        }
+        if (first)
+        {
+            builder.AddEventTypes(FormsEvents.Registered);
+            builder.AddOperations(FormsOperations.Descriptors, FormsOperations.AddHandlers, FormsJsonContext.Default);
         }
         return builder;
     }
