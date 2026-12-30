@@ -23,16 +23,6 @@ internal static class FieldDeclarations
         Other,
     }
 
-    public enum SetterKind
-    {
-        /// <summary>An auto accessor, or one that only assigns the value to the property's own backing field (<c>field = value</c>).</summary>
-        Backing,
-        /// <summary>Only assigns the value to <c>base.X</c>.</summary>
-        Base,
-        /// <summary>A body that does more than assign the value to the field, so what it writes isn't known.</summary>
-        Other,
-    }
-
     /// <summary>One property declaration, with the declaration rules that apply to it.</summary>
     public readonly record struct Declaration(IPropertySymbol Symbol, bool IsRedeclarable, IPropertySymbol? BaseField)
     {
@@ -51,8 +41,8 @@ internal static class FieldDeclarations
     /// <summary>The declarations of one type in the base chain, in member order.</summary>
     public readonly record struct TypeDeclarations(INamedTypeSymbol Type, IReadOnlyList<Declaration> Declarations);
 
-    /// <summary>A property's source declaration, its base field, and what its getter and setter read and write.</summary>
-    public readonly record struct Source(PropertyDeclarationSyntax? Syntax, bool Positional, GetterKind Getter, SetterKind Setter, IPropertySymbol? BaseField)
+    /// <summary>A property's source declaration, its base field, and what its getter reads.</summary>
+    public readonly record struct Source(PropertyDeclarationSyntax? Syntax, bool Positional, GetterKind Getter, IPropertySymbol? BaseField)
     {
         public bool HasSource => Syntax is not null || Positional;
     }
@@ -205,7 +195,7 @@ internal static class FieldDeclarations
         return false;
     }
 
-    /// <summary>A property's source declaration, partial part, positional parameter and accessor classification.</summary>
+    /// <summary>A property's source declaration, partial part, positional parameter and getter classification.</summary>
     public static Source SourceOf(IPropertySymbol property, Compilation compilation)
     {
         var part = property.PartialImplementationPart ?? property;
@@ -217,8 +207,7 @@ internal static class FieldDeclarations
         {
             getter = GetterKind.Other;
         }
-        var setter = positional || syntax is null ? SetterKind.Backing : SetterKindOf(syntax, property.Name);
-        return new Source(syntax, positional, getter, setter, baseField);
+        return new Source(syntax, positional, getter, baseField);
     }
 
     private static bool IsPositionalParameter(IPropertySymbol property, Compilation compilation)
@@ -292,55 +281,72 @@ internal static class FieldDeclarations
     }
 
     /// <summary>
-    /// What a property's setter or init accessor does: nothing (an auto accessor), assigns the value to the property's
-    /// own backing field, assigns it to <c>base.X</c>, or more than that.
+    /// Whether assigning a property gives it that value: its <c>init</c> or <c>set</c> has no body, or only assigns
+    /// <c>value</c> to what the getter reads, or to a <c>base.X</c> of which the same holds. A property without source counts
+    /// as one that does.
     /// </summary>
-    private static SetterKind SetterKindOf(PropertyDeclarationSyntax syntax, string propertyName)
+    public static bool StoresAssignedValue(IPropertySymbol property, Compilation compilation)
     {
-        var setter = syntax.AccessorList?.Accessors.FirstOrDefault(a =>
-            a.Keyword.IsKind(SyntaxKind.InitKeyword) || a.Keyword.IsKind(SyntaxKind.SetKeyword));
-        if (setter is null)
+        for (var current = property; current is not null; current = current.OverriddenProperty)
         {
-            return SetterKind.Other;
+            var syntax = SourceOf(current, compilation).Syntax;
+            var setter = syntax?.AccessorList?.Accessors.FirstOrDefault(a => a.Keyword.IsKind(SyntaxKind.InitKeyword) || a.Keyword.IsKind(SyntaxKind.SetKeyword));
+            if (setter is null or { Body: null, ExpressionBody: null })
+            {
+                return true;
+            }
+            if (OnlyExpression(setter) is not AssignmentExpressionSyntax assignment || !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression)
+                || Unwrap(assignment.Right) is not IdentifierNameSyntax { Identifier.ValueText: "value" })
+            {
+                return false;
+            }
+            if (assignment.Left is MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax } above && above.Name.Identifier.ValueText == current.Name)
+            {
+                continue;
+            }
+            if (assignment.Left is FieldExpressionSyntax)
+            {
+                return true;
+            }
+            var getter = syntax!.AccessorList!.Accessors.First(a => a.Keyword.IsKind(SyntaxKind.GetKeyword));
+            return OnlyExpression(getter) is { } read && MemberName(read) is { } name && name == MemberName(assignment.Left);
         }
-        if (setter.Body is null && setter.ExpressionBody is null)
+        return true;
+    }
+
+    /// <summary>The one expression an accessor's body is, if it is one.</summary>
+    private static ExpressionSyntax? OnlyExpression(AccessorDeclarationSyntax accessor)
+    {
+        var statement = accessor.Body is { Statements.Count: 1 } body ? body.Statements[0] : null;
+        var expression = accessor.ExpressionBody?.Expression ?? (statement as ExpressionStatementSyntax)?.Expression ?? (statement as ReturnStatementSyntax)?.Expression;
+        return expression is null ? null : Unwrap(expression);
+    }
+
+    /// <summary>The name in <c>name</c> or <c>this.name</c>.</summary>
+    private static string? MemberName(ExpressionSyntax expression) => expression switch
+    {
+        IdentifierNameSyntax name => name.Identifier.ValueText,
+        MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax, Name: var name } => name.Identifier.ValueText,
+        _ => null,
+    };
+
+    /// <summary>An expression without its parentheses and <c>!</c>.</summary>
+    private static ExpressionSyntax Unwrap(ExpressionSyntax expression)
+    {
+        while (true)
         {
-            return SetterKind.Backing;
+            switch (expression)
+            {
+                case ParenthesizedExpressionSyntax parenthesized:
+                    expression = parenthesized.Expression;
+                    break;
+                case PostfixUnaryExpressionSyntax unary when unary.IsKind(SyntaxKind.SuppressNullableWarningExpression):
+                    expression = unary.Operand;
+                    break;
+                default:
+                    return expression;
+            }
         }
-        ExpressionSyntax? body = setter.ExpressionBody?.Expression;
-        if (body is null && setter.Body is { Statements.Count: 1 } statements &&
-            statements.Statements[0] is ExpressionStatementSyntax statement)
-        {
-            body = statement.Expression;
-        }
-        while (body is ParenthesizedExpressionSyntax parenthesized)
-        {
-            body = parenthesized.Expression;
-        }
-        if (body is not AssignmentExpressionSyntax assignment || !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression))
-        {
-            return SetterKind.Other;
-        }
-        var value = assignment.Right;
-        while (value is ParenthesizedExpressionSyntax parenthesizedValue)
-        {
-            value = parenthesizedValue.Expression;
-        }
-        while (value is PostfixUnaryExpressionSyntax unary && unary.IsKind(SyntaxKind.SuppressNullableWarningExpression))
-        {
-            value = unary.Operand;
-        }
-        if (value is not IdentifierNameSyntax { Identifier.ValueText: "value" })
-        {
-            return SetterKind.Other;
-        }
-        return assignment.Left switch
-        {
-            FieldExpressionSyntax => SetterKind.Backing,
-            IdentifierNameSyntax => SetterKind.Backing,
-            MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax, Name.Identifier.ValueText: var name } when name == propertyName => SetterKind.Base,
-            _ => SetterKind.Other,
-        };
     }
 
     /// <summary>A syntax node in this compilation, and no syntax for a tree that belongs to another compilation (a compilation reference).</summary>

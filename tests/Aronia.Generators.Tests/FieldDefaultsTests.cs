@@ -288,67 +288,18 @@ public sealed class FieldDefaultsTests
     }
 
     [Theory]
-    [InlineData("public string X { get; init => field = value.Length > 0 ? value : \"x\"; } = \"\";")]
-    [InlineData("public string X { get; set => field = value.Length > 0 ? value : \"x\"; } = \"\";")]
-    [InlineData("public string X { get; init { field = value.Length > 0 ? value : \"x\"; } } = \"\";")]
-    [InlineData("public string X { get => field; set => field = value.Length > 0 ? value : \"x\"; } = \"\";")]
-    [InlineData("public string X { get; init => field = value.Trim(); } = \"\";")]
-    public void A_transforming_init_or_set_accessor_records_no_default(string declaration)
+    [InlineData("string", "{ get; init => field = value.Length > 0 ? value : \"x\"; }", "\"\"", "\"\"")]
+    [InlineData("string", "{ get; set => field = value.Length > 0 ? value : \"x\"; }", "\"\"", "\"\"")]
+    [InlineData("string", "{ get; init { field = value.Length > 0 ? value : \"x\"; } }", "\"\"", "\"\"")]
+    [InlineData("string", "{ get; init { if (value.Length > 0) field = value; } }", "\"y\"", "\"y\"")]
+    [InlineData("string", "{ get; init => _other = value; }", "\"y\"", "\"y\"")]
+    [InlineData("int", "{ get; init => field = value + 1; }", "1", "1")]
+    [InlineData("int", "{ get; init => field += value; }", "1", "1")]
+    [InlineData("IReadOnlyList<Setting>", "{ get; init => field = [.. value, new Setting()]; }", "[]", "[]")]
+    [InlineData("Refs<Target>", "{ get; init => field = value.Count > 0 ? value : [new Ref<Target>(Guid.Empty)]; }", "[]", "[]")]
+    public void An_accessor_that_changes_the_value_makes_only_a_constructors_assignment_unknown(string type, string accessors, string initializer, string recorded)
     {
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), $$"""
-            using Aronia;
-            namespace Sample.Model;
-            public sealed partial class SampleModel : IContentModel;
-            [Site("main", "en")] public sealed partial class MainSite : ISite;
-            [Entry("thing")]
-            public sealed record Thing : IEntry
-            {
-                [Title] public string? Name { get; init; }
-                {{declaration}}
-                public Thing() { X = ""; }
-            }
-            """);
-
-        Assert.Empty(run.CompileErrors);
-        var diagnostic = Assert.Single(run.GeneratorDiagnostics);
-        Assert.Equal("ARN0045", diagnostic.Id);
-        var message = diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
-        Assert.Contains("setter", message, StringComparison.Ordinal);
-        Assert.Contains("[Default", message, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void A_transforming_accessor_takes_an_explicit_Default_and_a_constructor_assignment_is_unknown()
-    {
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
-            using Aronia;
-            namespace Sample.Model;
-            public sealed partial class SampleModel : IContentModel;
-            [Site("main", "en")] public sealed partial class MainSite : ISite;
-            [Entry("thing")]
-            public sealed record Thing : IEntry
-            {
-                [Title] public string? Name { get; init; }
-                [Default("y")] public string X { get; init => field = value.Length > 0 ? value : "x"; } = "y";
-                public Thing() { X = "y"; }
-            }
-            """);
-
-        Assert.Empty(run.CompileErrors);
-        var warning = Assert.Single(run.GeneratorDiagnostics);
-        Assert.Equal("ARN0052", warning.Id);
-        Assert.Contains("X", warning.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Equal("\"y\"", FieldDefault(Manifest(run), "thing", "x")!.ToJsonString());
-    }
-
-    [Theory]
-    [InlineData("objects", "IReadOnlyList<Setting>", "[new Setting { On = true }]")]
-    [InlineData("refs", "Refs<Target>", "[new Ref<Target>(Guid.Empty)]")]
-    [InlineData("components", "Components<Note>", "[new Component<Note>(new Note())]")]
-    public void A_transforming_accessor_on_a_list_of_objects_refs_or_components_records_no_default(string kind, string type, string nonEmpty)
-    {
-        _ = kind;
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), $$"""
+        string Source(string constructor) => $$$"""
             using System;
             using System.Collections.Generic;
             using Aronia;
@@ -356,62 +307,38 @@ public sealed class FieldDefaultsTests
             public sealed partial class SampleModel : IContentModel;
             [Site("main", "en")] public sealed partial class MainSite : ISite;
             public sealed record Setting { public bool On { get; init; } }
-            [Component("note")] public sealed partial record Note : IComponent { public string? Text { get; init; } }
             [Entry("target")] public sealed partial record Target : IEntry { [Title] public string? Name { get; init; } }
             [Entry("thing")]
             public sealed record Thing : IEntry
             {
+                private object? _other;
                 [Title] public string? Name { get; init; }
-                public {{type}} X { get; init => field = value.Count > 0 ? value : {{nonEmpty}}; } = [];
-                public Thing() { X = []; }
+                public string Used() => _other?.ToString() ?? "";
+                public {{{type}}} X {{{accessors}}} = {{{initializer}}};
+                {{{constructor}}}
             }
-            """);
+            """;
 
-        Assert.Empty(run.CompileErrors);
-        var diagnostic = Assert.Single(run.GeneratorDiagnostics);
-        Assert.Equal("ARN0045", diagnostic.Id);
-        Assert.Contains("auto-property", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        // The initializer sets the field without calling the accessor, so the default is known.
+        var without = GeneratorHarness.RunGenerator(new ModelGenerator(), Source(""));
+        Assert.Empty(without.CompileErrors);
+        Assert.Empty(without.GeneratorDiagnostics);
+        Assert.Equal(recorded, FieldDefault(Manifest(without), "thing", "x")!.ToJsonString());
+
+        var assigned = GeneratorHarness.RunGenerator(new ModelGenerator(), Source($"public Thing() {{ X = {initializer}; }}"));
+        Assert.Empty(assigned.CompileErrors);
+        var warning = Assert.Single(assigned.GeneratorDiagnostics);
+        Assert.Equal("ARN0052", warning.Id);
     }
 
-    [Fact]
-    public void A_transforming_accessor_on_an_overridden_or_inherited_field_records_no_default()
+    [Theory]
+    [InlineData("{ get; init; }")]
+    [InlineData("{ get => field; init => field = value; }")]
+    [InlineData("{ get => field; set { field = value!; } }")]
+    public void An_accessor_that_stores_the_value_lets_a_constructor_assign_the_default(string accessors)
     {
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
-            using System.Collections.Generic;
-            using Aronia;
-            namespace Sample.Model;
-            public sealed partial class SampleModel : IContentModel;
-            [Site("main", "en")] public sealed partial class MainSite : ISite;
-            public abstract record BaseThing
-            {
-                [Title] public string? Name { get; init; }
-                public virtual string Label { get; init; } = "base";
-                public virtual string Other { get; init => field = value.Length > 0 ? value : "x"; } = "base";
-            }
-            [Entry("overridden")]
-            public sealed record Overridden : BaseThing, IEntry
-            {
-                public override string Label { get => field; init => field = value.Length > 0 ? value : "x"; } = "base";
-            }
-            [Entry("inherited")]
-            public sealed record Inherited : BaseThing, IEntry
-            {
-            }
-            """);
-
-        Assert.Empty(run.CompileErrors);
-        var diagnostics = run.GeneratorDiagnostics;
-        Assert.Equal(2, diagnostics.Count);
-        Assert.All(diagnostics, d => Assert.Equal("ARN0045", d.Id));
-        var messages = diagnostics.Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)).ToList();
-        Assert.Contains(messages, m => m.Contains("Label", StringComparison.Ordinal));
-        Assert.Contains(messages, m => m.Contains("Other", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public void Identity_accessor_bodies_and_auto_properties_record_their_initializers()
-    {
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), $$$"""
+            using System;
             using System.Collections.Generic;
             using Aronia;
             namespace Sample.Model;
@@ -421,23 +348,75 @@ public sealed class FieldDefaultsTests
             public sealed record Thing : IEntry
             {
                 [Title] public string? Name { get; init; }
-                public string Auto { get; init; } = "auto";
-                public string AutoSet { get; set; } = "autoSet";
-                public string ExpressionInit { get => field; init => field = value; } = "expression";
-                public string BlockSet { get => field; set { field = value; } } = "block";
-                public IReadOnlyList<string> Tags { get; init => field = value; } = ["a"];
-                public Thing() { ExpressionInit = "expression"; }
+                public string X {{{accessors}}} = "y";
+                public Thing() { X = "y"; }
             }
             """);
 
         Assert.Empty(run.CompileErrors);
         Assert.Empty(run.GeneratorDiagnostics);
-        var manifest = Manifest(run);
-        Assert.Equal("\"auto\"", FieldDefault(manifest, "thing", "auto")!.ToJsonString());
-        Assert.Equal("\"autoSet\"", FieldDefault(manifest, "thing", "autoSet")!.ToJsonString());
-        Assert.Equal("\"expression\"", FieldDefault(manifest, "thing", "expressionInit")!.ToJsonString());
-        Assert.Equal("\"block\"", FieldDefault(manifest, "thing", "blockSet")!.ToJsonString());
-        Assert.Equal("[\"a\"]", FieldDefault(manifest, "thing", "tags")!.ToJsonString());
+        Assert.Equal("\"y\"", FieldDefault(Manifest(run), "thing", "x")!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("{ get => _x; init => _x = value; }", false)]
+    [InlineData("{ get => this._x; init { _x = value; } }", false)]
+    [InlineData("{ get => _x; init => _x = value.Trim(); }", true)]
+    [InlineData("{ get => _x; init => _other = value; }", true)]
+    public void A_field_with_its_own_variable_is_read_the_same_way(string accessors, bool warns)
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), $$$"""
+            using System;
+            using System.Collections.Generic;
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            [Entry("thing")]
+            public sealed record Thing : IEntry
+            {
+                private string _x = "y";
+                private string _other = "";
+                [Title] public string? Name { get; init; }
+                public string Used() => _x + _other;
+                [Default("y")] public string X {{{accessors}}}
+                public Thing() { X = "y"; }
+            }
+            """);
+
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal(warns ? ["ARN0052"] : [], run.GeneratorDiagnostics.Select(d => d.Id));
+    }
+
+    [Theory]
+    [InlineData("init;", "init => base.X = value;", false)]
+    [InlineData("init => field = value.Trim();", "init => base.X = value;", true)]
+    [InlineData("init;", "init => base.X = value.Trim();", true)]
+    public void An_override_that_assigns_the_base_follows_the_bases_accessor(string baseSetter, string setter, bool warns)
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), $$$"""
+            using System;
+            using System.Collections.Generic;
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            public abstract record Above
+            {
+                [Title] public string? Name { get; init; }
+                public virtual string X { get; {{{baseSetter}}} } = "y";
+            }
+            [Entry("thing")]
+            public sealed record Thing : Above, IEntry
+            {
+                public override string X { get => base.X; {{{setter}}} }
+                public Thing() { X = "y"; }
+            }
+            """);
+
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal(warns ? ["ARN0052"] : [], run.GeneratorDiagnostics.Select(d => d.Id));
+        Assert.Equal("\"y\"", FieldDefault(Manifest(run), "thing", "x")!.ToJsonString());
     }
 
     private static JsonNode? FieldDefault(JsonObject manifest, string typeKey, string fieldKey) =>

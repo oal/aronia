@@ -115,10 +115,6 @@ internal static class FieldDefaults
                 {
                     return Lookup.Found(ResolveMetadataDefault(property, request.Accessor, request.ObjectModel, request.EnumModel));
                 }
-                if (source.Setter == FieldDeclarations.SetterKind.Other)
-                {
-                    return UnreadableSetter(request, baseAccessor: false);
-                }
                 if (initializer is not null)
                 {
                     return Lookup.Found(EvaluateSourceInitializer(request, initializer));
@@ -152,10 +148,6 @@ internal static class FieldDefaults
                     return Lookup.Unread(null, effectiveDefaultAttribute is not null
                         ? "it inherits a [Default(…)], which this field can't have: remove the attribute from the base field, and write this one as an auto-property with '= []'"
                         : "it returns base.X, whose default can't be read: write it as an auto-property with '= []'");
-                }
-                if (source.Setter == FieldDeclarations.SetterKind.Other)
-                {
-                    return UnreadableSetter(request, baseAccessor: true);
                 }
                 // With what went wrong, if anything: a declaration between this one and the first must not be skipped.
                 return baseLookup.Value is null && baseLookup.Problem is null && !cannotTakeDefault
@@ -207,21 +199,6 @@ internal static class FieldDefaults
 
     /// <summary>A list whose only recorded default is the empty list: plain objects, references or components.</summary>
     private static bool IsEmptyListKind(string kindOrAccessor) => kindOrAccessor is "objects" or "refs" or "components";
-
-    /// <summary>
-    /// A setter or init accessor that does more than assign the value to the field: what an assignment writes isn't
-    /// known, so no default is read here, the same as for a getter that isn't the backing field.
-    /// </summary>
-    private static Lookup UnreadableSetter(Request request, bool baseAccessor)
-    {
-        var advice = IsEmptyListKind(request.Kind)
-            ? "write it as an auto-property with '= []'"
-            : TakesDefault(request.Accessor, request.ItemAccessor) || request.Kind == "list"
-                ? "add [Default(…)] on this property"
-                : "write it as an auto-property with an initializer";
-        return Lookup.Unread(null,
-            $"its setter doesn't only assign its value to {(baseAccessor ? "the base field" : "its own backing field")}, so the default can't be read here: {advice}");
-    }
 
     private static Request BaseRequest(Request request, IPropertySymbol baseField) =>
         request with { Property = baseField, Source = FieldDeclarations.SourceOf(baseField, request.Compilation) };
@@ -1033,7 +1010,7 @@ internal static class FieldDefaults
         {
             return true;
         }
-        if (FieldDeclarations.SourceOf(property, compilation).Setter == FieldDeclarations.SetterKind.Other)
+        if (!FieldDeclarations.StoresAssignedValue(property, compilation))
         {
             return false;
         }

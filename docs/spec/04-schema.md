@@ -292,9 +292,9 @@ public sealed partial class SiteModel : IContentModel;
   by the same rules, ignores its initializer, and compares its own `[Default]` with that default when the base's was read;
   any other getter takes only its own `[Default]` unchecked, is `ARN0045` without one, and keeps the base's default for a
   kind that can't have `[Default]`, except a list of plain objects, `Refs` or `Components`: any `[Default]` on it is `ARN0045`
-  asking to remove it and write `= []`, and any getter other than its own backing field or `base.X` is `ARN0045`
+  asking to remove the attribute and write `= []`, and any getter other than its own backing field or `base.X` is `ARN0045`
   asking for an auto-property with `= []`, or return `base.X` only when the nearest base field is concrete, has the same type
-  and its default is readable. A `set`/`init` body that does more than assign the field is `ARN0045` too, and an assignment through it is `ARN0052`. A positional scalar `[Default]` reports `ARN0045` only when it differs from the C# default,
+  and its default is readable. A positional scalar `[Default]` reports `ARN0045` only when it differs from the C# default,
   asking for an ordinary property with an initializer. A field without source keeps its effective `[Default]`, else
   the C# default or an empty list. An enum
   with no member of value 0 must be required, nullable or marked `[Default]`. For each type that holds fields and each
@@ -1208,7 +1208,7 @@ The generator reports model errors at compile time. Examples:
 | `ARN0049` | *Content packages*, a warning: a package with `Labels.*.resx` files doesn't set `<AroniaContentPackage>true</AroniaContentPackage>` in its project, so its labels aren't packed; add the property to the package's project |
 | `ARN0050` | A `new` field hides a base field's `[Visibility]`, `[RequiresPermission<…>]` or `[PersonalData]` without repeating it (a warning): repeat the attribute, with the same or another value, or add `ARN0050` to `NoWarn` in the model project if losing the rule is meant |
 | `ARN0051` | A derived declaration that isn't a field hides or overrides a base field (a get-only `override`, a `new`, or a non-public or `static new` declaration): a field must be a public property with a getter and an init or set accessor, and the field isn't dropped |
-| `ARN0052` | A site type's constructor assigns a stored field, its own or an inherited one, with a value other than the field's manifest default (a warning): includes a base record's constructor in the same compilation and base arguments passed to positional primary-constructor fields; a required field has no default, and an assignment that can't be told apart from the default of a list or plain object doesn't warn; add `ARN0052` to `NoWarn` in the model project if a constructor value is meant. Packages keep the constructor rule of `ARN0044` |
+| `ARN0052` | A site type's constructor assigns a stored field, its own or an inherited one, with a value other than the field's manifest default, or through an accessor that doesn't store it unchanged (a warning): includes a base record's constructor in the same compilation and base arguments passed to positional primary-constructor fields; a required field has no default, and an assignment that can't be told apart from the default of a list or plain object doesn't warn; add `ARN0052` to `NoWarn` in the model project if a constructor value is meant. Packages keep the constructor rule of `ARN0044` |
 
 `ARN0034` and `ARN0035` come with `Aronia.Razor`, not `Aronia.Abstractions`: they run in the site's project, not the model's, and
 see the classes Razor generates ([07](07-frontend.md#templates-and-component-views)). `ARN0038` comes with `Aronia.Abstractions`
