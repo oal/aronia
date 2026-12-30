@@ -84,6 +84,14 @@ internal static class MatchedListPrograms
             15 => Gen.Const<MatchedCommand>(new ResendKeys(actor, changeset, locale, 0, true)),
             16 => baseAgo.SelectMany(b => Gen.Select(NewKey, Text, Text, (key, label, name) =>
                 (MatchedCommand)new OuterOpKeylessNested(actor, changeset, locale, b, key, label, name))),
+            17 => baseAgo.SelectMany(b => Gen.Select(Key, Text, (key, label) =>
+                (MatchedCommand)new WholeListWithPath(actor, changeset, locale, b, key, label))),
+            18 => baseAgo.SelectMany(b => Gen.Select(Gen.Int[0, 4].Select(i => (new[] { "o1", "t", "u", "c", "v" })[i]),
+                Gen.Int[0, 7].Select(i => (new[] { "nc1", "nc2", "nc3", "nc4", "nc5", "nc6", "nc7", "nc8" })[i]), Text,
+                (source, key, text) => (MatchedCommand)new MoveOptionToNewChild(actor, changeset, locale, b, source, key, text))),
+            19 => baseAgo.SelectMany(b => Gen.Select(Key, Gen.Int[0, 5].Select(i => (new[] { "ne1", "ne2", "ne3", "ne4", "ne5", "ne6" })[i]),
+                Text, Text, (key, newKey, label, name) =>
+                (MatchedCommand)new MoveExtraToNewInput(actor, changeset, locale, b, key, newKey, label, name))),
             _ => throw new InvalidOperationException(),
         };
     }
@@ -148,6 +156,9 @@ internal static class MatchedListPrograms
         commands.Add(new ResendKeys(0, false, MatchedModel.En, 0, false));
         commands.Add(new ResendKeys(0, false, MatchedModel.En, 0, true));
         commands.Add(new OuterOpKeylessNested(0, false, MatchedModel.En, 0, "covop", "Cov op", "cov-op"));
+        commands.Add(new WholeListWithPath(0, false, MatchedModel.En, 0, "a", "A path"));
+        commands.Add(new MoveOptionToNewChild(0, false, MatchedModel.En, 0, "o1", "newchild", "New child"));
+        commands.Add(new MoveExtraToNewInput(0, false, MatchedModel.En, 0, "a", "newextra", "B en", "n-b"));
         commands.Add(new AddLocaleCommand(0, false, MatchedModel.Fr, 0));
         commands.Add(new ReplacePartCommand(0, false, MatchedModel.Fr, 0));
         return [.. commands];
@@ -196,7 +207,10 @@ internal static class MatchedListPrograms
                 (2, Gen.Const(13)),
                 (1, Gen.Const(14)),
                 (1, Gen.Const(15)),
-                (1, Gen.Const(16))).SelectMany(kind => Kind(kind, t)));
+                (1, Gen.Const(16)),
+                (1, Gen.Const(17)),
+                (1, Gen.Const(18)),
+                (1, Gen.Const(19))).SelectMany(kind => Kind(kind, t)));
         var command = Gen.Frequency((12, write), (2, Lease(allowLimited)));
         return command.Array[1, 12];
     }

@@ -7,25 +7,8 @@ namespace Aronia.Cli.Commands;
 /// <summary>Readable text for API results, and the context economy of JSON output (long rich text as a preview).</summary>
 internal static class Render
 {
-    /// <summary>Rich text whose JSON is longer than this is shortened in JSON output unless <c>--full</c>.</summary>
-    public const int TruncateAbove = 2000;
-
-    /// <summary>
-    /// A copy with every long rich-text document (<c>{"type":"doc",…}</c>) replaced by
-    /// <c>{ "$truncated": true, "length": …, "preview": "…" }</c> (docs/spec/08-agents.md#output-contract).
-    /// </summary>
-    public static JsonNode? Truncate(JsonNode? node) => node switch
-    {
-        JsonObject doc when IsRichText(doc) && doc.ToJsonString().Length is var length && length > TruncateAbove => new JsonObject
-        {
-            ["$truncated"] = true,
-            ["length"] = length,
-            ["preview"] = Preview(PlainText(doc), 280),
-        },
-        JsonObject obj => new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Truncate(p.Value)))),
-        JsonArray array => new JsonArray([.. array.Select(Truncate)]),
-        _ => node?.DeepClone(),
-    };
+    /// <summary>JSON output unless <c>--full</c>: long rich text as a preview, as the MCP tools give it.</summary>
+    public static JsonNode? Truncate(JsonNode? node) => Mcp.AgentTools.Truncate(node);
 
     /// <summary>
     /// A changeset's name: its title, or for an agent's changeset (which has none) its client's and owner's, as

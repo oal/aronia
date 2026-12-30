@@ -13,6 +13,7 @@
   pointed field's value as the assistant's actor over the core's `Drafts.ReadPath`; the browser sends only where),
   `assistant_usage` and budgets, one running turn per person in `assistant_turns` (`AssistantTurnLease`), the session and
   rights read again before every step (`AssistantTurn.StepAsync`), and `PendingConfirmations` that answer a resent Apply from
-  what the first did; every way a turn ends answers its open tool calls. What both MCP servers' host side and the assistant
-  do to a tool's input and result is `AgentTools` (`Aronia.AspNetCore`). Its tests are `tests/Aronia.IntegrationTests/Assistant` on `ScriptedChatClient`
+  what the first did; every way a turn ends answers its open tool calls. A tool's definition,
+  extras, result and errors are the contract it shares with both MCP servers, `AgentTools` ([Aronia.Mcp](../Aronia.Mcp/AGENTS.md)); its errors leave out `fix`,
+  which can name a changeset it can't choose. Its tests are `tests/Aronia.IntegrationTests/Assistant` on `ScriptedChatClient`
   (`Aronia.Testing`), never a provider.

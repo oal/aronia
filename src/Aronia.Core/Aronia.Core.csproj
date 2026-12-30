@@ -27,5 +27,7 @@
     <InternalsVisibleTo Include="Aronia.Razor.Tests" />
     <!-- The package release check uses the planner's object matching. -->
     <InternalsVisibleTo Include="Aronia.Testing" />
+    <!-- The pure matched-list property test calls Restore and the loss comparison. -->
+    <InternalsVisibleTo Include="Aronia.PropertyTests" />
   </ItemGroup>
 </Project>

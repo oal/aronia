@@ -1,11 +1,12 @@
 # The gate, CI and the end-to-end scripts
 
-- **The local gate is `scripts/gate.sh`** ([11](../docs/spec/11-dx-testing.md#the-local-gate) has how it works). Full gates are what made every branch wait an hour, so
-  there are two, and who runs which is a rule:
-  - **One branch: the quick check.** While working, run the tests you touch (`dotnet test tests/X --filter …`, one Vitest file). Then commit and run
-    `scripts/gate.sh` once: build, unit tests, the suites on SQLite, `pnpm test`, by the changed paths. That is all a branch needs before its review; never
-    run a full gate, a whole suite by hand or every E2E script for one. A change to one flow runs that flow (`E2E_ONLY=… scripts/e2e-admin.sh`).
-  - **A review** starts on the quick check's result (`scripts/gate.sh --plan` in any worktree with the same content) and runs only its own probing tests.
+- **The local gate is `scripts/gate.sh`** ([11](../docs/spec/11-dx-testing.md#the-local-gate) has how it works). Gates of unreviewed branches are what made every branch wait an hour, and
+  were run again after the review, so only approved work gets one:
+  - **One branch, before its review: no gate.** Run the tests you touch (`dotnet test tests/X --filter …`, one Vitest file), and build the solution. Say in the pull
+    request which tests ran. Never run `scripts/gate.sh`, a whole suite by hand or every E2E script. A change to one flow runs that flow
+    (`E2E_ONLY=… scripts/e2e-admin.sh`).
+  - **A review** relies on those tests and runs only its own probing tests.
+  - **The quick check** (`scripts/gate.sh`: build, unit tests, the suites on SQLite, `pnpm test`, by the changed paths) is the coordinator's, for a batch that was fixed.
   - **Approved branches: one full gate together.** Whoever coordinates (never an implementer or a reviewer) merges the approved branches, 4–8 if there are
     as many, on `origin/main` into `gate/<name>` and runs `scripts/gate.sh --full` there: every suite on both storages, the timing tests one at a time, and the E2E
     scripts of the changed paths, side by side. The script refuses `--full`, `--all` and `--nightly` on any other branch than `main`, `gate/*` and `release/*`, and lets one run at
@@ -22,21 +23,23 @@
     by hand, without the variable, a script builds for itself. A new or changed script follows it: one that doesn't read the variable runs alone.
     A step that needs what only one can use takes a `nameLocks` entry in its row (`e2eRow` in `scripts/gate-lib.mjs`). `e2e-aot`'s admin browser run is nightly
     only, so a release's `--all` goes without it on purpose; `scripts/e2e-aot.sh` by hand runs it too.
-  - **Never write a gate script or a lock of your own.** If someone stopped your full gate, ask whoever coordinates before you start another; an interrupted quick
-    check may simply be run again. The queue is what keeps the worktrees of this clone from
+  - **Never write a gate script or a lock of your own.** If someone stopped your full gate, ask whoever coordinates before you start another. The queue is what keeps the worktrees of this clone from
     overloading the machine.
   - **A test with a tight time bound is a timing test**: `[Trait("Timing", "true")]`, or `[timing]` first in a Vitest name. The full gate runs those one at a time, outside the suites, since a
     busy machine fails them for nothing. Prefer counting (statements, steps, allocations) to measuring time, and give a time that only stops a hang 15 seconds or more.
   - A test the gate calls flaky (it failed, then passed three times alone) gets an issue.
-- CI (`.github/workflows/ci.yml`) runs exactly this with `ContinuousIntegrationBuild=true`: locked restore, build,
-  test, `aronia codegen --check` in `samples/`, `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
-  `build-storybook`, the admin demonstration's screenshots, in a job of its own the
-  suites and the template's E2E on SQLite with `e2e-sqlite.sh`, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`).
-  It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited).
-- `scripts/e2e-m1.sh` is the M1 end-to-end proof (extended with M2-A's references, components and a second locale,
-  M2-D's redirects, M3's tokens, confirm tokens and runs, M4-A's listings, M4-B's preview, batch and search, and M6-A's
-  hero image uploaded through the seed's `$asset`, a WebP preset and a signed revalidation webhook, and G-A's
-  `GET /resolve?url=` by the site's origin, an alias's redirect and `GET /sites`; since M5-B it seeds the site with `aronia login` and `aronia seed` in its own `ARONIA_CONFIG_DIR`): Postgres in Podman, the sample host, content over HTTP, codegen,
+- CI (`.github/workflows/ci.yml`, with `ContinuousIntegrationBuild=true`) has two jobs. The first runs the gate script's tests, a locked restore, build and test, checks that
+  the OpenAPI document, the CLI reference and the sample's skill are current, publishes the CLI with native AOT, checks the types (`aronia codegen --check` in `samples/`), then runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
+  `build-storybook`, the admin demonstration's screenshots, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`,
+  `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`). The second runs the suites, `e2e-sqlite.sh`, the Razor starter and `e2e-efcore.sh` on SQLite.
+  The workflow runs only when started by hand (`workflow_dispatch`; Actions minutes are limited).
+- **`scripts/coverage.sh` lists the .NET code no test runs**: the suites on both storages under `dotnet-coverage`, in the gate's queue, into
+  `artifacts/coverage/report.md` (`--html` adds pages, about 600 MB). It is for finding gaps, by hand and never part of a gate or a target. `--area src/Aronia.Core/Query` prints every gap
+  under a path from the last run. A gap is a question: test a behaviour that would break unnoticed, delete code nothing needs, or leave it.
+- `scripts/e2e-m1.sh` covers the path from the model to the page: references, components and a second locale,
+  redirects, tokens, confirm tokens and runs, listings, preview, batch and search, a
+  hero image uploaded through the seed's `$asset`, a WebP preset and a signed revalidation webhook, and
+  `GET /resolve?url=` by the site's origin, an alias's redirect and `GET /sites`. It seeds the site with `aronia login` and `aronia seed` in its own `ARONIA_CONFIG_DIR`. It runs Postgres in Podman, the sample host, content over HTTP, codegen,
   the built front end over HTTP, and a C# model change flowing into the TS types. It stops and removes everything it
   starts (only by PID, in a uniquely named container; `ARONIA_E2E_*` variables override ports and the name) and
   changes no tracked file. The batch's full gate runs it; run it by itself on a branch only for a change to the path from the model to the page.
@@ -56,7 +59,7 @@
   globally), driven by `scripts/admin-e2e.mjs` with the virtual WebAuthn authenticator: passkey sign-in from an
   invitation, the approval URL from `request_review`, the rendered diff, step-up, approve, publish, the drop after an
   edit, connections, passkeys, sign-out. The host runs on `http://localhost` (WebAuthn takes no IP address). Ports
-  55434, 5184 and 3291 (`ARONIA_E2E_ADMIN_*`); screenshots in `artifacts/e2e-admin/shots`. Since M14-A it restarts the
+  55434, 5184 and 3291 (`ARONIA_E2E_ADMIN_*`); screenshots in `artifacts/e2e-admin/shots`. It restarts the
   host after the main pass with its preview site on `http://127.0.0.1` (another site) for `crossSiteFlow`;
   `ARONIA_E2E_ADMIN_SHARD=<part>` runs one of six parts (`node scripts/admin-shots.mjs --parts`), each with its own host,
   database and `artifacts/e2e-admin/<part>/`, side by side when each gets its own `ARONIA_E2E_ADMIN_*_PORT`s;
@@ -67,18 +70,18 @@
   The host runs with the sample's demonstration reactions (`Example__Reactions__Enabled=true`: the `demo.published` handler,
   which fails while `Example:Reactions:FailWhile`'s file exists, and the `demo.report` job with input); `m18cFlow` starts
   its own webhook receiver on loopback.
-  Since M15-B its last phase restarts the host with `Aronia:Approvals:FourEyes` (`E2E_PHASE=four-eyes`,
+  A later phase restarts the host with `Aronia:Approvals:FourEyes` (`E2E_PHASE=four-eyes`,
   `fourEyesFlow`, reusing Ola's and Nora's passkeys saved under the run's work folder), and `m15bFlow` covers People,
   an editor invited in Norwegian going the whole way, a keyboard-only pass (`tabStops`: every stop must show a ring),
   reflow at 320 and 640 px (`noSidewaysScroll`) and reduced motion; new flows build on `flowKit` (`open` with
   passkeys, `check` with axe's `target-size`, a failure only with `strict`, `approve`, `publish`). The fake OIDC
-  "Claude" signs in as kari@example.com, so Kari is already a user there. Since M11-B it lands on
+  "Claude" signs in as kari@example.com, so Kari is already a user there. The run lands on
   Home, seeds realistic content and runs `scripts/admin-shots.mjs` (axe in Chromium, failing on serious and critical
   violations, and any CSP violation, on every page in English and Norwegian, light and dark, desktop and phone; the
-  tour's screenshots in `artifacts/admin-shots/m11-c/`, and since M11-D the host's sign-in, invitation and step-up
-  pages and an invitation email in `artifacts/admin-shots/m11-d/`); `ARONIA_E2E_ADMIN_KEEP=1` keeps the host for running the tour
-  alone. Admin strings go in `src/i18n/en.ts` and `nb.ts` (the types make a missing key a build error). Since M13-B
-  it also builds the sample front end and serves it on `http://localhost:3292` (`ARONIA_E2E_ADMIN_WEB_PORT`) as the
+  tour's screenshots in `artifacts/admin-shots/m16/`, with the host's sign-in, invitation and step-up
+  pages and an invitation email); `ARONIA_E2E_ADMIN_KEEP=1` keeps the host for running the tour
+  alone. Admin strings go in `src/i18n/en.ts` and `nb.ts` (the types make a missing key a build error). The script
+  also builds the sample front end and serves it on `http://localhost:3292` (`ARONIA_E2E_ADMIN_WEB_PORT`) as the
   host's preview site, so the editor's preview pane shows at desktop width in every flow (run `pnpm build` first).
 - `scripts/e2e-sync.sh` is the M10-B proof: Postgres in Podman with three databases and three sample hosts (prod,
   dev with prod as its sync source, staging stamped by a development start): `aronia sync pull --scrub`, a conflict and

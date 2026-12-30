@@ -73,56 +73,19 @@ public static class FieldValues
         };
     }
 
-    private static readonly Regex DecimalPattern = new(@"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\z", RegexOptions.CultureInvariant);
-
     /// <summary>A decimal as the wire carries it: a string in invariant culture, no exponent, no trailing zeros. A JSON number is accepted too.</summary>
     private static string Decimal(FieldSchema field, string pointer, JsonNode value)
     {
-        var text = value.GetValueKind() switch
-        {
-            JsonValueKind.String => value.GetValue<string>(),
-            JsonValueKind.Number => value.ToJsonString(),
-            _ => null,
-        };
-        if (text is null || !(DecimalPattern.IsMatch(text) || value.GetValueKind() == JsonValueKind.Number) ||
-            !decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
+        var read = FieldDecimal.TryParse(value, out var number);
+        if (read == FieldDecimal.Read.Invalid)
         {
             throw Invalid(field, pointer, "must be a decimal number as a string, such as \"19.99\"");
         }
-        // decimal.Parse rounds silently past 28-29 significant digits; a value that doesn't fit exactly is refused.
-        if (Canonical(text) != Canonical(number.ToString(CultureInfo.InvariantCulture)))
+        if (read == FieldDecimal.Read.TooPrecise)
         {
             throw Invalid(field, pointer, "has more digits than a decimal holds (28 significant digits)");
         }
         return Serialization.FieldJson.FormatDecimal(number);
-    }
-
-    /// <summary>
-    /// A decimal number's exact value as (sign, significant digits, exponent), with no leading or trailing zeros, so two
-    /// spellings of one value compare equal ("1.50" and "15e-1"). Zero is "0".
-    /// </summary>
-    private static string Canonical(string text)
-    {
-        var s = text.Trim();
-        var negative = s.StartsWith('-');
-        s = s.TrimStart('-', '+');
-        var exponent = 0;
-        var e = s.IndexOfAny(['e', 'E']);
-        if (e >= 0)
-        {
-            exponent = int.Parse(s[(e + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
-            s = s[..e];
-        }
-        var dot = s.IndexOf('.');
-        if (dot >= 0)
-        {
-            exponent -= s.Length - dot - 1;
-            s = s.Remove(dot, 1);
-        }
-        var digits = s.TrimStart('0');
-        var trimmed = digits.TrimEnd('0');
-        exponent += digits.Length - trimmed.Length;
-        return trimmed.Length == 0 ? "0" : $"{(negative ? "-" : "")}{trimmed}e{exponent}";
     }
 
     private static string Enum(FieldSchema field, string pointer, JsonNode value) =>
