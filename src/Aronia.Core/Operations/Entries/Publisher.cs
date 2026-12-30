@@ -1125,7 +1125,7 @@ internal static class Publisher
         private readonly Dictionary<Guid, long> _revisions = new(inputs.Revisions);
         private readonly Dictionary<(Guid, string), int> _numbers = new(inputs.LastNumbers);
         // Every entry whose placement was read: those without one have none.
-        private readonly Dictionary<Guid, PlacementRow?> _placements = placed.Distinct().ToDictionary(id => id, id => inputs.Placements.GetValueOrDefault(id));
+        private readonly Dictionary<Guid, PlacementRow?> _placements = placed.Union(inputs.Placements.Keys).ToDictionary(id => id, id => inputs.Placements.GetValueOrDefault(id));
 
         // The entries in _placements below each page, by their tree paths; made when a page's path first changes.
         private Dictionary<Guid, HashSet<Guid>>? _below;
@@ -1155,47 +1155,37 @@ internal static class Publisher
         }
 
         /// <summary>
-        /// Where a page sits in the tree after this publish, before its own placement is written: its future parent's path
-        /// (the parent may still have a stored path from before a move of one of its ancestors in this publish).
+        /// Where a page sits in the tree after this publish, before its own placement is written; null for a page without a
+        /// place. By the parents the pages will have, never by a stored tree path: that may be from before a move of a page
+        /// above it in this publish, or wrong since an earlier one (#926).
         /// </summary>
         public async ValueTask<string?> FutureTreePathAsync(OperationContext ctx, Guid entryId, CancellationToken ct)
         {
-            // Up to a page whose path is known, then down again: a page of this publish adds its own ID to the path of its
-            // future parent, any other page what its stored path has below its nearest ancestor in the publish.
-            var climbed = new List<(Guid Id, bool Moved, string Below)>();
+            var climbed = new List<Guid>();
             var seen = new HashSet<Guid>();
             string? path = null;
-            for (Guid? next = entryId; next is { } id;)
+            for (Guid? next = entryId; next is { } id && !_futureTreePaths.TryGetValue(id, out path);)
             {
-                if (_futureTreePaths.TryGetValue(id, out path))
-                {
-                    break;
-                }
                 if (!seen.Add(id))
                 {
-                    throw new InvalidOperationException($"The tree paths of entry '{id}' form a cycle while publishing.");
+                    throw new InvalidOperationException($"The parents of entry '{id}' form a cycle while publishing.");
                 }
-                if (treeParents.TryGetValue(id, out next))
+                if (!treeParents.TryGetValue(id, out next))
                 {
-                    climbed.Add((id, true, id.ToString()));
-                    continue;
+                    // Read with the publish's inputs, before its first write, for every page above one of its pages.
+                    if (await PlacementAsync(ctx, id, ct).ConfigureAwait(false) is not { } placement)
+                    {
+                        _futureTreePaths[id] = null;
+                        break;
+                    }
+                    next = placement.ParentId;
                 }
-                path = (await PlacementAsync(ctx, id, ct).ConfigureAwait(false))?.TreePath;
-                var segments = path?.Split('/') ?? [];
-                var nearest = Array.FindLastIndex(segments, s => Guid.TryParse(s, out var ancestor) && treeParents.ContainsKey(ancestor));
-                if (nearest < 0)
-                {
-                    _futureTreePaths[id] = path;
-                    break;
-                }
-                climbed.Add((id, false, string.Join('/', segments.Skip(nearest + 1))));
-                (next, path) = (Guid.Parse(segments[nearest]), null);
+                climbed.Add(id);
             }
             for (var i = climbed.Count - 1; i >= 0; i--)
             {
-                var (id, moved, below) = climbed[i];
-                path = path is not null ? path + "/" + below : moved ? below : null;
-                _futureTreePaths[id] = path;
+                path = path is null ? climbed[i].ToString() : path + "/" + climbed[i];
+                _futureTreePaths[climbed[i]] = path;
             }
             return path;
         }

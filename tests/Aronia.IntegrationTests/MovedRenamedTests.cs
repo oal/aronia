@@ -228,6 +228,32 @@ public sealed class MovedRenamedTests
         await AssertRedirectAsync(host, "/p1/p10", "/p0/p4/p9/r2-2/p8/r1-1/p10");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_move_below_a_page_with_a_wrong_stored_path_from_before_follows_the_real_parents(bool wrongPathNamesTheMovedPage)
+    {
+        await using var host = await Routes.StartAsync();
+        var pages = await TreeAsync(host);
+        // Page 6 is below page 1; its stored path says it is far below page 2, or below page 7, as an earlier publish could leave it.
+        var wrong = wrongPathNamesTheMovedPage ? new[] { -1, 1, 2, 8, 1, 6 } : [-1, 7, 6];
+        await Database.ExecuteAsync(host, "UPDATE aronia.placements SET tree_path = $2 WHERE entry_id = $1::uuid",
+            Guid.Parse(pages[6]), string.Join('/', wrong.Select(n => pages[n])));
+
+        var changeset = await Cs.CreateAsync(host);
+        await MoveAsync(host, pages[2], pages[6], changeset);
+        await PublishChangesetAsync(host, changeset);
+
+        foreach (var (page, path) in new[] { (2, new[] { -1, 1, 6, 2 }), (8, [-1, 1, 6, 2, 8]) })
+        {
+            Assert.Equal(string.Join('/', path.Select(n => pages[n])),
+                await Database.ScalarTextAsync(host, "SELECT tree_path FROM aronia.placements WHERE entry_id = $1::uuid", Guid.Parse(pages[page])));
+        }
+        Assert.Equal(pages[2], await Routes.EntryAtAsync(host, "/p1/p6/p2"));
+        Assert.Equal(pages[8], await Routes.EntryAtAsync(host, "/p1/p6/p2/p8"));
+        Assert.Equal(pages[6], await Routes.EntryAtAsync(host, "/p1/p6"));
+    }
+
     [Fact]
     public async Task Moving_a_page_under_its_own_descendant_is_refused_and_writes_nothing()
     {
