@@ -364,6 +364,55 @@ public sealed class OverriddenFieldsTests
     }
 
     [Fact]
+    public void Inherited_attributes_follow_every_override_level_and_a_new_declaration_starts_its_own_chain()
+    {
+        var declarations = """
+            public abstract record BaseThing
+            {
+                [Title] public string? Name { get; init; }
+                [Visibility("members"), MaxLength(80), Filterable, RenamedFrom("old1")]
+                public virtual string? Label { get; init; }
+            }
+            public abstract record MiddleThing : BaseThing
+            {
+                [MaxLength(40), RenamedFrom("old2")] public override string? Label { get; init; }
+            }
+            [Entry("overridden")]
+            public sealed record Overridden : MiddleThing, IEntry
+            {
+                public override string? Label { get; init; }
+            }
+            [Entry("redeclared")]
+            public sealed record Redeclared : MiddleThing, IEntry
+            {
+                public new string? Label { get; init; }
+            }
+            """;
+        var run = Run(declarations);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        var warnings = run.GeneratorDiagnostics.Where(d => d.Id == "ARN0050" && d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Warning).ToList();
+        var warning = Assert.Single(warnings);
+        Assert.Contains("Redeclared.Label", warning.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("MiddleThing.Label", warning.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("Visibility", warning.GetMessage(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Overridden.Label", warning.GetMessage(), StringComparison.Ordinal);
+        var source = Source(declarations);
+        Assert.Equal(source[..source.IndexOf("public new string? Label", StringComparison.Ordinal)].Count(c => c == '\n'),
+            warning.Location.GetLineSpan().StartLinePosition.Line);
+        var schema = Schema(run);
+        var overridden = schema.FindType("overridden")!.FindField("label")!.Manifest;
+        Assert.Equal(["members"], overridden.Visibility);
+        Assert.Equal(40, overridden.Constraints!.MaxLength);
+        Assert.True(overridden.Filterable);
+        Assert.Equal(["old1", "old2"], overridden.RenamedFrom);
+        var redeclared = schema.FindType("redeclared")!.FindField("label")!.Manifest;
+        Assert.Null(redeclared.Visibility);
+        Assert.Null(redeclared.Constraints?.MaxLength);
+        Assert.False(redeclared.Filterable);
+        Assert.Null(redeclared.RenamedFrom);
+    }
+
+    [Fact]
     public void AllowComponents_replace_as_one_family_across_arities_and_RequiresPermission_replaces_by_family()
     {
         var run = Run("""
@@ -1708,12 +1757,6 @@ public sealed class OverriddenFieldsTests
                 [Title] public required string Name { get; init; }
                 [Default(true)] public override bool On { get => base.On; init => base.On = value; }
             }
-            [Entry("quiet")]
-            public sealed record Quiet : BaseThing, IEntry
-            {
-                [Title] public required string Name { get; init; }
-                public override bool On { get => base.On; init => base.On = value; }
-            }
             public static class Probe
             {
                 public static string Run() => new Thing { Name = "x" }.On.ToString();
@@ -1721,10 +1764,130 @@ public sealed class OverriddenFieldsTests
             """);
         Assert.Empty(run.GeneratorDiagnostics);
         Assert.Empty(run.CompileErrors);
-        var schema = Schema(run);
-        Assert.Equal("true", schema.FindType("thing")!.FindField("on")!.Manifest.Default!.ToJsonString());
-        Assert.Equal("false", schema.FindType("quiet")!.FindField("on")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("true", Schema(run).FindType("thing")!.FindField("on")!.Manifest.Default!.ToJsonString());
         Assert.Equal("True", RunProbe(run, "Sample.Model.Probe", "Run"));
+
+        var quiet = Run("""
+            public abstract record BaseThing
+            {
+                private bool _on = true;
+                public virtual bool On { get => _on; init => _on = value; }
+            }
+            [Entry("quiet")]
+            public sealed record Quiet : BaseThing, IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public override bool On { get => base.On; init => base.On = value; }
+            }
+            """);
+        var quietDiagnostic = Assert.Single(quiet.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        Assert.Contains("On", quietDiagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("[Default", quietDiagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_non_redeclared_field_with_any_other_getter_needs_its_own_Default()
+    {
+        var missing = Run("""
+            [Entry("thing")]
+            public sealed record Thing : IEntry
+            {
+                private readonly bool _on = true;
+                [Title] public required string Name { get; init; }
+                public bool On { get => _on; init => _on = value; }
+            }
+            """);
+        var diagnostic = Assert.Single(missing.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        Assert.Contains("On", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("[Default", diagnostic.GetMessage(), StringComparison.Ordinal);
+
+        var accepted = Run("""
+            [Entry("thing")]
+            public sealed record Thing : IEntry
+            {
+                private readonly bool _on = true;
+                [Title] public required string Name { get; init; }
+                [Default(true)] public bool On { get => _on; init => _on = value; }
+            }
+            public static class Probe
+            {
+                public static string Run() => new Thing { Name = "x" }.On.ToString();
+            }
+            """);
+        Assert.Empty(accepted.GeneratorDiagnostics);
+        Assert.Empty(accepted.CompileErrors);
+        Assert.Equal("true", Schema(accepted).FindType("thing")!.FindField("on")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("True", RunProbe(accepted, "Sample.Model.Probe", "Run"));
+    }
+
+    [Fact]
+    public void A_base_returning_getter_whose_base_default_cannot_be_read_asks_for_Default_on_this_field()
+    {
+        var missing = Run("""
+            public abstract record Root
+            {
+                [Title] public string? Name { get; init; }
+                public virtual int N { get; init; } = 6;
+            }
+            public abstract record Middle : Root
+            {
+                public override int N { get; init; } = Compute();
+                private static int Compute() => 4;
+            }
+            [Entry("thing")]
+            public sealed record Thing : Middle, IEntry
+            {
+                public override int N { get => base.N; init => base.N = value; }
+            }
+            """);
+        var diagnostic = Assert.Single(missing.GeneratorDiagnostics);
+        Assert.Equal("ARN0012", diagnostic.Id);
+        Assert.Contains("N", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("[Default", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.DoesNotContain("initializer", diagnostic.GetMessage(), StringComparison.OrdinalIgnoreCase);
+
+        var accepted = Run("""
+            public abstract record Root
+            {
+                [Title] public string? Name { get; init; }
+                public virtual int N { get; init; } = 6;
+            }
+            public abstract record Middle : Root
+            {
+                public override int N { get; init; } = Compute();
+                private static int Compute() => 4;
+            }
+            [Entry("thing")]
+            public sealed record Thing : Middle, IEntry
+            {
+                [Default(4)] public override int N { get => base.N; init => base.N = value; }
+            }
+            public static class Probe
+            {
+                public static string Run() => new Thing().N.ToString();
+            }
+            """);
+        Assert.Empty(accepted.GeneratorDiagnostics);
+        Assert.Empty(accepted.CompileErrors);
+        Assert.Equal("4", Schema(accepted).FindType("thing")!.FindField("n")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("4", RunProbe(accepted, "Sample.Model.Probe", "Run"));
+    }
+
+    [Fact]
+    public void A_positional_list_with_Default_asks_for_an_ordinary_property_with_an_initializer()
+    {
+        var run = Run("""
+            [Entry("thing")]
+            public sealed record Thing([property: Default("a")] IReadOnlyList<string> Tags) : IEntry
+            {
+                public Thing() : this(["a"]) { }
+                [Title] public required string Name { get; init; }
+            }
+            """);
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        Assert.Contains("Tags", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("ordinary property", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("initializer", diagnostic.GetMessage(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1989,5 +2152,93 @@ public sealed class OverriddenFieldsTests
         Assert.Empty(run.CompileErrors);
         Assert.Equal("5", Schema(run).FindType("thing")!.FindField("n")!.Manifest.Default!.ToJsonString());
         Assert.Equal("5", RunProbe(run, "Sample.Model.Probe", "Run"));
+    }
+
+    [Theory]
+    [InlineData("RichText", "RichText.Empty")]
+    [InlineData("Refs<Thing>", "[]")]
+    [InlineData("Components<IComponent>", "[]")]
+    [InlineData("Settings", "new()")]
+    public void A_kind_without_a_constant_default_keeps_the_nearest_base_default_and_gets_no_Default_advice(string type, string empty)
+    {
+        string Model(string root, string middle) => $$"""
+            [Component("note")]
+            public sealed record Note : IComponent
+            {
+                [Title] public string? Text { get; init; }
+            }
+            public sealed record Settings
+            {
+                public bool On { get; init; }
+            }
+            public abstract record Root
+            {
+                private {{type}} _root = {{empty}};
+                public virtual {{type}} X {{root}}
+            }
+            public abstract record Middle : Root
+            {
+                {{middle}}
+            }
+            [Entry("thing")]
+            public sealed record Thing : Middle, IEntry
+            {
+                [Title] public required string Name { get; init; }
+                private {{type}} _own = {{empty}};
+                public override {{type}} X { get => _own; init => _own = value; }
+            }
+            [Entry("other")]
+            public sealed record Other : Middle, IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public override {{type}} X { get => base.X; init => base.X = value; }
+            }
+            """;
+
+        var direct = Run(Model($"{{ get; init; }} = {empty};", ""));
+        Assert.Empty(direct.GeneratorDiagnostics);
+        var expected = Schema(direct).FindType("thing")!.FindField("x")!.Manifest.Default!.ToJsonString();
+
+        // Only the declaration in between has no default. The field that returns it says so, the other one skips it.
+        var skipped = Run(Model($"{{ get; init; }} = {empty};", $"public override {type} X {{ get; init; }}"));
+        var diagnostic = Assert.Single(skipped.GeneratorDiagnostics, d => d.Id == "ARN0012");
+        Assert.DoesNotContain("[Default", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var alone = Run(Model($"{{ get; init; }} = {empty};", $"public override {type} X {{ get; init; }}")
+            .Replace("[Entry(\"other\")]\npublic sealed record Other : Middle, IEntry", "public abstract record Other : Middle", StringComparison.Ordinal));
+        Assert.Empty(alone.GeneratorDiagnostics);
+        Assert.Equal(expected, Schema(alone).FindType("thing")!.FindField("x")!.Manifest.Default!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("Link", "Link.External(\"https://example.com\")")]
+    [InlineData("DateOnly", "new(2020, 1, 1)")]
+    [InlineData("TimeOnly", "new(12, 0)")]
+    [InlineData("DateTimeOffset", "DateTimeOffset.UnixEpoch")]
+    [InlineData("GeoPoint", "new(59.9, 10.7)")]
+    [InlineData("System.Text.Json.JsonElement", "default")]
+    [InlineData("IReadOnlyList<DateOnly>", "[new(2020, 1, 1)]")]
+    public void A_kind_that_cannot_take_Default_is_never_asked_for_one(string type, string value)
+    {
+        foreach (var getter in new[] { "_own", "base.X" })
+        {
+            var inherits = getter == "base.X";
+            var run = Run($$"""
+                public abstract record Root
+                {
+                    [Title] public required string Name { get; init; }
+                    {{(inherits ? $"public virtual {type} X {{ get; init; }} = {value};" : "")}}
+                }
+                [Entry("thing")]
+                public sealed record Thing : Root, IEntry
+                {
+                    private {{type}} _own = {{value}};
+                    public {{(inherits ? "override " : "")}}{{type}} X { get => {{getter}}; init => {{(inherits ? "base.X" : "_own")}} = value; }
+                }
+                """);
+            var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+            Assert.Equal("ARN0012", diagnostic.Id);
+            Assert.DoesNotContain("[Default", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
     }
 }

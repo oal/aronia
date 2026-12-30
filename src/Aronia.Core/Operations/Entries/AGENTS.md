@@ -21,12 +21,18 @@
   of `Aronia:History:AutosaveInterval`). Writes that aren't edits (schema actions) pass `autosave: false`. Checkpoints
   share the part's version numbers, so a test that counts version numbers after moving the clock sees them. Restoring a
   version is a patch through `UpdateEntryHandler.ApplyAsync`; keep it that way (field permissions, validation, merge).
+- A write that changes more than one part in an existing entry completes through `DraftCompletion.CompleteAsync`: one
+  revision, each part's row and draft saved and its `entry.draftSaved` emitted in order, matched-list carry handed off,
+  and the layer projected once. Build the patch and validation in the handler; don't repeat that sequence. Creates keep
+  their own part and event order.
 - Draft documents and a preview stack's overlay share one projection: `DraftProjection.BuildAsync`. A layer writes
   what it builds; `StackOverlayBuilder` merges an entry's drafts across a stack's layers and builds from the merge,
   per request. Change how drafts project there, and keep `QueryProperties`' preview-equivalence test green
   (`ARONIA_PROPERTY_ITERATIONS=300`). The overlay loads its entries in bulk (`IContentStore.GetEntryInputsAsync` and
   `EntryLoader.Load(ctx, inputs, layer)`, the same view `LoadAsync` builds) on the Query pool; don't add per-entry
-  queries to it. `OverlayBenchmark` (`ARONIA_PERF=1`) measures it by overlap.
+  queries to it. `OverlayBenchmark` (`ARONIA_PERF=1`) measures it by overlap. The document body published and draft
+  documents share (merged values, computed values, stored shape, serialization, reference ids, sort keys) is
+  `DocumentAssembly`; change those rules there, not in the callers.
 - Derived draft routes (`draft_routes` with `derived_from`: a page's path in a layer that moves something above it) are written by
   `DraftProjection.SaveDerivedAsync` only, as differences, under `LockDraftRoutesAsync` (ADR 0022: a publish or discard takes it for
   every layer, a write that moves pages in a layer for that one), taken before any draft document is written. A refresh derives
@@ -52,4 +58,4 @@
 - **Whoever chooses a sort key takes `LockPlacementAsync` under the parent first**, every placement goes through `SiblingPlacer`, and a new way to create, move, unplace
   or re-key a page writes its drafted place (`SetDraftPlaceAsync`). A new way to place or publish a tree page keeps `effective_visibility` in step. The whole rules are
   in the tree and visibility notes of [Query](../../Query/AGENTS.md).
-- Matched-list writes settle keys in `MatchedLists.SettleKeys` (called from `Drafts.Prepare`), at every nested matched list, looking up the earlier item anywhere in the field, and carry by key across the whole field in `MatchedLists.Carry`. Field ops give an inserted item in a component or plain-object list whose key is missing or null its new key when the op applies, so only a list sent whole pairs by position. A key that isn't text and free-form JSON values get no key from an op. Change these together when adding a write path.
+- Matched-list keys settle in `MatchedLists.KeySettlement` from `Drafts.Prepare`; lists carry by key in `MatchedLists.Carry`, nested lists match earlier items anywhere. `MatchedWrites.Context` seeds variant lists, plans carries; `CarryPlan.SaveAsync` saves and checkpoints lost texts. Field ops mint keys only for inserted keyless or null-keyed component or plain-object items; non-text keys and free-form JSON get none. Change both together for a new write path.

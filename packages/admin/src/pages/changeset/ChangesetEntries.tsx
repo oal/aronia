@@ -9,7 +9,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { dryRunOutdated } from "../../api.js";
+import { captureDryRun, confirmed, dryRunOutdated } from "../../confirmation.js";
 import { useApp } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
@@ -17,7 +17,6 @@ import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, EntryStatusBadge, Notice } from "../../components/ui.js";
 import { useI18n, type I18n } from "../../i18n/i18n.js";
 import { fieldLabel, typeLabel, type FormModel } from "../../model/form.js";
-import { dryRun } from "../../editor/publish/sharedMove.js";
 import { EditsGoChoice, NotAsItIsNotice, notAsItIs, WiderReadersText, widerReaders, type EditsGo } from "./EditsGo.js";
 import { useFormModel } from "./PublishProblems.js";
 
@@ -104,7 +103,7 @@ export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { v
     let live = true;
     setChecked(null);
     setError(null);
-    dryRun((options) => api.call("changesets.removeEntry", input(entry), options))
+    captureDryRun((options) => api.call("changesets.removeEntry", input(entry), options))
       .then((dry) => {
         if (live) setChecked(dry);
       })
@@ -120,7 +119,7 @@ export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { v
     setBusy(true);
     setError(null);
     api
-      .call("changesets.removeEntry", input(entry), checked?.token ? { confirmToken: checked.token } : {})
+      .call("changesets.removeEntry", input(entry), confirmed(checked?.token))
       .then(async () => {
         await refreshAfterChange(client, view.id);
         onClose();

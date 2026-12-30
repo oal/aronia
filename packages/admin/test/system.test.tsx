@@ -241,6 +241,27 @@ describe("event handlers", () => {
     fireEvent.click(within(dialog).getByTestId("handler-confirm"));
     await waitFor(() => expect(host.calls.filter((c) => c.path.startsWith(`${BASE}/handlers/audit.ledger/skip`)).map((c) => c.confirmToken)).toEqual([null, "ct_skip"]));
   });
+
+  it("forgets an undeclared handler without carrying an unused confirmation token", async () => {
+    const base = systemHost();
+    const host = fakeHost(async (call) => {
+      const answer = await base(call);
+      if (call.method === "POST" && call.path === `${BASE}/handlers/chat.articles/forget?dryRun=true` && answer && "status" in answer) {
+        return { ...answer, headers: { ...("headers" in answer ? answer.headers : {}), "aronia-confirm-token": "ct_ignored" } };
+      }
+      return answer;
+    });
+    renderAt("/system/handlers", host);
+    const card = (await screen.findByTestId("handler-list")).querySelector('[data-handler="chat.articles"]') as HTMLElement;
+    fireEvent.click(within(card).getByTestId("handler-forget"));
+    const dialog = await screen.findByTestId("handler-dialog");
+    await waitFor(() => expect((within(dialog).getByTestId("handler-confirm") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(dialog).getByTestId("handler-confirm"));
+    await waitFor(() => expect(host.calls.filter((c) => c.path.startsWith(`${BASE}/handlers/chat.articles/forget`)).map((c) => [c.path, c.confirmToken])).toEqual([
+      [`${BASE}/handlers/chat.articles/forget?dryRun=true`, null],
+      [`${BASE}/handlers/chat.articles/forget`, null],
+    ]));
+  });
 });
 
 describe("an event handler that waits for another operation", () => {

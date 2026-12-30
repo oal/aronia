@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -330,40 +331,48 @@ internal static partial class AuthoringEndpoints
             throw limit.Exceeded();
         }
         // Read at most a chunk past the cap, so a body without a Content-Length can't make us buffer more.
-        var chunk = new byte[8192];
-        LetServerRead(context, (long)limit.Bytes + chunk.Length);
-        using var buffer = new MemoryStream();
-        int read;
-        while ((read = await request.Body.ReadAsync(chunk, context.RequestAborted).ConfigureAwait(false)) > 0)
-        {
-            buffer.Write(chunk, 0, read);
-            if (buffer.Length > limit.Bytes)
-            {
-                throw limit.Exceeded();
-            }
-        }
-        var bytes = buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
-        // An empty (or whitespace-only) body is no input at all: `{}`.
-        if (bytes.Span.Trim(" \t\r\n"u8).IsEmpty)
-        {
-            return [];
-        }
-        if (request.ContentType is { } contentType && !contentType.Contains("json", StringComparison.OrdinalIgnoreCase))
-        {
-            throw Fail.Usage(UsageReason.BadInput, $"The body must be JSON, not '{contentType}'.", "Send 'Content-Type: application/json'.");
-        }
+        const int chunkSize = 8192;
+        var chunk = ArrayPool<byte>.Shared.Rent(chunkSize);
         try
         {
-            return RequestJson.Parse(bytes.Span) switch
+            LetServerRead(context, (long)limit.Bytes + chunkSize);
+            using var buffer = new MemoryStream(request.ContentLength is { } contentLength && contentLength > 0 ? (int)Math.Min(contentLength, limit.Bytes) : 0);
+            int read;
+            while ((read = await request.Body.ReadAsync(chunk.AsMemory(0, chunkSize), context.RequestAborted).ConfigureAwait(false)) > 0)
             {
-                null => [],
-                JsonObject obj => obj,
-                _ => throw Fail.Usage(UsageReason.BadInput, "The body must be a JSON object."),
-            };
+                buffer.Write(chunk, 0, read);
+                if (buffer.Length > limit.Bytes)
+                {
+                    throw limit.Exceeded();
+                }
+            }
+            var bytes = buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
+            // An empty (or whitespace-only) body is no input at all: `{}`.
+            if (bytes.Span.Trim(" \t\r\n"u8).IsEmpty)
+            {
+                return [];
+            }
+            if (request.ContentType is { } contentType && !contentType.Contains("json", StringComparison.OrdinalIgnoreCase))
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"The body must be JSON, not '{contentType}'.", "Send 'Content-Type: application/json'.");
+            }
+            try
+            {
+                return RequestJson.Parse(bytes.Span) switch
+                {
+                    null => [],
+                    JsonObject obj => obj,
+                    _ => throw Fail.Usage(UsageReason.BadInput, "The body must be a JSON object."),
+                };
+            }
+            catch (JsonException ex)
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"The body isn't valid JSON: {ex.Message}");
+            }
         }
-        catch (JsonException ex)
+        finally
         {
-            throw Fail.Usage(UsageReason.BadInput, $"The body isn't valid JSON: {ex.Message}");
+            ArrayPool<byte>.Shared.Return(chunk);
         }
     }
 

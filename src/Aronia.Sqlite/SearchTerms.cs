@@ -27,7 +27,7 @@ internal sealed class SearchTerms
     private readonly List<Term> _terms = [];
     private readonly List<Group> _groups = [];
     private readonly Term? _beginning;
-    private readonly Dictionary<string, List<int>> _words = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Asked> _asked = new(StringComparer.Ordinal);
 
     /// <summary>The groups each term is in, and whether it must not be there.</summary>
     private readonly List<(int Group, bool Not)>[] _sides;
@@ -40,16 +40,21 @@ internal sealed class SearchTerms
         _config = config;
         _beginning = beginning is null ? null : new Term([beginning.ToLowerInvariant()], true);
         Parse(text);
+        var words = new Dictionary<string, List<int>>(StringComparer.Ordinal);
         for (var t = 0; t < _terms.Count; t++)
         {
             foreach (var word in _terms[t].Words.Distinct(StringComparer.Ordinal).Where(w => !SearchText.IsStopWord(config, w)))
             {
-                if (!_words.TryGetValue(word, out var of))
+                if (!words.TryGetValue(word, out var of))
                 {
-                    _words[word] = of = [];
+                    words[word] = of = [];
                 }
                 of.Add(t);
             }
+        }
+        foreach (var (word, of) in words)
+        {
+            _asked[word] = new Asked([.. of.Where(t => _terms[t].Words.Length == 1)], [.. of.Where(t => _terms[t].Words.Length > 1)]);
         }
         _sides = [.. _terms.Select(_ => new List<(int, bool)>())];
         for (var g = 0; g < _groups.Count; g++)
@@ -278,8 +283,12 @@ internal sealed class SearchTerms
 
     private (List<Place> Places, List<Phrase> Phrases, bool[] Present) Find(string vector)
     {
-        var asked = _words.ToDictionary(w => w.Key, w => new Asked([.. w.Value.Where(t => _terms[t].Words.Length == 1)], [.. w.Value.Where(t => _terms[t].Words.Length > 1)]), StringComparer.Ordinal);
-        var lookup = asked.GetAlternateLookup<ReadOnlySpan<char>>();
+        foreach (var word in _asked.Values)
+        {
+            word.Count = 0;
+            word.Last = -1;
+        }
+        var lookup = _asked.GetAlternateLookup<ReadOnlySpan<char>>();
         var places = new List<Place>();
         var begins = new List<(int Term, int Position)>();
         var present = new bool[_terms.Count];

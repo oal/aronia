@@ -20,6 +20,7 @@ internal sealed class McpServer(Connection connection, TextReader input, TextWri
 
     private readonly SemaphoreSlim _write = new(1, 1);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonNode?>> _pending = new();
+    private readonly List<string> _connectionWarnings = [.. connection.Output.Warnings.Select(CliOutput.WarningText).Distinct(StringComparer.Ordinal)];
     private readonly object _pendingGate = new();
     private bool _inputEnded;
 
@@ -336,15 +337,22 @@ internal sealed class McpServer(Connection connection, TextReader input, TextWri
         CanElicitUrl = elicitation?["url"] is JsonObject;
         CanElicit = elicitation is not null && (elicitation["form"] is JsonObject || !elicitation.ContainsKey("url"));
         string instructions;
+        string? versionWarning = null;
         try
         {
             await connection.SignInAsync(cancellationToken).ConfigureAwait(false);
             var meta = await connection.MetaAsync(cancellationToken).ConfigureAwait(false);
             instructions = McpTools.Instructions(meta, connection.Name);
+            versionWarning = Connection.VersionWarning(meta.Version);
         }
         catch (CliProblemException e)
         {
             instructions = McpTools.Instructions(null, connection.Name) + $"\n\nNot connected yet: {e.Problem.Message} {e.Problem.Hint}";
+        }
+        string[] warnings = [.. versionWarning is null ? [] : new[] { versionWarning }, .. _connectionWarnings];
+        if (warnings.Length > 0)
+        {
+            instructions += "\n\n" + string.Join("\n", warnings.Select(warning => "warning: " + warning));
         }
         return new JsonObject
         {

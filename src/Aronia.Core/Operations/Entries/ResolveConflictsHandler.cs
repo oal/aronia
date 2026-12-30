@@ -89,39 +89,32 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
         var current = working.CurrentFields(locale);
         var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
         var outcome = await EntryWrites.PatchAsync(ctx, working, current, set, null, rights, ct, stored: published).ConfigureAwait(false);
-        var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
-        var after = working;
-        foreach (var partLocale in resolved.Keys)
+        var entryChanges = type.HasMatchedList ? await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false) : null;
+        var carryPlan = new MatchedWrites.Context(ctx.Schema, working, target, entryChanges)
+            .Plan(locale, writerBefore, outcome.Snapshot, [.. op.Resolutions.Select(r => r.Field)]);
+        var completed = await DraftCompletion.CompleteAsync(ctx, target, loaded.Entry.Id, _ =>
         {
-            var part = working.AllParts.First(p => p.Locale == partLocale);
-            var viewChanged = outcome.ChangedFields.Where(f => part.Schema.FindField(f) is not null).ToList();
-            var saved = part;
-            if (target.Layer is null)
+            var writes = new List<DraftCompletion.PartWrite>();
+            foreach (var partLocale in resolved.Keys)
             {
-                var bumped = ViewRevisions.Bump(part.Part, viewChanged, revision, ctx.Now) with { Revision = revision };
-                await ctx.Content.UpdatePartAsync(bumped, ct).ConfigureAwait(false);
-                saved = part with { Part = bumped };
+                var part = working.AllParts.First(p => p.Locale == partLocale);
+                var viewChanged = outcome.ChangedFields.Where(f => part.Schema.FindField(f) is not null).ToList();
+                writes.Add(new DraftCompletion.PartWrite(part, outcome.Snapshot, viewChanged, resolved[partLocale].Select(r => r.Field))
+                {
+                    RowFields = viewChanged,
+                });
             }
-            var draft = await EntryWrites.SaveDraftAsync(ctx, saved, outcome.Snapshot, working.CurrentParent, revision, ct, viewChanged).ConfigureAwait(false);
-            saved = saved with { Draft = draft };
-            after = after.WithPart(saved);
-            EntryWrites.EmitDraftSaved(ctx, loaded.Entry.Id, saved, revision, draft?.ChangedFields ?? [], resolved[partLocale].Select(r => r.Field));
-        }
-
-        var entryChanges = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
-        var plan = MatchedWrites.Plan(ctx, after, target, locale, writerBefore, outcome.Snapshot, entryChanges, [.. op.Resolutions.Select(r => r.Field)]);
-        var carried = await MatchedWrites.SaveAsync(ctx, after, target, plan, revision, working.CurrentParent, ct).ConfigureAwait(false);
-        after = carried.Loaded;
-        await DraftProjection.ProjectLayerAsync(ctx, after, entryChanges, ct).ConfigureAwait(false);
-        var remaining = after.PartsFor(locale).Where(p => p.Draft is not null).ToList();
-        var resultDraft = remaining.Count == 0 ? null : UpdateEntryHandler.DraftInfo(remaining, revision);
+            return new ValueTask<DraftCompletion.Plan>(new DraftCompletion.Plan(working, working.CurrentParent, writes, carryPlan, DraftLocale: locale));
+        }, ct).ConfigureAwait(false);
+        var after = completed.Loaded;
+        var resultDraft = completed.Draft;
         return new EntryWriteResult
         {
             Entry = await EntryLoader.BuildViewAsync(ctx, after, locale, ct, resultDraft?.Conflicts).ConfigureAwait(false),
             Target = target.ToResult(),
             Draft = resultDraft,
             Changes = outcome.Changes,
-            OtherLocales = carried.OtherLocales,
+            OtherLocales = completed.OtherLocales,
             Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, outcome.Snapshot, ct).ConfigureAwait(false), .. outcome.Notes],
             Links = new WriteLinks(null, null, null),
             Undo = null,

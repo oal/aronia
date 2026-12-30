@@ -405,6 +405,9 @@ public sealed class FieldSchema
     public IReadOnlyList<string> RenamedFrom => Manifest.RenamedFrom ?? [];
 
     private IReadOnlyList<string>? _earlierKeys;
+    private IReadOnlyList<string> _newerKeys = [];
+    private IReadOnlySet<string> _takenKeys = new HashSet<string>();
+    private string[]? _readKeys;
 
     /// <summary>
     /// Every earlier key the field goes by: <see cref="RenamedFrom"/> and the key history's renames (<see cref="SchemaHistory"/>), which
@@ -413,7 +416,11 @@ public sealed class FieldSchema
     public IReadOnlyList<string> EarlierKeys
     {
         get => _earlierKeys ?? RenamedFrom;
-        internal set => _earlierKeys = value;
+        internal set
+        {
+            _earlierKeys = value;
+            _readKeys = null;
+        }
     }
 
     /// <summary>
@@ -421,7 +428,15 @@ public sealed class FieldSchema
     /// this field to. Values stored under them read as this field, and writes to it are refused, so the older code can't
     /// leave a stale value under its own key.
     /// </summary>
-    public IReadOnlyList<string> NewerKeys { get; internal set; } = [];
+    public IReadOnlyList<string> NewerKeys
+    {
+        get => _newerKeys;
+        internal set
+        {
+            _newerKeys = value;
+            _readKeys = null;
+        }
+    }
 
     /// <summary>
     /// The key stored documents hold this field's value under: <see cref="Key"/>, or the key the applied model renamed
@@ -436,7 +451,15 @@ public sealed class FieldSchema
     /// The earlier keys what is stored under isn't this field's: those of a field pruned since, though <see cref="RenamedFrom"/> still names them, and
     /// on a host running an older model than the applied one those that are another field's in that model.
     /// </summary>
-    internal IReadOnlySet<string> TakenKeys { get; set; } = new HashSet<string>();
+    internal IReadOnlySet<string> TakenKeys
+    {
+        get => _takenKeys;
+        set
+        {
+            _takenKeys = value;
+            _readKeys = null;
+        }
+    }
 
     /// <summary>
     /// The keys, other than the <see cref="ReadKeys"/>, that older versions hold values of this field under, as they were written: another field has the
@@ -451,23 +474,20 @@ public sealed class FieldSchema
     internal bool GoesBy(string key) => key == Key || NewerKeys.Contains(key) || EarlierKeys.Contains(key);
 
     /// <summary>The keys a stored value of this field may be under, in order of preference.</summary>
-    public IEnumerable<string> ReadKeys
+    public IReadOnlyList<string> ReadKeys => _readKeys ??= BuildReadKeys();
+
+    private string[] BuildReadKeys()
     {
-        get
+        var keys = new List<string>(1 + NewerKeys.Count + EarlierKeys.Count) { Key };
+        keys.AddRange(NewerKeys);
+        foreach (var key in EarlierKeys)
         {
-            yield return Key;
-            foreach (var key in NewerKeys)
+            if (!TakenKeys.Contains(key))
             {
-                yield return key;
-            }
-            foreach (var key in EarlierKeys)
-            {
-                if (!TakenKeys.Contains(key))
-                {
-                    yield return key;
-                }
+                keys.Add(key);
             }
         }
+        return [.. keys];
     }
 
     /// <summary>
@@ -797,11 +817,39 @@ public sealed class ContentTypeSchema : IFieldSet
 
     private Content.VisibilityRule? _minimum;
 
+    private volatile Dictionary<string, FieldSchema>? _aliases;
+
+    /// <summary>The non-current keys of the type's fields, each to the first field that reads it.</summary>
+    private Dictionary<string, FieldSchema> Aliases
+    {
+        get
+        {
+            if (_aliases is { } aliases)
+            {
+                return aliases;
+            }
+            aliases = new Dictionary<string, FieldSchema>(StringComparer.Ordinal);
+            foreach (var each in Fields)
+            {
+                foreach (var key in each.ReadKeys)
+                {
+                    if (key != each.Key)
+                    {
+                        aliases.TryAdd(key, each);
+                    }
+                }
+            }
+            return _aliases = aliases;
+        }
+    }
+
+    internal void InvalidateAliases() => _aliases = null;
+
     /// <summary>Whether <paramref name="key"/> is an earlier key of one of the type's fields (and not a field itself).</summary>
-    public bool IsEarlierKey(string key) => FindField(key) is null && Fields.Any(f => f.ReadKeys.Contains(key));
+    public bool IsEarlierKey(string key) => FindField(key) is null && Aliases.ContainsKey(key);
 
     /// <summary>The field an earlier key (or, on an older replica, a newer key) reads as.</summary>
-    public FieldSchema? FindByAlias(string key) => FindField(key) ?? Fields.FirstOrDefault(f => f.EarlierKeys.Contains(key));
+    public FieldSchema? FindByAlias(string key) => FindField(key) ?? Aliases.GetValueOrDefault(key);
 
     /// <summary>Field keys the key history says were pruned from the type.</summary>
     public IReadOnlySet<string> PrunedKeys { get; internal set; } = new HashSet<string>();
@@ -813,7 +861,7 @@ public sealed class ContentTypeSchema : IFieldSet
     /// Whether stored values under <paramref name="key"/> belong to a field this manifest doesn't know (a newer replica's),
     /// so writes carry them: not a field, an earlier key or a pruned key.
     /// </summary>
-    public bool IsUnknownKey(string key) => FindField(key) is null && !IsEarlierKey(key) && !IsPrunedKey(key);
+    public bool IsUnknownKey(string key) => FindField(key) is null && !Aliases.ContainsKey(key) && !IsPrunedKey(key);
 
     public ContentTypeKind Kind { get; }
 
@@ -1132,6 +1180,10 @@ public sealed class ContentSchema
                 field.EarlierKeys = Earlier(field, set, null);
             }
         }
+        foreach (var type in Types)
+        {
+            type.InvalidateAliases();
+        }
         _typeAliases = TypeAliases(SchemaHistory.Empty);
     }
 
@@ -1268,6 +1320,7 @@ public sealed class ContentSchema
                 field.TakenKeys = Gone(field, history.Data.Pruned?.GetValueOrDefault(type.Key));
             }
             type.PrunedKeys = new HashSet<string>(((IEnumerable<string>?)history.Data.Pruned?.GetValueOrDefault(type.Key)?.Keys ?? []).Where(k => type.FindField(k) is null), StringComparer.Ordinal);
+            type.InvalidateAliases();
         }
         foreach (var obj in Objects)
         {
@@ -1324,12 +1377,14 @@ public sealed class ContentSchema
             // Also where no plan step says so: a permission on a field of an object inside another object has none.
             FieldSchema.FollowRules(obj.Fields, [.. obj.Applied.SelectMany(o => o.Fields)]);
         }
+        // The alias caches stay stale until this loop: no code between Leave and here may read IsEarlierKey, FindByAlias or IsUnknownKey on this schema.
         foreach (var type in Types)
         {
             foreach (var field in type.Fields)
             {
                 field.NewerKeys = newer.TryGetValue((type.Key, field.Key), out var key) ? [key] : [];
             }
+            type.InvalidateAliases();
         }
 
         // An earlier key of a field that the newer model has a field of its own under: what is stored there now is that field's, so it is carried.

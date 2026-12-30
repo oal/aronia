@@ -551,9 +551,8 @@ internal sealed class ScheduleChangesetHandler : IOperationHandler<ScheduleChang
             throw Fail.Usage(UsageReason.BadInput, "'publishAt' must be in the future.", "Publish it now with changesets.publish instead.",
                 [new ProblemError("/publishAt", "badInput", "Not in the future")]);
         }
-        var hash = await ChangesetRules.CheckContentHashAsync(ctx, changeset, op.ContentHash, ct).ConfigureAwait(false);
         // Scheduling is publishing later: it needs the approval publishing would (and it is checked again when due).
-        await ChangesetReviews.EnsureApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
+        var approved = await PublishFinalization.CheckApprovalAsync(ctx, changeset, op.ContentHash, ct).ConfigureAwait(false);
         await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct, scheduling: true).ConfigureAwait(false);
 
         // Validated against the future published state at publishAt: every scheduled changeset due before it applied.
@@ -572,7 +571,7 @@ internal sealed class ScheduleChangesetHandler : IOperationHandler<ScheduleChang
             State = ChangesetStates.Scheduled,
             PublishAt = publishAt,
             ScheduledBy = ctx.Actor,
-            ContentHash = hash,
+            ContentHash = approved.ContentHash,
             Failure = null,
             Attempts = 0,
             RetryAt = null,
