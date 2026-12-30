@@ -30,8 +30,8 @@ type Fields = { [key: string]: Json };
 /** Another look at the changeset, as when the person comes back to the tab. */
 const looks = () => act(() => void document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
 
-/** A host where the entry is in a changeset, which `close` finishes and `takeOut` takes it out of. */
-function site({ created = false, named = false } = {}) {
+/** A host where the entry is in a changeset, which `close` finishes and `takeOut` takes it out of. `paged`: it has a page, so there is Browse. */
+function site({ created = false, named = false, paged = false } = {}) {
   const start: Fields = { heading: "Hello", summary: "Old summary" };
   const state = {
     shared: { fields: { ...start } as Fields, revision: 2, status: "published" },
@@ -61,8 +61,8 @@ function site({ created = false, named = false } = {}) {
   const fake = fakeHost((call) => {
     const url = new URL(call.path, "https://cms.example.com");
     const path = url.pathname;
-    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: ["access.mine", "entries.get", "entries.update", "drafts.lease", "drafts.checkpoint", "changesets.get", "entries.versions", "changesets.list", "schema.get", "sites.list"] }) };
-    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: ["access.mine", "entries.get", "entries.update", "drafts.lease", "drafts.checkpoint", "changesets.get", "entries.versions", "changesets.list", "schema.get", "sites.list", ...(paged ? ["preview.createToken"] : [])] }) };
+    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: paged ? { ...manifest, types: manifest.types.map((type) => ({ ...type, route: { pattern: "/notes/{slug}" } })) } : manifest } };
     if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: { id: CS, kind: "manual", state: state.changeset, title: "Spring campaign", description: null, entries: named && state.changeset !== "published" ? [{ id: ID, type: "note", title: "Hello", parts: [{ locale: "en", action: "publish", revision: 5 }] }] : [], approvals: [], owner: null, publishAt: null } };
     if (path === `${BASE}/entries/${ID}/events`) return { status: 200, body: { items: state.out ? [{ id: "x", type: "changeset.entryRemoved", changeset: CS, actor: null, at: "2026-11-29T09:01:00Z", payload: { entry: ID, parts: [null, "en"], from: null } }] : state.takeovers.map((id, n) => ({ id: `t${n}`, type: "draft.leaseTakenOver", changeset: CS, actor: { kind: "user", id, client: null }, at: "2026-11-29T09:01:00Z", payload: { locale: "en", from: null, since: "2026-11-29T09:00:00Z" } })), next: null } };
     // A published changeset names no entries any more. What it published is in their history.
@@ -213,6 +213,28 @@ describe("a changeset that closes while someone writes in it", () => {
     looks();
     await waitFor(() => expect(screen.getByTestId("working-in").dataset["layer"]).toBe("shared"), { timeout: 10_000 });
     await waitFor(() => expect(summary.readOnly).toBe(true), { timeout: 10_000 });
+    await act(() => new Promise((r) => setTimeout(r, 500)));
+    expect(s.state.held).toBe(true);
+  });
+
+  it("leaves it with the other person when this one stopped editing after taking over", async () => {
+    const s = site({ named: true, paged: true });
+    s.state.heldInside = true;
+    sessionStorage.setItem("aronia:working-in", CS);
+    renderAt(`/admin/entries/${ID}?locale=en&changeset=${CS}&mode=edit`, s.fake, { previewUrl: "https://www.example.com/__aronia/preview?path=/#token={token}" });
+    fireEvent.click(await screen.findByRole("button", { name: "Take over" }));
+    await waitFor(() => expect(s.state.heldInside).toBe(false));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Take over" })).toBeNull(), { timeout: 10_000 });
+    // That gives the lease up, and nobody took it over: Anna's form asks again, and has it in the shared draft later.
+    fireEvent.click(screen.getByTestId("editor-mode-browse"));
+    await act(() => new Promise((r) => setTimeout(r, 200)));
+    s.state.held = true;
+    s.close("published");
+    looks();
+    await waitFor(() => expect(screen.getByTestId("working-in").dataset["layer"]).toBe("shared"), { timeout: 10_000 });
+    await act(() => new Promise((r) => setTimeout(r, 500)));
+    fireEvent.click(screen.getByTestId("editor-mode-edit"));
+    await screen.findByRole("button", { name: "Take over" }, { timeout: 10_000 });
     await act(() => new Promise((r) => setTimeout(r, 500)));
     expect(s.state.held).toBe(true);
   });

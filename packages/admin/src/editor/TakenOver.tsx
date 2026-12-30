@@ -84,9 +84,9 @@ export function fieldPathAt(at: Element): string | null {
  * that were held for someone else wait for Take back, also once that person has left (`free`). `fieldAt` names the form's field an element
  * is in. `otherwise`: it is read-only for another reason.
  */
-export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnType<typeof useLease>, "check" | "takeOver">, otherwise: boolean, fieldAt: (at: Element) => string | null): { readOnly: boolean; lease: LeaseState; takeOver: () => Promise<void> } {
+export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnType<typeof useLease>, "asks" | "check" | "takeOver">, otherwise: boolean, fieldAt: (at: Element) => string | null): { readOnly: boolean; lease: LeaseState; takeOver: () => Promise<void> } {
   const adminClient = useAdminClient();
-  const { status, check, takeOver: take } = own;
+  const { asks, status, check, takeOver: take } = own;
   const elsewhere = isElsewhere(own);
   // Taken over just now, from this holder: the form waits for their last words, so nobody writes over what is about to come.
   const [arriving, setArriving] = useState<Lease | null>(null);
@@ -109,6 +109,12 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
   useEffect(() => {
     if (elsewhere && moved === null) tookFrom.current = null;
   }, [elsewhere, moved]);
+  // And once the person stops editing: that gives the lease up, and someone else may have it before they edit again.
+  useEffect(() => {
+    if (asks) return;
+    tookFrom.current = null;
+    setMoved(null);
+  }, [asks, moved]);
   const since = own.holder?.since ?? null;
   // Whatever becomes of the takeover and the reads, the wait ends.
   useEffect(() => {

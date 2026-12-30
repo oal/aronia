@@ -574,7 +574,7 @@ function Editor({
     };
   }, [editing, session, forget]);
   // (A form made in the picker is over this one, with a lease of its own.)
-  const { readOnly, lease, takeOver: take } = useLeased(session, { ...known, check: own.check, takeOver: own.takeOver }, !canWrite || handing, (at) => (at.closest(".create-form") === null ? fieldPathAt(at) : null));
+  const { readOnly, lease, takeOver: take } = useLeased(session, { ...known, asks: own.asks, check: own.check, takeOver: own.takeOver }, !canWrite || handing, (at) => (at.closest(".create-form") === null ? fieldPathAt(at) : null));
   const [checkpointOpen, setCheckpointOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
