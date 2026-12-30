@@ -61,6 +61,7 @@ public sealed record FormSubmissionCounts(long All, long Unhandled, long Spam);
 
 /// <summary>
 /// Counts of one form's submissions still within their time, with the title its latest submission kept.
+/// <see cref="All"/> and <see cref="Unhandled"/> leave out suspected spam, which <see cref="Spam"/> counts.
 /// </summary>
 public sealed record FormSubmissionFormCounts(string Site, Guid FormId, string FormTitle, long All, long Unhandled, long Spam)
 {
@@ -68,10 +69,10 @@ public sealed record FormSubmissionFormCounts(string Site, Guid FormId, string F
 }
 
 /// <summary>
-/// Where a page of a form's submissions goes on: the last row's state (unhandled or handled), when it was received
-/// and its id. Paging by it stays right while new submissions arrive.
+/// Where a page of a form's submissions goes on: when the last row was received and its id. Paging by it stays
+/// right while new submissions arrive or others are handled.
 /// </summary>
-public sealed record FormSubmissionPosition(bool Unhandled, DateTimeOffset ReceivedAt, Guid Id);
+public sealed record FormSubmissionPosition(DateTimeOffset ReceivedAt, Guid Id);
 
 /// <summary>
 /// What marking spam did: the ids changed, and those that left spam (they were spam before and aren't now).
@@ -107,20 +108,23 @@ public interface IFormsStore
     ValueTask<FormSubmissionRow> StoreAsync(FormSubmissionRow submission, CancellationToken cancellationToken);
 
     /// <summary>
-    /// A form's submissions still within their time, unhandled first and then newest first, optionally by spam or
+    /// A form's submissions still within their time, newest first (received time, then id), optionally by spam or
     /// handled state, after a position for paging. Always narrowed by site and form ids.
     /// </summary>
-    ValueTask<IReadOnlyList<FormSubmissionRow>> ListAsync(string site, IReadOnlyCollection<Guid> formIds, bool? spam, bool? handled,
+    ValueTask<IReadOnlyList<FormSubmissionRow>> ListAsync(string site, Guid formId, bool? spam, bool? handled,
         DateTimeOffset now, FormSubmissionPosition? after, int limit, CancellationToken cancellationToken);
 
     /// <summary>
     /// A form's submissions still within their time, oldest first, optionally only spam or not spam, after a position
-    /// for export. Always narrowed by site and form ids.
+    /// for export. Narrowed to one site and one form, so the forms index gives the order.
     /// </summary>
-    ValueTask<IReadOnlyList<FormSubmissionRow>> ListChronologicalAsync(string site, IReadOnlyCollection<Guid> formIds, bool? spam,
+    ValueTask<IReadOnlyList<FormSubmissionRow>> ListChronologicalAsync(string site, Guid formId, bool? spam,
         DateTimeOffset now, (DateTimeOffset ReceivedAt, Guid Id)? after, int limit, CancellationToken cancellationToken);
 
-    /// <summary>The number of a form's submissions still within their time: all, unhandled and spam. Always narrowed by site and form ids.</summary>
+    /// <summary>
+    /// The number of a form's submissions still within their time: all non-spam, unhandled non-spam, and spam. Always
+    /// narrowed by site and form ids.
+    /// </summary>
     ValueTask<FormSubmissionCounts> CountAsync(string site, IReadOnlyCollection<Guid> formIds, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>

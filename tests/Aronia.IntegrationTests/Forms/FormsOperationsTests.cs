@@ -9,6 +9,7 @@ using Aronia.Operations;
 using Aronia.Operations.Tokens;
 using Aronia.Sqlite;
 using Aronia.Storage;
+using Aronia.TestStorage;
 using Aronia.Testing;
 using Npgsql;
 
@@ -85,12 +86,16 @@ public sealed class FormsOperationsTests
     private static async Task<(HttpResponseMessage Response, string Text)> ExportAsync(HttpClient client, string form, string query = "")
     {
         var response = await client.GetAsync($"forms/{form}/submissions/export{query}", Ct);
-        var text = await response.Content.ReadAsStringAsync(Ct);
+        var text = Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync(Ct));
         return (response, text);
     }
 
     private static List<List<string>> ParseCsv(string text)
     {
+        if (text.StartsWith('\uFEFF'))
+        {
+            text = text[1..];
+        }
         var rows = new List<List<string>>();
         var row = new List<string>();
         var cell = new StringBuilder();
@@ -167,7 +172,7 @@ public sealed class FormsOperationsTests
         Assert.DoesNotContain("ada@example.com", list.ToJsonString(), StringComparison.Ordinal);
         var mainItem = ItemOf(list, main);
         Assert.Equal(("Main form", true, false), ((string?)mainItem["title"], (bool?)mainItem["live"], (bool?)mainItem["deleted"]));
-        Assert.Equal((2L, 2L, 1L), ((long?)mainItem["submissions"], (long?)mainItem["unhandled"], (long?)mainItem["spam"]));
+        Assert.Equal((1L, 1L, 1L), ((long?)mainItem["submissions"], (long?)mainItem["unhandled"], (long?)mainItem["spam"]));
         var otherItem = ItemOf(list, other);
         Assert.Equal(("Other form", true, false), ((string?)otherItem["title"], (bool?)otherItem["live"], (bool?)otherItem["deleted"]));
         Assert.Equal((1L, 1L, 0L), ((long?)otherItem["submissions"], (long?)otherItem["unhandled"], (long?)otherItem["spam"]));
@@ -188,12 +193,12 @@ public sealed class FormsOperationsTests
         Assert.Equal(2, readerList["items"]!.AsArray().Count);
         Assert.Contains(readerList["items"]!.AsArray(), item => (string?)item!["id"] == main);
         Assert.DoesNotContain(readerList["items"]!.AsArray(), item => (string?)item!["id"] == other);
-        Assert.Equal((2L, 2L, 1L), ((long?)ItemOf(readerList, main)["submissions"], (long?)ItemOf(readerList, main)["unhandled"], (long?)ItemOf(readerList, main)["spam"]));
+        Assert.Equal((1L, 1L, 1L), ((long?)ItemOf(readerList, main)["submissions"], (long?)ItemOf(readerList, main)["unhandled"], (long?)ItemOf(readerList, main)["spam"]));
 
         using var mixed = host.CreateAuthoringClient(await UserTokenAsync(host, "mixed@example.com", "content:read", "forms:read"));
         var mixedList = await ListFormsAsync(mixed);
         Assert.Equal(3, mixedList["items"]!.AsArray().Count);
-        Assert.Equal(2L, (long?)ItemOf(mixedList, main)["unhandled"]);
+        Assert.Equal(1L, (long?)ItemOf(mixedList, main)["unhandled"]);
         Assert.Null(ItemOf(mixedList, other)["submissions"]);
         Assert.Null(ItemOf(mixedList, other)["unhandled"]);
         Assert.Null(ItemOf(mixedList, other)["spam"]);
@@ -202,7 +207,7 @@ public sealed class FormsOperationsTests
         using var contentOnly = host.CreateAuthoringClient(await UserTokenAsync(host, "content-only@example.com", "content:read"));
         var contentList = await ListFormsAsync(contentOnly);
         Assert.Equal(2, contentList["items"]!.AsArray().Count);
-        Assert.Equal((2L, 2L, 1L), ((long?)ItemOf(contentList, main)["submissions"], (long?)ItemOf(contentList, main)["unhandled"], (long?)ItemOf(contentList, main)["spam"]));
+        Assert.Equal((1L, 1L, 1L), ((long?)ItemOf(contentList, main)["submissions"], (long?)ItemOf(contentList, main)["unhandled"], (long?)ItemOf(contentList, main)["spam"]));
 
         // An administrator without the permission sees counts through content.read too.
         var adminToken = await UserTokenAsync(host, "admin@example.com", "content:read");
@@ -218,7 +223,7 @@ public sealed class FormsOperationsTests
     }
 
     [Fact]
-    public async Task List_submissions_orders_unhandled_first_pages_while_submissions_arrive_and_filters_spam()
+    public async Task List_submissions_orders_newest_pages_while_submissions_arrive_and_filters_spam_and_handled()
     {
         await using var host = await StartAsync();
         using var root = FormsSubmissions.Root(host);
@@ -236,33 +241,50 @@ public sealed class FormsOperationsTests
         Assert.Equal(new string?[] { spam.ToString(), third.ToString() }, page1["items"]!.AsArray().Select(i => (string?)i!["id"]));
         var next = (string?)page1["next"];
         Assert.NotNull(next);
-        var received = (string?)page1["items"]![0]!["receivedAt"];
-        Assert.NotNull(received);
         Assert.True((bool?)page1["items"]![0]!["spam"]);
         Assert.False((bool?)page1["items"]![0]!["handled"]);
         Assert.NotNull((string?)page1["items"]![0]!["deleteAt"]);
 
-        // A new submission arrives after the first page was read: the cursor still continues where it was.
+        // A submission arrives and another is handled between pages: the cursor still continues where it was.
         host.Clock.Advance(TimeSpan.FromMinutes(1));
         var fourth = await SendAsync(root, token, form, FormsSubmissions.GoodAnswers());
-        var page2 = await ListSubmissionsAsync(host.Authoring, form, $"?limit=2&cursor={Uri.EscapeDataString(next!)}");
-        Assert.Equal(new string?[] { second.ToString(), first.ToString() }, page2["items"]!.AsArray().Select(i => (string?)i!["id"]));
-        Assert.Null(page2["next"]);
-        Assert.DoesNotContain(fourth.ToString(), page2.ToJsonString(), StringComparison.Ordinal);
-
-        // Handling moves it to the end; unhandled stay first.
         (await host.Authoring.PostJson($"forms/{form}/submissions/handled", new JsonObject
         {
             ["form"] = form, ["submissions"] = new JsonArray(second.ToString()), ["handled"] = true,
         })).Expect(HttpStatusCode.OK);
-        var all = await ListSubmissionsAsync(host.Authoring, form, "?limit=10");
-        Assert.Equal(new string?[] { fourth.ToString(), spam.ToString(), third.ToString(), first.ToString(), second.ToString() }, all["items"]!.AsArray().Select(i => (string?)i!["id"]));
+        var page2 = await ListSubmissionsAsync(host.Authoring, form, $"?limit=2&cursor={Uri.EscapeDataString(next!)}");
+        Assert.Equal(new string?[] { second.ToString(), first.ToString() }, page2["items"]!.AsArray().Select(i => (string?)i!["id"]));
+        Assert.Null(page2["next"]);
 
-        // Spam filter.
-        var onlySpam = await ListSubmissionsAsync(host.Authoring, form, "?spam=true");
-        Assert.Equal(new string?[] { spam.ToString() }, onlySpam["items"]!.AsArray().Select(i => (string?)i!["id"]));
-        var notSpam = await ListSubmissionsAsync(host.Authoring, form, "?spam=false&limit=10");
-        Assert.Equal(new string?[] { fourth.ToString(), third.ToString(), first.ToString(), second.ToString() }, notSpam["items"]!.AsArray().Select(i => (string?)i!["id"]));
+        // Newest first, whatever the handled state.
+        var all = await ListSubmissionsAsync(host.Authoring, form, "?limit=10");
+        Assert.Equal(new string?[] { fourth.ToString(), spam.ToString(), third.ToString(), second.ToString(), first.ToString() },
+            all["items"]!.AsArray().Select(i => (string?)i!["id"]));
+
+        // Filters for spam and handled, apart and together.
+        Assert.Equal(new string?[] { spam.ToString() }, (await ListSubmissionsAsync(host.Authoring, form, "?spam=true"))
+            ["items"]!.AsArray().Select(i => (string?)i!["id"]));
+        Assert.Equal(new string?[] { fourth.ToString(), third.ToString(), second.ToString(), first.ToString() }, (await ListSubmissionsAsync(host.Authoring, form, "?spam=false&limit=10"))
+            ["items"]!.AsArray().Select(i => (string?)i!["id"]));
+        Assert.Equal(new string?[] { fourth.ToString(), spam.ToString(), third.ToString(), first.ToString() }, (await ListSubmissionsAsync(host.Authoring, form, "?handled=false&limit=10"))
+            ["items"]!.AsArray().Select(i => (string?)i!["id"]));
+        Assert.Equal(new string?[] { second.ToString() }, (await ListSubmissionsAsync(host.Authoring, form, "?handled=true"))
+            ["items"]!.AsArray().Select(i => (string?)i!["id"]));
+        Assert.Equal(new string?[] { second.ToString() }, (await ListSubmissionsAsync(host.Authoring, form, "?handled=true&spam=false"))
+            ["items"]!.AsArray().Select(i => (string?)i!["id"]));
+
+        // A cursor belongs to its filters.
+        (await host.Authoring.PostJson($"forms/{form}/submissions/handled", new JsonObject
+        {
+            ["form"] = form, ["submissions"] = new JsonArray(third.ToString()), ["handled"] = true,
+        })).Expect(HttpStatusCode.OK);
+        var handledPage = await ListSubmissionsAsync(host.Authoring, form, "?handled=true&limit=1");
+        var handledNext = (string?)handledPage["next"];
+        Assert.NotNull(handledNext);
+        (await host.Authoring.GetJson($"forms/{form}/submissions?handled=false&limit=1&cursor={Uri.EscapeDataString(handledNext!)}"))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+        (await host.Authoring.GetJson($"forms/{form}/submissions?handled=true&spam=true&limit=1&cursor={Uri.EscapeDataString(handledNext!)}"))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
 
         // A deleted form's submissions stay readable under the title kept.
         (await host.Authoring.PostJson($"entries/{form}/delete")).Expect(HttpStatusCode.OK);
@@ -484,7 +506,7 @@ public sealed class FormsOperationsTests
             .Problem(HttpStatusCode.NotFound, "not_found", "submission");
         var (exportResponse, exportText) = await ExportAsync(host.Authoring, form);
         Assert.Equal(HttpStatusCode.OK, exportResponse.StatusCode);
-        Assert.Equal("", exportText);
+        Assert.Equal("\uFEFFreceived,locale\n", exportText);
 
         var body = new JsonObject { ["form"] = form, ["submissions"] = new JsonArray(id.ToString()) };
         (await host.Authoring.PostJson($"forms/{form}/submissions/handled", body.DeepClone()))
@@ -512,7 +534,9 @@ public sealed class FormsOperationsTests
             FormsSubmissions.Checkbox("agree", "I agree", name: "agree"),
             FormsSubmissions.LongText("Message", required: false, name: "message"),
             FormsSubmissions.Input("changed", "formShortTextInput", new JsonObject { ["label"] = "Old label" }),
-            FormsSubmissions.Input("removed", "formShortTextInput", new JsonObject { ["label"] = "Removed input" }));
+            FormsSubmissions.Input("removed", "formShortTextInput", new JsonObject { ["label"] = "Removed input" }),
+            FormsSubmissions.Input("receivedInput", "formShortTextInput", new JsonObject { ["label"] = "received" }),
+            FormsSubmissions.Input("localeInput", "formShortTextInput", new JsonObject { ["label"] = "locale" }));
         var form = await FormAsync(host, inputs);
         await SendAsync(root, token, form, new JsonObject
         {
@@ -525,6 +549,8 @@ public sealed class FormsOperationsTests
             ["message"] = "=SUM(A1:A2)",
             ["changed"] = "first",
             ["removed"] = "gone",
+            ["receivedInput"] = "from input 1",
+            ["localeInput"] = "locale input 1",
         });
 
         // Change one input's label and remove another.
@@ -548,11 +574,14 @@ public sealed class FormsOperationsTests
         Assert.StartsWith("text/csv", response.Content.Headers.ContentType?.MediaType, StringComparison.Ordinal);
         Assert.Equal("attachment", response.Content.Headers.ContentDisposition?.DispositionType);
         Assert.Contains(".csv", response.Content.Headers.ContentDisposition?.FileName ?? "", StringComparison.Ordinal);
+        Assert.StartsWith("\uFEFF", text);
         var rows = ParseCsv(text);
         Assert.Equal(3, rows.Count);
-        Assert.Equal(["fullName", "Email", "Email", "topic", "Topics", "agree", "message", "Old label", "Removed input", "New label"], rows[0]);
-        Assert.Equal(["Ada", "ada@example.com", "second@example.com", "General", "General; Help", "I agree", "'=SUM(A1:A2)", "first", "gone", ""], rows[1]);
-        Assert.Equal(["Ola", "", "", "", "", "", "", "", "", "second"], rows[2]);
+        Assert.Equal(["received", "locale", "fullName", "Email", "Email", "topic", "Topics", "agree", "message", "Old label", "Removed input", "received", "locale", "New label"], rows[0]);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z$", rows[1][0]);
+        Assert.Equal(["en", "Ada", "ada@example.com", "second@example.com", "General", "General; Help", "I agree", "'=SUM(A1:A2)", "first", "gone", "from input 1", "locale input 1", ""], rows[1][1..]);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z$", rows[2][0]);
+        Assert.Equal(["en", "Ola", "", "", "", "", "", "", "", "", "", "", "second"], rows[2][1..]);
     }
 
     [Fact]
@@ -573,6 +602,10 @@ public sealed class FormsOperationsTests
             "\n=1+1",
             "-42",
             "+47 12 34 56 78",
+            "＝1+1",
+            "＋1+1",
+            "－1+1",
+            "＠SUM(A1:A2)",
             "He said \"hi\", ok",
         };
         foreach (var value in values)
@@ -581,9 +614,10 @@ public sealed class FormsOperationsTests
             host.Clock.Advance(TimeSpan.FromMinutes(1));
         }
         var (_, text) = await ExportAsync(host.Authoring, form);
+        Assert.StartsWith("\uFEFF", text);
         var rows = ParseCsv(text);
         Assert.Equal(1 + values.Length, rows.Count);
-        Assert.Equal(["message"], rows[0]);
+        Assert.Equal(["received", "locale", "message"], rows[0]);
         var expected = new[]
         {
             "'=1+1",
@@ -594,11 +628,15 @@ public sealed class FormsOperationsTests
             "'\n=1+1",
             "-42",
             "+47 12 34 56 78",
+            "'＝1+1",
+            "'＋1+1",
+            "'－1+1",
+            "'＠SUM(A1:A2)",
             "He said \"hi\", ok",
         };
         for (var i = 0; i < values.Length; i++)
         {
-            Assert.Equal(expected[i], rows[i + 1][0]);
+            Assert.Equal(expected[i], rows[i + 1][2]);
         }
     }
 
@@ -631,9 +669,9 @@ public sealed class FormsOperationsTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var rows = ParseCsv(text);
         Assert.Equal(total + 1, rows.Count);
-        Assert.Equal(["name"], rows[0]);
-        Assert.Equal("Visitor 0", rows[1][0]);
-        Assert.Equal($"Visitor {total - 1}", rows[total][0]);
+        Assert.Equal(["received", "locale", "name"], rows[0]);
+        Assert.Equal("Visitor 0", rows[1][2]);
+        Assert.Equal($"Visitor {total - 1}", rows[total][2]);
     }
 
     [Fact]
@@ -747,6 +785,156 @@ public sealed class FormsOperationsTests
         }
         var many = await StatementsAsync(host, () => ListFormsAsync(host.Authoring));
         Assert.Equal(few, many);
+    }
+
+    [Fact]
+    public async Task Delete_submissions_binds_its_confirm_token_to_ids_and_received_times_not_handled_or_spam()
+    {
+        await using var host = await StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormAsync(host);
+        var storage = host.Services.GetRequiredService<IStorage>();
+        var first = await SendAsync(root, token, form, FormsSubmissions.GoodAnswers());
+        var body = new JsonObject { ["form"] = form, ["submissions"] = new JsonArray(first.ToString()) };
+
+        // Handled and spam changes between the dry run and the real call do not make the token stale.
+        var dry = await host.Authoring.PostJson($"forms/{form}/submissions/delete?dryRun=true", body.DeepClone());
+        dry.Expect(HttpStatusCode.OK);
+        var confirm = dry.Header("Aronia-Confirm-Token");
+        Assert.NotNull(confirm);
+        (await host.Authoring.PostJson($"forms/{form}/submissions/handled", new JsonObject
+        {
+            ["form"] = form, ["submissions"] = new JsonArray(first.ToString()), ["handled"] = true,
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"forms/{form}/submissions/spam", new JsonObject
+        {
+            ["form"] = form, ["submissions"] = new JsonArray(first.ToString()), ["spam"] = true,
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"forms/{form}/submissions/delete", body.DeepClone(),
+            r => r.Headers.Add("Aronia-Confirm-Token", confirm!))).Expect(HttpStatusCode.OK);
+
+        // A submission sent again with the same id (a new received time) after the dry run makes the old token stale.
+        var second = await SendAsync(root, token, form, FormsSubmissions.GoodAnswers());
+        var body2 = new JsonObject { ["form"] = form, ["submissions"] = new JsonArray(second.ToString()) };
+        var dry2 = await host.Authoring.PostJson($"forms/{form}/submissions/delete?dryRun=true", body2.DeepClone());
+        dry2.Expect(HttpStatusCode.OK);
+        var confirm2 = dry2.Header("Aronia-Confirm-Token")!;
+        var formId = Guid.Parse(form);
+        var now = host.Clock.GetUtcNow();
+        await using (var write = await storage.BeginAsync(Ct))
+        {
+            await write.Forms.DeleteAsync("main", [formId], [second], now, Ct);
+            var again = now.AddMinutes(5);
+            await write.Forms.StoreAsync(new FormSubmissionRow(second, "main", "en", formId, "Contact us",
+                [new FormSubmissionAnswer("name", "Name", "name", ["Again"], [], null)], again, again.AddDays(30), false, null, null, "Thank you.", null), Ct);
+            await write.CommitAsync(Ct);
+        }
+        (await host.Authoring.PostJson($"forms/{form}/submissions/delete", body2.DeepClone(),
+            r => r.Headers.Add("Aronia-Confirm-Token", confirm2)))
+            .Problem(HttpStatusCode.Conflict, "conflict", "approvalStale");
+        (await host.Authoring.GetJson($"forms/{form}/submissions/{second}")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Two_recipient_saves_at_once_both_succeed_and_the_last_stands_whole()
+    {
+        await using var host = await StartAsync();
+        var form = await FormAsync(host);
+        var formId = Guid.Parse(form);
+        var storage = host.Services.GetRequiredService<IStorage>();
+        for (var round = 0; round < 3; round++)
+        {
+            var first = new[] { $"{round}-a@example.com", $"{round}-b@example.com", $"{round}-c@example.com" };
+            var second = new[] { $"{round}-x@example.com", $"{round}-y@example.com", $"{round}-z@example.com" };
+            async Task Save(IReadOnlyList<string> list)
+            {
+                await using var session = await storage.BeginAsync(Ct);
+                await session.Forms.ReplaceRecipientsAsync("main", formId, list, Ct);
+                await session.CommitAsync(Ct);
+            }
+            await Task.WhenAll(Task.Run(() => Save(first), Ct), Task.Run(() => Save(second), Ct));
+            await using var read = await storage.BeginReadAsync(Ct);
+            var row = await read.Forms.GetRecipientsAsync(formId, Ct);
+            Assert.NotNull(row);
+            Assert.Equal(3, row!.Recipients.Count);
+            Assert.True(row.Recipients.SequenceEqual(first) || row.Recipients.SequenceEqual(second),
+                $"A save was mixed: {string.Join(", ", row.Recipients)}");
+        }
+    }
+
+    [Fact]
+    public async Task Changes_of_one_forms_submissions_in_opposite_id_orders_both_succeed()
+    {
+        await using var host = await StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormAsync(host);
+        var formId = Guid.Parse(form);
+        var ids = new List<Guid>();
+        for (var i = 0; i < 6; i++)
+        {
+            ids.Add(await SendAsync(root, token, form, FormsSubmissions.GoodAnswers()));
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+        }
+        var ascending = ids.OrderBy(id => id.ToString("N"), StringComparer.Ordinal).ToList();
+        var descending = ascending.AsEnumerable().Reverse().ToList();
+        var storage = host.Services.GetRequiredService<IStorage>();
+        for (var round = 0; round < 3; round++)
+        {
+            var handled = round % 2 == 0;
+            var spam = round % 2 == 0;
+            async Task ChangeHandled()
+            {
+                await using var session = await storage.BeginAsync(Ct);
+                await session.Forms.MarkHandledAsync("main", [formId], descending, handled, "first@example.com", host.Clock.GetUtcNow(), Ct);
+                await session.CommitAsync(Ct);
+            }
+            async Task ChangeSpam()
+            {
+                await using var session = await storage.BeginAsync(Ct);
+                await session.Forms.MarkSpamAsync("main", [formId], ascending, spam, 7, host.Clock.GetUtcNow(), Ct);
+                await session.CommitAsync(Ct);
+            }
+            await Task.WhenAll(Task.Run(ChangeHandled, Ct), Task.Run(ChangeSpam, Ct));
+        }
+        await using var read = await storage.BeginReadAsync(Ct);
+        Assert.Equal(6, (await read.Forms.GetManyAsync(ids, host.Clock.GetUtcNow(), Ct)).Count);
+    }
+
+    [Fact]
+    public async Task Lists_and_export_use_the_forms_index_without_sorting()
+    {
+        await using var host = await StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormAsync(host);
+        for (var i = 0; i < 5; i++)
+        {
+            await SendAsync(root, token, form, FormsSubmissions.GoodAnswers());
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+        }
+        await using var db = await TestDb.OpenAsync(host);
+        var formId = Guid.Parse(form);
+        var now = host.Clock.GetUtcNow();
+        string[] queries =
+        [
+            "SELECT id FROM aronia.forms_submissions WHERE site_id = $1 AND form_id = $2 AND delete_at > $3 ORDER BY received_at DESC, id DESC LIMIT 50",
+            "SELECT id FROM aronia.forms_submissions WHERE site_id = $1 AND form_id = $2 AND delete_at > $3 ORDER BY received_at ASC, id ASC LIMIT 50",
+        ];
+        foreach (var query in queries)
+        {
+            var sql = db.Of("EXPLAIN " + query, "EXPLAIN QUERY PLAN " + query.Replace("aronia.", "", StringComparison.Ordinal));
+            await using var command = db.Command(sql, "main", formId, now);
+            await using var reader = await command.ExecuteReaderAsync(Ct);
+            var lines = new List<string>();
+            while (await reader.ReadAsync(Ct))
+            {
+                lines.Add(db.IsSqlite ? reader.GetString(3) : reader.GetString(0));
+            }
+            Assert.NotEmpty(lines);
+            Assert.DoesNotContain(lines, line => line.Contains("Sort", StringComparison.OrdinalIgnoreCase) || line.Contains("TEMP B-TREE", StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     /// <summary>How many SQL statements the host sent while <paramref name="act"/> ran (a Postgres batch counts once).</summary>

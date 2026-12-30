@@ -123,15 +123,15 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
         throw new InvalidOperationException("A form submission with this id could not be stored or read.");
     }
 
-    public async ValueTask<IReadOnlyList<FormSubmissionRow>> ListAsync(string site, IReadOnlyCollection<Guid> formIds, bool? spam, bool? handled,
+    public async ValueTask<IReadOnlyList<FormSubmissionRow>> ListAsync(string site, Guid formId, bool? spam, bool? handled,
         DateTimeOffset now, FormSubmissionPosition? after, int limit, CancellationToken ct)
     {
-        if (formIds.Count == 0 || limit <= 0)
+        if (limit <= 0)
         {
             return [];
         }
-        var conditions = "site_id = $1 AND form_id IN (SELECT value FROM json_each($2)) AND delete_at > $3";
-        var parameters = new List<SqliteParameter> { Sql.Text(site), Sql.UuidArray(formIds), Sql.Time(now) };
+        var conditions = "site_id = $1 AND form_id = $2 AND delete_at > $3";
+        var parameters = new List<SqliteParameter> { Sql.Text(site), Sql.Uuid(formId), Sql.Time(now) };
         if (spam is { } onlySpam)
         {
             parameters.Add(Sql.Bool(onlySpam));
@@ -146,26 +146,23 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
             parameters.Add(Sql.Time(cursor.ReceivedAt));
             var at = parameters.Count;
             parameters.Add(Sql.Uuid(cursor.Id));
-            var id = parameters.Count;
-            parameters.Add(Sql.Bool(cursor.Unhandled));
-            var unhandled = parameters.Count;
-            conditions += $" AND (((handled_at IS NULL) = ${unhandled}) AND (received_at < ${at} OR (received_at = ${at} AND id < ${id})) OR (handled_at IS NOT NULL AND ${unhandled}))";
+            conditions += $" AND (received_at < ${at} OR (received_at = ${at} AND id < ${parameters.Count}))";
         }
         parameters.Add(Sql.Int(limit));
         return await ListAsync(
-            $"SELECT {Columns} FROM forms_submissions WHERE {conditions} ORDER BY CASE WHEN handled_at IS NULL THEN 0 ELSE 1 END, received_at DESC, id DESC LIMIT ${parameters.Count}",
+            $"SELECT {Columns} FROM forms_submissions WHERE {conditions} ORDER BY received_at DESC, id DESC LIMIT ${parameters.Count}",
             Map, ct, [.. parameters]).ConfigureAwait(false);
     }
 
-    public async ValueTask<IReadOnlyList<FormSubmissionRow>> ListChronologicalAsync(string site, IReadOnlyCollection<Guid> formIds, bool? spam,
+    public async ValueTask<IReadOnlyList<FormSubmissionRow>> ListChronologicalAsync(string site, Guid formId, bool? spam,
         DateTimeOffset now, (DateTimeOffset ReceivedAt, Guid Id)? after, int limit, CancellationToken ct)
     {
-        if (formIds.Count == 0 || limit <= 0)
+        if (limit <= 0)
         {
             return [];
         }
-        var conditions = "site_id = $1 AND form_id IN (SELECT value FROM json_each($2)) AND delete_at > $3";
-        var parameters = new List<SqliteParameter> { Sql.Text(site), Sql.UuidArray(formIds), Sql.Time(now) };
+        var conditions = "site_id = $1 AND form_id = $2 AND delete_at > $3";
+        var parameters = new List<SqliteParameter> { Sql.Text(site), Sql.Uuid(formId), Sql.Time(now) };
         if (spam is { } onlySpam)
         {
             parameters.Add(Sql.Bool(onlySpam));
@@ -192,9 +189,9 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
         }
         var rows = await ListAsync(
             """
-            SELECT count(*),
-                   coalesce(sum(CASE WHEN handled_at IS NULL THEN 1 ELSE 0 END), 0),
-                   coalesce(sum(CASE WHEN spam THEN 1 ELSE 0 END), 0)
+            SELECT coalesce(sum(CASE WHEN spam = 0 THEN 1 ELSE 0 END), 0),
+                   coalesce(sum(CASE WHEN spam = 0 AND handled_at IS NULL THEN 1 ELSE 0 END), 0),
+                   coalesce(sum(CASE WHEN spam = 1 THEN 1 ELSE 0 END), 0)
             FROM forms_submissions
             WHERE site_id = $1 AND form_id IN (SELECT value FROM json_each($2)) AND delete_at > $3
             """,
@@ -215,9 +212,9 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
                    (SELECT t.form_title FROM forms_submissions t
                     WHERE t.site_id = s.site_id AND t.form_id = s.form_id AND t.delete_at > $1
                     ORDER BY t.received_at DESC, t.id DESC LIMIT 1),
-                   count(*),
-                   coalesce(sum(CASE WHEN s.handled_at IS NULL THEN 1 ELSE 0 END), 0),
-                   coalesce(sum(CASE WHEN s.spam THEN 1 ELSE 0 END), 0)
+                   coalesce(sum(CASE WHEN s.spam = 0 THEN 1 ELSE 0 END), 0),
+                   coalesce(sum(CASE WHEN s.spam = 0 AND s.handled_at IS NULL THEN 1 ELSE 0 END), 0),
+                   coalesce(sum(CASE WHEN s.spam = 1 THEN 1 ELSE 0 END), 0)
             FROM forms_submissions s
             WHERE s.delete_at > $1
               AND ($2 IS NULL OR s.site_id IN (SELECT value FROM json_each($2)))

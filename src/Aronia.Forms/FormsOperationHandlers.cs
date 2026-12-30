@@ -57,17 +57,31 @@ internal static class FormsOperationSupport
     }
 }
 
-/// <summary>Keyset cursors of forms.listSubmissions: base64url of the form, the unhandled flag, the received time and the submission id.</summary>
+/// <summary>Keyset cursors of forms.listSubmissions: base64url of the form, the filters, the received time and the submission id.</summary>
 internal static class FormSubmissionCursor
 {
-    public static string Encode(Guid form, FormSubmissionPosition position)
+    public static string Encode(Guid form, bool? spam, bool? handled, FormSubmissionPosition position)
     {
         var text = string.Create(CultureInfo.InvariantCulture,
-            $"v1|{form:D}|{(position.Unhandled ? 1 : 0)}|{position.ReceivedAt.UtcTicks}|{position.Id:D}");
+            $"v1|{form:D}|{Flag(spam)}|{Flag(handled)}|{position.ReceivedAt.UtcTicks}|{position.Id:D}");
         return Base64Url.EncodeToString(Encoding.UTF8.GetBytes(text));
     }
 
-    public static FormSubmissionPosition? Decode(string? cursor, Guid form)
+    private static string Flag(bool? value) => value is null ? "n" : value.Value ? "1" : "0";
+
+    private static bool? ReadFlag(string value, out bool ok)
+    {
+        ok = true;
+        switch (value)
+        {
+            case "n": return null;
+            case "1": return true;
+            case "0": return false;
+            default: ok = false; return null;
+        }
+    }
+
+    public static FormSubmissionPosition? Decode(string? cursor, Guid form, bool? spam, bool? handled)
     {
         if (cursor is null)
         {
@@ -87,15 +101,21 @@ internal static class FormSubmissionCursor
             throw Bad();
         }
         var parts = text.Split('|');
-        if (parts.Length != 5 || parts[0] != "v1" || !Guid.TryParseExact(parts[1], "D", out var cursorForm) || cursorForm != form
-            || parts[2] is not ("0" or "1") || !long.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out var ticks)
-            || !Guid.TryParseExact(parts[4], "D", out var id))
+        if (parts.Length != 6 || parts[0] != "v1" || !Guid.TryParseExact(parts[1], "D", out var cursorForm) || cursorForm != form)
+        {
+            throw Bad();
+        }
+        var cursorSpam = ReadFlag(parts[2], out var spamOk);
+        var cursorHandled = ReadFlag(parts[3], out var handledOk);
+        if (!spamOk || !handledOk || cursorSpam != spam || cursorHandled != handled
+            || !long.TryParse(parts[4], NumberStyles.None, CultureInfo.InvariantCulture, out var ticks)
+            || !Guid.TryParseExact(parts[5], "D", out var id))
         {
             throw Bad();
         }
         try
         {
-            return new FormSubmissionPosition(parts[2] == "1", new DateTimeOffset(ticks, TimeSpan.Zero), id);
+            return new FormSubmissionPosition(new DateTimeOffset(ticks, TimeSpan.Zero), id);
         }
         catch (ArgumentOutOfRangeException)
         {
@@ -104,7 +124,7 @@ internal static class FormSubmissionCursor
     }
 
     private static ProblemException Bad() =>
-        Fail.Usage(UsageReason.BadCursor, "The cursor isn't one forms.listSubmissions gave out for this form.",
+        Fail.Usage(UsageReason.BadCursor, "The cursor isn't one forms.listSubmissions gave out for this form and these filters.",
             "Pass the 'next' of the previous page, unchanged, with the same input.",
             [new ProblemError("/cursor", "badCursor", "not a cursor of this list")]);
 }
@@ -152,12 +172,7 @@ internal sealed class ListFormsHandler(FormAccess access) : IOperationHandler<Li
                 continue;
             }
             var row = group.First();
-            var head = heads.GetValueOrDefault(formId);
-            var title = head is not null && inputs.TryGetValue(formId, out var input) ? FormLookup.Title(ctx, input) : null;
-            if (string.IsNullOrWhiteSpace(title))
-            {
-                title = row.FormTitle;
-            }
+            var title = row.FormTitle;
             var show = ShowCounts(ctx, access, site, formId);
             items.Add(new FormSummary(formId, site, title ?? "", false, true,
                 show ? row.All : null,
@@ -187,12 +202,12 @@ internal sealed class ListFormSubmissionsHandler(FormAccess access) : IOperation
             throw FormsOperationSupport.FormNotFound(op.Form);
         }
         var limit = op.Limit ?? 20;
-        var scan = FormSubmissionCursor.Decode(op.Cursor, op.Form);
+        var scan = FormSubmissionCursor.Decode(op.Cursor, op.Form, op.Spam, op.Handled);
         var allowed = new List<FormSubmissionRow>(limit + 1);
         var exhausted = false;
         while (allowed.Count <= limit && !exhausted)
         {
-            var rows = await ctx.Session.Forms.ListAsync(form.Site, [form.Id], op.Spam, null, ctx.Now, scan, Batch, ct).ConfigureAwait(false);
+            var rows = await ctx.Session.Forms.ListAsync(form.Site, form.Id, op.Spam, op.Handled, ctx.Now, scan, Batch, ct).ConfigureAwait(false);
             if (rows.Count == 0)
             {
                 break;
@@ -203,7 +218,7 @@ internal sealed class ListFormSubmissionsHandler(FormAccess access) : IOperation
             }
             foreach (var row in rows)
             {
-                scan = new FormSubmissionPosition(!row.Handled, row.ReceivedAt, row.Id);
+                scan = new FormSubmissionPosition(row.ReceivedAt, row.Id);
                 if (access.Covers(ctx, row.Site, row.FormId, row.Locale))
                 {
                     allowed.Add(row);
@@ -219,7 +234,7 @@ internal sealed class ListFormSubmissionsHandler(FormAccess access) : IOperation
         if (allowed.Count > limit && page.Count > 0)
         {
             var last = page[^1];
-            next = FormSubmissionCursor.Encode(op.Form, new FormSubmissionPosition(!last.Handled, last.ReceivedAt, last.Id));
+            next = FormSubmissionCursor.Encode(op.Form, op.Spam, op.Handled, new FormSubmissionPosition(last.ReceivedAt, last.Id));
         }
         return new FormSubmissionList([.. page.Select(FormsOperationSupport.Summary)], next);
     }
@@ -261,7 +276,7 @@ internal sealed class ExportFormSubmissionsHandler(FormAccess access, IStorage s
 /// <summary>What the handlers that change or delete submissions share: find the form, keep only submissions the actor may reach, then act.</summary>
 internal static class SubmissionChanges
 {
-    public static async ValueTask<(ResolvedForm Form, List<Guid> Allowed)> AllowedAsync(OperationContext ctx, FormAccess access, Guid formId,
+    public static async ValueTask<(ResolvedForm Form, List<FormSubmissionRow> Rows)> AllowedAsync(OperationContext ctx, FormAccess access, Guid formId,
         IReadOnlyList<Guid> requested, CancellationToken ct)
     {
         var ids = requested.Distinct().ToList();
@@ -278,7 +293,7 @@ internal static class SubmissionChanges
         var rows = await ctx.Session.Forms.GetManyAsync(ids, ctx.Now, ct).ConfigureAwait(false);
         var allowed = rows
             .Where(r => r.FormId == formId && r.Site == form.Site && access.Covers(ctx, r.Site, r.FormId, r.Locale))
-            .Select(r => r.Id)
+            .OrderBy(r => r.Id.ToString("N"), StringComparer.Ordinal)
             .ToList();
         if (allowed.Count == 0)
         {
@@ -295,13 +310,13 @@ internal sealed class SetFormSubmissionsHandledHandler(FormAccess access) : IOpe
 {
     public async ValueTask<FormSubmissionChanges> Handle(SetFormSubmissionsHandled op, OperationContext ctx, CancellationToken ct)
     {
-        var (form, allowed) = await SubmissionChanges.AllowedAsync(ctx, access, op.Form, op.Submissions, ct).ConfigureAwait(false);
-        if (allowed.Count == 0)
+        var (form, rows) = await SubmissionChanges.AllowedAsync(ctx, access, op.Form, op.Submissions, ct).ConfigureAwait(false);
+        if (rows.Count == 0)
         {
             return new FormSubmissionChanges(op.Form, [], 0);
         }
         var handled = op.Handled ?? true;
-        var changed = await ctx.Session.Forms.MarkHandledAsync(form.Site!, [op.Form], allowed, handled, ctx.Actor.Id, ctx.Now, ct).ConfigureAwait(false);
+        var changed = await ctx.Session.Forms.MarkHandledAsync(form.Site!, [op.Form], [.. rows.Select(r => r.Id)], handled, ctx.Actor.Id, ctx.Now, ct).ConfigureAwait(false);
         var sorted = SubmissionChanges.Sorted(changed);
         return new FormSubmissionChanges(op.Form, sorted, sorted.Count);
     }
@@ -311,11 +326,12 @@ internal sealed class SetFormSubmissionsSpamHandler(FormAccess access, FormsOpti
 {
     public async ValueTask<FormSubmissionChanges> Handle(SetFormSubmissionsSpam op, OperationContext ctx, CancellationToken ct)
     {
-        var (form, allowed) = await SubmissionChanges.AllowedAsync(ctx, access, op.Form, op.Submissions, ct).ConfigureAwait(false);
-        if (allowed.Count == 0)
+        var (form, rows) = await SubmissionChanges.AllowedAsync(ctx, access, op.Form, op.Submissions, ct).ConfigureAwait(false);
+        if (rows.Count == 0)
         {
             return new FormSubmissionChanges(op.Form, [], 0);
         }
+        var allowed = rows.Select(r => r.Id).ToList();
         int? formDays = null;
         if (form.Exists)
         {
@@ -339,12 +355,18 @@ internal sealed class DeleteFormSubmissionsHandler(FormAccess access) : IOperati
 {
     public async ValueTask<FormSubmissionChanges> Handle(DeleteFormSubmissions op, OperationContext ctx, CancellationToken ct)
     {
-        var (form, allowed) = await SubmissionChanges.AllowedAsync(ctx, access, op.Form, op.Submissions, ct).ConfigureAwait(false);
-        if (allowed.Count == 0)
+        var (form, rows) = await SubmissionChanges.AllowedAsync(ctx, access, op.Form, op.Submissions, ct).ConfigureAwait(false);
+        if (rows.Count == 0)
         {
             return new FormSubmissionChanges(op.Form, [], 0);
         }
-        var removed = await ctx.Session.Forms.DeleteAsync(form.Site!, [op.Form], allowed, ctx.Now, ct).ConfigureAwait(false);
+        // A repeat of the id after the dry run (a new submission with the same id) has another received time,
+        // so the old confirm token is stale. Handled and spam state are left out.
+        foreach (var row in rows)
+        {
+            ctx.Observe($"submission:{row.Id}", row.ReceivedAt.UtcTicks.ToString(CultureInfo.InvariantCulture));
+        }
+        var removed = await ctx.Session.Forms.DeleteAsync(form.Site!, [op.Form], [.. rows.Select(r => r.Id)], ctx.Now, ct).ConfigureAwait(false);
         var sorted = SubmissionChanges.Sorted(removed);
         return new FormSubmissionChanges(op.Form, sorted, sorted.Count);
     }

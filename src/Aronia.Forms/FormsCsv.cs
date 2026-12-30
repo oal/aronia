@@ -7,12 +7,13 @@ namespace Aronia.Forms;
 
 /// <summary>
 /// Turns a form's submissions into CSV, a batch of rows at a time so tens of thousands of rows need not be held in
-/// memory
-/// (<see cref="FormSubmissionExport"/>). One row per submission, one column per input as it was: an input's name for
+/// memory (<see cref="FormSubmissionExport"/>). The file starts with a UTF-8 byte order mark and two fixed columns,
+/// <c>received</c> (UTC, ISO 8601) and <c>locale</c>, followed by one column per input as it was: an input's name for
 /// integrations as its header, else its label. Columns are told apart by the input's key and header, so an input that
-/// changed or was removed gets a column of its own and two inputs with the same label don't merge. A cell or header
-/// that starts with <c>=</c>, <c>+</c>, <c>-</c>, <c>@</c>, a tab or a line break gets an apostrophe before it,
-/// unless it is a plain number or phone number.
+/// changed or was removed gets a column of its own, two inputs with the same label don't merge, and an input named
+/// <c>received</c> or <c>locale</c> stays its own column. A cell or header that starts with <c>=</c>, <c>+</c>, <c>-</c>,
+/// <c>@</c>, a tab, a line break or the full-width forms <c>＝</c>, <c>＋</c>, <c>－</c>, <c>＠</c> gets an apostrophe
+/// before it, unless it is a plain number or phone number.
 /// </summary>
 internal static class FormCsv
 {
@@ -52,7 +53,7 @@ internal static class FormCsv
             return "";
         }
         var first = value[0];
-        if (first is '=' or '+' or '-' or '@' or '\t' or '\r' or '\n' && !IsPlainNumberOrPhone(value))
+        if (first is '=' or '+' or '-' or '@' or '\t' or '\r' or '\n' or '＝' or '＋' or '－' or '＠' && !IsPlainNumberOrPhone(value))
         {
             return "'" + value;
         }
@@ -148,7 +149,7 @@ internal static class FormCsv
         (DateTimeOffset ReceivedAt, Guid Id)? after = null;
         while (true)
         {
-            var rows = await session.Forms.ListChronologicalAsync(site, [form], spam, now, after, Batch, ct).ConfigureAwait(false);
+            var rows = await session.Forms.ListChronologicalAsync(site, form, spam, now, after, Batch, ct).ConfigureAwait(false);
             if (rows.Count == 0)
             {
                 break;
@@ -230,37 +231,33 @@ internal static class FormCsv
             if (!_headerDone)
             {
                 _headerDone = true;
-                if (columns.Count == 0)
-                {
-                    _done = true;
-                    return false;
-                }
-                text.Append(Line([.. columns.Select(c => c.Header)])).Append('\n');
+                text.Append(Line(["received", "locale", .. columns.Select(c => c.Header)])).Append('\n');
+                _pending = [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(text.ToString())];
+                return _pending.Length > 0;
             }
-            if (text.Length == 0)
+            var rows = await session.Forms.ListChronologicalAsync(site, form, spam, now, _after, Batch, ct).ConfigureAwait(false);
+            if (rows.Count == 0)
             {
-                var rows = await session.Forms.ListChronologicalAsync(site, [form], spam, now, _after, Batch, ct).ConfigureAwait(false);
-                if (rows.Count == 0)
+                _done = true;
+                return false;
+            }
+            foreach (var row in rows)
+            {
+                _after = (row.ReceivedAt, row.Id);
+                var cells = new string[columns.Count + 2];
+                cells[0] = row.ReceivedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+                cells[1] = row.Locale;
+                for (var i = 0; i < columns.Count; i++)
                 {
-                    _done = true;
-                    return false;
+                    var column = columns[i];
+                    var answer = row.Answers.FirstOrDefault(a => a.Key == column.Key && HeaderOf(a) == column.Header);
+                    cells[i + 2] = answer is null ? "" : ValueOf(answer);
                 }
-                foreach (var row in rows)
-                {
-                    _after = (row.ReceivedAt, row.Id);
-                    var cells = new string[columns.Count];
-                    for (var i = 0; i < columns.Count; i++)
-                    {
-                        var column = columns[i];
-                        var answer = row.Answers.FirstOrDefault(a => a.Key == column.Key && HeaderOf(a) == column.Header);
-                        cells[i] = answer is null ? "" : ValueOf(answer);
-                    }
-                    text.Append(Line(cells)).Append('\n');
-                }
-                if (rows.Count < Batch)
-                {
-                    _done = true;
-                }
+                text.Append(Line(cells)).Append('\n');
+            }
+            if (rows.Count < Batch)
+            {
+                _done = true;
             }
             _pending = Encoding.UTF8.GetBytes(text.ToString());
             return _pending.Length > 0;

@@ -675,14 +675,14 @@ public sealed class FormsSubmissionTests
         await using (var session = await storage.BeginReadAsync(Ct))
         {
             Assert.NotNull(await session.Forms.GetAsync(id, host.Clock.GetUtcNow(), Ct));
-            Assert.Single(await session.Forms.ListAsync("main", [Guid.Parse(form)], null, null, host.Clock.GetUtcNow(), null, 10, Ct));
+            Assert.Single(await session.Forms.ListAsync("main", Guid.Parse(form), null, null, host.Clock.GetUtcNow(), null, 10, Ct));
             Assert.Equal(new FormSubmissionCounts(1, 1, 0), await session.Forms.CountAsync("main", [Guid.Parse(form)], host.Clock.GetUtcNow(), Ct));
         }
         host.Clock.Advance(TimeSpan.FromDays(1));
         await using (var session = await storage.BeginReadAsync(Ct))
         {
             Assert.Null(await session.Forms.GetAsync(id, host.Clock.GetUtcNow(), Ct));
-            Assert.Empty(await session.Forms.ListAsync("main", [Guid.Parse(form)], null, null, host.Clock.GetUtcNow(), null, 10, Ct));
+            Assert.Empty(await session.Forms.ListAsync("main", Guid.Parse(form), null, null, host.Clock.GetUtcNow(), null, 10, Ct));
             Assert.Equal(new FormSubmissionCounts(0, 0, 0), await session.Forms.CountAsync("main", [Guid.Parse(form)], host.Clock.GetUtcNow(), Ct));
         }
         // Still in the table, and the same id is stored anew.
@@ -759,15 +759,15 @@ public sealed class FormsSubmissionTests
         var now = host.Clock.GetUtcNow();
         await using (var session = await storage.BeginReadAsync(Ct))
         {
-            var all = await session.Forms.ListAsync("main", [Guid.Parse(form)], null, null, now, null, 10, Ct);
+            var all = await session.Forms.ListAsync("main", Guid.Parse(form), null, null, now, null, 10, Ct);
             Assert.Equal([ids[2], ids[1], ids[0]], all.Select(s => s.Id));
-            var firstPage = await session.Forms.ListAsync("main", [Guid.Parse(form)], null, null, now, null, 2, Ct);
+            var firstPage = await session.Forms.ListAsync("main", Guid.Parse(form), null, null, now, null, 2, Ct);
             Assert.Equal([ids[2], ids[1]], firstPage.Select(s => s.Id));
-            var secondPage = await session.Forms.ListAsync("main", [Guid.Parse(form)], null, null, now,
-                new FormSubmissionPosition(!firstPage[1].Handled, firstPage[1].ReceivedAt, firstPage[1].Id), 2, Ct);
+            var secondPage = await session.Forms.ListAsync("main", Guid.Parse(form), null, null, now,
+                new FormSubmissionPosition(firstPage[1].ReceivedAt, firstPage[1].Id), 2, Ct);
             Assert.Equal([ids[0]], secondPage.Select(s => s.Id));
-            Assert.Empty(await session.Forms.ListAsync("main", [Guid.Parse(otherForm)], null, null, now, null, 10, Ct));
-            Assert.Empty(await session.Forms.ListAsync("other", [Guid.Parse(form)], null, null, now, null, 10, Ct));
+            Assert.Empty(await session.Forms.ListAsync("main", Guid.Parse(otherForm), null, null, now, null, 10, Ct));
+            Assert.Empty(await session.Forms.ListAsync("other", Guid.Parse(form), null, null, now, null, 10, Ct));
             Assert.Equal(new FormSubmissionCounts(3, 3, 0), await session.Forms.CountAsync("main", [Guid.Parse(form)], now, Ct));
             Assert.Equal(new FormSubmissionCounts(0, 0, 0), await session.Forms.CountAsync("other", [Guid.Parse(form)], now, Ct));
         }
@@ -780,9 +780,9 @@ public sealed class FormsSubmissionTests
         }
         await using (var session = await storage.BeginReadAsync(Ct))
         {
-            Assert.Equal(new FormSubmissionCounts(3, 2, 1), await session.Forms.CountAsync("main", [Guid.Parse(form)], now, Ct));
-            Assert.Equal([ids[1]], (await session.Forms.ListAsync("main", [Guid.Parse(form)], spam: true, null, now, null, 10, Ct)).Select(s => s.Id));
-            Assert.Equal([ids[2]], (await session.Forms.ListAsync("main", [Guid.Parse(form)], null, handled: true, now, null, 10, Ct)).Select(s => s.Id));
+            Assert.Equal(new FormSubmissionCounts(2, 1, 1), await session.Forms.CountAsync("main", [Guid.Parse(form)], now, Ct));
+            Assert.Equal([ids[1]], (await session.Forms.ListAsync("main", Guid.Parse(form), spam: true, null, now, null, 10, Ct)).Select(s => s.Id));
+            Assert.Equal([ids[2]], (await session.Forms.ListAsync("main", Guid.Parse(form), null, handled: true, now, null, 10, Ct)).Select(s => s.Id));
             var handled = await session.Forms.GetAsync(ids[2], now, Ct);
             Assert.Equal(("handler@example.com", true, true), (handled!.HandledBy, handled.Handled, handled.HandledAt == now));
         }
