@@ -924,14 +924,19 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     bases, so an edit made here after that publish is a conflict, not the base. Only what sync itself wrote becomes a
     base: an entry sync didn't write keeps its earlier base, and an entry sync wrote that a reviewer changed further
     in the changeset gets what sync wrote as its base, for a person's publish and the sync's own publish step alike;
-    an entry with no earlier base gets none, so the reviewer's edit is reported. A page the changeset creates is
-    recorded with the parent publishing gives it. A page that isn't live in any language keeps its place in the target.
-    An end time on a language that isn't published is carried, set, changed and cleared alike; a time set in the
-    target meanwhile is a conflict, as for a published language. For an entry that won't be live, the state is
-    recorded with the hash, so a change made here since is a conflict. A changeset with no pending bases at all
-    (published without waiting, or from before they were recorded) gets the hash of what it published (its versions,
-    `changeset_id`, and its other parts as they were published then; M10-C2) for each entry. The recorded bases go
-    whenever the changeset settles (published, abandoned or failed). Agents confirm the publish step with a dry run's token.
+    an entry with no earlier base gets none, so the reviewer's edit is reported. A reviewer's edit already in the
+    sync changeset is a conflict when the source changes that entry again, unless `--theirs` is given. A page the
+    changeset creates is recorded with the parent publishing gives it. A page that isn't live in any language keeps
+    its place in the target; when it is live again it takes the source's place, or conflicts if it was moved here.
+    An end time on a language that isn't published is carried, set, changed and cleared alike, but only while the
+    entry is live in some language after the publish; a time on a language the target has no part for is left out
+    until the source publishes it, when it comes with its time; a time set in the target meanwhile is a conflict, as
+    for a published language. For an entry that won't be live, the state is recorded with the hash, so a change made
+    here since is a conflict. A changeset with no pending bases at all (published without waiting, or from before they
+    were recorded) gets the hash of what it published (its versions, `changeset_id`, and its other parts as they were
+    published then; M10-C2) for each entry. Pending bases keep only the state the comparison needs, not blob metadata
+    or a signed access, and go when the changeset settles (published, abandoned or failed). Agents confirm the publish
+    step with a dry run's token.
   - **One bad entry doesn't stop a sync (M10-B2).** An incoming entry whose values wouldn't write here (they don't
     normalise for the model) or break a field rule publishing checks (a required value missing, a pattern, a length) is
     left out of the page and reported (`invalid`, with the reason); entries that refer to one left out (or to an

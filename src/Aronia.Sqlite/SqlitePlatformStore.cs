@@ -710,9 +710,8 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         await ListAsync("SELECT entry_id FROM sync_entries WHERE source = $1 AND conflict ORDER BY entry_id LIMIT $2", r => r.GetGuid(0), ct, Sql.Text(source), Sql.Int(limit))
             .ConfigureAwait(false);
 
-    public async ValueTask ReplaceSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<(Guid Entry, SyncBaseRow Base)> entries, CancellationToken ct)
+    public async ValueTask UpsertSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<(Guid Entry, SyncBaseRow Base)> entries, CancellationToken ct)
     {
-        await DeleteSyncPendingBasesAsync(source, ct).ConfigureAwait(false);
         foreach (var (entry, entryBase) in entries)
         {
             await WriteAsync("""
@@ -729,6 +728,14 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
 
     public async ValueTask DeleteSyncPendingBasesAsync(string source, CancellationToken ct) =>
         await WriteAsync("DELETE FROM sync_pending_bases WHERE source = $1", ct, Sql.Text(source)).ConfigureAwait(false);
+
+    public async ValueTask DeleteSyncPendingBasesAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct)
+    {
+        foreach (var entry in entries)
+        {
+            await WriteAsync("DELETE FROM sync_pending_bases WHERE source = $1 AND entry_id = $2", ct, Sql.Text(source), Sql.Uuid(entry)).ConfigureAwait(false);
+        }
+    }
 
     public async ValueTask ReplaceSyncStateTextAsync(string from, string to, CancellationToken ct)
     {

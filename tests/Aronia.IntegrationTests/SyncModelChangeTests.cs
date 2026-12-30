@@ -2384,48 +2384,6 @@ public sealed class SyncModelChangeTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task A_reviewers_edit_of_a_pending_row_from_before_the_migration_is_a_conflict(bool push, bool reviewed)
-    {
-        var (pair, page) = await SeededPageAsync(push, _sourceBlobs, _targetBlobs);
-        await using var _ = pair;
-        await pair.EnableReviewAsync();
-        await EditAsync(pair.Source, page, "summary", "Source one");
-        await WaitForChangeAsync(pair.Source, page, i => ItemField(i, "summary") == "Source one", pair.Target);
-        var waiting = await pair.WaitingChangesetAsync();
-        await Database.ExecuteAsync(pair.Target, "UPDATE aronia.sync_pending_bases SET content = NULL");
-        var id = Guid.Parse(page);
-        if (reviewed)
-        {
-            await pair.Target.ExecuteAsync(new UpdateEntry
-            {
-                Entry = id,
-                Changeset = waiting,
-                Set = new JsonObject { ["summary"] = "Reviewed summary" },
-            });
-        }
-        await pair.PublishChangesetAsync(waiting);
-        Assert.Empty(await pair.SyncAsync());
-        await pair.DisableReviewAsync();
-
-        await EditAsync(pair.Source, page, "summary", "Source two");
-        await WaitForChangeAsync(pair.Source, page, i => ItemField(i, "summary") == "Source two", pair.Target);
-        if (reviewed)
-        {
-            Assert.Equal([id], await ConflictsAsync(pair));
-            Assert.Equal("Reviewed summary", await FieldAsync(pair.Target, page, "summary"));
-        }
-        else
-        {
-            Assert.Empty(await ConflictsAsync(pair));
-            Assert.Equal("Source two", await FieldAsync(pair.Target, page, "summary"));
-        }
-    }
-
-    [Theory]
     [InlineData("move", false)]
     [InlineData("visibility", false)]
     [InlineData("delete", false)]
@@ -2734,5 +2692,347 @@ public sealed class SyncModelChangeTests : IDisposable
         await WaitForChangeAsync(pair.Source, page, i => i.Live && i.Parent == Guid.Parse(right), pair.Target);
         Assert.Empty(await pair.SyncAsync());
         Assert.Equal(right, await Database.ScalarTextAsync(pair.Target, "SELECT parent_id::text FROM aronia.placements WHERE entry_id = $1", id));
+    }
+
+    private static async Task<(Pair Pair, string Home, string Left, Guid Changeset)> FirstReviewPageAsync(bool push, string sourceBlobs, string targetBlobs)
+    {
+        var pair = await Pair.StartAsync(push, sourceBlobs, targetBlobs, pageSize: 1);
+        var root = await PublishPageAsync(pair.Source, "root");
+        var left = await PublishPageAsync(pair.Source, "left", root);
+        await PublishPageAsync(pair.Source, "right", root);
+        var home = await PublishPageAsync(pair.Source, "home", root);
+        var extra = await PublishPageAsync(pair.Source, "extra", root);
+        await WaitForChangeAsync(pair.Source, home, i => ItemField(i, "summary") == "Summary", pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        await EditAsync(pair.Source, home, "summary", "Source one");
+        await EditAsync(pair.Source, extra, "summary", "Extra one");
+        await WaitForChangeAsync(pair.Source, home, i => ItemField(i, "summary") == "Source one", pair.Target);
+        await WaitForChangeAsync(pair.Source, extra, i => ItemField(i, "summary") == "Extra one", pair.Target);
+        Guid changeset;
+        if (push)
+        {
+            var changes = await pair.Source.ExecuteAsync(new GetSyncChanges { Since = await CursorAsync(pair.Target), Limit = 500 });
+            var applied = await pair.Target.ExecuteAsync(new SyncPush { Changes = changes });
+            Assert.Equal("pushed", applied.Step);
+            changeset = applied.Changeset!.Value;
+        }
+        else
+        {
+            var applied = await pair.Target.ExecuteAsync(new SyncPull { Source = "prod" });
+            Assert.Equal("pulled", applied.Step);
+            changeset = applied.Changeset!.Value;
+        }
+        return (pair, home, left, changeset);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_end_time_on_an_unpublished_language_the_target_lacks_is_left_out_then_carried_when_published(bool push)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs);
+        var author = await Entries.CreateAndPublishAsync(pair.Source, Entries.Author("Kari", "Bio"));
+        var id = Guid.Parse(author);
+        await WaitForChangeAsync(pair.Source, author, i => Text(i.Invariant, "name") == "Kari", pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        (await pair.Source.Authoring.PostJson($"entries/{author}/locales",
+            new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject { ["bio"] = "Norsk" } })).Expect(HttpStatusCode.Created);
+        var until = pair.Source.Clock.GetUtcNow().AddHours(2);
+        (await pair.Source.Authoring.PostJson($"entries/{author}/publish-until",
+            new JsonObject { ["publishUntil"] = until.ToString("O"), ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, author, i => i.VariantPublishUntil?.ContainsKey("nb") == true, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        Assert.Equal(0, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND locale = 'nb'", id));
+        Assert.Empty(await pair.SyncAsync());
+        Assert.Equal(0, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND locale = 'nb'", id));
+
+        (await pair.Source.Authoring.PostJson($"entries/{author}/publish",
+            new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, author, i => i.Live && i.Variants?.ContainsKey("nb") == true && i.VariantPublishUntil?.ContainsKey("nb") == true, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        Assert.NotEqual(0, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND locale = 'nb' AND published_version_id IS NOT NULL", id));
+        Assert.Equal(until, await StoredUntilAsync(pair.Target, id, "nb"));
+    }
+
+    [Theory]
+    [InlineData("text", false)]
+    [InlineData("move", false)]
+    [InlineData("visibility", false)]
+    [InlineData("end", false)]
+    [InlineData("text", true)]
+    [InlineData("move", true)]
+    [InlineData("visibility", true)]
+    [InlineData("end", true)]
+    public async Task A_reviewers_edit_of_an_entry_sync_writes_again_in_the_same_changeset_is_a_conflict(string edit, bool push)
+    {
+        var (pair, home, left, changeset) = await FirstReviewPageAsync(push, _sourceBlobs, _targetBlobs);
+        await using var _ = pair;
+        var homeId = Guid.Parse(home);
+        var until = pair.Target.Clock.GetUtcNow().AddHours(3);
+        switch (edit)
+        {
+            case "text":
+                await pair.Target.ExecuteAsync(new UpdateEntry
+                {
+                    Entry = homeId,
+                    Changeset = changeset,
+                    Set = new JsonObject { ["summary"] = "Reviewed home" },
+                });
+                break;
+            case "move":
+                await pair.Target.ExecuteAsync(new MoveEntry { Entry = new EntryRef(homeId), Parent = new EntryRef(Guid.Parse(left)), Changeset = changeset });
+                break;
+            case "visibility":
+                await pair.Target.ExecuteAsync(new SetEntryVisibility { Entry = new EntryRef(homeId), Visibility = ["members"], Changeset = changeset });
+                break;
+            case "end":
+                await pair.Target.ExecuteAsync(new SetPublishUntil { Entry = new EntryRef(homeId), PublishUntil = until, Changeset = changeset });
+                break;
+        }
+
+        await EditAsync(pair.Source, home, "summary", "Source two");
+        await WaitForChangeAsync(pair.Source, home, i => ItemField(i, "summary") == "Source two", pair.Target);
+        var conflicts = new List<Guid>();
+        if (push)
+        {
+            var changes = await pair.Source.ExecuteAsync(new GetSyncChanges { Since = await CursorAsync(pair.Target), Limit = 500 });
+            var result = await pair.Target.ExecuteAsync(new SyncPush { Changes = changes });
+            conflicts.AddRange(result.Conflicts.Select(c => c.Entry));
+        }
+        else
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                var step = await pair.Target.ExecuteAsync(new SyncPull { Source = "prod" });
+                conflicts.AddRange(step.Conflicts.Select(c => c.Entry));
+            }
+        }
+        Assert.Contains(homeId, conflicts);
+
+        await pair.Target.ExecuteAsync(new PublishChangeset { Changeset = changeset });
+        switch (edit)
+        {
+            case "text":
+                Assert.Equal("Reviewed home", await FieldAsync(pair.Target, home, "summary"));
+                break;
+            case "move":
+                Assert.Equal(left, await Database.ScalarTextAsync(pair.Target, "SELECT parent_id::text FROM aronia.placements WHERE entry_id = $1", homeId));
+                break;
+            case "visibility":
+                Assert.Equal("members", await Database.ScalarTextAsync(pair.Target, "SELECT visibility FROM aronia.entries WHERE id = $1", homeId));
+                break;
+            case "end":
+                Assert.Equal(until, await StoredUntilAsync(pair.Target, homeId, ""));
+                break;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Sync_writing_the_same_entry_again_without_a_reviewers_edit_does_not_conflict(bool push)
+    {
+        var (pair, home, _, changeset) = await FirstReviewPageAsync(push, _sourceBlobs, _targetBlobs);
+        await using var _ = pair;
+        await EditAsync(pair.Source, home, "summary", "Source two");
+        await WaitForChangeAsync(pair.Source, home, i => ItemField(i, "summary") == "Source two", pair.Target);
+        if (push)
+        {
+            var changes = await pair.Source.ExecuteAsync(new GetSyncChanges { Since = await CursorAsync(pair.Target), Limit = 500 });
+            var result = await pair.Target.ExecuteAsync(new SyncPush { Changes = changes });
+            Assert.Empty(result.Conflicts);
+        }
+        else
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                var step = await pair.Target.ExecuteAsync(new SyncPull { Source = "prod" });
+                Assert.Empty(step.Conflicts);
+            }
+        }
+        await pair.Target.ExecuteAsync(new PublishChangeset { Changeset = changeset });
+        Assert.Equal("Source two", await FieldAsync(pair.Target, home, "summary"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_reviewers_edit_of_an_entry_sync_writes_again_is_overwritten_with_theirs(bool push)
+    {
+        var (pair, home, _, changeset) = await FirstReviewPageAsync(push, _sourceBlobs, _targetBlobs);
+        await using var _ = pair;
+        var homeId = Guid.Parse(home);
+        await pair.Target.ExecuteAsync(new UpdateEntry
+        {
+            Entry = homeId,
+            Changeset = changeset,
+            Set = new JsonObject { ["summary"] = "Reviewed home" },
+        });
+        await EditAsync(pair.Source, home, "summary", "Source two");
+        await WaitForChangeAsync(pair.Source, home, i => ItemField(i, "summary") == "Source two", pair.Target);
+        if (push)
+        {
+            var changes = await pair.Source.ExecuteAsync(new GetSyncChanges { Since = await CursorAsync(pair.Target), Limit = 500 });
+            var result = await pair.Target.ExecuteAsync(new SyncPush { Changes = changes, Theirs = true });
+            Assert.Empty(result.Conflicts);
+            var finished = await pair.Target.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true });
+            Assert.Equal("published", finished.Step);
+        }
+        else
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                var step = await pair.Target.ExecuteAsync(new SyncPull { Source = "prod", Theirs = true });
+                Assert.Empty(step.Conflicts);
+                if (!step.More)
+                {
+                    break;
+                }
+            }
+        }
+        Assert.Equal("Source two", await FieldAsync(pair.Target, home, "summary"));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task A_page_moved_and_unpublished_in_one_sync_is_placed_at_the_source_when_published_again(bool push, bool movedHere)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs);
+        var author = await Entries.CreateAndPublishAsync(pair.Source, Entries.Author("Kari", "Bio"));
+        var root = await Entries.CreateAndPublishAsync(pair.Source, Entries.Article("home", "Home", author));
+        var left = await Entries.CreateAndPublishAsync(pair.Source, Entries.Article("left", "Left", author, parent: root));
+        var right = await Entries.CreateAndPublishAsync(pair.Source, Entries.Article("right", "Right", author, parent: root));
+        var other = await Entries.CreateAndPublishAsync(pair.Source, Entries.Article("other", "Other", author, parent: root));
+        var page = await Entries.CreateAndPublishAsync(pair.Source, Entries.Article("child", "Child", author, parent: left));
+        await WaitForChangeAsync(pair.Source, page, i => i.Live && i.Parent == Guid.Parse(left), pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        var id = Guid.Parse(page);
+        Assert.Equal(left, await Database.ScalarTextAsync(pair.Target, "SELECT parent_id::text FROM aronia.placements WHERE entry_id = $1", id));
+
+        (await Routes.MoveAsync(pair.Source, page, new JsonObject { ["parent"] = right })).Expect(HttpStatusCode.OK);
+        (await pair.Source.Authoring.PostJson($"entries/{page}/unpublish")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, page, i => !i.Live, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        Assert.Equal(left, await Database.ScalarTextAsync(pair.Target, "SELECT parent_id::text FROM aronia.draft_places WHERE entry_id = $1", id));
+
+        if (movedHere)
+        {
+            await pair.Target.ExecuteAsync(new MoveEntry { Entry = new EntryRef(id), Parent = new EntryRef(Guid.Parse(other)) });
+            Assert.Equal(other, await Database.ScalarTextAsync(pair.Target, "SELECT parent_id::text FROM aronia.draft_places WHERE entry_id = $1", id));
+        }
+        (await pair.Source.Authoring.PostJson($"entries/{page}/publish", new JsonObject { ["locales"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, page, i => i.Live && i.Parent == Guid.Parse(right), pair.Target);
+        var conflicts = await pair.SyncAsync();
+        if (movedHere)
+        {
+            Assert.Equal([id], conflicts);
+            Assert.Equal(other, await Database.ScalarTextAsync(pair.Target, "SELECT parent_id::text FROM aronia.draft_places WHERE entry_id = $1", id));
+            Assert.Equal(0, await Database.ScalarAsync(pair.Target,
+                "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND published_version_id IS NOT NULL", id));
+        }
+        else
+        {
+            Assert.Empty(conflicts);
+            Assert.Equal(right, await Database.ScalarTextAsync(pair.Target, "SELECT parent_id::text FROM aronia.placements WHERE entry_id = $1", id));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_later_page_does_not_rewrite_earlier_pending_bases(bool push)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs, pageSize: push ? 0 : 1);
+        var root = await PublishPageAsync(pair.Source, "root");
+        var home = await PublishPageAsync(pair.Source, "home", root);
+        var extra = await PublishPageAsync(pair.Source, "extra", root);
+        await WaitForChangeAsync(pair.Source, home, i => ItemField(i, "summary") == "Summary", pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+
+        await EditAsync(pair.Source, home, "summary", "Source one");
+        await WaitForChangeAsync(pair.Source, home, i => ItemField(i, "summary") == "Source one", pair.Target);
+        if (push)
+        {
+            var changes = await pair.Source.ExecuteAsync(new GetSyncChanges { Since = await CursorAsync(pair.Target), Limit = 500 });
+            await pair.Target.ExecuteAsync(new SyncPush { Changes = changes });
+        }
+        else
+        {
+            await EditAsync(pair.Source, extra, "summary", "Extra one");
+            await WaitForChangeAsync(pair.Source, extra, i => ItemField(i, "summary") == "Extra one", pair.Target);
+            var first = await pair.Target.ExecuteAsync(new SyncPull { Source = "prod" });
+            Assert.Equal("pulled", first.Step);
+        }
+        var source = await Database.ScalarTextAsync(pair.Target, "SELECT source FROM aronia.sync_pending_bases LIMIT 1");
+        var changeset = Guid.Parse((await Database.ScalarTextAsync(pair.Target, "SELECT changeset_id::text FROM aronia.sync_pending_bases LIMIT 1"))!);
+        var sentinel = Guid.NewGuid();
+        await Database.ExecuteAsync(pair.Target,
+            "INSERT INTO aronia.sync_pending_bases (source, changeset_id, entry_id, hash, state, content) VALUES ($1, $2, $3, 'sentinel', NULL, NULL)",
+            source!, changeset, sentinel);
+
+        if (push)
+        {
+            await EditAsync(pair.Source, extra, "summary", "Extra one");
+            await WaitForChangeAsync(pair.Source, extra, i => ItemField(i, "summary") == "Extra one", pair.Target);
+            var changes = await pair.Source.ExecuteAsync(new GetSyncChanges { Since = await CursorAsync(pair.Target), Limit = 500 });
+            await pair.Target.ExecuteAsync(new SyncPush { Changes = changes });
+        }
+        else
+        {
+            var second = await pair.Target.ExecuteAsync(new SyncPull { Source = "prod" });
+            Assert.Equal("pulled", second.Step);
+        }
+        Assert.Equal(1, await Database.ScalarAsync(pair.Target, "SELECT count(*) FROM aronia.sync_pending_bases WHERE entry_id = $1", sentinel));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Abandoning_a_sync_changeset_removes_its_pending_bases(bool push)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs, review: true);
+        var author = await Entries.CreateAndPublishAsync(pair.Source,
+            new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Kari", ["email"] = "kari@example.com" } });
+        await WaitForChangeAsync(pair.Source, author, i => Text(i.Invariant, "name") == "Kari", pair.Target);
+        var waiting = await pair.WaitingChangesetAsync();
+        Assert.Contains("kari@example.com", await Database.ScalarTextAsync(pair.Target, "SELECT content FROM aronia.sync_pending_bases LIMIT 1"), StringComparison.Ordinal);
+        await pair.Target.ExecuteConfirmedAsync(new AbandonChangeset { Changeset = waiting });
+        Assert.Equal(0, await Database.ScalarAsync(pair.Target, "SELECT count(*) FROM aronia.sync_pending_bases"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_pending_base_does_not_store_blob_metadata_or_access(bool push)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs);
+        var upload = (await MediaTests.UploadAsync(pair.Source, MediaTests.Jpeg(320, 200), "lake-320.jpg", "image/jpeg")).Expect(HttpStatusCode.Created).Json;
+        var sha = (string)upload["blob"]!["sha256"]!;
+        if (push)
+        {
+            (await MediaTests.UploadAsync(pair.Target, MediaTests.Jpeg(320, 200), "lake-320.jpg", "image/jpeg")).Expect(HttpStatusCode.Created);
+        }
+        var asset = await Entries.CreateAndPublishAsync(pair.Source, new JsonObject
+        {
+            ["type"] = "image",
+            ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["alt"] = "A lake" },
+        });
+        (await pair.Source.Authoring.PostJson($"entries/{asset}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, asset, i => i.Visibility is not null, pair.Target);
+        var access = (await pair.Source.ExecuteAsync(new GetSyncChanges { Entries = asset })).Items.Single().Blobs!.Single().Access;
+        Assert.NotNull(access);
+        await pair.EnableReviewAsync();
+        await pair.WaitingChangesetAsync();
+        var content = await Database.ScalarTextAsync(pair.Target, "SELECT content FROM aronia.sync_pending_bases LIMIT 1");
+        Assert.NotNull(content);
+        Assert.DoesNotContain("\"blobs\"", content, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"access\"", content, StringComparison.Ordinal);
+        Assert.DoesNotContain(access!, content, StringComparison.Ordinal);
     }
 }

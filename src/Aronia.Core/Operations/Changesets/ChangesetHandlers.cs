@@ -685,6 +685,10 @@ internal sealed class AbandonChangesetHandler : IOperationHandler<AbandonChanges
         };
         await ctx.Content.UpdateChangesetAsync(abandoned, ct).ConfigureAwait(false);
         ChangesetRules.EmitTransition(ctx, EventTypes.ChangesetAbandoned, abandoned);
+        if (changeset.Kind == ChangesetKinds.Sync)
+        {
+            await Aronia.Sync.SyncApplier.DiscardPendingAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
+        }
         return await ChangesetViews.BuildAsync(ctx, abandoned, ct).ConfigureAwait(false);
     }
 }

@@ -182,6 +182,7 @@ namespace Aronia.Json;
 [JsonSerializable(typeof(Aronia.Sync.GetSyncChanges))]
 [JsonSerializable(typeof(Aronia.Sync.SyncChanges))]
 [JsonSerializable(typeof(Aronia.Sync.SyncItem))]
+[JsonSerializable(typeof(Aronia.Sync.SyncWrittenItem))]
 [JsonSerializable(typeof(Aronia.Sync.SyncPull))]
 [JsonSerializable(typeof(Aronia.Sync.SyncPush))]
 [JsonSerializable(typeof(Aronia.Sync.ListSyncSources))]
