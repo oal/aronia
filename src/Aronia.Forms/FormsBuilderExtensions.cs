@@ -35,13 +35,16 @@ public static class FormsBuilderExtensions
         services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<FormsOptions>>().Value);
         services.TryAddSingleton(sp => new FormMessagesRegistry(sp.GetRequiredService<FormsOptions>()));
         builder.AddValidator<FormEntry, FormEntryValidator>();
-        services.TryAddScoped<FormInputChecker>();
+        services.TryAddScoped(sp => new FormInputChecker(sp.GetRequiredService<FormMessagesRegistry>()));
         services.TryAddScoped<FormSubmissions>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, FormMessagesStartup>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, FormsStartup>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IUserRecords, FormsUserRecords>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, FormSubmissionEndpoints>());
-        builder.AddJob<FormsPruneJob>();
+        if (!services.Any(d => d.ServiceType == typeof(FormsPruneJob)))
+        {
+            builder.AddJob<FormsPruneJob>();
+        }
         return builder;
     }
 }

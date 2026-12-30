@@ -401,6 +401,7 @@ public sealed class FormsSubmissionTests
         var stored = await StoredAsync(host, id);
         Assert.True(stored!.Spam);
         Assert.Equal(now.AddDays(FormsOptions.SpamRetentionDays), stored.DeleteAt);
+        Assert.Equal(now.AddDays(30), stored.NormalDeleteAt);
     }
 
     [Fact]
@@ -544,7 +545,7 @@ public sealed class FormsSubmissionTests
             Site = "main\ud800",
             Locale = "en",
             Page = "/contact",
-            Answers = new Dictionary<string, FormAnswer>(StringComparer.Ordinal) { ["name"] = "Ada", ["email"] = "ada@example.com" },
+            Answers = new Dictionary<string, FormAnswer>(StringComparer.Ordinal) { ["name"] = FormAnswer.FromText("Ada"), ["email"] = FormAnswer.FromText("ada@example.com") },
         }, Ct).AsTask());
         Assert.Equal(ProblemCode.Usage, badSite.Problem.Code);
         var badAnswer = await service.SubmitAsync(new FormSubmissionRequest
@@ -554,12 +555,192 @@ public sealed class FormsSubmissionTests
             Site = "main",
             Locale = "en",
             Page = "/contact",
-            Answers = new Dictionary<string, FormAnswer>(StringComparer.Ordinal) { ["name"] = "Ada\ud800", ["email"] = "ada@example.com" },
+            Answers = new Dictionary<string, FormAnswer>(StringComparer.Ordinal) { ["name"] = FormAnswer.FromText("Ada\ud800"), ["email"] = FormAnswer.FromText("ada@example.com") },
         }, Ct);
         Assert.Equal(FormSubmissionStatus.Problems, badAnswer.Status);
         Assert.Equal(FormMessages.English.InvalidCharacters, badAnswer.Problems["name"]);
         Assert.Equal(0, await SubmissionCountAsync(host));
         Assert.DoesNotContain(logs.Lines, line => line.Contains(Nul, StringComparison.Ordinal) || line.Contains('\ud800'));
+    }
+
+    [Fact]
+    public async Task A_repeat_of_an_id_is_only_for_the_same_site_and_form()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var formA = await FormsSubmissions.CreateFormAsync(host);
+        var formB = await FormsSubmissions.CreateFormAsync(host);
+        var formOther = await FormsSubmissions.CreateFormAsync(host, site: "other");
+        var id = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, formA, FormsSubmissions.GoodAnswers())));
+
+        // Another form of the same site, another site, and a form that doesn't exist: unavailable, no store.
+        FormsSubmissions.ExpectUnavailable(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, formB, FormsSubmissions.GoodAnswers())));
+        FormsSubmissions.ExpectUnavailable(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(id, formOther, FormsSubmissions.GoodAnswers("Other", "other@example.com"), site: "other")));
+        FormsSubmissions.ExpectUnavailable(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, Guid.NewGuid().ToString(), FormsSubmissions.GoodAnswers())));
+
+        // Another language is still a repeat of the same site and form, answered before the form is read again.
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, formA, FormsSubmissions.GoodAnswers(), locale: "nb")));
+        Assert.Equal(1, await SubmissionCountAsync(host));
+        Assert.Equal(Guid.Parse(formA), (await StoredAsync(host, id))!.FormId);
+
+        // A new id with a missing form stores nothing either.
+        FormsSubmissions.ExpectUnavailable(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), Guid.NewGuid().ToString(), FormsSubmissions.GoodAnswers())));
+        Assert.Equal(1, await SubmissionCountAsync(host));
+
+        // Empty UUIDs are a malformed submission.
+        var emptyId = await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.Empty, formA, FormsSubmissions.GoodAnswers()));
+        emptyId.Expect(HttpStatusCode.BadRequest);
+        Assert.Equal("usage", (string?)emptyId.Json["code"]);
+        var emptyForm = await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), Guid.Empty.ToString(), FormsSubmissions.GoodAnswers()));
+        emptyForm.Expect(HttpStatusCode.BadRequest);
+        Assert.Equal("usage", (string?)emptyForm.Json["code"]);
+        Assert.Equal(1, await SubmissionCountAsync(host));
+    }
+
+    [Fact]
+    public async Task Two_posts_of_one_id_to_two_forms_at_once_store_one_and_the_other_is_unavailable()
+    {
+        var barrier = new MeetingSpamCheck(2);
+        await using var host = await FormsSubmissions.StartAsync(configure: cms => cms.Services.AddSingleton<IFormSpamCheck>(barrier));
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var formA = await FormsSubmissions.CreateFormAsync(host);
+        var formB = await FormsSubmissions.CreateFormAsync(host);
+        var id = Guid.CreateVersion7();
+        var first = FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, formA, FormsSubmissions.GoodAnswers("A", "a@example.com")));
+        var second = FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, formB, FormsSubmissions.GoodAnswers("B", "b@example.com")));
+        var replies = await Task.WhenAll(first, second);
+        Assert.Equal(2, barrier.Arrived);
+        var accepted = Assert.Single(replies, r => r.Status == HttpStatusCode.OK);
+        var refused = Assert.Single(replies, r => r.Status == HttpStatusCode.NotFound);
+        FormsSubmissions.ExpectSent(accepted);
+        FormsSubmissions.ExpectUnavailable(refused);
+        Assert.Equal(1, await SubmissionCountAsync(host));
+        var stored = await StoredAsync(host, id);
+        Assert.True(stored!.FormId == Guid.Parse(formA) || stored.FormId == Guid.Parse(formB));
+    }
+
+    [Fact]
+    public async Task A_locale_the_site_does_not_have_is_unavailable_without_naming_its_locales()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        foreach (var locale in new[] { "sv", "EN" })
+        {
+            var reply = await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers(), locale: locale));
+            FormsSubmissions.ExpectUnavailable(reply);
+            Assert.DoesNotContain("main", reply.Body!.ToJsonString(), StringComparison.Ordinal);
+        }
+        // Other usage errors aren't swallowed by the unavailable answer.
+        var badGroups = await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers()),
+            r => r.Headers.TryAddWithoutValidation("Aronia-Visitor-Groups", "public,members"));
+        badGroups.Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Equal(0, await SubmissionCountAsync(host));
+    }
+
+    [Fact]
+    public async Task Marking_spam_recomputes_the_delete_time_in_both_directions_and_again_does_not_extend_it()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host, retentionDays: 14);
+        var id = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, form, FormsSubmissions.GoodAnswers())));
+        var t0 = host.Clock.GetUtcNow();
+        var storage = host.Services.GetRequiredService<IStorage>();
+        var formIds = new[] { Guid.Parse(form) };
+        var stored = (await StoredAsync(host, id))!;
+        Assert.Equal((t0.AddDays(14), t0.AddDays(14)), (stored.DeleteAt, stored.NormalDeleteAt));
+
+        // Marked spam two days later: deleted at the earlier of the normal time and 7 days after the marking.
+        host.Clock.Advance(TimeSpan.FromDays(2));
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            Assert.Equal(1, await session.Forms.MarkSpamAsync("main", formIds, [id], true, host.Clock.GetUtcNow(), Ct));
+            await session.CommitAsync(Ct);
+        }
+        var marked = (await StoredAsync(host, id))!;
+        Assert.True(marked.Spam);
+        Assert.Equal(t0.AddDays(2 + 7), marked.DeleteAt);
+        Assert.Equal(t0.AddDays(14), marked.NormalDeleteAt);
+
+        // Marking it spam again a day later does not extend the delete time.
+        host.Clock.Advance(TimeSpan.FromDays(1));
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            Assert.Equal(0, await session.Forms.MarkSpamAsync("main", formIds, [id], true, host.Clock.GetUtcNow(), Ct));
+            await session.CommitAsync(Ct);
+        }
+        Assert.Equal(t0.AddDays(2 + 7), (await StoredAsync(host, id))!.DeleteAt);
+
+        // Marking it not spam restores the normal delete time.
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            Assert.Equal(1, await session.Forms.MarkSpamAsync("main", formIds, [id], false, host.Clock.GetUtcNow(), Ct));
+            await session.CommitAsync(Ct);
+        }
+        var cleared = (await StoredAsync(host, id))!;
+        Assert.False(cleared.Spam);
+        Assert.Equal(t0.AddDays(14), cleared.DeleteAt);
+        Assert.Equal(t0.AddDays(14), cleared.NormalDeleteAt);
+
+        // When the form's normal time is shorter than 7 days after marking, the normal time wins.
+        var shortForm = await FormsSubmissions.CreateFormAsync(host, retentionDays: 5);
+        var shortId = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(shortId, shortForm, FormsSubmissions.GoodAnswers())));
+        var shortAt = host.Clock.GetUtcNow();
+        host.Clock.Advance(TimeSpan.FromDays(1));
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            Assert.Equal(1, await session.Forms.MarkSpamAsync("main", [Guid.Parse(shortForm)], [shortId], true, host.Clock.GetUtcNow(), Ct));
+            await session.CommitAsync(Ct);
+        }
+        var shortRow = (await StoredAsync(host, shortId))!;
+        Assert.True(shortRow.Spam);
+        Assert.Equal(shortAt.AddDays(5), shortRow.DeleteAt);
+        Assert.Equal(shortAt.AddDays(5), shortRow.NormalDeleteAt);
+
+        // Spam at receipt keeps the normal time too, for when the mark is undone.
+        var receiptId = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(receiptId, form, FormsSubmissions.GoodAnswers(), hidden: "bot")));
+        var spamAtReceipt = (await StoredAsync(host, receiptId))!;
+        Assert.Equal(spamAtReceipt.ReceivedAt.AddDays(7), spamAtReceipt.DeleteAt);
+        Assert.Equal(spamAtReceipt.ReceivedAt.AddDays(14), spamAtReceipt.NormalDeleteAt);
+    }
+
+    [Fact]
+    public async Task A_spam_check_that_blocks_synchronously_still_times_out_as_not_spam()
+    {
+        var blocking = new BlockingCheck();
+        var previous = FormSubmissions.SpamCheckTimeout;
+        FormSubmissions.SpamCheckTimeout = TimeSpan.FromMilliseconds(50);
+        try
+        {
+            await using var host = await FormsSubmissions.StartAsync(configure: cms => cms.Services.AddSingleton<IFormSpamCheck>(blocking));
+            using var root = FormsSubmissions.Root(host);
+            var token = await FormsSubmissions.TokenAsync(host);
+            var form = await FormsSubmissions.CreateFormAsync(host);
+            var id = Guid.CreateVersion7();
+            var sending = FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, form, FormsSubmissions.GoodAnswers()));
+            await blocking.Entered.Task.WaitAsync(Ct);
+            host.Clock.Advance(TimeSpan.FromMilliseconds(100));
+            var reply = await sending.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            FormsSubmissions.ExpectSent(reply);
+            var stored = await StoredAsync(host, id);
+            Assert.False(stored!.Spam);
+        }
+        finally
+        {
+            blocking.Gate.Set();
+            FormSubmissions.SpamCheckTimeout = previous;
+        }
     }
 
     // -----------------------------------------------------------------------------------------------------------
@@ -635,8 +816,12 @@ public sealed class FormsSubmissionTests
                 var spamId = Guid.CreateVersion7();
                 FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(normalId, form, FormsSubmissions.GoodAnswers())));
                 FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(spamId, form, FormsSubmissions.GoodAnswers(), hidden: "bot")));
-                Assert.Equal(TimeSpan.FromDays(normal), (await StoredAsync(host, normalId))!.DeleteAt - (await StoredAsync(host, normalId))!.ReceivedAt);
-                Assert.Equal(TimeSpan.FromDays(spam), (await StoredAsync(host, spamId))!.DeleteAt - (await StoredAsync(host, spamId))!.ReceivedAt);
+                var normalRow = (await StoredAsync(host, normalId))!;
+                var spamRow = (await StoredAsync(host, spamId))!;
+                Assert.Equal(TimeSpan.FromDays(normal), normalRow.DeleteAt - normalRow.ReceivedAt);
+                Assert.Equal(TimeSpan.FromDays(normal), normalRow.NormalDeleteAt - normalRow.ReceivedAt);
+                Assert.Equal(TimeSpan.FromDays(spam), spamRow.DeleteAt - spamRow.ReceivedAt);
+                Assert.Equal(TimeSpan.FromDays(normal), spamRow.NormalDeleteAt - spamRow.ReceivedAt);
             }
         }
 
@@ -655,8 +840,12 @@ public sealed class FormsSubmissionTests
                 var spamId = Guid.CreateVersion7();
                 FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(normalId, form, FormsSubmissions.GoodAnswers())));
                 FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(spamId, form, FormsSubmissions.GoodAnswers(), hidden: "bot")));
-                Assert.Equal(TimeSpan.FromDays(normal), (await StoredAsync(host, normalId))!.DeleteAt - (await StoredAsync(host, normalId))!.ReceivedAt);
-                Assert.Equal(TimeSpan.FromDays(spam), (await StoredAsync(host, spamId))!.DeleteAt - (await StoredAsync(host, spamId))!.ReceivedAt);
+                var normalRow = (await StoredAsync(host, normalId))!;
+                var spamRow = (await StoredAsync(host, spamId))!;
+                Assert.Equal(TimeSpan.FromDays(normal), normalRow.DeleteAt - normalRow.ReceivedAt);
+                Assert.Equal(TimeSpan.FromDays(normal), normalRow.NormalDeleteAt - normalRow.ReceivedAt);
+                Assert.Equal(TimeSpan.FromDays(spam), spamRow.DeleteAt - spamRow.ReceivedAt);
+                Assert.Equal(TimeSpan.FromDays(normal), spamRow.NormalDeleteAt - spamRow.ReceivedAt);
             }
         }
     }
@@ -824,8 +1013,8 @@ public sealed class FormsSubmissionTests
             Page = "/contact",
             Answers = new Dictionary<string, FormAnswer>(StringComparer.Ordinal)
             {
-                ["name"] = "Ada",
-                ["email"] = "ada@example.com",
+                ["name"] = FormAnswer.FromText("Ada"),
+                ["email"] = FormAnswer.FromText("ada@example.com"),
             },
         }, Ct);
         Assert.Equal(FormSubmissionStatus.Sent, result.Status);
@@ -1046,6 +1235,20 @@ public sealed class FormsSubmissionTests
             Entered.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
             return true;
+        }
+    }
+
+    private sealed class BlockingCheck : IFormSpamCheck
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ManualResetEventSlim Gate { get; } = new(false);
+
+        public ValueTask<bool> IsSpamAsync(FormSpamCheckContext context, CancellationToken cancellationToken)
+        {
+            Entered.TrySetResult();
+            Gate.Wait();
+            return ValueTask.FromResult(true);
         }
     }
 

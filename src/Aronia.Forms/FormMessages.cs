@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Aronia.Hosting;
 using Aronia.Operations.Users;
 using Aronia.Schema;
+using Aronia.Storage;
 using Aronia.Webhooks;
 
 namespace Aronia.Forms;
@@ -192,7 +193,7 @@ public sealed class FormsOptions
     public int MaxRetentionDays { get; set; } = 365;
 
     /// <summary>How long suspected spam is kept, unless the form's own time is shorter.</summary>
-    public const int SpamRetentionDays = 7;
+    public const int SpamRetentionDays = FormSubmissionRetention.SpamDays;
 
     /// <summary>
     /// How many days a submission of a form is kept: the form's own days, at most <see cref="MaxRetentionDays"/>, or

@@ -32,6 +32,7 @@ public sealed record FormSubmissionOption(string Key, string Label);
 /// <param name="Answers">The answers to the inputs that existed, by input key, with the labels as they were.</param>
 /// <param name="ReceivedAt">When the CMS received it.</param>
 /// <param name="DeleteAt">When it is past its time: no read shows it from then on, and the job removes it.</param>
+/// <param name="NormalDeleteAt">When it would be deleted without a spam mark: the form's normal retention from receipt.</param>
 /// <param name="Spam">Whether it is suspected spam.</param>
 /// <param name="HandledBy">Who marked it handled; null when nobody has, or once that user is deleted.</param>
 /// <param name="HandledAt">When it was marked handled; null when it is unhandled.</param>
@@ -46,6 +47,7 @@ public sealed record FormSubmissionRow(
     IReadOnlyList<FormSubmissionAnswer> Answers,
     DateTimeOffset ReceivedAt,
     DateTimeOffset DeleteAt,
+    DateTimeOffset NormalDeleteAt,
     bool Spam,
     string? HandledBy,
     DateTimeOffset? HandledAt,
@@ -92,7 +94,12 @@ public interface IFormsStore
     ValueTask<int> MarkHandledAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, string handledBy, DateTimeOffset at,
         CancellationToken cancellationToken);
 
-    /// <summary>Marks submissions of these forms on this site as spam or not. Returns how many changed.</summary>
+    /// <summary>
+    /// Marks submissions of these forms on this site as spam or not. Marking as spam sets the delete time to the earlier
+    /// of the normal delete time and <see cref="FormSubmissionRetention.SpamDays"/> days after the marking, and marking
+    /// an already marked submission again does not extend it. Marking as not spam restores the normal delete time.
+    /// Returns how many changed.
+    /// </summary>
     ValueTask<int> MarkSpamAsync(string site, IReadOnlyCollection<Guid> formIds, IReadOnlyCollection<Guid> ids, bool spam, DateTimeOffset now,
         CancellationToken cancellationToken);
 
@@ -104,6 +111,13 @@ public interface IFormsStore
 
     /// <summary>Forgets who handled submissions, when that user is deleted. Returns how many rows changed.</summary>
     ValueTask<int> ClearHandledByAsync(string userId, CancellationToken cancellationToken);
+}
+
+/// <summary>The retention rules the package and both stores share.</summary>
+public static class FormSubmissionRetention
+{
+    /// <summary>Suspected spam is deleted this many days after it was received or marked, at most.</summary>
+    public const int SpamDays = 7;
 }
 
 /// <summary>Reads and writes the answers JSON the two stores keep, without reflection so native AOT keeps working.</summary>

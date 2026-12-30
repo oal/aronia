@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Aronia.Content;
 using Aronia.Problems;
 using Aronia.Reading;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Forms;
@@ -13,6 +14,7 @@ namespace Aronia.Forms;
 /// </summary>
 public sealed partial class FormSubmissions(
     SiteReaders readers,
+    SchemaRegistry registry,
     IStorage storage,
     TimeProvider clock,
     FormInputChecker checker,
@@ -20,8 +22,8 @@ public sealed partial class FormSubmissions(
     IEnumerable<IFormSpamCheck> spamChecks,
     ILogger<FormSubmissions> logger)
 {
-    /// <summary>The most a spam check may take; after that it counts as not spam.</summary>
-    public static readonly TimeSpan SpamCheckTimeout = TimeSpan.FromSeconds(5);
+    /// <summary>The most a spam check may take; after that it counts as not spam. Internal so tests can make it short.</summary>
+    internal static TimeSpan SpamCheckTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>The most bytes a submission's body may have.</summary>
     public const int MaxBodyBytes = 256 * 1024;
@@ -50,6 +52,10 @@ public sealed partial class FormSubmissions(
             }
             if (existing is not null)
             {
+                if (!string.Equals(existing.Site, request.Site, StringComparison.Ordinal) || existing.FormId != request.Form)
+                {
+                    return FormSubmissionResult.Unavailable;
+                }
                 return FormSubmissionResult.Sent(existing.SuccessMessage, existing.SuccessPage, stored: true);
             }
         }
@@ -76,10 +82,11 @@ public sealed partial class FormSubmissions(
         }
 
         var spam = await IsSpamAsync(request, form, cancellationToken).ConfigureAwait(false);
+        var normalDeleteAt = now.AddDays(options.RetentionDaysFor(form.RetentionDays, spam: false));
         var deleteAt = now.AddDays(options.RetentionDaysFor(form.RetentionDays, spam));
         var row = new FormSubmissionRow(
             request.Id, request.Site, request.Locale, request.Form, form.Title, answers,
-            now, deleteAt, spam, null, null, successMessage, successPage);
+            now, deleteAt, normalDeleteAt, spam, null, null, successMessage, successPage);
         FormSubmissionRow stored;
         try
         {
@@ -99,12 +106,22 @@ public sealed partial class FormSubmissions(
                 "The submission could not be stored.",
                 "Send it again in a moment. Nothing of the answers is kept unless it was stored.");
         }
+        // A concurrent post of the same id for another site or form returns that row: it is not this submission's repeat.
+        if (!string.Equals(stored.Site, request.Site, StringComparison.Ordinal) || stored.FormId != request.Form)
+        {
+            return FormSubmissionResult.Unavailable;
+        }
         return FormSubmissionResult.Sent(stored.SuccessMessage, stored.SuccessPage, stored: true);
     }
 
     /// <summary>The form as published now (or in the preview), in exactly the language asked, or null when it isn't available.</summary>
     private async ValueTask<FoundForm?> ReadFormAsync(FormSubmissionRequest request, CancellationToken cancellationToken)
     {
+        // A site or locale the host doesn't serve is unavailable, with no message naming the site's locales.
+        if (registry.FindServedSite(request.Site) is not { } site || !site.Locales.Contains(request.Locale, StringComparer.Ordinal))
+        {
+            return null;
+        }
         var visitorGroups = request.PreviewToken is { Length: > 0 } ? null : request.VisitorGroups;
         try
         {
@@ -121,7 +138,7 @@ public sealed partial class FormSubmissions(
         }
         catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.NotFound or ProblemCode.Refused or ProblemCode.Unauthenticated)
         {
-            // Another site's form, unpublished, past its end time, not in the language, or not admitted: the same answer, with no reason.
+            // Another site's form, unpublished, not in the language, or not admitted to the visitor: the same answer, with no reason.
             return null;
         }
     }
@@ -167,7 +184,7 @@ public sealed partial class FormSubmissions(
                 continue;
             }
             var key = component.Key ?? "";
-            var answer = posted.TryGetValue(key, out var raw) ? Clean(raw) : new FormAnswer();
+            var answer = posted.TryGetValue(key, out var raw) ? Clean(raw) : new FormAnswer([]);
             string? problem;
             try
             {
@@ -195,7 +212,7 @@ public sealed partial class FormSubmissions(
             }
             if (input is CheckboxInput)
             {
-                if (IsChecked(answer))
+                if (answer.IsChecked == true)
                 {
                     answers.Add(new FormSubmissionAnswer(key, input.Label, NameOf(input), answer.Values, [], input.Label));
                 }
@@ -214,6 +231,15 @@ public sealed partial class FormSubmissions(
 
     private static void ValidateRequest(FormSubmissionRequest request)
     {
+        if (request.Id == Guid.Empty || request.Form == Guid.Empty)
+        {
+            throw Fail.Usage(UsageReason.BadInput, "'id' and 'form' are non-empty UUIDs.",
+                "Send a new UUID for the submission's id and the form's id.");
+        }
+        if (request.Answers is null)
+        {
+            throw Fail.Usage(UsageReason.BadInput, "'answers' is an object of answers by input key.");
+        }
         if (!FormText.IsUsable(request.Site) || !FormText.IsUsable(request.Locale) || !FormText.IsUsable(request.Page)
             || !FormText.IsUsable(request.Hidden) || !FormText.IsUsable(request.PreviewToken))
         {
@@ -233,12 +259,6 @@ public sealed partial class FormSubmissions(
     private static FormAnswer Clean(FormAnswer answer) => new([.. answer.Values.Select(Stega.Unmark)]);
 
     private static string? NameOf(IFormInput input) => string.IsNullOrWhiteSpace(input.Name) ? null : input.Name.Trim();
-
-    private static bool IsChecked(FormAnswer answer) => answer.Values.Any(value =>
-    {
-        var text = value.Trim().ToLowerInvariant();
-        return text.Length > 0 && text is not ("false" or "0" or "off" or "no" or "unchecked");
-    });
 
     private static IReadOnlyList<FormSubmissionOption> OptionsOf(IFormInput input, FormAnswer answer)
     {
@@ -292,7 +312,7 @@ public sealed partial class FormSubmissions(
                 continue;
             }
             var key = component.Key ?? "";
-            answers[key] = request.Answers.TryGetValue(key, out var raw) ? Clean(raw) : new FormAnswer();
+            answers[key] = request.Answers.TryGetValue(key, out var raw) ? Clean(raw) : new FormAnswer([]);
         }
         var context = new FormSpamCheckContext
         {
@@ -306,17 +326,20 @@ public sealed partial class FormSubmissions(
             Answers = answers,
             VisitorAddress = request.VisitorAddress,
         };
+        var limit = SpamCheckTimeout > TimeSpan.Zero ? SpamCheckTimeout : TimeSpan.FromSeconds(5);
         foreach (var check in _spamChecks)
         {
             var name = check.GetType().Name;
-            using var timeout = new CancellationTokenSource(SpamCheckTimeout, clock);
+            using var timeout = new CancellationTokenSource(limit, clock);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
             try
             {
-                var task = check.IsSpamAsync(context, linked.Token).AsTask();
+                // Started on the thread pool: even a check that blocks synchronously before its first await can't hold
+                // the request past the limit.
+                var task = Task.Run(() => check.IsSpamAsync(context, linked.Token).AsTask(), CancellationToken.None);
                 try
                 {
-                    if (await task.WaitAsync(SpamCheckTimeout, clock, cancellationToken).ConfigureAwait(false))
+                    if (await task.WaitAsync(limit, clock, cancellationToken).ConfigureAwait(false))
                     {
                         return true;
                     }

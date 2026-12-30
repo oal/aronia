@@ -418,7 +418,7 @@ Without it a webhook reads every field, `Visibility.Nobody` ones included.
 ## Jobs
 
 A small scheduler kept in the database, with no external dependency.
- A webhook's refused `types`, `where` and `select` point at the field, and a failing webhook says since when (`failingSince`).
+ The admin's form needed refusals it can place: a delivery's `types`, `where` and `select` refused by the query engine now carry a pointer to that field (`/types`, `/where…`, `/select`), and a webhook says since when it fails (`failingSince`, set with the first failure in a row and cleared by a success).
 - **Jobs are declared in code** with a name, a schedule (cron or interval), a timeout, a concurrency key and
   **`Destructive: true|false`**. As built, the declaration is a static member, so registering a job reads no attributes
   at run time (`cms.AddJob<PruneVersions>()`):
@@ -432,8 +432,7 @@ A small scheduler kept in the database, with no external dependency.
   ```
 - Runs are claimed with `SKIP LOCKED`, have heartbeats, are retried on failure, and are recorded in `job_runs`.
   `aronia jobs run <name>` exists, and destructive jobs need `--allow-destructive`, which nothing else implies.
-- **Restored databases don't run jobs** until an operator turns the scheduler on for that environment, unless the job sets
-  `RunsWhenRestored = true` (maintenance that removes expired data and sends nothing out, such as `forms.prune`). A copy of
+- **Restored databases don't run jobs** until an operator turns the scheduler on for that environment, unless the job sets `RunsWhenRestored = true`. A copy of
   production started on a laptop never empties a recycle bin or sends emails. Local copies need the scheduler off for exactly this reason.
 - As built (M6-A): schedules are five-field cron in UTC (`*`, lists, ranges, steps) or intervals (`30s`, `5m`, `2h`,
   `1d`). The jobs loop (the worker role's `JobService`, with `Aronia:Jobs:Enabled`, default on) turns every
@@ -469,7 +468,7 @@ A small scheduler kept in the database, with no external dependency.
   returns to `/admin/system/jobs`); a token without a session isn't asked, and a session can't mint one to get past it
   (`tokens.create`, `clients.create` and `clients.rotateSecret` from a session need the step-up too, [09](09-security.md#approvals)). `jobs.list` says whether a restored database
   holds jobs back (`restored`), beside `schedulerOn` ([13](13-admin.md#system)). Since M10-B a restored database is detected ([11](11-dx-testing.md#environment-sync)): its scheduler queues and runs
-  only jobs whose definition sets `RunsWhenRestored = true` until `aronia env adopt` (outside production), and `Aronia:Jobs:Enabled` still turns jobs off by hand.
+  only jobs that set `RunsWhenRestored = true` until `aronia env adopt` (outside production), and `Aronia:Jobs:Enabled` still turns jobs off by hand.
   Built-in jobs: `retention.expired` (5 m: expired idempotency keys and confirm tokens, sign-in leftovers, and since M11-D lapsed edit leases), `retention.prune` (03:30:
   the retention table, 05), `versions.prune` (03:15, destructive: draft checkpoints past
   `Aronia:Retention:DraftCheckpoints`, keeping the ones published versions name as parents), `runs.prune` (03:20, destructive: runs that finished more than
@@ -1457,6 +1456,20 @@ connections as `aronia`, **read-only**, so one statement joins the two.
   and a query with captured parameters changes with it. An `IQueryable` built before the plan and kept, then run
   again after it, still carries the old SQL: after a rename it returns 0 rows, so build the query again. A compiled
   query (`EF.CompileAsyncQuery`) also keeps the SQL it was built with until the process restarts.
+- The tests (`EntityFrameworkBridgeTests` on Postgres and on SQLite, `Aronia.Sqlite.Tests`' `EntityFrameworkTests` for
+  what only SQLite does) check the statement's expressions and, with `EXPLAIN` over 5 000 seeded
+  documents, that a field's filter uses its value index, a direct sort on a `[Sortable]` text field uses its key
+  index, and a join from the app's rows uses `published_documents_key`; the sorting word fixtures in nb, sv and en
+  match the Query API's listing for the same reader (ascending and descending, with nulls, paging, `ThenBy`, joins,
+  several `Published<T>`, the fallback chain's `DISTINCT ON`, a subquery and a compiled query), renamed fields sort
+  by their keys, and no sort key column is exposed; and null tests on JSON nulls, collections and joins between two
+  `Published<T>`, the refusals, `[AllowedIn]`, `Entry` after the context is disposed and while a plan is pending, and
+  queries rebuilt when a schema plan applied while the app runs adds `[Sortable]` or renames a field.
+  `scripts/e2e-efcore.sh` proves it end to end on both storages (`ARONIA_E2E_STORAGE=sqlite`): an app from
+  `dotnet new aronia` on the packed packages, migrated with `dotnet ef`, read over its own endpoints (including a
+  sorted `[Sortable]` text field) while content is edited, published in a changeset, unpublished and renamed, with the
+  CMS publishing while the app writes, and on a compiled model.
+
 ## Statistics
 
 `Aronia.Statistics`, an optional module (`cms.AddStatistics()`), counts how people and AI find and read a site, by entry, and turns the counts into
@@ -1491,13 +1504,7 @@ things to do in the [admin](13-admin.md#statistics). The exact contract is the [
 - **Answer checks.** A required answer can't be empty or only white space. An answer has at most 200 values, each at most 20 000 UTF-16 code units; a short text takes at most 500 characters and a long text 10 000 by default, with an editor's longest length above 20 000 refused at publish. Email takes at most 254 characters, phone at most 32; email must be an email address with no line breaks, separators or direction marks, and phone allows any white space between digits, slashes, dots, parentheses and dashes, with one plus before the first digit and 5 to 15 digits. A number is at most 64 characters; numbers and dates are in the invariant culture, dates as `yyyy-MM-dd`. Short text refuses control characters; long text allows only tab and line breaks. A choice takes one option's key, several choices take allowed keys within their count, and a checkbox is ticked only by `true` or `on`; `false` or nothing is unticked. NUL and unpaired surrogates are refused in every answer, and one choice that gets several values is refused.
 - **Publish checks.** A form needs at least one input that asks something (rich text alone doesn't count), non-blank visitor texts, integration names with no control characters or outer spaces that are unique without regard to case, a smallest length, value or date not above the largest, options for every choice, multiple-choice counts within the options (a higher maximum is allowed), and retention days of at least 1. Each problem points at the field and has a title in English and Norwegian.
 - **Pages and labels.** A page refers to a form through an optional `[RequiresTargetLanguage]` reference, so the page needs the form's language but not its live state. Package labels ship in English and Norwegian, and a site's own label wins key by key.
-- **The endpoint.** `POST /api/authoring/v1/forms/submit` takes a submission from a site's server with a service token that has `forms:submit`, under the `forms` rate limit ([06](06-api.md#rate-limits)) with the visitor's address in `Aronia-Visitor-Address`. It isn't an operation, so nothing goes in the idempotency table. The JSON body holds `id` and `form` (UUIDs), `site`, `locale`, `page`, `answers` (an input key to a string or a list of strings), optional `hidden` and `previewToken`; `Aronia-Visitor-Groups` carries the visitor's groups as the Query API reads them. The body is at most 256 KiB.
-- **The answers.** `200` `{ "status": "sent", "successMessage": "…", "successPage": "/path" | null }`; `422` `{ "status": "problems", "problems": { "<inputKey>": "<message in the visitor's language>" } }`; `404` `{ "status": "unavailable" }` when the form isn't live there in that language or isn't visible to the visitor, with no reason; `429`/`rate_limited` from the rate limit; `413`/`usage` for a body over the limit; `401`/`403` for the token; `400`/`usage` for a malformed submission.
-- **Checks.** The form is read as published now on the posted site and language (a fallback doesn't count), with the visitor's groups. Answers to inputs the form no longer has are dropped. Preview marks are removed before checking. A post with problems stores nothing, so the same id is accepted again.
-- **One id, one submission.** The id is the submission's key: a repeat, also at once or after the form changed, stores nothing more and gets the first result.
-- **Preview.** With `previewToken` the form is read in that preview, every answer is checked, and nothing is stored or sent on. `FormSubmissions` is the one entry point, also for a Razor site in the same process without HTTP.
-- **Spam.** A non-empty hidden input, or any registered `IFormSpamCheck` (such as a captcha service) that says so, marks the submission as suspected spam. A check that throws or takes more than five seconds counts as not spam. Suspected spam is stored as spam and gets the ordinary answer.
-- **Submissions and retention.** Submissions live in the package's own `forms_submissions` tables, made at startup on both storages. A submission keeps its id, site, language, form id and title, the answers by input key, the labels as they were (including a choice's option labels), the text a checkbox agreed to, when it arrived, when it will be deleted, whether it is suspected spam, who marked it handled and when, and what the form said after sending. Deleting a form leaves its submissions readable until their time is out. Every read leaves out what is past its time, also before the destructive `forms.prune` job (daily, also restored) removes it; its result is only a count. Who handled a submission is cleared when that user is deleted (`IUserRecords`). Default 30 days (`Aronia:Forms:DefaultRetentionDays`) and maximum 365 (`Aronia:Forms:MaxRetentionDays`); a form's `RetentionDays` may ask for less and is capped at the maximum, and suspected spam is kept 7 days at most.
+- **One id, one submission.** `POST /api/authoring/v1/forms/submit`; contract in [09](09-security.md#forms). `id` and `form` are non-empty UUIDs. One id repeats only for the same site and form: at once or after a change it gets the first result and stores nothing more; another site, form or a missing form is `unavailable` with no reason; another language still repeats. `forms_submissions` is made at startup; reads skip past rows, destructive `forms.prune` removes them (restored too), and suspected spam is deleted 7 days after it was received or marked, or earlier when the form's retention is shorter.
 
 ## Observability
 
@@ -1516,10 +1523,13 @@ things to do in the [admin](13-admin.md#statistics). The exact contract is the [
 - **Health:** `/health/live` and `/health/ready`. Readiness covers the database, migrations, the schema status and
   outbox lag above a threshold.
 - As built (M6-A): `MapAronia()` maps `/health/live` (the process answers) and `/health/ready` (startup finished, the
-  schema is applied and this host can [work beside it](02-architecture.md#hosts-on-an-older-model), the database answers,
-  and no consumer's oldest pending event is older than `Aronia:Health:MaxOutboxLag`, default 10 minutes; an advisory
-  consumer's lag answers `Degraded`, which stays ready). The worker loops trace to `Aronia.Workers` and record its
-  `aronia.job.runs`, `aronia.job.duration`, `aronia.webhook.deliveries`, `aronia.webhook.failures`,
-  `aronia.publish.cache_tags`, `aronia.media.transforms` and `aronia.media.transform.duration`. Read latency by endpoint
-  comes from ASP.NET Core's own metrics.
+  schema is applied and this host can [work beside it](02-architecture.md#hosts-on-an-older-model), the database answers, and no consumer's oldest pending event is older than
+  `Aronia:Health:MaxOutboxLag`, default 10 minutes; since M10-A an advisory consumer's lag, one that waits on something
+  outside the host such as vector search's embedding provider (`AdvisoryConsumer`), answers `Degraded`, which stays
+  ready). The worker loops trace to the `Aronia.Workers` activity source
+  (`aronia job {name}`, `aronia webhook delivery`) and record on the `Aronia.Workers` meter: `aronia.job.runs` and
+  `aronia.job.duration` (by job and outcome), `aronia.webhook.deliveries` and `aronia.webhook.failures`,
+  `aronia.publish.cache_tags` (the fan-out of each publish event), `aronia.media.transforms` (hit or rendered) and
+  `aronia.media.transform.duration`. Outbox lag per consumer is `system.status`'s and readiness's; read latency by
+  endpoint comes from ASP.NET Core's own metrics.
 - **Structured logs** carry the actor, operation and changeset ids. Content values and secrets are never logged.

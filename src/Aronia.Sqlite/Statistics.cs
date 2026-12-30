@@ -98,7 +98,7 @@ internal static class Statistics
         ["search_documents_titleless"] = ("search_documents", "20000 2"),
         ["search_documents_wordless"] = ("search_documents", "10000 10000"),
         // The forms package's submissions, made by it at startup (SqliteFormsStore): kept for a few weeks.
-        ["forms_submissions_form"] = ("forms_submissions", "5000 50 5 1"),
+        ["forms_submissions_form"] = ("forms_submissions", "5000 50 5 1 1"),
         ["forms_submissions_delete"] = ("forms_submissions", "5000 1"),
         ["forms_submissions_handled_by"] = ("forms_submissions", "5000 500"),
         // The statistics module's (docs/plans/statistics.md, item 8), made by it at startup (SqliteStatisticsStore): a few hundred pages a day.

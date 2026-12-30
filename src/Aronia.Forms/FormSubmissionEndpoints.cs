@@ -187,11 +187,11 @@ internal sealed class FormSubmissionEndpoints : IAroniaEndpoints
 
     private static Guid Uuid(JsonObject body, string name)
     {
-        if (body[name] is JsonValue value && value.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id))
+        if (body[name] is JsonValue value && value.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id) && id != Guid.Empty)
         {
             return id;
         }
-        throw Bad(StatusCodes.Status400BadRequest, $"'{name}' is a UUID.");
+        throw Bad(StatusCodes.Status400BadRequest, $"'{name}' is a non-empty UUID.");
     }
 
     private static string RequiredText(JsonObject body, string name, int maxLength)
@@ -251,7 +251,7 @@ internal sealed class FormSubmissionEndpoints : IAroniaEndpoints
             switch (node)
             {
                 case null:
-                    result[key] = new FormAnswer();
+                    result[key] = new FormAnswer([]);
                     break;
                 case JsonValue value when value.TryGetValue<string>(out var text):
                     result[key] = FormAnswer.FromText(text);
@@ -277,30 +277,11 @@ internal sealed class FormSubmissionEndpoints : IAroniaEndpoints
 
     /// <summary>
     /// The visitor's groups from <c>Aronia-Visitor-Groups</c>, as the Query API reads them: absent or <c>public</c> for a
-    /// visitor who isn't signed in (null), an empty value or <c>signedIn</c> for a signed-in visitor in no group.
+    /// visitor who isn't signed in (null), an empty value or <c>signedIn</c> for a signed-in visitor in no group. The
+    /// header's own parsing is shared with the Query API's <see cref="Reading.ReadScopes.WithVisitorGroups"/>.
     /// </summary>
-    private static IReadOnlyCollection<string>? VisitorGroups(HttpRequest http)
-    {
-        if (!http.Headers.TryGetValue(VisitorGroupsHeader, out var header))
-        {
-            return null;
-        }
-        var text = header.ToString().Trim();
-        if (text.Length == 0)
-        {
-            return [];
-        }
-        if (text == "public")
-        {
-            return null;
-        }
-        var groups = text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (groups.Contains("public", StringComparer.Ordinal))
-        {
-            throw Bad(StatusCodes.Status400BadRequest, $"{VisitorGroupsHeader} names public with groups: public alone is a visitor who isn't signed in.");
-        }
-        return groups;
-    }
+    private static IReadOnlyCollection<string>? VisitorGroups(HttpRequest http) =>
+        http.Headers.TryGetValue(VisitorGroupsHeader, out var header) ? Reading.ReadScopes.ParseVisitorGroups(header.ToString()) : null;
 
     private static string? VisitorAddress(HttpRequest http) =>
         http.Headers.TryGetValue(VisitorAddressHeader, out var values) && values.Count == 1 && !string.IsNullOrWhiteSpace(values[0])
