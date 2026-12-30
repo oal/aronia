@@ -144,6 +144,9 @@ internal static class MatchedWrites
         /// <summary>The languages a layer has and the changeset doesn't take down: what carrying and a new language's source choose from.</summary>
         public List<string> AvailableLocales(string? excluding = null) => MatchedWrites.AvailableLocales(Loaded, Target, Changes, excluding);
 
+        /// <summary>Languages to align a newly entered changeset language with: the changeset's other languages, drafted ones first.</summary>
+        public List<string> AlignmentSources(string? excluding = null) => MatchedWrites.AlignmentSources(Loaded, Target, Changes, excluding);
+
         /// <summary>The language a new language without <c>from</c> starts its matched items from.</summary>
         public string? SourceLocale(string? excluding = null) => MatchedWrites.SourceLocale(Schema, Loaded, Type, Target, Changes, excluding);
     }
@@ -339,7 +342,51 @@ internal static class MatchedWrites
     }
 
     /// <summary>
-    /// Whether a draft that exists only because a carry wrote it may publish its language at <paramref name="moment"/>:
+    /// Aligns languages that have just entered a changeset layer with the changeset's other languages, keeping their own
+    /// texts where keys match. One call for changesets.addEntry and changesets.updateScheduled (#932).
+    /// </summary>
+    public static async ValueTask<LoadedEntry> AlignChangesetLocalesAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
+        IReadOnlyList<string> locales, long revision, Guid? parentId, CancellationToken ct)
+    {
+        if (!loaded.Type.HasMatchedList || !loaded.Type.HasVariants || target.Layer is null || ctx.MatchedCarryDisabled)
+        {
+            return loaded;
+        }
+        var entering = locales.Where(l => l != PartRow.Invariant).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (entering.Count == 0)
+        {
+            return loaded;
+        }
+        var changes = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+        var sources = AlignmentSources(loaded, target, changes, excluding: null)
+            .Where(l => !entering.Contains(l, StringComparer.Ordinal))
+            .ToList();
+        var canonical = sources.Count > 0 ? null : entering[0];
+        var aligns = new List<AlignLanguage>();
+        foreach (var locale in entering)
+        {
+            IReadOnlyList<string> use = sources.Count > 0 ? sources : canonical is not null && locale != canonical ? [canonical] : [];
+            if (use.Count > 0)
+            {
+                aligns.Add(new AlignLanguage(locale, use));
+            }
+        }
+        if (aligns.Count == 0)
+        {
+            return loaded;
+        }
+        return (await new CarryPlan([], false, aligns).SaveAsync(ctx, loaded, target, revision, parentId, ct).ConfigureAwait(false)).Loaded;
+    }
+
+    /// <summary>Languages to align a newly entered changeset language with: the changeset's other languages, drafted ones first.</summary>
+    private static List<string> AlignmentSources(LoadedEntry loaded, ResolvedTarget target, IReadOnlyList<ChangeRow>? changes, string? excluding) =>
+        target.Layer is null ? []
+            : [.. AvailableLocales(loaded, target, changes, excluding)
+                .OrderBy(l => loaded.Variant(l)?.Draft is null ? 1 : 0)
+                .ThenBy(l => l, StringComparer.Ordinal)];
+
+    /// <summary>
+    /// Whether a draft exists only because a carry wrote it may publish its language at <paramref name="moment"/>:
     /// the language must be live then, or never have been live yet (a new entry's first publish brings its carried
     /// languages up with the rest). A language taken down or unpublished has published before, so it is left out.
     /// </summary>
@@ -439,7 +486,6 @@ internal static class MatchedWrites
                     ctx.Warn(new WriteWarning("textsLost", "/fields/" + fieldKey,
                         $"Keeping the carried draft in '{skipped.Locale}' in the shared drafts removed or replaced texts that had been written there; they are kept in {Where(sharedPart)}."));
                 }
-                EntryWrites.CheckFieldWrites(ctx, type, beforeFields, afterFields, changed);
                 var rev = await revision().ConfigureAwait(false);
                 var saved = await DraftCompletion.SavePartAsync(ctx, ResolvedTarget.Shared, parentId, rev, new DraftCompletion.PartWrite(
                     sharedPart, afterFields, changed, changed)
@@ -515,7 +561,6 @@ internal static class MatchedWrites
                 ctx.Warn(new WriteWarning("textsLost", "/fields/" + fieldKey,
                     $"Carrying the matched list '{fieldKey}' into '{locale}' after publishing removed or replaced texts that had been written there; they are kept in {Where(sharedPart)}."));
             }
-            EntryWrites.CheckFieldWrites(ctx, type, beforeFields, afterFields, changed);
             var rev = await revision().ConfigureAwait(false);
             var saved = await DraftCompletion.SavePartAsync(ctx, ResolvedTarget.Shared, parentId, rev, new DraftCompletion.PartWrite(
                 sharedPart, afterFields, changed, changed)

@@ -235,8 +235,6 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
         changeset = await ChangesetRules.ForWriteAsync(ctx, changeset, ct).ConfigureAwait(false);
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: true, ct, layer: changeset.Id).ConfigureAwait(false);
         var parts = ChangesetViews.ResolveParts(ctx, loaded, op.Parts, p => p.Published is not null || p.SharedDraft is not null || p.Draft is not null);
-        var changesetLocalesBefore = loaded.Variants.Values.Where(p => p.Draft is not null).Select(p => p.Locale)
-            .ToHashSet(StringComparer.Ordinal);
         var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
         // Move: from the shared draft, which is checkpointed (its work stays in the history) and then discarded.
         var move = op.Move == true;
@@ -274,30 +272,14 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
             }
         }
 
-        var entering = forked.Where(l => l is not null).Select(l => l!).Distinct(StringComparer.Ordinal).ToList();
-        if (entering.Count > 0 && loaded.Type.HasMatchedList && loaded.Type.HasVariants && !ctx.MatchedCarryDisabled)
+        if (forked.Any(l => l is not null))
         {
             // A language forked into the changeset (from published, shared or alone) is aligned with the items the
             // changeset's other languages have.
-            var existing = changesetLocalesBefore.Where(l => !entering.Contains(l, StringComparer.Ordinal)).Order(StringComparer.Ordinal).ToList();
-            var canonical = existing.Count > 0 ? null : entering.Order(StringComparer.Ordinal).First();
-            var aligns = new List<MatchedWrites.AlignLanguage>();
-            foreach (var locale in entering)
-            {
-                IReadOnlyList<string> sources = existing.Count > 0 ? existing
-                    : canonical is not null && locale != canonical ? [canonical] : [];
-                if (sources.Count > 0)
-                {
-                    aligns.Add(new MatchedWrites.AlignLanguage(locale, sources));
-                }
-            }
-            if (aligns.Count > 0)
-            {
-                var alignedRevision = revision ?? await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
-                var aligned = await new MatchedWrites.CarryPlan([], false, aligns)
-                    .SaveAsync(ctx, loaded, new ResolvedTarget(changeset), alignedRevision, loaded.CurrentParent, ct).ConfigureAwait(false);
-                loaded = aligned.Loaded;
-            }
+            var entering = forked.Where(l => l is not null).Select(l => l!).Distinct(StringComparer.Ordinal).ToList();
+            var alignedRevision = revision ?? await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+            loaded = await MatchedWrites.AlignChangesetLocalesAsync(ctx, new ResolvedTarget(changeset), loaded, entering, alignedRevision,
+                loaded.CurrentParent, ct).ConfigureAwait(false);
         }
 
         if (forked.Count > 0)

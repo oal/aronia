@@ -342,7 +342,8 @@ public sealed partial class DueWorkPublisher(
             related.Add(id);
         }
         var inputs = await read.Content.GetEntryInputsAsync(entries, ct).ConfigureAwait(false);
-        var plans = await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct, read: entries.Where(inputs.ContainsKey).ToDictionary(id => id, id => inputs[id])).ConfigureAwait(false);
+        var plans = await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct,
+            read: entries.Where(inputs.ContainsKey).ToDictionary(id => id, id => inputs[id]), judgeAt: changeset.PublishAt).ConfigureAwait(false);
         var outcomes = Publisher.Prepare(ctx, plans, changeset.Id);
         var state = new FutureState(ctx);
         foreach (var outcome in outcomes)
@@ -463,7 +464,8 @@ public sealed partial class DueWorkPublisher(
             };
             var inputsAll = await session.Content.GetEntryInputsAsync(allIds, ct).ConfigureAwait(false);
             var changesetInputs = changesetEntries.Where(inputsAll.ContainsKey).ToDictionary(id => id, id => inputsAll[id]);
-            var fixedPlans = await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct, read: changesetInputs).ConfigureAwait(false);
+            var fixedPlans = await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct,
+                read: changesetInputs, judgeAt: changeset.PublishAt).ConfigureAwait(false);
             var fixedById = fixedPlans.ToDictionary(p => p.Before.Entry.Id);
             // The changeset's own plan decides its own end-time changes; another changeset's hold is already out of due.
             due = [.. due.Where(row => !(fixedById.TryGetValue(row.EntryId, out var plan) && plan.PublishUntilChanges.ContainsKey(row.Locale)))];

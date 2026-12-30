@@ -32,7 +32,11 @@ internal static class MatchedListOperationPrograms
                 (2, Gen.Select(Key, Gen.Frequency((1, Gen.Const((string?)null)), (4, ExtraKey)), Text, Code,
                     (key, extraKey, note, code) => (OpCommand)new OpSetExtra(a, cs, locale, 0, key, extraKey, note, code))),
                 (1, Gen.Select(Key, Key, ExtraKey, Text, Code,
-                    (from, to, extraKey, note, code) => (OpCommand)new OpMoveExtra(a, cs, locale, 0, from, to, extraKey, note, code)))))));
+                    (from, to, extraKey, note, code) => (OpCommand)new OpMoveExtra(a, cs, locale, 0, from, to, extraKey, note, code))),
+                (2, Gen.Select(Locale, l => (OpCommand)new OpPublish(0, l))),
+                (2, Gen.Select(Locale, l => (OpCommand)new OpUnpublish(0, l))),
+                (1, Gen.Select(Locale, l => (OpCommand)new OpEndLanguage(0, l))),
+                (2, Gen.Select(Locale, l => (OpCommand)new OpForkIntoChangeset(0, l)))))));
     }
 
     private static Gen<OpCommand> Write(int actor, bool changeset, int locale)
@@ -74,5 +78,11 @@ internal static class MatchedListOperationPrograms
         new OpMoveExtra(0, true, 2, 0, "a", "c", "x2", "Changeset move", "CodeB"),
         new OpDiscard(0, true, 0),
         new OpDiscard(0, true, null),
+        new OpUnpublish(0, MatchedListOperationModel.Nb),
+        new OpWrite(0, true, MatchedListOperationModel.En, 0, OpWriteKind.Insert, "c", "C en", "inv-c", null),
+        new OpForkIntoChangeset(0, MatchedListOperationModel.Nb),
+        new OpPublish(0, MatchedListOperationModel.En),
+        new OpEndLanguage(0, MatchedListOperationModel.De),
+        new OpPublish(0, MatchedListOperationModel.De),
     ];
 }

@@ -236,9 +236,11 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             carryPlan = carryContext.Plan(locale, writerBefore, outcome.Snapshot, TouchedFields(type, op).Select(f => f.Key).ToHashSet(StringComparer.Ordinal));
             // A language forked into a changeset by this write takes the item structure of the changeset's other
             // languages, keeping its own texts (rule 4 and rule 13's changeset side).
-            if (target.Changeset is not null && type.HasVariants && locale is not null && loaded.Variant(locale)?.Draft is null && !ctx.MatchedCarryDisabled)
+            var entering = loaded.Variant(locale);
+            if (target.Changeset is not null && type.HasVariants && locale is not null && !ctx.MatchedCarryDisabled
+                && (entering is null || entering is { Draft: null, Published: null, SharedDraft: not null }))
             {
-                var sources = carryContext.AvailableLocales(locale);
+                var sources = carryContext.AlignmentSources(locale);
                 if (sources.Count > 0)
                 {
                     carryPlan = carryPlan with { Aligning = [new MatchedWrites.AlignLanguage(locale, sources)] };

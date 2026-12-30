@@ -1837,6 +1837,48 @@ public sealed class SyncTests : IDisposable
         Assert.Equal("Reports", (string?)resolved["entry"]!["fields"]!["heading"]);
     }
 
+    [Fact]
+    public async Task Rule_16_sync_writes_each_language_as_the_source_has_it_without_carrying()
+    {
+        await using var source = await SourceAsync();
+        JsonObject Input(string key, string label) => new()
+        {
+            ["key"] = key,
+            ["type"] = "formInput",
+            ["fields"] = new JsonObject { ["label"] = label, ["name"] = "inv-" + key },
+        };
+        var created = (await source.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Input("a", "A en")) },
+        })).Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+        (await source.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Input("a", "A nb")) },
+        })).Expect(HttpStatusCode.Created);
+        (await source.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, id));
+
+        // The source's published languages differ on purpose: en has b, nb has only a.
+        var enWithB = new JsonArray(Input("a", "A en"), Input("b", "B en")).ToJsonString();
+        await Database.ExecuteAsync(source,
+            "UPDATE aronia.versions SET data = jsonb_set(data, '{inputs}', $2::jsonb) WHERE id = (SELECT published_version_id FROM aronia.parts WHERE entry_id = $1 AND locale = 'en')",
+            Guid.Parse(id), enWithB);
+
+        await using var target = await TargetAsync(source);
+        var steps = await PullAsync(target);
+        Assert.Equal("published", (string?)steps[^1]["step"]);
+        List<string?> Keys(JsonNode entry) => [.. entry["fields"]!["inputs"]!.AsArray().Select(i => (string?)i!["key"])];
+        var en = (await target.Authoring.GetJson($"entries/{id}?locale=en")).Expect(HttpStatusCode.OK).Json;
+        var nb = (await target.Authoring.GetJson($"entries/{id}?locale=nb")).Expect(HttpStatusCode.OK).Json;
+        // If sync carried from the first language written, nb's step would remove b from en (and nb would differ).
+        Assert.Equal(["a", "b"], Keys(en));
+        Assert.Equal(["a"], Keys(nb));
+        Assert.Equal("A nb", (string?)nb["fields"]!["inputs"]![0]!["fields"]!["label"]);
+    }
+
     /// <summary>A sync source client that can be made to fail, or to be slow with files, around the real one; it counts the files it is asked for.</summary>
     internal sealed class FlakySource
     {

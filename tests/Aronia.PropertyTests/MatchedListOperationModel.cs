@@ -21,7 +21,9 @@ internal sealed class OpView(List<OpItem> items, bool hasDraft, bool conflict)
 
     public bool Conflict { get; set; } = conflict;
 
-    public OpView Clone() => new([.. Items.Select(i => i.Copy())], HasDraft, Conflict);
+    public bool CarriedOnly { get; set; }
+
+    public OpView Clone() => new([.. Items.Select(i => i.Copy())], HasDraft, Conflict) { CarriedOnly = CarriedOnly };
 }
 
 internal abstract record OpCommand(int Actor, bool Changeset, int Locale, int BaseAgo)
@@ -82,6 +84,33 @@ internal sealed record OpResolve(int Actor, bool Changeset, int Locale, string T
     public override string Kind => "resolve-" + Take;
 }
 
+internal sealed record OpPublish(int Actor, int Locale) : OpCommand(Actor, false, Locale, 0)
+{
+    public override string Kind => "publish";
+}
+
+internal sealed record OpPublishChangeset(int Actor) : OpCommand(Actor, true, 0, 0)
+{
+    public override string Kind => "publish-changeset";
+}
+
+internal sealed record OpUnpublish(int Actor, int Locale) : OpCommand(Actor, false, Locale, 0)
+{
+    public override string Kind => "unpublish";
+}
+
+/// <summary>Gives a language an end time that has just passed, and runs the worker.</summary>
+internal sealed record OpEndLanguage(int Actor, int Locale) : OpCommand(Actor, false, Locale, 0)
+{
+    public override string Kind => "end-language";
+}
+
+/// <summary>Forks one shared-draft language into the changeset.</summary>
+internal sealed record OpForkIntoChangeset(int Actor, int Locale) : OpCommand(Actor, true, Locale, 0)
+{
+    public override string Kind => "fork-into-changeset";
+}
+
 internal sealed record OpLostText(int Locale, string Text);
 
 internal sealed class OpOutcome
@@ -116,6 +145,8 @@ internal sealed class MatchedListOperationModel
     private readonly List<int[,]> _history = [];
     private readonly OpItem[][] _base;
     private readonly OpItem[][] _version;
+    private readonly bool[] _live = [true, true, true];
+    private readonly bool[] _hasPublished = [true, true, true];
     private int _tick;
 
     public MatchedListOperationModel()
@@ -147,6 +178,15 @@ internal sealed class MatchedListOperationModel
 
     public OpView View(bool changeset, int locale) => _views[changeset ? 1 : 0, locale];
 
+    /// <summary>Whether the language is live now (not unpublished, and its end time has not passed).</summary>
+    public bool LiveAtNow(int locale) => _live[locale];
+
+    /// <summary>Whether a carried-only draft may publish this language now: it is live, or never lived yet.</summary>
+    private bool LiveForPublish(int locale) => _live[locale] || !_hasPublished[locale];
+
+    /// <summary>Whether the changeset layer has this language: a draft, or a language live in the shared layer.</summary>
+    public bool InLayer(bool changeset, int locale) => !changeset || _views[1, locale].HasDraft || _live[locale];
+
     private static IEnumerable<int> OtherLocales(int locale) =>
         Enumerable.Range(0, LanguageCount).Where(l => l != locale).OrderBy(l => Locales[l], StringComparer.Ordinal);
 
@@ -174,6 +214,21 @@ internal sealed class MatchedListOperationModel
             case OpResolve resolve:
                 RunResolve(resolve, layer, outcome);
                 break;
+            case OpPublish publish:
+                RunPublish(publish, outcome);
+                break;
+            case OpPublishChangeset publishChangeset:
+                RunPublishChangeset(publishChangeset, outcome);
+                break;
+            case OpUnpublish unpublish:
+                RunUnpublish(unpublish, outcome);
+                break;
+            case OpEndLanguage end:
+                RunEndLanguage(end, outcome);
+                break;
+            case OpForkIntoChangeset fork:
+                RunForkIntoChangeset(fork, outcome);
+                break;
             default:
                 throw new InvalidOperationException();
         }
@@ -199,15 +254,31 @@ internal sealed class MatchedListOperationModel
         var layer = command.Changeset ? 1 : 0;
         var locale = command.Locale;
         var current = View(command.Changeset, locale);
+        OpView? enteringBackup = null;
+        var lostBeforeEntering = outcome.Lost.Count;
+        if (command.Changeset && !current.HasDraft && !LiveAtNow(locale))
+        {
+            // The language exists only in the shared drafts (or was taken down): this write forks it in and aligns it
+            // with the changeset's other languages first.
+            enteringBackup = current.Clone();
+            var shared = View(false, locale);
+            current.Items = [.. shared.Items.Select(i => i.Copy())];
+            current.HasDraft = true;
+            current.Conflict = shared.Conflict;
+            current.CarriedOnly = shared.CarriedOnly;
+            AlignEntering(locale, outcome);
+        }
         var before = current.Items.Select(i => i.Copy()).ToList();
         var (after, reason) = apply(before.Select(i => i.Copy()).ToList());
         if (reason is not null)
         {
+            RestoreEntering(current, enteringBackup, outcome, lostBeforeEntering);
             outcome.Reason = reason;
             return;
         }
         if (after is null || SameItems(before, after))
         {
+            RestoreEntering(current, enteringBackup, outcome, lostBeforeEntering);
             outcome.Unchanged = true;
             return;
         }
@@ -220,18 +291,99 @@ internal sealed class MatchedListOperationModel
         Commit(layer, locale, after, tick, touched: true, clearConflict: false);
         if (StructureChanged(before, after))
         {
-            foreach (var other in OtherLocales(locale))
+            foreach (var other in OtherLocales(locale).Where(o => CanReceive(command.Changeset, o)))
             {
                 var otherBefore = View(command.Changeset, other).Items;
                 var otherAfter = Carry(before, after, otherBefore, out var lost);
                 if (!SameItems(otherBefore, otherAfter))
                 {
-                    Commit(layer, other, otherAfter, tick, touched: true, clearConflict: false);
+                    Commit(layer, other, otherAfter, tick, touched: true, clearConflict: false, carried: true);
                     outcome.OtherLocales.Add(Locales[other]);
                     foreach (var text in lost) outcome.Lost.Add(new OpLostText(other, text));
                 }
             }
         }
+    }
+
+    private static void RestoreEntering(OpView current, OpView? backup, OpOutcome outcome, int lostBefore)
+    {
+        if (backup is null)
+        {
+            return;
+        }
+        current.Items = backup.Items;
+        current.HasDraft = backup.HasDraft;
+        current.Conflict = backup.Conflict;
+        current.CarriedOnly = backup.CarriedOnly;
+        if (outcome.Lost.Count > lostBefore)
+        {
+            outcome.Lost.RemoveRange(lostBefore, outcome.Lost.Count - lostBefore);
+        }
+    }
+
+    private bool CanReceive(bool changeset, int other) => !changeset || (InLayer(true, other) && LiveAtNow(other));
+
+    private void AlignEntering(int locale, OpOutcome outcome)
+    {
+        var sources = OtherLocales(locale)
+            .Where(o => InLayer(true, o) && LiveAtNow(o))
+            .OrderBy(o => _views[1, o].HasDraft ? 0 : 1)
+            .ThenBy(o => Locales[o], StringComparer.Ordinal)
+            .ToList();
+        if (sources.Count == 0)
+        {
+            return;
+        }
+        var target = _views[1, locale];
+        var before = target.Items.Select(i => i.Copy()).ToList();
+        var aligned = AlignItems(before, _views[1, sources[0]].Items);
+        foreach (var text in LostTexts(before, aligned))
+        {
+            outcome.Lost.Add(new OpLostText(locale, text));
+        }
+        target.Items = aligned;
+    }
+
+    private static List<OpItem> AlignItems(List<OpItem> target, List<OpItem> source)
+    {
+        var byKey = target.GroupBy(i => i.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var result = new List<OpItem>();
+        foreach (var s in source)
+        {
+            if (byKey.TryGetValue(s.Key, out var t))
+            {
+                OpExtra? extra = null;
+                if (s.Extra is { } se)
+                {
+                    var note = t.Extra is { } te && te.Key == se.Key ? te.Note : null;
+                    extra = new OpExtra(se.Key, note, se.Code);
+                }
+                result.Add(new OpItem(s.Key, t.Label, s.Name) { Extra = extra });
+            }
+            else
+            {
+                result.Add(new OpItem(s.Key, null, s.Name) { Extra = s.Extra is null ? null : new OpExtra(s.Extra.Key, null, s.Extra.Code) });
+            }
+        }
+        return result;
+    }
+
+    private static List<string> LostTexts(List<OpItem> before, List<OpItem> after)
+    {
+        var lost = new List<string>();
+        foreach (var old in before)
+        {
+            var kept = after.FirstOrDefault(i => i.Key == old.Key);
+            if (!string.IsNullOrEmpty(old.Label) && kept?.Label != old.Label)
+            {
+                lost.Add(old.Label!);
+            }
+            if (old.Extra is { Note: { Length: > 0 } note } && !after.Any(i => i.Extra?.Key == old.Extra.Key && i.Extra.Note == note))
+            {
+                lost.Add(note);
+            }
+        }
+        return lost;
     }
 
     private static (List<OpItem>? After, string? Reason) ApplyWrite(List<OpItem> items, OpWrite command)
@@ -370,6 +522,7 @@ internal sealed class MatchedListOperationModel
                 baseView.Items = BaseItems(loc);
                 baseView.HasDraft = false;
                 baseView.Conflict = false;
+                baseView.CarriedOnly = false;
             }
             return;
         }
@@ -401,6 +554,7 @@ internal sealed class MatchedListOperationModel
         view.Items = result;
         view.HasDraft = resultChanged;
         view.Conflict = false;
+        view.CarriedOnly = false;
     }
 
     private void RunRestore(OpRestore command, int layer, OpOutcome outcome)
@@ -448,13 +602,13 @@ internal sealed class MatchedListOperationModel
         Commit(layer, locale, result, tick, touched: true, clearConflict: false);
         if (StructureChanged(before, result))
         {
-            foreach (var other in OtherLocales(locale))
+            foreach (var other in OtherLocales(locale).Where(o => CanReceive(command.Changeset, o)))
             {
                 var otherBefore = View(command.Changeset, other).Items;
                 var otherAfter = Carry(before, result, otherBefore, out var lost);
                 if (!SameItems(otherBefore, otherAfter))
                 {
-                    Commit(layer, other, otherAfter, tick, touched: true, clearConflict: false);
+                    Commit(layer, other, otherAfter, tick, touched: true, clearConflict: false, carried: true);
                     outcome.OtherLocales.Add(Locales[other]);
                     foreach (var text in lost) outcome.Lost.Add(new OpLostText(other, text));
                 }
@@ -497,13 +651,13 @@ internal sealed class MatchedListOperationModel
         Commit(layer, locale, after, tick, touched: true, clearConflict: true);
         if (changed && StructureChanged(before, after))
         {
-            foreach (var other in OtherLocales(locale))
+            foreach (var other in OtherLocales(locale).Where(o => CanReceive(command.Changeset, o)))
             {
                 var otherBefore = View(command.Changeset, other).Items;
                 var otherAfter = Carry(before, after, otherBefore, out var lost);
                 if (!SameItems(otherBefore, otherAfter))
                 {
-                    Commit(layer, other, otherAfter, tick, touched: true, clearConflict: false);
+                    Commit(layer, other, otherAfter, tick, touched: true, clearConflict: false, carried: true);
                     outcome.OtherLocales.Add(Locales[other]);
                     foreach (var text in lost) outcome.Lost.Add(new OpLostText(other, text));
                 }
@@ -511,17 +665,183 @@ internal sealed class MatchedListOperationModel
         }
     }
 
-    private void Commit(int layer, int locale, List<OpItem> after, int tick, bool touched, bool clearConflict)
+    /// <summary>Rule 13: applies a published language's old-to-new item difference to the shared drafts of languages left out.</summary>
+    private void ApplyPublishedDiff(int published, List<OpItem> oldItems, List<OpItem> newItems, HashSet<int> included, OpOutcome outcome)
+    {
+        if (!StructureChanged(oldItems, newItems))
+        {
+            return;
+        }
+        foreach (var other in OtherLocales(published))
+        {
+            if (included.Contains(other))
+            {
+                continue;
+            }
+            var view = _views[0, other];
+            var before = view.Items.Select(i => i.Copy()).ToList();
+            var result = Carry(oldItems, newItems, before, out var lost);
+            if (SameItems(before, result))
+            {
+                continue;
+            }
+            var hadOwnDraft = view.HasDraft && !view.CarriedOnly;
+            view.Items = result;
+            view.HasDraft = true;
+            view.CarriedOnly = !hadOwnDraft;
+            foreach (var text in lost)
+            {
+                outcome.Lost.Add(new OpLostText(other, text));
+            }
+        }
+    }
+
+    private void RunPublish(OpPublish command, OpOutcome outcome)
+    {
+        var locale = command.Locale;
+        var view = View(false, locale);
+        if (view.CarriedOnly && !LiveForPublish(locale))
+        {
+            outcome.Unchanged = true;
+            return;
+        }
+        if (view.Conflict)
+        {
+            outcome.Reason = "fieldConflict";
+            return;
+        }
+        if (!Complete(view.Items))
+        {
+            outcome.Reason = "requiredMissing";
+            return;
+        }
+        var oldItems = BaseItems(locale);
+        var newItems = view.Items.Select(i => i.Copy()).ToList();
+        if (SameItems(oldItems, newItems) && _live[locale])
+        {
+            outcome.Unchanged = true;
+            return;
+        }
+        _base[locale] = [.. newItems.Select(i => i.Copy())];
+        _live[locale] = true;
+        _hasPublished[locale] = true;
+        view.HasDraft = false;
+        view.Conflict = false;
+        view.CarriedOnly = false;
+        ApplyPublishedDiff(locale, oldItems, newItems, new HashSet<int> { locale }, outcome);
+    }
+
+    private void RunPublishChangeset(OpPublishChangeset command, OpOutcome outcome)
+    {
+        bool WillPublish(int l) => _views[1, l].HasDraft && !(_views[1, l].CarriedOnly && !LiveForPublish(l));
+        if (Enumerable.Range(0, LanguageCount).Any(l => WillPublish(l) && _views[1, l].Conflict))
+        {
+            outcome.Reason = "fieldConflict";
+            return;
+        }
+        if (Enumerable.Range(0, LanguageCount).Any(l => WillPublish(l) && !Complete(_views[1, l].Items)))
+        {
+            outcome.Reason = "requiredMissing";
+            return;
+        }
+        var included = new HashSet<int>();
+        var oldItems = new Dictionary<int, List<OpItem>>();
+        for (var locale = 0; locale < LanguageCount; locale++)
+        {
+            var view = _views[1, locale];
+            if (!view.HasDraft)
+            {
+                continue;
+            }
+            if (view.CarriedOnly && !LiveForPublish(locale))
+            {
+                // Kept in the shared drafts, aligned with what the changeset had, and left out of the publish.
+                var shared = _views[0, locale];
+                var sharedBefore = shared.Items.Select(i => i.Copy()).ToList();
+                var aligned = AlignItems(sharedBefore, view.Items);
+                foreach (var text in LostTexts(sharedBefore, aligned))
+                {
+                    outcome.Lost.Add(new OpLostText(locale, text));
+                }
+                shared.Items = aligned;
+                var hadOwnDraft = shared.HasDraft && !shared.CarriedOnly;
+                shared.HasDraft = true;
+                shared.CarriedOnly = !hadOwnDraft;
+                continue;
+            }
+            var old = BaseItems(locale);
+            var next = view.Items.Select(i => i.Copy()).ToList();
+            oldItems[locale] = old;
+            _base[locale] = [.. next.Select(i => i.Copy())];
+            _live[locale] = true;
+            _hasPublished[locale] = true;
+            included.Add(locale);
+        }
+        foreach (var locale in included)
+        {
+            ApplyPublishedDiff(locale, oldItems[locale], BaseItems(locale), included, outcome);
+        }
+        // The changeset closes; a new changeset starts from what is now published.
+        for (var locale = 0; locale < LanguageCount; locale++)
+        {
+            _views[1, locale] = new OpView(BaseItems(locale), hasDraft: false, conflict: false);
+        }
+        outcome.Unchanged = included.Count == 0;
+    }
+
+    private void RunUnpublish(OpUnpublish command, OpOutcome outcome)
+    {
+        if (!_live[command.Locale])
+        {
+            outcome.Unchanged = true;
+            return;
+        }
+        _live[command.Locale] = false;
+    }
+
+    private void RunEndLanguage(OpEndLanguage command, OpOutcome outcome)
+    {
+        if (!_live[command.Locale])
+        {
+            outcome.Unchanged = true;
+            return;
+        }
+        _live[command.Locale] = false;
+    }
+
+    private void RunForkIntoChangeset(OpForkIntoChangeset command, OpOutcome outcome)
+    {
+        var view = _views[1, command.Locale];
+        if (view.HasDraft)
+        {
+            outcome.Unchanged = true;
+            return;
+        }
+        var shared = _views[0, command.Locale];
+        view.Items = [.. shared.Items.Select(i => i.Copy())];
+        view.HasDraft = true;
+        view.Conflict = shared.Conflict;
+        view.CarriedOnly = shared.CarriedOnly;
+        AlignEntering(command.Locale, outcome);
+    }
+
+    private void Commit(int layer, int locale, List<OpItem> after, int tick, bool touched, bool clearConflict, bool carried = false)
     {
         var view = _views[layer, locale];
         var before = view.Items;
         var changed = !SameItems(before, after);
+        var hadOwnDraft = view.HasDraft && !view.CarriedOnly;
         view.Items = after;
+        view.CarriedOnly = carried ? !hadOwnDraft : false;
         if (layer == 0)
         {
             var differs = !SameItems(after, BaseItems(locale));
             view.HasDraft = differs;
             view.Conflict = clearConflict ? false : view.Conflict && differs;
+            if (!differs)
+            {
+                view.CarriedOnly = false;
+            }
         }
         else
         {
@@ -614,6 +934,8 @@ internal sealed class MatchedListOperationModel
         }
         return false;
     }
+
+    private static bool Complete(IEnumerable<OpItem> items) => items.All(i => !string.IsNullOrEmpty(i.Label));
 
     private static bool SameItems(List<OpItem> a, List<OpItem> b)
     {
