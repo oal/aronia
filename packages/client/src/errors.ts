@@ -26,7 +26,7 @@ export interface ProblemError {
   entry?: string;
   /** Publishing's field problems: the variant's locale (none for a field of the invariant part). */
   locale?: string;
-  /** A reference problem's other end: for `requiredRefNotLive`, the entry that must be live first. */
+  /** A reference problem's other end: for `requiredRefNotLive`, the entry that must be live first; for `targetLanguageMissing`, the target that must get the language. */
   target?: string;
 }
 

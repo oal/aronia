@@ -23,6 +23,14 @@
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
+  <!--
+    A test run takes eight threads (tests/xunit.runner.json), not every CPU: several agents run tests on one machine at once.
+    A generated starter under artifacts/ imports this file too, but not the props, so it has no RepoRoot.
+  -->
+  <ItemGroup Condition="'$(IsTestProject)' == 'true' and '$(RepoRoot)' != '' and $([System.Environment]::ProcessorCount) &gt; 8">
+    <None Include="$(RepoRoot)tests/xunit.runner.json" Link="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
   <!-- Package metadata shared by every packable project (IsPackable is set in the project, after the props). -->
   <PropertyGroup Condition="'$(IsPackable)' == 'true'">
     <PackageProjectUrl>https://github.com/oal/aronia</PackageProjectUrl>

@@ -27,7 +27,7 @@
   expression (`[obj.ToJson()]`; use `new JsonArray(…)`); the `AotJsonTests` find that in the compiled assemblies, and the publish does. `scripts/e2e-aot.sh` is the proof: the sample host
   published with `-p:ExampleAot=true` (`PublishAot` can't be global in this repository), checked on its own (ports 55451 and 5202,
   `ARONIA_E2E_AOT_*`), then under `e2e-mcp.sh` and `e2e-admin.sh`, which run a published host named by `ARONIA_E2E_HOST_BINARY`
-  (`ARONIA_E2E_AOT_ADMIN=0` skips the browser, as `--full` and `--all` do; the gate's nightly run has it). `Aronia.Razor` and `Aronia.EntityFrameworkCore` are left out on purpose.
+  (`ARONIA_E2E_AOT_ADMIN=0` skips the browser, as `--all` does; the gate's nightly run has it). `Aronia.Razor` and `Aronia.EntityFrameworkCore` are left out on purpose.
 - After a change to the generator (or the SDL writer it links), run `dotnet build-server
   shutdown` before building the model projects: the compiler server keeps the old generator loaded and the committed
   `aronia.graphql` files would not change.

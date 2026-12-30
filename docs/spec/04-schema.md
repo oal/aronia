@@ -367,27 +367,26 @@ tables. Dedicated taxonomy and navigation tables would be a second model to main
 
 ## Validation
 
-All three layers are in the domain core, so every surface enforces them; layers 1 and 2 are built, 3 is not
-([12](12-roadmap.md#after-v1)).
+The core enforces the first two everywhere; the third is planned ([12](12-roadmap.md#after-v1)).
 
 1. **Declarative attributes:**
    - `[MaxLength]`, `[MinLength]`, `[Range]`, `[Pattern]`, `[MaxItems]`;
    - `[Unique]` (unique per site, type and locale among live entries);
    - the tree rules (`[ChildTypes<…>]`, `[ParentTypes<…>]`, `[LeafPage]`) and `[AllowedIn<…>]` (which sites);
+   - `[RequiresTargetLanguage]` ([03](03-content-model.md#references));
    - the nullability rules above.
-2. **Type validators:** `IValidator<Article>`, registered with `cms.AddValidator<TEntry, TValidator>()` and resolved
-   from a DI scope per publish validation. A check runs synchronously in the publish's transaction, without a
-   database session, on typed live values after the core's checks: per live language, or once with
+2. **Type validators:** `IValidator<Article>`, registered with `cms.AddValidator<TEntry, TValidator>()`. A check runs
+   synchronously in the publish's transaction on typed live values after the core's checks: per live language, or once with
    `ValidationContext.Locale` null without localized fields. Cancellation stops it. Problems have a pointer (else
    `/entry`), a `LocalizedText` title, optional detail and hint, reason `checkFailed`, entry and language (none without
    variants); invariant pointers (the invariant part or an `[Invariant]` item field) have no language and later
    languages skip them once that check reported them; at most 100 per check and language. Error text is English;
-   `title` has both languages. Each error carries its detail and hint; the problem fills them from one error, or builds
-   detail from titles with several. A throw refuses internally, logged without values or exception text; a scheduled
-   changeset retries it, then fails after five attempts.
-   - Typed values omit retired fields, and what is inside them, at every level; anything unreadable is internal,
-     logged without content. Repeating a validator for the same entry type does nothing; one class registered for
-     several matching entry types runs once per concrete type, by the first registration.
+   `title` has both languages. Each error carries its detail and hint; one error fills the problem, several build detail
+   from their titles. A throw refuses internally, logged without values or exception text; a scheduled changeset
+   retries it, then fails after five attempts.
+   - Typed values omit retired fields and what is inside them at every level; anything unreadable is internal, logged
+     without content. Registering a validator twice for the same entry type does nothing; one class for several
+     matching entry types runs once per concrete type, by the first registration.
    - A check runs on direct, changeset, scheduled, plan and sync publishes and whenever publishing is validated ahead
      (`changesets.validate`, scheduling, dry runs, simulation), not on save, unpublish, end-time changes or another
      entry. Languages not made live aren't checked; no-variant types are checked once. Checks across entries need
@@ -395,13 +394,10 @@ All three layers are in the domain core, so every surface enforces them; layers 
 3. **Changeset validators:** `IChangesetValidator`, for rules that span entries ("a campaign's landing page and
    its teaser publish together").
 
-Until layer 3 is built, a rule that spans entries goes into a module operation
-([06](06-api.md#the-operation-catalog), [10](10-platform.md#modules)) that checks it and writes through the
-executor, but nothing stops other writes from skipping that operation.
+Until layer 3 is built, rules that span entries go in a module operation
+([06](06-api.md#the-operation-catalog), [10](10-platform.md#modules)); other writes can skip it.
 
-Validation problems are structured (`path`, `code`, `message`, `severity`). They are the same in the CLI, MCP, the
-API and the admin. There is no admin-authored JavaScript validation (an embedded script engine is a lasting
-DoS and security liability).
+Validation problems (`path`, `code`, `message`, `severity`) are the same in every surface. There is no admin-authored JavaScript validation: an embedded script engine is a lasting risk to security and availability.
 
 ### Editor and query metadata
 
@@ -544,20 +540,17 @@ private string? ComputeMemberTeaser() => MemberText?.Split('.')[0];
   - TS types and the query builder (`aronia codegen`);
   - the GraphQL SDL (*M9-B1*: committed as `aronia.graphql` by the build);
   - the MCP schema resources.
-- **Front ends in other repositories** don't need the C# code. `aronia schema pull` fetches the manifest from a
-  running environment, or they take it from a package or artifact. Codegen never needs a running server when the
-  manifest is at hand. Typegen that needs a live server is fragile.
+- **Front ends in other repositories** don't need the C# code: `aronia schema pull` fetches the manifest from a running
+  environment, or they take it from a package or artifact; codegen needs no running server.
 
 ### Manifest format (version 1)
 
-This is the format the generator writes today. It holds what the current content model can express (see
-[What this version supports](#what-this-version-supports)); members are added (tree rules, filterable and sortable
-flags, computed fields, presets and the rename history arrived this way) without changing the ones below. Consumers must ignore
-members they don't know. `formatVersion` changes only for an incompatible change: M2 added type kinds, field kinds
-and members (marked *M2* below) and kept version 1, because a consumer that doesn't know a kind already stops
-(codegen's `unsupportedFieldKind`, the core's `InvalidManifestException`) instead of misreading it. Kind-specific
-members appear only on the kinds they belong to, and `objects` only when the model has plain objects, so a model
-that uses none of them has the same manifest as before.
+This is the format the generator writes today. It holds what the current model can express (see
+[What this version supports](#what-this-version-supports)); members are added without changing the ones below;
+consumers ignore unknown ones. `formatVersion` changes only for an incompatible change; version 1 kept M2's added kinds
+and members; a consumer that doesn't know a kind stops (codegen's `unsupportedFieldKind`, the core's
+`InvalidManifestException`) rather than misreading it. Kind-specific members appear only on their kinds, and `objects`
+only with plain objects.
 
 ```json
 {
@@ -631,6 +624,7 @@ that uses none of them has the same manifest as before.
 | `fields[].localized` | One value per locale, kept in the locale's variant; `false` keeps it in the invariant part. `[Localized]` and `[Invariant]` override the type's default. Fields of plain objects and of component types that aren't standalone are never localized (`ARN0021`); a standalone component type's are, for its shared entries. Embedded, a component's fields belong to the part of the field that holds it. An `[Invariant]` on an item field is recorded as `matchedInvariant`, not here. |
 | `fields[].matched` | *Matched lists*, when declared (`[Matched]` on a localized `Components<T>` field): `true` makes the field a matched list ([03](03-content-model.md#components)). Written only when declared, so a model without it keeps its manifest byte for byte. Allowed on a localized `Components<T>` field of a page, entry or asset, or a localized standalone component; on a field that isn't a localized `Components<T>` field, on a type whose entries have no languages, or inside a component or plain object that is only ever embedded it is `ARN0046` |
 | `fields[].matchedInvariant` | *Matched lists*, when declared (`[Invariant]` on a field of an embedded component or a plain object in a list, or a plain object reachable from a component type): an item field that is the same in every language of its matched list. It is a member of its own because `localized: false` means the invariant part on a standalone component's field. Written only when declared, so a model without it keeps its manifest byte for byte. Outside a matched list it does nothing, and the generator warns (`ARN0047`) for a site's own component or plain object type that is not an item of any matched list anywhere in the model; a type used correctly in one matched list somewhere is not warned about when it is also used in an ordinary list. A package's own build never reports that warning, and a site never reports it about a package's type. A plain object field held only directly by an entry, page or asset, in no list and reachable from no component type, is still `ARN0021` |
+| `fields[].requiresTargetLanguage` | *References*, when declared (`[RequiresTargetLanguage]` on `Ref<T>` or `Refs<T>`): each target needs a variant in every live language ([03](03-content-model.md#references)); absent and false in older manifests; other fields are `ARN0053` |
 | `fields[].default` | The value a field has when nothing set it, in wire form (`"Welcome"`, `0`, `false`, the empty rich-text document, `[]` for lists, an array for a list with `[Default(…)]`, an object of its fields' defaults for a plain object with `= new()`), or `null` when the field has no default (required and nullable fields). `[Default(…)]` takes a value the manifest records for a compiled assembly, and a site's own types may use it too. |
 | `fields[].constraints` | Only the declared ones: `minLength`, `maxLength` (text, in characters), `min`, `max` (numbers and decimals), *M2* `pattern` (text, a .NET regular expression, except that `$` is the end of the text: .NET's own also matches before a final newline. In multiline mode (`(?m)`, or `(?m:…)` for one group) it is the end of a line. For that, a value that ends with a line break is matched against a pattern with a `$` as it is and with one more after it, and both must match, so a pattern that counts or forbids line breaks in a row may judge it wrongly; `\z` is always exact), `maxItems` (`refs`, `components` and `list`), `unique: true` (text, number, decimal, enum, slug or date fields of entry types). On a `list`, all but `maxItems` apply to each item. Enforced when a publish is validated. A pattern is matched with .NET's backtracking engine, which can take exponential time on some patterns and texts, so a match has a limit: 250 ms, then once more with 1 s, since a busy machine can pause a match that is fast. A value whose match reaches both limits is refused with a message that the check took too long, not that it doesn't match. The second tries of one pattern in one operation share about a second (never more than two); once it is spent, 250 ms a match alone decides for that pattern. A text over its `maxLength` isn't matched, so declare one beside a pattern that can be slow. |
 | `fields[].builtIn` | `true` for fields Aronia adds (the page `slug`), which have no C# property |
@@ -690,7 +684,7 @@ it is going.
   level of the document.
 - **Attributes:** `[Page]`, `[Entry]`, `[Component]` (with `Standalone`), `[Asset]`, `[Site]` and `[Fallback]`,
   `[Title]`, `[Localized]`, `[Invariant]`, `[Matched]`, `[MaxLength]`, `[MinLength]`, `[Range]`, `[Pattern]`, `[MaxItems]`,
-  `[Unique]`, `[AllowComponents<…>]` (up to six types; on component fields and rich text), `[ChildTypes<…>]` and
+  `[Unique]`, `[AllowComponents<…>]` (up to six types; on component fields and rich text), `[RequiresTargetLanguage]` (on `Ref<T>` and `Refs<T>`), `[ChildTypes<…>]` and
   `[ParentTypes<…>]` (up to four types, repeatable), `[LeafPage]`, `[AllowedIn<…>]` (sites), `[Computed]`,
   `[Singleton]` (with `Key`), `[RichText(Allow = …)]`, `[Site(…, FallbackRouting = …, FieldFallback = …)]`,
   `[RenamedFrom]` (on enum members: stored values and input with an earlier key read and save as the current key; on
@@ -759,6 +753,7 @@ applied manifest and the code's manifest.
 | `localized → invariant` | needs a `ContentMigration` | Choose which locale's value wins | Safe |
 | Turn `[Matched]` on an existing field, or an item's `[Invariant]` on a field reached from matched lists in both the applied and new model (directly or nested) | `unsupported` | None: the plan refuses the step while existing languages may have different items or values, until `entries.alignList` can bring them in line (it is not built yet); it never treats the lists as aligned. A new matched field, a component type newly allowed in a matched list, an `[Invariant]` added to a component held only by ordinary lists, and a plain object class whose only new holding field starts empty are allowed, because no stored items could differ. A matched list replaced by a new matched field is not paired with the old one, so the new field starts empty. The step's hint says to take the attribute away again or put it on a new field and move the content there; from a package it says to go back to the package's earlier version | Safe once the languages are aligned |
 | Turn `[Matched]` or an item's `[Invariant]` off | `alterField` | None: stored lists and values stay as they are, and each language's list or value becomes independent | Safe |
+| Add or remove `[RequiresTargetLanguage]` | `alterField` | None: stores nothing; live entries stay, and the next publish checks every live language | Safe |
 | Retire a field (`[Retired]`) | `retire` | The data stays, and holds nothing back (but for a text its index can't hold, [below](#retired-fields-that-are-still-needed)): a value that breaks a rule of the field, or of a field inside it (a constraint, a missing required value, `[Unique]`, a type, target, node or mark it doesn't allow), is published as before, and a reference in it needs no live target, also where a field inside it is required, from when the step is applied (the generated types don't change, so such a required reference can read as `null` where its type isn't nullable). The exception is a shared component in it, which is part of the entry and is always required: it can't be unpublished or deleted while the entry is published. The field is read-only and still served, marked deprecated: at any depth (inside a plain object, a list of them or a component), whether a write names its path or a whole value around it. Writing back the value it has is accepted, a whole value written without it keeps it, and copies and synced new entries leave it out. When new content still needs the field, the step says so ([below](#retired-fields-that-are-still-needed)). | Safe until pruned |
 | Retire a type (`[Retired]`) | `retire` | No new entries. Refused while live entries exist (unpublish them, or delete them with a migration, first). When pages of another type still need the type, the step says so ([below](#retired-fields-that-are-still-needed)). | Safe until pruned |
 | Remove a field or type from the code | `prune` | Removes the field's values from drafts and documents (versions keep their history, and reads and writes drop the pruned key) and its reference-index rows; a type needs no active entries. A component type's or plain object type's field goes from every embedded instance too. When a field names more than one of the removed ones with `[RenamedFrom]`, it takes the first one's values and the others are pruned. Not destructive when nothing is stored, nested values and earlier keys (of the field and of the fields that hold it) included. A field added later under the same key starts empty. A property renamed without `[RenamedFrom]` plans as an `addField` and this `prune`; when exactly one field added to the type has the removed field's definition apart from its key, and no other removed field has it, the step's description names that field and the `[RenamedFrom]` that would keep the values (a hint only: the plan stays an add and a prune). | Breaking |
@@ -1208,7 +1203,8 @@ The generator reports model errors at compile time. Examples:
 | `ARN0049` | *Content packages*, a warning: a package with `Labels.*.resx` files doesn't set `<AroniaContentPackage>true</AroniaContentPackage>` in its project, so its labels aren't packed; add the property to the package's project |
 | `ARN0050` | A `new` field hides a base field's `[Visibility]`, `[RequiresPermission<…>]` or `[PersonalData]` without repeating it (a warning): repeat the attribute, with the same or another value, or add `ARN0050` to `NoWarn` in the model project if losing the rule is meant |
 | `ARN0051` | A derived declaration that isn't a field hides or overrides a base field (a get-only `override`, a `new`, or a non-public or `static new` declaration): a field must be a public property with a getter and an init or set accessor, and the field isn't dropped |
-| `ARN0052` | A site type's constructor assigns a stored field, its own or an inherited one, with a value other than the field's manifest default (a warning): includes a base record's constructor in the same compilation and base arguments passed to positional primary-constructor fields; a required field has no default, and an assignment that can't be told apart from the default of a list or plain object doesn't warn; add `ARN0052` to `NoWarn` in the model project if a constructor value is meant. Packages keep the constructor rule of `ARN0044` |
+| `ARN0052` | A site type's constructor assigns a stored field, its own or an inherited one, with a value other than the field's manifest default, or through an accessor that doesn't store it unchanged (a warning): includes a base record's constructor in the same compilation and base arguments passed to positional primary-constructor fields; a required field has no default, and an assignment that can't be told apart from the default of a list or plain object doesn't warn; add `ARN0052` to `NoWarn` in the model project if a constructor value is meant. Packages keep the constructor rule of `ARN0044` |
+| `ARN0053` | `[RequiresTargetLanguage]` on a field that isn't a `Ref<T>` or `Refs<T>` |
 
 `ARN0034` and `ARN0035` come with `Aronia.Razor`, not `Aronia.Abstractions`: they run in the site's project, not the model's, and
 see the classes Razor generates ([07](07-frontend.md#templates-and-component-views)). `ARN0038` comes with `Aronia.Abstractions`

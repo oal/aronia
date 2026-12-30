@@ -874,6 +874,7 @@ public sealed class CompleteModelGeneratorTests
         ["MultiLine"] = ("ARN0030", "[Computed, MultiLine] public string? N => null;"),
         ["Format"] = ("ARN0030", "[Computed, Format(\"email\")] public string? N => null;"),
         ["Stega"] = ("ARN0033", "[Computed, Stega(false)] public string? N => null;"),
+        ["RequiresTargetLanguage"] = ("ARN0053", "[Computed, RequiresTargetLanguage] public string? N => null;"),
         ["Default"] = ("ARN0025", "[Computed, Default(true)] public bool N => false;"),
     };
 

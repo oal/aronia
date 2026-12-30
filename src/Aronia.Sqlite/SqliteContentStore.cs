@@ -384,6 +384,32 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             r => new EntryHead(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetString(3), r.GetUuid(4)),
             ct, Sql.UuidArray(ids)).ConfigureAwait(false)).ToDictionary(h => h.Id);
 
+    public async ValueTask<IReadOnlyDictionary<Guid, EntryVariantsRow>> GetEntryVariantsAsync(IReadOnlyCollection<Guid> ids, Guid? layer, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return new Dictionary<Guid, EntryVariantsRow>();
+        }
+        var rows = await ListAsync(
+            """
+            SELECT e.id, e.type, e.site_id, e.created_in,
+                   coalesce((SELECT group_concat(DISTINCT v.locale)
+                             FROM (
+                                 SELECT DISTINCT p.locale FROM parts p
+                                 WHERE p.entry_id = e.id AND p.locale <> '' AND p.published_version_id IS NOT NULL
+                                 UNION
+                                 SELECT d.locale FROM drafts d
+                                 WHERE d.entry_id = e.id AND d.locale <> '' AND (d.changeset_id IS NULL OR d.changeset_id = $2)
+                             ) v), '')
+            FROM entries e
+            WHERE e.id IN (SELECT value FROM json_each($1)) AND e.lifecycle = 'active'
+            """,
+            r => new EntryVariantsRow(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetUuid(3),
+                r.GetText(4) is { Length: > 0 } locales ? [.. locales.Split(',', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal)] : []),
+            ct, Sql.UuidArray(ids), Sql.Uuid(layer)).ConfigureAwait(false);
+        return rows.ToDictionary(r => r.EntryId);
+    }
+
     public async ValueTask InsertEntryAsync(EntryRow entry, CancellationToken ct)
     {
         _createdEntries.Add(entry.Id);
@@ -787,7 +813,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     internal static string ListChangesetsSql(ChangesetListFilter? filter, bool byPublishAt) =>
             $"SELECT {ChangesetColumns} FROM changesets c WHERE ($1 IS NULL OR state IN (SELECT value FROM json_each($1))) AND ($2 IS NULL OR kind = $2) " +
             (byPublishAt
-                ? "AND publish_at IS NOT NULL AND ($4 IS NULL OR (publish_at, id) > ($4, $5)) "
+                ? "AND state IN ('scheduled', 'failed') AND publish_at IS NOT NULL AND ($4 IS NULL OR (publish_at, id) > ($4, $5)) "
                 : "AND ($4 IS NULL OR (updated_at, id) < ($4, $5)) ") +
             "AND ($6 IS NULL OR owner ->> 'id' = $6) " +
             "AND ($7 IS NULL OR EXISTS (SELECT 1 FROM changeset_authors a WHERE a.changeset_id = c.id AND a.actor_id = $7)) " +
@@ -1996,8 +2022,14 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         var layers = await ListAsync(
             $"SELECT entry_id, locale, max(number) FROM versions WHERE entry_id {entries} AND kind = 'published' AND changeset_id IS $2 GROUP BY entry_id, locale",
             r => (r.GetGuid(0), r.GetString(1), r.GetInt32(2)), ct, IdsAndLayer()).ConfigureAwait(false);
-        var placed = await ListAsync($"SELECT {PlacementColumns} FROM placements WHERE entry_id {entries}", MapPlacement, ct,
-            Sql.UuidArray(ids.Concat(placements).Distinct())).ConfigureAwait(false);
+        var placed = await ListAsync(
+            $"""
+             WITH RECURSIVE up(id) AS (
+                 SELECT value FROM json_each($2)
+                 UNION
+                 SELECT p.parent_id FROM up JOIN placements p ON p.entry_id = up.id WHERE p.parent_id IS NOT NULL)
+             SELECT {PlacementColumns} FROM placements WHERE entry_id IN (SELECT value FROM json_each($1) UNION SELECT id FROM up)
+             """, MapPlacement, ct, Sql.UuidArray(ids), Sql.UuidArray(placements)).ConfigureAwait(false);
         var keys = await GetSiblingKeysAsync(some, ids.Count > 0 ? siblings : [], ct).ConfigureAwait(false);
         return new PublishInputs(revisions.ToDictionary(r => r.Item1, r => r.Item2), drafts.ToLookup(d => d.EntryId), stubs.ToLookup(s => s.Entry, s => s.Stub), routes,
             referrers.ToLookup(r => r.ToEntryId), last.ToDictionary(v => (v.Item1, v.Item2), v => v.Item3), checkpoints.ToDictionary(v => (v.EntryId, v.Locale)),

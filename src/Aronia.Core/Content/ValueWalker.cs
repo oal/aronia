@@ -36,7 +36,11 @@ public sealed record ComponentSite(JsonObject Item, FieldSchema Field, string Po
 /// A reference found in a value tree. <see cref="Required"/> as the field it is in, and never inside a retired field: like the field's
 /// own reference, it can't be pointed elsewhere. A shared component always is.
 /// </summary>
-public sealed record ReferenceOccurrence(Guid Target, string? TargetType, string Path, string Pointer, ReferenceKind Kind, bool Required);
+public sealed record ReferenceOccurrence(Guid Target, string? TargetType, string Path, string Pointer, ReferenceKind Kind, bool Required)
+{
+    /// <summary>Whether the field holding the reference is marked <c>[RequiresTargetLanguage]</c>.</summary>
+    public bool RequiresTargetLanguage { get; init; }
+}
 
 /// <summary>
 /// Schema-driven traversal of field values: every field, including those inside components and plain objects. A
@@ -255,14 +259,20 @@ public static class ValueWalker
         {
             case FieldKind.Ref or FieldKind.Asset when Target(site.Value) is { } target:
                 yield return new ReferenceOccurrence(target.Id, target.Type, site.Path, site.Pointer,
-                    field.Kind == FieldKind.Asset ? ReferenceKind.Asset : ReferenceKind.Ref, site.Required);
+                    field.Kind == FieldKind.Asset ? ReferenceKind.Asset : ReferenceKind.Ref, site.Required)
+                {
+                    RequiresTargetLanguage = field.RequiresTargetLanguage && !site.Retired,
+                };
                 break;
             case FieldKind.Refs when site.Value is JsonArray items:
                 for (var i = 0; i < items.Count; i++)
                 {
                     if (Target(items[i]) is { } item)
                     {
-                        yield return new ReferenceOccurrence(item.Id, item.Type, site.Path, $"{site.Pointer}/{i}", ReferenceKind.Ref, site.Required);
+                        yield return new ReferenceOccurrence(item.Id, item.Type, site.Path, $"{site.Pointer}/{i}", ReferenceKind.Ref, site.Required)
+                        {
+                            RequiresTargetLanguage = field.RequiresTargetLanguage && !site.Retired,
+                        };
                     }
                 }
                 break;

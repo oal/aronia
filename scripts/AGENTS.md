@@ -6,33 +6,33 @@
     request which tests ran. Never run `scripts/gate.sh`, a whole suite by hand or every E2E script. A change to one flow runs that flow
     (`E2E_ONLY=… scripts/e2e-admin.sh`).
   - **A review** relies on those tests and runs only its own probing tests.
-  - **The quick check** (`scripts/gate.sh`: build, unit tests, the suites on SQLite, `pnpm test`, by the changed paths) is the coordinator's, for a batch that was fixed.
-  - **Approved branches: one full gate together.** Whoever coordinates (never an implementer or a reviewer) merges the approved branches, 4–8 if there are
-    as many, on `origin/main` into `gate/<name>` and runs `scripts/gate.sh --full` there: every suite on both storages, the timing tests one at a time, and the E2E
-    scripts of the changed paths, side by side. The script refuses `--full`, `--all` and `--nightly` on any other branch than `main`, `gate/*` and `release/*`, and lets one run at
+  - **Approved branches: one gate together.** Whoever coordinates (never an implementer or a reviewer) merges the approved branches, 4–8 if there are
+    as many, on `origin/main` into `gate/<name>` and runs `scripts/gate.sh` there: the suites on both storages, `pnpm test`, the generated-file checks, and the E2E
+    scripts of the changed paths, side by side. The script refuses any other branch than `main`, `gate/*` and `release/*`, and lets one run at
     a time in this clone. A batch of one is fine when nothing else is approved or it can't wait; that is the coordinator's
-    choice, after the review. An implementer never renames a branch to `gate/…` to run a full gate on it.
-  - **When the batch fails:** find the branch it comes from. Fix it in the batch if it's small, else take that branch out. Then run the quick check and the steps that
-    failed (`--only a,b`), with those the fix can have changed; not everything again. A batch is ready to merge when each step of its full gate has passed.
-  - Nothing goes to `main` before its batch's full gate. The last line names what a gate left out (`PASSED (left to nightly: …)`): say so in the pull request. A new E2E script,
-    `src/` or `packages/` folder gets a row in `scripts/gate-lib.mjs`; a path no row knows runs every E2E script in the full gate.
-  - `scripts/gate.sh --nightly` runs every step on `main`, with longer property runs and the load, upgrade and crash scripts (not `large.sh`, `security.sh`,
+    choice, after the review. An implementer never renames a branch to `gate/…` to run a gate on it.
+  - **When the batch fails:** find the branch it comes from. Fix it in the batch if it's small, else take that branch out. Then run the steps that
+    failed (`--only a,b`), with those the fix can have changed; not everything again. A batch is ready to merge when each step of its gate has passed.
+  - **Nightly's steps** (`NIGHTLY_STEPS` in `scripts/gate-lib.mjs`: the starters, EF Core, AOT, packaging, the property suite on Postgres, the demonstration's
+    screenshots, and the timing tests, which wait for a release) run in a batch only when a path row names them, for a change to what they test. A failed nightly is fixed before the next batch merges.
+  - Nothing goes to `main` before its batch's gate. The last line names what a gate left out, and what runs it (`PASSED (left to nightly: …; left to a release: …)`): say so in the pull request. A new E2E script,
+    `src/` or `packages/` folder gets a row in `scripts/gate-lib.mjs`; a path no row knows runs everything but nightly's steps.
+  - `scripts/gate.sh --nightly` runs every step, with longer property runs and the load, upgrade and crash scripts (not `large.sh`, `security.sh`,
     `sqlite.sh` or `rehearsal.sh`). A release needs `--all` and benchy.
   - **E2E scripts run side by side in a gate**, so they share nothing they write. The gate sets `ARONIA_E2E_PREBUILT=1`: the script then skips the builds the
     gate has done and writes only under its own `artifacts/` folders (a publish goes to `artifacts/e2e-build/<name>`). `scripts/prebuilt.sh` holds the contract;
     by hand, without the variable, a script builds for itself. A new or changed script follows it: one that doesn't read the variable runs alone.
     A step that needs what only one can use takes a `nameLocks` entry in its row (`e2eRow` in `scripts/gate-lib.mjs`). `e2e-aot`'s admin browser run is nightly
     only, so a release's `--all` goes without it on purpose; `scripts/e2e-aot.sh` by hand runs it too.
-  - **Never write a gate script or a lock of your own.** If someone stopped your full gate, ask whoever coordinates before you start another. The queue is what keeps the worktrees of this clone from
+  - **Never write a gate script or a lock of your own.** If someone stopped your gate, ask whoever coordinates before you start another. The queue is what keeps the worktrees of this clone from
     overloading the machine.
-  - **A test with a tight time bound is a timing test**: `[Trait("Timing", "true")]`, or `[timing]` first in a Vitest name. The full gate runs those one at a time, outside the suites, since a
+  - **A test with a tight time bound is a timing test**: `[Trait("Timing", "true")]`, or `[timing]` first in a Vitest name. A release's `--all` runs those one at a time, outside the suites, since a
     busy machine fails them for nothing. Prefer counting (statements, steps, allocations) to measuring time, and give a time that only stops a hang 15 seconds or more.
   - A test the gate calls flaky (it failed, then passed three times alone) gets an issue.
-- CI (`.github/workflows/ci.yml`, with `ContinuousIntegrationBuild=true`) has two jobs. The first runs the gate script's tests, a locked restore, build and test, checks that
-  the OpenAPI document, the CLI reference and the sample's skill are current, publishes the CLI with native AOT, checks the types (`aronia codegen --check` in `samples/`), then runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
-  `build-storybook`, the admin demonstration's screenshots, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`,
-  `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`). The second runs the suites, `e2e-sqlite.sh`, the Razor starter and `e2e-efcore.sh` on SQLite.
-  The workflow runs only when started by hand (`workflow_dispatch`; Actions minutes are limited).
+- **Nightly runs on GitHub** (`.github/workflows/ci.yml`, 01:30 UTC on `main`), in jobs side by side: `scripts/gate.sh --nightly --only <steps>` for each of `NIGHTLY_JOBS` in
+  `scripts/gate-lib.mjs`, where a new step gets its job. The timing tests and `stress-load` need a quiet machine of a known speed, so they stay out (`NOT_ON_ACTIONS`): a release's
+  `--all` runs the first, `--nightly` by hand both. Before a batch merges, look at the last one: `gh run list --workflow ci.yml --event schedule --limit 1`. By hand, say after a
+  fix: `gh workflow run CI --ref <branch> -f jobs=admin-1,blog` (the run's name has the jobs).
 - **`scripts/coverage.sh` lists the .NET code no test runs**: the suites on both storages under `dotnet-coverage`, in the gate's queue, into
   `artifacts/coverage/report.md` (`--html` adds pages, about 600 MB). It is for finding gaps, by hand and never part of a gate or a target. `--area src/Aronia.Core/Query` prints every gap
   under a path from the last run. A gap is a question: test a behaviour that would break unnoticed, delete code nothing needs, or leave it.
@@ -42,7 +42,7 @@
   `GET /resolve?url=` by the site's origin, an alias's redirect and `GET /sites`. It seeds the site with `aronia login` and `aronia seed` in its own `ARONIA_CONFIG_DIR`. It runs Postgres in Podman, the sample host, content over HTTP, codegen,
   the built front end over HTTP, and a C# model change flowing into the TS types. It stops and removes everything it
   starts (only by PID, in a uniquely named container; `ARONIA_E2E_*` variables override ports and the name) and
-  changes no tracked file. The batch's full gate runs it; run it by itself on a branch only for a change to the path from the model to the page.
+  changes no tracked file. The batch's gate runs it; run it by itself on a branch only for a change to the path from the model to the page.
 - `scripts/e2e-m1.sh`'s GraphQL step (M9) starts a second sample host in `Production` over the same database
   (`ARONIA_E2E_PROD_PORT`, default 5186) and a second front end against it (`ARONIA_E2E_PROD_WEB_PORT`, 3186): the
   article page's GraphQL author card renders there only through the registered trusted document. The front ends run
@@ -108,7 +108,8 @@
 - The template E2E's parts: `ARONIA_E2E_TPL_ONLY` is `tanstack` (with the dotted name and the skills), `astro`, `razor`,
   `package`, `blog-razor`, `blog-tanstack`, `blog-astro`, `blog-none` or `blog` (the four). Parts run at the same time as each other and as
   the EF Core runs, each with its own work folder (`artifacts/e2e-template-parts/<part>`), ports (blocks of 10 from 6180 and
-  15180, 100 higher on SQLite), volumes and containers. `PARTS` in the script is the table: a `pass_*` function, or a front end
+  15180, 100 higher on SQLite), volumes and containers; two runs of the same part on the same database wait for each other on a per-part `flock`
+  (`ARONIA_E2E_TPL_LOCK_DIR`). `PARTS` in the script is the table: a `pass_*` function, or a front end
   of the template's, that is in no part fails the script.
 - `scripts/e2e-efcore.sh` is the EF Core bridge's proof, on Postgres and, with `ARONIA_E2E_STORAGE=sqlite`, on SQLite
   (`artifacts/e2e-efcore-sqlite`, no container, port 5261 by `ARONIA_E2E_EF_SQLITE_CMS_PORT`; the app differs only in

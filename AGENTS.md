@@ -81,6 +81,7 @@ Each of these has several implementations on purpose, held together by shared ca
 |---|---|---|
 | An entry's title | `titles` | core, admin |
 | Slugs | `slugs` | core, admin |
+| UI language | `languages` | core, admin |
 | Visibility group names | `visibility` | core, `client` |
 | Safe links | `links` | core, `richtext` |
 | Markdown | `richtext/markdown` | core, `richtext` |
@@ -119,9 +120,9 @@ Each of these has several implementations on purpose, held together by shared ca
 - **Before its review, a branch runs no gate:** the solution builds, the tests of what it changed pass, and the pull request says which ran. Never run
   `scripts/gate.sh`, a whole suite by hand or every E2E script for it. A change to one flow runs that flow (`E2E_ONLY=… scripts/e2e-admin.sh`).
 - **A review** relies on those tests and runs only its own probing tests.
-- **Approved branches** get one full gate together, in `gate/<name>`, run by whoever coordinates, never by an implementer or a reviewer. Nothing goes to
+- **Approved branches** get one gate together, in `gate/<name>`, run by whoever coordinates, never by an implementer or a reviewer. Nothing goes to
   `main` before it.
-- **Never write a gate script or a lock of your own**, and never rename a branch to `gate/…` to get a full gate on it.
+- **Never write a gate script or a lock of your own**, and never rename a branch to `gate/…` to get a gate on it.
 
 ## Pull requests
 

@@ -384,6 +384,12 @@ public sealed record BreadcrumbRow(Guid EntryId, string Type, string? Title, str
 public sealed record EntryHead(Guid Id, string Type, string? SiteId, string Lifecycle, Guid? CreatedIn = null);
 
 /// <summary>
+/// An active entry's type and the locale variants it has in a layer (<see cref="IContentStore.GetEntryVariantsAsync"/>):
+/// a published variant, a shared draft, or a draft in that changeset (none for the shared layer).
+/// </summary>
+public sealed record EntryVariantsRow(Guid EntryId, string Type, string? SiteId, Guid? CreatedIn, IReadOnlyList<string> Locales);
+
+/// <summary>
 /// A row of the reference index: one reference from a version (<see cref="FromVersionId"/>) or from a draft (the
 /// draft's entry, locale and changeset) to an entry, with its field path. <see cref="Required"/> is as the model had it when the row
 /// was written: a rule goes by <see cref="Aronia.Operations.Entries.RequiredReferences"/>.
@@ -774,7 +780,7 @@ public sealed record EntryInputs(EntryRow Entry, IReadOnlyList<PartRow> Parts, I
 /// (<see cref="IContentStore.GetPublishInputsAsync"/>): each entry's revision, drafts in every layer, document stubs,
 /// routes (canonical and fallback), and the published references to it with each referrer's site; per part, the last
 /// version number, the publishing layer's latest checkpoint and the number of the layer's last publish; the placements
-/// of the entries and of their parents; and the sort keys of the siblings outside the publish that placing its tree pages
+/// of the entries, of their parents and of every page above those; and the sort keys of the siblings outside the publish that placing its tree pages
 /// asks about (<see cref="Aronia.Content.SiblingProbe"/>). Parts are keyed <c>(entry, locale)</c> with <c>""</c> for the invariant part.
 /// </summary>
 public sealed record PublishInputs(

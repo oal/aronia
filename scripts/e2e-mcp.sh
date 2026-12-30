@@ -125,7 +125,9 @@ aronia() { (cd "$WORK" && env ARONIA_CONFIG_DIR="$WORK/cli-config" ARONIA_AGENT=
 aronia login --env "$CMS" --browser --no-browser --timeout 60 --json >"$WORK/login.json" 2>"$WORK/login.err" &
 LOGIN_PID=$!
 AUTHORIZE=""
-for _ in $(seq 1 120); do AUTHORIZE="$(grep -o "$CMS/oauth/authorize?[^ ]*" "$WORK/login.err" | head -1 || true)"; [[ -n "$AUTHORIZE" ]] && break; sleep 0.5; done
+# Whole lines only (read fails on one without its line break): the CLI may be in the middle of writing the URL.
+whole_lines() { local line; while IFS= read -r line; do printf '%s\n' "$line"; done <"$1"; }
+for _ in $(seq 1 120); do AUTHORIZE="$(whole_lines "$WORK/login.err" | grep -o "$CMS/oauth/authorize?[^ ]*" | head -1 || true)"; [[ -n "$AUTHORIZE" ]] && break; sleep 0.5; done
 [[ -n "$AUTHORIZE" ]] || { cat "$WORK/login.err" >&2; fail "aronia login printed no authorization URL"; }
 [[ "$AUTHORIZE" == *"client_id=$(node -e 'console.log(encodeURIComponent(process.argv[1]))' "$CMS/oauth/clients/aronia-cli")"* && "$AUTHORIZE" == *"code_challenge_method=S256"* ]] \
   || fail "the authorization URL isn't the first-party CLI client's with PKCE: $AUTHORIZE"

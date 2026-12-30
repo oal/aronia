@@ -478,6 +478,8 @@ const ADDED = [
   { url: /^\/entries\//, path: /^\/body\/sys\/effectiveVisibility$/, is: same([]), why: 'the visibility an entry gets from the tree: nothing asked' },
   { url: /^\/entries\//, path: /^\/body\/sys\/visibilityChanged$/, is: same(false), why: 'whether a draft changes the visibility' },
   { url: /^\/changesets\/[^/]+\/diff$/, path: /^\/body\/entries\/\d+\/visibility$/, is: same(null), why: "the change to an entry's visibility" },
+  { url: /^\/entries\//, path: /^\/body\/sys\/publishUntil(Changed|Entry|Failed|Locale)?$/, is: same(null), why: "an entry's end time: none set" },
+  { url: /^\/changesets\/[^/]+\/diff$/, path: /^\/body\/entries\/\d+\/publishUntil$/, is: same(null), why: "the change to an entry's end time" },
   { url: /^\/changesets\/[^/]+$/, path: /^\/body\/sites$/, is: same(['main']), why: 'the sites a changeset changes' },
   { url: /^\/changesets\/[^/]+$/, path: /^\/body\/mayRename$/, is: same(null), why: 'whether someone limited to some sites may rename the changeset: not asked for anyone else' },
 ];

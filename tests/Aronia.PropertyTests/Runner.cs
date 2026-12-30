@@ -433,6 +433,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         PublishChangeset p => p.Slot,
         AbandonChangeset a => a.Slot,
         Schedule s => s.Slot,
+        UpdateScheduled s => s.Slot,
         SetPublishUntil s => s.Slot,
         SetTarget s => s.Slot,
         Unschedule u => u.Slot,
@@ -518,6 +519,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             RestoreIn r => (HttpMethod.Post, $"entries/{entries[r.Entry]}/restore", new JsonObject { ["changeset"] = changesets[r.Slot].ToString() }),
             Schedule s => (HttpMethod.Post, $"changesets/{changesets[s.Slot]}/schedule",
                 new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).AddSeconds(Interlocked.Increment(ref _scheduled)).ToString("O") }),
+            UpdateScheduled u => (HttpMethod.Post, $"changesets/{changesets[u.Slot]}/update-scheduled", UpdateScheduledBody(entries, u)),
             Unschedule u => (HttpMethod.Post, $"changesets/{changesets[u.Slot]}/unschedule", null),
             RequestReview r => (HttpMethod.Post, $"changesets/{changesets[r.Slot]}/request-review", null),
             Discard d => (HttpMethod.Post, $"entries/{entries[d.Entry]}/drafts/discard", Target(d.Slot, DiscardBody(d))),
@@ -570,6 +572,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 return model.RestoreIn(r.Slot, r.Entry);
             case Schedule s:
                 return model.Schedule(s.Slot);
+            case UpdateScheduled u:
+                return model.UpdateScheduled(u.Slot, u.Entry < 0 ? null : u.Entry, u.Locales).Reason;
             case Unschedule u:
                 return model.Unschedule(u.Slot);
             case ResolveAll r:
@@ -856,6 +860,22 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 // Strictly later than every changeset scheduled before, so the due order is the scheduling order.
                 var at = host.Clock.GetUtcNow().AddHours(1).AddSeconds(++_scheduled);
                 await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[s.Slot]}/schedule", new JsonObject { ["publishAt"] = at.ToString("O") }, model.Schedule(s.Slot));
+                break;
+            }
+            case UpdateScheduled u:
+            {
+                var body = UpdateScheduledBody(entries, u);
+                NoteModel.UpdateScheduledOutcome? outcome = null;
+                var reason = model.Write(m =>
+                {
+                    outcome = m.UpdateScheduled(u.Slot, u.Entry < 0 ? null : u.Entry, u.Locales);
+                    return outcome.Reason;
+                }, out var leased);
+                var answer = await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[u.Slot]}/update-scheduled", body, reason, leased);
+                if (answer is not null && outcome is not null)
+                {
+                    CheckUpdateScheduled(answer, outcome, entries);
+                }
                 break;
             }
             case ScheduleMoment s:
@@ -1351,6 +1371,53 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             throw new PropertyFailure($"{method} {path} returned {(int)response.StatusCode} {problem?["reason"]}; the model says {reason}: {text}");
         }
         return null;
+    }
+
+    private static JsonObject? UpdateScheduledBody(Guid[] entries, UpdateScheduled u)
+    {
+        if (u.Entry < 0 && u.Locales is null)
+        {
+            return null;
+        }
+        var body = new JsonObject();
+        if (u.Entry >= 0)
+        {
+            body["entries"] = new JsonArray(entries[u.Entry].ToString());
+        }
+        if (u.Locales is not null)
+        {
+            body["locales"] = new JsonArray([.. u.Locales.Select(l => (JsonNode)l)]);
+        }
+        return body;
+    }
+
+    private static void CheckUpdateScheduled(JsonObject answer, NoteModel.UpdateScheduledOutcome outcome, Guid[] entries)
+    {
+        var actual = answer["taken"] as JsonArray ?? [];
+        if (actual.Count != outcome.Taken.Count)
+        {
+            throw new PropertyFailure($"updateScheduled answered taken {actual.ToJsonString()}; the model says {outcome.Taken.Count} entries.");
+        }
+        foreach (var expected in outcome.Taken)
+        {
+            var entry = entries[expected.Entry].ToString();
+            var locale = expected.Part == 0 ? null : NoteModel.PartLocales[expected.Part];
+            var item = actual.OfType<JsonObject>().FirstOrDefault(o => (string?)o["entry"] == entry && (string?)o["locale"] == locale);
+            if (item is null)
+            {
+                throw new PropertyFailure($"updateScheduled answered taken {actual.ToJsonString()}; the model says entry {expected.Entry} {locale ?? "invariant"}.");
+            }
+            var fields = item["fields"]!.AsArray().Select(f => (string?)f).ToList();
+            if (!fields.SequenceEqual(expected.Fields))
+            {
+                throw new PropertyFailure($"updateScheduled answered fields {string.Join(",", fields)} for entry {expected.Entry} {locale ?? "invariant"}; the model says {string.Join(",", expected.Fields)}.");
+            }
+            var replaced = item["replaced"]!.AsArray().Select(f => (string?)f).ToList();
+            if (!replaced.SequenceEqual(expected.Replaced))
+            {
+                throw new PropertyFailure($"updateScheduled answered replaced {string.Join(",", replaced)} for entry {expected.Entry} {locale ?? "invariant"}; the model says {string.Join(",", expected.Replaced)}.");
+            }
+        }
     }
 
     private async Task<Guid> NewChangesetAsync()

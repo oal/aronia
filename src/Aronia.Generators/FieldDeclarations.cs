@@ -280,6 +280,82 @@ internal static class FieldDeclarations
         return GetterKind.Other;
     }
 
+    /// <summary>
+    /// Whether assigning a property gives it that value: its <c>init</c> or <c>set</c> has no body, or only assigns
+    /// <c>value</c> (or <c>value ?? throw …</c>) to what the getter reads, or to a <c>base.X</c> of which the same holds. A
+    /// property without source counts as one that does.
+    /// </summary>
+    public static bool StoresAssignedValue(IPropertySymbol property, Compilation compilation)
+    {
+        for (var current = property; current is not null; current = current.OverriddenProperty)
+        {
+            var syntax = SourceOf(current, compilation).Syntax;
+            var setter = syntax?.AccessorList?.Accessors.FirstOrDefault(a => a.Keyword.IsKind(SyntaxKind.InitKeyword) || a.Keyword.IsKind(SyntaxKind.SetKeyword));
+            if (setter is null or { Body: null, ExpressionBody: null })
+            {
+                return true;
+            }
+            if (OnlyExpression(setter) is not AssignmentExpressionSyntax assignment || !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression)
+                || AssignedValue(assignment.Right) is not IdentifierNameSyntax { Identifier.ValueText: "value" })
+            {
+                return false;
+            }
+            var written = Unwrap(assignment.Left);
+            if (written is MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax } above && above.Name.Identifier.ValueText == current.Name)
+            {
+                continue;
+            }
+            // An override may have no getter of its own; what it reads then isn't what is written here.
+            var getter = syntax!.AccessorList!.Accessors.FirstOrDefault(a => a.Keyword.IsKind(SyntaxKind.GetKeyword));
+            var read = getter is null ? null : OnlyExpression(getter);
+            return written is FieldExpressionSyntax
+                ? read is FieldExpressionSyntax || getter is { Body: null, ExpressionBody: null }
+                : read is not null && MemberName(read) is { } name && name == MemberName(written);
+        }
+        return true;
+    }
+
+    /// <summary>What an assignment stores when it stores anything: <c>x</c> in <c>x ?? throw …</c>.</summary>
+    private static ExpressionSyntax AssignedValue(ExpressionSyntax expression) =>
+        Unwrap(expression) is BinaryExpressionSyntax { Right: ThrowExpressionSyntax } guarded && guarded.IsKind(SyntaxKind.CoalesceExpression)
+            ? Unwrap(guarded.Left)
+            : Unwrap(expression);
+
+    /// <summary>The one expression an accessor's body is, if it is one.</summary>
+    private static ExpressionSyntax? OnlyExpression(AccessorDeclarationSyntax accessor)
+    {
+        var statement = accessor.Body is { Statements.Count: 1 } body ? body.Statements[0] : null;
+        var expression = accessor.ExpressionBody?.Expression ?? (statement as ExpressionStatementSyntax)?.Expression ?? (statement as ReturnStatementSyntax)?.Expression;
+        return expression is null ? null : Unwrap(expression);
+    }
+
+    /// <summary>The name in <c>name</c> or <c>this.name</c>.</summary>
+    private static string? MemberName(ExpressionSyntax expression) => expression switch
+    {
+        IdentifierNameSyntax name => name.Identifier.ValueText,
+        MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax, Name: var name } => name.Identifier.ValueText,
+        _ => null,
+    };
+
+    /// <summary>An expression without its parentheses and <c>!</c>.</summary>
+    private static ExpressionSyntax Unwrap(ExpressionSyntax expression)
+    {
+        while (true)
+        {
+            switch (expression)
+            {
+                case ParenthesizedExpressionSyntax parenthesized:
+                    expression = parenthesized.Expression;
+                    break;
+                case PostfixUnaryExpressionSyntax unary when unary.IsKind(SyntaxKind.SuppressNullableWarningExpression):
+                    expression = unary.Operand;
+                    break;
+                default:
+                    return expression;
+            }
+        }
+    }
+
     /// <summary>A syntax node in this compilation, and no syntax for a tree that belongs to another compilation (a compilation reference).</summary>
     private static T? SyntaxIn<T>(Compilation compilation, IEnumerable<SyntaxReference> references) where T : SyntaxNode
     {
