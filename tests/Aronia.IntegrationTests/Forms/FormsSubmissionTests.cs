@@ -533,21 +533,21 @@ public sealed class FormsSubmissionTests
         var token = await FormsSubmissions.TokenAsync(host);
         var form = await FormsSubmissions.CreateFormAsync(host);
 
-        // A later check that says spam still wins after an earlier one threw.
+        // A check that says spam wins beside one that throws. It decides at once, so the other's failure may go unlogged here.
         deciding.IsSpam = true;
         var spamId = Guid.CreateVersion7();
         FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
             FormsSubmissions.Submission(spamId, form, new JsonObject { ["name"] = Secret, ["email"] = "ada@example.com" })));
         Assert.True((await StoredAsync(host, spamId))!.Spam);
         Assert.DoesNotContain(logs.Lines, line => line.Contains(Secret, StringComparison.Ordinal));
-        Assert.Contains(logs.Lines, line => line.Contains("form spam check", StringComparison.OrdinalIgnoreCase));
 
-        // A throwing check alone counts as not spam.
+        // Without a spam answer every check is waited for: the failure is logged and counts as not spam.
         deciding.IsSpam = false;
         var cleanId = Guid.CreateVersion7();
         FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
             FormsSubmissions.Submission(cleanId, form, new JsonObject { ["name"] = Secret, ["email"] = "ada@example.com" })));
         Assert.False((await StoredAsync(host, cleanId))!.Spam);
+        Assert.Contains(logs.Lines, line => line.Contains("form spam check", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(logs.Lines, line => line.Contains(Secret, StringComparison.Ordinal));
         Assert.DoesNotContain(logs.Lines, line => line.Contains("threw", StringComparison.Ordinal));
     }

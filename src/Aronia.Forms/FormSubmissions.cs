@@ -122,7 +122,6 @@ public sealed partial class FormSubmissions(
         return FormSubmissionResult.Sent(stored.SuccessMessage, stored.SuccessPage, stored: true);
     }
 
-    /// <summary>The form as published now (or in the preview), in exactly the language asked, or null when it isn't available.</summary>
     /// <summary>Whether this host's model has the package's form type and the site allows it.</summary>
     private bool CanHaveForm(string siteId)
     {
@@ -137,14 +136,11 @@ public sealed partial class FormSubmissions(
             && codeType is not null && readType is not null && codeType.AllowedIn(site.Id) && readType.AllowedIn(site.Id);
     }
 
+    /// <summary>The form as published now (or in the preview), in exactly the language asked, or null when it isn't available.</summary>
     private async ValueTask<FoundForm?> ReadFormAsync(FormSubmissionRequest request, CancellationToken cancellationToken)
     {
         // A site or locale the host doesn't serve is unavailable, with no message naming the site's locales.
         if (registry.FindServedSite(request.Site) is not { } site || !site.Locales.Contains(request.Locale, StringComparer.Ordinal))
-        {
-            return null;
-        }
-        if (!CanHaveForm(request.Site))
         {
             return null;
         }
@@ -366,6 +362,8 @@ public sealed partial class FormSubmissions(
         // isn't done in time counts as not spam without hiding another's spam.
         using var timeout = new CancellationTokenSource(limit, clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        // Read before the checks start: one that starts after another decided would find the source disposed.
+        var stopping = linked.Token;
         var pending = new List<(string Name, Task<bool> Task)>(_spamChecks.Count);
         foreach (var check in _spamChecks)
         {
@@ -375,7 +373,7 @@ public sealed partial class FormSubmissions(
             {
                 // Started on the thread pool: even a check that blocks synchronously before its first await can't hold
                 // the request past the limit.
-                task = Task.Run(() => check.IsSpamAsync(context, linked.Token).AsTask(), CancellationToken.None);
+                task = Task.Run(() => check.IsSpamAsync(context, stopping).AsTask(), CancellationToken.None);
             }
             catch (Exception ex)
             {
@@ -390,7 +388,7 @@ public sealed partial class FormSubmissions(
         {
             return false;
         }
-        var stop = Task.Delay(Timeout.InfiniteTimeSpan, linked.Token);
+        var stop = Task.Delay(Timeout.InfiniteTimeSpan, stopping);
         while (pending.Count > 0)
         {
             await Task.WhenAny(pending.Select(check => (Task)check.Task).Append(stop)).ConfigureAwait(false);
