@@ -118,7 +118,8 @@ internal static class Checkpoints
             return;
         }
         var latest = await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
-        if (latest is not null && latest.CreatedAt >= draft.UpdatedAt && StoredJson.Same(Stored(ctx, part, latest), Snapshot(part)))
+        // (Someone else's words saved as a version by another person are still kept in their writer's name.)
+        if (latest is not null && latest.CreatedAt >= draft.UpdatedAt && (own || latest.Actor == draft.UpdatedBy) && StoredJson.Same(Stored(ctx, part, latest), Snapshot(part)))
         {
             return;
         }

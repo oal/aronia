@@ -152,6 +152,30 @@ public sealed class HistoryTests
         Assert.Equal("Kari's", (string?)(await ola.GetJson($"entries/{id}/versions/{kept["id"]}")).Expect(HttpStatusCode.OK).Json["fields"]!["summary"]);
     }
 
+    [Fact]
+    public async Task A_draft_someone_else_saved_a_version_of_is_still_kept_in_its_writers_name()
+    {
+        const string Ola = "ola@example.com";
+        const string Kari = "kari@example.com";
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:editor:0"] = "content.read",
+            ["Aronia:Access:Roles:editor:1"] = "content.write",
+            [$"Aronia:Access:Grants:{Ola}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{Kari}:Roles:0"] = "editor",
+        });
+        using var ola = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Ola, "Ola", ["content:read", "content:write"], Ct));
+        using var kari = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Kari, "Kari", ["content:read", "content:write"], Ct));
+        var id = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        static JsonObject Summary(string text) => new() { ["set"] = new JsonObject { ["summary"] = text } };
+        (await kari.PatchJson($"entries/{id}", Summary("Kari's"))).Expect(HttpStatusCode.OK);
+        (await ola.PostJson($"entries/{id}/checkpoints")).Expect(HttpStatusCode.Created);
+        (await ola.PatchJson($"entries/{id}", Summary("Ola's"))).Expect(HttpStatusCode.OK);
+
+        var kept = await HistoryAsync(host, id, "?kind=checkpoint");
+        Assert.Equal([(Kari, "autosave"), (Ola, "save")], kept.Select(v => ((string)v!["actor"]!["id"]!, (string)v["reason"]!)));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
