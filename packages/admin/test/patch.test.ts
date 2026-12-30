@@ -44,6 +44,22 @@ describe("the edit buffer", () => {
     expect(buffer.take()).toBeNull();
   });
 
+  it("leaves a text in the field the person writes in, and never a component they put where someone else put one", () => {
+    const shape: Shape = { root: { type: "article" }, field: (_, key) => ({ kind: key === "factBox" ? "component" : "text", object: null }) };
+    const buffer = new EditBuffer({ heading: "Hello", factBox: null }, 1, keys, shape);
+    buffer.writingAt = () => true;
+    buffer.set("heading", "Mine");
+    buffer.set("factBox", { type: "factBox", fields: { title: "" } });
+    const theirs = { type: "factBox", fields: { title: "Ingrid's facts" } };
+    const conflicts = buffer.conflicted({ heading: "Theirs", factBox: theirs }, 2);
+    expect(conflicts.map((c) => [c.path, c.stays === true]).sort()).toEqual([
+      ["factBox", false],
+      ["heading", true],
+    ]);
+    // The form shows theirs, which is what typing in it changes.
+    expect(buffer.local()).toMatchObject({ heading: "Mine", factBox: theirs });
+  });
+
   it("sends at most what one call takes, the rest in the batches after it, in order", () => {
     const buffer = new EditBuffer({ sections: [] }, 1, keys);
     const names = Array.from({ length: 1100 }, (_, i) => `n${i}`);

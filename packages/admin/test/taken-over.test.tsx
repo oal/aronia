@@ -53,12 +53,12 @@ interface Person {
 }
 const ingrid: Person = { id: "ingrid@example.com", name: "Ingrid Berg" };
 const anna: Person = { id: "anna@example.com", name: "Anna Dahl" };
-const operations = ["access.mine", "entries.find", "entries.get", "entries.update", "drafts.lease", "drafts.checkpoint", "preview.createToken", "schema.get", "sites.list"];
+const operations = ["access.mine", "entries.find", "entries.get", "entries.update", "drafts.lease", "drafts.checkpoint", "drafts.list", "entries.versions", "preview.createToken", "schema.get", "sites.list"];
 
 /** One host for both: its drafts, leases and history. Leases are advisory unless `blocking`, as the core's are. */
 class Shared {
   blocking = false;
-  readonly entries: { [id: string]: { type: string; fields: Fields; revision: number; changed: { [field: string]: number }; updatedAt?: string } } = {
+  readonly entries: { [id: string]: { type: string; fields: Fields; revision: number; changed: { [field: string]: number }; updatedAt?: string; /** Who wrote the draft last, and when. */ drafted?: { by: Person; at: string } } } = {
     [PAGE]: { type: "article", fields: { slug: "hello", heading: "Hello", summary: "One.", hero: { id: PICTURE, type: "image" }, body: doc("Body text.") }, revision: 2, changed: {} },
     [PICTURE]: { type: "image", fields: { alt: "A lake", blob }, revision: 2, changed: {} },
   };
@@ -69,6 +69,12 @@ class Shared {
   slow: Promise<void> | null = null;
   /** What the core refuses in a version of the draft, by field. */
   readonly refuses = new Set<string>();
+  /** Kept under the name of who wrote the draft last, as the next writer's first write keeps it (`asWritten`). */
+  readonly versions: { entry: string; by: Person; at: string }[] = [];
+  /** A write moves the entry's own time. One in a changeset doesn't. */
+  movesEntry = true;
+  /** How long Ingrid's requests are on their way, in milliseconds. */
+  lag = 0;
   /** How soon a form asks about its lease again, in seconds. */
   renewAfter = 30;
 
@@ -94,7 +100,11 @@ class Shared {
     const entry = id === undefined ? undefined : this.entries[id];
     if (id === undefined || entry === undefined) return undefined;
     const lease = this.leases[id];
-    const body = (call.body ?? {}) as { set?: Fields; note?: string; baseRevision?: number; takeOver?: boolean };
+    const body = (call.body ?? {}) as { set?: Fields; note?: string; baseRevision?: number; takeOver?: boolean; asWritten?: boolean };
+    const actorOf = (by: Person) => ({ kind: "user", id: by.id, client: ADMIN_CLIENT, name: by.name });
+    if (rest === "drafts") return { status: 200, body: { entry: id, items: entry.drafted ? [{ changeset: null, locale: null, revision: entry.revision, changedFields: Object.keys(entry.changed), conflicts: 0, updatedBy: actorOf(entry.drafted.by), updatedAt: entry.drafted.at }] : [] } };
+    if (rest === "versions")
+      return { status: 200, body: { items: this.versions.filter((v) => v.entry === id).map((v, n) => ({ id: `v${n}`, number: n + 1, locale: null, kind: "checkpoint", reason: "autosave", note: null, changeset: null, actor: actorOf(v.by), createdAt: v.at, parents: [], current: false })).reverse(), next: null } };
     if (rest === "file") return { status: 200, body: { entry: { id, type: entry.type, locale: null, sys: { title: "A lake" } }, blob, focalPoint: null } };
     if (rest === "events" || rest === "references") return { status: 200, body: { items: [], next: null } };
     if (rest === "leases") {
@@ -105,6 +115,11 @@ class Shared {
     if (rest === "leases/release") {
       if (lease?.by === who) this.leases[id] = undefined;
       return { status: 200, body: { released: true } };
+    }
+    if (rest === "checkpoints" && body.asWritten) {
+      if (!entry.drafted) return problem(404, "not_found", "draft", "There is no draft.", "");
+      this.versions.push({ entry: id, by: entry.drafted.by, at: new Date().toISOString() });
+      return { status: 201, body: { versions: [] } };
     }
     if (rest === "checkpoints") {
       if (Object.keys(body.set ?? {}).some((field) => this.refuses.has(field))) return problem(422, "refused", "invalid", "Not this value.", "");
@@ -117,7 +132,8 @@ class Shared {
     const theirs = lease !== undefined && lease.by !== who;
     if (theirs && this.blocking) return problem(422, "refused", "draftLeased", `${lease.by.name} holds the lease.`, "");
     entry.revision++;
-    entry.updatedAt = new Date().toISOString();
+    entry.drafted = { by: who, at: new Date().toISOString() };
+    if (this.movesEntry) entry.updatedAt = entry.drafted.at;
     for (const [field, value] of Object.entries(set)) {
       entry.fields[field] = value;
       entry.changed[field] = entry.revision;
@@ -130,6 +146,8 @@ class Shared {
   host(who: Person, gone: (call: Call) => boolean = () => false): FakeHost {
     return fakeHost(async (call) => {
       if (gone(call)) throw new TypeError("Failed to fetch");
+      const lag = who === ingrid ? this.lag : 0;
+      if (lag > 0) await new Promise((r) => setTimeout(r, lag));
       const answer = this.answer(call, who);
       if (call.method === "GET" && pathOf(call) === `${BASE}/entries/${PAGE}`) await this.slow;
       return answer;
@@ -700,9 +718,57 @@ describe("taking over while the other person's last words are on their way", () 
     writer.dispose();
   });
 
+  it.each([
+    ["in a changeset, whose writes don't move the entry's time", { movesEntry: false, lag: 0 }],
+    ["on a slow network, with writes back to back", { movesEntry: true, lag: 700 }],
+  ])("waits until the other person's form says that it wrote its last: %s", { timeout: 25_000 }, async (_, { movesEntry, lag }) => {
+    const { site, writer, field, take, mayWrite, adds } = await both();
+    site.movesEntry = movesEntry;
+    site.lag = lag;
+    let text = "First.";
+    // They go on typing, whoever has the lease: their own form hears of that later still.
+    const typing = setInterval(() => writer.set("summary", (text += " more")), 50);
+    await take();
+    await screen.findByTestId("field-surface-lease-arriving");
+    await mayWrite();
+    clearInterval(typing);
+    expect(site.versions.map((v) => v.by)).toEqual([ingrid]);
+    // All that reached the draft is in the field, and no more comes while the person writes.
+    const had = site.writes.length;
+    expect(field.value).toBe(inDraft(site));
+    expect(field.value).toContain("more");
+    adds("Anna adds this.");
+    await waitFor(() => expect(site.writes.at(-1)).toMatchObject({ by: "Anna Dahl" }), { timeout: 4000 });
+    expect(site.writes).toHaveLength(had + 1);
+    expect(screen.queryByTestId("field-conflict")).toBeNull();
+    writer.dispose();
+  });
+
+  it("doesn't wait where the host refuses writes for the lease: nothing of theirs can come", { timeout: 25_000 }, async () => {
+    const site = new Shared();
+    site.blocking = true;
+    const { surface } = await open(site, "summary");
+    const field = within(surface).getByRole<HTMLTextAreaElement>("textbox", { name: /Summary/ });
+    await waitFor(() => expect(site.leases[PAGE]?.by).toBe(ingrid));
+    await site.takeOver();
+    // Her write is refused, which says how this host takes leases.
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: "One. Two." } });
+    const notice = await screen.findByTestId("field-surface-lease", {}, { timeout: 4000 });
+    let waited = false;
+    const watch = new MutationObserver(() => (waited ||= screen.queryByTestId("field-surface-lease-arriving") !== null));
+    watch.observe(document.body, { childList: true, subtree: true });
+    await act(() => new Promise((r) => setTimeout(r, SECOND_PRESS_MS)));
+    fireEvent.click(within(notice).getByRole("button", { name: "Take back" }));
+    await waitFor(() => expect(site.entries[PAGE]!.fields["summary"]).toBe("One. Two."), { timeout: 4000 });
+    watch.disconnect();
+    expect(waited).toBe(false);
+  });
+
   it("[timing] waits a moment only when the other person has paused", { timeout: 25_000 }, async () => {
     const { site, writer, take, mayWrite, adds } = await both();
-    site.entries[PAGE]!.updatedAt = new Date(Date.now() - 60_000).toISOString();
+    const entry = site.entries[PAGE]!;
+    entry.updatedAt = entry.drafted!.at = new Date(Date.now() - 60_000).toISOString();
     const at = await take();
     await mayWrite();
     expect(Date.now() - at).toBeLessThan(3000);
