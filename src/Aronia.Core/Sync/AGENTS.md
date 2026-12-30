@@ -6,13 +6,17 @@
   separate step at the start of a call (`FinishAsync`), so the publishing pipeline takes its locks first. Tests run two
   hosts (`SyncTests`: the source with `listen: true`, the target configured with its URL and a `content:read` token);
   the source's feed trails its commits, so wait on `sync.changes` after the target's cursor before pulling.
-  For an item whose entry is in the open changeset, compare with what the changeset has: the same is left alone (and
-  keeps an approval), a reviewer's change since sync wrote it is a conflict unless `--theirs`, and otherwise the whole
-  entry is taken out of the changeset first (drafts, recorded changes, pending base, projection, as `changesets.removeEntry`
-  does) and the item is handled from the published state. So a source that reverses or changes again what an open sync
-  holds is compared with what is published. An entry created in the changeset is written over while the source has it
-  live (only languages the source no longer has leave), and removed when the source no longer has it live, after the
-  page's own steps: whatever still refers to it or sits under it is set aside with a conflict. Before the plan, the
+  For an item whose entry is in the open changeset, the reviewer check (`pending_bases` against the changeset's
+  state) comes first: a conflict keeps exactly what the changeset had. The same item is left alone (and keeps an
+  approval); otherwise the whole entry is taken out first (drafts, recorded changes, pending base, projection, as
+  `changesets.removeEntry` does) and the item is handled from the published state. So a source that reverses or changes
+  again what an open sync holds is compared with what is published. An entry created in the changeset is written over
+  while the source has it live (only languages the source no longer has leave). When the source no longer has it live,
+  the closed set of it, its referrers and pages under it leaves after the page's own steps: reviewer work in that set
+  blocks it and makes the created entry a `changedHere` conflict, while sync-written members that only go because of it
+  are set aside and reported. Remove the set as one (`RemoveChangesetEntriesHandler`), so cycles and references within
+  it don't refuse it, and record pending bases only for what is in the changeset afterwards. The changeset's exclusive
+  lock is taken before reading its state. Before the plan, the
   applier restores deleted entries in the changeset (`EntryLoader` lets a layer that records an entry's restore draft
   it), forks parts unpublished here into it (`changesets.addEntry` from shared) and removes pending drafts the page
   replaces; anything it writes before `PlanExecutor.ApplyAsync` comes after `PlanExecutor.LockAsync` and after every

@@ -32,8 +32,9 @@
   documents (`Invariants.CheckDraftSearchAsync`), so a removal path that forgets a derived table fails there.
   `ARONIA_PROPERTY_ITERATIONS=300` runs them longer; a failure
   prints a seed that `ARONIA_PROPERTY_SEED` replays. Extend `Programs` and `NoteModel` when a change adds a way to
-  change content. `SyncProperties` runs short random source programs with a sync into an open changeset between two
-  batches, publishes it, and compares the source's item with the target's for a page both sides have and a new one.
+  change content. `SyncProperties` runs short random source operations and reviewer work in open sync changesets, both
+  push and pull, with a dry run before every sync, several syncs and `--theirs`, then publishes and compares the
+  source's item with the target's; reviewer work may not disappear without `--theirs`.
 - `ARONIA_TEST_LOG=<file>` makes test hosts append their warnings and errors to a file: the cause of a 500 a test sees.
 - `LatencyBenchmark` is the Query API latency harness: `ARONIA_PERF=1` (and `ARONIA_PERF_ENTRIES`, `ARONIA_PERF_SAMPLES`, `ARONIA_PERF_PADDING`,
   `ARONIA_PERF_OUT`) runs it against a seeded read model; otherwise it is skipped. New numbers go in the pull request.

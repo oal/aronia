@@ -939,10 +939,12 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     is not adopted. An entry in the open sync changeset that the source changes again is taken out of it and compared
     with the published state, so a source that reverses a change, changes it again, deletes, unpublishes or clears an
     end time gets the published state as its base. An entry created in the changeset is written over while the source
-    has it live, taking out only the languages the source no longer has; once the source no longer has it live it leaves
-    the changeset, after the page's own changes, and anything still referring to it or under it is set aside. Pending
-    bases keep only the state the comparison needs, not blob metadata or a signed access, and go when the changeset
-    settles (published, abandoned or failed). Agents confirm the publish step with a dry run's token.
+    has it live, taking out only the languages the source no longer has. Once the source no longer has it live, it and
+    what still refers to it or sits under it leave together, after the page's own changes; reviewer work in that set
+    makes it a conflict and keeps it, while work sync wrote that only goes because of it is set aside and reported.
+    A conflict keeps exactly what the changeset had. Pending bases keep only the state the comparison needs, not blob
+    metadata or a signed access, and go when the changeset settles (published, abandoned or failed). Agents confirm the
+    publish step with a dry run's token.
   - **One bad entry doesn't stop a sync (M10-B2).** An incoming entry whose values wouldn't write here (they don't
     normalise for the model) or break a field rule publishing checks (a required value missing, a pattern, a length) is
     left out of the page and reported (`invalid`, with the reason); entries that refer to one left out (or to an

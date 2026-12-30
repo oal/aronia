@@ -1173,12 +1173,13 @@ internal static class PlanExecutor
     /// from <see cref="PlanEntries"/>.
     /// </summary>
     internal static async ValueTask<IReadOnlyCollection<Guid>> LockAsync(OperationContext ctx, PlanDocument plan, Func<string, Guid> idOf, CancellationToken ct,
-        IEnumerable<Guid>? keyless = null, Guid? changeset = null)
+        IEnumerable<Guid>? keyless = null, Guid? changeset = null, IEnumerable<Guid>? also = null)
     {
         // The steps' placement locks come as each step places a page, after the steps before it wrote.
         ctx.PlacesInSteps = true;
-        // The entries keyless create steps make (their ids are made before this, KeylessIds) are written too.
-        var ids = new SortedSet<Guid>(keyless ?? []);
+        // The entries keyless create steps make (their ids are made before this, KeylessIds) are written too; so are
+        // any the caller names (sync's entries leaving its changeset).
+        var ids = new SortedSet<Guid>([.. keyless ?? [], .. also ?? []]);
         foreach (var step in plan.Steps)
         {
             if (step.Action == "create")
