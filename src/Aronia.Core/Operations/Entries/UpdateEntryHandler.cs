@@ -243,7 +243,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 var sources = carryContext.AlignmentSources(locale);
                 if (sources.Count > 0)
                 {
-                    carryPlan = carryPlan with { Aligning = [new MatchedWrites.AlignLanguage(locale, sources)] };
+                    // Restoring a version keeps the items added since; any other entering write takes the changeset's items.
+                    carryPlan = carryPlan with { Aligning = [new MatchedWrites.AlignLanguage(locale, sources, ctx.Operation.Name == "entries.restoreVersion")] };
                 }
             }
         }

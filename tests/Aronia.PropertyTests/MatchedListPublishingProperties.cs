@@ -373,7 +373,8 @@ internal sealed class MatchedListPublishingModel
 
     private void RunPublish(int locale, PubOutcome outcome)
     {
-        if (_changeset[locale] is not null)
+        // Keep shared publishes apart from an open changeset's drafts, which have their own bases.
+        if (Enumerable.Range(0, 3).Any(l => _changeset[l] is not null))
         {
             outcome.SkipCall = true;
             outcome.Unchanged = true;
@@ -475,13 +476,14 @@ internal static class MatchedListPublishingPrograms
     [
         new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Insert, "b", "B en"),
         new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Label, "a", "A nb edited"),
+        new PubEnd(MatchedListPublishingModel.En),
+        new PubPublish(MatchedListPublishingModel.En),
         new PubUnpublish(MatchedListPublishingModel.Nb),
         new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Insert, "c", "C en"),
         new PubPublish(MatchedListPublishingModel.En),
         new PubFork(MatchedListPublishingModel.Nb),
         new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Label, "a", "A en in changeset"),
         new PubEnd(MatchedListPublishingModel.De),
-        new PubPublish(MatchedListPublishingModel.De),
     ];
 }
 

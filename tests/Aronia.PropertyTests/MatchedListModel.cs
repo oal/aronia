@@ -683,7 +683,7 @@ internal sealed class MatchedModel
 
     /// <summary>
     /// A changeset write that forks de from the shared drafts aligns it with the changeset's en: en's items and
-    /// invariants, with de's own texts by key, plus any items de has that en lacks.
+    /// invariants, with de's own texts by key.
     /// </summary>
     private void AlignEnteringDe(MatchedOutcome outcome)
     {
@@ -691,74 +691,13 @@ internal sealed class MatchedModel
         {
             return;
         }
-        var union = UnionInputs(source.Inputs, target.Inputs);
-        if (!SameInputs(target.Inputs, union))
+        var aligned = CarryInputs(target.Inputs, source.Inputs, target.Inputs);
+        if (!SameInputs(target.Inputs, aligned))
         {
             var updated = target.Clone();
-            updated.Inputs = union;
+            updated.Inputs = aligned;
             Store(true, De, updated);
         }
-    }
-
-    private static List<InputModel> UnionInputs(List<InputModel> source, List<InputModel> target)
-    {
-        var aligned = CarryInputs(target, source, target);
-        var sourceKeys = source.Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
-        var present = aligned.Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
-        foreach (var item in target)
-        {
-            if (sourceKeys.Contains(item.Key) || !present.Add(item.Key))
-            {
-                continue;
-            }
-            var kept = item.Clone();
-            PruneUsedKeys(kept, sourceKeys.Concat(present).ToHashSet(StringComparer.Ordinal));
-            aligned.Add(kept);
-            foreach (var key in kept.Keys())
-            {
-                present.Add(key);
-            }
-        }
-        return aligned;
-    }
-
-    private static void PruneUsedKeys(InputModel input, HashSet<string> used)
-    {
-        input.Options = PruneUsedOptions(input.Options, used);
-        input.Choices = [.. input.Choices.Where(c => !used.Contains(c.Key))];
-        if (input.Extra is { } extra && used.Contains(extra.Key))
-        {
-            input.Extra = null;
-        }
-    }
-
-    private static List<OptionModel> PruneUsedOptions(List<OptionModel> options, HashSet<string> used)
-    {
-        var result = new List<OptionModel>();
-        foreach (var option in options)
-        {
-            if (used.Contains(option.Key))
-            {
-                continue;
-            }
-            var copy = option.Copy();
-            copy.Options = PruneUsedOptions(option.Options, used);
-            copy.Child = option.Child is { } child && !used.Contains(child.Key) ? option.Child.Copy() : null;
-            if (copy.Child is { } keptChild)
-            {
-                keptChild.Options = PruneUsedOptions(keptChild.Options, used);
-                if (keptChild.Extra is { } childExtra && used.Contains(childExtra.Key))
-                {
-                    keptChild.Extra = null;
-                }
-            }
-            if (copy.Extra is { } optionExtra && used.Contains(optionExtra.Key))
-            {
-                copy.Extra = null;
-            }
-            result.Add(copy);
-        }
-        return result;
     }
 
     private void RunLease(LeaseCommand command, MatchedOutcome outcome)
