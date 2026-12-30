@@ -111,6 +111,13 @@ public sealed record ChangesetReview(
 
     /// <summary>Everyone who wrote to the changeset (four-eyes keeps them from approving it), first writer first.</summary>
     public IReadOnlyList<ChangesetAuthorView> Authors { get; init; } = [];
+
+    /// <summary>
+    /// Who can approve the changeset: only from <c>changesets.get</c>, while it is open or waits, for someone who may ask for its
+    /// approval. Left out otherwise, when publishing it would change nothing, and when where its entries would be can't be worked out.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Approvers? Approvers { get; init; }
 }
 
 /// <summary>One step of a changeset's review history: <c>requested</c>, <c>approved</c>, <c>rejected</c>, <c>dropped</c> or <c>voided</c> (an approval whose token was revoked).</summary>
@@ -326,9 +333,7 @@ public static class ChangesetReviews
                 {
                     continue;
                 }
-                if (approver.HasPermission(Access.Permissions.ChangesetsApprove) &&
-                    !(ctx.Approvals.Options.FourEyes && authors.Any(a => a.Kind == approver.Kind && a.Id == approver.Id)) &&
-                    await coverage.CoversAsync(approver, ct).ConfigureAwait(false))
+                if (await CountsAsync(ctx, approver, authors, coverage, ct).ConfigureAwait(false))
                 {
                     counting.Add(approval.Id);
                     if (firstOnly)
@@ -346,10 +351,19 @@ public static class ChangesetReviews
     }
 
     /// <summary>
+    /// Whether an approval by <paramref name="approver"/>, with their rights as given, counts: they hold what approving asks where each entry
+    /// is, and with four-eyes aren't an author. The gate asks it of approvals given, and <see cref="ApproverNames"/> of those who could give one.
+    /// </summary>
+    internal static async ValueTask<bool> CountsAsync(OperationContext ctx, Actor approver, IReadOnlyList<ChangesetAuthorRow> authors, ApprovalCoverage coverage, CancellationToken ct) =>
+        approver.HasPermission(Access.Permissions.ChangesetsApprove) &&
+        !(ctx.Approvals.Options.FourEyes && authors.Any(a => a.Kind == approver.Kind && a.Id == approver.Id)) &&
+        await coverage.CoversAsync(approver, ct).ConfigureAwait(false);
+
+    /// <summary>
     /// Everyone who wrote to a changeset, first writer first, this operation's own writes included: they are stored when it
     /// ends (<see cref="FlushWritesAsync"/>), and an operation may publish what it wrote before that (a plan, a migration).
     /// </summary>
-    private static async ValueTask<IReadOnlyList<ChangesetAuthorRow>> AuthorsAsync(OperationContext ctx, Guid changesetId, CancellationToken ct)
+    internal static async ValueTask<IReadOnlyList<ChangesetAuthorRow>> AuthorsAsync(OperationContext ctx, Guid changesetId, CancellationToken ct)
     {
         var stored = await ctx.Content.GetAuthorsAsync(changesetId, ct).ConfigureAwait(false);
         if (!ctx.WrittenChangesets.ContainsKey(changesetId))
@@ -363,7 +377,7 @@ public static class ChangesetReviews
     }
 
     /// <summary>The operation's actor as the author of a changeset it wrote to.</summary>
-    private static ChangesetAuthorRow Writer(OperationContext ctx, Guid changesetId) =>
+    internal static ChangesetAuthorRow Writer(OperationContext ctx, Guid changesetId) =>
         new(changesetId, ctx.Actor.Kind, ctx.Actor.Id, ctx.Actor.Agent, ctx.Now) { Client = ctx.Actor.AuthorClient };
 
     /// <summary>What a changeset's publish is, for the approval policy: the types and sites it changes, and whether an agent wrote to it.</summary>
@@ -656,7 +670,7 @@ public static class ChangesetReviews
 /// site is answered without placing the entries, which are read once for any other (with <paramref name="places"/>,
 /// together with those of the other changesets of a list; <paramref name="sites"/> when the reads already hold them).
 /// </summary>
-internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow changeset, IReadOnlyList<ChangeRow>? changes = null, ApprovalPlaces? places = null,
+internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow? changeset, IReadOnlyList<ChangeRow>? changes = null, ApprovalPlaces? places = null,
     IReadOnlyList<string>? sites = null)
 {
     private static readonly IReadOnlyList<string> Permissions = OperationContext.LimitPermissionsOf(typeof(ApproveChangeset));
@@ -665,9 +679,14 @@ internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow change
     private PublishPlaces? _places;
     private IReadOnlyList<string>? _sites = sites;
     private bool _sitesRead = sites is not null;
+    private readonly Func<CancellationToken, ValueTask<PublishPlaces>>? _placesOf;
+
+    /// <summary>For entries in no changeset yet, which delete nothing: the sites they are in, and where publishing them leaves them.</summary>
+    public ApprovalCoverage(OperationContext ctx, IReadOnlyList<string> sites, Func<CancellationToken, ValueTask<PublishPlaces>> placesOf)
+        : this(ctx, null, [], null, sites) => _placesOf = placesOf;
 
     /// <summary>Whether the changeset is published or abandoned: there is nothing left to cover.</summary>
-    public bool Settled => ChangesetStates.Finished.Contains(changeset.State);
+    public bool Settled => changeset is not null && ChangesetStates.Finished.Contains(changeset.State);
 
     public async ValueTask<bool> CoversAsync(Actor approver, CancellationToken ct)
     {
@@ -681,13 +700,13 @@ internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow change
         }
         if (Permissions.All(approver.HasPermissionEverywhere))
         {
-            _changes ??= await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
+            _changes ??= await ctx.Content.GetChangesAsync(changeset!.Id, ct).ConfigureAwait(false);
             if (approver.HasPermissionEverywhere(Access.Permissions.ContentDelete) || _changes.All(c => c.Kind != ChangeKinds.Delete))
             {
                 return true;
             }
         }
-        _places ??= await (places ?? new ApprovalPlaces(ctx, [changeset])).OfAsync(changeset.Id, ct).ConfigureAwait(false);
+        _places ??= await (_placesOf is not null ? _placesOf(ct) : (places ?? new ApprovalPlaces(ctx, [changeset!])).OfAsync(changeset!.Id, ct)).ConfigureAwait(false);
         return EntryLimits.DecidePublish(ctx, approver, Permissions, _places) is null;
     }
 
@@ -700,7 +719,7 @@ internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow change
         }
         if (!_sitesRead)
         {
-            _sites = [.. (await ctx.Content.GetChangesetSitesAsync([changeset.Id], ct).ConfigureAwait(false)).Select(s => s.Site).Distinct(StringComparer.Ordinal)];
+            _sites = [.. (await ctx.Content.GetChangesetSitesAsync([changeset!.Id], ct).ConfigureAwait(false)).Select(s => s.Site).Distinct(StringComparer.Ordinal)];
             _sitesRead = true;
         }
         return ChangesetAccess.ReadsAllSites(approver, _sites!);

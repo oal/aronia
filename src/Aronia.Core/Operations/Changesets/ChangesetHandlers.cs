@@ -131,8 +131,15 @@ internal sealed class CreateChangesetHandler : IOperationHandler<CreateChangeset
 
 internal sealed class GetChangesetHandler : IOperationHandler<GetChangeset, ChangesetView>
 {
-    public async ValueTask<ChangesetView> Handle(GetChangeset op, OperationContext ctx, CancellationToken ct) =>
-        await ChangesetViews.BuildAsync(ctx, await ChangesetRules.GetAsync(ctx, op.Changeset, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+    public async ValueTask<ChangesetView> Handle(GetChangeset op, OperationContext ctx, CancellationToken ct)
+    {
+        var changeset = await ChangesetRules.GetAsync(ctx, op.Changeset, ct).ConfigureAwait(false);
+        var view = await ChangesetViews.BuildAsync(ctx, changeset, ct).ConfigureAwait(false);
+        return view.State is ChangesetStates.Open or ChangesetStates.InReview &&
+            await ChangesetAccess.MayWorkAsync(ctx, changeset, typeof(RequestChangesetReview), ct).ConfigureAwait(false)
+            ? view with { Review = view.Review with { Approvers = await ApproverNames.OfAsync(ctx, changeset, ct).ConfigureAwait(false) } }
+            : view;
+    }
 }
 
 internal sealed class ListChangesetsHandler(IOperationPolicy policy, OperationCatalog catalog) : IOperationHandler<ListChangesets, ChangesetList>

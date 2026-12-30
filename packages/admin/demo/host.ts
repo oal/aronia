@@ -392,6 +392,9 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     };
   };
 
+  // Nora is the journal's other person who may approve; Ingrid may too.
+  const approvers = { names: ["Nora Berg"], count: 1, you: true };
+
   const changesetView = (cs: ChangesetState) => {
     const parts = partsIn(cs.id);
     return {
@@ -534,6 +537,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "changesets.validate",
     "entries.validate",
     "changesets.requestReview",
+    "entries.approvers",
     "changesets.approve",
     "changesets.reject",
     "changesets.publish",
@@ -750,6 +754,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
         .map((hit) => ({ ...hit, score: 1, highlights: [] }));
       return ok({ items: hits, next: null });
     }
+    if (path === "/entries/approvers") return ok({ approvers });
     const extraAnswer = extra.handler(call);
     if (extraAnswer !== undefined) return extraAnswer;
     if (segments[0] !== "entries" || segments[1] !== ids.article) return undefined;
@@ -875,7 +880,10 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     const action = segments[2] ?? "";
     const comment = typeof body["comment"] === "string" && body["comment"].length > 0 ? body["comment"] : null;
     const confirmed = (token: string) => (dryRun ? { "aronia-confirm-token": token } : undefined);
-    if (action === "" && call.method === "GET") return ok(changesetView(cs));
+    if (action === "" && call.method === "GET") {
+      const view = changesetView(cs);
+      return ok(cs.state === "open" || cs.state === "in_review" ? { ...view, review: { ...view.review, approvers } } : view);
+    }
     if (action === "diff") return ok(changesetDiff(cs));
     if (action === "compare" && cs.state === "published") {
       // The demonstration's own changeset, once published (M24-B2): the article at the versions it replaced and published.

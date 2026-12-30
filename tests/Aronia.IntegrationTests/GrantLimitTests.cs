@@ -44,7 +44,7 @@ public sealed class GrantLimitTests
             configuration: configuration);
     }
 
-    private static async Task<string> TokenForAsync(AroniaTestHost host, string user)
+    internal static async Task<string> TokenForAsync(AroniaTestHost host, string user)
     {
         var access = host.Services.GetRequiredService<AccessOptions>();
         await using var read = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(Ct);

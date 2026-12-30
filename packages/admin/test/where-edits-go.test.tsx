@@ -45,9 +45,11 @@ interface Options {
   problems?: boolean;
   /** The languages the page has drafts in there. */
   drafts?: (string | null)[];
+  /** Who can approve the request, where the core says. */
+  approvers?: { names: string[]; count: number; you: boolean };
 }
 
-function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, onlyShared = false, closed = false, problems = false, change, drafts = change ? [] : [null] }: Options = {}) {
+function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, onlyShared = false, closed = false, problems = false, change, drafts = change ? [] : [null], approvers }: Options = {}) {
   const now = { fails: false, hangs: false, state, returned, entries: onlyShared ? [] : [INSIDE], asked: state !== "open" || returned, moved, onlyShared, live };
   const me: Json = { kind: "user", id: "ola@example.com", client: ADMIN_CLIENT, name: "Ola Nordmann" };
   const kari: Json = { kind: "user", id: "kari@example.com", client: ADMIN_CLIENT, name: "Kari Nordmann" };
@@ -55,7 +57,7 @@ function host({ state = "in_review", returned = false, live = true, may = operat
     id: SENT, title: "Summer news", description: null, kind: "standard", state: now.state, owner: me, publishAt: now.state === "scheduled" ? "2030-12-02T08:00:00Z" : null, version: 1, contentHash: "h",
     createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-12-01T09:00:00Z", publishedAt: null, reviewRequestedAt: now.asked ? "2026-12-01T09:00:00Z" : null, failure: null, conflicts: 0,
     entries: now.entries.map((id) => ({ id, type: "note", title: NAMES[id]!, created, parts: drafts.map((locale) => ({ locale, revision: 2, changedFields: ["heading"], conflicts: [] })), changes: change ? [{ kind: change, locale: null }] : [] })),
-    review: { requested: now.asked ? { by: me, at: "2026-12-01T09:00:00Z", contentHash: "h", comment: null } : null, approvals: [], rejected: now.returned ? { by: kari, at: "2026-12-02T09:00:00Z", contentHash: "h", comment: "Shorter." } : null, approved: false, approvalStale: false, approvalPath: "", history: [], authors: [] },
+    review: { requested: now.asked ? { by: me, at: "2026-12-01T09:00:00Z", contentHash: "h", comment: null } : null, approvals: [], rejected: now.returned ? { by: kari, at: "2026-12-02T09:00:00Z", contentHash: "h", comment: "Shorter." } : null, approved: false, approvalStale: false, approvalPath: "", history: [], authors: [], ...(approvers ? { approvers } : {}) },
   });
   const saved: { entry: string; layer: string | null }[] = [];
   const texts = new Map<string, string>();
@@ -212,6 +214,31 @@ describe("asking for approval of the changeset one works in", () => {
     expect(router.state.location.pathname).toContain(INSIDE);
     expect(layerOf(router)).toBe(SENT);
     expect(await axeViolations()).toEqual([]);
+  });
+
+  it("names who can approve it, in the dialog and in the note, each time it is read", async () => {
+    const { fake } = host({ state: "open", approvers: { names: ["Kari Nord", "Ola Berg"], count: 3, you: false } });
+    renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
+    await heading();
+    fireEvent.click(await screen.findByRole("button", { name: /^Ask for approval/ }));
+    expect((await screen.findByTestId("approvers")).textContent).toBe("Kari Nord, Ola Berg, or 1 other can approve this.");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(await screen.findByTestId("request-review-confirm"));
+    const note = await screen.findByTestId("approval-note");
+    expect(note.textContent).toContain("Kari Nord, Ola Berg, or 1 other can approve this. You can go on editing meanwhile.");
+    expect(note.textContent).not.toContain("An editor decides");
+  });
+
+  it("says in the shared draft too who can approve what was sent", async () => {
+    const { fake } = host({ approvers: { names: ["Kari Nord"], count: 1, you: false } });
+    renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
+    await waitFor(() => expect(screen.getByTestId("sent-note").textContent).toContain("Kari Nord can approve this."));
+  });
+
+  it("names nobody to someone who can approve it themselves", async () => {
+    const { fake } = host({ approvers: { names: ["Kari Nord"], count: 1, you: true } });
+    renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
+    expect((await screen.findByTestId("approval-note")).textContent).not.toContain("Kari Nord");
   });
 
   it("shows what stops it before anybody is asked, with a link to the field", async () => {

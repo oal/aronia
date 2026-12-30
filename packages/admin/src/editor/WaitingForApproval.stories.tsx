@@ -27,6 +27,8 @@ type Story = StoryObj<typeof meta>;
 
 /** The person asked. */
 export const YouAsked: Story = inIt(changesets.readingHour);
+/** A writer asked, who can't approve: who can is named. */
+export const WriterAsked: Story = inIt(changesets.readingHour, { approve: false });
 /** Someone else asked, and this person may approve it. */
 export const SomeoneAsked: Story = inIt(changesets.newsletter);
 export const Approved: Story = inIt(changesets.newsletter, { state: "approved", approved: true });
