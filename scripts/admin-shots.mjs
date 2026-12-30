@@ -9137,6 +9137,34 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await seen(i.getByTestId("working-left").filter({ hasText: "is waiting for approval." }), "nothing says that the article waits");
   if ((await worksIn()) !== null) fail("after asking for approval, the tab still works in the changeset");
   await shoot(i, "asked-new-article-en-light-desktop");
+  // Back, an address without the changeset and Find's recent entries all lead to the article where it is, never to an empty one.
+  const whereItIs = async (how) => {
+    await seen(i.getByTestId("approval-note"), `${how}: nothing says that the article waits`);
+    await i.waitForURL((u) => u.pathname.endsWith(article) && u.searchParams.get("changeset") === changeset, { timeout: 15_000 }).catch(() => fail(`${how}, the article opens at ${i.url()}`));
+    await openDrawer(i);
+    await until(`${how}, the article is empty`, async () => (await i.locator('[data-path="heading"] :is(input, textarea)').first().inputValue()) === heading);
+  };
+  await i.goBack();
+  await whereItIs("by Back");
+  await i.goto(`${host}/admin/entries/${article}?locale=en&mode=edit`);
+  await whereItIs("from an address");
+  await check(i, ingrid.errors, "an article only the request has, from an address without it", { strict: true });
+  await shoot(i, "only-in-the-request-en-light-desktop");
+  await i.keyboard.press("ControlOrMeta+k");
+  const recent = i.getByRole("dialog").getByRole("option").filter({ hasText: heading });
+  await seen(recent, "the article isn't among the recent entries by its title");
+  if ((await i.getByRole("dialog").innerText()).includes("Untitled")) fail("the recent entries have an Untitled one");
+  await i.keyboard.press("Escape");
+  // A copy of it can only be in the request: the dialog says so, and nothing is made until she says yes.
+  await i.getByTestId("editor-more").click();
+  await i.getByTestId("editor-menu-duplicate").click();
+  const copying = i.getByTestId("entry-action-dialog");
+  await seen(copying.getByTestId("joins-sent"), "Duplicate doesn't say that the copy joins what was sent");
+  await check(i, ingrid.errors, "Duplicate in a request that was sent", { strict: true });
+  await shoot(i, "duplicate-joins-the-request-en-light-desktop");
+  await copying.getByRole("button", { name: "Cancel" }).click();
+  if ((await asDev("GET", `changesets/${changeset}`)).entries.length !== 1) fail("the request got another page from a dialog that was cancelled");
+  ok("an article only the request has opens there by Back, from an address and from the recent entries, and a copy of it says where it goes");
   // On a phone the message and Send back are over the page.
   await a.setViewportSize({ width: 390, height: 844 });
   await a.goto(`${host}/admin/changesets/${changeset}`);
@@ -9248,6 +9276,37 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await seen(i.getByTestId("approval-note"), "the way back into the request doesn't lead there");
   await write("Monday to Saturday, 10 to 17.");
   if ((await summaryOf(hours, `&changeset=${request}`)) !== "Monday to Saturday, 10 to 17.") fail("a correction of what waits isn't in the request");
+  // A page made under it, or as a copy of it, isn't part of what was sent.
+  const madeAt = async (what) => {
+    await i.waitForURL((u) => u.pathname.includes("/entries/") && !u.pathname.endsWith(hours), { timeout: 15_000 }).catch(() => fail(`${what} didn't open`));
+    if (new URL(i.url()).searchParams.has("changeset")) fail(`${what} opened in the request`);
+    const id = new URL(i.url()).pathname.split("/").pop();
+    if ((await inRequest()).includes(id)) fail(`${what} joined the request that waits`);
+    await seen(i.getByTestId("editor-publish"), `${what} has no main action`);
+  };
+  await i.getByTestId("panel-tab-site").click();
+  const hoursRow = i.locator(`[data-testid="panel"] [role="row"][data-key="${hours}"]`);
+  await hoursRow.hover();
+  await hoursRow.getByRole("button", { name: /^New under/ }).click();
+  const under = i.getByTestId("new-entry-dialog");
+  await under.waitFor({ timeout: 10_000 });
+  if (await types.isVisible()) {
+    await types.getByText("Landing page", { exact: true }).first().click();
+    await types.locator("button[type=submit]").click();
+  }
+  await seen(step.filter({ hasText: "It starts as a draft." }), "New under a page of the request doesn't say that it goes to the shared draft");
+  await step.locator("input").first().fill("Holidays");
+  await step.locator("button[type=submit]").click();
+  await madeAt("a page made under one of the request");
+  await i.goto(`${host}/admin/entries/${hours}?locale=en&mode=edit&changeset=${request}`);
+  await seen(i.getByTestId("approval-note"), "the page doesn't open in the request");
+  await i.getByTestId("editor-more").click();
+  await i.getByTestId("editor-menu-duplicate").click();
+  await seen(copying.filter({ hasText: "This happens in the shared draft." }), "Duplicate doesn't say that the copy goes to the shared draft");
+  await copying.getByTestId("entry-action-confirm").click({ timeout: 15_000 });
+  await madeAt("a copy of a page of the request");
+  await i.goto(`${host}/admin/entries/${hours}?locale=en&mode=edit&changeset=${request}`);
+  await seen(i.getByTestId("approval-note"), "the page doesn't open in the request again");
   await openInSite(loan, "Borrow boots");
   const left = i.getByTestId("working-left");
   await seen(left.filter({ hasText: "is waiting for approval." }), "nothing says that another page opened outside the request");
@@ -9258,7 +9317,35 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await write("Boots in all sizes, for three weeks.");
   if ((await summaryOf(loan)) !== "Boots in all sizes, for three weeks.") fail("what she wrote on another page after a correction isn't in its shared draft");
   if ((await inRequest()).join() !== hours) fail(`the request has ${await inRequest()}, not only the page she asked about`);
-  await asDev("POST", `changesets/${request}/abandon`, {});
+  // Another page is open in a changeset that is sent meanwhile, from another tab: what she types next goes to the shared draft.
+  const winter = (await asDev("POST", "changesets", { title: "Boots for the winter" })).id;
+  await asDev("PATCH", `entries/${hours}`, { changeset: winter, locale: "en", set: { summary: "Monday to Friday, 10 to 16." } });
+  await i.goto(`${host}/admin/entries/${loan}?locale=en&mode=edit&changeset=${winter}`);
+  await seen(i.locator(`[data-testid="working-in"][data-changeset="${winter}"]`), "the page doesn't open in the open changeset");
+  await openDrawer(i);
+  const typing = i.locator('[data-path="summary"] :is(input, textarea)').first();
+  await typing.waitFor({ timeout: 15_000 });
+  await asDev("POST", `changesets/${winter}/request-review`, {});
+  await typing.fill("Boots in all sizes, for a month.");
+  const carried = i.locator('[data-testid="editor-carried"][data-saved="true"]');
+  await seen(carried.filter({ hasText: "was sent for approval before your last words were saved" }), "nothing says where the text went");
+  if ((await typing.inputValue()) !== "Boots in all sizes, for a month.") fail("the text is gone from the field");
+  if ((await summaryOf(loan)) !== "Boots in all sizes, for a month.") fail("what she typed isn't in the shared draft");
+  if ((await asDev("GET", `changesets/${winter}`)).entries.some((e) => e.id === loan)) fail("a page joined a request that was sent while it was open");
+  if ((await worksIn()) !== null) fail("the tab still works in the request");
+  await check(i, ingrid.errors, "a page open while its changeset is sent", { strict: true });
+  await shoot(i, "sent-while-open-en-light-desktop");
+  // A page that will be taken off the site says when.
+  const down = (await asDev("POST", "changesets", { title: "No more boots" })).id;
+  await asDev("POST", `entries/${loan}/unpublish`, { changeset: down });
+  await asDev("POST", `changesets/${down}/schedule`, { publishAt: "2031-03-01T08:00:00Z" });
+  await i.goto(`${host}/admin/entries/${loan}?locale=en`);
+  await seen(sent.filter({ hasText: /Borrow boots will be taken down .*2031/ }), "nothing says when the page is taken off the site");
+  await check(i, ingrid.errors, "a page that will be taken down", { strict: true });
+  await shoot(i, "taken-down-later-en-light-desktop");
+  await asDev("POST", `changesets/${down}/unschedule`, {});
+  for (const id of [request, winter, down]) await asDev("POST", `changesets/${id}/abandon`, {});
+  ok("a page open while its changeset is sent goes on in the shared draft with what is typed, and one that will be taken down says when");
   ok("after asking for approval she is outside the request; pages she opens and writes on don't join it, and the page that waits says so and leads back in");
 
   // 6. Anna approves and publishes: the way to the page on the site, there and in the entry's menu.

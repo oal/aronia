@@ -156,7 +156,7 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   const openedId = settled ? (entry.data?.id ?? null) : null;
   const layerKey = `${id}|${changeset}`;
   // An entry that only a changeset has is empty in the shared draft: it opens where it is.
-  const maybeEmpty = changeset === null && settled && entry.data !== undefined && neverPublished(entry.data) && mayRun(access.data, "drafts.list");
+  const maybeEmpty = changeset === null && settled && entry.data !== undefined && neverPublished(entry.data) && (access.isPending || mayRun(access.data, "drafts.list"));
   const drafts = useQuery({
     queryKey: ["editor-drafts", openedId],
     queryFn: () => api.call("drafts.list", { entry: openedId! }),
@@ -170,7 +170,7 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   const draftsUnread = maybeEmpty && drafts.isError && isTransient(drafts.error);
   const belongs =
     changeset === null
-      ? !access.isPending && (!maybeEmpty || (only === null && (drafts.data !== undefined || (drafts.isError && !draftsUnread))))
+      ? !maybeEmpty || (only === null && (drafts.data !== undefined || (drafts.isError && !draftsUnread)))
       : admitted.current === layerKey || (sent !== undefined && openedId !== null && takesEntry(sent, openedId, chosen.current));
   useEffect(() => {
     if (only !== null) void navigate({ to: "/entries/$id", params: { id }, search: { ...search, changeset: only }, replace: true });

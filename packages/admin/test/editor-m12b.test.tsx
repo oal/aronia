@@ -386,6 +386,7 @@ describe("history in a changeset", () => {
     const notFound = { status: 404, body: { type: "urn:aronia:problem:not_found", title: "Not found", status: 404, code: "not_found", reason: "entry", detail: "There is no entry.", hint: null, fix: null, errors: [] } };
     const h = host((call) => {
       const path = pathOf(call);
+      if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: { id: CS, title: "Spring", description: null, kind: "named", state: "open", contentHash: "h", version: 1, conflicts: 0, publishAt: null, publishedAt: null, owner: { kind: "user", id: "ola@example.com", client: null, name: null }, entries: [] } };
       if (path === `${BASE}/entries/${ID}/versions`) {
         const changeset = url(call).searchParams.get("changeset");
         const cursor = url(call).searchParams.get("cursor");

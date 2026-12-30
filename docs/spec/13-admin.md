@@ -161,39 +161,38 @@ The core refuses the rest.
 
 ## Where edits go
 
-- **The shared draft by default.** Opening an entry and typing writes its shared draft, the everyday flow
+- **The shared draft by default.** Opening an entry and typing writes its shared draft
   ([03](03-content-model.md#the-shared-draft-the-everyday-flow)).
 - **Working in a changeset.** The switch in the bar reads **Edits go to** and the layer's name. It picks an open changeset, or makes a new one.
-  From then on every write (fields, moves, unpublish, delete, restore) goes there, the tree and the lists show the changeset's
-  view, and the page shows its preview stack.
-- **While it waits for approval, or has it**, the switch says **With an editor** or **Approved** instead.
-- **Agents' changesets** are read, edited (which makes the person an author), reviewed and published like any other.
-- **Where a direct publish needs an approval**, editing still happens in the shared draft. Publishing goes through a changeset
-  ([Publishing](#publishing)).
+  Every write (fields, moves, unpublish, delete, restore) goes there, and the tree, the lists and the page show the changeset's view.
+- **While it waits for approval, or has it**, the switch says **With an editor** or **Approved**.
+- **Agents' changesets** are edited (which makes the person an author), reviewed and published like any other.
+- **Where a direct publish needs an approval**, [publishing](#publishing) goes through a changeset.
 
 The choice is per tab, and is forgotten when the person signs out. An entry's address carries it (`?changeset=`):
 
 - An entry opened while the tab works in a changeset opens there, and a link into one makes the tab work in it.
-- **Switching asks the open form first**, the same check as leaving the page. It writes what is typed. If something still isn't
-  saved, the person chooses **Keep editing**, **Copy what isn't saved** or **Discard and switch**.
+- **Switching asks the open form first**, as leaving the page does: it writes what is typed, and asks when something still isn't saved.
 
 **The frame says which it is**: the switch and the bar's edge have the changeset colour, and screen readers get the words. A person who may only
-read and follows a link into a changeset can only go back to the shared draft.
+read can only go back to the shared draft.
 
 **A changeset that someone else closes never moves a person who works in it, and a finished one is never taken up on load.**
 
-- A changeset that stops taking edits keeps the tab where it is. An alert over the bar names it and its state,
-  with **Back to the shared draft**.
+- When one stops taking edits, an alert over the bar names it and its state, with **Back to the shared draft**.
 - **Asking for approval of the changeset one works in, scheduling it or publishing it** goes back to the shared draft, and a line says so with a link to
-  the changeset. An entry that was never on the site has nothing there, so its changeset is shown.
-- **An entry never joins a changeset that was sent** (waiting, approved, scheduled or sent back) by being opened. It opens in the shared draft, and new
-  content goes there too. Adding it takes a choice: the switch, or **Add to changeset**.
-- **In the shared draft, an entry says that changes of its wait or go live later**, and when, with the way to them.
-- When the admin starts in a changeset, or follows an address into one, it reads the changeset first, and nothing is read in it
-  meanwhile. A published or abandoned one isn't taken up: the tab goes to the shared draft and a line says so once.
+  the changeset. For an entry that was never on the site, its changeset is shown.
+- **An entry never joins a changeset that was sent** (waiting, approved, scheduled or sent back) by being opened or typed in. The changeset is read
+  before the first write: once it is sent, the text goes to the shared draft ([Saving](#saving)), and while it can't be read, nothing is written.
+  Adding an entry takes a choice: the switch, or **Add to changeset**.
+- **New content goes to the shared draft too**, unless its parent or original is only in the changeset. The dialog says so.
+- **An entry that only a changeset has opens there.**
+- **In the shared draft, an entry says that changes of its wait or go live later**, or when it is taken down.
+- When the admin starts in a changeset, or follows an address into one, it reads the changeset first. A published or abandoned one isn't
+  taken up: the tab goes to the shared draft and a line says so once.
 
 **An entry that exists only as a shared draft** is marked **Shared draft only** in a changeset's view, with **Add to changeset**. Choosing it
-in a picker adds it first, so that a reference to it publishes with the changeset.
+in a picker adds it first, so that the reference publishes too.
 
 ## The entry editor
 
@@ -417,7 +416,7 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 - **A refused change is held.** When a write is refused, the draft is read again first, and if it has moved the change is rebased as after a conflict. Otherwise the changes the refusal names
   are held in their fields with the core's reason, and the rest is sent. A refusal that names none (a blocking lease, a missing permission) holds them all. The person tries a held
   change again, changes it or discards it.
-- **A changeset that closes under a writer** (published, scheduled, discarded, or the entry taken out): what isn't saved goes on in the shared draft, in the same form,
+- **A changeset that closes under a writer** (published, scheduled, discarded, sent, or the entry taken out): what isn't saved goes on in the shared draft, in the same form,
   rebased as after a conflict, and a notice says so. The browser keeps it until it is saved.
 - **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note.
 - **Undo** is the field's own while it has the focus. Anything larger is History.
