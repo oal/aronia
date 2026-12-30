@@ -1,0 +1,139 @@
+// @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+
+// The script the .NET package embeds, as it is served: the build, not the source.
+const script = readFileSync(join(import.meta.dirname, "../dist/forms.js"), "utf8");
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.body.innerHTML = "";
+});
+
+function addForm(instance: string, extra = ""): HTMLFormElement {
+  const wrapper = document.createElement("div");
+  wrapper.className = "aronia-form";
+  wrapper.innerHTML = `<form method="post" action="/__aronia/form" class="aronia-form-form" novalidate
+      data-aronia-form data-aronia-form-id="0195f0e0-0000-7000-8000-000000000001" data-aronia-form-instance="${instance}"
+      data-aronia-locale="en" data-aronia-page="/en/contact" data-aronia-endpoint="/__aronia/form"
+      data-aronia-try-again="Try again." data-aronia-summary="Check these answers:" data-aronia-summary-id="summary-${instance}">
+      <input type="hidden" name="form" value="0195f0e0-0000-7000-8000-000000000001" />
+      <input type="hidden" name="locale" value="en" />
+      <input type="hidden" name="page" value="/en/contact" />
+      <input type="hidden" name="instance" value="${instance}" />
+      <div hidden aria-hidden="true"><input type="text" name="hidden" value="" /></div>
+      <div class="aronia-form-field" data-aronia-input="name" data-aronia-label="Your name" data-aronia-error-id="name-${instance}-error">
+        <label for="name-${instance}">Your name</label>
+        <input type="text" id="name-${instance}" name="answers[name]" value="Ada" />
+      </div>
+      <div class="aronia-form-field" data-aronia-input="email" data-aronia-label="Email" data-aronia-error-id="email-${instance}-error">
+        <label for="email-${instance}">Email</label>
+        <p id="email-${instance}-help">We answer by email.</p>
+        <input type="email" id="email-${instance}" name="answers[email]" value="ada@example.com" aria-describedby="email-${instance}-help" />
+      </div>
+      ${extra}
+      <button type="submit">Send</button>
+    </form>`;
+  document.body.append(wrapper);
+  return wrapper.querySelector("form")!;
+}
+
+let loads = 0;
+
+async function load() {
+  loads++;
+  await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(script).toString("base64")}#${loads}`);
+}
+
+const wait = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+async function submit(form: HTMLFormElement) {
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await wait();
+  await wait();
+}
+
+it("sends the answers as JSON and puts the message in the form's place", async () => {
+  const sent: { url: string; body: Record<string, unknown>; headers: HeadersInit }[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    sent.push({ url, body: JSON.parse(init.body as string), headers: init.headers as HeadersInit });
+    return new Response(JSON.stringify({ status: "sent", successMessage: "Thank you for your message.", successPage: null }), { status: 200 });
+  });
+  const form = addForm("0");
+  await load();
+  await submit(form);
+  expect(sent).toHaveLength(1);
+  expect(new URL(sent[0]!.url, "http://localhost").pathname).toBe("/__aronia/form");
+  expect(sent[0]!.body).toMatchObject({
+    form: "0195f0e0-0000-7000-8000-000000000001",
+    locale: "en",
+    page: "/en/contact",
+    instance: "0",
+    answers: { name: "Ada", email: "ada@example.com" },
+    hidden: "",
+  });
+  expect(String(sent[0]!.body["id"])).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(document.querySelector(".aronia-form-sent")?.textContent).toBe("Thank you for your message.");
+  expect(document.querySelector("form")).toBeNull();
+});
+
+it("shows problems in the form, focuses the summary, and keeps the answers", async () => {
+  const sent: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(init.body as string));
+    return sent.length === 1
+      ? new Response(JSON.stringify({ status: "problems", problems: { email: "Enter a valid email address." } }), { status: 422 })
+      : new Response(JSON.stringify({ status: "retry", message: "Try again." }), { status: 503 });
+  });
+  const form = addForm("0");
+  await load();
+  await submit(form);
+  const email = form.querySelector<HTMLInputElement>("#email-0")!;
+  expect(email.getAttribute("aria-invalid")).toBe("true");
+  expect(email.getAttribute("aria-describedby")).toBe("email-0-help email-0-error");
+  expect(form.querySelector("#email-0-error")?.textContent).toBe("Enter a valid email address.");
+  const summary = form.querySelector<HTMLElement>(".aronia-form-errors")!;
+  expect(summary.getAttribute("role")).toBe("alert");
+  expect(summary.querySelector("a")?.getAttribute("href")).toBe("#email-0");
+  expect(summary.querySelector("a")?.textContent).toBe("Email: Enter a valid email address.");
+  expect(document.activeElement).toBe(summary);
+  expect((form.querySelector<HTMLInputElement>("#email-0")!).value).toBe("ada@example.com");
+  expect((form.querySelector<HTMLInputElement>("#name-0")!).getAttribute("aria-invalid")).toBeNull();
+
+  // A retry after a 503 uses the same submission id and keeps the answers.
+  await submit(form);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]!["id"]).toBe(sent[0]!["id"]);
+  expect(form.querySelector(".aronia-form-notice")?.textContent).toBe("Try again.");
+  expect((form.querySelector<HTMLInputElement>("#email-0")!).value).toBe("ada@example.com");
+});
+
+it("a network failure asks to try again, reuses the id, and leaves the answers in place", async () => {
+  const sent: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(init.body as string));
+    throw new TypeError("offline");
+  });
+  const form = addForm("0");
+  await load();
+  await submit(form);
+  await submit(form);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]!["id"]).toBe(sent[0]!["id"]);
+  expect(form.querySelector(".aronia-form-notice")?.textContent).toBe("Try again.");
+  expect((form.querySelector<HTMLInputElement>("#name-0")!).value).toBe("Ada");
+});
+
+it("two forms on one page keep their own errors and summary", async () => {
+  vi.stubGlobal("fetch", async () =>
+    new Response(JSON.stringify({ status: "problems", problems: { email: "Enter a valid email address." } }), { status: 422 }));
+  const first = addForm("0");
+  const second = addForm("1");
+  await load();
+  await submit(second);
+  expect(first.querySelector(".aronia-form-errors")).toBeNull();
+  expect(second.querySelector(".aronia-form-errors")).not.toBeNull();
+  expect(first.querySelector("#email-0")!.getAttribute("aria-invalid")).toBeNull();
+  expect(second.querySelector("#email-1")!.getAttribute("aria-invalid")).toBe("true");
+});

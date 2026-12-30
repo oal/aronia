@@ -155,6 +155,60 @@ steps:
       heading: Jobb hos oss
       summary: Et lite lag ved fjorden som ansetter noen få hvert år.
       body: { $markdown: "@texts/careers.nb.md" }
+  # The contact form editors built: its inputs are a matched list, so every language has the same items.
+  - create: form
+    key: contact-form
+    site: main
+    locale: en
+    fields:
+      title: Contact us
+      submitText: Send
+      successMessage: Thank you for your message. We reply by email.
+      inputs:
+        - type: formShortTextInput
+          key: name
+          fields: { label: Your name, required: true, name: name }
+        - type: formEmailInput
+          key: email
+          fields: { label: Email, helpText: We answer at this address., required: true, name: email }
+        - type: formLongTextInput
+          key: message
+          fields: { label: Message, required: true, name: message }
+  - set: { $key: contact-form }
+    locale: nb
+    fields:
+      title: Kontakt oss
+      submitText: Send
+      successMessage: Takk for meldingen. Vi svarer på e-post.
+      inputs:
+        - type: formShortTextInput
+          key: name
+          fields: { label: Navn, required: true, name: name }
+        - type: formEmailInput
+          key: email
+          fields: { label: E-post, helpText: Vi svarer til denne adressen., required: true, name: email }
+        - type: formLongTextInput
+          key: message
+          fields: { label: Melding, required: true, name: message }
+  - create: landingPage
+    key: contact
+    site: main
+    parent: { $key: home }
+    locale: en
+    fields:
+      slug: contact
+      heading: Contact us
+      summary: Questions about an order, a repair or our gear? Write to us.
+      body: { $markdown: "Our workshop reads every message. Tell us what you are writing about and we will get back to you." }
+      form: { $key: contact-form }
+  - set: { $key: contact }
+    locale: nb
+    fields:
+      slug: kontakt
+      heading: Kontakt oss
+      summary: Spørsmål om en bestilling, en reparasjon eller utstyret vårt? Skriv til oss.
+      body: { $markdown: "Verkstedet vårt leser hver melding. Fortell oss hva det gjelder, så svarer vi." }
+      form: { $key: contact-form }
 
   # The site's settings: where articles are mounted. (Its old menu field is retired: the menus are below.)
   - create: siteSettings
@@ -174,6 +228,7 @@ steps:
       items:
         - { type: menuItem, key: journal, fields: { label: Journal, link: { kind: internal, ref: { $key: journal } } } }
         - { type: menuItem, key: about, fields: { label: About, link: { kind: internal, ref: { $key: about } } } }
+        - { type: menuItem, key: contact, fields: { label: Contact, link: { kind: internal, ref: { $key: contact } } } }
         - { type: menuItem, key: help, fields: { label: Help, link: { kind: external, href: "https://help.example.com/" } } }
   - set: { $key: main-menu }
     locale: nb
@@ -181,6 +236,7 @@ steps:
       items:
         - { type: menuItem, key: journal, fields: { label: Journalen, link: { kind: internal, ref: { $key: journal } } } }
         - { type: menuItem, key: about, fields: { label: Om oss, link: { kind: internal, ref: { $key: about } } } }
+        - { type: menuItem, key: contact, fields: { label: Kontakt, link: { kind: internal, ref: { $key: contact } } } }
         - { type: menuItem, key: help, fields: { label: Hjelp, link: { kind: external, href: "https://help.example.com/" } } }
   - create: menu
     key: footer-menu

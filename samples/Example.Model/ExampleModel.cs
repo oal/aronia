@@ -1,4 +1,5 @@
 using Aronia;
+using Aronia.Forms;
 
 // Members-only content (docs/spec/09-security.md#visibility-m20): a group editors can make sections readable to.
 [assembly: VisibilityGroup("members", Label = "Members", Description = "Readers with a membership")]
@@ -6,6 +7,7 @@ using Aronia;
 namespace Example.Model;
 
 /// <summary>The content model of this assembly. The source generator implements it. Image presets are requested in select (hero:card).</summary>
+[ContentModel(Include = typeof(IFormInput))]
 [ImagePreset("card", Width = 640, Height = 360), ImagePreset("thumb", Width = 160, Height = 160, Formats = [ImageFormat.Webp])]
 public sealed partial class ExampleModel : IContentModel;
 

@@ -1,4 +1,5 @@
 using Aronia.Assets;
+using Aronia.Forms;
 using Aronia.Razor;
 using Aronia.Razor.Tests.Site;
 
@@ -8,8 +9,40 @@ using Aronia.Razor.Tests.Site;
 
 namespace Aronia.Razor.Tests.Site;
 
+[ContentModel(Include = typeof(IFormInput))]
 [ImagePreset("card", Width = 640, Height = 360)]
 public sealed partial class SiteModel : IContentModel;
+
+/// <summary>A site's own form input, with a view of its own in the test site.</summary>
+[Component("siteCodeInput")]
+public sealed record SiteCodeInput : IFormInput
+{
+    public required string Label { get; init; }
+
+    public string? HelpText { get; init; }
+
+    [Invariant]
+    public bool Required { get; init; }
+
+    [Invariant]
+    public string? Name { get; init; }
+
+    public string? Check(FormAnswer answer, FormCheckContext context) =>
+        Required && answer.IsEmpty ? context.Messages.Required : null;
+}
+
+/// <summary>A page that shows an editor's form.</summary>
+[Page("formPage"), Localized]
+public sealed partial record FormPage : IPage<FormPage>
+{
+    [Title]
+    public required string Heading { get; init; }
+
+    [RequiresTargetLanguage]
+    public Ref<FormEntry>? Form { get; init; }
+
+    public bool TwoForms { get; init; }
+}
 
 /// <summary>Two locales with a prefix: "/en" and "/nb".</summary>
 [Site("main", "en", "nb")]

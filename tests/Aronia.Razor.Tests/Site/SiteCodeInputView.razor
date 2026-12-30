@@ -1,0 +1,8 @@
+@inherits FormInputView<SiteCodeInput>
+<label for="@InputId">@Value.Label</label>
+@if (HelpId is not null)
+{
+    <p id="@HelpId" class="aronia-form-help">@Value.HelpText</p>
+}
+<input type="text" id="@InputId" name="@InputName" value="@Text" data-site-input
+       required="@Value.Required" aria-required="@Required" aria-invalid="@Invalid" aria-describedby="@DescribedBy" />

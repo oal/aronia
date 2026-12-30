@@ -20,15 +20,17 @@
 #      link's badge, and Exit. Once with the admin on the site's origin, once on another (http://localhost and http://127.0.0.1).
 #   5. site-only: a second host over the same database that serves the site alone (Aronia:Roles=site) on an origin of its own,
 #      as a database user that may only read, beside the host with the CMS: the same pages, images from
-#      /__aronia, nothing of the CMS's, the preview pane of the CMS's admin on it, and what is published shows there. A page at /admin is refused while the site and the CMS share a host name
-#      and allowed on the site's own.
+#      /__aronia, nothing of the CMS's, the preview pane of the CMS's admin on it, forms sent through the CMS's own submit
+#      endpoint while it runs and asked to try again while it is stopped, and what is published shows there. A page at /admin
+#      is refused while the site and the CMS share a host name and allowed on the site's own.
+#   5b. forms: the contact form on the cached page, with and without JavaScript, an error, a keyboard-only pass and preview.
 #   6. The site in Production, its pages and its preview under its policy as in 3, then without its database (the site's own error page, 503) and with it again.
 #
 # Needs: podman (or docker), dotnet, node, npm, pnpm, curl. Ports: ARONIA_E2E_RAZOR_PG_PORT, ARONIA_E2E_RAZOR_PORT (the host and
 # its site), ARONIA_E2E_RAZOR_SITE_PORT (the site-only host) and ARONIA_E2E_RAZOR_WEB_PORT (TanStack Start); ARONIA_E2E_RAZOR_CONTAINER names the container, and
 # ARONIA_E2E_RAZOR_PLAYWRIGHT the folder playwright-core and headless Chromium are installed into once (default
 # ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright, shared with scripts/e2e-admin.sh). ARONIA_E2E_RAZOR_ONLY=compare (or docs, look,
-# preview, siteonly, production) runs one part while iterating. ARONIA_E2E_STORAGE=sqlite runs the host on a SQLite file in
+# forms, preview, siteonly, production) runs one part while iterating. ARONIA_E2E_STORAGE=sqlite runs the host on a SQLite file in
 # artifacts/e2e-razor/db instead of Postgres, without a container; 5 is then that a site-only host and a second process are refused, and
 # 6 leaves out the missing database. Everything it starts is stopped and removed on exit (by PID, and the
 # container by its name); it changes no tracked file. Logs and pictures are in artifacts/e2e-razor.
@@ -115,7 +117,7 @@ start_host() {
       "ConnectionStrings__aronia=$CONNECTION" \
       "Blobs__Root=$WORK/blobs" "Aronia__Media__StagingDirectory=$WORK/staging" \
       "Aronia__Sites__main__Origin=$SITE" Aronia__Sites__main__Indexable=true \
-      "Aronia__Sites__docs__Origin=$DOCS" Aronia__Sites__docs__Indexable=true "$@" dotnet Example.Razor.dll
+      "Aronia__Sites__docs__Origin=$DOCS" Aronia__Sites__docs__Indexable=true Aronia__PageCache__Megabytes=8 "$@" dotnet Example.Razor.dll
   ) >"$log" 2>&1 &
   HOST_PID=$!
   for _ in $(seq 1 120); do
@@ -141,7 +143,8 @@ SQL
     exec env ASPNETCORE_ENVIRONMENT=Development "ASPNETCORE_URLS=$ALONE" Aronia__Roles=site \
       "ConnectionStrings__aronia=Host=127.0.0.1;Port=$PG_PORT;Username=aronia_site;Password=reads;Database=aronia_e2e" \
       "Blobs__Root=$WORK/blobs" "Aronia__Sites__main__Origin=$ALONE" "Aronia__Admin__Origin=$SITE" \
-      Aronia__Sites__main__Indexable=true Aronia__Statistics__Enabled=true "Aronia__Statistics__Forward__Url=$SITE" "Aronia__Statistics__Forward__Token=$1" \
+      Aronia__Sites__main__Indexable=true Aronia__PageCache__Megabytes=8 Aronia__Statistics__Enabled=true "Aronia__Statistics__Forward__Url=$SITE" "Aronia__Statistics__Forward__Token=$1" \
+      "Aronia__Forms__Forward__Url=$SITE" "Aronia__Forms__Forward__Token=$1" \
       dotnet Example.Razor.dll
   ) >"$WORK/host-site-only.log" 2>&1 &
   ALONE_PID=$!
@@ -210,6 +213,11 @@ if runs look; then
   check policy
 fi
 
+if runs forms; then
+  step "Forms on the Razor site"
+  check forms
+fi
+
 if runs preview; then
   step "The preview pane, the admin on the site's own origin"
   check preview
@@ -243,10 +251,14 @@ if runs siteonly && [[ "$STORAGE" != sqlite ]]; then
   step "The site in a host of its own, beside the one with the CMS"
   start_host with-cms Development "Aronia__Sites__main__Origin=$ALONE" "Aronia__Admin__Origin=$SITE" \
     Aronia__Statistics__Enabled=true Aronia__Statistics__FlushInterval=00:00:01
-  aronia op tokens.create name="Website statistics" kind=service 'scopes=["statistics:collect"]' 'roles=["viewer"]' --env "$SITE" --json >"$WORK/stats-token.json" || { cat "$WORK/stats-token.json" >&2; fail "making the statistics token failed"; }
+  aronia op tokens.create name="Website site-only" kind=service 'scopes=["statistics:collect","forms:submit"]' 'roles=["viewer"]' --env "$SITE" --json >"$WORK/stats-token.json" || { cat "$WORK/stats-token.json" >&2; fail "making the site-only token failed"; }
   start_alone "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).data.secret' "$WORK/stats-token.json")"
   E2E_SITE="$ALONE" check siteonly
+  E2E_SITE="$ALONE" E2E_LABEL=site-only check forms
   E2E_SITE="$ALONE" E2E_LABEL=site-only check preview
+  step "Forms on the site-only host with the CMS stopped"
+  stop_host
+  E2E_SITE="$ALONE" E2E_LABEL=site-only check forms-down
   stop_alone
 fi
 

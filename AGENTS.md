@@ -26,6 +26,7 @@ it when they read a file in that folder. A shell command (`cat`, `rg`, `sed`) ne
 | The admin and its assistant | [packages/admin](packages/admin/AGENTS.md), [Aronia.Assistant](src/Aronia.Assistant/AGENTS.md) |
 | The npm packages | [packages](packages/AGENTS.md), [preview](packages/preview/AGENTS.md) (the protocol with the admin and the adapters), [astro](packages/astro/AGENTS.md), [testing](packages/testing/AGENTS.md) |
 | The Razor front end | [Aronia.Razor](src/Aronia.Razor/AGENTS.md) |
+| Forms on Razor sites | [Aronia.Forms.Razor](src/Aronia.Forms.Razor/AGENTS.md) |
 | Statistics | [Aronia.Statistics](src/Aronia.Statistics/AGENTS.md) |
 | Tests, and cases that several suites share | [tests](tests/AGENTS.md), [tests/fixtures](tests/fixtures/AGENTS.md) |
 | The gate, CI, end-to-end scripts | [scripts](scripts/AGENTS.md), [stress](scripts/stress/AGENTS.md), [perf](scripts/perf/AGENTS.md) |

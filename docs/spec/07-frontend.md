@@ -1,78 +1,44 @@
 # 07 Frontend
 
-A front-end developer gets server rendering, precise generated types, preview, editing on the page and exact cache invalidation, with little code that
-belongs to one framework. TanStack Start, Astro and [Razor](#the-razor-front-end-m19) are supported. Nuxt, SvelteKit and Next.js are to follow.
-The website says how to use each.
+A front-end developer gets server rendering, generated types, preview, editing on the page and exact cache invalidation, with little code that belongs to one framework. TanStack Start, Astro and [Razor](#the-razor-front-end-m19) are supported; Nuxt, SvelteKit and Next.js are to follow.
 
 ## Layers
 
-| Layer | Packages |
-|---|---|
-| Generated types | `aronia codegen` writes `aronia.gen.ts` from the manifest |
-| Framework-free | `@aronia-cms/client`, `@aronia-cms/richtext`, `@aronia-cms/preview` |
-| Components | `@aronia-cms/react`, and the `.astro` files of `@aronia-cms/astro` |
-| Adapters | `@aronia-cms/tanstack-start`, `@aronia-cms/astro` |
-
-- **Adapters stay thin.** They connect the framework-free packages to one framework's routing, headers and refresh, and hold no behaviour of their own.
-  Virtual modules, global provider hacks and inlined function source would couple them to a framework's internals.
-- **The framework-free packages run anywhere**: Node, Bun, Deno, workers and edge runtimes. They need no DOM on the server, and the client has no
-  runtime dependencies.
+Generated types are `aronia codegen`'s `aronia.gen.ts` from the manifest; the framework-free packages are `@aronia-cms/client`, `@aronia-cms/richtext` and `@aronia-cms/preview`; components are `@aronia-cms/react` and the `.astro` files of `@aronia-cms/astro`; adapters are `@aronia-cms/tanstack-start` and `@aronia-cms/astro`. **Adapters stay thin**: they connect the framework-free packages to a framework's routing, headers and refresh, with no behaviour of their own. **The framework-free packages run anywhere** (Node, Bun, Deno, workers, edge): no DOM on the server, no runtime dependencies.
 
 ## Codegen
 
-- **It works from the manifest**, a file or a running host's, and never needs a server when it has the file. The output is deterministic and doesn't say
-  where the manifest came from, so both sources give the same text. `--check` fails on a stale module, for CI.
-- **A field is `T | null` exactly when the manifest says `nullable`**, and never `?:`. The one exception at run time is a retired required reference (or one inside
-  a retired field), which can read as `null`, since nothing keeps its target live ([04](04-schema.md#schema-migrations)).
-- **Component lists are unions discriminated on `type`.** A loose block type would give up what codegen is for.
-- **Drafts are partial at any depth** (`Draft<T>`): every field may be `null`, lists stay lists, and whole values stay whole.
-- **A field kind the CLI doesn't know stops codegen**, and so do two declared names that clash. It never falls back to a loose type.
-- Decimals are strings, for precision. Dates, times and instants are strings with brands that keep them apart. A reference is a stub narrowed to the types it
-  may point to.
-- Retired types stay in the unions while they are still served.
-- A locale the host serves but the generated types don't know still arrives at run time.
-
-**GraphQL.** The introspection file is computed from the SDL writer that the model build and the host use, so no server is needed. A trusted document is one named query
-with the fragments it spreads, and its id is the SHA-256 of that text. Operation and fragment names are unique, documents hold no interpolation,
-and mutations are refused. Documents are registered with the host before the front end that sends them is deployed.
+- **Works from the manifest**, a file or a running host, deterministically and without naming its origin; `--check` fails on a stale module.
+- **A field is `T | null` exactly when the manifest says `nullable`**, never `?:`; a retired required reference (or one in a retired field) may read as `null` ([04](04-schema.md#schema-migrations)).
+- **Component lists are unions discriminated on `type`**; **drafts are partial at any depth** (`Draft<T>`). Every field may be `null`, lists stay lists, whole values stay whole.
+- **A field kind the CLI doesn't know stops codegen**, as do two clashing declared names; it never falls back to a loose type.
+- Decimals are strings; dates, times and instants are branded strings; a reference is a stub narrowed to its targets. Retired types stay while served, and a served locale unknown to the types still arrives at run time.
+- **GraphQL.** Introspection comes from the SDL writer of the model build and the host. A trusted document is one named query with its fragments and its SHA-256 as id; names are unique, there is no interpolation, and mutations are refused. Documents are registered with the host before the front end that sends them is deployed.
 
 ## Two ways to query, one engine
 
-The typed client (REST) and GraphQL use the same engine, so filtering, expansion, visibility, preview and cache tags are the same
-([ADR 0017](../adr/0017-one-query-engine-rest-and-graphql.md)). A project may mix them.
+The typed client (REST) and GraphQL use the same engine, so filtering, expansion, visibility, preview and cache tags are the same ([ADR 0017](../adr/0017-one-query-engine-rest-and-graphql.md)); a project may mix them.
 
-`cms.graphql(document)` sends a trusted document's id with `trustedDocuments`, the default in production, and its text without:
+`cms.graphql(document)` sends a trusted document's id with `trustedDocuments` (the default in production), and its text without:
 
-- **A stale documents module is never silent.** When a document's own text differs from the module's, the client warns and runs the text. With `trustedDocuments` it throws,
-  since the id would name another document.
-- **An id the host doesn't know** is sent again as text, once. A production host refuses it, and that refusal is the error.
-- **Cache tags, preview tokens and the bound site** work as in a REST call. The client fills in a `$site` variable that the operation declares and the call left out.
-  An explicit value, `null` included, stays.
+- **A stale documents module is never silent**: a document whose text differs from the module's is run as text with a warning, or throws with `trustedDocuments`, since the id would name another.
+- **An id the host doesn't know** is sent as text once, and a production host's refusal is then the error.
+- **Cache tags, preview tokens and the bound site** work as in REST; a declared `$site` variable left out is filled in, and an explicit value (`null` too) stays.
 
 ## The client and the typed query builder
 
-- **The result type is inferred from `select`.** Unknown fields, presets, component types, filters on fields that aren't `[Filterable]` and sorts on fields that aren't
-  `[Sortable]` are compile errors. System fields can always be filtered and sorted on. At run time an unknown field or component type is a `TypeError`, and the host refuses the rest.
-- **Equal queries give equal URLs** (sorted keys, canonical encoding), so they share a CDN entry. One place turns a query into a URL, and a batch entry is the same
-  description of the query.
-- **A GET whose URL would be too long goes as a `POST`** (`batchGetLimit`, 4000 characters). Shared caches don't keep that, and it isn't retried.
-- **Errors are thrown as `AroniaError`** with the problem's `code`, `reason`, `hint` and `fix`. A failed response reports its cache tags too, so a page that shows a miss is
-  purged when the content appears.
-- **A client on a schema with several sites and none chosen throws** for a query that needs one, and names `cms.forSite(site)`.
-- **The site's answer is kept.** `cms.site()` keeps its answer for a minute. When a refresh fails for a passing reason (unreachable, a timeout, 5xx, 429) it uses the last good
-  answer for up to a day, but never after another 4xx. Sites change only when the host restarts, so a short outage must not make pages `noindex`
-  or leave a site without its locales.
-- **Types of the Authoring API client** (`@aronia-cms/client/authoring`) are generated from the committed OpenAPI document.
+- **The result type is inferred from `select`.** Unknown fields, presets, component types, filters not `[Filterable]` and sorts not `[Sortable]` are compile errors; system fields are always filterable and sortable. At run time an unknown field or component type is a `TypeError`, and the host refuses the rest.
+- **Equal queries give equal URLs** (sorted keys, canonical encoding), so they share a CDN entry; a batch entry is the same description.
+- **A GET whose URL would be too long goes as a `POST`** (`batchGetLimit`, 4000 characters), which shared caches don't keep and which isn't retried.
+- **Errors are `AroniaError`** with `code`, `reason`, `hint` and `fix`; a failed response reports its cache tags too, so a page showing a miss is purged when the content appears.
+- **Several sites and none chosen throws** for a query that needs one, naming `cms.forSite(site)`.
+- **`cms.site()` keeps its answer a minute**; a refresh failing for a passing reason (unreachable, timeout, 5xx, 429) uses the last good answer for up to a day, never after another 4xx. **Authoring API types** (`@aronia-cms/client/authoring`) are generated from the committed OpenAPI document.
 
 **Time limits**
 
-- `timeoutMs` is per attempt. A GET is retried (`retries`, once by default) after a network failure or a 502, 503 or 504. **A timeout is not retried**, or a slow host would get
-  more work.
-- **A page view has one deadline**, and every read it makes shares it (`client.withDeadline(at)`). A read past it fails at once with a
-  `DeadlineError` and doesn't start. It costs a page that is slow but working: the visitor gets the error page even if the CMS would have answered a
-  moment later. The next request starts over with a new limit.
-- One caller's deadline never aborts a read that others share. That caller stops waiting, and new callers start a fresh read.
-- The change feed, static builds, preview's routes and stream, statistics and the revalidate endpoint are not page views and get no deadline unless a call names one.
+- `timeoutMs` is per attempt. A GET is retried (`retries`, once by default) after a network failure or a 502, 503 or 504; a timeout is not retried.
+- **A page view has one deadline** shared by every read it makes (`client.withDeadline(at)`): a read past it fails at once with `DeadlineError` and doesn't start. It costs a slow-but-working page: the visitor gets the error page even if the CMS would have answered a moment later. The next request starts with a new limit.
+- One caller's deadline never aborts a read others share. The change feed, static builds, preview's routes and stream, statistics and the revalidate endpoint are not page views unless a call names a deadline.
 
 ## Routing: one catch-all route
 
@@ -97,33 +63,22 @@ A catch-all route resolves the path and answers by what it gets:
 
 Both follow these rules, and so does Razor unless [its section](#requests) says otherwise:
 
-- **A response carries the tags of everything read for it**, misses and failed reads included. Astro reads HTML whole before it sets the headers, since components read
-  while the page streams. With `stream: true` only the frontmatter's reads tag the page.
-- **`Cache-Control`** is `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60` by default, since a publish purges. `private` or `no-store` from any part of the page
-  wins. An error is always `no-store`. A preview is `private, no-store`.
+- **A response carries the tags of everything read for it**, misses and failed reads included. Astro reads HTML whole before the headers; with `stream: true` only the frontmatter's reads tag the page.
+- **`Cache-Control`** is `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60` by default, since a publish purges; `private` or `no-store` from any part of the page wins. An error is always `no-store`, a preview `private, no-store`.
 - **An answer to a request with a preview cookie is never public**, also when the token was refused: at least `private, max-age=0`.
-- **A signed-in visitor's request neither reads nor fills the page cache.** The visitor hook runs once per request, before the cache. If it throws, the answer is a 500
-  with `no-store` and never the cached public page.
-- **Too many tags** (`maxTags`, 200) collapse to `s:{site}` and `x:{site}` in the header only. The page cache keeps the full list.
-- **An error thrown to the browser doesn't name the CMS's address.** TanStack Start writes a thrown error into the page's HTML. So a failed read, and an error of the app's own that names the CMS's host or is
-  a failed `fetch`, is logged on the server and thrown as a copy without details. Other errors pass as they are. Development shows the original.
-- **The page shell** (menus and settings around every page) is read beside the page, never as side queries on `resolve`. Its locale is the route's, not the entry's, because a
-  fallback page belongs to the address's locale. A redirect that never used the shell doesn't carry its tags.
-- **Entering preview** is refused unless `Sec-Fetch-Site`, or else `Origin`, says that the post comes from the site itself, so another site can't put a browser into a preview of its choosing. A client that sends neither `Sec-Fetch-Site` nor `Origin` isn't a browser to protect.
+- **A signed-in visitor's request neither reads nor fills the page cache.** The visitor hook runs once per request, before the cache; if it throws, the answer is a 500 with `no-store`, never the cached public page.
+- **Too many tags** (`maxTags`, 200) collapse to `s:{site}` and `x:{site}` in the header only; the page cache keeps the full list.
+- **An error thrown to the browser doesn't name the CMS's address**: TanStack Start writes it into the page's HTML, so a failed read, or an app error naming the CMS's host or a failed `fetch`, is logged and thrown as a copy without details; development shows the original.
+- **The page shell** (menus and settings around every page) is read beside the page, never as side queries on `resolve`. Its locale is the route's, not the entry's, since a fallback page belongs to the address's locale; a redirect that never used the shell carries no tags.
+- **Entering preview** is refused unless `Sec-Fetch-Site`, or else `Origin`, says the post comes from the site itself.
 
 **Astro's own**
 
-- Its route cache isn't used: it answers before the middleware runs, so a preview request would get the published page, and it purges only exact tags.
-- Its Node adapter gives the host as `localhost` unless `security.allowedDomains` matches. The middleware then takes the `Host` header, but a probe host (an IP address or `localhost`) only when it is
-  a configured origin of a site. The starter fills `allowedDomains` from `ARONIA_ALLOWED_HOSTS` and leaves it empty by default. Allowing every host would trust
-  `X-Forwarded-Host` from anyone, and one visitor could then store another host's page in a cache.
-- **The content layer loader** reads every route once, then follows the change feed. A changed entry's page and every stored page that names the entry are resolved again,
-  found by id and never by the stored path, so a page that moved with its parent is kept. It starts over when its `select`, types, locale or the schema change, or when the host refuses the cursor.
+- Its route cache isn't used: it answers before the middleware, so a preview would get the published page, and it purges only exact tags.
+- Its Node adapter gives the host as `localhost` unless `security.allowedDomains` matches; the middleware takes `Host`, but a probe host (an IP address or `localhost`) only when it is a configured origin of a site. The starter fills `allowedDomains` from `ARONIA_ALLOWED_HOSTS`, empty by default: allowing every host would trust `X-Forwarded-Host` from anyone and let one visitor cache another host's page.
+- **The content layer loader** reads every route once, then follows the change feed. A changed entry's page and every stored page naming it are resolved again, by id and never by stored path, so a page that moved with its parent is kept. It starts over when its `select`, types, locale or the schema change, or when the host refuses the cursor.
 
-**Where the CMS is.** A JavaScript front end reads `ARONIA_URL`. It has a default only under a dev server and in Vitest. A deployment that forgot the variable stops
-when it starts, rather than looking for a CMS on its own machine. An Astro build with a prerendered page fails without it, since the build reads the CMS.
-
-**Protective headers** are in [09](09-security.md#a-sites-pages). With `contentSecurity`, TanStack Start reads a page whole before it sends it.
+**Where the CMS is.** A JavaScript front end reads `ARONIA_URL`; it has a default only under a dev server and in Vitest. A deployment that forgot it stops at start, and an Astro build with a prerendered page fails without it since the build reads the CMS.
 
 ### Which site and locale
 
@@ -135,16 +90,12 @@ The rule is `siteOfRequest` and `resolveOfRequest` in `@aronia-cms/preview`, and
 4. the site with an origin, for any locale, on the request's host
 5. the site that the CMS says the host is an alias of. The answer is then a redirect to its origin
 
-**A host name that is nobody's.** Where the host name picks the site or the locale, it gets a 404 if the site is indexable, so a proxy that rewrites `Host` is noticed. If the site isn't indexable it gets the page. A probe host always gets a page,
-since health checks use one. Such a page is `noindex` and `no-store` in Razor, and in the adapters on a site with a host per locale. Where the host name picks nothing, any host shows the page, and the canonical URL names the origin.
+**A host name that is nobody's** gets a 404 where it picks the site or locale and the site is indexable (so a proxy rewriting `Host` is noticed), the page where the site isn't indexable, and a probe host always gets a page, as health checks use one. Such a page is `noindex` and `no-store` in Razor, and in the adapters on a site with a host per locale. Where the host name picks nothing, any host shows the page and its canonical URL names the origin.
 
-**The locale** comes from the path. On a site with a host per locale (`urlStrategy: "hostPerLocale"`, [03](03-content-model.md#sites)) paths name none, so it
-is the locale whose origin the host is. Every URL the helpers write is then on its own locale's origin, and each host has its own sitemap and `robots.txt`.
+**The locale** comes from the path, except on a site with a host per locale (`urlStrategy: "hostPerLocale"`, [03](03-content-model.md#sites)): its host picks it, every URL is on its locale's origin, and each host has its own sitemap and `robots.txt`.
 
-- A page whose site or locale was picked by host says `Vary: Host`. Some CDNs don't cache a response that varies on that. Set those to key on the host and ignore the header.
-- The front end must see the browser's `Host`. A proxy keeps it, or redirects aliases itself.
-- When the site can't be read at all, the page is `noindex` and `no-store`, so no cache keeps it past the outage.
-- A server route outside a page (a sitemap, `robots.txt`) gets its client from the request too, and says `Vary: Host` where its answer differs by host. It is `no-store` where the site has no origin, since its addresses then come from the request.
+- A page whose site or locale came from the host says `Vary: Host`; a CDN must key on the host or ignore the header.
+- The front end must see the browser's `Host`; a proxy keeps it or redirects aliases itself. When the site can't be read, the page is `noindex` and `no-store`, so no cache keeps it past the outage, and a server route outside a page gets its client from the request too, says `Vary: Host` where its answer differs by host, and is `no-store` where the site has no origin.
 
 ## The Razor front end (M19)
 
@@ -153,60 +104,66 @@ is the locale whose origin the host is. Every URL the helpers write is then on i
 
 ### Templates and component views
 
-- **Inheriting is registering.** A template inherits `PageTemplate<T>`, a component view `ComponentView<T>`. `T` may be an interface, and the nearest type wins. Two that are equally near, two for one type, and an
-  include that names no reference stop the host at startup. A type nothing renders is a warning.
-- **A page whose type has no template** is an exception naming the type in development, and the site's error page elsewhere. A component without a view is left out and logged
-  once.
-- **A package brings component views only**, never page templates. The site's own view for the same model type replaces a package's. Two packages with a view for one type stop the host unless the site has its own.
-- **Names.** A Razor component is a class named after its file, so `Article.razor` would hide the model's `Article`. Templates are `{Type}Template.razor` and views `{Type}View.razor`, and
-  model types don't take the names of `Aronia.Razor`'s public types.
-- **The site owns its document and layouts.** Aronia supplies the head, pictures, rich text, component lists and the preview script.
-- **Rendering is static.** An interactive part is a custom element. Blazor's interactive modes aren't blocked, but may not work with preview.
-- **There is no raw HTML**: text and attributes are encoded, and an unsafe link is shown as its text.
+- **Inheriting is registering.** A template inherits `PageTemplate<T>`, a component view `ComponentView<T>`; `T` may be an interface and the nearest type wins. Two equally near, two for one type, or an include naming no reference stop the host; a type nothing renders is a warning.
+- **A page whose type has no template** throws naming it in development, and shows the site's error page elsewhere. A component without a view is left out and logged once.
+- **A package brings component views only**, never page templates. The site's view for a type replaces a package's; two packages with one type stop the host unless the site has its own.
+- **Names.** A Razor component is named after its file, so templates are `{Type}Template.razor` and views `{Type}View.razor`, and model types don't take `Aronia.Razor`'s public type names.
+- **The site owns its document and layouts.** Aronia supplies the head, pictures, rich text, component lists and preview script.
+- **Rendering is static**; an interactive part is a custom element. Blazor's interactive modes aren't blocked but may not work with preview. There is no raw HTML: text and attributes are encoded, and an unsafe link is shown as its text.
 
 ### Reading
 
-`Aronia.Reading` is in the core, not in `Aronia.Razor`, so any ASP.NET Core code can read this way. `ReadScopes` makes the scope for it and for the Query API's endpoints, so one definition says what a
-token or a group may read. There is no HTTP client for .NET.
+`Aronia.Reading` is in the core, not in `Aronia.Razor`, so any ASP.NET Core code can read this way. `ReadScopes` makes the scope for it and for the Query API's endpoints, so one definition says what a token or a group may read. There is no HTTP client for .NET.
 
 - **A reader trusts the groups it is given**: the caller has checked the visitor. It checks a preview token as the Query API does.
 - **An instance holds what its visitor may read.** A field or computed value that `[Visibility]` hides is `null` or an empty list. `[RequiresPermission]` and `[PersonalData]` hide nothing from a site's visitors ([04](04-schema.md#computed-values-rules)).
-- **`[Include]` names the references to read whole**, at most three deep. Reading one that wasn't included throws and names the include to add. An included reference that isn't live is `null`.
-  A component view's includes apply wherever the component is, except inside an included entry, so a read never grows past what the template says.
-- **The query offers only what the engine supports.** A filter or a sort the engine would refuse is a build error.
-- **Several reads may run at once** on one reader. `ResolveAsync` sets the locale of the reads after it, so it is awaited first. Each read holds one connection and
-  never waits for a second while it does, so a small pool makes reads slower and can't deadlock them.
-- **A typed projection** (`Select`) reads only the fields its selector touches. Only a returned, filtered, sorted or counted field with a visibility makes the answer restricted. An input of a computed value doesn't:
-  the value has a visibility of its own, and a reader it doesn't admit gets null, never the getter's result. A selector that hides what it reads (passing an entry or
-  a component to a helper, grouping a list of them) throws and names the expression.
-- **Cache tags** of every read are collected, misses included. `Personal` says that a response must stay out of shared caches.
+- **`[Include]` names the references to read whole**, at most three deep. Reading one that wasn't included throws and names the include to add; an included reference that isn't live is `null`. A view's includes apply wherever it is, except inside an included entry.
+- **The query offers only what the engine supports**; a filter or sort it would refuse is a build error.
+- **Several reads may run at once** on one reader; `ResolveAsync` sets the locale of later reads, so it is awaited first. Each read holds one connection and never waits for a second, so a small pool slows reads and can't deadlock them.
+- **A typed projection** (`Select`) reads only the fields its selector touches. Only a returned, filtered, sorted or counted field with a visibility restricts the answer; an input of a computed value doesn't. A selector that hides what it reads (passing an entry or component to a helper, grouping a list of them) throws and names the expression.
+- **Cache tags** of every read are collected, misses included. `Personal` says a response must stay out of shared caches.
 
 ### Requests
 
-- **The site's endpoints come after all others of the app**, whichever was mapped first. A path below `/__aronia` is never a page. Neither is one below `/api/authoring` or `/api/query`
-  on a host name the site shares with the CMS. On a host name of the site's own those are paths like any other.
+- **The site's endpoints come after all others of the app**, whichever was mapped first. A path below `/__aronia` is never a page, nor is one below `/api/authoring` or `/api/query` on a host name shared with the CMS; on the site's own host name those are paths like any other.
 - **A page is rendered whole before anything is sent**, so its headers have the tags of every read, and a failure halfway is an error page.
-- **One time limit per page view** (`PageTimeout`, 10 seconds). When it has run out by the time rendering ends, the visitor gets the error page as a 503 with `Retry-After`, whoever's read
-  it was, and nothing is kept. The error derives from `TimeoutException`, not `OperationCanceledException`, since Blazor ignores a cancelled component and would send half a page. The app's own reads stop only if they honour `SiteRequest.CancellationToken`.
-- **The error page should read nothing**, because reading may be what failed. When it fails too, the visitor gets a line of text. An unreachable database is a 503, another failure a 500.
-- **A page of the app's own** (`SitePageResult<T>`) is `no-store` unless its endpoint says otherwise. Read with a visitor's groups it is `private` all the same.
-- **A page where a template caught a failed read** is `no-store`, since it shows less than it should. A refused cursor doesn't count.
-- **`ETag`.** A page has a weak one, and a matching request gets a 304. The page is still rendered. Previews, `no-store` pages, answers that set a cookie and page endpoints have none.
-- **The sitemap** leaves out what `HiddenFromSearch` names, also as an alternate of another locale. `robots.txt` refuses everything where the site isn't indexable.
+- **One time limit per page view** (`PageTimeout`, 10 seconds): when it has run out by the time rendering ends, the visitor gets the error page as a 503 with `Retry-After`, and nothing is kept. The error derives from `TimeoutException`, not `OperationCanceledException`, since Blazor ignores a cancelled component and would send half a page. The app's reads stop only if they honour `SiteRequest.CancellationToken`.
+- **The error page should read nothing**, because reading may be what failed; when it fails too the visitor gets a line of text. An unreachable database is a 503, another failure a 500.
+- **A page of the app's own** (`SitePageResult<T>`) is `no-store` unless its endpoint says otherwise, and `private` all the same when read with a visitor's groups. **A page where a template caught a failed read** is `no-store` too, since it shows less than it should; a refused cursor doesn't count.
+- **`ETag`.** A page has a weak one, and a matching request gets a 304; the page is still rendered. Previews, `no-store` pages, answers that set a cookie and page endpoints have none.
+- **The sitemap** leaves out what `HiddenFromSearch` names, also as an alternate of another locale; `robots.txt` refuses everything where the site isn't indexable.
 - **Stega marks** stay in the page's text only ([Stega](#stega)). A value a template compares is marked in the admin's pane, so compare ids and enums.
-- An app that sends its own `frame-ancestors` must name the preview's admin origin in it ([09](09-security.md#a-sites-pages)).
-- It differs from the other adapters in two ways: a path with a slash at its end shows the page, and a redirect within one origin is sent as a path.
+- An app that sends its own `frame-ancestors` must name the preview's admin origin in it ([09](09-security.md#a-sites-pages)). It differs from the other adapters in two ways: a path with a slash at its end shows the page, and a redirect within one origin is sent as a path.
 
 ### Visitors who sign in
 
-Signing in is the app's own code. The site asks a hook, `VisitorGroups`, which [visibility groups](09-security.md#who-can-read-published-content) the visitor is in: `null` for one who isn't signed in, an empty list for one in no group.
-Take the groups from the sign-in, never from the request. When the hook is set, every page says `Vary: Cookie`.
+Signing in is the app's own code. The site asks a hook, `VisitorGroups`, which [visibility groups](09-security.md#who-can-read-published-content) the visitor is in: `null` for one who isn't signed in, an empty list for one in no group. Take the groups from the sign-in, never from the request. When the hook is set, every page says `Vary: Cookie`.
 
 A page the visitor isn't admitted to is answered with `Challenge` or `Forbid` through `VisitorScheme`. Without one it is a plain 401 or 403, never the app's default scheme, which may be the CMS's own sign-in.
 
 ### Forms
 
-A form is an ordinary endpoint of the app. A page with an antiforgery token is one visitor's, so it is `no-store`. Put such a form on a page of its own where the page is read a lot.
+Two kinds of forms, for different things:
+
+- **An editor's form**: a `FormEntry` of the optional `Aronia.Forms` package, built in the admin without a deploy, drawn by front-end components and posted to `/__aronia/form` on the site, so its page stays cacheable and needs no antiforgery token. Razor sites add `Aronia.Forms.Razor` (`AddRazorForms()`): `<FormView Value="Entry.Form" />` draws it with a view per input (`FormInputView<T>`), and a site replaces one input's view or the whole form. A form that isn't live draws nothing.
+- **An ordinary endpoint's form**: typed input for business logic, posted to the app's own endpoint with an antiforgery token, so the page is `no-store` and belongs on a page read a lot. It never posts to `/__aronia/form`.
+
+Cases are in `tests/fixtures/forms`, for every front end (Razor now, JavaScript later).
+
+- **Address.** `POST /__aronia/form` on the site's own origin, as `application/json` from a script or `application/x-www-form-urlencoded` from a plain form. Every answer to a post is `Cache-Control: no-store`; `GET` is `405`, `Allow: POST`. The same-origin rule is `PreviewRules.IsSameOriginPost`: a sent `Sec-Fetch-Site` must be `same-origin`; else a sent `Origin` must name the request's host or the first `X-Forwarded-Host`; with neither, a non-browser client is allowed. Another origin is `403`.
+- **Body.** `form` (UUID), `locale`, `page` (the form's same-site path), `answers`. JSON adds `id` (the submission's UUID, reused on retry) and optional `instance`, `hidden`, `previewToken`; `answers` maps an input key to a string or list of strings. A plain form sends hidden `form`, `locale`, `page`, `instance`, repeated `answers[<key>]` fields and `hidden` (the honeypot); without `id` the site makes one per post. Absent answer is no value, empty is `""`, a checkbox is `true` or `on`. One id stores one submission. The preview cookie (or `previewToken`) checks everything and stores or sends nothing.
+- **Limits** are the CMS endpoint's, over shared code: 256 KiB of body (`413`), site and locale at most 100 characters, page cut to 2 048, hidden at most 10 000, preview token at most 1 000, answer keys 1 to 200 characters, and `FormLimits` per answer. Malformed is `400`. No answer or visitor's address is logged or kept in an exception, metric or trace.
+- **The site adds, never the visitor**: the site from the request's host name; the visitor's groups from the site's sign-in hook (a site-only host sends `Aronia-Visitor-Groups`; without it the visitor isn't signed in); and the visitor's address as `Aronia-Visitor-Address`, from the connection after the host's forwarded headers, for the rate limit and a spam check only. A made-up forwarding header changes neither.
+
+**Answers.** A JSON post (`application/json`) gets `200` `{"status":"sent","successMessage":"…","successPage":"/path" | null}` (the message in the form's place, or the page to go to), `422` `{"status":"problems","problems":{"<inputKey>":"<message>"}}` (shown in the form, answers kept), `429` or `503` `{"status":"retry","message":"<FormMessages.TryAgain>"}` (answers kept), or `404` `{"status":"unavailable"}`. A plain form post (`application/x-www-form-urlencoded`) gets `303` to `successPage`, or to `page` with the sent cookie, which shows the message; `422` the posted page with the errors, the answers and an error summary that takes focus; `429` or `503` the posted page with `TryAgain` and the answers kept; or `404`. Both get `400` malformed, `403` another origin, `405` not a `POST`, and `413` too large.
+
+- **The page cache.** A page with a form is cached as usual, and no visitor sees another's answers, errors or message. Every post's answer, and the page after a `303`, is `no-store` and never kept. A request with the `aronia_form_sent` cookie never comes from the cache; the cookie lasts a minute (`Max-Age=60`, `HttpOnly`, `SameSite=Lax`, `Path=/`), holds only `<formId>:<instance>`, and the message never comes from the address.
+- **Where to go back to** is the posted `page` or `successPage`, only as a same-site path (one leading `/`, no `//`, backslash, control or dot segment), never an open redirect; a `422` page is the form's page.
+- **Two forms on a page, or the same form twice**, have unique ids from their instance (`0`, `1`, …); a `422` page puts the answers and errors on the posted instance only.
+- **Accessibility.** Every control has a label, `aria-describedby` for help and error text, `aria-invalid` on an error, the right input type and `autocomplete`; the focused error summary links each error to its control, and the honeypot is hidden from screen readers, keyboards and password managers. Components are unstyled.
+- **Messages** come from `FormMessages` (English and Norwegian built in; a site adds languages with `FormsOptions.AddMessages`). **JavaScript** is one external module, `/__aronia/forms.js?v=<hash>`; no inline script is needed and the page works without it.
+- **A Razor site with `AddForms()` and no `AddRazorForms()`** is warned at startup, naming `Aronia.Forms.Razor`.
+- **A host with the CMS** sends in process through `FormSubmissions.SubmitAsync`; **a site-only host** sends to the CMS with `Aronia:Forms:Forward:Url` and `:Token` (a service token with `forms:submit`), waiting at most ten seconds.
 
 ### Page endpoints
 
@@ -242,7 +199,7 @@ In the host that serves the admin, or in a [site-only host](02-architecture.md#s
 [one each](02-architecture.md#one-process-two-host-names-m19) is recommended ([09](09-security.md#a-site-and-the-admin-on-one-host-name)). On a shared one the CMS's own addresses can't be pages
 ([03](03-content-model.md#reserved-addresses-m19)). Pages take images from `/__aronia`, so they never need the CMS's host name.
 
-Not included: form and membership features, static export, and a .NET client over HTTP.
+Not included: membership features, static export, and a .NET client over HTTP.
 
 ## Cache limits
 
@@ -261,13 +218,10 @@ A page that shows something no publish purges, such as a poll's numbers, needs a
 
 The front ends' part of visibility ([09](09-security.md#visibility-m20)):
 
-- **The front end signs visitors in and names their groups with each read.** One server-side token that carries every group the site uses serves all visitors, and never reaches the browser.
-- **Every client an adapter hands out reads as a visitor who isn't signed in, unless the caller names one.** So a page, sitemap or feed that is cached publicly was never read with the token's groups. Reading with them is asked for
-  (`withVisitor(undefined)`). The app's own client, from `createClient`, does read with all of them when it names no visitor, which suits a script.
-- **`restricted` is a typed error** (`RestrictedError`, with `signedIn` and `visibility`), from REST and GraphQL alike. The answer is 401 or 403 with `private, no-store`, and the app's own page is shown.
-- A group's name that a token couldn't hold fails each read with a message that says which.
-- **A static build** has no visitor, so it skips restricted pages and lists them.
-- **Restricted files** have signed URLs that expire within two hours. Pages that show them are `private`, so no cache keeps the URL for longer. The image helpers append to the URL and keep the signature.
+- **The front end signs visitors in and names their groups with each read.** One server-side token carrying every group the site uses serves all visitors and never reaches the browser.
+- **Every client an adapter hands out reads as a visitor who isn't signed in unless the caller names one**, so a publicly cached page, sitemap or feed was never read with the token's groups; reading with them is asked for (`withVisitor(undefined)`). The app's own `createClient` reads with all of them unless it names a visitor.
+- **`restricted` is a typed error** (`RestrictedError`, with `signedIn` and `visibility`) from REST and GraphQL alike: 401 or 403 with `private, no-store`, and the app's own page is shown. A group name a token couldn't hold fails each read with a message naming it.
+- **A static build** has no visitor, so it skips restricted pages and lists them. **Restricted files** have signed URLs that expire within two hours; pages showing them are `private`, so no cache keeps the URL longer. Image helpers append to the URL and keep the signature.
 
 ## Navigation
 
@@ -279,7 +233,7 @@ The front ends' part of visibility ([09](09-security.md#visibility-m20)):
 | A large section listed as content | `entries` with `where: { parent }`, sorted by a field |
 | Sitemaps and static builds | the routes listing. It has no tree |
 
-The tree may change while `cms.tree()` walks it. When the tree's version differs between pages it starts over once. If it changes again it keeps what it read, without pages it saw twice or whose parent it didn't see.
+
 
 ## Preview
 
@@ -287,98 +241,78 @@ The tree may change while `cms.tree()` walks it. When the tree's version differs
 2. A small page there posts the token to the adapter's route, which checks it with the CMS and swaps it for an `HttpOnly` cookie that expires with the token.
 3. The site renders with the token. The bridge listens for changes and asks the framework to refresh.
 
-- **The token travels in the URL's fragment**, which browsers never send, so no server, proxy or CDN logs it. Scripts can't read the cookie. It is partitioned, so the preview works in the admin's frame.
-- **The page to go to** is a path on the same origin without dot segments. Anything else becomes `/`.
-- **A draft change renders the page again on the server**, so it works the same with server components, islands and plain rendering. The page's data is never patched in the browser, except [plain text](#editing-on-the-page) until the
-  server's render catches up.
-- **A preview shows that it is one**: a badge with the stack, the expiry and a way out. The admin's frame has its own, so the badge is left out there.
-- Leaving is refused when another site asks for it. A token that stopped working falls back to published content.
+- **The token travels in the URL's fragment**, which browsers never send, so no server, proxy or CDN logs it. Scripts can't read the cookie; it is partitioned, so the preview works in the admin's frame.
+- **The page to go to** is a path on the same origin without dot segments; anything else becomes `/`.
+- **A draft change renders the page again on the server**, the same with server components, islands or plain rendering; the page's data is never patched in the browser, except [plain text](#editing-on-the-page) until the server's render catches up.
+- **A preview shows that it is one**: a badge with the stack, the expiry and a way out; the admin's frame has its own and leaves it out. Leaving is refused from another site; a token that stopped working falls back to published content.
 
 ### A change the stream missed
 
-A draft saved after the page's content was read but before the stream opened would never show. So the page says which events it was rendered with, and the stream says whether there have been others.
+A draft change saved after the content was read but before the stream opened would never show, so the page names the events it rendered with and the stream says whether there were others.
 
-- **The cursor** is read with the token's check, before the page's content. The bridge opens the stream with it, and refreshes once when the stream answers `changed`. After a dropped connection the last event's id takes its place.
-- **It isn't a position.** On Postgres, positions are given when an event is written, not when it commits, so comparing them would miss a write that commits late. The cursor is the read's transaction snapshot, and a change is an event that the
-  snapshot couldn't see. The preview therefore never waits for another transaction, unlike the event log's consumers ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)).
-- **It is at most 1000 characters**, since it goes in a URL. A longer list of running transactions is cut, and what doesn't fit counts as unseen: a change may refresh the page once more than needed, and none is missed.
-- **No loops.** The frame remembers what it last refreshed for, so a page that comes back unchanged from a cache isn't reloaded for the same change.
+- **The cursor** is read with the token's check before the page's content; the bridge opens the stream with it and refreshes once on `changed` (after a dropped connection, the last event's id takes its place). It is at most 1000 characters; it is a transaction snapshot, not a position, so it names what the read couldn't see, late commits included ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)), and a cut list counts as unseen (a change may refresh once more, never less).
+- **No loops**: the frame remembers what it last refreshed for, so a page unchanged from a cache isn't reloaded for the same change.
 
 ### A stream that ended
 
-`EventSource` gives up for good on an answer that isn't a stream, such as a proxy's 502 while the CMS restarts, and doesn't say why. The bridge then asks the address once with `fetch`:
-
-| Status | The bridge |
-|---|---|
-| 401 | reloads, and the page shows published content. A page whose stream never started does nothing, so it can't reload over and over |
-| Another below 500, except 408 and 429, and the stream never started | stops: there is no stream there |
-| 400 for the cursor | opens a stream without one, and refreshes when it starts |
-| Anything else | tries again after 2 seconds, then 4, 8, 16 and every 30 |
-
-A refresh that comes due while the stream is away waits for it, since the page would become an error page. One that started less than ten seconds before the stream ended is done once more, because a framework doesn't say whether its
-refresh got its answers.
+`EventSource` gives up for good on a non-stream answer (a proxy's 502 while the CMS restarts). The bridge probes once with `fetch`: `401` reloads to published content; another status below 500 except 408 and 429 stops when the stream never started; `400` opens a stream without the cursor; anything else retries after 2, 4, 8, 16 and 30 seconds. A refresh due meanwhile waits; one started under ten seconds before the end is done once more.
 
 ### The admin preview pane
 
-The admin ([13](13-admin.md#preview)) shows the site in a sandboxed frame. The two talk by `postMessage`, in **protocol version 2**. A message with another version is ignored. New abilities don't raise the version: each side names what it can do in `features`, and without a feature both send what they
-sent before, so packages and admins of different versions work together. Both sides take the messages from `@aronia-cms/preview/protocol`.
+The admin ([13](13-admin.md#preview)) shows the site in a sandboxed frame; they talk by `postMessage` in **protocol version 2**, from `@aronia-cms/preview/protocol`. Another version is ignored, and new abilities are named in `features` rather than raising it, so packages and admins of different versions work together.
 
 | Message | From | Says |
 |---|---|---|
-| `aronia:ready` | page | the page shown and the overlay's `features`, again after navigation without a load |
-| `aronia:focus` | page | a region was chosen: `entry`, `locale`, `path`, and for [opening](#fields-opened-over-the-page) `rect`, `open` and `caret` (the text clicked) |
+| `aronia:ready` | page | the page shown and the overlay's `features`, again after navigation |
+| `aronia:focus` | page | a region was chosen: `entry`, `locale`, `path`, `rect`, `open` and `caret` for [opening](#fields-opened-over-the-page) |
 | `aronia:edit` | page | an edit in place: `phase` is `start`, `input`, `commit` or `cancel` |
 | `aronia:region` | page | where the open field's region is now |
 | `aronia:scroll` | page | where the person scrolled to, when comparing |
 | `aronia:highlight` | admin | outline a field, or `entry: null` for none |
-| `aronia:fields` | admin | which of the form's fields can be edited in place, with labels and texts in the admin's language |
+| `aronia:fields` | admin | which fields can be edited in place, with labels and texts in the admin's language |
 | `aronia:patch` | admin | a plain text field changed from `previous` to `value` |
-| `aronia:browse` | admin | whether the person browses, again after each `aronia:ready`, and `offer` when the admin takes offers |
+| `aronia:browse` | admin | whether the person browses, again after `aronia:ready`, and `offer` when the admin takes offers |
 | `aronia:offer` | page | text double-clicked while browsing, or null when it ends |
 | `aronia:point` | both | choose one region without following links or editing |
 | `aronia:opened` | admin | which field is open over the page |
-| `aronia:outline`, `aronia:scrollTo` | admin | what to outline and show, when comparing |
+| `aronia:outline`, `aronia:scrollTo` | admin | what to outline and show when comparing |
 
-- **The overlay trusts one origin**: the link's admin origin, and only when the host confirms it (`Aronia:Admin:Origin`, else the issuer's). It never uses the referrer. The admin accepts messages only from its frame's window and origin.
-- **`aronia:focus` acts only while it follows the person's own click or key press in the frame**, so a script in the previewed site can't move the form's focus. [Edits](#editing-on-the-page) have the same rule for their start and input.
-- **Framing.** A preview page allows the confirmed admin origin in `frame-ancestors`. A site that sends its own framing headers must too.
-- A preview across two sites needs https, since its cookies are `Secure`. Chromium allows http on loopback.
+- **The overlay trusts one origin**: the link's admin origin, only when the host confirms it (`Aronia:Admin:Origin`, else the issuer's). It never uses the referrer; the admin accepts messages only from its frame's window and origin.
+- **`aronia:focus` acts only while it follows the person's own click or key press in the frame**, so a script in the previewed site can't move the form's focus; [edits](#editing-on-the-page) have the same rule.
+- **Framing.** A preview page allows the confirmed admin origin in `frame-ancestors`; a site sending its own framing headers must too. A preview across two sites needs https, since its cookies are `Secure`; Chromium allows http on loopback.
 
-**Slots.** Cookies are per site, not per frame, and one browser can preview two layers at once. So each admin tab has a slot, each slot has cookies of its own, and **every request names its slot**: in a header on fetches, in the query on full-page loads and on the stream.
+**Slots.** Cookies are per site, not per frame, and one browser can preview two layers at once, so each admin tab has a slot with its own cookies, and **every request names its slot**: in a header on fetches, in the query on full-page loads and on the stream.
 
-- The last slot used is also in a cookie that scripts can read. It is only for a load that nothing could name (a redirect's target, a history entry), and is read only for a load into a frame, or where the browser doesn't say. A tab of its own gets the site as published, unless its address names a slot.
-- A link without a slot gets a random one, so that preview is that tab's only. Leaving clears one slot.
-- At most sixteen slots are kept, so the cookies stay well under the 8 KB that proxies allow for headers.
-- On a site with a host per locale the link names the form's locale beside the slot, since the pane frames one origin. In a preview it wins over the host.
+- A slot's cookie is read for a load nothing could name (a redirect's target, a history entry) only into a frame or where the browser doesn't say; a tab of its own gets the published site unless its address names a slot. A link without a slot gets a random one, and leaving clears one slot.
+- At most sixteen slots are kept, under the 8 KB proxies allow. On a site with a host per locale the link names the form's locale beside the slot, which wins in a preview.
 
 ## Visual editing
 
-- **An address is `entryId:locale:path`**, with components by key (`sections[k:7Hq2].headline`). An index would break on reordering. A shared component's fields are addressed in its own entry.
+- **An address is `entryId:locale:path`**, with components by key (`sections[k:7Hq2].headline`), never by index, which breaks on reordering. A shared component's fields are addressed in its own entry.
 - `editable()` writes the address as `data-aronia`, in preview only.
-- **Outside the admin's pane** the overlay offers to copy `aronia get <id> --locale <locale> --path <path>`. It copies only an address in the form the CMS writes, since the command is pasted into a terminal.
-- The overlay's styles are in a cascade layer, so the site's own rules win, except over the few that must hold (`!important`), such as a region being edited and hidden hints. Custom properties set the look of regions.
+- **Outside the admin's pane** the overlay offers to copy `aronia get <id> --locale <locale> --path <path>`, only in the form the CMS writes, since it is pasted into a terminal.
+- The overlay's styles are in a cascade layer, so the site's rules win except the few that must hold (`!important`), such as a region being edited and hidden hints. Custom properties set the look of regions.
 
 ### Component views
 
 A list picks the view for each component and tells it where its fields are edited, in React, Astro and Razor alike. A view gets `fields`, `componentKey` and `edit`.
 
 - **A view never builds an address.** `edit("headline")` knows whether the component is in a list, alone, in rich text or shared.
-- **Every type the field allows needs a view**, or it is a type error. `null` leaves one out on purpose. A type that the site doesn't know yet is left out and logged once, and the page never fails.
-- `edit` is a prop because Astro has no context. It is a function, so an island that hydrates gets what `edit("image")` returns.
+- **Every type the field allows needs a view**, or it is a type error; `null` leaves one out on purpose. A type the site doesn't know yet is left out and logged once, and the page never fails.
+- `edit` is a prop because Astro has no context; it is a function, so an island that hydrates gets what `edit("image")` returns.
 - A list's extra `props` can't replace the view's own three.
 
 ### Stega
 
-In the admin's pane, preview responses carry each field's address hidden in its text, so a click finds the field without `editable()`. It is the same address. Published reads, a preview in a tab of its own and a frame without a confirmed admin origin never carry marks.
+In the admin's pane, preview responses carry each field's address hidden in its text, so a click finds the field without `editable()`. It is the same address; published reads, a preview in a tab of its own and a frame without a confirmed admin origin carry no marks.
 
-- **A read asks for them** with a preview token and `Aronia-Stega: 1`. The query engine writes them as it projects values, so REST and GraphQL mark the same ones. `Aronia:Preview:Stega` or an adapter's `stega: false` turns them off.
+- **A read asks for them** with a preview token and `Aronia-Stega: 1`. The engine writes them as it projects values, so REST and GraphQL mark the same ones. `Aronia:Preview:Stega` or an adapter's `stega: false` turns them off.
 - **Only text a person reads is marked**: text without a format, items of a list of such text, and the first text of each top-level rich-text block. Never slugs, links, enums, numbers, dates, ids, keys, assets, `[Unique]`, `[Hidden]` or computed values, code blocks, `sys` or paths. `[Stega(false)]` leaves out one field.
-- **The mark** is `U+2064`, the address's UTF-8 bytes as four zero-width characters each, then `U+2064`. It comes after a plain value and before a rich-text block's first text, which is how the overlay knows that the region is the block. A mark that doesn't decode is junk: it is removed, and is never an address.
-- **Don't compare, cut, look up or put a marked string in a URL.** Clean it first (`stegaClean`). The adapters' helpers clean what they write outside the body.
-- **Marks stay in text** and in `alt`, `title` and `aria-label`. Razor and Astro take them out of everything else as the page is sent (Astro not with `stream: true`, nor in an `astro-island`, which hydrates from its props). TanStack Start can't, because the page's data is also in a script for hydration, and the two would differ. There a template cleans
-  a value it puts in an attribute itself.
-- **Marks never reach stored content.** Copying and dragging out of the frame cleans them, and the core removes every mark that decodes from every write.
-- **The overlay never writes to the page's DOM to find regions**, so hydration is untouched. `data-aronia` wins over marks inside its element.
+- **The mark** is `U+2064`, the address's UTF-8 bytes as four zero-width characters each, then `U+2064`: after a plain value and before a rich-text block's first text, which tells the overlay the region is the block. A mark that doesn't decode is removed and never an address.
+- **Don't compare, cut, look up or put a marked string in a URL.** Clean it first (`stegaClean`); adapters' helpers clean what they write outside the body.
+- **Marks stay in text** and in `alt`, `title` and `aria-label`. Razor and Astro take them out of everything else as the page is sent (Astro not with `stream: true`, nor in an `astro-island`, which hydrates from its props). TanStack Start can't, because the page's data is in a script for hydration; there a template cleans a value it puts in an attribute itself.
+- **Marks never reach stored content.** Copying and dragging out of the frame cleans them, and the core removes every decodable mark from every write.
+- **The overlay never writes to the page's DOM to find regions**, so hydration is untouched; `data-aronia` wins over marks inside its element.
 
 ### Editing on the page
 
@@ -388,85 +322,72 @@ On the admin's stage the page follows the form as an editor types, and plain tex
 
 **From the page to the form**
 
-- A double-click, or Enter on a focused region, edits in place. A region can be edited when it holds exactly the field's text, the field is in the last `aronia:fields` and the entry is the form's. A press on another entry's field is a focus, and the admin says whose it is.
-- Enter or leaving commits, and Escape cancels. In a field with several lines Enter is a new line, and Ctrl or Cmd with Enter commits.
-- **One edit at a time, bound to its field.** `start` and `input` need the person's activation in the frame. `commit` and `cancel` don't, since none is left after leaving the frame, but they write only while the field holds what the page last set. Typing in the form since then wins.
-- **The accepted risk:** a script on the site can type into the field a person is editing there, visibly. It writes drafts only, and the history can undo it.
-- An edit ends, cancelled, when the page or the form goes to something else, when the field is no longer offered and when a render removes its element. Refreshes wait while a region is edited, and one follows.
+- A double-click, or Enter on a focused region, edits in place, when it holds exactly the field's text, the field is in the last `aronia:fields` and the entry is the form's. A press on another entry's field is a focus, and the admin says whose it is.
+- Enter or leaving commits, Escape cancels; in a multiline field Enter is a new line and Ctrl or Cmd with Enter commits.
+- **One edit at a time, bound to its field.** `start` and `input` need the person's activation in the frame; `commit` and `cancel` don't, since none is left after leaving the frame, but they write only while the field holds what the page last set. Typing in the form since then wins.
+- **The accepted risk:** a script on the site can type into the field a person is editing there, visibly. It writes drafts only, and history can undo it.
+- An edit ends, cancelled, when the page or form goes elsewhere, the field is no longer offered or a render removes its element. Refreshes wait while a region is edited, then one follows.
 
-**Pointing.** While the admin asks for it (`aronia:point`), the next region chosen is sent as a focus, and no link is followed and no edit starts. Escape ends it on both sides.
+**Pointing.** While the admin asks for it (`aronia:point`), the next region chosen is sent as a focus, no link is followed and no edit starts; Escape ends it on both sides.
 
 **Links.** A plain click follows a link, as on the site. Alt-click or Alt+Enter opens a region's field, and a hint over the link says so. A link's text isn't edited in place.
 
-**A click's focus is sent at once, and the admin waits** 500 ms for a second click where the field can be edited in place. If the frame waited, the click's activation could lapse.
+**A click's focus is sent at once**, and the admin waits 500 ms for a second click where the field can be edited in place, so the click's activation doesn't lapse.
 
 ### Fields opened over the page
 
-In the admin's Edit mode a field that isn't plain text opens beside its region ([13](13-admin.md#fields-over-the-page)). The overlay says where the region is, and the admin draws the field and writes. The feature is `open`.
+In the admin's Edit mode a field that isn't plain text opens beside its region ([13](13-admin.md#fields-over-the-page)); the overlay says where it is and the admin draws and writes it. The feature is `open`.
 
-- The admin offers it in `aronia:fields`: with `"double"` a double-click or Enter opens it, with `"tap"` (a phone) a tap does, and nothing is edited in place.
-- The page says where the region is as it moves, with a null `rect` while it doesn't show, and when the person clicked outside every region or pressed Escape. The admin decides what that means.
-- **On a phone** the first tap on a link that holds one of the page's own fields selects the field, and the next follows the link. Other links are followed at once.
-- An image, a link, a list or a whole formatted text opens only where an element is marked with `editable()`.
+- The admin offers it in `aronia:fields`: `"double"` opens on a double-click or Enter, `"tap"` on a tap (a phone), and nothing is edited in place.
+- The page says where the region is as it moves, with a null `rect` while it doesn't show, and when the person clicked outside every region or pressed Escape.
+- **On a phone** the first tap on a link holding one of the page's fields selects the field, and the next follows the link; other links are followed at once.
+- An image, a link, a list or a whole formatted text opens only where an element is marked `editable()`.
 
 ### Browsing the page
 
 In **Browse** ([13](13-admin.md#modes)) the page works as on the site: no region is outlined under the pointer, a click is the page's, and no focus is sent. The feature is `browse`. Highlights and pointing still work.
 
-**A double-click on a field's text is offered, not opened** (the feature `offer`). The page sends the field and the caret, and the admin draws **Edit this** beside the word if the person may edit the field. A link or a button offers nothing. A scroll, another press or Escape ends the offer.
-
-An older overlay's focus messages are ignored while browsing.
+**A double-click on a field's text is offered, not opened** (the feature `offer`): the page sends the field and the caret, and the admin draws **Edit this** beside the word if the person may edit it. A link or button offers nothing. A scroll, another press or Escape ends the offer. An older overlay's focus messages are ignored while browsing.
 
 ### Field hints
 
 A preview read with `Aronia-Hints: 1` also gets the label and placeholder of each empty field that has a placeholder ([06](06-api.md#field-hints)). `FieldHint` and Razor's `Hint` show it in the field's place.
 
-- **Published HTML is unchanged**: outside a preview, or with an older host, nothing is rendered.
-- A field the reader can't see gets no hint, so it is never mistaken for an empty one.
-- A hint is a region like any other. A plain text field is edited in place from an empty value, and the hint's text is never the value.
+- **Published HTML is unchanged**: outside a preview or with an older host nothing is rendered.
+- A field the reader can't see gets no hint, and a hint is a region like any other: a plain text field is edited in place from an empty value, and the hint's text is never the value.
 - Hints are hidden when comparing. They are in the language of the person who made the preview token.
 
 ### Comparing two frames (M24)
 
 The review shows a changeset's page before and after, side by side or one at a time ([13](13-admin.md#comparing-on-the-pages-m24)). The feature is `compare`, and `blocks` adds single blocks of rich text.
 
-- **Outlines** are the changed fields' regions, with one label per entry, also where an entry shows on another's page. A path without a region outlines the closest one around it. A changed block is found by its text. When it isn't found, the field's region is outlined.
-- **Scrolling.** The page tells the admin where it is only just after the person's own gesture in that frame, so two frames never echo each other. It names regions near a line in the viewport. The other frame moves in proportion between the regions that both have, so shared content stays level.
-- **Each frame has a slot of its own, and keeps its slot state in `window.name`.** The two share the site's `sessionStorage`, so an overlay that keeps its slot there would mix them up: Before would show After. The admin loads a second frame of a site only once a first has named `compare`. Until then it shows one at a time.
-- **A static frame** (`static=1`) is a still page. The overlay draws nothing in it, and it opens no stream.
+- **Outlines** are the changed fields' regions, with one label per entry, also where an entry shows on another's page. A path without a region outlines the closest one around it. A changed block is found by its text; when it isn't found, the field's region is outlined.
+- **Scrolling.** The page tells the admin where it is only just after the person's own gesture in that frame, so two frames never echo each other; the other frame moves in proportion between shared regions, so content stays level.
+- **Each frame has a slot of its own, and keeps its slot state in `window.name`.** The two share the site's `sessionStorage`, so an overlay keeping its slot there would mix them up. The admin loads a second frame of a site only once a first has named `compare`; until then it shows one at a time.
+- **A static frame** (`static=1`) is a still page: the overlay draws nothing and opens no stream.
 - **What the frames read** follows the token, not what the adapter understood: published content and the changeset for an open one, two version overlays for a published one ([06](06-api.md#comparing-a-changeset-m24)).
 
 ## Rich text
 
-Rich text is stored and returned as **ProseMirror-shaped JSON under a schema Aronia owns** ([ADR 0007](../adr/0007-portable-rich-text-ast.md)). ProseMirror editors read and write it without a converter. TipTap's own export format is not the contract.
+Rich text is stored and returned as **ProseMirror-shaped JSON under a schema Aronia owns** ([ADR 0007](../adr/0007-portable-rich-text-ast.md)); ProseMirror editors read and write it without a converter, and TipTap's export format is not the contract.
 
 - **Nodes:** `paragraph`, `heading`, `bulletList`, `orderedList`, `listItem`, `blockquote`, `codeBlock`, `table` (`tableRow`, `tableHeader`, `tableCell`), `horizontalRule`, `hardBreak`, `text`, and Aronia's `component`.
 - **Marks:** `bold`, `italic`, `underline`, `strike`, `code`, `subscript`, `superscript`, `link`.
-- **Everything else is refused when saved**, and so is what the field doesn't allow. The generated type narrows components and top-level blocks. Marks and nested nodes are checked only when saved.
-- **There is no raw HTML node.** An embed is a component type with validated fields. Content is checked when it is saved, so renderers only escape. A sanitizer at render time would bring a DOM into every server bundle.
+- **Everything else is refused when saved**, as is what the field doesn't allow. The generated type narrows components and top-level blocks; marks and nested nodes are checked when saved.
+- **There is no raw HTML node.** An embed is a component type with validated fields. Content is checked when saved, so renderers only escape; a render-time sanitizer would bring a DOM into every server bundle.
 - **Optional attributes are left out when unset**, never `null`, except `heading.id`, `codeBlock.language` and a cell's `colwidth`, where TipTap writes `null`.
-- **A link** is an internal reference with an optional `anchor` and `query`, or an external address with a safe scheme. `newTab: true` is the only control of its target. There is no free `target` or `rel`.
+- **A link** is an internal reference with an optional `anchor` and `query`, or an external address with a safe scheme. `newTab: true` is the only control of its target; there is no free `target` or `rel`.
 - **Internal links are references**: in the reference index, resolved to the current URL when read, and unbroken by moves. `url` is ignored on input.
-- **Renderers leave out what the validator would refuse today** (an unsafe link, a wrong heading level), since older content may hold it. A link's text stays.
-- A document nests at most 20 levels and has at most 50 000 nodes by default.
-- All renderers give the same markup (`tests/fixtures/richtext`).
+- **Renderers leave out what the validator would refuse today** (an unsafe link, a wrong heading level), since older content may hold it; a link's text stays.
+- A document nests at most 20 levels and has at most 50 000 nodes by default. All renderers give the same markup (`tests/fixtures/richtext`).
 
-**Markdown** is for agents and imports. It is a subset of GFM that maps onto the schema, parsed by `@aronia-cms/richtext` and by the core. The cases in `tests/fixtures/richtext/markdown` define it.
+**Markdown** is for agents and imports: a subset of GFM that maps onto the schema, parsed by `@aronia-cms/richtext` and by the core. `tests/fixtures/richtext/markdown` defines it.
 
-- **Reading reports what it can't express**: `unsupported` lists the kinds, and `issues` gives the place of each. Raw HTML and images stay as text.
-- **What `toMarkdown` writes reads back as the same document**, except for what Markdown has no syntax for: underline, sub- and superscript, `newTab`, heading ids, cell spans and alignment, a table without a header row, and some components. The text of a mark stays. An internal link is written as its URL unless `internalLinks: "ref"` is given.
-- **An internal link** is `[text](aronia:<entry id>?<query>#<anchor>)`. In a [plan](08-agents.md#plans) `[text](aronia:$key#anchor)` names an entry by its key. A key link has no query.
-- **A component** at the top level is a directive:
-
-  ```markdown
-  :::callout{#tip1 tone=tip title="Read this first" count=3}
-  The body is **Markdown**, parsed like the rest.
-  :::
-  ```
-
-  `#tip1` is the component's key, so applying the same text again keeps it. An unquoted `true`, `false` or number is that value, and anything quoted is a string. The body goes into the type's first rich-text field. A body that holds a line of colons is written with more around it.
-  Lists, objects, references and shared components have no syntax here, and are sent as JSON.
-- **Both parsers are linear in their input, whatever its shape.** Nesting deeper than six stays text. A document that would grow past the limits on nodes or output is refused as soon as it would. Hostile inputs are in `markdown/adversarial`.
+- **Reading reports what it can't express**: `unsupported` lists the kinds, `issues` gives the place of each. Raw HTML and images stay as text.
+- **`toMarkdown`'s output reads back as the same document**, except what Markdown has no syntax for: underline, sub- and superscript, `newTab`, heading ids, cell spans and alignment, a table without a header row, and some components. A mark's text stays. An internal link is written as its URL unless `internalLinks: "ref"` is given.
+- **An internal link** is `[text](aronia:<entry id>?<query>#<anchor>)`; in a [plan](08-agents.md#plans) `[text](aronia:$key#anchor)` names an entry by its key. A key link has no query.
+- **A top-level component** is a directive: `:::callout{#tip1 tone=tip title="Read this first" count=3}` … `:::`. `#tip1` is its key, so applying the same text again keeps it; an unquoted `true`, `false` or number is that value, anything quoted is a string, and the body goes into the type's first rich-text field. A body holding a line of colons gets more around it. Lists, objects, references and shared components have no syntax here and are sent as JSON.
+- **Both parsers are linear in their input, whatever its shape.** Nesting deeper than six stays text, a document that would grow past the limits on nodes or output is refused as soon as it would, and hostile inputs are in `markdown/adversarial`.
 
 ## Images
 
@@ -487,34 +408,29 @@ An asset that isn't published has no public URL, and an `<img>` carries no token
 
 ## Caching and revalidation
 
-- **Pages tag themselves** with what they read, and **a publish purges exactly those tags** ([06](06-api.md)). A `revalidate` webhook posts them to the front end, which drops its pages and calls the CDN's purge.
-- **The message** is a Standard Webhook with `data.tags`. A publish with more than 250 tags comes in parts. The front end checks the signature over the raw body and a timestamp within five minutes. It checks the headers before it reads the body, and reads at most 256 KiB. A failed purge
-  is answered with an error, so the host sends it again. A message whose purge succeeded isn't done twice.
+- **Pages tag themselves** with what they read, and **a publish purges exactly those tags** ([06](06-api.md)); a `revalidate` webhook posts them to the front end, which drops its pages and purges the CDN.
+- **The message** is a Standard Webhook with `data.tags`; more than 250 tags come in parts. The front end checks the signature over the raw body and a timestamp within five minutes, checks headers before reading, and reads at most 256 KiB. A failed purge is answered with an error and sent again; a successful one isn't done twice.
 - `s:{site}` stands for the whole site. `x:{site}` purges the answers whose tags were collapsed, and every publish that can change the site sends it.
 
-**The adapters' page cache** (`createTagCache`) is on by default when a revalidate secret is set, outside development. Without a secret nothing would say what changed, so there is none, and the adapter logs that once.
+**The adapters' page cache** (`createTagCache`) is on by default when a revalidate secret is set, outside development; without a secret there is none, and the adapter logs that once.
 
-- It keeps tagged, public GET answers with status 200 that set no cookie, for an hour at most. It is bounded by entries, bytes and eight variants a path.
-- **The key is the path without the host**, so made-up `Host` headers share one page, unless the page says `Vary: Host`. A kept page is served on its own origin and to a probe host, so an alias still reaches its redirect. A host seen to render the page itself, such as one a proxy rewrote, shares it too.
-- **A page being rendered when one of its tags is purged is sent but not kept.** A cache that an app writes itself in a shared store needs the same: take a ticket before reading, check it in the write's own atomic step, and keep the record of purges in the store, since the webhook reaches one process.
-- **One render at a time per page**, with the rules of [Razor's cache](#the-page-cache).
-- It never answers 304: the kept page's policy names that render's scripts, and the browser may hold another body.
+- It keeps tagged, public GET answers with status 200 that set no cookie, for an hour at most, bounded by entries, bytes and eight variants a path.
+- **The key is the path without the host**, so made-up `Host` headers share one page unless it says `Vary: Host`. A kept page serves on its own origin and to a probe host, so an alias still reaches its redirect; a host seen to render the page itself shares it too.
+- **A page being rendered when one of its tags is purged is sent but not kept.** A cache an app writes itself in a shared store needs the same: take a ticket before reading, check it atomically in the write, and keep purges in the store since the webhook reaches one process.
+- **One render at a time per page**, with [Razor's cache](#the-page-cache) rules. It never answers 304: the kept page's policy names that render's scripts, and the browser may hold another body.
 
 ## Statistics
 
-The front ends' part of the [statistics module](10-platform.md#statistics). Its [plan](../plans/statistics.md) has the contract.
+The front ends' part of the [statistics module](10-platform.md#statistics); [its plan](../plans/statistics.md) has the contract.
 
-- **People are counted in the browser**, by a component that posts to `/__aronia/collect` on the site's own origin, which refuses posts from other sites. A search counts once, when it settles or a result is opened.
-- **Bots are counted on the server**, outside the page cache, so a cached page counts too. The internal header `Aronia-Entry` tells which entry a page shows and is removed on the way out.
-- **A page never waits for statistics.** Counts go to the CMS in batches, and a batch that fails is dropped.
+- **People are counted in the browser** by a component posting to `/__aronia/collect` on the site's own origin, which refuses posts from other sites. A search counts once, when it settles or a result is opened.
+- **Bots are counted on the server**, outside the page cache, so a cached page counts too; the internal header `Aronia-Entry` says which entry a page shows and is removed on the way out.
+- **A page never waits for statistics**: counts go to the CMS in batches, and a failed batch is dropped.
 - **Left out:** previews, prefetches, known bots among the browser's counts, refused pages, redirects and gone answers.
-
-A CDN that caches pages hides the bots it answers. A site with no server counts nothing.
 
 ## Structured data
 
-Every page has its schema.org data as one JSON-LD graph in the head, built from what the read returned. The template adds what only it knows. **The content model says nothing about schema.org**: a mapping kept in the CMS drifts from what the page shows, which is what search engines
-check it against, and the types they use change faster than a model should.
+Every page has its schema.org data as one JSON-LD graph in the head, built from what the read returned, and the template adds what only it knows. **The content model says nothing about schema.org**: a mapping kept in the CMS would drift from what the page shows, and the types change faster than a model should.
 
 - The graph has the `WebSite`, the `WebPage`, its breadcrumbs, the site's `organization` when given, and the template's own nodes. `tests/fixtures/jsonld/cases.json` defines it.
 - **The template's first node is what the page is about**, and gets `mainEntityOfPage`. A node with another's `@id` is merged into it, and its properties win.

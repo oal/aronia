@@ -1,5 +1,6 @@
 @* A page in the site's tree: the front page, which nothing is above, or a text page with its section's pages beside the text. *@
 @inherits PageTemplate<LandingPage>
+@attribute [Include(nameof(LandingPage.Form))]
 
 <PageHead Description="@Entry.Summary" />
 @if (Page!.Breadcrumbs.Count == 0)
@@ -37,5 +38,12 @@ else
             </div>
             <SectionNavigation />
         </div>
+        @if (Entry.Form is not null)
+        {
+            <section class="contact" aria-labelledby="contact-form-heading">
+                <h2 id="contact-form-heading">@(Request.Locale == "nb" ? "Skriv til oss" : "Write to us")</h2>
+                <FormView Value="Entry.Form" />
+            </section>
+        }
     </article>
 }

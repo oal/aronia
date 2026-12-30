@@ -1,0 +1,8 @@
+@inherits PageTemplate<FormPage>
+@attribute [Include(nameof(FormPage.Form))]
+<h1>@Entry.Heading</h1>
+<FormView Value="Entry.Form" />
+@if (Entry.TwoForms)
+{
+    <FormView Value="Entry.Form" />
+}
