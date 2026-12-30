@@ -5,16 +5,18 @@
 // opens read-only from sys.rights; one preview channel serves frames on different origins.
 import { RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PreviewChannel } from "../src/editor/preview/link.js";
-import { previewTemplateOf, siteLabel } from "../src/model/site.js";
+import { placeOf, previewTemplateOf, siteLabel } from "../src/model/site.js";
 import { SitesOverview } from "../src/pages/content/SitesOverview.js";
 import { memoryRouter } from "../src/router.js";
 import { accessOf, FakeAdmin, testQueryClient, type Handler } from "../testing/fakeHost.js";
 import { changesetHost, changesets, editorHost, ids, libraryHost, sharedAuthorHost, sharedAuthorId } from "../testing/fixtures.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
-import { axeViolations, fakeHost, renderAt, servicesFor, type Call } from "./harness.js";
+import { axeViolations, fakeHost, renderAt, servicesFor, sizeWindow, type Call } from "./harness.js";
 
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
@@ -24,6 +26,14 @@ afterEach(() => {
 const PREVIEW = "https://library.example.com/__aronia/preview?path=/#token={token}";
 const url = (call: Call) => new URL(call.path, "https://cms.example.com");
 const listCalls = (calls: readonly Call[]) => calls.filter((c) => url(c).pathname === "/api/authoring/v1/changesets" && c.method === "GET");
+
+it("knows the site and locale a URL is on by its origin", () => {
+  const one = { id: "main", origin: "https://www.example.com" };
+  const two = { id: "docs", origin: "https://docs.example.org", origins: { en: "https://docs.example.org", nb: "https://no.example.org" } };
+  expect(placeOf([one, two], "https://www.example.com/about?x=1#y")).toEqual({ site: one, path: "/about", locale: null });
+  expect(placeOf([one, two], "https://no.example.org/om")).toEqual({ site: two, path: "/om", locale: "nb" });
+  expect(placeOf([one, two], "https://elsewhere.example.net/about")).toBeNull();
+});
 
 describe("naming sites and their preview addresses", () => {
   it("names a site by its label in the UI language, then its label, its origin's host and its id", () => {
@@ -123,7 +133,7 @@ describe("the site switcher and what follows it", () => {
     sessionStorage.setItem("aronia:site", "events");
     const fake = fakeHost(libraryHost({ twoSites: true }));
     renderAt("/admin/", fake);
-    fireEvent.click(await screen.findByTestId("search-button"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Site" }));
     fireEvent.change(await screen.findByTestId("palette-input"), { target: { value: "garden" } });
     await screen.findByText("Garden party in June");
     const search = fake.calls.find((c) => url(c).pathname.endsWith("/entries/search"))!;
@@ -136,24 +146,13 @@ describe("the site switcher and what follows it", () => {
   it("names each result's site under All sites", async () => {
     const fake = fakeHost(libraryHost({ twoSites: true }));
     renderAt("/admin/", fake);
-    fireEvent.click(await screen.findByTestId("search-button"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Site" }));
     fireEvent.change(await screen.findByTestId("palette-input"), { target: { value: "garden" } });
     const party = (await within(await screen.findByTestId("palette")).findByText("Garden party in June")).closest("li")!;
     expect((within(party).getByTestId("palette-site"))?.textContent).toContain("Events");
     expect(within(within(screen.getByTestId("palette")).getByText("Garden talk in April").closest("li")!).getByTestId("palette-site").textContent).toContain("Library");
     const search = fake.calls.find((c) => url(c).pathname.endsWith("/entries/search"))!;
     expect(url(search).searchParams.get("site")).toBeNull();
-  });
-
-  it("follows the chosen site on Home, keeping shared entries in Recently edited", async () => {
-    sessionStorage.setItem("aronia:site", "main");
-    const fake = fakeHost(libraryHost({ twoSites: true }));
-    renderAt("/admin/", fake);
-    await screen.findByText("Pending reviews, active changesets, and recent edits in Library.");
-    const author = (await screen.findByText("Ingrid Berg")).closest("li")!;
-    expect((author)?.textContent).toContain("Shared");
-    expect(listCalls(fake.calls).length).toBeGreaterThan(0);
-    expect(listCalls(fake.calls).every((c) => url(c).searchParams.get("site") === "main")).toBe(true);
   });
 });
 
@@ -174,13 +173,14 @@ describe("preview per site", () => {
     expect(screen.queryByTestId("changeset-preview")).toBeNull();
     cleanup();
     renderAt(`/admin/changesets/${changesets.april}`, fakeHost(changesetHost(changesets.april, { twoSites: true })), { previewUrl: PREVIEW });
+    fireEvent.click(await screen.findByTestId("review-more"));
     expect(await screen.findByTestId("changeset-preview")).toBeTruthy();
     expect((screen.getAllByTestId("changeset-sites")[0])?.textContent).toContain("Touches Events and Library");
   });
 
-  it("says in full screen that a site has no preview address", async () => {
+  it("says at a page's address that its site has no preview address", async () => {
     renderAt("/admin/preview?site=events&layer=shared&path=/garden-party&locale=en", fakeHost(editorHost({ site: "events" })), { previewUrl: PREVIEW });
-    expect((await screen.findByTestId("fs-no-preview"))?.textContent).toContain("Events doesn't have a preview URL or origin configured in this environment");
+    expect((await screen.findByTestId("address-no-preview"))?.textContent).toContain("Events doesn't have a preview URL or origin configured in this environment");
   });
 
   it("shows each site's preview address, or why there is none, in Settings → Sites", async () => {
@@ -270,17 +270,17 @@ describe("Content under All sites", () => {
     expect(screen.queryByTestId("sites-overview")).toBeNull();
   });
 
-  it("keeps only what belongs to no site in the index, and says where the rest went", async () => {
+  it("keeps only what belongs to no site in the panel, and says where the rest went", async () => {
     renderAt("/admin/content", fakeHost(libraryHost({ twoSites: true })));
-    const index = await screen.findByRole("navigation", { name: "Content" });
+    const index = await screen.findByRole("navigation", { name: "For all sites" });
     await within(index).findByRole("link", { name: "Author" });
     const links = within(index).getAllByRole("link").map((l) => l.textContent);
-    expect(links).toEqual(["Sites", "Article", "Author", "Tag", "Image"]);
+    expect(links).toEqual(["Sites", "Article", "Author", "Tag", "Media"]);
     expect(within(index).queryByRole("link", { name: "Page tree" })).toBeNull();
     expect(within(index).queryByText("Landing page")).toBeNull();
     expect(within(index).queryByText("Site settings")).toBeNull();
     expect(within(index).queryByText("Menu")).toBeNull();
-    expect(within(index).getByTestId("content-index-sites-hint").textContent).toBe("Pages, menus and site settings show once you open a site.");
+    expect(within(index).getByTestId("panel-sites-hint").textContent).toBe("Pages, menus and site settings show once you open a site.");
     expect(within(index).getByRole("link", { name: "Sites" }).getAttribute("aria-current")).toBe("page");
   });
 
@@ -297,7 +297,7 @@ describe("Content under All sites", () => {
         <RouterProvider router={router} />
       </FakeAdmin>,
     );
-    const index = await screen.findByRole("navigation", { name: "Content" });
+    const index = await screen.findByRole("navigation", { name: "For all sites" });
     await within(index).findByRole("link", { name: "Author" });
     expect(within(index).getAllByRole("link").map((l) => l.textContent)).toEqual(["Sites", "Author"]);
     expect(await screen.findByRole("heading", { level: 1, name: "Choose a site" })).toBeTruthy();
@@ -334,13 +334,13 @@ describe("Content under All sites", () => {
     sessionStorage.setItem("aronia:site", "main");
     renderAt("/admin/content", fakeHost(libraryHost({ twoSites: true })));
     expect(await screen.findByRole("heading", { level: 1, name: "Page tree" })).toBeTruthy();
-    const index = screen.getByRole("navigation", { name: "Content" });
-    expect(within(index).getByRole("link", { name: "Page tree" })).toBeTruthy();
-    expect(await within(index).findByRole("link", { name: "Landing page" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Organise" }).getAttribute("aria-current")).toBe("page");
+    expect(await screen.findByRole("link", { name: "Landing page" })).toBeTruthy();
+    const index = screen.getByRole("navigation", { name: "Also on the site" });
     expect(within(index).getByText("Site settings")).toBeTruthy();
-    expect(await within(index).findByTestId("keyed-menu")).toBeTruthy();
+    expect(within(index).getByRole("button", { name: "Menu" })).toBeTruthy();
     expect(screen.queryByTestId("sites-overview")).toBeNull();
-    expect(screen.queryByTestId("content-index-sites-hint")).toBeNull();
+    expect(screen.queryByTestId("panel-sites-hint")).toBeNull();
   });
 
   it("changes nothing for someone with one site: no overview", async () => {

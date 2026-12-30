@@ -30,6 +30,21 @@ const PATHS = {
       <path d="M13.5 3.5v4h4M8.5 12.5h7M8.5 16h5" />
     </>
   ),
+  folder: <path d="M3.5 6.5a1 1 0 0 1 1-1h4.8l2 2.5h8.2a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-12Z" />,
+  /** A page that isn't on the site: the globe, struck through. */
+  notOnSite: (
+    <>
+      <circle cx="12" cy="12" r="8.5" strokeDasharray="3.2 2.6" />
+      <path d="M5 19 19 5" />
+    </>
+  ),
+  /** A pencil struck through: it can be read, not changed. */
+  readOnly: (
+    <>
+      <path d="m5 19 1-4L16 5l3 3L9 18l-4 1Z" />
+      <path d="m4 4 16 16" />
+    </>
+  ),
   tree: (
     <>
       <path d="M5 4.5v13a1.5 1.5 0 0 0 1.5 1.5H10M5 10.5h5" />
@@ -209,7 +224,6 @@ const PATHS = {
       <path d="M14.5 4.5v15M10.5 10l-2 2 2 2" />
     </>
   ),
-  fullScreen: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
   info: (
     <>
       <circle cx="12" cy="12" r="8.5" />
@@ -265,7 +279,7 @@ const PATHS = {
   ),
   /** Pointing at an element on the page for the assistant (M22-C): a pointer's arrow. */
   point: <path d="M5.5 3.5 18 10l-5.6 1.9L10 17.5z" />,
-  /** The assistant's window moves to the other side of the full-screen preview (M22-C). */
+  /** One thing going to another, both ways: redirects. */
   swap: <path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4" />,
   /** An agent's mark, always beside its name (agents get no colour of their own; the spark is drawn filled). */
   spark: (
@@ -292,7 +306,7 @@ export function Icon({ name, className }: { name: IconName; className?: string |
 
 /**
  * The product mark: the Aronia berry, rendered as the marketing site's header shows it (berry.js, "midnight" with its
- * dark-ground rim light, so it keeps its outline on the sidebar). It sits on the host's light pages too, so it is a
+ * dark-ground rim light, so it keeps its outline on dark ground). It sits on the host's light pages too, so it is a
  * picture rather than shapes coloured by the theme.
  */
 export function Mark() {

@@ -7,6 +7,8 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import type { AuthoringCallOptions, AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp } from "../../app.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
+import { useLayerFor, useNewLayer, type NewLayer } from "../../components/WorkingIn.js";
+import { changesetTitle } from "../../model/review.js";
 import { captureDryRun, confirmed } from "../../confirmation.js";
 import { Button, Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
@@ -64,21 +66,25 @@ export function EntryActionDialog({
   action: EntryAction | null;
   entry: string;
   title: string;
+  /** The changeset the tab works in. One that was sent takes only what changes it already. */
   changeset: string | null;
   /** Whether the entry is a page (the title says "this page" rather than "this entry"). */
   page?: boolean;
   onClose: () => void;
-  /** After the real call: the result (a duplicate's new entry is `result.entry`). */
-  onDone: (action: EntryAction, result: Result) => void;
+  /** After the real call: the result (a duplicate's new entry is `result.entry`), and the changeset it went into. */
+  onDone: (action: EntryAction, result: Result, changeset: string | null) => void;
 }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const { api } = useApp();
-  const [dry, setDry] = useState<{ result: Result; token: string | null } | null>(null);
+  const layerFor = useLayerFor();
+  const newLayer = useNewLayer();
+  const [dry, setDry] = useState<{ result: Result; token: string | null; into: NewLayer } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const layer = changeset ? { changeset } : { target: "shared" };
-  const run = (act: EntryAction, options: AuthoringCallOptions): Promise<Result> => {
-    const input = { entry, ...layer };
+  const layerOf = async (act: EntryAction): Promise<NewLayer> => (act === "duplicate" ? newLayer(changeset, entry) : { changeset: await layerFor(changeset, entry), joins: null });
+  const run = (act: EntryAction, { changeset: into }: NewLayer, options: AuthoringCallOptions): Promise<Result> => {
+    const input = { entry, ...(into ? { changeset: into } : { target: "shared" }) };
     switch (act) {
       case "unpublish":
         return api.call("entries.unpublish", input, options);
@@ -90,15 +96,17 @@ export function EntryActionDialog({
         return api.call("entries.duplicate", input, options);
     }
   };
+  const tryOut = async (act: EntryAction, into: NewLayer) => ({ ...(await captureDryRun((options) => run(act, into, options))), into });
   useEffect(() => {
     if (action === null) return;
     let live = true;
     setDry(null);
     setError(null);
     setBusy(false);
-    captureDryRun((options) => run(action, options))
-      .then(({ result, token }) => {
-        if (live) setDry({ result, token });
+    layerOf(action)
+      .then((into) => tryOut(action, into))
+      .then((tried) => {
+        if (live) setDry(tried);
       })
       .catch((err: unknown) => {
         if (live) setError(err);
@@ -109,13 +117,20 @@ export function EntryActionDialog({
     // Asked again each time the dialog opens for an action.
   }, [action, entry, changeset]);
   const confirm = () => {
-    if (action === null) return;
+    if (action === null || dry === null) return;
     setBusy(true);
     setError(null);
-    run(action, confirmed(dry?.token))
-      .then((result) => {
+    layerOf(action)
+      .then(async (into) => {
+        // The changeset was sent since the dialog said where this goes: it says so again first.
+        if (into.changeset !== dry.into.changeset || (into.joins === null) !== (dry.into.joins === null)) {
+          setDry(await tryOut(action, into));
+          setBusy(false);
+          return;
+        }
+        const result = await run(action, into, confirmed(dry.token));
         onClose();
-        onDone(action, result);
+        onDone(action, result, into.changeset);
       })
       .catch((err: unknown) => {
         setError(err);
@@ -141,7 +156,13 @@ export function EntryActionDialog({
                   <strong>{title}</strong>
                 </p>
                 <p>{t(TEXTS[action])}</p>
-                <p className="muted">{changeset ? t("content.action.inChangeset") : t("content.action.inShared")}</p>
+                {dry?.into.joins ? (
+                  <Notice tone="warning" testId="joins-sent">
+                    <p>{t("content.action.joinsSent", { changeset: changesetTitle(dry.into.joins, i18n) })}</p>
+                  </Notice>
+                ) : (
+                  <p className="muted">{(dry ? dry.into.changeset : changeset) ? t("content.action.inChangeset") : t("content.action.inShared")}</p>
+                )}
                 {action === "unpublish" || action === "delete" ? <RecentUse entry={entry} /> : null}
                 {dry === null && !error ? <Loading label={t("content.action.checking")} /> : null}
                 {effects.length > 0 ? (

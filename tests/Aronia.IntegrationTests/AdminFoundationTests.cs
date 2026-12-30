@@ -286,6 +286,43 @@ public sealed class AdminFoundationTests : IDisposable
     }
 
     [Fact]
+    public async Task Entries_find_says_whether_the_layer_holds_edits_of_an_entry()
+    {
+        await using var host = await StartAsync();
+        var created = await Entries.CreateAsync(host, Entries.Author("Anna"));
+        var moved = await Entries.CreateAsync(host, Entries.Author("Bjørn"));
+        var live = await Entries.CreateAndPublishAsync(host, Entries.Author("Cecilie"));
+        var edited = await Entries.CreateAndPublishAsync(host, Entries.Author("Dag"));
+        (await Cs.PatchAsync(host, edited, null, new JsonObject { ["name"] = "Dag H." })).Expect(HttpStatusCode.OK);
+        var down = await Entries.CreateAndPublishAsync(host, Entries.Author("Eva"));
+        (await host.Authoring.PostConfirmed($"entries/{down}/unpublish")).Expect(HttpStatusCode.OK);
+
+        async Task<bool> Holds(string entry, string query = "")
+        {
+            var items = (await host.Authoring.GetJson($"entries?type=author{query}")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+            return (bool)items.Single(i => (string?)i!["id"] == entry)!["hasDraftChanges"]!;
+        }
+        Assert.True(await Holds(created));
+        Assert.True(await Holds(moved));
+        Assert.False(await Holds(live));
+        Assert.True(await Holds(edited));
+        Assert.False(await Holds(down));
+
+        // Moved into a changeset: still listed as not live, with nothing of it in the shared draft.
+        var cs = await Cs.CreateAsync(host, "Later");
+        (await host.Authoring.PostJson($"changesets/{cs}/entries", new JsonObject { ["entry"] = moved, ["move"] = true })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{cs}/entries", new JsonObject { ["entry"] = edited, ["move"] = true })).Expect(HttpStatusCode.OK);
+        Assert.False(await Holds(moved, "&status=draft"));
+        Assert.False(await Holds(edited));
+        Assert.True(await Holds(moved, $"&changeset={cs}"));
+        Assert.True(await Holds(edited, $"&changeset={cs}"));
+        Assert.True(await Holds(created, "&status=draft"));
+        // Edited again in the shared draft, it is back.
+        (await Cs.PatchAsync(host, moved, null, new JsonObject { ["name"] = "Bjørn H." })).Expect(HttpStatusCode.OK);
+        Assert.True(await Holds(moved, "&status=draft"));
+    }
+
+    [Fact]
     public async Task Entries_find_sorts_by_title_and_last_edit_pages_with_the_sorts_cursor_and_filters_by_editor()
     {
         await using var host = await StartAsync();

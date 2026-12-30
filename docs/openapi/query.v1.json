@@ -3033,6 +3033,7 @@
               "connection",
               "contentChanged",
               "conversationTooLong",
+              "createdInChangeset",
               "crossSite",
               "databaseUnavailable",
               "delivery",
@@ -3154,6 +3155,7 @@
               "userRequired",
               "variantExists",
               "version",
+              "visibilityLeftOut",
               "webhook",
               "writeBusy",
               null
@@ -3239,12 +3241,12 @@
                 },
                 "locale": {
                   "type": "string",
-                  "description": "Publishing's field problems: the variant's locale (none for a field of the invariant part)."
+                  "description": "Publishing's field problems: the variant's locale (none for a field of the invariant part). With a target: the locale the target isn't live in."
                 },
                 "target": {
                   "type": "string",
                   "format": "uuid",
-                  "description": "The entry a reference problem points to: the target that must be live for requiredRefNotLive, or the target that must get the language for targetLanguageMissing."
+                  "description": "requiredRefNotLive and parentNotLive: the entry that must be live first, or be published with this one (entries.publish's with). targetLanguageMissing: the entry that must get the language."
                 }
               }
             }
@@ -3967,6 +3969,18 @@
             "reason": "draftedChildren",
             "description": "Pages created in the changeset are drafted under the page being removed from it.",
             "hint": "Remove those pages from the changeset first, or move them elsewhere."
+          },
+          {
+            "code": "validation",
+            "reason": "createdInChangeset",
+            "description": "What is moved out of the changeset refers to, or is under, entries that exist only there.",
+            "hint": "Move the entries in 'entries' out first (changesets.removeEntry with move)."
+          },
+          {
+            "code": "validation",
+            "reason": "visibilityLeftOut",
+            "description": "The entry has a narrower visibility in the changeset, which can't go along into the shared draft.",
+            "hint": "Set it outside the changeset first (entries.setVisibility), then move the entry out."
           },
           {
             "code": "validation",

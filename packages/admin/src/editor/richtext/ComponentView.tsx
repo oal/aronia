@@ -66,7 +66,8 @@ function useComponentForm(parent: FormContextValue, base: string, item: { key: s
   };
   return {
     ...parent,
-    readOnly: parent.readOnly || readOnly,
+    // (The text's own answer: it may still take words where the rest of the form doesn't.)
+    readOnly,
     valueAt: (path) => {
       const at = toLocal(path);
       return at ? getAt(latest.current.local, at, latest.current.shape) : parent.valueAt(path);

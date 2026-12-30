@@ -1,6 +1,5 @@
-// An entry's changes in a changeset (docs/spec/13-admin.md#changesets): its structural changes, a visibility change, and its
-// field changes per variant, as the changeset's page lists them in each entry's card and the compare route's drawer shows the
-// selected one. Holds no rule: what changed is changesets.diff's.
+// An entry's changes in a changeset (docs/spec/13-admin.md#changesets): its structural changes, a visibility change, an end-time
+// change, and its field changes per variant, as its review shows them on the stage and in the panel. Holds no rule: what changed is changesets.diff's.
 import { DiffChanges, DiffReads, FieldChanges, type Titles } from "../../components/FieldDiff.js";
 import { Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
@@ -16,8 +15,8 @@ function PartHead({ level, children }: { level: 3 | 4; children: string }) {
 
 /**
  * An entry's changes in a changeset: its structural changes (unless the caller shows them in its own heading, `structural`
- * false), a visibility change, and its field changes per variant, each under a heading at `level` (a level below whatever
- * names the entry: the changeset page's card heading, or the compare route's drawer).
+ * false), a visibility change, an end-time change, and its field changes per variant, each under a heading at `level` (a level below whatever
+ * names the entry: the text's heading on the stage, or the entry's title in the panel).
  */
 export function EntryChanges({
   entry,
@@ -27,15 +26,19 @@ export function EntryChanges({
   level = 3,
   structural = true,
   currentChange = null,
+  since,
 }: {
   entry: EntryDiff;
-  changeset: string;
+  /** The changeset the values are read in; null for the shared drafts. */
+  changeset: string | null;
   model: FormModel;
   titles: Titles;
   level?: 3 | 4;
   structural?: boolean;
-  /** The change the compare route is on (its DOM node carries `data-change-current`). */
+  /** The change the review is on (its DOM node carries `data-change-current`). */
   currentChange?: string | null;
+  /** The changes new since an earlier review, which are marked. */
+  since?: ReadonlySet<string>;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -63,7 +66,12 @@ export function EntryChanges({
           <VisibilityChange change={entry.visibility} model={model} />
         </div>
       ) : null}
-      {parts.length === 0 && kinds.length === 0 && !entry.visibility ? <p className="muted">{t("review.noFieldChanges")}</p> : null}
+      {entry.publishUntil ? (
+        <div data-change-key="until" data-change-current={currentChange === "until" ? "true" : undefined}>
+          <PublishUntilChange change={entry.publishUntil} />
+        </div>
+      ) : null}
+      {parts.length === 0 && kinds.length === 0 && !entry.visibility && !entry.publishUntil ? <p className="muted">{t("review.noFieldChanges")}</p> : null}
       {parts.map(({ part, index }) => (
         <div className="part" key={part.locale ?? index}>
           <PartHead level={level}>{part.locale ? t("review.part.locale", { locale: i18n.languageName(part.locale) }) : t("review.part.invariant")}</PartHead>
@@ -72,7 +80,7 @@ export function EntryChanges({
               <p>{t("review.conflicts", { count: part.conflicts.length })}</p>
             </Notice>
           ) : null}
-          <DiffChanges.Provider value={{ part: index, current: currentChange }}>
+          <DiffChanges.Provider value={{ part: index, current: currentChange, created: entry.created, ...(since ? { since } : {}) }}>
             <DiffReads.Provider value={{ changeset, locale: part.locale ?? null }}>
               {groupChanges(part.changes).map((group) => (
                 <FieldChanges key={group.field} group={group} type={entry.type} model={model} titles={titles} />
@@ -87,10 +95,10 @@ export function EntryChanges({
 
 /**
  * The structural changes worth a badge of their own: a new entry's "Created" says what its New entry badge says already,
- * and a visibility change is a row of its own, with what it does to the pages it covers.
+ * a visibility change is a row of its own, with what it does to the pages it covers, and so is an end-time change, with its times.
  */
-export function structuralChanges(entry: Pick<EntryDiff, "created" | "changes" | "visibility">): EntryDiff["changes"] {
-  return entry.changes.filter((c) => !(entry.created && c.kind === "create") && !(entry.visibility && c.kind === "visibility"));
+export function structuralChanges(entry: Pick<EntryDiff, "created" | "changes" | "visibility" | "publishUntil">): EntryDiff["changes"] {
+  return entry.changes.filter((c) => !(entry.created && c.kind === "create") && !(entry.visibility && c.kind === "visibility") && !(entry.publishUntil && c.kind === "publishUntil"));
 }
 
 /**
@@ -126,3 +134,20 @@ function VisibilityChange({ change, model }: { change: NonNullable<EntryDiff["vi
   );
 }
 
+
+/** When a changeset takes the entry, or a language of it, off the site, against when that happens now. */
+function PublishUntilChange({ change }: { change: NonNullable<EntryDiff["publishUntil"]> }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const at = (time: string | null) => (time === null ? t("publishUntil.none") : i18n.dateTime(time));
+  return (
+    <div className="review-visibility" data-testid="review-publish-until">
+      {change.parts.map((part) => (
+        <p key={part.locale ?? ""}>
+          <span className="badge badge-publishUntil">{t("change.publishUntil")}</span>
+          {part.locale ? <span className="muted"> ({i18n.languageName(part.locale)})</span> : null} {t("publishUntil.change", { before: at(part.before), after: at(part.after) })}
+        </p>
+      ))}
+    </div>
+  );
+}

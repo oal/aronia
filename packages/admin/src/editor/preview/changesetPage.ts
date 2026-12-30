@@ -1,10 +1,11 @@
-// The page a changeset's full-screen preview opens at (M22-A), shared by the changeset's page and the assistant's
+// The page a changeset's Preview opens at, shared by the changeset's page and the assistant's
 // changeset card: in the changeset's order, the first of its first 20
-// entries on a site with a preview address and with an address there (its own, or its place's in the changeset's tree),
+// entries on a site with a preview address and with an address there (`sys.address`),
 // else the front page of the first such entry's site. Entries the changeset deletes have no page in it and are stepped over, and one that can't be read (gone
 // since, or not this person's to read) is no page either, rather than the end of the lookup. The entries are read a few
 // at a time, not one after another.
 import type { AuthoringClient } from "@aronia-cms/client/authoring";
+import { neverPublished } from "../../model/onlyIn.js";
 import { sitePath } from "./link.js";
 
 /** How many of a changeset's entries Preview looks at for a page to open, and how many it reads at once. */
@@ -50,11 +51,7 @@ export async function changesetPreviewPage(
     const entry = await api.call("entries.get", { entry: id, changeset }).catch(() => null);
     const site = entry?.sys.site;
     if (!entry || !site || !previews(site)) return null;
-    let url = entry.sys.url ?? null;
-    if (url === null) {
-      const tree = await api.call("sites.tree", { site, root: entry.id, depth: 0, changeset, locale: entry.locale ?? null, limit: 1 }).catch(() => null);
-      url = tree?.items.find((node) => node.id === entry.id)?.url ?? null;
-    }
+    const url = entry.sys.address ?? null;
     return { site, locale: entry.locale ?? null, path: url === null ? null : sitePath(url) };
   };
   const pages = await inParallel(entries.slice(0, PREVIEW_LOOKS), PREVIEW_AT_ONCE, look);
@@ -66,10 +63,10 @@ export async function changesetPreviewPage(
 }
 
 /**
- * An entry's own page on both sides of a changeset (the compare route, M24): its site and locale, its address as
+ * An entry's own page on both sides of a changeset (its review, M24): its site and locale, its address as
  * published now (`before`; null when it has none: created in the changeset, or never published) and in the changeset's
- * stack (`after`; its own address there or its place's in the changeset's tree, null when the changeset takes it down or
- * deletes it, or it has no page). Null when the entry belongs to no site, or can't be read on either side. `created`: the
+ * stack (`after`; its `sys.address` there, null when the changeset takes it down or
+ * deletes it, or it has no page). `neverLive`: it has never been on the site. Null when the entry belongs to no site, or can't be read on either side. `created`: the
  * changeset creates the entry, so nothing published is read.
  */
 export interface EntryPlaces {
@@ -77,6 +74,7 @@ export interface EntryPlaces {
   locale: string | null;
   before: string | null;
   after: string | null;
+  neverLive: boolean;
 }
 
 export async function entryPlaces(api: AuthoringClient, changeset: string, entry: string, locale: string | null, takenDown: boolean, created = false): Promise<EntryPlaces | null> {
@@ -91,12 +89,8 @@ export async function entryPlaces(api: AuthoringClient, changeset: string, entry
   const before = published && published.sys.status !== "unpublished" && published.sys.url ? sitePath(published.sys.url) : null;
   let after: string | null = null;
   if (!takenDown && inChangeset) {
-    let url = inChangeset.sys.url ?? null;
-    if (url === null) {
-      const tree = await api.call("sites.tree", { site, root: inChangeset.id, depth: 0, changeset, locale: at, limit: 1 }).catch(() => null);
-      url = tree?.items.find((node) => node.id === inChangeset.id)?.url ?? null;
-    }
+    const url = inChangeset.sys.address ?? null;
     after = url === null ? null : sitePath(url);
   }
-  return { site, locale: at, before, after };
+  return { site, locale: at, before, after, neverLive: created || (published !== null && neverPublished(published)) };
 }

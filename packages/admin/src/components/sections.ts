@@ -1,23 +1,35 @@
-// The admin's sections, for the navigation and the command palette.
+// The admin's sections, for the panel and Find.
 import { showsPeople, showsStatistics, showsSystem, type Access } from "../app.js";
 import type { PlainKey } from "../i18n/types.js";
 import type { IconName } from "./icons.js";
 
-export type SectionPath = "/" | "/content" | "/assets" | "/changesets" | "/statistics" | "/people" | "/system" | "/settings";
+export type SectionPath = "/content" | "/assets" | "/changesets" | "/statistics" | "/people" | "/system" | "/settings";
+
+/**
+ * Where the panel has a section: its foot, or the person's menu in the foot. Those of the `site` itself (content
+ * and media) have places of their own in the Site tab (SiteTab.tsx), and changesets in Today (Today.tsx).
+ */
+export type SectionPlace = "site" | "today" | "foot" | "person";
+
+export interface Section {
+  to: SectionPath;
+  label: PlainKey;
+  icon: IconName;
+  exact: boolean;
+  place: SectionPlace;
+  shows?: (access: Access | undefined) => boolean;
+}
 
 /**
  * The admin's sections; People only for those who manage users, System for those who hold webhooks.manage, jobs.run or
- * handlers.manage, Statistics on a host with the module
- * (`shows`, a hint from access.mine). `phone`:
- * a tab in the phone's tab bar (the others are under More there).
+ * handlers.manage, Statistics on a host with the module (`shows`, a hint from access.mine).
  */
-export const SECTIONS: readonly { to: SectionPath; label: PlainKey; icon: IconName; exact: boolean; phone: boolean; shows?: (access: Access | undefined) => boolean }[] = [
-  { to: "/", label: "nav.home", icon: "home", exact: true, phone: true },
-  { to: "/content", label: "nav.content", icon: "content", exact: false, phone: true },
-  { to: "/assets", label: "nav.assets", icon: "image", exact: false, phone: true },
-  { to: "/changesets", label: "nav.changesets", icon: "changesets", exact: false, phone: true },
-  { to: "/statistics", label: "nav.statistics", icon: "chart", exact: false, phone: false, shows: showsStatistics },
-  { to: "/people", label: "nav.people", icon: "people", exact: false, phone: false, shows: showsPeople },
-  { to: "/system", label: "nav.system", icon: "system", exact: false, phone: false, shows: showsSystem },
-  { to: "/settings", label: "nav.settings", icon: "settings", exact: false, phone: false },
+export const SECTIONS: readonly Section[] = [
+  { to: "/content", label: "nav.content", icon: "content", exact: false, place: "site" },
+  { to: "/assets", label: "nav.assets", icon: "image", exact: false, place: "site" },
+  { to: "/changesets", label: "nav.changesets", icon: "changesets", exact: false, place: "today" },
+  { to: "/statistics", label: "nav.statistics", icon: "chart", exact: false, place: "foot", shows: showsStatistics },
+  { to: "/people", label: "nav.people", icon: "people", exact: false, place: "foot", shows: showsPeople },
+  { to: "/system", label: "nav.system", icon: "system", exact: false, place: "foot", shows: showsSystem },
+  { to: "/settings", label: "nav.settings", icon: "settings", exact: false, place: "person" },
 ];

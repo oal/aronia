@@ -155,7 +155,7 @@ describe("the diff's labels", () => {
     const fileChange: Change[] = [{ path: "file", before: blob("a".repeat(64), "old.jpg", 1_234_567), after: blob("b".repeat(64), "garden.jpg", 2_400_000) }];
     const { container } = show("nb", fileChange);
     const text = container.textContent ?? "";
-    for (const label of ["Filnavn", "Størrelse", "Bredde", "Høyde", "Type", "Fokuspunkt", "Fingeravtrykk"]) expect(text).toContain(label);
+    for (const label of ["Filnavn", "Størrelse", "Bredde", "Høyde", "Type", "Det som alltid skal vises", "Fingeravtrykk"]) expect(text).toContain(label);
     expect(text).toContain("garden.jpg");
     expect(text).toContain("1600 piksler".replace("1600", (1600).toLocaleString("nb")));
     expect(text).toContain("25 % fra venstre, 50 % ned");

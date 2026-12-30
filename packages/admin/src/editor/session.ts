@@ -7,7 +7,8 @@
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { isAroniaError, type JsonValue } from "@aronia-cms/client";
 import { isObject, type JsonObject } from "../model/diff.js";
-import type { ActorLike } from "../model/review.js";
+import { isTransient, neverPublished, whereIs } from "../model/onlyIn.js";
+import { sameId, type ActorLike } from "../model/review.js";
 import {
   applyAsPatch,
   applyChanges,
@@ -18,11 +19,14 @@ import {
   pathOf,
   same,
   setAt,
+  sidesOf,
   toPatch,
   topOf,
+  type Batch,
   type Change,
   type FieldConflict,
   type Held,
+  type KeptChange,
   type ListOp,
   type Refusal,
   type Shape,
@@ -45,12 +49,15 @@ export type SaveState = "saved" | "saving" | "unsaved" | "attention";
 /** A conflict shown on its field: yours, theirs, and who changed it (when the entry's events tell). */
 export interface ConflictView extends FieldConflict {
   by: ActorLike | null;
+  /** Nobody wrote over it: the text came from a changeset that closed, and the draft here has another. */
+  elsewhere: boolean;
 }
 
 /**
  * A conflict marker a publish left on the draft (docs/spec/03-content-model.md#changesets): the field changed on both
  * sides, the published version the draft's value was based on (`base`) and the one that changed it (`published`), the
- * published value now (`theirs`) and the draft's (`mine`). Resolved per field with drafts.resolveConflicts.
+ * published value now (`theirs`) and the draft's (`mine`). One that names a `changeset` has that changeset's value as
+ * `theirs`: the entry's edits were moved out of it. Resolved per field with drafts.resolveConflicts.
  */
 export interface Marker {
   field: string;
@@ -60,6 +67,7 @@ export interface Marker {
   mine: JsonValue;
   at: string | null;
   locale: string | null;
+  changeset: string | null;
 }
 
 /** Markers as entries.get (`sys.conflicts`) and write results (`draft.conflicts`) carry them. */
@@ -68,10 +76,30 @@ export function readMarkers(value: readonly JsonValue[] | null | undefined): Mar
   for (const m of value ?? []) {
     if (!isObject(m) || typeof m["field"] !== "string") continue;
     const text = (v: JsonValue | undefined) => (typeof v === "string" ? v : null);
-    out.push({ field: m["field"], base: text(m["base"]), published: text(m["published"]), theirs: m["theirs"] ?? null, mine: m["mine"] ?? null, at: text(m["at"]), locale: text(m["locale"]) });
+    out.push({ field: m["field"], base: text(m["base"]), published: text(m["published"]), theirs: m["theirs"] ?? null, mine: m["mine"] ?? null, at: text(m["at"]), locale: text(m["locale"]), changeset: text(m["changeset"]) });
   }
   return out;
 }
+
+/** What the person chooses where someone else saved over what they typed: a side, both, or what the field holds since. */
+export type Choice = "mine" | "theirs" | "both" | "typed";
+
+/** Whether a value holds nothing anyone would miss. */
+function isEmpty(value: JsonValue | undefined): boolean {
+  if (value === null || value === undefined) return true;
+  if (typeof value === "string") return value.trim() === "";
+  if (Array.isArray(value)) return value.length === 0;
+  return isObject(value) && value["type"] === "doc" && !/"type":"(text|component)"/.test(JSON.stringify(value));
+}
+
+/** The reasons a refusal has when the changeset takes no more of the entry's edits: it closed, or the entry was taken out of it. */
+export const CLOSED_REASONS: readonly (string | null)[] = ["changesetNotOpen", "takenOut", "changesetSent"];
+
+/** The reason of a refusal where the layer has nothing of the entry any more, and another has (`foundIn`). */
+export const ELSEWHERE = "elsewhere";
+
+/** The reason of a refusal because someone else has the lease: the core's, and the form's own once it knows. */
+export const LEASED = "draftLeased";
 
 /** Where the form reads and writes: the entry, its locale (null for a type without variants) and the layer. */
 export interface EditorTarget {
@@ -83,8 +111,22 @@ export interface EditorTarget {
 /** How long after the last change the form writes. */
 export const AUTOSAVE_DELAY_MS = 1000;
 
-/** How often an open form (or the full-screen preview's page) reads the draft again: another editor's saved changes, status, leases. */
+/**
+ * How long it is at most from one write to the next while the person goes on typing, and how long the first words after a pause
+ * wait, in delays. Whoever takes over reads from the last write whether more may come (`useLeased`). The answer also says
+ * when someone else took over.
+ */
+export const LONGEST_WAIT = 5;
+export const FIRST_WAIT = 0.5;
+
+/** How long after the last key text that can't be saved goes into the history, while the person is still in its field. */
+const KEEP_DELAY_MS = 5000;
+
+/** How often an open form reads the draft again: another editor's saved changes, status, leases. */
 export const REFRESH_MS = 30_000;
+
+/** How long an answer that the form's layer has the entry does for the saves that follow it. */
+const HERE_MS = 5000;
 
 /** How many earlier states of the draft a session remembers, to tell a page that still shows one. */
 const KEPT_STATES = 10;
@@ -120,6 +162,21 @@ export interface SessionOptions {
   shape?: Shape;
   /** A problem's index-based pointer (`/fields/sections/0/fields/headline`) as the form's path, read against these values (the draft as the core counted in it: the one it answered, or with the refused batch applied). */
   locate?: (pointer: string, values: JsonObject) => string | null;
+  /** The first write makes the entry's variant in the target's locale where it has none (a picture described in a new language). */
+  addsLocale?: boolean;
+  /** Who writes here: text of their own saved elsewhere is told from someone else's by it. */
+  me?: string | null;
+  /** The note in the history on a text that wasn't chosen, in the person's language. */
+  lostNote?: string;
+  /** The note in the history on a text typed while someone else had the lease. */
+  takenNote?: string;
+  /**
+   * Whether what is typed may be written into the changeset, read before the first write there: one that was sent for
+   * approval gets no entry by typing. It fails where the changeset can't be read, and the text waits, unsaved.
+   */
+  takes?: (changeset: string, entry: string) => Promise<boolean>;
+  /** The page asked as it opened the entry: the layer has it, and what is typed may be written there. */
+  opened?: boolean;
   /** Item keys and idempotency keys (tests make them predictable). */
   newKey?: () => string;
 }
@@ -133,11 +190,8 @@ function isConflict(error: unknown): boolean {
   return isAroniaError(error) && error.code === "conflict" && (error.reason === "fieldConflict" || error.reason === "revisionMismatch");
 }
 
-/** Failures worth trying again as they are (the connection, the host being unavailable or failing). */
-function isTransient(error: unknown): boolean {
-  if (!isAroniaError(error)) return true;
-  return error.status === 0 || error.code === "unavailable" || error.code === "internal" || error.code === "rate_limited";
-}
+/** How many pages of events are read for who changed a field: further back it is said without a name. */
+export const EVENT_PAGES = 5;
 
 function unescapePointer(segment: string): string {
   return segment.replace(/~1/g, "/").replace(/~0/g, "~");
@@ -149,6 +203,18 @@ function touchesPath(changed: string, path: string): boolean {
   if (path.length > changed.length) return path.startsWith(changed) && (path[changed.length] === "." || path[changed.length] === "[");
   return changed.startsWith(path) && (changed[path.length] === "." || changed[path.length] === "[");
 }
+
+/** A text that isn't saved, as the history gets it. */
+interface Words {
+  path: string;
+  value: JsonValue;
+  /** It goes in the one version with the others, or in one of its own. */
+  whole: boolean;
+  /** Its place is gone from the draft, so no version can hold it. */
+  nowhere: boolean;
+}
+
+const wordsKey = ({ path, value }: Pick<Words, "path" | "value">) => JSON.stringify([path, value]);
 
 export class EditorSession {
   readonly buffer: EditBuffer;
@@ -163,10 +229,37 @@ export class EditorSession {
   version = 0;
   /** The form can't be written (someone else's lease, no permission). */
   readOnly = false;
+  /** It is someone else's lease: what is typed is held in the form and put in the history, and nothing new is sent. */
+  takenOver = false;
+  /** Counts each time the lease went or came back. */
+  private turn = 0;
+  /** The field the person was writing in as the lease went: it takes text until they leave it, or their next words would be lost. */
+  goesOn: string | null = null;
+  /** Whether the person has changed anything here. */
+  typed = false;
   /** Conflict markers publishes left on the draft (shown on their fields until resolved). */
   markers: readonly Marker[] = [];
 
+  /** Where the person chose between two texts, by a button or Done. Something else may settle one, which moves nobody on. */
+  readonly decided = new Set<string>();
+
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** When the first change that isn't sent yet was made. */
+  private waitingSince: number | null = null;
+  /** When a write last went. */
+  private sentAt = Number.NEGATIVE_INFINITY;
+  /** Until when nothing is written, as a write's answer said that someone else took over: the form is about to hear it. */
+  private yieldsUntil = 0;
+  /** `yieldIfTaken` is asking. */
+  private yielding = false;
+  /** The host refuses what is written under someone else's lease: nothing comes after a takeover. */
+  refusesOthers = false;
+  private keepTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What became of each text that went to the history, and what is on its way there. */
+  private readonly fates = new Map<string, "kept" | "refused">();
+  private onItsWay: { as: string; outlives: boolean } | null = null;
+  /** Whether an entry as read is in someone else's hands (`useLeased`). */
+  othersHold: ((sys: Sys) => boolean) | null = null;
   private running: Promise<void> | null = null;
   private readonly listeners = new Set<() => void>();
   /** What reads one field's value, by path: told only when that path (or one around it) changes. */
@@ -174,15 +267,39 @@ export class EditorSession {
   private disposed = false;
   private readonly delay: number;
   private readonly locate: SessionOptions["locate"];
+  private readonly addsLocale: boolean;
+  readonly takes: SessionOptions["takes"];
+  /** The layer that has the entry by a write from here. */
+  private taken: string | null = null;
+  /** The layer that may take what is typed, by the last answer about it. */
+  private admits: string | null = null;
+  /** Where the entry was by the last answer (`whereIs`), and when that came. */
+  private known: { target: EditorTarget; at: number } | null = null;
+  /** The page is going away: what is typed is written without asking first. */
+  private leaving = false;
+  /** Ends the wait for an answer as the page goes away. */
+  private hurry: (() => void) | null = null;
+  /** The changeset couldn't be read, so nothing was written there: the text is on the screen only. */
+  unread = false;
+  /** The layer that has the entry, once the form's own has nothing of it (`whereIs`): the form goes on there (`useCarryOn`). */
+  foundIn: { changeset: string | null } | null = null;
+  readonly me: string | null;
+  readonly lostNote: string | undefined;
+  readonly takenNote: string | undefined;
+  /** Texts a choice has put in the history already, by path: where the next one couldn't be kept, choosing again keeps only that. */
+  private readonly kept = new Map<string, JsonValue[]>();
+  private readonly choosing = new Set<string>();
   /** Who last changed a conflicting path's field, by path. */
-  private readonly changedBy = new Map<string, ActorLike>();
+  private readonly changedBy = new Map<string, { actor: ActorLike; theirs: JsonValue | undefined }>();
+  private readonly elsewhere = new Set<string>();
   private place: PlaceEdit | null = null;
   /** The draft as it was before the last reads that changed it. */
   private earlier: JsonObject[] = [];
 
   constructor(
-    private readonly api: AuthoringClient,
-    readonly target: EditorTarget,
+    readonly api: AuthoringClient,
+    /** Where the form reads and writes: another layer once its changeset closed (`moveTo`). */
+    public target: EditorTarget,
     entry: Entry,
     options: SessionOptions = {},
   ) {
@@ -191,6 +308,15 @@ export class EditorSession {
     this.markers = readMarkers(entry.sys.conflicts);
     this.delay = options.delay ?? AUTOSAVE_DELAY_MS;
     this.locate = options.locate;
+    this.addsLocale = options.addsLocale === true;
+    this.takes = options.takes;
+    if (options.opened === true) {
+      this.known = { target, at: 0 };
+      this.admits = target.changeset;
+    }
+    this.me = options.me ?? null;
+    this.lostNote = options.lostNote;
+    this.takenNote = options.takenNote;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -230,15 +356,17 @@ export class EditorSession {
     }
   }
 
-  private cache: { server: JsonObject; inflight: unknown; pending: unknown; held: unknown; values: JsonObject } | null = null;
+  private cache: { server: JsonObject; inflight: unknown; pending: unknown; held: unknown; typed: readonly unknown[]; values: JsonObject } | null = null;
 
   /** What the form shows (computed again only when the buffer changed). */
   get values(): JsonObject {
     const b = this.buffer;
     const c = this.cache;
-    if (c && c.server === b.server && c.inflight === b.inflight && c.pending === b.pending && c.held === b.held) return c.values;
+    // (Conflicts come and go in place: what was typed over them is what the form shows of them.)
+    const typed = [...b.conflicts.values()].flatMap((over): unknown[] => (over.gone ? [] : over.typed ? [over.typed] : over.stays ? [over] : []));
+    if (c && c.server === b.server && c.inflight === b.inflight && c.pending === b.pending && c.held === b.held && c.typed.length === typed.length && c.typed.every((one, i) => one === typed[i])) return c.values;
     const values = b.local();
-    this.cache = { server: b.server, inflight: b.inflight, pending: b.pending, held: b.held, values };
+    this.cache = { server: b.server, inflight: b.inflight, pending: b.pending, held: b.held, typed, values };
     return values;
   }
 
@@ -257,15 +385,27 @@ export class EditorSession {
     return this.buffer.unsaved;
   }
 
+  /** Whether anything typed at or inside a path isn't saved. */
+  unsavedAt(path: string): boolean {
+    const { inflight, pending, held, conflicts } = this.buffer;
+    return [...(inflight?.changes ?? []), ...pending, ...held.map((h) => h.change)].map(pathOf).concat([...conflicts.keys()]).some((at) => isWithin(at, path));
+  }
+
   /** A conflict at a path. */
   conflictAt(path: string): ConflictView | undefined {
     const c = this.buffer.conflicts.get(path);
-    return c ? { ...c, by: this.changedBy.get(path) ?? null } : undefined;
+    return c ? { ...c, by: this.writerOf(c), elsewhere: this.elsewhere.has(path) } : undefined;
+  }
+
+  /** Who wrote theirs, where that is known of the text there now. */
+  private writerOf(c: FieldConflict): ActorLike | null {
+    const by = this.changedBy.get(c.path);
+    return by && same(by.theirs, c.theirs) ? by.actor : null;
   }
 
   /** Every conflict, in the order they came. */
   conflictList(): ConflictView[] {
-    return [...this.buffer.conflicts.values()].map((c) => ({ ...c, by: this.changedBy.get(c.path) ?? null }));
+    return [...this.buffer.conflicts.values()].map((c) => ({ ...c, by: this.writerOf(c), elsewhere: this.elsewhere.has(c.path) }));
   }
 
   /** Changes the core refused, held: at a path (a value there, or a list operation on the list there), or all. */
@@ -317,6 +457,12 @@ export class EditorSession {
         // Theirs in what the person put in themselves goes back to the draft: what they typed there since isn't in it.
         f.was = merge(this.buffer.shape, top, f.last, f.was, values[top], "theirs", false, this.buffer.server[top]);
         f.others = merge(this.buffer.shape, top, draft[top], f.others, this.buffer.server[top], "theirs", true);
+        // Behind what was typed over a conflict the form doesn't show theirs change again.
+        for (const c of this.buffer.conflicts.values()) {
+          if (!(c.typed || c.stays) || c.gone || topOf(c.path) !== top) continue;
+          const theirs = getAt(this.buffer.server, c.path, this.buffer.shape);
+          if (!same(getAt(draft, c.path, this.buffer.shape), theirs)) f.was = setAt({ [top]: f.was ?? null }, c.path, theirs ?? null, this.buffer.shape)[top];
+        }
       }
       f.last = values[top];
       if (without) {
@@ -394,9 +540,15 @@ export class EditorSession {
     return back;
   }
 
+  /** Whether a change at a path is taken: also in the field the person was writing in as someone else took over. */
+  private mayType(path: string): boolean {
+    return !this.readOnly || (this.goesOn !== null && isWithin(path, this.goesOn));
+  }
+
   /** Sets a value at a path; written about a second later (or on blur). */
   set(path: string, value: JsonValue, unset = false): void {
-    if (this.readOnly) return;
+    if (!this.mayType(path)) return;
+    this.typed = true;
     if (this.place?.closed && this.place.path === path) this.place = null;
     this.own(() => this.buffer.set(path, value, unset));
     this.schedule();
@@ -405,7 +557,8 @@ export class EditorSession {
 
   /** Sets several values as one change (the title and the slug made from it): one notification, one autosave timer. */
   setMany(changes: readonly { path: string; value: JsonValue; unset?: boolean }[]): void {
-    if (this.readOnly) return;
+    if (!changes.some((c) => this.mayType(c.path))) return;
+    this.typed = true;
     for (const c of changes) if (this.place?.closed && this.place.path === c.path) this.place = null;
     this.own(() => {
       for (const c of changes) this.buffer.set(c.path, c.value, c.unset ?? false);
@@ -416,26 +569,209 @@ export class EditorSession {
 
   /** A list operation (insert, move, remove); written about a second later. */
   op(op: ListOp): void {
-    if (this.readOnly) return;
+    if (!this.mayType(op.path)) return;
+    this.typed = true;
     this.own(() => this.buffer.op(op));
     this.schedule();
     this.changed(op.path);
+  }
+
+  /**
+   * Decides a conflict. What isn't chosen is in the history first, in the name of who wrote it: theirs is, as the core writes
+   * over someone else's draft; yours, and what you saved elsewhere, is put there here. False when the texts changed meanwhile,
+   * so the person sees them before they choose. Throws when a text couldn't be kept: nothing has changed then, and
+   * choosing again tries again.
+   */
+  async choose(path: string, choice: Choice): Promise<boolean> {
+    const c = this.buffer.conflicts.get(path);
+    if (!c || this.choosing.has(path) || (this.readOnly && choice !== "theirs")) return false;
+    this.choosing.add(path);
+    try {
+      await this.keepLost(c, choice);
+    } finally {
+      this.choosing.delete(path);
+    }
+    if (this.disposed || this.buffer.conflicts.get(path) !== c) return false;
+    this.kept.delete(path);
+    if (choice === "mine") this.keepMine(path);
+    else if (choice === "both") this.keepBoth(path);
+    else if (choice === "typed") this.keepTyped(path);
+    else this.takeTheirs(path);
+    return true;
+  }
+
+  /** Puts a version in the history: the draft with these values, or as it was written. */
+  private checkpoint(more: { set: JsonObject; note?: string } | { asWritten: true }, keepalive = false): Promise<unknown> {
+    const { entry, locale, changeset } = this.target;
+    return this.api.call("drafts.checkpoint", { entry, ...(locale === null ? {} : { locale }), ...(changeset ? { changeset } : { target: "shared" }), ...more }, keepalive ? { keepalive } : {});
+  }
+
+  /**
+   * What was typed and isn't saved: what was taken out holds no words. Where the person typed on over a conflict there are
+   * two texts of one place, and a version holds one, so the first is a version of its own.
+   */
+  private words(): Words[] {
+    const found = new Map<string, Words & { met: boolean }>();
+    const add = (path: string, value: JsonValue | undefined, met: boolean, whole = true, nowhere = false) => {
+      if (value !== undefined && !isEmpty(value)) found.set(wordsKey({ path, value }), { path, value, met, whole, nowhere });
+    };
+    for (const c of this.buffer.unsavedChanges()) {
+      if (c.kind === "op") {
+        if (c.op.op === "insert") add(c.op.path, this.valueAt(c.op.path), false);
+        continue;
+      }
+      const met = this.buffer.conflicts.get(c.path);
+      if (met && !met.op) {
+        const typed = met.typed && !met.typed.unset ? met.typed.value : undefined;
+        if (!met.unset) add(c.path, sidesOf(met)?.pick("mine") ?? met.mine, true, typed === undefined, met.gone === true);
+        if (typed !== undefined) add(c.path, typed, true, true, met.gone === true);
+      } else if (c.kind === "set") add(c.path, this.valueAt(c.path), false);
+    }
+    const all = [...found.values()];
+    return all.flatMap(({ met, ...w }) => {
+      const around = w.whole ? all.find((a) => a.whole && a.path !== w.path && isWithin(w.path, a.path)) : undefined;
+      if (around === undefined) return [w];
+      // What the form shows around it has it in it. A conflict's text isn't what the form shows.
+      return met || around.met ? [{ ...w, whole: false }] : [];
+    });
+  }
+
+  /** Whether everything typed that isn't saved is in the history. */
+  get inHistory(): boolean {
+    const words = this.words();
+    return words.length > 0 && words.every((w) => this.fates.get(wordsKey(w)) === "kept");
+  }
+
+  /** The places whose words the history can't take, once all the others are there. */
+  get notInHistory(): string[] {
+    const words = this.words();
+    const out = words.filter((w) => w.nowhere || this.fates.get(wordsKey(w)) === "refused");
+    return words.every((w) => out.includes(w) || this.fates.get(wordsKey(w)) === "kept") && out.length < words.length ? [...new Set(out.map((w) => w.path))] : [];
+  }
+
+  /**
+   * Puts what someone else's lease keeps from being saved in the history, once. What didn't arrive goes with the next read.
+   * `closing`: the page goes away, so what is on its way in an ordinary request, which ends with the page, goes again.
+   */
+  async keep(closing = false): Promise<void> {
+    clearTimeout(this.keepTimer);
+    if (!this.takenOver) return;
+    const words = this.words();
+    const as = JSON.stringify(words);
+    const left = words.filter((w) => !w.nowhere && !this.fates.has(wordsKey(w)));
+    if (left.length === 0 || (this.onItsWay?.as === as && (!closing || this.onItsWay.outlives))) return;
+    const outlives = closing || this.leaving;
+    const way = { as, outlives };
+    this.onItsWay = way;
+    const put = async (version: readonly Words[]): Promise<void> => {
+      try {
+        await this.checkpoint({ set: Object.fromEntries(version.map((w) => [w.path, w.value])), ...(this.takenNote ? { note: this.takenNote } : {}) }, outlives);
+        for (const w of version) this.fates.set(wordsKey(w), "kept");
+      } catch (error) {
+        // It stays on the screen, which says that it is nowhere else.
+        if (isTransient(error)) return;
+        if (version.length === 1) this.fates.set(wordsKey(version[0]!), "refused");
+        // One value the core refuses keeps none of the others out.
+        else for (const w of version) if (!this.fates.has(wordsKey(w))) await put([w]);
+      }
+    };
+    const versions = left.filter((w) => !w.whole).map((w) => [w]);
+    if (left.some((w) => w.whole)) versions.push(words.filter((w) => w.whole && !w.nowhere && this.fates.get(wordsKey(w)) !== "refused"));
+    // As the page goes away there is no time for one after the other.
+    if (outlives) await Promise.all(versions.map(put));
+    else for (const version of versions) await put(version);
+    if (this.onItsWay === way) this.onItsWay = null;
+    this.changed(null);
+  }
+
+  private keepSoon(): void {
+    clearTimeout(this.keepTimer);
+    if (this.disposed) return;
+    if (this.goesOn === null) void this.keep();
+    else this.keepTimer = setTimeout(() => void this.keep(), KEEP_DELAY_MS);
+  }
+
+  /**
+   * The page goes away for good with words that no answer came for: they go into the history too, as nobody is here to see
+   * the write refused should someone else have taken over just now.
+   */
+  lastWords(): void {
+    if (this.takenOver) {
+      void this.keep(true);
+      return;
+    }
+    const words = this.dirty || this.heldAt().some((h) => h.refusal.reason === LEASED) ? this.words().filter((w) => !w.nowhere) : [];
+    const whole = words.filter((w) => w.whole);
+    for (const version of [...words.filter((w) => !w.whole).map((w) => [w]), ...(whole.length > 0 ? [whole] : [])])
+      void this.checkpoint({ set: Object.fromEntries(version.map((w) => [w.path, w.value])) }, true).catch(() => undefined);
+  }
+
+  /** Puts in the history what a choice leaves out and the core doesn't keep by itself. */
+  private async keepLost(c: FieldConflict, choice: Choice): Promise<void> {
+    // An item taken out holds no text of yours, and what is gone from the draft has no place in a version of it.
+    const lost: JsonValue[] = [];
+    if (!c.op && !c.gone) {
+      if ((choice === "theirs" || choice === "typed") && !c.unset) lost.push(sidesOf(c)?.pick("mine") ?? c.mine);
+      if (choice !== "typed" && c.typed && !c.typed.unset) lost.push(c.typed.value);
+    }
+    // (Not twice, where the one after it couldn't be kept.)
+    let kept = this.kept.get(c.path) ?? [];
+    for (const value of lost) if (!isEmpty(value) && !same(value, c.theirs) && !kept.some((k) => same(k, value))) {
+      await this.checkpoint({ set: { [c.path]: value }, ...(this.lostNote ? { note: this.lostNote } : {}) });
+      this.kept.set(c.path, (kept = [...kept, value]));
+    }
+    if (choice !== "mine" && choice !== "typed") return;
+    // Theirs, in its writer's name: the core knows who that is. It does so by itself too as a draft is written over, but not
+    // for the person's own from another window.
+    try {
+      await this.checkpoint({ asWritten: true });
+    } catch (error) {
+      // No draft: theirs was published, and is in the history.
+      if (!(isAroniaError(error) && error.code === "not_found" && error.reason === "draft")) throw error;
+    }
+  }
+
+  /** Keeps both after a conflict in a text: what is saved, then yours. */
+  keepBoth(path: string): void {
+    if (this.readOnly) return;
+    this.own(() => this.buffer.keepBoth(path));
+    this.decided.add(path);
+    this.changedBy.delete(path);
+    this.elsewhere.delete(path);
+    if (this.buffer.pending.length > 0) this.schedule();
+    this.changed(path);
   }
 
   /** Keeps yours after a conflict: set again (or removed again) on the draft as it is now. */
   keepMine(path: string): void {
     if (this.readOnly) return;
     this.own(() => this.buffer.keepMine(path));
+    this.decided.add(path);
     this.changedBy.delete(path);
+    this.elsewhere.delete(path);
+    if (this.buffer.pending.length > 0) this.schedule();
+    this.changed(path);
+  }
+
+  /** Keeps what was typed in the field since the conflict came, in place of both. */
+  keepTyped(path: string): void {
+    if (this.readOnly) return;
+    this.own(() => this.buffer.keepTyped(path));
+    this.decided.add(path);
+    this.changedBy.delete(path);
+    this.elsewhere.delete(path);
     if (this.buffer.pending.length > 0) this.schedule();
     this.changed(path);
   }
 
   /** Takes theirs after a conflict: your value goes, the form shows what is saved. */
   takeTheirs(path: string): void {
-    this.buffer.takeTheirs(path);
+    this.own(() => this.buffer.takeTheirs(path));
+    this.decided.add(path);
     this.changedBy.delete(path);
-    this.updateState();
+    this.elsewhere.delete(path);
+    if (this.buffer.pending.length > 0) this.schedule();
+    else this.updateState();
     this.changed(path);
   }
 
@@ -478,7 +814,7 @@ export class EditorSession {
 
   /** What was typed on the page over another person's change there: a conflict (yours the latest typed), not a write. */
   collide(value: JsonValue): void {
-    if (this.place === null || this.readOnly) return;
+    if (this.place === null || !this.mayType(this.place.path)) return;
     const { path } = this.place;
     const conflict = this.buffer.collide(path, value);
     if (!this.changedBy.has(path)) this.noteConflicts([conflict]);
@@ -535,10 +871,26 @@ export class EditorSession {
     return conflicts;
   }
 
-  setReadOnly(readOnly: boolean): void {
-    if (this.readOnly === readOnly) return;
+  /** `lost`: because someone else has the lease, with the field the person was writing in then. */
+  setReadOnly(readOnly: boolean, lost: { at: string | null } | null = null): void {
+    const taken = readOnly && lost !== null;
+    if (this.readOnly === readOnly && this.takenOver === taken) return;
     this.readOnly = readOnly;
+    this.takenOver = taken;
+    this.yieldsUntil = 0;
+    this.turn++;
+    this.goesOn = !taken ? null : this.place !== null && !this.place.closed ? this.place.path : lost.at;
     this.changed(null);
+    if (taken) for (const [key, fate] of this.fates) if (fate === "refused") this.fates.delete(key);
+    if (taken) void this.flush().then(() => this.keepSoon());
+  }
+
+  /** The person left the field that still took text after someone else took over. */
+  leaveField(): void {
+    if (this.goesOn === null) return;
+    this.goesOn = null;
+    this.changed(null);
+    void this.flush().then(() => this.keep());
   }
 
   private updateState(): void {
@@ -550,14 +902,21 @@ export class EditorSession {
   private schedule(): void {
     if (this.disposed) return;
     // A batch that didn't arrive goes again with the next write (its idempotency key keeps it to one write).
-    this.state = this.state === "unsaved" ? "unsaved" : "saving";
+    this.state = this.state === "unsaved" ? "unsaved" : this.takenOver ? "attention" : "saving";
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.flush(), this.delay);
+    const now = Date.now();
+    this.waitingSince ??= now;
+    const latest = Math.max(this.waitingSince + FIRST_WAIT * this.delay, this.sentAt + LONGEST_WAIT * this.delay);
+    this.timer = setTimeout(() => void this.flush(true), Math.max(0, this.yieldsUntil - now, Math.min(this.delay, latest - now)));
   }
 
-  /** Writes now whatever isn't written yet, and waits for it (and for anything typed meanwhile). */
-  async flush(): Promise<void> {
+  /**
+   * Writes now whatever isn't written yet, and waits for it (and for anything typed meanwhile). `byItself`: the person may
+   * still be typing, so what they type while it is on its way waits for the next time.
+   */
+  async flush(byItself = false): Promise<void> {
     clearTimeout(this.timer);
+    this.waitingSince = null;
     while (this.running) await this.running;
     if (!this.buffer.dirty) {
       // What waited came to nothing (an item put in and taken out again): it is saved as it is.
@@ -567,10 +926,39 @@ export class EditorSession {
       }
       return;
     }
-    this.running = this.run().finally(() => {
+    this.running = this.run(byItself).finally(() => {
       this.running = null;
     });
     await this.running;
+  }
+
+  /**
+   * Writes now, as the page is hidden or going away: there may be no time for an answer before the write, so an earlier one
+   * does. Where there is none, it is asked first. What the write meets there is handled as any refusal, or by the next read.
+   */
+  async flushLeaving(): Promise<void> {
+    this.leaving = true;
+    this.hurry?.();
+    try {
+      await this.flush();
+      await this.keep();
+    } finally {
+      this.leaving = false;
+    }
+  }
+
+  /** The answer to a question before a write, or yes as the page goes away where the last answer was (`before`). */
+  private async unlessLeaving(before: boolean, ask: () => Promise<boolean>): Promise<boolean> {
+    if (!before) return ask();
+    if (this.leaving) return true;
+    const gone = new Promise<boolean>((resolve) => {
+      this.hurry = () => resolve(true);
+    });
+    try {
+      return await Promise.race([ask(), gone]);
+    } finally {
+      this.hurry = null;
+    }
   }
 
   /**
@@ -593,25 +981,121 @@ export class EditorSession {
     await this.running;
   }
 
-  private async run(): Promise<void> {
+  /** Whether the next write makes the variant. */
+  private get missing(): boolean {
+    return this.addsLocale && this.target.locale !== null && !(this.sys.locales ?? []).includes(this.target.locale);
+  }
+
+  private write(batch: Batch): Promise<AuthoringResult<"entries.update">> {
+    const { entry, locale, changeset } = this.target;
+    const layer = changeset ? { changeset } : { target: "shared" };
+    const { idempotencyKey } = batch;
+    this.sentAt = Date.now();
+    const patch = toPatch(batch.changes);
+    // An ordinary request is cancelled as its tab closes.
+    const options = { idempotencyKey, ...(this.leaving ? { keepalive: true } : {}) };
+    return this.missing && locale !== null
+      ? this.api.call("entries.addLocale", { entry, locale, ...layer, fields: patch.set ?? {} }, options)
+      : this.api.call("entries.update", { entry, locale, ...layer, ...patch, baseRevision: batch.baseRevision }, options);
+  }
+
+  /** Holds the batch, as someone else has the lease. */
+  private hold(): void {
+    this.buffer.refuse(new Set(), () => ({ code: "refused", reason: LEASED, message: "" }));
+  }
+
+  /** Whether all that is held for the lease was saved after all, by a write whose answer never came: then nothing waits. */
+  private landed(now: Entry): boolean {
+    if (this.dirty || this.buffer.conflicts.size > 0 || this.buffer.held.length === 0 || !this.buffer.isIn(this.buffer.held.map((h) => h.change), fieldsOf(now.fields))) return false;
+    this.buffer.discardHeld();
+    return true;
+  }
+
+  private async run(byItself = false): Promise<void> {
+    let theirs = false;
+    let last = false;
     for (let rounds = 0; rounds < 8; rounds++) {
-      const batch = this.buffer.retry() ?? this.buffer.take();
+      // (Only autosave waits for whoever took over: leaving a field or the page always sends.)
+      if (byItself && !this.takenOver && !this.leaving && Date.now() < this.yieldsUntil) break;
+      const again = this.buffer.retry();
+      const batch = again ?? this.buffer.take();
       if (batch === null) break;
+      // Nothing answered: someone may have taken over meanwhile, and the batch may have landed. The draft says both.
+      let now: Entry | null = null;
+      if (again !== null && this.othersHold !== null) {
+        const { turn } = this;
+        try {
+          now = await this.read();
+          // The lease went or came back since the question: the answer is about before that.
+          if (turn !== this.turn) continue;
+          theirs = this.othersHold(now.sys);
+        } catch (error) {
+          if (!this.takenOver && isTransient(error)) {
+            this.failed(error);
+            return;
+          }
+        }
+      }
+      if (this.takenOver || theirs) {
+        const read = now;
+        const fields = fieldsOf(read?.fields);
+        if (read !== null && this.buffer.isIn(batch.changes, fields)) {
+          // It landed: what was typed since goes on from it.
+          const conflicts = this.take(fields, true, () => this.buffer.succeeded(fields, read.sys.revision));
+          this.ownAnswered(batch.changes, fields);
+          this.noteConflicts(conflicts);
+          this.markers = readMarkers(read.sys.conflicts);
+        } else this.hold();
+        if (read !== null) this.sys = read.sys;
+        rounds--;
+        continue;
+      }
       const more = this.buffer.pending.length > 0;
       this.state = "saving";
       this.changed(null);
+      const { changeset } = this.target;
+      // Written where nothing of the entry is left, it would be in two places.
+      let here = true;
       try {
-        const result = await this.api.call(
-          "entries.update",
-          {
-            entry: this.target.entry,
-            locale: this.target.locale,
-            ...(this.target.changeset ? { changeset: this.target.changeset } : { target: "shared" }),
-            ...toPatch(batch.changes),
-            baseRevision: batch.baseRevision,
-          },
-          { idempotencyKey: batch.idempotencyKey },
-        );
+        // (Nothing to ask of a published one: it goes out at once, as the tab may be closing.)
+        const known = this.known?.target === this.target ? this.known : null;
+        if (neverPublished(this) && (known === null || Date.now() - known.at > HERE_MS)) here = await this.unlessLeaving(known !== null, () => this.isHere(this));
+      } catch (error) {
+        this.failed(error);
+        return;
+      }
+      if (!here) {
+        this.buffer.refuse(new Set(), () => ({ code: "conflict", reason: ELSEWHERE, message: "" }));
+        continue;
+      }
+      if (changeset !== null && this.takes !== undefined && this.taken !== changeset) {
+        let takes: boolean;
+        try {
+          const { takes: ask } = this;
+          takes = await this.unlessLeaving(this.admits === changeset, async () => {
+            const answer = await ask(changeset, this.target.entry);
+            this.admits = answer ? changeset : null;
+            return answer;
+          });
+        } catch (error) {
+          this.unread = true;
+          this.failed(error);
+          return;
+        }
+        this.unread = false;
+        if (!takes) {
+          this.buffer.refuse(new Set(), () => ({ code: "conflict", reason: "changesetSent", message: "" }));
+          continue;
+        }
+      }
+      // (Taken over while the questions above were asked.)
+      if (this.takenOver) {
+        this.hold();
+        continue;
+      }
+      try {
+        const result = await this.write(batch);
+        this.taken = changeset;
         const answer = fieldsOf(result.entry.fields);
         const conflicts = this.take(answer, true, () => this.buffer.succeeded(answer, result.entry.sys.revision));
         this.ownAnswered(batch.changes, answer);
@@ -626,23 +1110,38 @@ export class EditorSession {
         this.savedAt = result.entry.sys.updatedAt;
         // More than one batch takes: the ones that follow aren't new rounds.
         if (more) rounds--;
+        else if (this.leaving) continue;
+        else {
+          // Someone else may have taken over, and wait for the last words: what was typed meanwhile goes too.
+          const warned = result.warnings.some((w) => w.code === "leasedBy");
+          if (warned) void this.yieldIfTaken();
+          if (byItself && (last || !warned || this.buffer.pending.length === 0)) break;
+          last = warned;
+        }
       } catch (error) {
-        if (isConflict(error)) {
+        // (Someone else made the variant first: theirs is read, and written to.)
+        if (isConflict(error) && (await this.takenOut())) {
+          // Written there, the entry would be in the changeset again, which someone took it out of.
+          this.buffer.refuse(new Set(), () => ({ code: "conflict", reason: "takenOut", message: error instanceof Error ? error.message : String(error) }));
+          continue;
+        }
+        if (isConflict(error) || (this.missing && isAroniaError(error) && error.reason === "variantExists")) {
           if (!(await this.settle())) return;
           continue;
         }
         if (isTransient(error)) {
-          this.failed();
+          this.failed(error);
           return;
         }
         // Refused. Over a draft that moved since the batch's revision the refusal may be about a stale view (an item
         // someone else removed): read it again and rebase, as for a conflict. Otherwise what it names is held.
         let now: Entry | null = null;
         try {
-          now = await this.read();
+          now = await this.readHere();
+          if (now === null) continue;
         } catch (readError) {
           if (isTransient(readError)) {
-            this.failed();
+            this.failed(readError);
             return;
           }
         }
@@ -657,10 +1156,50 @@ export class EditorSession {
     this.state = this.buffer.dirty ? (this.buffer.inflight ? "unsaved" : "saving") : "saved";
     if (this.state === "saved") this.updateState();
     if (this.buffer.pending.length > 0 && !this.disposed) this.schedule();
+    if (this.takenOver) this.keepSoon();
     this.changed();
   }
 
-  private failed(): void {
+  /**
+   * A write met someone's lease. That is also said of a field all languages share, when a colleague has another language open:
+   * only the draft as read says whether this form's own lease went. Then the form says that nothing more comes, once what is on its
+   * way has arrived. The saving never waits for this question.
+   */
+  private async yieldIfTaken(): Promise<void> {
+    if (this.yielding) return;
+    this.yielding = true;
+    const { turn, target } = this;
+    try {
+      const { sys } = await this.read();
+      if (this.disposed || target !== this.target) return;
+      if (!this.takenOver) {
+        if (turn !== this.turn || !this.othersHold?.(sys)) return;
+        // (What was typed since the first answer is on its way by now: `run`.)
+        while (this.running) await this.running;
+        if (this.disposed || (this.state === "unsaved" && !this.takenOver)) return;
+      }
+      this.wroteLast();
+    } catch {
+      // Without an answer nothing is said, and whoever took over stops waiting by themselves.
+    } finally {
+      this.yielding = false;
+    }
+  }
+
+  /**
+   * Tells whoever took over that nothing more comes: the draft is kept in the history as this form wrote it, as their first
+   * write would do. `useLeased` looks for that.
+   */
+  private wroteLast(): void {
+    this.yieldsUntil = Date.now() + LONGEST_WAIT * this.delay;
+    void this.checkpoint({ asWritten: true }).catch(() => undefined);
+  }
+
+  /** Why the last write isn't saved, while the state is `unsaved`: nothing answered (not that the host failed). */
+  offline = false;
+
+  private failed(error: unknown): void {
+    this.offline = !isAroniaError(error) || error.status === 0;
     this.buffer.failed();
     this.state = "unsaved";
     this.changed(null);
@@ -675,6 +1214,7 @@ export class EditorSession {
     const code = isAroniaError(error) ? error.code : "error";
     const reason = isAroniaError(error) ? (error.reason ?? null) : null;
     const detail = error instanceof Error ? error.message : String(error);
+    if (reason === LEASED) this.refusesOthers = true;
     // The core counts an index-based pointer's items in the draft with the batch applied (ops first, then values, outer
     // paths first), so that is the view its positions are read against.
     const sentView = applyAsPatch(this.buffer.server, changes, this.buffer.shape);
@@ -713,15 +1253,75 @@ export class EditorSession {
     this.changed(null);
   }
 
+  /** Whether the open entry is in the changeset by what was written here, whatever an earlier read of it says. */
+  get joined(): boolean {
+    return this.target.changeset !== null && this.taken === this.target.changeset;
+  }
+
+  /** Whether the entry (or the language written here) was taken out of the changeset, by its latest event there. */
+  private async takenOut(): Promise<boolean> {
+    const { entry, locale, changeset } = this.target;
+    if (changeset === null) return false;
+    try {
+      const events = await this.api.call("entries.events", { entry, limit: 25 });
+      for (const { type, changeset: at, payload } of events.items) {
+        if (at !== changeset) continue;
+        if (type === "entry.draftSaved" || type === "changeset.entryAdded") return false;
+        const parts = payload["parts"];
+        if (type === "changeset.entryRemoved" && Array.isArray(parts) && parts.includes(locale)) return true;
+      }
+    } catch {
+      // Without the events it is a conflict like any other.
+    }
+    return false;
+  }
+
+  /**
+   * Goes on in another layer, with what isn't saved made on the draft there: it is sent, or waits for the ordinary choice
+   * where that draft holds something else. The form stays open, so what the person is typing goes on.
+   */
+  async moveTo(changeset: string | null, now: Entry): Promise<void> {
+    while (this.running) await this.running;
+    this.target = { ...this.target, changeset };
+    // (It was read there, or found there, right before.)
+    this.known = { target: this.target, at: 0 };
+    this.admits = changeset;
+    this.unread = false;
+    this.foundIn = null;
+    this.sys = now.sys;
+    this.markers = readMarkers(now.sys.conflicts);
+    this.warnings = [];
+    this.placedWarnings = [];
+    this.earlier = [];
+    this.kept.clear();
+    this.changedBy.clear();
+    this.takeUp(this.buffer.unsavedChanges(), now);
+  }
+
+  /** Makes these changes on the draft as read (text kept in the browser, or another layer's), and sends what applies. */
+  takeUp(changes: readonly KeptChange[], now: Entry): void {
+    const fields = fieldsOf(now.fields);
+    const conflicts = this.take(fields, false, () => this.buffer.takeUp(changes, fields, now.sys.revision));
+    this.elsewhere.clear();
+    for (const c of conflicts) this.elsewhere.add(c.path);
+    this.noteConflicts(conflicts);
+    this.state = "saved";
+    if (this.buffer.pending.length > 0) this.schedule();
+    else this.updateState();
+    this.changed();
+  }
+
   /** Reads the draft again after a conflict; what still applies goes again, the rest is shown on its field. */
   private async settle(): Promise<boolean> {
-    let now: Entry;
+    let now: Entry | null;
     try {
-      now = await this.read();
-    } catch {
-      this.failed();
+      now = await this.readHere();
+    } catch (error) {
+      this.failed(error);
       return false;
     }
+    // (The next round holds what is typed.)
+    if (now === null) return true;
     this.noteConflicts(this.rebasedOn(now));
     this.sys = now.sys;
     return true;
@@ -745,12 +1345,14 @@ export class EditorSession {
     }
     if (conflicts.length === 0) return;
     this.changed(null);
-    void this.whoChanged(conflicts.map((c) => topOf(c.path))).then((by) => {
+    const changed = conflicts.filter((c) => !this.elsewhere.has(c.path));
+    if (changed.length === 0) return;
+    void this.whoChanged(changed.map((c) => topOf(c.path))).then((by) => {
       let any = false;
-      for (const c of conflicts) {
+      for (const c of changed) {
         const name = by.get(topOf(c.path));
         if (name && this.buffer.conflicts.has(c.path)) {
-          this.changedBy.set(c.path, name);
+          this.changedBy.set(c.path, { actor: name, theirs: c.theirs });
           any = true;
         }
       }
@@ -762,17 +1364,57 @@ export class EditorSession {
     return this.api.call("entries.get", { entry: this.target.entry, locale: this.target.locale, changeset: this.target.changeset });
   }
 
-  /** Who last saved each of these fields in this layer, from the entry's events (newest first). */
-  private async whoChanged(fields: readonly string[]): Promise<Map<string, ActorLike>> {
-    const out = new Map<string, ActorLike>();
+  /**
+   * Whether the form's layer has the entry, by what was read of it there. Where another has it, the form is told to go there
+   * and nothing is taken from here: an empty stand-in is no draft, neither to show nor to write in.
+   */
+  private async isHere(read: Pick<Entry, "sys">): Promise<boolean> {
+    const { target } = this;
+    const at = await whereIs(this.api, target, read);
+    // The form went on elsewhere meanwhile: what was asked is about a layer it left.
+    if (this.target !== target) return false;
+    const here = sameId(at, target.changeset);
+    this.known = here ? { target, at: Date.now() } : null;
+    if (here && this.foundIn === null) return true;
+    this.foundIn = here ? null : { changeset: at };
+    this.changed(null);
+    return here;
+  }
+
+  /** The draft as it is now, or null where the form's layer has nothing of the entry. */
+  private async readHere(): Promise<Entry | null> {
+    const now = await this.read();
+    return (await this.isHere(now)) ? now : null;
+  }
+
+  /**
+   * Who last saved each of these fields in this layer and language, from the entry's events (newest first). Nobody where
+   * something else has changed the field since: a publish from another layer, the draft moved to one, or the draft discarded.
+   */
+  private async whoChanged(fields: readonly string[]): Promise<Map<string, ActorLike | null>> {
+    const out = new Map<string, ActorLike | null>();
+    const { revision } = this.buffer;
     try {
-      const events = await this.api.call("entries.events", { entry: this.target.entry, limit: 25 });
-      for (const event of events.items) {
-        if (event.type !== "entry.draftSaved" || (event.changeset ?? null) !== this.target.changeset) continue;
-        const written = Array.isArray(event.payload["fields"]) ? event.payload["fields"] : [];
-        for (const field of fields) {
-          if (!out.has(field) && written.includes(field)) out.set(field, event.actor);
+      const { entry, locale, changeset } = this.target;
+      let cursor: string | null = null;
+      for (let page = 0; page < EVENT_PAGES; page++) {
+        const events: AuthoringResult<"entries.events"> = await this.api.call("entries.events", { entry, limit: 100, ...(cursor === null ? {} : { cursor }) });
+        for (const event of events.items) {
+          const { payload, type } = event;
+          const here = (event.changeset ?? null) === changeset;
+          const changes = (part: JsonValue | undefined, names: string) => {
+            const at = isObject(part) ? (part["locale"] ?? null) : null;
+            const list = isObject(part) && (at === null || at === locale) ? part[names] : null;
+            return Array.isArray(list) ? fields.filter((field) => !out.has(field) && list.includes(field)) : [];
+          };
+          if (type === "entry.published" && !here && Array.isArray(payload["parts"])) for (const field of payload["parts"].flatMap((part) => changes(part, "changedFields"))) out.set(field, null);
+          if (type === "entry.draftDiscarded" && here) for (const field of changes(payload, "changedFields")) out.set(field, null);
+          if (type === "entry.draftRebased" && here) for (const field of changes(payload, "viewChanged")) out.set(field, null);
+          // (Saved after the text that is shown: not its writer.)
+          if (type === "entry.draftSaved" && here && !(Number(payload["revision"]) > revision)) for (const field of changes(payload, "fields")) out.set(field, event.actor);
         }
+        cursor = events.next;
+        if (cursor === null || fields.every((field) => out.has(field))) break;
       }
     } catch {
       // Without the events the conflict still shows, without a name.
@@ -788,6 +1430,11 @@ export class EditorSession {
   refreshed(entry: Entry): void {
     if (entry.sys.revision < this.buffer.revision) return;
     this.sys = entry.sys;
+    // Words that wait for the lease stay in their field as they were typed. They meet what is saved once it is the person's again.
+    if (this.takenOver && this.unsaved && !this.landed(entry)) {
+      this.changed(null);
+      return;
+    }
     if (entry.sys.conflicts !== undefined) this.markers = readMarkers(entry.sys.conflicts);
     const before = this.buffer.server;
     const fields = fieldsOf(entry.fields);
@@ -799,8 +1446,10 @@ export class EditorSession {
 
   /** Reads the draft again now (as `refreshed`); one that can't be read is left to the next time. */
   async reread(): Promise<void> {
+    void this.keep();
     try {
-      this.refreshed(await this.read());
+      const now = await this.readHere();
+      if (now !== null) this.refreshed(now);
     } catch {
       // Read again later.
     }
@@ -822,7 +1471,8 @@ export class EditorSession {
     try {
       const result = await write(this.buffer.revision);
       try {
-        this.refreshed(await this.read());
+        const now = await this.readHere();
+        if (now !== null) this.refreshed(now);
       } catch {
         // Not read now: the next refresh brings it (and an answer older than the form's is ignored).
       }
@@ -833,6 +1483,21 @@ export class EditorSession {
       if (this.buffer.pending.length > 0 && !this.disposed) this.schedule();
       this.changed();
     }
+  }
+
+  /**
+   * Undoes a write from elsewhere (a version brought back): each top field goes from what that write left to what it held
+   * before, and what anyone changed in it since stays. Returns what changed in the form.
+   */
+  takeBack(fields: ReadonlyMap<string, { before: JsonValue | undefined; after: JsonValue | undefined }>): Write[] {
+    if (this.readOnly) return [];
+    const { shape } = this.buffer;
+    const writes = [...fields].flatMap(([top, { before, after }]) => writesTo(shape, top, this.values[top], merge(shape, top, after, before, this.values[top], "theirs")));
+    for (const w of writes) {
+      if (w.kind === "set") this.set(w.path, w.value, w.unset);
+      else this.op(w.op);
+    }
+    return writes;
   }
 
   /** The person discarded what isn't saved: it goes, and nothing more is sent. */
@@ -847,6 +1512,7 @@ export class EditorSession {
   dispose(): void {
     this.disposed = true;
     clearTimeout(this.timer);
+    clearTimeout(this.keepTimer);
   }
 }
 

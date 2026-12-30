@@ -1,11 +1,11 @@
-// The open form's edit lease (docs/spec/13-admin.md#edit-leases): taken when the form opens, renewed every 30 seconds
-// while the tab is visible, released when it closes, unless another tab of this browser still has the same form open
+// The open form's edit lease (docs/spec/13-admin.md#edit-leases): taken when the person starts to edit, renewed every 30 seconds
+// while the tab is visible, released when they stop, unless another tab of this browser still has the same form open
 // (the same person's tabs share one lease; a BroadcastChannel tells the tabs about each other). When someone else holds
 // it the form says who and offers to take over; when it is taken from this form, the form says so and turns read-only
-// until it is taken back. The core decides who holds it; this only asks and shows the answer.
+// until it is taken back (TakenOver.tsx). The core decides who holds it; this only asks and shows the answer.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
-import { throughAgent } from "../app.js";
+import { isPerson, throughAgent } from "../model/review.js";
 import type { I18n } from "../i18n/i18n.js";
 import { actorName } from "../model/review.js";
 import type { EditorTarget, Sys } from "./session.js";
@@ -21,13 +21,13 @@ export function holderName(lease: Pick<Lease, "name" | "actor">, t: I18n["t"], a
 /** The leases others hold on the part a form writes, as the entry was read (the person's own in this admin aside). */
 export function othersLeases(leases: Sys["leases"], target: EditorTarget, user: string | null, adminClient: string | null): NonNullable<Sys["leases"]> {
   return (leases ?? []).filter(
-    (l) => !(l.actor.id === user && !throughAgent(l.actor, adminClient)) && (l.locale === null || l.locale === target.locale) && (l.layer ?? null) === target.changeset,
+    (l) => !isPerson(l.actor, user, adminClient) && (l.locale === null || l.locale === target.locale) && (l.layer ?? null) === target.changeset,
   );
 }
 
 export interface LeaseState {
-  /** `mine`: held by this person; `other`: someone else holds it; `takenOver`: taken from this person; `pending` before the first answer. */
-  status: "pending" | "mine" | "other" | "takenOver" | "unavailable";
+  /** `mine`: held by this person; `other`: someone else holds it; `takenOver`: taken from this person; `free`: nobody else has it any more, and words wait for the person's choice (`useLeased`); `arriving`: this person took it from `holder`, whose last words are waited for (`useLeased`); `pending` before the first answer. */
+  status: "pending" | "mine" | "other" | "takenOver" | "free" | "arriving" | "unavailable";
   holder: Lease | null;
 }
 
@@ -93,6 +93,11 @@ export class TabPresence {
     }
   }
 
+  /** Whether any tab has this form open now, this one included. */
+  wanted(key: string): boolean {
+    return (this.others.get(key)?.size ?? 0) > 0 || (this.mine.get(key) ?? 0) > 0;
+  }
+
   /** Whether another tab (or another form in this one) has this form open. */
   shared(key: string): boolean {
     return (this.others.get(key)?.size ?? 0) > 0 || (this.mine.get(key) ?? 0) > 1;
@@ -105,16 +110,49 @@ function tabs(): TabPresence {
   return presence;
 }
 
-export function useLease(api: AuthoringClient, target: EditorTarget | null, release: Releaser): LeaseState & { takeOver: () => Promise<void> } {
+/** The releases on their way, by form: a lease asked for again meanwhile waits, so that it isn't the one released. */
+const releasing = new Map<string, Promise<unknown>>();
+
+/** One stretch of editing, from asking for the lease to giving it up. */
+interface Stretch {
+  /** Over: an answer that still comes changes nothing on the screen, and a lease it gives goes back at once. */
+  over: boolean;
+  held: boolean;
+  /** How many calls are under way. */
+  asking: number;
+}
+
+/**
+ * The lease while `target` is set (the person edits). Without a target nothing is asked for, and `takeOver` is kept for when
+ * there is one. What was last said of someone else's lease stays after that, until `forget`.
+ */
+export function useLease(api: AuthoringClient, target: EditorTarget | null, release: Releaser): LeaseState & { /** Whether the person edits, so that the lease is asked for. */ asks: boolean; /** Whether it was given, or null where it is asked for later. */ takeOver: () => Promise<boolean | null>; check: () => Promise<void>; forget: () => void } {
   const [state, setState] = useState<LeaseState>({ status: "pending", holder: null });
   const renewAfter = useRef(DEFAULT_RENEW_S);
-  const held = useRef(false);
+  const current = useRef<Stretch | null>(null);
+  const takeNext = useRef(false);
   const key = target ? `${target.entry}|${target.locale ?? ""}|${target.changeset ?? ""}` : null;
 
+  const giveUp = useCallback(() => {
+    if (!target || key === null) return;
+    const done = api
+      .call("drafts.releaseLease", { entry: target.entry, locale: target.locale, ...(target.changeset ? { changeset: target.changeset } : { target: "shared" }) })
+      .catch(() => undefined)
+      .finally(() => {
+        if (releasing.get(key) === done) releasing.delete(key);
+      });
+    releasing.set(key, done);
+    // The target is compared by its key.
+  }, [api, key]);
+
   const ask = useCallback(
-    async (takeOver: boolean) => {
-      if (!target) return;
+    async (takeOver: boolean): Promise<boolean> => {
+      const stretch = current.current;
+      if (!target || stretch === null || key === null) return false;
+      stretch.asking++;
       try {
+        await releasing.get(key);
+        if (stretch.over) return false;
         const answer = await api.call("drafts.lease", {
           entry: target.entry,
           locale: target.locale,
@@ -122,27 +160,38 @@ export function useLease(api: AuthoringClient, target: EditorTarget | null, rele
           ...(takeOver ? { takeOver: true } : {}),
         });
         renewAfter.current = answer.renewAfter > 0 ? answer.renewAfter : DEFAULT_RENEW_S;
-        held.current = answer.held;
+        if (stretch.over) {
+          if (answer.held && !tabs().wanted(key)) giveUp();
+          return false;
+        }
+        stretch.held = answer.held;
         setState({ status: answer.held ? "mine" : answer.takenOver ? "takenOver" : "other", holder: answer.lease });
+        return answer.held;
       } catch {
         // A lease is advisory: without an answer the form stays as it was and asks again at the next renewal.
-        setState((s) => (s.status === "pending" ? { status: "unavailable", holder: null } : s));
+        if (!stretch.over) setState((s) => (s.status === "pending" ? { status: "unavailable", holder: null } : s));
+        return false;
+      } finally {
+        stretch.asking--;
       }
     },
     // The target is compared by its key.
-    [api, key],
+    [api, key, giveUp],
   );
 
   useEffect(() => {
     if (!target) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let stopped = false;
+    const stretch: Stretch = { over: false, held: false, asking: 0 };
+    current.current = stretch;
     const tick = async () => {
       if (document.visibilityState !== "hidden") {
         // Someone else's lease is asked about too: it lapses, or the holder closes the form, and this form hears it.
-        await ask(false);
+        const takeOver = takeNext.current;
+        takeNext.current = false;
+        await ask(takeOver);
       }
-      if (!stopped) timer = setTimeout(() => void tick(), renewAfter.current * 1000);
+      if (!stretch.over) timer = setTimeout(() => void tick(), renewAfter.current * 1000);
     };
     tabs().open(key!);
     void tick();
@@ -155,28 +204,35 @@ export function useLease(api: AuthoringClient, target: EditorTarget | null, rele
     const onHide = () => {
       const shared = tabs().shared(key!);
       tabs().close(key!);
-      if (held.current && !shared) release(target);
+      // One still asked for may be given after this page is gone.
+      if ((stretch.held || stretch.asking > 0) && !shared) release(target);
     };
+    // Someone may have taken over while there was no connection.
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onVisible);
     window.addEventListener("pagehide", onHide);
     return () => {
-      stopped = true;
+      stretch.over = true;
+      if (current.current === stretch) current.current = null;
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onVisible);
       window.removeEventListener("pagehide", onHide);
       const shared = tabs().shared(key!);
       tabs().close(key!);
-      if (held.current && !shared) {
-        held.current = false;
-        void api
-          .call("drafts.releaseLease", { entry: target.entry, locale: target.locale, ...(target.changeset ? { changeset: target.changeset } : { target: "shared" }) })
-          .catch(() => undefined);
-      }
-      setState({ status: "pending", holder: null });
+      if (stretch.held && !shared) giveUp();
+      setState((s) => (s.status === "other" || s.status === "takenOver" ? s : { status: "pending", holder: null }));
     };
     // The target is compared by its key.
-  }, [api, key, ask, release]);
+  }, [key, ask, giveUp, release]);
 
-  const takeOver = useCallback(() => ask(true), [ask]);
-  return { ...state, takeOver };
+  const takeOver = useCallback(async () => {
+    if (current.current !== null) return ask(true);
+    takeNext.current = true;
+    return null;
+  }, [ask]);
+  /** Asks now who has it, as something said that it may be someone else. */
+  const check = useCallback(async () => void (await ask(false)), [ask]);
+  const forget = useCallback(() => setState({ status: "pending", holder: null }), []);
+  return { ...state, asks: target !== null, takeOver, check, forget };
 }

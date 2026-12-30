@@ -65,8 +65,8 @@
   database and `artifacts/e2e-admin/<part>/`, side by side when each gets its own `ARONIA_E2E_ADMIN_*_PORT`s;
   `ARONIA_E2E_PREBUILT=1` skips the builds. The table is `E2E_FLOWS`/`E2E_PARTS` in `admin-shots.mjs`: a new flow goes in
   exactly one part (the run fails otherwise), with what it needs from earlier flows (its comment says how).
-  `E2E_ONLY=m14a` (or `m14b`, M14-B's media library, focal point, where used, palette and delete warning
-  into `artifacts/admin-shots/m14-b/`, `m15b`, or `m17a`/`m17b`/`m17c`: stega marks, the page following the form and editing on the page, into `artifacts/admin-shots/m17-*/`, `m18c`: the System section into `artifacts/admin-shots/m18-c/`, or `m22a`/`m22b`/`m22`: the full screen, the assistant's panel and the assistant in full screen on the scripted model on port 3293, into `artifacts/admin-shots/m22-*/`, or `m23`: fields opened over the full screen, on a desktop and an emulated phone, into `artifacts/admin-shots/m23/`, or `multisite`: the sample's two sites (the switcher, types and previews by site, the Changesets list by site, a guide published in Docs, whose preview address is `127.0.0.1`), into `artifacts/admin-shots/multisite/`) skips the other milestones' flows while iterating (never as the gate).
+  `E2E_ONLY=m14a` (or `m14b`, M14-B's media library, focal point, where used, Find and delete warning
+  into `artifacts/admin-shots/m14-b/`, `m15b`, or `m17a`/`m17b`/`m17c`: stega marks, the page following the form and editing on the page, into `artifacts/admin-shots/m17-*/`, `m18c`: the System section into `artifacts/admin-shots/m18-c/`, or `m22a`/`m22b`/`m22`: the page on the stage, the assistant's panel and pointing on the scripted model on port 3293, into `artifacts/admin-shots/m22-*/`, or `m23`: fields opened over the page, on a desktop and an emulated phone, into `artifacts/admin-shots/m23/`, or `stage`: links, bold, undo and pasting in rich text with a mouse, keys and touch, into `artifacts/admin-shots/stage/`, or `kept`: a new picture going live with its article and an entry taken out of a schedule keeping its text, on a desktop and a phone, or `multisite`: the sample's two sites (the switcher, types and previews by site, the Changesets list by site, a guide published in Docs, whose preview address is `127.0.0.1`), into `artifacts/admin-shots/multisite/`) skips the other milestones' flows while iterating (never as the gate).
   The host runs with the sample's demonstration reactions (`Example__Reactions__Enabled=true`: the `demo.published` handler,
   which fails while `Example:Reactions:FailWhile`'s file exists, and the `demo.report` job with input); `m18cFlow` starts
   its own webhook receiver on loopback.
@@ -76,7 +76,7 @@
   reflow at 320 and 640 px (`noSidewaysScroll`) and reduced motion; new flows build on `flowKit` (`open` with
   passkeys, `check` with axe's `target-size`, a failure only with `strict`, `approve`, `publish`). The fake OIDC
   "Claude" signs in as kari@example.com, so Kari is already a user there. The run lands on
-  Home, seeds realistic content and runs `scripts/admin-shots.mjs` (axe in Chromium, failing on serious and critical
+  `/admin`, which goes on to the first page (a flow that wants a neutral page opens `/admin/settings`), seeds realistic content and runs `scripts/admin-shots.mjs` (axe in Chromium, failing on serious and critical
   violations, and any CSP violation, on every page in English and Norwegian, light and dark, desktop and phone; the
   tour's screenshots in `artifacts/admin-shots/m16/`, with the host's sign-in, invitation and step-up
   pages and an invitation email); `ARONIA_E2E_ADMIN_KEEP=1` keeps the host for running the tour

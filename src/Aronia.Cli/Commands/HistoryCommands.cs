@@ -129,17 +129,19 @@ internal static class HistoryCommands
     {
         var reference = Verb.Ref("The entry's id.");
         var version = new Argument<string>("version") { Description = "The version to restore (from aronia history)." };
+        var with = new Option<string?>("--with") { Description = "The version of the entry's other part (a language's beside the shared fields') to restore in the same write.", HelpName = "version" };
         var fields = new Option<string[]>("--field", "-f") { Description = "Only these fields (repeat it for several).", HelpName = "field", AllowMultipleArgumentsPerToken = true };
         var changeset = Common.Changeset();
         var shared = Common.Shared();
         var command = new Command("restore-version", "Write an earlier version's values into a draft in the current write target (entries.restoreVersion). Nothing is published or changed in place.")
         {
-            reference, version, fields, changeset, shared,
+            reference, version, with, fields, changeset, shared,
         };
         var write = Common.WriteOptions.Add(command);
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
             var input = new JsonObject { ["entry"] = parse.GetValue(reference), ["version"] = parse.GetValue(version) };
+            ContentCommands.Put(input, "with", parse.GetValue(with));
             if (parse.GetValue(fields) is { Length: > 0 } list)
             {
                 input["fields"] = new JsonArray([.. list.Select(f => (JsonNode)f)]);

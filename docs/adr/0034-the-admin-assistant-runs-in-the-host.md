@@ -8,6 +8,9 @@ entry, layer and the element clicked in the full-screen preview, and the preview
 01 listed "an embedded AI chat with conversation storage" as a non-goal; this narrows that to the storage. Five parts
 are hard to reverse.
 
+The full-screen preview and its bar are superseded by [ADR 0045](0045-one-stage-for-browsing-editing-and-reviewing.md): the assistant is a tab of the
+admin's panel, and pointing is done on the stage. The rest stands.
+
 1. **An optional package, with its UI in the admin.** `Aronia.Assistant` (`cms.AddAssistant()`) holds the server side:
    the loop, the model clients, its endpoint, its options and its two tables. The admin's own bundle holds the panel and
    the full-screen preview's bar, shown only when the host's `aronia-config` says the assistant is on; pointing at the

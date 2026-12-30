@@ -105,6 +105,34 @@ public sealed class GrantLimitTests
     }
 
     [Fact]
+    public async Task A_writer_who_may_not_publish_is_told_what_stops_the_writing()
+    {
+        await using var host = await StartAsync(new()
+        {
+            ["Aronia:Access:Roles:writer:0"] = "content.read",
+            ["Aronia:Access:Roles:writer:1"] = "content.write",
+            ["Aronia:Access:Grants:ingrid@example.com:Roles:0"] = "writer",
+        });
+        var id = await Entries.CreateAsync(host, new JsonObject { ["type"] = "landingPage", ["site"] = "main", ["fields"] = new JsonObject { ["summary"] = "Only a summary" } });
+        using var writer = host.CreateAuthoringClient(await TokenForAsync(host, "ingrid@example.com"));
+
+        (await writer.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.Forbidden);
+        var found = (await writer.PostJson($"entries/{id}/validate")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)found["valid"]!);
+        Assert.Equal(1, (int)found["problemCount"]!);
+        Assert.Equal(id, (string?)found["problems"]![0]!["entry"]);
+        Assert.Equal(["/fields/slug", "/fields/heading", "/fields/publishedOn"], found["problems"]![0]!["problem"]!["errors"]!.AsArray().Select(e => (string?)e!["pointer"]));
+
+        (await writer.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["set"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-03-01" },
+        })).Expect(HttpStatusCode.OK);
+        Assert.True((bool)(await writer.PostJson($"entries/{id}/validate")).Expect(HttpStatusCode.OK).Json["valid"]!);
+        // It only looked.
+        Assert.Null((await host.Authoring.GetJson($"entries/{id}")).Expect(HttpStatusCode.OK).Json["sys"]!["publishedAt"]);
+    }
+
+    [Fact]
     public async Task A_singleton_of_a_site_the_actor_does_not_read_answers_as_a_missing_one()
     {
         await using var host = await StartAsync();
@@ -896,6 +924,13 @@ public sealed class GrantLimitTests
         RefusedFor(await seo.PatchJson($"entries/{outside}", Patch("Not here")), outside);
         (await seo.PatchJson($"entries/{outside}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Other fields are fine" } }))
             .Expect(HttpStatusCode.OK);
+        // Nor in a version of the draft with that value.
+        JsonObject Checkpoint(string title) => new() { ["locale"] = "en", ["target"] = "shared", ["set"] = new JsonObject { ["seo.title"] = title } };
+        RefusedFor(await seo.PostJson($"entries/{outside}/checkpoints?dryRun=true", Checkpoint("Not here")), outside);
+        RefusedFor(await seo.PostJson($"entries/{outside}/checkpoints", Checkpoint("Not here")), outside);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE kind = 'checkpoint' AND reason = 'save' AND entry_id = $1", Guid.Parse(outside)));
+        (await seo.PostJson($"entries/{outside}/checkpoints", new JsonObject { ["locale"] = "en", ["target"] = "shared", ["set"] = new JsonObject { ["heading"] = "Fine" } })).Expect(HttpStatusCode.Created);
+        (await seo.PostJson($"entries/{inside}/checkpoints", Checkpoint("Kept here"))).Expect(HttpStatusCode.Created);
         // Nor at birth outside it.
         RefusedFor(await seo.PostJson("entries", Entries.Article("born", "Born", author, parent: root,
             extra: new JsonObject { ["seo"] = new JsonObject { ["title"] = "At birth" } })));
@@ -1103,5 +1138,23 @@ public sealed class GrantLimitTests
         (await host.Authoring.PostConfirmed($"entries/{hidden}/move", new JsonObject { ["parent"] = site.Blog, ["changeset"] = toBlog })).Expect(HttpStatusCode.OK);
         (await blogger.PostConfirmed($"changesets/{toBlog}/publish")).Expect(HttpStatusCode.OK);
         Assert.Equal("public", (await Database.ScalarTextAsync(host, "SELECT effective_visibility FROM aronia.entries WHERE id = $1::uuid", hidden))!);
+    }
+
+    [Fact]
+    public async Task Entries_published_together_each_need_the_grant_and_the_refusal_names_the_one_outside()
+    {
+        await using var host = await StartAsync();
+        var site = await SiteAsync(host);
+        using var blogger = await BloggerAsync(host, site);
+        foreach (var id in new[] { site.Post, site.About })
+        {
+            (await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Edited" } })).Expect(HttpStatusCode.OK);
+        }
+        // About has something to publish, home has nothing: both are outside /blog.
+        var refused = (await blogger.PostJson($"entries/{site.Post}/publish", new JsonObject { ["with"] = new JsonArray(site.About, site.Home) }))
+            .Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        Assert.Equal([(site.About, "missingPermission"), (site.Home, "missingPermission")], refused["errors"]!.AsArray().Select(e => ((string)e!["entry"]!, (string)e["code"]!)));
+        (await blogger.PostJson($"entries/{site.Post}/publish", new JsonObject { ["with"] = new JsonArray(site.Blog) })).Expect(HttpStatusCode.OK);
+        Assert.Single((await host.Authoring.GetJson($"entries/{site.About}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
     }
 }

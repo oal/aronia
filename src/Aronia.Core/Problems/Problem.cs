@@ -64,9 +64,10 @@ public sealed record ProblemError(string Pointer, string Code, string Message)
     public string? Locale { get; init; }
 
     /// <summary>
-    /// The entry a reference problem points to: for <c>requiredRefNotLive</c>, the referenced entry that must be live
-    /// first (publish it before, or with, the entry the problem is about); for <c>targetLanguageMissing</c>, the target
-    /// that must get the language (<c>entries.addLocale</c>).
+    /// The other entry the problem is about: for <c>requiredRefNotLive</c> the referenced entry, and for <c>parentNotLive</c> the
+    /// parent page, that must be live first (publish it before, or with, the entry that has the problem). <see cref="Locale"/>
+    /// is then the locale it isn't live in. For <c>targetLanguageMissing</c>, the target that must get the language
+    /// (<c>entries.addLocale</c>).
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? Target { get; init; }

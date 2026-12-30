@@ -21,7 +21,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { caller, crossSiteFlow, editorFlow, firstClickFlow, fourEyesFlow, hintsFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, m24Flow, multisiteFlow, pageEditFlow, pageFollowsFlow, redirectsFlow, seed, sessionToken, statisticsFlow, stegaFlow, tour, editorTour, sectionsTour, writemodeFlow, checkParts, E2E_FLOWS, E2E_PARTS, newsroom, selected } from "./admin-shots.mjs";
+import { caller, crossSiteFlow, editorFlow, firstClickFlow, fourEyesFlow, hintsFlow, identityShots, keptFlow, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, m24Flow, multisiteFlow, pageEditFlow, pageFollowsFlow, phoneFlow, redirectsFlow, reviewAgainFlow, seed, sessionToken, statisticsFlow, stageFlow, stegaFlow, tour, editorTour, sectionsTour, weekFlow, writemodeFlow, checkParts, E2E_FLOWS, E2E_PARTS, newsroom, selected } from "./admin-shots.mjs";
 
 const [pwDir, work] = process.argv.slice(2);
 const env = (name) => process.env[name] ?? fail(`${name} isn't set`);
@@ -55,6 +55,10 @@ const m23Out = join(repo, "artifacts/admin-shots/m23");
 const m24Out = join(repo, "artifacts/admin-shots/m24");
 const multisiteOut = join(repo, "artifacts/admin-shots/multisite");
 const writemodeOut = join(repo, "artifacts/admin-shots/writemode");
+const reviewAgainOut = join(repo, "artifacts/admin-shots/review-again");
+const stageOut = join(repo, "artifacts/admin-shots/stage");
+const keptOut = join(repo, "artifacts/admin-shots/kept");
+const weekOut = join(repo, "artifacts/admin-shots/week");
 const redirectsOut = join(repo, "artifacts/admin-shots/redirects");
 const statisticsOut = join(repo, "artifacts/admin-shots/statistics");
 const hintsOut = join(repo, "artifacts/admin-shots/hints");
@@ -63,12 +67,14 @@ const firstClickOut = join(repo, "artifacts/admin-shots/first-click");
 // one with E2E_ASSISTANT_LIVE=1, whose shots go to m22-b-live).
 const assistantLive = process.env.E2E_ASSISTANT_LIVE === "1";
 const m22bOut = join(repo, assistantLive ? "artifacts/admin-shots/m22-b-live" : "artifacts/admin-shots/m22-b");
-// M22-C's flow (E2E_ONLY=m22): the assistant in the full-screen preview, in the same phase.
+// M22-C's flow (E2E_ONLY=m22): the assistant pointing at the page on the stage, in the same phase.
 const m22cOut = join(repo, assistantLive ? "artifacts/admin-shots/m22-c-live" : "artifacts/admin-shots/m22-c");
+// The phone flow, also there: the assistant asks it a question.
+const phoneOut = join(repo, "artifacts/admin-shots/phone");
 // E2E_PHASE=cross-site: only the preview on another site, with the session and article a main pass saved (e2e-admin.sh
 // runs it after restarting the host with its preview site on 127.0.0.1). E2E_ONLY=m14a skips the earlier milestones'
 // tours and flows (the sign-in, approval, seed and entry editor still run): a quicker loop while working on M14-A
-// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b, m17c, m18c, m20d, m21b, m22a, m22b, m22, m23, m24, multisite, writemode, statistics, redirects and hints likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
+// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b, m17c, m18c, m20d, m21b, m22a, m22b, m22, phone, m23, m24, multisite, writemode, stage, week, kept, statistics, redirects and hints likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
 // host with Aronia:Approvals:FourEyes, with the session and Ola's passkeys the main pass saved.
 const phase = process.env.E2E_PHASE ?? "main";
 const only = process.env.E2E_ONLY ?? null;
@@ -141,6 +147,8 @@ if (phase === "assistant") {
     const files = [];
     if (runs("m22b")) files.push(...(await m22bFlow({ browser, host, storageState: join(work, "state-cross-site.json"), out: m22bOut, dev: devToken, article: saved.article, live: assistantLive })));
     if (runs("m22")) files.push(...(await m22Flow({ browser, host, storageState: join(work, "state-cross-site.json"), out: m22cOut, dev: devToken, article: saved.article, live: assistantLive })));
+    // The admin on a phone, by touch: a writer's jobs, the assistant's question among them.
+    if (runs("phone")) files.push(...(await phoneFlow({ browser, host, storageState: join(work, "state-cross-site.json"), out: phoneOut, dev: devToken, passkeys: JSON.parse(readFileSync(join(work, "ola-passkeys.json"), "utf8")) })));
     writeFileSync(join(work, "shots-assistant.txt"), files.join("\n"));
     ranAll("assistant");
   } catch (error) {
@@ -168,6 +176,12 @@ if (phase === "cross-site") {
 }
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+  /** The signed-in session for the flows' own contexts, without the panel's tab: each begins as on a first visit. */
+  const saveState = async (path) => {
+    const kept = await context.storageState();
+    for (const origin of kept.origins) origin.localStorage = origin.localStorage.filter((item) => !item.name.startsWith("aronia:panel:"));
+    writeFileSync(path, JSON.stringify(kept));
+  };
   await context.addInitScript(() => {
     window.__cspViolations = [];
     document.addEventListener("securitypolicyviolation", (e) => window.__cspViolations.push(`${e.violatedDirective} ${e.blockedURI}`));
@@ -205,7 +219,8 @@ try {
   };
   /** Clicks Approve; follows the step-up page if the host asks for it; waits until the page says it's approved. */
   const approve = async () => {
-    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    await page.getByTestId("compare-approve").and(page.locator(":enabled")).click({ timeout: 15_000 });
+    await page.getByTestId("compare-approve-submit").and(page.locator(":enabled")).click({ timeout: 15_000 });
     const outcome = await Promise.race([
       page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
       page.getByText("Approved. This changeset is ready to publish").waitFor({ timeout: 15_000 }).then(() => "approved"),
@@ -228,7 +243,7 @@ try {
 
   // 1b. Realistic work for the shell's pages, written as Ola (her session's token), Kari, and a writing assistant.
   await page.goto(`${host}/admin/`);
-  await page.getByRole("heading", { level: 1, name: /Hello, Ola/ }).waitFor({ timeout: 15_000 });
+  await page.getByTestId("today").waitFor({ timeout: 15_000 });
   if ((await page.evaluate(() => document.documentElement.lang)) !== "en") fail("<html lang> isn't en for an English browser");
   const seeded = await seed({ host, ola: await sessionToken(page), kari: kariToken, dev: devToken });
   // A part without the story only needs what the flows after it see: the sign-in and the seed, and Claude's edit published.
@@ -238,10 +253,10 @@ try {
   let second;
   if (story) {
     await page.reload();
-    await expectText('[aria-labelledby="home-review"]', "Autumn newsletter");
-    await expectText('[aria-labelledby="home-recent"]', "Planning a spring garden");
-    await expectText('[aria-labelledby="home-agents"]', "Writing assistant");
-    ok("signing in lands on Home: waiting for review, recent entries and the agent's changeset show");
+    await expectText('[data-testid="today-section-waiting"]', "Autumn newsletter");
+    await expectText('[data-testid="today-section-writing"]', "Planning a spring garden");
+    await expectText('[data-testid="today-section-progress"]', "Writing assistant");
+    ok("signing in lands on the site's first page with Today beside it: the review, the person's edits and the agent's changeset show");
 
     // 2. The approval URL Claude got: the review page with the rendered diff.
     const title = (await api("GET", `changesets/${changeset}`, devToken)).json.title;
@@ -253,7 +268,7 @@ try {
     if ((await text('[data-field="body"] .rich-diff .block-added strong')) !== "words") fail("the Markdown's bold isn't rendered as rich text");
     await expectText('[data-field="body"] .rich-diff .block-removed', "The old text.");
     await expectText('[data-testid="state"]', "In review");
-    await expectText(".history", "Review requested");
+    await expectText(".history", "Asked for approval");
     await page.screenshot({ path: join(shots, "review.png"), fullPage: true });
     ok("the approval page shows the diff: the heading before and after, the body rendered with the removed and added blocks marked");
 
@@ -337,15 +352,15 @@ try {
 
   // 9. The screenshot tour: every page in both languages and themes, at desktop and phone width, axe and CSP clean.
   const state = join(work, "state.json");
-  // Articles and guides open in write mode ([WriteMode]); the flows written before it drive the Canvas layout, so the
-  // session they share has chosen Canvas for both (the editor's switch, per person and type). writemodeFlow chooses
-  // Write in its own contexts.
+  // Most flows work with the page and the form side by side: the session they share has the drawer open on Fields.
   await page.evaluate(async () => {
     const res = await fetch("/auth/session/token", { method: "POST", credentials: "same-origin", headers: { accept: "application/json" } });
     const { user } = await res.json();
-    for (const type of ["article", "docPage"]) localStorage.setItem(`aronia:arrangement:${user.id}:${type}`, "canvas");
+    localStorage.setItem(`aronia:drawer:${user.id}`, JSON.stringify({ open: true, tab: "fields" }));
   });
-  await context.storageState({ path: state });
+  await saveState(state);
+  // Out of the way of the flows: the front page's preview would follow every draft they make.
+  await page.goto(`${host}/admin/settings`);
   writeFileSync(join(work, "tour.json"), JSON.stringify({ review: seeded.review, open: seeded.open }));
   // The tour runs in a full pass and with E2E_ONLY=m16 (M16-B: the frame, Home and the Content section).
   const m16 = runs("m16");
@@ -366,7 +381,7 @@ try {
   if (!needsArticle && [...part].some((f) => E2E_FLOWS[f].news)) await newsroom({ host, dev: devToken });
   if (editorOwned) files.push(...editor);
   writeFileSync(join(work, "tour.json"), JSON.stringify({ review: seeded.review, open: seeded.open, article: editor.article }));
-  // 9c'. M16-C: the entry editor in the m16 tour (Canvas in both languages and themes, the "…" menu, the sheet at
+  // 9c'. M16-C: the entry editor in the m16 tour (its page and drawer in both languages and themes, the "…" menu,
   // 1024 px, a phone, translation mode), axe and CSP clean.
   if (m16) files.push(...(await editorTour({ browser, host, storageState: state, out: tourOut, article: editor.article })));
   // 9c''. M16-D: the rest of the admin in the m16 tour (a changeset's dialogs, the schema plan, assets with an upload,
@@ -383,7 +398,7 @@ try {
   // rendered, translation mode beside the text; screenshots in m13-a.
   if (runs("m13a")) files.push(...(await m13aFlow({ browser, host, storageState: state, out: m13aOut, ola: olaSession, kari: kariToken, dev: devToken, article: editor.article, about: seeded.about })));
   // 9g. M13-B: the preview pane on the sample front end (the article's page beside the form, a field outlined there, a
-  // region focusing its field, an edit after autosave, the device widths, an author's pages, the tablet tab); m13-b.
+  // region focusing its field, an edit after autosave, the device widths, an author's page, Browse at 1024 px, a phone's drawer); m13-b.
   if (runs("m13b")) files.push(...(await m13bFlow({ browser, host, storageState: state, out: m13bOut, dev: devToken, article: editor.article, previewSite: process.env.E2E_PREVIEW_SITE ?? fail("E2E_PREVIEW_SITE isn't set") })));
   // 9h. M14-A: the Content section (the tree, keyboard and drag moves, Move to…, New child page, a type's list, delete
   // and restore, changeset mode, phone width) and the preview's carry-overs (an unpublished image, a client-side
@@ -394,8 +409,8 @@ try {
   // under a deleted one, phone width; screenshots in m14-b.
   if (runs("m14b")) files.push(...(await m14bFlow({ browser, host, storageState: state, out: m14bOut, dev: devToken, work, article: editor.article })));
   // 9j. M15-A: the Changesets section (create, add and remove, schedule in a time zone and unschedule, publish after a
-  // dry run), an agent's changeset reviewed, worked in, approved, dropped live and published, Request review from the
-  // shared draft where approval is needed, shared-draft-only entries in the library and the tree; screenshots in m15-a.
+  // dry run), an agent's changeset reviewed, worked in, approved, dropped live and published, approval asked for from
+  // the shared draft, several pages published together, shared-draft-only entries in the library and the tree; screenshots in m15-a.
   if (runs("m15a")) files.push(...(await m15aFlow({ browser, host, storageState: state, out: m15aOut, dev: devToken, passkeys: olaPasskeys })));
   // 9k. M15-B: People (list, invite in Norwegian, roles with configuration's read-only, a refusal, disable and enable),
   // the whole way in Norwegian as the person invited, reviewed and published in English, the schedule's zone names,
@@ -426,12 +441,11 @@ try {
   // 9q. M21-B: grant limits (Liv invited from People as an author under one section; the tree and the editor show the
   // rest read-only with the reason, her section hers; dark); m21-b.
   if (runs("m21b")) files.push(...(await m21bFlow({ browser, host, storageState: state, out: m21bOut, dev: devToken, mailDir: join(work, "mail"), passkeys: olaPasskeys })));
-  // 9r. M22-A: the full-screen preview (a changeset opened in full screen from its page, the site walked in the frame
-  // with the address following and Back, the heading edited on the page into the changeset, the bar folded and kept
-  // across a reload, an edit over a change made elsewhere, a refused edit kept past its page and resolved in the editor,
-  // Exit back to the changeset; Norwegian and dark at phone width); m22-a.
+  // 9r. M22-A: a page by its address (/admin/preview) on the stage (a changeset's Preview, the site walked in the frame and
+  // Back, the heading edited on the page into the changeset, an edit over a change made elsewhere, a refused edit asked
+  // about, an address without an entry; an old full-screen link in Norwegian and dark at phone width); m22-a.
   if (runs("m22a")) files.push(...(await m22aFlow({ browser, host, storageState: state, out: m22aOut, dev: devToken, article: editor.article })));
-  // 9s. M23: the page's fields opened over the full-screen preview (beside the region, in a dialog without room, in a
+  // 9s. M23: the page's fields opened over the page on the stage (beside the region, in a dialog without room, in a
   // drawer on a phone with a simulated keyboard; Escape's question, Undo, links, a held entry; Norwegian and dark); m23.
   if (runs("m23")) files.push(...(await m23Flow({ browser, host, storageState: state, out: m23Out, dev: devToken })));
   // 9t. M24-A2: an open changeset compared on its pages (both frames, outlines, scrolling together, a Reviewed tick kept and
@@ -441,9 +455,18 @@ try {
   // labelled Shared, each site's preview address in the editor, the Changesets list by site, a guide published in Docs.
   if (runs("multisite")) files.push(...(await multisiteFlow({ browser, host, storageState: state, out: multisiteOut, dev: devToken, article: editor.article })));
   // 9v. Write mode: a new article written as one document (Enter between places, / in the text, /ban adding a banner
-  // to Sections and Escape back, @ linking an entry, the Author and Published on chips, the side's preview, Write and
-  // Canvas kept across a reload, publish; Norwegian and dark, phone); writemode.
+  // to Sections and Escape back, @ linking an entry, the Author and Published on chips, publish, Browse and
+  // Edit across a reload and Back; Norwegian and dark, phone); writemode.
   if (runs("writemode")) files.push(...(await writemodeFlow({ browser, host, storageState: state, out: writemodeOut, dev: devToken })));
+  // A changeset reviewed twice (reviewAgainFlow): a new article on its page, and what changed since it was sent back.
+  if (runs("review-again")) files.push(...(await reviewAgainFlow({ browser, host, storageState: state, out: reviewAgainOut, dev: devToken })));
+  // Writing with real mouse, keys and touch (stageFlow): words chosen and linked in the picker, Bold, undo around a link,
+  // Enter, pastes, on a desktop and a phone.
+  if (runs("stage")) files.push(...(await stageFlow({ browser, host, storageState: state, out: stageOut, dev: devToken })));
+  // No work left behind (keptFlow): a new picture goes live with its article.
+  if (runs("kept")) files.push(...(await keptFlow({ browser, host, storageState: state, out: keptOut, dev: devToken })));
+  // A writer's and her editor's first week, from their invitations to a scheduled page (weekFlow).
+  if (runs("week")) files.push(...(await weekFlow({ browser, host, out: weekOut, dev: devToken, mailDir: join(work, "mail") })));
   // 9w. Statistics on counts posted through the collect endpoint: how to begin, To do with Dismiss and Undo, a page and a
   // redirect from findings, Pages with a page's chart, Searches, Missing pages, Sources, Home, the editor's Details and
   // Unpublish, All sites; Norwegian and dark, phone and 320 px; statistics.
@@ -481,13 +504,13 @@ try {
       fail(`signing in again stayed at ${page.url()}: ${(await page.locator("body").innerText()).slice(0, 400)}`);
     });
     await page.getByRole("button", { name: /Ola Nordmann/ }).waitFor({ timeout: 15_000 });
-    await context.storageState({ path: join(work, "state-cross-site.json") });
+    await saveState(join(work, "state-cross-site.json"));
     // Ola's passkey as this browser counted it, for the four-eyes pass's step-ups (after the host's restart).
     writeFileSync(join(work, "ola-passkeys.json"), JSON.stringify((await cdp.send("WebAuthn.getCredentials", { authenticatorId: third })).credentials));
     ok("signed in again with the passkey");
   } else {
     // The session the later phases start from, and Ola's passkeys as the flows' browsers counted them.
-    await context.storageState({ path: join(work, "state-cross-site.json") });
+    await saveState(join(work, "state-cross-site.json"));
     writeFileSync(join(work, "ola-passkeys.json"), JSON.stringify(olaPasskeys));
   }
   ranAll("main");

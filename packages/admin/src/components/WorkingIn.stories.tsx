@@ -4,16 +4,18 @@ import { changesets, libraryHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { WorkingInClosed, WorkingInLeft, WorkingInSwitch } from "./WorkingIn.js";
 
-function Topline({ defaultOpen }: { defaultOpen: boolean }) {
+function InTheBar({ defaultOpen }: { defaultOpen: boolean }) {
   const { changeset } = useWorkingIn();
   return (
     <StoryRouter>
-      <div className="story-topline" data-layer={changeset ? "changeset" : "shared"}>
-        <WorkingInSwitch defaultOpen={defaultOpen} />
-      </div>
-      <div className="story-pad">
-        <WorkingInClosed />
-        <WorkingInLeft />
+      <div className="app story-bar" data-layer={changeset ? "changeset" : "shared"}>
+        <div className="stage-notes">
+          <WorkingInClosed />
+          <WorkingInLeft />
+        </div>
+        <div className="bar">
+          <WorkingInSwitch defaultOpen={defaultOpen} />
+        </div>
       </div>
     </StoryRouter>
   );
@@ -25,10 +27,10 @@ function Topline({ defaultOpen }: { defaultOpen: boolean }) {
  */
 const meta = {
   title: "Frame/Working-in switch",
-  component: Topline,
+  component: InTheBar,
   args: { defaultOpen: false },
   parameters: { fakeHost: libraryHost() },
-} satisfies Meta<typeof Topline>;
+} satisfies Meta<typeof InTheBar>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -37,15 +39,18 @@ export const SharedDraft: Story = {};
 
 export const InAChangeset: Story = { parameters: { workingIn: changesets.april } };
 
+/** Someone else has it, for approval. */
+export const WaitsForApproval: Story = { parameters: { workingIn: changesets.readingHour } };
+
 /** An agent's changeset: named, with its spark. */
 export const AgentsChangeset: Story = { parameters: { workingIn: changesets.claude } };
 
-/** The changeset was scheduled meanwhile: the switch turns amber and the top line says so, with the way back. */
+/** The changeset was scheduled meanwhile: the switch turns amber and a note over the bar says so, with the way back. */
 export const NoLongerTakesEdits: Story = { parameters: { workingIn: changesets.summer } };
 
 /**
- * The admin started in a changeset that has been published since: the tab is back in the shared draft, and the top
- * line says so once.
+ * The admin started in a changeset that has been published since: the tab is back in the shared draft, and a note
+ * over the bar says so once.
  */
 export const LeftAFinishedChangeset: Story = { parameters: { workingIn: changesets.published } };
 

@@ -19,6 +19,8 @@ export interface OnPageField {
 export interface OnPageOptions {
   /** Nothing can be written (someone else's lease, no permission): no field. */
   readOnly: boolean;
+  /** But for this one: someone else took over while the person was writing in it. */
+  goesOn?: string | null;
   /** Top fields whose permission the person lacks. */
   readOnlyFields: ReadonlySet<string>;
   /** A field's label in the admin's language. */
@@ -47,7 +49,8 @@ function items(value: JsonValue | undefined): { key: string; type: string | null
 /** The fields of an open form the page may edit in place. */
 export function onPageFields(model: FormModel, type: TypeDef, values: JsonObject, registry: EditorRegistry, options: OnPageOptions): OnPageField[] {
   const out: OnPageField[] = [];
-  if (options.readOnly) return out;
+  const { goesOn = null } = options;
+  if (options.readOnly && goesOn === null) return out;
   const walk = (fields: readonly FieldDef[], owner: FieldOwner, at: JsonObject, prefix: string, depth: number) => {
     for (const field of ordered(fields)) {
       if (field.hidden || field.readOnly || field.retired || field.computed) continue;
@@ -73,5 +76,5 @@ export function onPageFields(model: FormModel, type: TypeDef, values: JsonObject
     }
   };
   walk(type.fields, { type: type.key }, values, "", 0);
-  return out;
+  return options.readOnly ? out.filter((f) => f.path === goesOn) : out;
 }

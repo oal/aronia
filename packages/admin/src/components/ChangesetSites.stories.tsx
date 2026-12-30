@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { libraryFavicon, libraryHost, libraryOrigin } from "../../testing/fixtures.js";
 import { ChangesetSites } from "./ChangesetSites.js";
 
-/** The sites a changeset touches, by name with each site's mark, in the Changesets list, on Home and in the review (with more than one site). */
+/** The sites a changeset touches, by name with each site's mark, in the Changesets list, in the Today tab and in the review (with more than one site). */
 const meta = {
   title: "Building blocks/Changeset sites",
   component: ChangesetSites,

@@ -2,7 +2,7 @@
 // Chat Completions endpoint on loopback (`POST /v1/chat/completions`, streamed) that the sample host's `openai` client
 // talks to as it would to a real provider. It decides from the conversation alone, so the run needs no key and no network:
 //
-// - "… shorter" with something pointed at in the turn's context (M22-C, the full-screen preview): get_entry on the pointed
+// - "… shorter" with something pointed at in the turn's context (M22-C): get_entry on the pointed
 //   entry, then (after a pause, so a run can watch the turn mid-way) update_entry setting the pointed field to its first
 //   half (by words), then says what it did;
 // - "… shorter" with an entry in the turn's context: get_entry on it, then update_entry with its summary cut to its first

@@ -5,29 +5,17 @@ import { problem } from "../../testing/fakeHost.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { ids } from "../../testing/fixtures.js";
 import { AroniaError, toProblem } from "@aronia-cms/client";
-import { AssistantButton, AssistantPanel } from "./AssistantPanel.js";
+import { AssistantPanel } from "./AssistantPanel.js";
 import { AssistantProvider, type AssistantInitial } from "./AssistantProvider.js";
 import { EMPTY, transcript, type Item } from "./conversation.js";
 
-function Panel({ initial, variant = "docked" }: { initial: AssistantInitial; variant?: "docked" | "window" }) {
+function Panel({ initial }: { initial: AssistantInitial }) {
   return (
-    <StoryRouter path={variant === "window" ? "/preview" : `/entries/${ids.springHours}`}>
+    <StoryRouter path={`/entries/${ids.springHours}`}>
       <AssistantProvider initial={{ open: true, ...initial }}>
-        {variant === "window" ? (
-          <div className="story-site">
-            <p className="story-site-kicker">News</p>
-            <h1>Spring opening hours at the main library</h1>
-            <p>From April the main library stays open until eight on weekdays, and the branch libraries until six.</p>
-            <AssistantPanel variant="window" />
-          </div>
-        ) : (
-          <div className="story-assistant">
-            <div>
-              <AssistantButton />
-            </div>
-            <AssistantPanel />
-          </div>
-        )}
+        <div className="story-assistant">
+          <AssistantPanel onClose={() => undefined} />
+        </div>
       </AssistantProvider>
     </StoryRouter>
   );
@@ -160,17 +148,17 @@ export const ChangesetInReview: Story = {
   parameters: { fakeHost: assistantHost({ entries: 3, state: "in_review" }) },
 };
 
-/** M22-C: the window over the full-screen preview's site, after a request made pointing at the page's heading. */
-export const WindowOverThePage: Story = { args: { variant: "window", initial: { conversation: conversations["pointed"]!, pointer: storyPointer() } } };
+/** M22-C: after a request made pointing at the page's heading. */
+export const AskedAboutAPlace: Story = { args: { initial: { conversation: conversations["pointed"]!, pointer: storyPointer() } } };
 
 /** Pointing: the page outlines what is under the pointer, and the next click is what the person means. */
-export const Pointing: Story = { args: { variant: "window", initial: { conversation: EMPTY, pointer: storyPointer({ pointing: true }) } } };
+export const Pointing: Story = { args: { initial: { conversation: EMPTY, pointer: storyPointer({ pointing: true }) } } };
 
 /** What was pointed at, as a chip above the box, sent with the next message; removable. */
-export const PointedAt: Story = { args: { variant: "window", initial: { conversation: EMPTY, pointer: storyPointer(), pointed: pointedHeading } } };
+export const PointedAt: Story = { args: { initial: { conversation: EMPTY, pointer: storyPointer(), pointed: pointedHeading } } };
 
 /** The page's overlay doesn't point (an older front end): the panel says so. */
-export const CantPoint: Story = { args: { variant: "window", initial: { conversation: EMPTY, pointer: storyPointer({ can: false }) } } };
+export const CantPoint: Story = { args: { initial: { conversation: EMPTY, pointer: storyPointer({ can: false }) } } };
 
 /** An open changeset chosen: what that means for its approvals. */
 export const WorkingInAChosenChangeset: Story = {

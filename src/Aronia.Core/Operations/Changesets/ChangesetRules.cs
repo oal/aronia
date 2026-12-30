@@ -196,6 +196,17 @@ internal static class ChangesetRules
 
     /// <inheritdoc cref="ContentHashAsync(OperationContext, Guid, CancellationToken)"/>
     public static async ValueTask<string> ContentHashAsync(OperationContext ctx, Guid changesetId, IReadOnlyList<DraftRow>? drafts,
+        IReadOnlyList<ChangeRow>? changes, IReadOnlyDictionary<Guid, EntryInputs>? inputs, CancellationToken ct) =>
+        (await ContentAsync(ctx, changesetId, drafts, changes, inputs, ct).ConfigureAwait(false)).Hash;
+
+    /// <summary>
+    /// A changeset's content hash with a hash of each entry's own share of it apart from its drafts: its structural changes
+    /// and the shared state publishing reads for it.
+    /// </summary>
+    internal sealed record ChangesetContent(string Hash, IReadOnlyDictionary<Guid, string> Around);
+
+    /// <inheritdoc cref="ContentHashAsync(OperationContext, Guid, CancellationToken)"/>
+    public static async ValueTask<ChangesetContent> ContentAsync(OperationContext ctx, Guid changesetId, IReadOnlyList<DraftRow>? drafts,
         IReadOnlyList<ChangeRow>? changes, IReadOnlyDictionary<Guid, EntryInputs>? inputs, CancellationToken ct)
     {
         drafts ??= await ctx.Content.GetChangesetDraftsAsync(changesetId, ct).ConfigureAwait(false);
@@ -205,7 +216,8 @@ internal static class ChangesetRules
         var parents = ParentIds(changesetId, drafts, changes, inputs);
         var snapshot = await SnapshotAsync(ctx, ids, parents, inputs, ct).ConfigureAwait(false);
         var states = EntryStates(changesetId, drafts, changes, snapshot);
-        return ContentHash(drafts, changes, states);
+        var byEntry = changes.ToLookup(c => c.EntryId);
+        return new ChangesetContent(ContentHash(drafts, changes, states), states.ToDictionary(s => s.EntryId, s => ContentHash([], byEntry[s.EntryId], [s])));
     }
 
     /// <summary>One entry's shared state that publishing applies in a changeset's layer, written into the content hash.</summary>

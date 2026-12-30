@@ -4,9 +4,11 @@
 // where used (entries.whereUsed in the form's layer, paged), and the asset picker's thumbnails and upload. The admin
 // holds no rules: these check what it sends and how it shows what the host answers.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
-import { accessOf, axeViolations, fakeHost, problem, renderAt, type Answer, type Call, type Handler, type Json } from "./harness.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { accessOf, axeViolations, fakeHost, openDrawer, problem, renderAt, sizeWindow, type Answer, type Call, type Handler, type Json } from "./harness.js";
 
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
@@ -152,8 +154,8 @@ describe("the media library", () => {
   it("is a section of its own, a grid of the asset types' entries in the tab's layer with thumbnails, status and facts", async () => {
     const h = host();
     const grid = await openLibrary(h);
-    const nav = screen.getByRole("navigation", { name: "Sections" });
-    expect(within(nav).getByRole("link", { name: "Assets" }).getAttribute("aria-current")).toBe("page");
+    const nav = await screen.findByTestId("also-on-site");
+    expect(within(nav).getByRole("link", { name: "Media" }).getAttribute("aria-current")).toBe("page");
     const find = url(finds(h)[0]!).searchParams;
     expect(find.getAll("type")).toEqual(["image", "document"]);
     expect(find.get("sort")).toBe("-updatedAt");
@@ -228,7 +230,7 @@ describe("the media library", () => {
     const h = host();
     await openLibrary(h, "/admin/assets", ["nb-NO"]);
     expect(screen.getByRole("heading", { level: 1, name: "Filer" })).toBeTruthy();
-    expect(within(screen.getByRole("navigation", { name: "Seksjoner" })).getByRole("link", { name: "Filer" })).toBeTruthy();
+    expect(within(await screen.findByTestId("also-on-site")).getByRole("link", { name: "Medier" })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
 });
@@ -322,15 +324,16 @@ describe("uploads", () => {
     await openLibrary(h);
     fireEvent.change(screen.getByTestId("asset-file-input"), { target: { files: [new File(["x"], "slow.jpg", { type: "image/jpeg" })] } });
     await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/uploads`)).toBe(true));
-    const nav = screen.getByRole("navigation", { name: "Sections" });
-    fireEvent.click(within(nav).getByRole("link", { name: "Content" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Today" }));
+    const all = await screen.findByRole("link", { name: "All changesets" });
+    fireEvent.click(all);
     const dialog = await screen.findByTestId("upload-leave-dialog");
     expect(within(dialog).getByText("Files are still uploading")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("upload-leave-stay"));
     await waitFor(() => expect(screen.queryByTestId("upload-leave-dialog")).toBeNull());
     expect(screen.getByTestId("asset-library")).toBeTruthy();
-    fireEvent.click(within(nav).getByRole("link", { name: "Content" }));
+    fireEvent.click(all);
     fireEvent.click(within(await screen.findByTestId("upload-leave-dialog")).getByTestId("upload-leave-go"));
     await waitFor(() => expect(screen.queryByTestId("asset-library")).toBeNull());
     await act(async () => release());
@@ -416,9 +419,9 @@ describe("an asset's form", () => {
   it("shows the image large and moves its focal point with the keyboard, written through the form's patch", async () => {
     const h = editorHost();
     renderAt(`/admin/entries/${IMG}`, h);
-    const marker = await screen.findByRole("slider", { name: "Focal point" });
+    const marker = await screen.findByRole("slider", { name: "Part to keep in view" });
     expect(marker.getAttribute("aria-valuetext")).toBe("Not set, the center");
-    expect(screen.getByTestId("focal-text").textContent).toBe("No focal point: crops keep the center.");
+    expect(screen.getByTestId("focal-text").textContent).toBe("Nothing chosen: crops keep the center.");
     expect(screen.getByTestId("blob-facts").textContent).toBe("image/jpeg · 1,600 × 1,067 · 240 KB");
     // The file field is labelled File, never by its key.
     expect(screen.getAllByText("File", { exact: true }).length).toBeGreaterThan(0);
@@ -427,27 +430,27 @@ describe("an asset's form", () => {
     expect(h.calls.some((c) => pathOf(c).endsWith("/file") && url(c).searchParams.get("w") === "1080")).toBe(true);
     act(() => marker.focus());
     fireEvent.keyDown(marker, { key: "ArrowRight", shiftKey: true });
-    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Focal point: 60% from the left, 50% from the top."));
-    fireEvent.keyDown(screen.getByRole("slider", { name: "Focal point" }), { key: "ArrowUp" });
-    await waitFor(() => expect(screen.getByRole("slider", { name: "Focal point" }).getAttribute("aria-valuetext")).toBe("60% from the left, 49% from the top"));
-    fireEvent.blur(screen.getByRole("slider", { name: "Focal point" }));
+    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Keeps in view: 60% from the left, 50% from the top."));
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Part to keep in view" }), { key: "ArrowUp" });
+    await waitFor(() => expect(screen.getByRole("slider", { name: "Part to keep in view" }).getAttribute("aria-valuetext")).toBe("60% from the left, 49% from the top"));
+    fireEvent.blur(screen.getByRole("slider", { name: "Part to keep in view" }));
     await waitFor(() => expect(h.calls.some((c) => c.method === "PATCH")).toBe(true));
     const patches = h.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { set?: { [key: string]: Json } });
     expect(patches.at(-1)!.set!["blob"]).toEqual({ sha256: "aa".repeat(32), name: "lake.jpg", focalPoint: { x: 0.6, y: 0.49 } });
     const frame = screen.getByTestId("focal-frame");
     expect(frame.style.getPropertyValue("--fx")).toBe("60%");
     // Home puts it back in the centre; Clear removes it.
-    fireEvent.keyDown(screen.getByRole("slider", { name: "Focal point" }), { key: "Home" });
-    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Focal point: 50% from the left, 50% from the top."));
-    fireEvent.click(screen.getByRole("button", { name: "Clear the focal point" }));
-    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("No focal point: crops keep the center."));
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Part to keep in view" }), { key: "Home" });
+    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Keeps in view: 50% from the left, 50% from the top."));
+    fireEvent.click(screen.getByRole("button", { name: "Keep the center instead" }));
+    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Nothing chosen: crops keep the center."));
     expect(await axeViolations()).toEqual([]);
   });
 
   it("updates the image's alt text as the title is typed, through the memoised blob row", async () => {
     const h = editorHost();
     renderAt(`/admin/entries/${IMG}`, h);
-    await screen.findByRole("slider", { name: "Focal point" });
+    await screen.findByRole("slider", { name: "Part to keep in view" });
     fireEvent.change(screen.getByRole("textbox", { name: "Alt text" }), { target: { value: "A lake at dusk" } });
     await waitFor(() => expect(document.querySelector(".focal-frame img")?.getAttribute("alt")).toBe("A lake at dusk"));
   });
@@ -455,8 +458,9 @@ describe("an asset's form", () => {
   it("lists where it is used in the form's layer, each entry once with its fields, and pages with Show more", async () => {
     const h = editorHost();
     renderAt(`/admin/entries/${IMG}`, h);
-    // Where used is on the inspector's Details tab.
-    fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
+    // Where used is on the drawer's Details tab.
+    await screen.findByRole("textbox", { name: "Alt text" });
+    await openDrawer("details");
     const panel = await screen.findByTestId("where-used");
     await within(panel).findByText("Lakes of the north");
     const call = h.calls.find((c) => pathOf(c) === `${BASE}/entries/${IMG}/references`)!;
@@ -496,7 +500,8 @@ describe("an asset's form", () => {
       return undefined;
     });
     renderAt(`/admin/entries/${IMG}`, h);
-    fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
+    await screen.findByRole("textbox", { name: "Alt text" });
+    await openDrawer("details");
     const panel = await screen.findByTestId("where-used");
     const link = await within(panel).findByRole("link", { name: "Lakes of the north" });
     expect(link.getAttribute("href")).toBe(`/admin/entries/${ARTICLE}?locale=en`);
@@ -533,7 +538,8 @@ describe("an asset's form", () => {
       return undefined;
     });
     renderAt(`/admin/entries/${IMG}?locale=nb`, h);
-    fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
+    await screen.findByRole("textbox", { name: "Alt text" });
+    await openDrawer("details");
     const panel = await screen.findByTestId("where-used");
     const link = await within(panel).findByRole("link", { name: "Innsjøer i nord" });
     expect(link.getAttribute("href")).toBe(`/admin/entries/${ARTICLE}?locale=nb`);

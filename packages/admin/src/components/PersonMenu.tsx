@@ -1,5 +1,5 @@
-// Who is signed in, at the sidebar's foot (docs/spec/13-admin.md#structure): the person's initial and name, and a menu
-// with Settings and Sign out. Folded to the icon rail, only the initial shows (the name stays the button's name).
+// Who is signed in, at the panel's foot (docs/spec/13-admin.md#structure): the person's initials, which open a menu with
+// their name, Settings and Sign out. The name is the button's name too.
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button as AriaButton, Header, Menu, MenuItem, MenuSection, MenuTrigger, Popover, Separator } from "react-aria-components";
@@ -67,12 +67,9 @@ export function PersonMenu({ defaultOpen = false }: { defaultOpen?: boolean }) {
           <span className="avatar" aria-hidden="true">
             {initials(name)}
           </span>
-          <span className="person-text">
-            <span className="person-name">{name}</span>
-            {email ? <span className="person-detail">{email}</span> : null}
+          <span className="visually-hidden">
+            {name} {t("shell.accountMenu")}
           </span>
-          <span className="visually-hidden">{t("shell.accountMenu")}</span>
-          <Icon name="chevronDown" className="person-chevron" />
         </AriaButton>
         <Popover className="popover menu-popover person-popover" placement="top start" offset={8}>
           <Menu

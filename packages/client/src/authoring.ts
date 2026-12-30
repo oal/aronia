@@ -35,7 +35,12 @@ export interface AuthoringCallOptions {
   onConfirmToken?: (token: string) => void;
   idempotencyKey?: string;
   signal?: AbortSignal;
+  /** Let the request outlive the page that makes it (a save as the tab closes). A body over the browser's limit for that goes as usual. */
+  keepalive?: boolean;
 }
+
+/** The browsers' limit is 64 KiB for all such requests on their way together: this leaves room for a small one beside it. */
+const KEEPALIVE_BYTES = 60_000;
 
 type InputArgs<K extends AuthoringOperationName> = { [key: string]: never } extends AuthoringInput<K>
   ? [input?: AuthoringInput<K>, options?: AuthoringCallOptions]
@@ -102,6 +107,7 @@ export function createAuthoringClient(options: AuthoringClientOptions): Authorin
     const init: RequestInit = { method: request.method, headers, credentials: "same-origin" };
     if (request.body !== undefined) init.body = request.body;
     if (call?.signal) init.signal = call.signal;
+    if (call?.keepalive && new TextEncoder().encode(request.body ?? "").length <= KEEPALIVE_BYTES) init.keepalive = true;
     return doFetch(`${base}/${request.path}`, init);
   }
 

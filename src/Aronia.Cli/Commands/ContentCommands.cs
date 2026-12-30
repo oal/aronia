@@ -203,7 +203,7 @@ internal static class ContentCommands
         var changeset = Common.Changeset();
         var limit = new Option<int?>("--limit") { Description = "How many per page (1 to 50, default 20).", HelpName = "n" };
         var cursor = new Option<string?>("--cursor") { Description = "The next page: meta.next of the previous one.", HelpName = "cursor" };
-        var command = new Command("search", "Search entries' text (entries.search), drafts and unpublished entries included, best match first, with a snippet of each.")
+        var command = new Command("search", "Search entries' text (entries.search), drafts and unpublished entries included, those whose title matches first, with a snippet of each.")
         {
             q, type, site, locale, changeset, limit, cursor,
         };
@@ -709,12 +709,13 @@ internal static class ContentCommands
         {
             ("delete", "entries.delete", "Delete an entry (entries.delete): it leaves the site and can be restored. Confirmed first.", false),
             ("restore", "entries.restore", "Restore a deleted entry (entries.restore).", false),
-            ("publish", "entries.publish", "Publish an entry's shared draft (entries.publish), or some locales of it. Confirmed first.", true),
+            ("publish", "entries.publish", "Publish an entry's shared draft (entries.publish), or some locales of it, alone or with other entries. Confirmed first.", true),
             ("unpublish", "entries.unpublish", "Unpublish an entry (entries.unpublish), or some locales of it. Confirmed first.", true),
         })
         {
             var reference = Verb.Ref();
             var locales = new Option<string[]>("--locale", "-l") { Description = "Only these locales' variants (repeat it for several).", HelpName = "locale", AllowMultipleArgumentsPerToken = true };
+            var with = new Option<string[]>("--with") { Description = "Another entry whose shared draft goes live in the same transaction (repeat it for several): all of them go live or none does.", HelpName = "entry", AllowMultipleArgumentsPerToken = true };
             var changeset = Common.Changeset();
             var shared = Common.Shared();
             var command = new Command(name, description) { reference };
@@ -722,7 +723,11 @@ internal static class ContentCommands
             {
                 command.Options.Add(locales);
             }
-            if (name != "publish")
+            if (name == "publish")
+            {
+                command.Options.Add(with);
+            }
+            else
             {
                 command.Options.Add(changeset);
                 command.Options.Add(shared);
@@ -735,7 +740,14 @@ internal static class ContentCommands
                 {
                     input["locales"] = new JsonArray([.. list.Select(l => (JsonNode)l)]);
                 }
-                if (name != "publish")
+                if (name == "publish")
+                {
+                    if (parse.GetValue(with) is { Length: > 0 } others)
+                    {
+                        input["with"] = new JsonArray([.. others.Select(o => (JsonNode)o)]);
+                    }
+                }
+                else
                 {
                     Verb.Target(input, connection, parse.GetValue(changeset), parse.GetValue(shared));
                 }
@@ -756,6 +768,11 @@ internal static class ContentCommands
         {
             text.Append("\n(unchanged)");
         }
+        else if (data?["with"] is JsonArray && data["published"] is null)
+        {
+            // Only those published with it had something to publish.
+            text.Append("  (nothing to publish)");
+        }
         foreach (var change in data?["changes"]?.AsArray() ?? [])
         {
             text.Append($"\n  {change!["path"]}");
@@ -764,6 +781,14 @@ internal static class ContentCommands
         {
             var fields = language!["changedFields"]?.AsArray().Select(f => (string?)f).OfType<string>().ToList() ?? [];
             text.Append($"\n  also changed: {language["locale"]} (revision {language["revision"]}, {fields.Count switch { 0 => "no changed fields", _ => string.Join(", ", fields) }})");
+        }
+        foreach (var other in data?["with"]?.AsArray() ?? [])
+        {
+            text.Append($"\nwith {other!["entry"]}  {other["type"]}{((bool?)other["unchanged"] == true ? "  (nothing to publish)" : "")}");
+            foreach (var change in other["changes"]?.AsArray() ?? [])
+            {
+                text.Append($"\n  {change!["path"]}");
+            }
         }
         return text.ToString();
     }

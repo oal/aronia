@@ -1,14 +1,15 @@
 // M12-B in the entry editor against the fake host: locales and Add locale, translation mode and Copy, the history with
-// a diff and Restore, Discard, conflict markers, the picker's Create new, and the working-in switch. The editor holds no
+// a version on the stage and Bring back, Discard, conflict markers, the picker's Create new, and the working-in switch. The editor holds no
 // rules; these check what it sends (dry runs first, confirm tokens, base revisions) and how it shows what comes back.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { focusManager } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
-import { accessOf, axeViolations, fakeHost, renderAt, type Answer, type Call, type Json } from "./harness.js";
+import { accessOf, axeViolations, fakeHost, keepDrawer, openDrawer, renderAt, type Answer, type Call, type Json } from "./harness.js";
 
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  localStorage.clear();
 });
 
 const BASE = "/api/authoring/v1";
@@ -223,14 +224,14 @@ describe("translation mode", () => {
     await open(h, `/admin/entries/${ID}?locale=nb`);
     expect(screen.getByTestId("locale-switcher")).toBeTruthy();
     expect(screen.getByRole("textbox", { name: /^Heading/ })).toHaveProperty("value", "Hei");
-    fireEvent.click(screen.getByRole("button", { name: "Translation mode" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Translate" }));
     await waitFor(() => expect(screen.getAllByTestId("translation-aside").map((a) => a.dataset["path"])).toContain("summary"));
   });
 
   it("shows the other locale beside each localized field (nested ones by key), never beside shared fields, and Copy writes a patch", async () => {
     const h = host();
     await open(h, `/admin/entries/${ID}?locale=nb`);
-    fireEvent.click(screen.getByRole("button", { name: "Translation mode" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Translate" }));
     // The site's default locale is the other one by default.
     await waitFor(() => expect(screen.getAllByTestId("translation-aside").length).toBeGreaterThan(0));
     const asides = screen.getAllByTestId("translation-aside");
@@ -261,48 +262,47 @@ const VERSIONS: Json = {
 };
 
 describe("history", () => {
-  it("lists versions with who and why, diffs two states, and restores after a dry run with its confirm token and base revision", async () => {
+  it("lists versions with who and why; one pressed takes the stage with what differs, and is brought back after a dry run", async () => {
     let restored = false;
     const h = host(
       ((call, state) => {
         const path = pathOf(call);
         if (path === `${BASE}/entries/${ID}/versions`) return { status: 200, body: VERSIONS };
-        if (path === `${BASE}/entries/${ID}/diff`) {
-          return { status: 200, body: { entry: ID, type: "article", from: "v-1", to: "draft", parts: [{ locale: "en", before: true, after: true, changes: [{ path: "summary", before: "Old summary", after: "In English" }] }] } };
-        }
-        if (path === `${BASE}/entries/v-1/restore` || path === `${BASE}/entries/${ID}/versions/v-1/restore`) {
+        if (path === `${BASE}/entries/${ID}/versions/v-1/restore`) {
           const dry = url(call).searchParams.get("dryRun") === "true";
+          const before = String(state.fields["en"]!["summary"]);
           if (!dry) {
             restored = true;
             state.fields["en"] = { ...state.fields["en"]!, summary: "Old summary" };
             state.revision++;
           }
-          return { status: 200, body: { entry: entryBody("en", state.fields["en"]!, state.revision), unchanged: false, changes: [{ path: "summary", before: "In English", after: "Old summary" }], warnings: [] }, headers: dry ? { "aronia-confirm-token": "ct-restore" } : {} };
+          const same = before === "Old summary";
+          return { status: 200, body: { entry: entryBody("en", state.fields["en"]!, state.revision), unchanged: same, changes: same ? [] : [{ path: "summary", before, after: "Old summary" }], warnings: [] }, headers: dry ? { "aronia-confirm-token": "ct-restore" } : {} };
         }
         return undefined;
       }),
     );
     await open(h);
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    await openDrawer("history");
     const drawer = await screen.findByTestId("history");
     const list = await within(drawer).findByTestId("history-versions");
     expect(within(list).getByText(/Kari Nordmann/)).toBeTruthy();
     expect(within(list).getByText(/First cut/)).toBeTruthy();
-    const diff = await within(drawer).findByTestId("history-diff");
-    expect(await within(diff).findByText("Old summary")).toBeTruthy();
+    fireEvent.click(within(list).getAllByTestId("history-pick")[1]!);
+    const text = await screen.findByTestId("version-text");
+    expect(await within(text).findByText("Old summary")).toBeTruthy();
+    expect(screen.getByTestId("version-note").textContent).toContain("Ola Nordmann");
     expect(await axeViolations()).toEqual([]);
-    const published = within(list).getAllByRole("listitem").find((li) => li.dataset["kind"] === "published")!;
-    fireEvent.click(within(published).getByRole("button", { name: "Restore…" }));
-    const dialog = await screen.findByTestId("restore-dialog");
-    expect(await within(dialog).findByTestId("restore-changes")).toBeTruthy();
-    expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Restore" }));
+    fireEvent.click(await screen.findByTestId("version-bring-back"));
     await waitFor(() => expect(restored).toBe(true));
     const real = h.fake.calls.filter((c) => pathOf(c).endsWith("/restore") && url(c).searchParams.get("dryRun") !== "true");
+    expect(real).toHaveLength(1);
     expect(real[0]!.body).toMatchObject({ target: "shared", baseRevision: 3 });
-    // The form reads the draft again and shows the restored value.
+    expect(real[0]!.confirmToken).toBe("ct-restore");
+    // The form reads the draft again and shows what came back, and the version leaves the stage.
     await waitFor(() => expect(screen.getByRole("textbox", { name: /^Summary/ })).toHaveProperty("value", "Old summary"));
-    expect(await screen.findByText("Version #1 restored into the draft.")).toBeTruthy();
+    expect(screen.queryByTestId("version-stage")).toBeNull();
+    expect(screen.getByTestId("toast").textContent).toContain("is back in the draft");
   });
 });
 
@@ -321,8 +321,10 @@ describe("history in a changeset", () => {
       return undefined;
     }));
     await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
-    expect(await within(await screen.findByTestId("history-diff")).findByText("Ingrid Berg")).toBeTruthy();
+    await openDrawer("history");
+    fireEvent.click((await screen.findAllByTestId("history-pick"))[1]!);
+    // Restoring isn't answered here, so the differences are entries.diff's.
+    expect(await within(await screen.findByTestId("version-text")).findByText("Ingrid Berg")).toBeTruthy();
     // The entry wasn't created in the changeset: its versions are asked by id alone, so shared versions aren't filtered out.
     expect(calls(h, "GET", `${BASE}/entries/${ID}/versions`).map((c) => url(c).searchParams.get("changeset"))).toEqual([null]);
   });
@@ -357,7 +359,7 @@ describe("history in a changeset", () => {
       return undefined;
     });
     await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    await openDrawer("history");
     const drawer = await screen.findByTestId("history");
     const list = await within(drawer).findByTestId("history-versions");
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
@@ -384,6 +386,7 @@ describe("history in a changeset", () => {
     const notFound = { status: 404, body: { type: "urn:aronia:problem:not_found", title: "Not found", status: 404, code: "not_found", reason: "entry", detail: "There is no entry.", hint: null, fix: null, errors: [] } };
     const h = host((call) => {
       const path = pathOf(call);
+      if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: { id: CS, title: "Spring", description: null, kind: "named", state: "open", contentHash: "h", version: 1, conflicts: 0, publishAt: null, publishedAt: null, owner: { kind: "user", id: "ola@example.com", client: null, name: null }, entries: [] } };
       if (path === `${BASE}/entries/${ID}/versions`) {
         const changeset = url(call).searchParams.get("changeset");
         const cursor = url(call).searchParams.get("cursor");
@@ -396,7 +399,7 @@ describe("history in a changeset", () => {
       return undefined;
     });
     await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    await openDrawer("history");
     const drawer = await screen.findByTestId("history");
     const list = await within(drawer).findByTestId("history-versions");
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
@@ -432,7 +435,7 @@ describe("history in a changeset", () => {
       return undefined;
     });
     await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    await openDrawer("history");
     const list = await within(await screen.findByTestId("history")).findByTestId("history-versions");
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
     // The entry is found by id alone, so the changeset's checkpoint filter never hides its shared versions.
@@ -479,6 +482,43 @@ describe("discard", () => {
 });
 
 describe("conflict markers", () => {
+  it("says that the other value came from a changeset the entry was taken out of", async () => {
+    const marker = { field: "summary", base: null, published: null, theirs: "From the campaign", mine: "In English", at: "2026-11-29T08:00:00Z", locale: "en", changeset: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e51" };
+    await open(host(() => undefined, (state) => {
+      state.sys = { conflicts: [marker] };
+    }));
+    expect((await screen.findByTestId("markers-notice")).textContent).toContain("1 field has two edits to choose between");
+    const box = await screen.findByTestId("field-marker");
+    expect(box.textContent).toContain("also edited in a changeset");
+    expect(box.textContent).not.toContain("ublished");
+    expect(within(box).getByText("From the campaign")).toBeTruthy();
+    expect(within(box).getByRole("button", { name: "Take the changeset's" })).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("asks about a changeset's edit and a published one to the same field in turn", async () => {
+    const changeset = { field: "summary", base: null, published: null, theirs: "From the campaign", mine: "In English", at: "2026-11-29T08:00:00Z", locale: "en", changeset: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e51" };
+    const published = { field: "summary", base: null, published: "v-3", theirs: "Published by Kari", mine: "In English", at: "2026-11-29T09:00:00Z", locale: "en" };
+    const h = host(
+      ((call, state) => {
+        if (pathOf(call) !== `${BASE}/entries/${ID}/conflicts`) return undefined;
+        state.sys = { conflicts: [published] };
+        state.revision++;
+        return { status: 200, body: { entry: entryBody("en", state.fields["en"]!, state.revision), resolved: ["summary"] } };
+      }),
+      (state) => {
+        state.sys = { conflicts: [changeset, published] };
+      },
+    );
+    await open(h);
+    expect((await screen.findByTestId("markers-notice")).textContent).toContain("1 field has two edits");
+    const box = await screen.findByTestId("field-marker");
+    expect(within(box).getByText("From the campaign")).toBeTruthy();
+    expect(within(box).queryByText("Published by Kari")).toBeNull();
+    fireEvent.click(within(box).getByRole("button", { name: "Keep mine" }));
+    await waitFor(() => expect(within(screen.getByTestId("field-marker")).getByText("Published by Kari")).toBeTruthy());
+  });
+
   it("shows base, published and this draft on the field, and resolves it with drafts.resolveConflicts", async () => {
     const marker = { field: "summary", base: "v-1", published: "v-3", theirs: "Published by Kari", mine: "In English", at: "2026-11-29T08:00:00Z", locale: "en" };
     const h = host(
@@ -503,7 +543,7 @@ describe("conflict markers", () => {
     expect(within(box).getByText("Published by Kari")).toBeTruthy();
     expect(await within(box).findByText("The base")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(box).getByRole("button", { name: "Take the published" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Take theirs" }));
     await waitFor(() => expect(calls(h, "POST", `${BASE}/entries/${ID}/conflicts`)).toHaveLength(1));
     expect(calls(h, "POST", `${BASE}/entries/${ID}/conflicts`)[0]!.body).toMatchObject({ locale: "en", resolutions: [{ field: "summary", take: "theirs" }], baseRevision: 3 });
     await waitFor(() => expect(screen.queryByTestId("field-marker")).toBeNull());
@@ -597,7 +637,7 @@ describe("the picker's Create new", () => {
     fireEvent.click(await within(picker).findByRole("button", { name: "Create new…" }));
     const step = await within(picker).findByTestId("create-step");
     fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "About us" } });
-    const slug = within(step).getByRole("textbox", { name: "Slug" });
+    const slug = within(step).getByRole("textbox", { name: "Address name" });
     expect(slug).toHaveProperty("value", "about-us");
     fireEvent.change(slug, { target: { value: "About.us" } });
     expect(within(step).getByText(/Use lowercase letters, digits, hyphens \(-\) and underscores \(_\), starting and ending with a letter or digit\./)).toBeTruthy();
@@ -678,7 +718,7 @@ describe("the picker's Create new, made safe", () => {
     fireEvent.change(within(form).getByRole("textbox", { name: /^Name/ }), { target: { value: "A name far too long" } });
     await act(async () => fireEvent.click(within(form).getByRole("button", { name: "Done" })));
     const notice = await within(form).findByTestId("unsaved-changes");
-    expect(notice.textContent).toContain("'name' is too long");
+    expect(notice.textContent).toContain("“Name” is too long");
     expect(screen.getByTestId("entry-picker")).toBeTruthy();
     expect(within(form).getByRole("textbox", { name: /^Name/ })).toHaveProperty("value", "A name far too long");
     expect(await axeViolations()).toEqual([]);
@@ -909,6 +949,8 @@ describe("creating references to types limited to sites", () => {
       resolveSites = resolve;
     });
     const h = sitesHost(entryBody("en", enFields(), 3), { sitesReady });
+    // What has the stage isn't known without the sites: the fields are in the drawer meanwhile.
+    keepDrawer();
     renderAt(`/admin/entries/${ID}?locale=en`, h);
     await screen.findByRole("textbox", { name: /^Heading/ });
     choose("Author");
@@ -972,6 +1014,8 @@ describe("creating references to types limited to sites", () => {
       resolveSites = resolve;
     });
     const h = sitesHost(entryBody("en", enFields(), 3), { sitesReady });
+    // What has the stage isn't known without the sites: the fields are in the drawer meanwhile.
+    keepDrawer();
     renderAt(`/admin/entries/${ID}?locale=en`, h);
     await screen.findByRole("textbox", { name: /^Heading/ });
     choose("Author");
@@ -1077,6 +1121,25 @@ describe("working in a changeset", () => {
     expect(within(panel).getByTestId("problems-elsewhere-link").getAttribute("href")).toBe(`/admin/changesets/${CS}`);
   });
 
+  it("names what it refers to that won't be on the site, and doesn't say that nothing was found", async () => {
+    const picture = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e67";
+    const lost = (entry: string): Json => ({ code: "refNotLive", path: "/fields/summary", message: "It won't be live.", entry, target: picture, locales: ["en"], count: null, entries: null });
+    const h = host(((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: changeset };
+      if (path === `${BASE}/changesets/${CS}/validate`) return { status: 200, body: { valid: true, contentHash: "h", problem: null, problems: [], problemCount: 0, warnings: [lost(ID), lost(picture)] } };
+      if (path === `${BASE}/entries/${picture}`) return { status: 200, body: { id: picture, type: "image", locale: null, sys: { title: "ridge.jpg" }, fields: {} } };
+      return undefined;
+    }));
+    await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
+    const notice = await within(await screen.findByTestId("problems-panel")).findByTestId("not-live");
+    await waitFor(() => expect(notice.textContent).toContain("ridge.jpg"));
+    expect(notice.querySelectorAll("li")).toHaveLength(1);
+    expect(screen.queryByText("No problems found.")).toBeNull();
+  });
+
   it("takes this entry's problems from every problem of the changeset, not only the first one", async () => {
     const other = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e66";
     const h = host(((call) => {
@@ -1109,7 +1172,7 @@ describe("working in a changeset", () => {
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
     const panel = await screen.findByTestId("problems-panel");
-    expect(await within(panel).findByText("'heading' is wrong")).toBeTruthy();
+    expect(await within(panel).findByText("“Heading” is wrong")).toBeTruthy();
     expect(within(panel).queryByText("Another entry is missing its name.")).toBeNull();
     expect(within(panel).queryByText("No problems found.")).toBeNull();
   });
@@ -1216,9 +1279,12 @@ describe("working in a changeset", () => {
   });
 
   it("asks before switching away from a refused value: keep editing, copy, or discard and switch", async () => {
+    let shared = true;
     const h = host(((call) => {
       const path = pathOf(call);
       if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: changeset };
+      // Made in the changeset: there is no shared draft for its text to go on in (carry-on.test.tsx has the others).
+      if (path === `${BASE}/entries/${ID}` && call.method === "GET" && shared && url(call).searchParams.get("changeset") !== CS) return { status: 404, body: { type: "about:blank", title: "Not found", status: 404, code: "not_found", reason: "entry", detail: "There is no such entry." } };
       if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
         return { status: 409, body: { type: "about:blank", title: "Not open", status: 409, code: "conflict", reason: "changesetNotOpen", detail: "The changeset isn't open." } };
       }
@@ -1251,6 +1317,7 @@ describe("working in a changeset", () => {
     expect(sessionStorage.getItem("aronia:working-in")).toBe(CS);
     expect(screen.getByRole("textbox", { name: /^Heading/ })).toHaveProperty("value", "Typed in the changeset");
     // Discard and switch: the form opens in the shared draft.
+    shared = false;
     await backToShared();
     fireEvent.click(within(await screen.findByTestId("leave-dialog")).getByRole("button", { name: "Discard and switch" }));
     await waitFor(() => expect(inChangeset()).toBe(false));
@@ -1354,7 +1421,7 @@ describe("working in a changeset", () => {
     expect(screen.getByTestId("working-left-region").getAttribute("role")).toBe("status");
     expect(screen.getByTestId("working-left-region").contains(notice)).toBe(true);
     expect(notice.textContent).toContain("Spring campaign has been published.");
-    expect(notice.textContent).toContain("this tab is back in the shared draft");
+    expect(notice.textContent).toContain("What you write next goes to the shared draft.");
     expect(within(notice).getByRole("link", { name: "Spring campaign" }).getAttribute("href")).toBe(`/admin/changesets/${CS}`);
     expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
     expect(inChangeset()).toBe(false);
@@ -1404,9 +1471,9 @@ describe("working in a changeset", () => {
     expect(screen.queryByTestId("working-closed")).toBeNull();
   });
 
-  it("keeps a restored changeset that is in review or scheduled: the frame says it takes no edits, nothing switches", async () => {
+  it("keeps a restored changeset that is in review or scheduled for an entry in it: the frame says it takes no edits, nothing switches", async () => {
     sessionStorage.setItem("aronia:working-in", CS);
-    const h = host(((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: finished("scheduled") } : undefined)));
+    const h = host(((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: { ...finished("scheduled"), entries: [{ id: ID, type: "article", title: "Hello", created: false, parts: [], changes: [] }] } } : undefined)));
     await open(h);
     await waitFor(() => expect(screen.getByTestId("working-in").dataset["closed"]).toBe("true"));
     expect(inChangeset()).toBe(true);

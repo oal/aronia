@@ -49,7 +49,8 @@ public sealed class SearchTests(ITestOutputHelper output)
 
     /// <summary>FTS5's comparison of its index with the rows it was made from: it fails when a word is missing or left over.</summary>
     private static Task CheckIndexAsync(SqliteHost host) => WriteAsync(host,
-        "INSERT INTO search_index (search_index, rank) VALUES ('integrity-check', 1)", "INSERT INTO draft_search_index (draft_search_index, rank) VALUES ('integrity-check', 1)");
+        "INSERT INTO search_index (search_index, rank) VALUES ('integrity-check', 1)", "INSERT INTO draft_search_index (draft_search_index, rank) VALUES ('integrity-check', 1)",
+        "INSERT INTO search_title_index (search_title_index, rank) VALUES ('integrity-check', 1)", "INSERT INTO draft_search_title_index (draft_search_title_index, rank) VALUES ('integrity-check', 1)");
 
     // --- What a text means
 
@@ -343,21 +344,21 @@ public sealed class SearchTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// Measures search over 40 000 pages (docs/plans/sqlite.md): <c>ARONIA_PERF=1</c> runs it. Every page has a word they all
+    /// Measures search over 50 000 pages (docs/plans/sqlite.md): <c>ARONIA_PERF=1</c> runs it. Every page has a word they all
     /// have, one in a hundred a word of its tenth, and one page a word of its own.
     /// </summary>
     [Fact]
     public async Task Search_benchmark()
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to measure.");
-        const int pages = 40_000;
+        const int pages = 50_000;
         await using var host = await SqliteHost.StartAsync();
         await WriteAsync(host,
             $"CREATE TEMP TABLE seed AS WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < {pages}) SELECT n, printf('01990000-0000-7000-8000-%012x', n) AS id FROM s",
             """INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by) SELECT id, 'landingPage', 'main', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed","client":null}' FROM seed""",
             """
             INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
-            SELECT 'main', id, 'en', 'landingPage', json_object('sys', json_object('title', 'Page ' || n || CASE WHEN n % 100 = 0 THEN ' hundredth' ELSE '' END || CASE WHEN n = 12345 THEN ' giraffe' ELSE '' END),
+            SELECT 'main', id, 'en', 'landingPage', json_object('sys', json_object('title', 'Page ' || n || CASE WHEN n % 100 = 0 THEN ' hundredth' ELSE '' END || CASE WHEN n = 12345 THEN ' giraffe' ELSE '' END || CASE WHEN n <= 5 THEN ' common' ELSE '' END),
                    'fields', json_object('summary', (WITH RECURSIVE w(i, t) AS (SELECT 0, 'common' UNION ALL SELECT i + 1, t || ' word' || ((n * 31 + i * i * 7) % 5000) FROM w WHERE i < 200) SELECT t FROM w WHERE i = 200))),
                    'seed', '2026-01-01T00:00:00.000000Z', id FROM seed
             """,
@@ -378,7 +379,7 @@ public sealed class SearchTests(ITestOutputHelper output)
             times.Sort();
             output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{name}: {found} hits, p50 {times[30]:F2} ms, p95 {times[57]:F2} ms"));
         }
-        foreach (var (name, text) in new[] { ("a rare word", "giraffe"), ("1 in 100", "hundredth"), ("in every page", "common"), ("two words in every page", "page common"), ("an or of both", "giraffe or common"), ("all but one", "-giraffe"), ("a phrase", "\"common word7\"") })
+        foreach (var (name, text) in new[] { ("a rare word", "giraffe"), ("1 in 100", "hundredth"), ("in every page", "common"), ("in every title", "page"), ("two words in every page", "page common"), ("an or of both", "giraffe or common"), ("all but one", "-giraffe"), ("a phrase", "\"common word7\"") })
         {
             await MeasureAsync("search, " + name, async () => (await FindAsync(host, Query(text, limit: 20, seen: ["public"]))).Count);
             await MeasureAsync("entries.search, " + name, async () => (await FindEntriesAsync(host, text)).Count);

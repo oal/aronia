@@ -154,8 +154,20 @@ public sealed record EntrySummary(
 {
     public IReadOnlyList<EntryLocaleStatus> Statuses { get; init; } = [];
 
+    /// <summary>
+    /// Whether the layer holds unpublished edits of the entry: a draft of one of its parts there changes a field. False for one
+    /// that isn't live and has nothing drafted: its shared draft moved into a changeset, was discarded, or it was unpublished as it was.
+    /// </summary>
+    public bool HasDraftChanges { get; init; }
+
     /// <summary>The newest write of the entry as the layer has it: its drafts there and its parts' published versions (its creation when it has neither).</summary>
     public EntryEdit? LastEdit { get; init; }
+
+    /// <summary>
+    /// The path a preview of the layer has the page at, published or not, as <c>entries.get</c>'s <c>sys.address</c>; null while it has
+    /// none there, as one read from its shared draft in a changeset's view (<see cref="Layer"/>) hasn't.
+    /// </summary>
+    public string? Address { get; init; }
 
     /// <summary>When the earliest scheduled changeset that changes it publishes.</summary>
     public DateTimeOffset? ScheduledAt { get; init; }
@@ -223,6 +235,9 @@ public sealed record EntrySummary(
 public sealed record AssetFileSummary(string Sha256, string? Name, string? MediaType, long? Size, int? Width, int? Height)
 {
     public FocalPoint? FocalPoint { get; init; }
+
+    /// <summary>Whether the asset has anything beside its file, in any language: false for a file that was only uploaded.</summary>
+    public bool Described { get; init; }
 }
 
 /// <summary>An entry's status in one locale (null: a type without variants).</summary>
@@ -295,7 +310,7 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
         // The page's entries and canonical routes in bulk (a few reads for the page, none per row).
         var ids = page.Select(r => r.Id).ToList();
         var inputs = await EntryLoader.SummaryInputsAsync(ctx, ids, ct).ConfigureAwait(false);
-        var routes = (await ctx.Content.GetCanonicalRoutesAsync(ids, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
+        var addresses = (await ctx.Content.GetPageAddressesAsync(op.Changeset ?? ChangesetRules.SharedLayer, ids, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
         var names = await ActorNames.LoadAsync(ctx, page.Select(r => r.LastEditBy.Id), ct).ConfigureAwait(false);
         var leases = await EditLeases.LoadAsync(ctx, ids, ct).ConfigureAwait(false);
         // Deleted tree pages say how many unplaced pages they hide (their children wait under them, out of the tree).
@@ -311,7 +326,7 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             }
             var (loaded, shared) = LoadForSummary(ctx, input, op.Changeset);
             var locale = LocaleFor(ctx, loaded, op.Locale);
-            items.Add(Summarize(ctx, loaded, locale, routes[row.Id]) with
+            items.Add(Summarize(ctx, loaded, locale, addresses[row.Id]) with
             {
                 Layer = shared ? SharedLayerName : null,
                 LastEdit = new EntryEdit(row.LastEditAt, names.View(row.LastEditBy)),
@@ -802,6 +817,18 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             : loaded.Variants.Values.Where(v => v.LastPublished is not null).Select(v => v.Locale).Min(StringComparer.Ordinal) ?? standard;
     }
 
+    /// <summary>An entry's summary with its address in the layer, from <see cref="IContentStore.GetPageAddressesAsync"/>.</summary>
+    internal static EntrySummary Summarize(OperationContext ctx, LoadedEntry loaded, string? locale, IEnumerable<PageAddressRow> pages)
+    {
+        var readLocale = locale ?? EntryLoader.DefaultLocale(ctx.Schema, loaded.Entry.SiteId);
+        var page = loaded.Type.IsPage ? pages.FirstOrDefault(p => p.SiteId == loaded.Entry.SiteId && p.Locale == readLocale) : null;
+        return Summarize(ctx, loaded, locale, Enumerable.Empty<RouteRow>()) with
+        {
+            Url = page?.Published,
+            Address = EntryLoader.AddressFor(ctx.Actor, loaded.Type, page?.Published, page?.InLayer),
+        };
+    }
+
     /// <summary>An entry's summary in a locale, from what was loaded: no reads (the title is a plain field, no references are expanded).</summary>
     internal static EntrySummary Summarize(OperationContext ctx, LoadedEntry loaded, string? locale, IEnumerable<RouteRow> routes)
     {
@@ -819,7 +846,8 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             locales, type.IsPage ? loaded.CurrentParent : null, loaded.PartsFor(readLocale).Max(p => p.Part.UpdatedAt))
         {
             Statuses = statuses,
-            Asset = type.Manifest.AssetKind is null ? null : AssetFile(type, loaded.CurrentFields(locale)),
+            HasDraftChanges = loaded.AllParts.Any(p => p.Draft is { ChangedFields.Count: > 0 }),
+            Asset = type.Manifest.AssetKind is null ? null : AssetFile(type, loaded.CurrentFields(locale)) is { } file ? file with { Described = Described(loaded) } : null,
             Visibility = VisibilityRule.Parse(loaded.Visibility) is { IsPublic: false } own ? own.ToNames() : null,
             VisibilityChanged = loaded.VisibilityChange is { } change && change != entry.Visibility ? true : null,
             PublishUntil = PublishUntilRules.Effective(loaded, type.HasVariants ? readLocale : null),
@@ -827,6 +855,14 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             PublishUntilLocale = untilLocale,
             PublishUntilFailed = TreeCycles.Shown(ctx.Actor, loaded.PartsFor(readLocale).Select(p => p.Part.PublishUntilFailure).FirstOrDefault(f => f is not null)),
         };
+    }
+
+    /// <summary>Whether a field that isn't the file holds something its type didn't give it, in any of the entry's languages.</summary>
+    private static bool Described(LoadedEntry loaded)
+    {
+        IEnumerable<string?> locales = loaded.Type.HasVariants ? loaded.Variants.Values.Where(v => v.Exists).Select(v => (string?)v.Locale).DefaultIfEmpty(null) : [null];
+        return locales.Select(loaded.CurrentFields).Any(values => loaded.Type.Fields.Any(f => f.Kind != Aronia.Schema.FieldKind.Blob
+            && values[f.Key] is { } value && !Content.FieldValues.IsEmpty(f, value) && !System.Text.Json.Nodes.JsonNode.DeepEquals(value, f.CreateDefault())));
     }
 
     /// <summary>An asset type's file from its <c>blob</c> field as written (the host fills in what it read from the blob when it is saved).</summary>

@@ -22,6 +22,9 @@ public sealed record GetSiteTree : IOperation<SiteTree>, IValidatableOperation
 {
     public const int MaxDepth = 64;
 
+    /// <summary>The most children <see cref="Count"/> counts to: beyond it the answer says there are more.</summary>
+    public const int MaxCount = 5000;
+
     public required string Site { get; init; }
 
     /// <summary>The page to start from (depth 0); without it, the site's top-level pages are depth 0.</summary>
@@ -43,6 +46,9 @@ public sealed record GetSiteTree : IOperation<SiteTree>, IValidatableOperation
     /// <summary>The <c>next</c> of the previous page.</summary>
     public string? Cursor { get; init; }
 
+    /// <summary>Also count the root's children in the view (without a root, the site's top-level pages), up to 5000, as <c>childCount</c>.</summary>
+    public bool? Count { get; init; }
+
     public IEnumerable<ProblemError> Validate()
     {
         if (Depth is < 0 or > MaxDepth)
@@ -57,7 +63,15 @@ public sealed record GetSiteTree : IOperation<SiteTree>, IValidatableOperation
 }
 
 /// <summary>A page of a site's tree in depth-first order; <see cref="Next"/> continues it (null on the last page).</summary>
-public sealed record SiteTree(string Site, Guid? Changeset, IReadOnlyList<SiteTreeNode> Items, string? Next);
+public sealed record SiteTree(string Site, Guid? Changeset, IReadOnlyList<SiteTreeNode> Items, string? Next)
+{
+    /// <summary>How many children the walk's root has in the view (the site's top-level pages without a root); only when <c>count</c> asked for it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TreeChildCount? ChildCount { get; init; }
+}
+
+/// <summary>A count of a page's children: exact, or the most that is counted to with <see cref="More"/> true.</summary>
+public sealed record TreeChildCount(int Count, bool More);
 
 /// <summary>
 /// A page in the tree: its summary in the view (as entries.find reports one: title, status, each locale's status), where
@@ -378,7 +392,18 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
                 Rights = await EntryLimits.RightsAsync(ctx, loaded, summary.Locale, ct, chains).ConfigureAwait(false),
             });
         }
-        return new SiteTree(site.Id, layer, items, more && nextPath is not null ? EncodeCursor(nextPath, fingerprint) : null);
+        return new SiteTree(site.Id, layer, items, more && nextPath is not null ? EncodeCursor(nextPath, fingerprint) : null)
+        {
+            ChildCount = op.Count == true ? await CountAsync().ConfigureAwait(false) : null,
+        };
+
+        // What the walk would list under its root: the stored children the changeset leaves there, and those it puts there.
+        async ValueTask<TreeChildCount> CountAsync()
+        {
+            var placed = overrides.Count(o => o.Value.Parent == op.Root && o.Key != op.Root);
+            var children = placed + await ctx.Content.CountTreeChildrenAsync(site.Id, op.Root, excluded, GetSiteTree.MaxCount + 1, ct).ConfigureAwait(false);
+            return new TreeChildCount(Math.Min(children, GetSiteTree.MaxCount), children > GetSiteTree.MaxCount);
+        }
     }
 
     private static string Fingerprint(string site, Guid? layer, Guid? root, int depth) =>

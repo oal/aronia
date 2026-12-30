@@ -210,9 +210,42 @@ public sealed class WithheldResultTests
         Assert.True((bool)field["withheld"]!);
         Assert.Null(field["current"]);
         Assert.Null(field["yours"]);
+        var entry = Assert.IsType<EntryValidation>(EntryLoader.Withhold(Withholding, schema, new EntryValidation(false, first) { Problems = validation.Problems, ProblemCount = 2 }));
+        Assert.DoesNotContain(Mark, Text(entry.Problem!) + Text(entry.Problems[1].Problem), StringComparison.Ordinal);
         // A person still gets the values.
         var own = Assert.IsType<ChangesetValidation>(EntryLoader.Withhold(Person, schema, validation));
         Assert.Contains(Mark, Text(own.Problems[1].Problem), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task What_the_others_of_a_publish_changed_is_withheld_too()
+    {
+        await using var host = await StartAsync();
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("home", site: "main"));
+        var author = await Entries.CreateAsync(host, new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Kari", ["email"] = $"kari@{Mark}" } });
+        var publish = new PublishEntry { Entry = new EntryRef(Guid.Parse(page)), With = [new EntryRef(Guid.Parse(author))] };
+        var result = await host.Executor.ExecuteAsync(publish, new ExecutionOptions(Withholding) { DryRun = true }, Ct);
+        Assert.True(Assert.Single(Assert.Single(result.With!).Changes, c => c.Path == "email").Withheld);
+        Assert.DoesNotContain(Mark, Text(host, host.Services.GetRequiredService<OperationCatalog>().Get(typeof(PublishEntry)), result), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_warning_about_one_of_the_others_of_a_publish_goes_by_its_own_type()
+    {
+        await using var host = await StartAsync();
+        WriteWarning Warning(Guid entry, string field) => new("refNotLive", $"/fields/{field}", $"'{field}' of '{entry}' points to '{Mark}'") { Entry = entry, Target = Guid.NewGuid() };
+        var (author, page) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var warnings = await PublishedAsync(host, [Warning(author, "email"), Warning(page, "email"), Warning(author, "name")]);
+        Assert.Equal([false, true, true], warnings.Select(w => w.Message.Contains(Mark, StringComparison.Ordinal)));
+        Assert.Equal([false, true, true], warnings.Select(w => w.Target is not null));
+
+        async Task<IReadOnlyList<WriteWarning>> PublishedAsync(AroniaTestHost on, IReadOnlyList<WriteWarning> about)
+        {
+            var home = await Entries.CreateAsync(on, Entries.LandingPage("home", site: "main"));
+            var result = await on.Executor.ExecuteAsync(new PublishEntry { Entry = new EntryRef(Guid.Parse(home)) }, new ExecutionOptions(Person) { DryRun = true }, Ct);
+            result = result with { Entry = result.Entry with { Id = page }, With = [new PublishedWith(author, "author", null, [], false)], Warnings = about };
+            return ((EntryWriteResult)EntryLoader.Withhold(Withholding, on.Services.GetRequiredService<SchemaRegistry>().View.Schema, result)!).Warnings;
+        }
     }
 
     [Fact]
@@ -270,7 +303,7 @@ public sealed class WithheldResultTests
     private static readonly HashSet<string> Withheld = new(StringComparer.Ordinal)
     {
         "EntryView", "EntryWriteResult", "ComponentResult", "VersionView", "EntryDiff", "DraftDiscardResult", "ChangesetView", "ChangesetDiff",
-        "ChangesetValidation", "ChangesetPublishResult", "ChangesetScheduleResult", "ChangesetUpdateScheduledResult", "PlanApplyResult", "RunView", "RunList", "SyncResult", "DeliveryView", "DeliveryList",
+        "ChangesetValidation", "EntryValidation", "ChangesetPublishResult", "ChangesetScheduleResult", "ChangesetUpdateScheduledResult", "PlanApplyResult", "RunView", "RunList", "SyncResult", "DeliveryView", "DeliveryList",
         "EntryList", "EntrySearchResult", "RedirectList", "AddressCheck", "ReferenceList",
         "HandlerList", "HandlerFailureList", "HandlerSkipResult", "JobDetail", "JobList", "JobRunView",
         "WebhookCreated", "WebhookList", "WebhookView",

@@ -80,6 +80,7 @@ internal sealed class GetEntryHandler : IOperationHandler<GetEntry, EntryView>
             Sys = view.Sys with
             {
                 Version = version.Id,
+                Address = view.Sys.Url,
                 Status = current && loaded.Entry.Lifecycle == "active" ? EntryStatus.Published : EntryStatus.Unpublished,
             },
         };

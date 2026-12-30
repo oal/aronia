@@ -3,7 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button as AriaButton } from "react-aria-components";
 import type { AuthoringInput, AuthoringResult } from "@aronia-cms/client/authoring";
-import { mayRun, useAccess, useApp, useSite, useWorkingIn } from "../app.js";
+import { mayRun, useAccess, useAdminClient, useApp, useSite, useWorkingIn } from "../app.js";
 import { ChangesetSites } from "../components/ChangesetSites.js";
 import { NewChangesetDialog } from "../components/WorkingIn.js";
 import { Icon } from "../components/icons.js";
@@ -180,7 +180,8 @@ export function ChangesetList({ filters }: { filters: ChangesetFilters }) {
 
 }
 function ChangesetTable({ items: rows }: { items: Summary[] }) {
-const i18n = useI18n();
+  const adminClient = useAdminClient();
+  const i18n = useI18n();
 const { t } = i18n;
 const kindLabel = useKindLabel();
   return (
@@ -209,7 +210,7 @@ const kindLabel = useKindLabel();
                 <StateBadge state={item.state} />
               </td>
               <td data-label={t("changesets.col.authors")} className="cell-muted">
-                {authorsText(item, i18n)}
+                {authorsText(item, i18n, adminClient)}
               </td>
               <td data-label={t("changesets.col.updated")} className="cell-muted cell-nowrap">
                 <RelativeTime value={item.updatedAt} />

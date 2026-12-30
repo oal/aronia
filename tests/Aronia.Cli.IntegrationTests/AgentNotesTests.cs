@@ -44,7 +44,7 @@ public sealed partial class AgentNotesTests
         ["docs/spec/09-security.md"] = 204,
         ["docs/spec/10-platform.md"] = 156,
         ["docs/spec/11-dx-testing.md"] = 118,
-        ["docs/spec/13-admin.md"] = 298,
+        ["docs/spec/13-admin.md"] = 100,
         ["packages/admin/AGENTS.md"] = 18,
         ["packages/admin/DESIGN.md"] = 49,
         ["scripts/AGENTS.md"] = 17,

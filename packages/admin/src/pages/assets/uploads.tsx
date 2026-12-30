@@ -13,6 +13,7 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { describeProblem } from "../../api.js";
 import { useApp, useSite } from "../../app.js";
 import { createAssetEntry } from "../../components/assets.js";
+import { useLayerFor } from "../../components/WorkingIn.js";
 import { Icon } from "../../components/icons.js";
 import { Button, SelectField } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
@@ -75,6 +76,7 @@ export function useUploadQueue({
   const running = useRef(0);
   const live = useRef(true);
   // Each running upload's abort, and the files cancelled (so an answer that comes after makes no entry).
+  const layerFor = useLayerFor();
   const aborts = useRef(new Map<string, AbortController>());
   const cancelled = useRef(new Set<string>());
   // The uploaded files that wait for the person to say which site.
@@ -131,7 +133,7 @@ export function useUploadQueue({
           return;
         }
         update(key, { state: "creating", loaded: file.size });
-        const entry = await createAssetEntry(api, scope.model, blob, { target, changeset: scope.changeset });
+        const entry = await createAssetEntry(api, scope.model, blob, { target, changeset: await layerFor(scope.changeset, null) });
         const made = { id: entry.entry.id, type: target.type, title: entry.entry.sys.title ?? null };
         update(key, { state: "done", entry: made });
         if (live.current) setAnnouncement(t("assets.upload.done", { name: file.name }));
@@ -140,7 +142,7 @@ export function useUploadQueue({
         refuse(key, file.name, error);
       }
     },
-    [api, update, refuse, t],
+    [api, update, refuse, t, layerFor],
   );
 
   const pump = useCallback(() => {

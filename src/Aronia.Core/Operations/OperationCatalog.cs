@@ -107,6 +107,15 @@ public sealed class OperationCatalog
         return "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
     }
 
+    private static JsonObject EntryRefSchema(JsonNode? type) => new()
+    {
+        ["type"] = type,
+        ["description"] = "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+        ["pattern"] = "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+        ["examples"] = new JsonArray("0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb", "/docs/routes"),
+        ["x-aronia-reason"] = "badRef",
+    };
+
     /// <summary>Real schemas for the types that serialize through custom converters (which export as <c>true</c>).</summary>
     private static JsonNode DescribeCustomTypes(JsonSchemaExporterContext context, JsonNode schema)
     {
@@ -115,14 +124,12 @@ public sealed class OperationCatalog
         JsonNode? Type() => nullable ? new JsonArray("string", "null") : "string";
         if (type == typeof(Content.EntryRef) || type == typeof(Content.EntryRef?))
         {
-            return new JsonObject
-            {
-                ["type"] = Type(),
-                ["description"] = "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
-                ["pattern"] = "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
-                ["examples"] = new JsonArray("0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb", "/docs/routes"),
-                ["x-aronia-reason"] = "badRef",
-            };
+            return EntryRefSchema(Type());
+        }
+        // The exporter leaves out the items it has no schema for before they are described here.
+        if (context.TypeInfo.ElementType == typeof(Content.EntryRef) && schema is JsonObject list && !list.ContainsKey("items"))
+        {
+            list["items"] = EntryRefSchema("string");
         }
         if (type == typeof(DateTimeOffset) || type == typeof(DateTimeOffset?))
         {

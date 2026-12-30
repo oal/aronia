@@ -94,6 +94,20 @@ describe("fields opened over the page (M23)", () => {
     expect(of("aronia:focus").at(-1)).not.toHaveProperty("open");
   });
 
+  it("asks for nothing at the end of a drag over the region, and for the field on a press that hardly moves", () => {
+    const { figure } = page();
+    fields("double");
+    const down = (x: number) => figure.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: x, clientY: 30 }));
+    down(20);
+    expect(click(figure, { clientX: 90, clientY: 30 }).defaultPrevented).toBe(true);
+    expect(of("aronia:focus")).toEqual([]);
+    down(20);
+    click(figure, { clientX: 23, clientY: 30 });
+    // Chosen without a pointer (a screen reader): no press before it.
+    click(figure, { clientX: 90, clientY: 30 });
+    expect(of("aronia:focus")).toHaveLength(2);
+  });
+
   it("says where the open field's region is as it moves, and nothing while it stays", () => {
     const { figure } = page();
     const box = at(figure, 10, 20);
@@ -131,6 +145,24 @@ describe("fields opened over the page (M23)", () => {
     send({ type: "aronia:opened", ref: null });
     send({ type: "aronia:highlight", entry: "e1", path: "image" });
     expect(scrolled).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the region in view when the drawer took its height before the overlay heard what opened", () => {
+    const { figure } = page();
+    const scrolled = vi.fn();
+    figure.scrollIntoView = scrolled;
+    at(figure, 10, 20);
+    fields("double");
+    const height = vi.spyOn(window, "innerHeight", "get").mockReturnValue(844);
+    doubleClick(figure);
+    height.mockReturnValue(459);
+    window.dispatchEvent(new Event("resize"));
+    expect(scrolled).not.toHaveBeenCalled();
+    send({ type: "aronia:opened", ref: { entry: "e1", locale: "en", path: "image" } });
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    // Said again (after a load, say) at the same height: the page stays.
+    send({ type: "aronia:opened", ref: { entry: "e1", locale: "en", path: "image" } });
+    expect(scrolled).toHaveBeenCalledTimes(1);
   });
 
   it("follows the region the person clicked, of two with one address, and the nearest to it once the page rendered it anew", () => {
