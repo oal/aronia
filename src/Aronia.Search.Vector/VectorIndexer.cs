@@ -26,94 +26,104 @@ namespace Aronia.Search.Vector;
 /// minute. A failing provider fails the pass before the batch is acknowledged, so it is tried again on the next. Indexing
 /// is idempotent. The provider never gets <c>[PersonalData]</c> (<see cref="EmbeddedFields"/>).
 /// </summary>
-public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry registry, VectorStore store, VectorState state,
-    IEmbeddingGenerator<string, Embedding<float>> generator, VectorSearchOptions options, TimeProvider clock, ILogger<VectorIndexer> logger,
-    Hosting.EnvironmentState? environment = null, Hosting.SchemaFollower? follower = null)
+public sealed partial class VectorIndexer
 {
     /// <summary>The consumer's name in <c>consumers</c>.</summary>
     public const string Consumer = "search.vector";
 
     private const int EventBatch = 500;
     private const int DocumentPage = 100;
+    private readonly SchemaRegistry _registry;
+    private readonly VectorStore _store;
+    private readonly VectorState _state;
+    private readonly IEmbeddingGenerator<string, Embedding<float>> _generator;
+    private readonly VectorSearchOptions _options;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<VectorIndexer> _logger;
+    private readonly EventConsumerLoop _loop;
     private readonly Queue<DateTimeOffset> _requests = new();
-    private readonly byte[] _hashPrefix = Encoding.UTF8.GetBytes(options.Model + "\n" + DocumentText.Version + "\n");
+    private readonly byte[] _hashPrefix;
+
+    public VectorIndexer(IStorage storage, SchemaRegistry registry, VectorStore store, VectorState state,
+        IEmbeddingGenerator<string, Embedding<float>> generator, VectorSearchOptions options, TimeProvider clock, ILogger<VectorIndexer> logger,
+        Hosting.EnvironmentState? environment = null, Hosting.SchemaFollower? follower = null)
+    {
+        _registry = registry;
+        _store = store;
+        _state = state;
+        _generator = generator;
+        _options = options;
+        _clock = clock;
+        _logger = logger;
+        _hashPrefix = Encoding.UTF8.GetBytes(options.Model + "\n" + DocumentText.Version + "\n");
+        // Everything, the first build included, happens under the consumer's claim: two workers never build at once,
+        // so an older build can't overwrite chunks a fresher pass wrote.
+        _loop = new EventConsumerLoop(
+            storage,
+            Consumer,
+            EventBatch,
+            registry,
+            follow: follower is null ? null : follower.FollowAsync,
+            requireAppliedModel: true,
+            stopOnEmptyBatch: false,
+            // A restored database calls no provider until it is adopted (the search falls back to full text meanwhile).
+            canStart: async cancellationToken =>
+                state.Ready && (environment is null || await environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false)));
+    }
 
     /// <summary>Indexes what the log has after the consumer's cursor (building everything first when needed). Returns the events it processed.</summary>
-    public async Task<int> RunAsync(CancellationToken cancellationToken = default)
+    public Task<int> RunAsync(CancellationToken cancellationToken = default) =>
+        _loop.RunAsync(PrepareBatchAsync, ProcessBatchAsync, cancellationToken);
+
+    private async ValueTask<BatchPreparation<bool>> PrepareBatchAsync(IEventBatch batch, CancellationToken cancellationToken)
     {
-        // A restored database calls no provider until it is adopted (the search falls back to full text meanwhile).
-        if (registry.View is not { IsApplied: true, AcceptsWork: true } || !state.Ready || (environment is not null && !await environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false)))
+        var built = await _store.IsBuiltAsync(cancellationToken).ConfigureAwait(false);
+        var current = await _store.FieldsAsync(cancellationToken).ConfigureAwait(false) == EmbeddedFields.Of(_registry.View.StoredSchema);
+        return new BatchPreparation<bool>(!built || !current || batch.Events.Count > 0, built);
+    }
+
+    private async ValueTask<EventBatchResult> ProcessBatchAsync(IEventBatch batch, bool built, CancellationToken cancellationToken)
+    {
+        // What may no longer be in the index goes before the provider is asked for anything.
+        built &= !await AdoptAsync(cancellationToken).ConfigureAwait(false);
+        if (!built)
         {
-            return 0;
+            // The build reads every published document after the claimed events committed: they are covered.
+            await RebuildAsync(cancellationToken).ConfigureAwait(false);
         }
-        var processed = 0;
-        while (!cancellationToken.IsCancellationRequested && registry.AcceptsWork)
+        else if (batch.Events.Count == 0)
         {
-            // Everything, the first build included, happens under the consumer's claim: two workers never build at once,
-            // so an older build can't overwrite chunks a fresher pass wrote.
-            await using var batch = await storage.EventLog.ClaimAsync(Consumer, EventBatch, cancellationToken).ConfigureAwait(false);
-            if (batch is null)
+            return EventBatchResult.Stop;
+        }
+        else if (batch.Events.Any(e => e.Event.Type == EventTypes.SchemaApplied.Name || e.Event.Type == EventTypes.ContentReset.Name))
+        {
+            // A schema change reshapes documents; a reset (system.reset) deleted every entry, whose chunks the rebuild's
+            // sweep removes (their embeddings serve a reseeded document with the same text until then).
+            await RebuildAsync(cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            var ids = new HashSet<Guid>();
+            foreach (var logged in batch.Events)
             {
-                return processed;
-            }
-            var built = await store.IsBuiltAsync(cancellationToken).ConfigureAwait(false);
-            var current = await store.FieldsAsync(cancellationToken).ConfigureAwait(false) == EmbeddedFields.Of(registry.View.StoredSchema);
-            if ((!built || !current || batch.Events.Count > 0) && storage.IsShared && follower is not null)
-            {
-                // Another host may have applied a plan this one hasn't seen yet: what is indexed goes by the applied model.
-                await follower.FollowAsync(cancellationToken).ConfigureAwait(false);
-                if (!registry.AcceptsWork)
+                if (logged.Event.EntryId is { } id)
                 {
-                    return processed;
+                    ids.Add(id);
                 }
-            }
-            // What may no longer be in the index goes before the provider is asked for anything.
-            built &= !await AdoptAsync(cancellationToken).ConfigureAwait(false);
-            if (!built)
-            {
-                // The build reads every published document after the claimed events committed: they are covered.
-                await RebuildAsync(cancellationToken).ConfigureAwait(false);
-            }
-            else if (batch.Events.Count == 0)
-            {
-                return processed;
-            }
-            else if (batch.Events.Any(e => e.Event.Type == EventTypes.SchemaApplied.Name || e.Event.Type == EventTypes.ContentReset.Name))
-            {
-                // A schema change reshapes documents; a reset (system.reset) deleted every entry, whose chunks the rebuild's
-                // sweep removes (their embeddings serve a reseeded document with the same text until then).
-                await RebuildAsync(cancellationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                var ids = new HashSet<Guid>();
-                foreach (var logged in batch.Events)
+                foreach (var entry in EventPayloads.Items(logged.Event.Payload["entries"]).OfType<JsonObject>())
                 {
-                    if (logged.Event.EntryId is { } id)
+                    if (EventPayloads.Id(entry["entry"]) is { } named)
                     {
-                        ids.Add(id);
-                    }
-                    foreach (var entry in EventPayloads.Items(logged.Event.Payload["entries"]).OfType<JsonObject>())
-                    {
-                        if (EventPayloads.Id(entry["entry"]) is { } named)
-                        {
-                            ids.Add(named);
-                        }
+                        ids.Add(named);
                     }
                 }
-                foreach (var page in ids.Chunk(DocumentPage))
-                {
-                    await IndexAsync(page, await store.ReadPublishedAsync(page, null, 0, cancellationToken).ConfigureAwait(false), sweep: false, cancellationToken).ConfigureAwait(false);
-                }
             }
-            if (batch.Events.Count == 0)
+            foreach (var page in ids.Chunk(DocumentPage))
             {
-                return processed;
+                await IndexAsync(page, await _store.ReadPublishedAsync(page, null, 0, cancellationToken).ConfigureAwait(false), sweep: false, cancellationToken).ConfigureAwait(false);
             }
-            await batch.AcknowledgeAsync(batch.Events[^1].Cursor, cancellationToken).ConfigureAwait(false);
-            processed += batch.Events.Count;
         }
-        return processed;
+        return batch.Events.Count == 0 ? EventBatchResult.Stop : EventBatchResult.Acknowledge();
     }
 
     /// <summary>
@@ -124,11 +134,11 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
     public async Task RebuildAsync(CancellationToken cancellationToken = default)
     {
         await AdoptAsync(cancellationToken).ConfigureAwait(false);
-        LogRebuilding(logger, options.Model!);
+        LogRebuilding(_logger, _options.Model!);
         Guid? after = null;
         while (!cancellationToken.IsCancellationRequested)
         {
-            var rows = await store.ReadPublishedAsync(null, after, DocumentPage, cancellationToken).ConfigureAwait(false);
+            var rows = await _store.ReadPublishedAsync(null, after, DocumentPage, cancellationToken).ConfigureAwait(false);
             if (rows.Count == 0)
             {
                 break;
@@ -136,8 +146,8 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
             await IndexAsync([.. rows.Select(r => r.EntryId).Distinct()], rows, sweep: false, cancellationToken).ConfigureAwait(false);
             after = rows[^1].EntryId;
         }
-        await store.ReplaceAsync(state.ExtensionSchema, [], [], sweep: true, cancellationToken).ConfigureAwait(false);
-        await store.MarkBuiltAsync(clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+        await _store.ReplaceAsync(_state.ExtensionSchema, [], [], sweep: true, cancellationToken).ConfigureAwait(false);
+        await _store.MarkBuiltAsync(_clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -147,9 +157,9 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
     /// </summary>
     private async Task<bool> AdoptAsync(CancellationToken cancellationToken)
     {
-        var schema = registry.View.StoredSchema;
+        var schema = _registry.View.StoredSchema;
         var fields = EmbeddedFields.Of(schema);
-        var stored = await store.FieldsAsync(cancellationToken).ConfigureAwait(false);
+        var stored = await _store.FieldsAsync(cancellationToken).ConfigureAwait(false);
         if (stored == fields)
         {
             return false;
@@ -157,13 +167,13 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
         var outdated = EmbeddedFields.Outdated(stored, schema);
         // An index that only starts to remember its fields, with nothing in it that it shouldn't have, is as it should be.
         var rebuild = stored is not null || outdated.Count > 0;
-        await store.SetFieldsAsync(fields, outdated, rebuild, cancellationToken).ConfigureAwait(false);
+        await _store.SetFieldsAsync(fields, outdated, rebuild, cancellationToken).ConfigureAwait(false);
         return rebuild;
     }
 
     private async Task IndexAsync(IReadOnlyCollection<Guid> entries, IReadOnlyList<PublishedText> rows, bool sweep, CancellationToken cancellationToken)
     {
-        var schema = registry.View.StoredSchema;
+        var schema = _registry.View.StoredSchema;
         var fields = QueryEngine.SearchFields(schema, personal: false);
         var pending = new List<(PublishedText Row, int Chunk, string Text, byte[] Hash, string Hex)>();
         foreach (var row in rows)
@@ -171,28 +181,28 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
             using var parsed = JsonDocument.Parse(row.Document, SearchSections.Stored);
             var document = parsed.RootElement;
             var paragraphs = DocumentText.Paragraphs(document, EmbeddedFields.Title(schema.FindTypeOrAlias(row.Type), document), fields, row.Type);
-            var chunks = DocumentText.Chunks(paragraphs, options.ChunkCharacters, options.ChunkOverlap, options.MaxChunksPerDocument);
+            var chunks = DocumentText.Chunks(paragraphs, _options.ChunkCharacters, _options.ChunkOverlap, _options.MaxChunksPerDocument);
             for (var i = 0; i < chunks.Count; i++)
             {
                 var hash = Hash(chunks[i]);
                 pending.Add((row, i, chunks[i], hash, Convert.ToHexString(hash)));
             }
         }
-        var known = await store.EmbeddingsAsync([.. pending.DistinctBy(p => p.Hex).Select(p => p.Hash)], cancellationToken).ConfigureAwait(false);
+        var known = await _store.EmbeddingsAsync([.. pending.DistinctBy(p => p.Hex).Select(p => p.Hash)], cancellationToken).ConfigureAwait(false);
         var missing = pending.Where(p => !known.ContainsKey(p.Hex)).DistinctBy(p => p.Hex).ToList();
-        foreach (var batch in missing.Chunk(options.BatchSize))
+        foreach (var batch in missing.Chunk(_options.BatchSize))
         {
             await PaceAsync(cancellationToken).ConfigureAwait(false);
-            var embeddings = await generator.GenerateAsync(batch.Select(b => b.Text), new EmbeddingGenerationOptions { Dimensions = options.Dimensions }, cancellationToken)
+            var embeddings = await _generator.GenerateAsync(batch.Select(b => b.Text), new EmbeddingGenerationOptions { Dimensions = _options.Dimensions }, cancellationToken)
                 .ConfigureAwait(false);
             for (var i = 0; i < batch.Length; i++)
             {
-                known[batch[i].Hex] = Checked(embeddings[i].Vector.ToArray(), options.Dimensions!.Value);
+                known[batch[i].Hex] = Checked(embeddings[i].Vector.ToArray(), _options.Dimensions!.Value);
             }
         }
         var chunksToStore = pending.Select(p => new VectorChunk(p.Row.SiteId, p.Row.EntryId, p.Row.Locale, p.Chunk, p.Row.Type, p.Row.Visibility, p.Hash, known[p.Hex]))
             .ToList();
-        await store.ReplaceAsync(state.ExtensionSchema, entries, chunksToStore, sweep, cancellationToken).ConfigureAwait(false);
+        await _store.ReplaceAsync(_state.ExtensionSchema, entries, chunksToStore, sweep, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>A chunk's text hash: the model, the text rule's version and the text, so another model's or an earlier rule's embedding is never taken for this one's.</summary>
@@ -211,25 +221,25 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
     /// <summary>Waits until a request fits in the provider's budget (at most MaxRequestsPerMinute in any minute).</summary>
     private async Task PaceAsync(CancellationToken cancellationToken)
     {
-        if (options.MaxRequestsPerMinute <= 0)
+        if (_options.MaxRequestsPerMinute <= 0)
         {
             return;
         }
-        var now = clock.GetUtcNow();
+        var now = _clock.GetUtcNow();
         while (_requests.Count > 0 && _requests.Peek() <= now - TimeSpan.FromMinutes(1))
         {
             _requests.Dequeue();
         }
-        if (_requests.Count >= options.MaxRequestsPerMinute)
+        if (_requests.Count >= _options.MaxRequestsPerMinute)
         {
             var wait = _requests.Peek() + TimeSpan.FromMinutes(1) - now;
             if (wait > TimeSpan.Zero)
             {
-                await Task.Delay(wait, clock, cancellationToken).ConfigureAwait(false);
+                await Task.Delay(wait, _clock, cancellationToken).ConfigureAwait(false);
             }
             _requests.Dequeue();
         }
-        _requests.Enqueue(clock.GetUtcNow());
+        _requests.Enqueue(_clock.GetUtcNow());
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Building the vector index for {Model} from the published documents")]

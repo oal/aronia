@@ -25,6 +25,7 @@ internal static class McpCommand
                 GetEnvironmentVariable = context.GetEnvironmentVariable,
                 CreateHttpHandler = context.CreateHttpHandler,
                 HttpTimeout = context.HttpTimeout,
+                ConfirmationTimeout = context.ConfirmationTimeout,
                 Delay = context.Delay,
             };
             var output = new CliOutput(side, OutputFormat.Json);
