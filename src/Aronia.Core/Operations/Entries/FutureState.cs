@@ -891,7 +891,7 @@ internal sealed class FutureState
                     let redirectTarget = after.Type.IsRedirect && RedirectRules.TargetRequired(values)
                     from reference in ValueWalker.References(_ctx.Schema, part.Schema, values)
                     where reference.Required || (redirectTarget && RedirectRules.IsTargetReference(reference))
-                    select new ReferenceRow(id, part.Locale, version.Id, null, false, true, reference.Path, reference.Target, EntryWrites.Kind(reference.Kind), true)];
+                    select new ReferenceRow(id, part.Locale, version.Id, null, false, true, reference.Path, reference.Target, EntryWrites.Kind(reference.Kind), true) { Latest = true }];
         }
         return rows;
     }
