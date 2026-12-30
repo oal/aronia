@@ -313,9 +313,18 @@ public interface IContentStore
     /// What loading an entry reads (its row, parts, drafts in every layer, published and last published versions,
     /// placement and open changes), for many entries in a fixed number of statements: the preview overlay loads its
     /// entries with it. Missing ids are left out. With <paramref name="onlyKeys"/>, <c>Data</c> has only the values under those top-level keys
-    /// (<c>EntryLoader.SummaryInputsAsync</c>).
+    /// (<c>EntryLoader.SummaryInputsAsync</c>). With <paramref name="only"/>, the drafts are those of the layers one read looks at.
     /// </summary>
-    ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken, IReadOnlyCollection<string>? onlyKeys = null);
+    ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken, IReadOnlyCollection<string>? onlyKeys = null,
+        DraftsOf? only = null);
+
+    /// <summary>
+    /// How much stored JSON <see cref="GetEntryInputsAsync"/> reads of these entries for one layer (<see cref="DraftsOf"/>), in
+    /// stored characters: the shared drafts and those of <paramref name="changeset"/>, with their bases and conflict markers, and
+    /// each part's published version, or its last published one when it is not published now. One statement on each store.
+    /// Missing ids are left out.
+    /// </summary>
+    ValueTask<IReadOnlyDictionary<Guid, long>> GetEntrySizesAsync(IReadOnlyCollection<Guid> ids, Guid? changeset, CancellationToken cancellationToken);
 
     /// <summary>
     /// What publishing reads about the entries it writes (<see cref="PublishInputs"/>), in one round trip: checkpoints and
@@ -908,6 +917,9 @@ public interface IContentStore
     ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, IReadOnlyCollection<Guid>? whole,
         CancellationToken cancellationToken);
 
+    /// <summary>The size, in stored characters, of the document <see cref="GetReferencedAsync"/> finds for each id. Ids without one are left out.</summary>
+    ValueTask<IReadOnlyDictionary<Guid, long>> GetReferencedSizesAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
     /// <summary>
     /// For each of these values (scalars as JSON), the first live entry of a type, other than those in <paramref name="except"/>, that has it in a field in a
     /// site and locale (for <c>[Unique]</c>), or null. One statement, whose cost is the type's published documents there, however many values it asks for.
@@ -925,8 +937,13 @@ public interface IContentStore
     /// <summary>Replaces a version's rows in the reference index (after a schema action pruned values nested in it).</summary>
     ValueTask ReplaceVersionReferencesAsync(Guid versionId, IReadOnlyList<ReferenceRow> rows, CancellationToken cancellationToken);
 
-    /// <summary>Marks the rows of a part's published version (none when null) as the published ones, and no others.</summary>
-    ValueTask SetPublishedReferencesAsync(Guid entryId, string locale, Guid? versionId, CancellationToken cancellationToken);
+    /// <summary>
+    /// Marks the rows of a part's published version (none when null) as the published ones and the rows of its latest
+    /// published version as the latest ones, and no others. Rows of the version it leaves, and any other row of the part
+    /// left marked latest by an older replica, are unmarked.
+    /// </summary>
+    ValueTask SetPublishedReferencesAsync(Guid entryId, string locale, Guid? publishedVersionId, Guid latestVersionId, Guid? previousVersionId,
+        CancellationToken cancellationToken);
 
     /// <summary>The site each of these entries belongs to (null for a shared entry), in one statement; missing ids are left out.</summary>
     ValueTask<IReadOnlyDictionary<Guid, string?>> GetEntrySitesAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
@@ -963,7 +980,8 @@ public interface IContentStore
 
     /// <summary>
     /// A page of reference rows to an entry (<see cref="ReferencePageQuery.Incoming"/>) or from it, in key order after the
-    /// query's <c>After</c>: published rows, and unless published only, the shared drafts' and one changeset's rows; rows
+    /// query's <c>After</c>: published rows, and unless published only, the shared drafts' and one changeset's rows, and the
+    /// last published version's rows of an unpublished part for the fields its draft in the layer doesn't change; rows
     /// whose other entry is deleted are left out (the `reference_index_to_page` index walks the incoming order; the row's identity
     /// ends the key, so no two rows tie).
     /// </summary>

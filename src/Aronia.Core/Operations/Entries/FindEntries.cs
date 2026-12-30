@@ -4,21 +4,24 @@ using System.Text.Json.Serialization;
 using Aronia.Content;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
+using Aronia.Query;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
 
-[McpTool("find_entries", Assistant = true, Title = "Find entries", Description = "Find entries by type, site, a text in their title (drafts included), status (draft, published, changed, scheduled, deleted), locale, who last edited them (editedBy: me) or an asset's media type; newest first, or sorted by title or last edit. Returns summaries (id, title, status per locale, URL, last edit); read one with get_entry. Page with cursor = next.")]
+[McpTool("find_entries", Assistant = true, Title = "Find entries", Description = "Find entries by type, site, a text in their title (drafts included), status (draft, published, changed, scheduled, deleted), locale, who last edited them (editedBy: me) or an asset's media type; newest first, or sorted by title or last edit. Returns summaries (id, title, status per locale, URL, last edit); with select, each summary also carries its fields as get_entry returns them. Page with cursor = next.")]
 [Operation("entries.find", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "Find entries as the Authoring API sees them (drafts included): by type and site, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); read one with entries.get.")]
+    Summary = "Find entries as the Authoring API sees them (drafts included): by type and site, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.")]
 [HttpEndpoint("GET", "entries")]
 [OperationExample("Articles whose title mentions spring", """{ "type": ["article"], "q": "spring" }""")]
 [OperationExample("Everything in a site, 50 at a time", """{ "site": "main", "limit": 50 }""")]
-[OperationExample("As a changeset has them", """{ "type": ["article"], "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationExample("Articles as a changeset has them", """{ "type": ["article"], "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("What I edited, most recent first", """{ "editedBy": "me", "sort": "-updatedAt" }""")]
 [OperationExample("Published pages with unpublished changes in Norwegian, by title", """{ "status": "changed", "locale": "nb", "sort": "title" }""")]
 [OperationExample("Images", """{ "mediaType": "image/*" }""")]
-[OperationReasons(UsageReason.UnknownType, NotFoundReason.Site, NotFoundReason.Changeset, UsageReason.BadInput)]
+[OperationExample("Articles with their heading and summary", """{ "type": ["article"], "select": "heading,summary" }""")]
+[OperationReasons(UsageReason.UnknownType, NotFoundReason.Site, NotFoundReason.Changeset, UsageReason.BadInput, UsageReason.BadSelect)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record FindEntries : IOperation<EntryList>, IValidatableOperation
 {
@@ -73,8 +76,23 @@ public sealed record FindEntries : IOperation<EntryList>, IValidatableOperation
     /// <summary>The <c>next</c> of the previous page (with the same sort).</summary>
     public string? Cursor { get; init; }
 
+    /// <summary>
+    /// Top-level fields to return in each summary's <c>fields</c>, comma-separated, or <c>*</c> for all of them. The values
+    /// are what <c>entries.get</c> returns for the entry in the summary's locale and changeset. Nested selections,
+    /// type selections and reference expansion aren't supported here.
+    /// </summary>
+    [MaxLength(MaxSelectLength)]
+    public string? Select { get; init; }
+
+    /// <summary>The longest <see cref="Select"/> accepted.</summary>
+    public const int MaxSelectLength = 2000;
+
     public IEnumerable<ProblemError> Validate()
     {
+        if (Select is not null && (Deleted || Status == EntryFindStatuses.Deleted))
+        {
+            yield return new ProblemError("/select", "badInput", "select can't be used with deleted entries; entries.get doesn't read them either");
+        }
         if (Limit is < 1 or > 100)
         {
             yield return new ProblemError("/limit", "badInput", "'limit' must be between 1 and 100");
@@ -197,6 +215,20 @@ public sealed record EntrySummary(
 
     /// <summary>The problem that stopped the worker taking it down at its time, while the time stands; null when none.</summary>
     public JsonObject? PublishUntilFailed { get; init; }
+
+    /// <summary>
+    /// The entry's fields as <c>entries.get</c> returns them in the summary's locale and changeset, kept to what the
+    /// operation's <c>select</c> asks for. Only present when the operation asked for a selection.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonObject? Fields { get; init; }
+
+    /// <summary>
+    /// The selected <c>[PersonalData]</c> fields with a value that were left out of <see cref="Fields"/> for this
+    /// actor, as <c>entries.get</c> names them in its <c>withheld</c>; left out when none was.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Withheld { get; init; }
 }
 
 /// <summary>An asset's file: the blob's hash and name, and what the host read from it (media type, size, dimensions), and its focal point.</summary>
@@ -238,6 +270,12 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
         var sort = op.Sort?.TrimStart('-') ?? EntrySorts.CreatedAt;
         var descending = op.Sort is null || op.Sort.StartsWith('-');
         var deleted = op.Deleted || op.Status == EntryFindStatuses.Deleted;
+        if (op.Select is not null && deleted)
+        {
+            throw Fail.Usage(UsageReason.BadInput, "select can't be used with deleted entries; entries.get doesn't read them either.",
+                "Leave out 'select', or find entries that aren't deleted.", [new ProblemError("/select", "badInput", "select can't be used with deleted entries")]);
+        }
+        var selection = op.Select is null ? null : ParseSelect(ctx, op.Select, types);
         var pattern = op.Q is { Length: > 0 } q ? "%" + Escape(q) + "%" : null;
         var query = new EntryFindQuery(op.Changeset, limit + 1)
         {
@@ -263,6 +301,10 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             After = DecodeCursor(op.Cursor, sort, descending),
         };
         var rows = await ctx.Content.FindEntriesAsync(query, ct).ConfigureAwait(false);
+        if (selection is not null)
+        {
+            return await FindWithSelectAsync(ctx, rows, limit, sort, descending, op.Changeset, op.Locale, selection, ct).ConfigureAwait(false);
+        }
         var page = rows.Take(limit).ToList();
 
         // The page's entries and canonical routes in bulk (a few reads for the page, none per row).
@@ -296,6 +338,416 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
         }
         var next = rows.Count > limit ? EncodeCursor(sort, descending, page[^1]) : null;
         return new EntryList(items, next);
+    }
+
+    /// <summary>
+    /// The most JSON characters one page's selected fields may hold: 4 000 000, the room shared components have in one
+    /// value and a quarter of the Query API's 16 000 000-character answer limit, enough for a hundred ordinary entries and
+    /// small enough to keep a page's answer a few MB. The entry that passes it is the page's last.
+    /// </summary>
+    internal const int MaxFieldsJson = 4_000_000;
+
+    /// <summary>A row the selection reads, with its layer view (entries.get's) and the raw fields of its summary locale.</summary>
+    private sealed record SelectCandidate(EntryFindRow Row, LoadedEntry Shown, bool Shared, LoadedEntry Layer, string? Locale, JsonObject RawFields)
+    {
+        public ReferenceGroup Group(OperationContext ctx)
+        {
+            var readLocale = Locale ?? EntryLoader.DefaultLocale(ctx.Schema, Layer.Entry.SiteId);
+            return new ReferenceGroup(Layer.Entry.SiteId, readLocale);
+        }
+    }
+
+    /// <summary>The entries reference stubs resolve against: a site and the locale whose reading chain is read.</summary>
+    private readonly record struct ReferenceGroup(string? SiteId, string Locale);
+
+    /// <summary>
+    /// Parses <c>select</c> as the Query API's projection syntax, kept to a list of top-level field keys or <c>*</c>.
+    /// Nested selections, type selections, presets and reference expansion are refused; a key no asked type has is
+    /// <c>badSelect</c>, and a key only some have is absent from the others' <c>fields</c>.
+    /// </summary>
+    private static Selection ParseSelect(OperationContext ctx, string text, IReadOnlyList<string>? types)
+    {
+        var selection = SelectParser.Parse(text);
+        if (selection.Fragments.Count > 0)
+        {
+            throw BadSelect($"per-type selections like '...{selection.Fragments.Keys.First()}{{…}}' aren't supported here");
+        }
+        if (selection.Sys)
+        {
+            throw BadSelect("'sys' isn't supported here; a summary has its own system fields");
+        }
+        foreach (var (name, field) in selection.Fields)
+        {
+            if (field.Presets.Count > 0)
+            {
+                throw BadSelect($"image presets on '{name}' aren't supported here");
+            }
+            if (field.Expand is not null || field.Nested is not null)
+            {
+                throw BadSelect($"nested selections on '{name}', and expanding references, aren't supported here");
+            }
+        }
+        IReadOnlyList<ContentTypeSchema> asked = types is { Count: > 0 } keys
+            ? [.. keys.Select(key => ctx.Schema.FindTypeOrAlias(key)!)]
+            : [.. ctx.Schema.Types.Where(t => t.CanBeEntry)];
+        foreach (var name in selection.Fields.Keys)
+        {
+            if (!asked.Any(t => Selectable(t, name) is not null))
+            {
+                throw BadSelect($"none of the asked types has a field '{name}'");
+            }
+        }
+        return selection;
+    }
+
+    private static FieldSchema? Selectable(ContentTypeSchema type, string name) =>
+        type.FindByAlias(name) ?? type.Computed.FirstOrDefault(c => c.Key == name);
+
+    private static ProblemException BadSelect(string message) =>
+        Fail.Usage(UsageReason.BadSelect, $"The select can't be applied: {message}.",
+            "Select top-level field keys, comma-separated, or * for all fields.",
+            [new ProblemError("/select", "badSelect", message)]);
+
+    /// <summary>
+    /// The most stored JSON of entries one page with <c>select</c> loads: 4 000 000 characters, the answer's own
+    /// limit. A page loads the leading entries that fit it, always at least one, and ends there with its cursor.
+    /// </summary>
+    internal const int MaxLoadedJson = 4_000_000;
+
+    /// <summary>
+    /// Reads a page with <c>fields</c> in each summary, building the same view <c>entries.get</c> builds for each entry
+    /// (in its summary locale and the same changeset), all inputs and reference stubs read in bulk. The page loads only
+    /// the leading entries whose stored drafts and versions fit <see cref="MaxLoadedJson"/>; it ends early when its
+    /// selected fields pass <see cref="MaxFieldsJson"/> too, and its <c>next</c> continues after the last entry given;
+    /// at least one entry is always returned.
+    /// </summary>
+    private static async ValueTask<EntryList> FindWithSelectAsync(
+        OperationContext ctx, IReadOnlyList<EntryFindRow> rows, int limit, string sort, bool descending,
+        Guid? changeset, string? requestedLocale, Selection selection, CancellationToken ct)
+    {
+        var page = rows.Take(limit).ToList();
+        var sizes = await ctx.Content.GetEntrySizesAsync([.. page.Select(r => r.Id)], changeset, ct).ConfigureAwait(false);
+        var loadedRows = new List<EntryFindRow>();
+        long loading = 0;
+        foreach (var row in page)
+        {
+            var size = sizes.GetValueOrDefault(row.Id);
+            if (loadedRows.Count > 0 && loading + size > MaxLoadedJson)
+            {
+                break;
+            }
+            loadedRows.Add(row);
+            loading += size;
+        }
+        var ids = loadedRows.Select(r => r.Id).ToList();
+        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct, only: new DraftsOf(changeset)).ConfigureAwait(false);
+        var candidates = new List<SelectCandidate>();
+        foreach (var row in loadedRows)
+        {
+            if (!inputs.TryGetValue(row.Id, out var input))
+            {
+                continue;
+            }
+            var (shown, shared, layer) = LoadForSummaryWithLayer(ctx, input, changeset);
+            var locale = LocaleFor(ctx, shown, requestedLocale);
+            candidates.Add(new SelectCandidate(row, shown, shared, layer, locale, layer.CurrentFields(locale)));
+        }
+        if (candidates.Count == 0)
+        {
+            // Every loaded entry went away since the page was found; those the page had no room for come next.
+            return new EntryList([], loadedRows.Count < page.Count || rows.Count > limit ? EncodeCursor(sort, descending, loadedRows[^1]) : null);
+        }
+        var (references, fitting) = await PrefetchReferencesAsync(ctx, candidates, ct).ConfigureAwait(false);
+        var included = new List<(SelectCandidate Candidate, JsonObject Fields, IReadOnlyList<string>? Withheld)>();
+        long total = 0;
+        foreach (var candidate in candidates.Take(fitting))
+        {
+            var (built, withheld) = await EntryLoader.CompleteFieldsAsync(ctx, candidate.Layer, candidate.Locale, candidate.RawFields, null, references.LoaderFor(ctx, candidate.Group(ctx)), ct).ConfigureAwait(false);
+            var selectedKeys = SelectedKeys(candidate.Layer.Type, selection);
+            var fields = ProjectFields(built, selectedKeys);
+            var named = FilterWithheld(withheld, selectedKeys);
+            total += fields.ToJsonString().Length;
+            included.Add((candidate, fields, named));
+            if (total > MaxFieldsJson)
+            {
+                break;
+            }
+        }
+        var includedIds = included.Select(i => i.Candidate.Row.Id).ToList();
+        var routes = (await ctx.Content.GetCanonicalRoutesAsync(includedIds, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
+        var names = await ActorNames.LoadAsync(ctx, included.Select(i => i.Candidate.Row.LastEditBy.Id), ct).ConfigureAwait(false);
+        var leases = await EditLeases.LoadAsync(ctx, includedIds, ct).ConfigureAwait(false);
+        var items = new List<EntrySummary>();
+        foreach (var (candidate, fields, withheld) in included)
+        {
+            var row = candidate.Row;
+            items.Add(Summarize(ctx, candidate.Shown, candidate.Locale, routes[row.Id]) with
+            {
+                Layer = candidate.Shared ? SharedLayerName : null,
+                LastEdit = new EntryEdit(row.LastEditAt, names.View(row.LastEditBy)),
+                ScheduledAt = row.ScheduledAt,
+                Deleted = candidate.Layer.Entry.Lifecycle == "active" ? null : true,
+                Leases = [.. leases[row.Id]],
+                Fields = fields,
+                Withheld = withheld,
+            });
+        }
+        var endedEarly = included.Count < candidates.Count || loadedRows.Count < page.Count;
+        var lastRow = included.Count > 0 ? included[^1].Candidate.Row : loadedRows.Count > 0 ? loadedRows[^1] : null;
+        var next = endedEarly && lastRow is not null
+            ? EncodeCursor(sort, descending, lastRow)
+            : rows.Count > limit && page.Count > 0 ? EncodeCursor(sort, descending, page[^1]) : null;
+        return new EntryList(items, next);
+    }
+
+    /// <summary>What one entry may still prefetch: as many shared components (1 000) and as much JSON (4 000 000 characters) as ReferenceExpander allows.</summary>
+    private sealed class PrefetchRoom
+    {
+        public int Components { get; private set; } = ReferenceExpander.MaxShared;
+
+        public long Size { get; private set; } = ReferenceExpander.MaxSharedSize;
+
+        public bool Take() => Components-- > 0;
+
+        public void Brought(int size)
+        {
+            Size -= size;
+            if (Size <= 0)
+            {
+                Components = 0;
+            }
+        }
+    }
+
+    /// <summary>A value scanned for references to prefetch, with the room of the entry it belongs to.</summary>
+    private sealed record PrefetchTarget(int Entry, PrefetchRoom Room, ReferenceGroup Group, IFieldSet Set, JsonObject Values);
+
+    /// <summary>
+    /// Loads every reference stub a page of entries with selected fields needs, one storage read per reference group
+    /// and shared-component level, never one per entry. Each entry's shared components are prefetched within the
+    /// expander's own limits (<see cref="ReferenceExpander.MaxShared"/>, <see cref="ReferenceExpander.MaxSharedSize"/>);
+    /// anything past them is left to the fallback loader, which reads it as entries.get reads it. The page's shared
+    /// components together stay within <see cref="MaxLoadedJson"/>, by sizes read before them: <c>Fitting</c> is how many
+    /// leading entries there was room for, at least one.
+    /// </summary>
+    private static async ValueTask<(FindReferenceCache Cache, int Fitting)> PrefetchReferencesAsync(OperationContext ctx, IReadOnlyList<SelectCandidate> candidates, CancellationToken ct)
+    {
+        var cache = new FindReferenceCache();
+        var pending = new List<PrefetchTarget>();
+        var fitting = candidates.Count;
+        long loading = 0;
+        foreach (var (i, candidate) in candidates.Index())
+        {
+            pending.Add(new PrefetchTarget(i, new PrefetchRoom(), candidate.Group(ctx), candidate.Layer.Type, candidate.RawFields));
+        }
+        for (var round = 0; round <= ReferenceExpander.MaxDepth && pending.Count > 0; round++)
+        {
+            var scans = new List<(PrefetchTarget Target, List<(Guid Id, bool Whole)> Occurrences)>();
+            var leftForRound = new Dictionary<PrefetchRoom, int>();
+            foreach (var target in pending)
+            {
+                leftForRound.TryAdd(target.Room, round >= ReferenceExpander.MaxDepth ? 0 : target.Room.Components);
+            }
+            foreach (var target in pending)
+            {
+                var left = leftForRound[target.Room];
+                var occurrences = new List<(Guid Id, bool Whole)>();
+                foreach (var occurrence in ReferenceExpander.Unexpanded(ctx.Schema, target.Set, target.Values, null, null, left))
+                {
+                    occurrences.Add(occurrence);
+                    if (occurrence.Whole)
+                    {
+                        left--;
+                    }
+                }
+                leftForRound[target.Room] = Math.Max(0, left);
+                scans.Add((target, occurrences));
+            }
+            // The round's shared components in the entries' order, until one doesn't fit: the page ends before its entry.
+            var sizes = new Dictionary<ReferenceGroup, IReadOnlyDictionary<Guid, long>>();
+            foreach (var shared in scans.GroupBy(s => s.Target.Group))
+            {
+                var missing = shared.SelectMany(s => s.Occurrences).Where(o => o.Whole && cache.Needs(shared.Key, o.Id, whole: true)).Select(o => o.Id).Distinct().ToList();
+                if (missing.Count > 0)
+                {
+                    sizes[shared.Key] = await ctx.Content.GetReferencedSizesAsync(shared.Key.SiteId, ctx.Schema.ReadingChain(shared.Key.SiteId, shared.Key.Locale), missing, ct).ConfigureAwait(false);
+                }
+            }
+            var counted = new HashSet<(ReferenceGroup, Guid)>();
+            foreach (var (target, occurrences) in scans)
+            {
+                long added = 0;
+                foreach (var (id, whole) in occurrences)
+                {
+                    if (whole && sizes.TryGetValue(target.Group, out var known) && known.TryGetValue(id, out var size) && counted.Add((target.Group, id)))
+                    {
+                        added += size;
+                    }
+                }
+                if (added > 0 && loading + added > MaxLoadedJson && target.Entry > 0)
+                {
+                    fitting = target.Entry;
+                    break;
+                }
+                loading += added;
+            }
+            scans.RemoveAll(s => s.Target.Entry >= fitting);
+            foreach (var wanted in scans.GroupBy(s => s.Target.Group))
+            {
+                var group = wanted.Key;
+                var missing = wanted.SelectMany(s => s.Occurrences).Where(o => cache.Needs(group, o.Id, o.Whole)).ToList();
+                var asked = missing.Select(o => o.Id).Distinct().ToList();
+                var missingWhole = missing.Where(o => o.Whole).Select(o => o.Id).Distinct().ToList();
+                if (asked.Count == 0)
+                {
+                    continue;
+                }
+                var rows = await ctx.Content.GetReferencedAsync(group.SiteId, ctx.Schema.ReadingChain(group.SiteId, group.Locale), asked, missingWhole, ct).ConfigureAwait(false);
+                cache.Merge(group, EntryLoader.ReferencedForReader(ctx, rows), asked, missingWhole);
+            }
+            var next = new List<PrefetchTarget>();
+            foreach (var (target, occurrences) in scans)
+            {
+                foreach (var (id, whole) in occurrences)
+                {
+                    if (!whole || !target.Room.Take())
+                    {
+                        continue;
+                    }
+                    if (cache.TryGet(target.Group, id, out var entry))
+                    {
+                        target.Room.Brought(entry.Size);
+                        if (entry.Fields is not null && ctx.Schema.FindTypeOrAlias(entry.Type) is { } type)
+                        {
+                            next.Add(new PrefetchTarget(target.Entry, target.Room, target.Group, type, type.Upgrade(entry.Fields)));
+                        }
+                    }
+                }
+            }
+            pending = next;
+        }
+        return (cache, fitting);
+    }
+
+    /// <summary>What reference stubs were read for a page, by reference group and id; a fallback read fills a gap the prefetch left.</summary>
+    private sealed class FindReferenceCache
+    {
+        private readonly Dictionary<ReferenceGroup, Dictionary<Guid, ReferencedEntry>> _known = [];
+        private readonly Dictionary<ReferenceGroup, HashSet<Guid>> _asked = [];
+        private readonly Dictionary<ReferenceGroup, HashSet<Guid>> _whole = [];
+
+        public bool Needs(ReferenceGroup group, Guid id, bool whole) =>
+            !_asked.TryGetValue(group, out var asked) || !asked.Contains(id)
+            || (whole && !(_whole.TryGetValue(group, out var wholeIds) && wholeIds.Contains(id)));
+
+        public void Merge(ReferenceGroup group, IReadOnlyDictionary<Guid, ReferencedEntry> entries, IEnumerable<Guid> asked, IEnumerable<Guid> whole)
+        {
+            if (!_known.TryGetValue(group, out var known))
+            {
+                _known[group] = known = [];
+            }
+            foreach (var (id, entry) in entries)
+            {
+                known[id] = entry;
+            }
+            if (!_asked.TryGetValue(group, out var askedIds))
+            {
+                _asked[group] = askedIds = [];
+            }
+            askedIds.UnionWith(asked);
+            if (!_whole.TryGetValue(group, out var wholeIds))
+            {
+                _whole[group] = wholeIds = [];
+            }
+            wholeIds.UnionWith(whole);
+        }
+
+        public bool TryGet(ReferenceGroup group, Guid id, out ReferencedEntry entry)
+        {
+            if (_known.TryGetValue(group, out var known) && known.TryGetValue(id, out var found))
+            {
+                entry = found;
+                return true;
+            }
+            entry = null!;
+            return false;
+        }
+
+        public ReferenceExpander.Loader LoaderFor(OperationContext ctx, ReferenceGroup group) =>
+            async (ids, whole, ct) =>
+            {
+                var missing = ids.Where(id => Needs(group, id, whole.Contains(id))).ToList();
+                if (missing.Count > 0)
+                {
+                    var wholeMissing = missing.Where(whole.Contains).ToList();
+                    var rows = await ctx.Content.GetReferencedAsync(group.SiteId, ctx.Schema.ReadingChain(group.SiteId, group.Locale), missing, wholeMissing, ct).ConfigureAwait(false);
+                    Merge(group, EntryLoader.ReferencedForReader(ctx, rows), missing, wholeMissing);
+                }
+                var result = new Dictionary<Guid, ReferencedEntry>();
+                foreach (var id in ids)
+                {
+                    if (TryGet(group, id, out var entry))
+                    {
+                        result[id] = entry;
+                    }
+                }
+                return result;
+            };
+    }
+
+    /// <summary>The canonical keys a selection asks for of <paramref name="type"/>; null for every field (<c>*</c>).</summary>
+    private static HashSet<string>? SelectedKeys(ContentTypeSchema type, Selection selection)
+    {
+        if (selection.IncludesAll)
+        {
+            return null;
+        }
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var name in selection.Fields.Keys)
+        {
+            if (type.FindByAlias(name) is { } field)
+            {
+                keys.Add(field.Key);
+            }
+            else if (type.Computed.FirstOrDefault(c => c.Key == name) is { } computed)
+            {
+                keys.Add(computed.Key);
+            }
+        }
+        return keys;
+    }
+
+    /// <summary>Keeps the selected top-level fields of a type's view, in the order entries.get gives them.</summary>
+    private static JsonObject ProjectFields(JsonObject fields, HashSet<string>? keys)
+    {
+        if (keys is null)
+        {
+            return fields;
+        }
+        var result = new JsonObject();
+        foreach (var (key, value) in fields)
+        {
+            if (keys.Contains(key))
+            {
+                result[key] = value?.DeepClone();
+            }
+        }
+        return result;
+    }
+
+    /// <summary>The withheld field names that the selection asked for; null when none was.</summary>
+    private static IReadOnlyList<string>? FilterWithheld(IReadOnlyList<string>? withheld, HashSet<string>? selectedKeys)
+    {
+        if (withheld is null)
+        {
+            return null;
+        }
+        if (selectedKeys is null)
+        {
+            return withheld.Count == 0 ? null : withheld;
+        }
+        var kept = withheld.Where(selectedKeys.Contains).ToList();
+        return kept.Count == 0 ? null : kept;
     }
 
     /// <summary>The <see cref="EntrySummary.Layer"/> of a summary read from the shared draft in a changeset's view.</summary>

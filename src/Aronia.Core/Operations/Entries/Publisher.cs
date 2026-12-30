@@ -1381,7 +1381,7 @@ internal static class Publisher
             await ctx.Content.UpdatePartAsync(row, ct).ConfigureAwait(false);
             await ctx.Content.InsertVersionReferencesAsync(
                 EntryWrites.VersionReferences(ctx.Schema, publishedPart.Schema, entry.Id, publishedPart.Locale, version.Id, version.Data), ct).ConfigureAwait(false);
-            await ctx.Content.SetPublishedReferencesAsync(entry.Id, publishedPart.Locale, version.Id, ct).ConfigureAwait(false);
+            await ctx.Content.SetPublishedReferencesAsync(entry.Id, publishedPart.Locale, version.Id, version.Id, beforePart.Base?.Id, ct).ConfigureAwait(false);
             after = after.WithPart(publishedPart with { Part = row, Published = version });
 
             var changed = publishedChanged;
@@ -1697,7 +1697,7 @@ internal static class Publisher
             PublishUntil = null, PublishUntilFailure = null, PublishUntilRetryAt = null, PublishUntilAttempts = 0,
         };
         await ctx.Content.UpdatePartAsync(row, ct).ConfigureAwait(false);
-        await ctx.Content.SetPublishedReferencesAsync(entryId, part.Locale, null, ct).ConfigureAwait(false);
+        await ctx.Content.SetPublishedReferencesAsync(entryId, part.Locale, null, part.Published!.Id, part.Published.Id, ct).ConfigureAwait(false);
         if (!drafts.Any(d => d.Locale == part.Locale && d.ChangesetId is null))
         {
             await ctx.Content.SaveDraftAsync(new DraftRow(entryId, part.Locale, null, row.Revision, (JsonObject)part.Published!.Data.DeepClone(),

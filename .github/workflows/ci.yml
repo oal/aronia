@@ -1,37 +1,61 @@
 name: CI
+run-name: ${{ github.event_name == 'schedule' && 'Nightly' || format('By hand, {0}', inputs.jobs || 'all jobs') }}
 
-# Manual only for now (Actions minutes are limited): run it from the Actions tab or with `gh workflow run CI`.
-# To run on every change again, add back:
-#   push:
-#     branches: [main]
-#   pull_request:
+# Nightly on main: every step of scripts/gate.sh --nightly, in jobs side by side (NIGHTLY_JOBS in scripts/gate-lib.mjs), but
+# those that hold something to a time (NOT_ON_ACTIONS). By hand on any branch: gh workflow run CI --ref <branch>
 on:
+  schedule:
+    - cron: "30 1 * * *"
   workflow_dispatch:
+    inputs:
+      jobs:
+        description: "Jobs to run, separated by commas (empty: all)"
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ inputs.jobs }}
   cancel-in-progress: true
 
-env:
-  DOTNET_NOLOGO: "true"
-  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
-  # MSBuild reads environment variables as properties: locked restores, deterministic builds, and a build error
-  # (ARONIA) when a committed aronia.schema.json is stale.
-  ContinuousIntegrationBuild: "true"
-  MSBUILDDISABLENODEREUSE: "1"
-  DOTNET_CLI_USE_MSBUILD_SERVER: "0"
-
 jobs:
-  build-and-test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+  jobs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - id: list
+        env:
+          JOBS: ${{ inputs.jobs }}
+        run: |
+          node --input-type=module -e '
+            import { NIGHTLY_JOBS } from "./scripts/gate-lib.mjs";
+            const asked = (process.env.JOBS || "").split(",").map((j) => j.trim()).filter(Boolean);
+            for (const job of asked) if (!Object.hasOwn(NIGHTLY_JOBS, job)) throw new Error(`no job ${job}`);
+            const include = Object.entries(NIGHTLY_JOBS).filter(([job]) => !asked.length || asked.includes(job))
+              .map(([job, steps]) => ({ job, steps: steps.join(",") }));
+            console.log(`matrix=${JSON.stringify({ include })}`);
+          ' >> "$GITHUB_OUTPUT"
+
+  nightly:
+    needs: jobs
+    name: ${{ matrix.job }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.jobs.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the upgrade script builds an older release
 
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
@@ -41,178 +65,35 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 26
-          cache: pnpm
+          node-version: 26 # no pnpm cache: the gate drops PNPM_HOME, so pnpm's store is not where the action looks, and it fails the job
 
-      - name: Gate script tests
-        run: node --test scripts/gate.test.mjs scripts/coverage.test.mjs
-
-      - name: Restore (locked)
-        run: dotnet restore Aronia.slnx --locked-mode
-
-      - name: Build (zero warnings, stale-manifest check)
-        run: dotnet build Aronia.slnx --no-restore
-
-      - name: Test (Testcontainers uses the runner's Docker)
-        run: dotnet test Aronia.slnx --no-build
-
-      - name: OpenAPI is current (regenerated from the catalog, then diffed)
-        run: |
-          ARONIA_UPDATE_SNAPSHOTS=1 dotnet test tests/Aronia.IntegrationTests --no-build --filter "FullyQualifiedName~OpenApiTests.The_committed_openapi_document_is_current|FullyQualifiedName~OpenApiTests.The_committed_query_api_document_is_current"
-          git diff --exit-code -- docs/openapi/
-
-      - name: CLI reference and the sample's skill are current (regenerated, then diffed)
-        run: |
-          ARONIA_UPDATE_SNAPSHOTS=1 dotnet test tests/Aronia.Cli.IntegrationTests --no-build --filter "FullyQualifiedName~DocsTests.The_CLI_reference_is_current|FullyQualifiedName~DocsTests.The_samples_skill_is_current"
-          git diff --exit-code -- docs/reference/ samples/.claude/
-
-      - name: The CLI publishes as native AOT without warnings (its own lock file, locked)
-        run: dotnet publish src/Aronia.Cli -c Release -r linux-x64 -p:PublishAot=true -warnaserror
-
-      - name: Generated TS types are current
-        working-directory: samples
-        run: dotnet run --no-build --project ../src/Aronia.Cli -- codegen --check --text
-
-      - name: Install npm packages
-        run: pnpm install --frozen-lockfile
-
-      - name: Build npm packages and the sample front end
-        run: pnpm build
-
-      - name: Test npm packages and the sample front end
-        run: pnpm test
-
-      - name: Build the admin's Storybook (its stories are rendered with axe in pnpm test)
-        run: pnpm --filter @aronia-cms/admin build-storybook
-
-      - name: Capture the admin demonstration's docs screenshots (a pin whose selector finds nothing fails here, not at release)
+      - name: Gate
+        timeout-minutes: 160 # under the job's, so that a step that hangs fails and its logs are kept
         env:
-          ARONIA_ADMIN_DEMO_SHOTS_PLAYWRIGHT: ${{ runner.temp }}/playwright
-        run: |
-          pnpm --filter @aronia-cms/admin build:demo
-          scripts/admin-demo-shots.sh
+          STEPS: ${{ matrix.steps }}
+          # The runner has 4 CPUs and 16 GB.
+          ARONIA_GATE_SLOTS: "1"
+          ARONIA_GATE_MIN_MEMORY_GB: "4"
+        run: scripts/gate.sh --nightly --only "$STEPS"
 
-      - name: M1 end to end
-        run: scripts/e2e-m1.sh
+      - name: Summary
+        if: always()
+        run: cat artifacts/gate/*/summary.md >> "$GITHUB_STEP_SUMMARY" || true
 
-      - name: M7 end to end (Claude signs in over OAuth, edits through the remote MCP server, the user publishes)
-        run: scripts/e2e-mcp.sh
-
-      - name: M8-C end to end (the review UI in headless Chromium with a virtual passkey; Playwright cached under the runner's temp)
-        env:
-          ARONIA_E2E_ADMIN_PLAYWRIGHT: ${{ runner.temp }}/playwright
-        run: scripts/e2e-admin.sh
-
-      - name: M10-B end to end (sync pull with scrub, conflicts and blob fall-through, restored mode and adopt, sync push awaiting approval)
-        run: scripts/e2e-sync.sh
-
-      - name: M10-C1 end to end (@aronia-cms/testing; the sample front end's Playwright suite, two workers, Chromium cached under the runner's temp)
-        env:
-          ARONIA_E2E_TESTING_PLAYWRIGHT: ${{ runner.temp }}/playwright
-        run: scripts/e2e-testing.sh
-
-      - name: M19-B end to end (the sample site in Razor compared with the TanStack Start one, the admin's preview pane on it, a site-only host beside it; Playwright cached under the runner's temp)
-        env:
-          ARONIA_E2E_RAZOR_PLAYWRIGHT: ${{ runner.temp }}/playwright
-        run: scripts/e2e-razor.sh
-
-      - name: M10-C2 CLI distribution (the native linux-x64 binary archived with its checksum, npx aronia-cms from packed tarballs, the Homebrew and winget manifests)
-        run: scripts/e2e-cli-dist.sh
-
-      - name: Aspire CLI (into a tool path, for aspire run in the template E2E)
-        run: dotnet tool install Aspire.Cli --version 13.6.5 --tool-path "$RUNNER_TEMP/aspire"
-
-      - name: M6 end to end (dotnet new aronia from packed packages, aspire run, preview, revalidation, aronia dev; the Astro and Razor starters, and the blog with each front end)
-        env:
-          ARONIA_E2E_ASPIRE: ${{ runner.temp }}/aspire/aspire
-          ASPIRE_CLI_TELEMETRY_OPTOUT: "true"
-        run: scripts/e2e-template.sh
-
-      - name: EF Core beside Aronia end to end (the packed bridge in an app from dotnet new aronia, dotnet ef, content changing under it)
-        run: scripts/e2e-efcore.sh
-
-      - name: Native AOT end to end (the sample host published without warnings, its APIs, OAuth and MCP, passkeys and the admin; Playwright cached under the runner's temp)
-        env:
-          ARONIA_E2E_ADMIN_PLAYWRIGHT: ${{ runner.temp }}/playwright
-        run: scripts/e2e-aot.sh
-
-      - name: Upload E2E logs
+      - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: e2e-logs
+          name: logs-${{ matrix.job }}
           path: |
-            artifacts/e2e-m1/
-            artifacts/e2e-mcp/*.log
-            artifacts/e2e-admin/*.log
-            artifacts/e2e-admin/shots/
-            artifacts/e2e-sync/*.log
-            artifacts/e2e-testing/*.log
-            artifacts/e2e-razor/*.log
-            artifacts/e2e-razor/shots/
-            artifacts/e2e-template/*.log
-            artifacts/e2e-cli-dist/*.log
-            artifacts/e2e-efcore/*.log
-            artifacts/e2e-aot/*.log
-            artifacts/e2e-template/*.json
-          if-no-files-found: ignore
-
-  # The same suites on the other storage, beside the job above and not in its time.
-  sqlite:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
-        with:
-          global-json-file: global.json
-
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0; the pnpm version comes from packageManager in package.json
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 26
-          cache: pnpm
-
-      - name: Restore (locked)
-        run: dotnet restore Aronia.slnx --locked-mode
-
-      - name: Build (zero warnings, stale-manifest check)
-        run: dotnet build Aronia.slnx --no-restore
-
-      - name: Test on SQLite storage (no container; the suites that take a storage, the unit tests run above)
-        env:
-          ARONIA_TEST_STORAGE: sqlite
-        run: |
-          for suite in IntegrationTests PropertyTests Razor.Tests Cli.IntegrationTests; do
-            dotnet test "tests/Aronia.$suite" --no-build
-          done
-
-      - name: SQLite storage end to end (the sample host in Production on a file, backup, a kill, a restore, a move to Postgres and back)
-        run: scripts/e2e-sqlite.sh
-
-      - name: The template on SQLite (dotnet new aronia --frontend razor --storage sqlite, with no container)
-        env:
-          ARONIA_E2E_STORAGE: sqlite
-          ARONIA_E2E_TPL_ONLY: razor
-        run: scripts/e2e-template.sh
-
-      - name: EF Core beside Aronia on SQLite (an app with a file of its own, dotnet ef, content changing under it, with no container)
-        env:
-          ARONIA_E2E_STORAGE: sqlite
-        run: scripts/e2e-efcore.sh
-
-      - name: Upload E2E logs
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: e2e-logs-sqlite
-          path: |
-            artifacts/e2e-sqlite/*.log
-            artifacts/e2e-template/*.log
-            artifacts/e2e-efcore-sqlite/*.log
-            artifacts/e2e-template/*.json
+            artifacts/gate/
+            !artifacts/gate/tools/
+            artifacts/e2e-*/**/*.log
+            artifacts/e2e-*/**/shots/
+            artifacts/e2e-template*/**/*.json
+            !artifacts/**/node_modules/
+            !artifacts/**/nuget-packages/
+            artifacts/stress/**/*.log
+            artifacts/upgrade/*/*.log
+            artifacts/upgrade/*/summary.md
           if-no-files-found: ignore
