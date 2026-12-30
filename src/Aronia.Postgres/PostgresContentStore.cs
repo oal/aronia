@@ -846,15 +846,18 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         return result;
     }
 
-    private const string ReferenceColumns = "from_entry_id, from_locale, from_version_id, from_changeset_id, draft, published, field_path, to_entry_id, kind, required";
+    private const string ReferenceColumns = "from_entry_id, from_locale, from_version_id, from_changeset_id, draft, published, field_path, to_entry_id, kind, required, latest";
 
     /// <summary>The columns with the referring entry's type after them (<see cref="MapTypedReference"/>).</summary>
     private const string TypedReferenceColumns = ReferenceColumns + ", (SELECT t.type FROM entries t WHERE t.id = from_entry_id)";
 
     private static ReferenceRow MapReference(NpgsqlDataReader r) =>
-        new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetUuid(3), r.GetBoolean(4), r.GetBoolean(5), r.GetString(6), r.GetGuid(7), r.GetString(8), r.GetBoolean(9));
+        new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetUuid(3), r.GetBoolean(4), r.GetBoolean(5), r.GetString(6), r.GetGuid(7), r.GetString(8), r.GetBoolean(9))
+        {
+            Latest = r.GetBoolean(10),
+        };
 
-    private static ReferenceRow MapTypedReference(NpgsqlDataReader r) => MapReference(r) with { FromType = r.GetString(10) };
+    private static ReferenceRow MapTypedReference(NpgsqlDataReader r) => MapReference(r) with { FromType = r.GetString(11) };
 
     public async ValueTask ReplaceDraftReferencesAsync(Guid entryId, string locale, Guid? changesetId, IReadOnlyList<ReferenceRow> rows, CancellationToken ct)
     {
@@ -881,21 +884,23 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         await WriteAsync(
             $"""
             INSERT INTO reference_index ({ReferenceColumns})
-            SELECT * FROM unnest($1::uuid[], $2::text[], $3::uuid[], $4::uuid[], $5::boolean[], $6::boolean[], $7::text[], $8::uuid[], $9::text[], $10::boolean[])
+            SELECT * FROM unnest($1::uuid[], $2::text[], $3::uuid[], $4::uuid[], $5::boolean[], $6::boolean[], $7::text[], $8::uuid[], $9::text[], $10::boolean[], $11::boolean[])
             """,
             ct,
             Sql.UuidArray(rows.Select(r => r.FromEntryId)), Sql.TextArray(rows.Select(r => r.FromLocale)),
             Sql.NullableUuidArray(rows.Select(r => r.FromVersionId)), Sql.NullableUuidArray(rows.Select(r => r.FromChangesetId)),
             Sql.BoolArray(rows.Select(r => r.Draft)), Sql.BoolArray(rows.Select(r => r.Published)),
             Sql.TextArray(rows.Select(r => r.FieldPath)), Sql.UuidArray(rows.Select(r => r.ToEntryId)),
-            Sql.TextArray(rows.Select(r => r.Kind)), Sql.BoolArray(rows.Select(r => r.Required))).ConfigureAwait(false);
+            Sql.TextArray(rows.Select(r => r.Kind)), Sql.BoolArray(rows.Select(r => r.Required)), Sql.BoolArray(rows.Select(r => r.Latest))).ConfigureAwait(false);
     }
 
-    public async ValueTask SetPublishedReferencesAsync(Guid entryId, string locale, Guid? versionId, CancellationToken ct) =>
+    public async ValueTask SetPublishedReferencesAsync(Guid entryId, string locale, Guid? publishedVersionId, Guid latestVersionId, Guid? previousVersionId,
+        CancellationToken ct) =>
         await WriteAsync(
-            "UPDATE reference_index SET published = (from_version_id IS NOT DISTINCT FROM $3) " +
-            "WHERE NOT draft AND from_entry_id = $1 AND from_locale = $2 AND (published OR from_version_id = $3)",
-            ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(versionId)).ConfigureAwait(false);
+            "UPDATE reference_index SET published = (from_version_id IS NOT DISTINCT FROM $3), latest = (from_version_id IS NOT DISTINCT FROM $4) " +
+            "WHERE NOT draft AND from_entry_id = $1 AND from_locale = $2 " +
+            "AND (published OR latest OR from_version_id = $3 OR from_version_id = $4 OR from_version_id = $5)",
+            ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(publishedVersionId), Sql.Uuid(latestVersionId), Sql.Uuid(previousVersionId)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesToAsync(Guid entryId, bool publishedOnly, CancellationToken ct) =>
         await ListAsync(
@@ -967,24 +972,57 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
 
     public async ValueTask<IReadOnlyList<ReferencePageRow>> GetReferencePageAsync(ReferencePageQuery query, CancellationToken ct)
     {
+        var (sql, parameters) = ReferencePageSql(query);
+        return await ListAsync(sql, r => new ReferencePageRow(MapTypedReference(r), r.GetInt64(12)), ct, parameters).ConfigureAwait(false);
+    }
+
+    internal static (string Sql, NpgsqlParameter[] Parameters) ReferencePageSql(ReferencePageQuery query)
+    {
         // The incoming order is the `reference_index_to_page` index (to_entry_id, then this key); outgoing rows are one entry's, sorted
         // here. The row's identity ends the key: rows can agree on everything else.
         var (self, other) = query.Incoming ? ("to_entry_id", "from_entry_id") : ("from_entry_id", "to_entry_id");
         const string Layer = "coalesce(ri.from_changeset_id, '00000000-0000-0000-0000-000000000000'::uuid)";
         var key = $"ri.{other}, ri.from_locale COLLATE \"C\", ri.draft, {Layer}, ri.field_path COLLATE \"C\", ri.id";
         var after = query.After;
-        return await ListAsync(
+        var mapClause = query.FieldKeys is { Count: > 0 }
+            ? """
+              OR EXISTS (SELECT 1 FROM unnest($11::text[], $12::text[], $13::text[]) AS m(t, k, v)
+                          WHERE m.t = (SELECT et.type FROM entries et WHERE et.id = ri.from_entry_id)
+                            AND m.k = f
+                            AND (ri.field_path = m.v OR left(ri.field_path, length(m.v) + 1) IN (m.v || '.', m.v || '[')))
+              """
+            : "";
+        var mapParameters = query.FieldKeys is { Count: > 0 } fieldKeys
+            ? new[]
+            {
+                Sql.TextArray(fieldKeys.Select(m => m.Type)), Sql.TextArray(fieldKeys.Select(m => m.Key)), Sql.TextArray(fieldKeys.Select(m => m.VersionKey)),
+            }
+            : [];
+        var parameters = new[]
+        {
+            Sql.Uuid(query.EntryId), Sql.Bool(query.PublishedOnly), Sql.Uuid(query.Changeset),
+            Sql.Uuid(after?.Other), Sql.Text(after?.Locale ?? ""), Sql.Bool(after?.Draft ?? false), Sql.Uuid(after?.Changeset ?? Guid.Empty),
+            Sql.Text(after?.Path ?? ""), Sql.Int(query.Limit), Sql.Long(after?.Id ?? 0),
+        }.Concat(mapParameters).ToArray();
+        return (
             $"""
             SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, (SELECT t.type FROM entries t WHERE t.id = ri.from_entry_id), ri.id
             FROM reference_index ri JOIN entries e ON e.id = ri.{other} AND e.lifecycle = 'active'
-            WHERE ri.{self} = $1 AND (ri.published OR ri.draft) AND (ri.published OR (NOT $2 AND (ri.from_changeset_id IS NULL OR ri.from_changeset_id = $3)))
+            WHERE ri.{self} = $1
+              AND (ri.published OR ri.latest OR ri.draft)
+              AND (ri.published OR (NOT $2 AND (ri.draft OR (ri.latest AND NOT EXISTS (
+                  SELECT 1 FROM drafts d
+                  WHERE d.entry_id = ri.from_entry_id AND d.locale = ri.from_locale
+                    AND d.changeset_id IS NOT DISTINCT FROM $3
+                    AND EXISTS (SELECT 1 FROM unnest(d.changed_fields) f
+                                WHERE ri.field_path = f OR left(ri.field_path, length(f) + 1) IN (f || '.', f || '[')
+                                {mapClause}))))))
+              AND (ri.published OR (NOT $2 AND (ri.from_changeset_id IS NULL OR ri.from_changeset_id = $3)))
               AND ($4::uuid IS NULL OR ({key}) > ($4, $5 COLLATE "C", $6, $7, $8 COLLATE "C", $10))
             ORDER BY {key}
             LIMIT $9
             """,
-            r => new ReferencePageRow(MapTypedReference(r), r.GetInt64(11)), ct, Sql.Uuid(query.EntryId), Sql.Bool(query.PublishedOnly), Sql.Uuid(query.Changeset),
-            Sql.Uuid(after?.Other), Sql.Text(after?.Locale ?? ""), Sql.Bool(after?.Draft ?? false), Sql.Uuid(after?.Changeset ?? Guid.Empty),
-            Sql.Text(after?.Path ?? ""), Sql.Int(query.Limit), Sql.Long(after?.Id ?? 0)).ConfigureAwait(false);
+            parameters);
     }
 
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetChangesetReferencesToAsync(Guid changesetId, Guid entryId, CancellationToken ct) =>

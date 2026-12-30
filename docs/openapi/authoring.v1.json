@@ -5357,7 +5357,7 @@
     "/entries/{entry}/references": {
       "get": {
         "operationId": "entries.whereUsed",
-        "summary": "List references to an entry (direction 'in', the default: where it is used) or from it ('out'), from the reference index, a page at a time. Published references only with published=true; otherwise the layer's drafts' too (the shared drafts', and a changeset's when one is named). Each item carries the other entry's summary as the layer has it; deleted entries are left out.",
+        "summary": "List references to an entry (direction 'in', the default: where it is used) or from it ('out'), from the reference index, a page at a time. Published references only with published=true; otherwise the layer's drafts' too (the shared drafts', and a changeset's when one is named), and an unpublished part's last published version for the fields its draft doesn't change (published and draft are false on those items). Each item carries the other entry's summary as the layer has it; deleted entries are left out.",
         "tags": [
           "entries"
         ],
