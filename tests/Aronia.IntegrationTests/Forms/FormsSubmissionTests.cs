@@ -1,7 +1,10 @@
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Aronia.AspNetCore;
 using Aronia.Content;
 using Aronia.Forms;
 using Aronia.FormsModel;
@@ -9,6 +12,7 @@ using Aronia.Hosting;
 using Aronia.Operations;
 using Aronia.Operations.Tokens;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestStorage;
@@ -263,6 +267,114 @@ public sealed class FormsSubmissionTests
         FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
             FormsSubmissions.Submission(Guid.CreateVersion7(), members, answers),
             r => r.Headers.TryAddWithoutValidation("Aronia-Visitor-Groups", "signedIn")));
+    }
+
+    [Fact]
+    public async Task A_form_type_the_model_lacks_or_a_site_does_not_allow_is_unavailable()
+    {
+        // A model that allows the form type only in the main site.
+        await using (var host = await AroniaTestHost.StartAsync<MainOnlyFormsModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<OtherSite>().AddForms();
+        }))
+        {
+            using var root = FormsSubmissions.Root(host);
+            var token = await FormsSubmissions.TokenAsync(host);
+            var reply = await FormsSubmissions.SubmitAsync(root, token,
+                FormsSubmissions.Submission(Guid.CreateVersion7(), Guid.NewGuid().ToString(), FormsSubmissions.GoodAnswers(), site: "other"));
+            FormsSubmissions.ExpectUnavailable(reply);
+        }
+
+        // A model without the package's form type, with the endpoint registered over it.
+        await using (var host = await AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<Aronia.TestModel.MainSite>();
+            cms.Services.AddSingleton(new FormsOptions());
+            cms.Services.AddSingleton(sp => new FormMessagesRegistry(sp.GetRequiredService<FormsOptions>()));
+            cms.Services.AddScoped(sp => new FormInputChecker(sp.GetRequiredService<FormMessagesRegistry>()));
+            cms.Services.AddScoped<FormSubmissions>();
+            cms.Services.AddSingleton<IAroniaEndpoints, FormSubmissionEndpoints>();
+        }))
+        {
+            using var root = FormsSubmissions.Root(host);
+            var token = await FormsSubmissions.TokenAsync(host);
+            var reply = await FormsSubmissions.SubmitAsync(root, token,
+                FormsSubmissions.Submission(Guid.CreateVersion7(), Guid.NewGuid().ToString(), FormsSubmissions.GoodAnswers()));
+            FormsSubmissions.ExpectUnavailable(reply);
+        }
+    }
+
+    [Fact]
+    public async Task A_page_address_is_shortened_for_spam_checks_before_any_length_limit()
+    {
+        var seen = new CapturingCheck();
+        await using var host = await FormsSubmissions.StartAsync(configure: cms => cms.Services.AddSingleton<IFormSpamCheck>(seen));
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers(), page: "/contact?utm=1#top")));
+        Assert.Equal("/contact", Assert.Single(seen.Pages));
+
+        seen.Pages.Clear();
+        var longPath = "/" + new string('a', 3000) + "?q=1#f";
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers(), page: longPath)));
+        Assert.Equal("/" + new string('a', FormText.MaxPageLength - 1), Assert.Single(seen.Pages));
+
+        // A surrogate pair at the cut is not split: one character short of the limit.
+        seen.Pages.Clear();
+        var emojis = "/" + string.Concat(Enumerable.Repeat("😀", 1500));
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers(), page: emojis)));
+        var kept = Assert.Single(seen.Pages);
+        Assert.Equal(FormText.MaxPageLength - 1, kept.Length);
+        Assert.Equal("/" + string.Concat(Enumerable.Repeat("😀", 1023)), kept);
+        Assert.False(char.IsHighSurrogate(kept[^1]));
+    }
+
+    [Fact]
+    public async Task An_empty_preview_token_is_unavailable_and_stores_nothing()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        FormsSubmissions.ExpectUnavailable(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers(), previewToken: "")));
+        Assert.Equal(0, await SubmissionCountAsync(host));
+
+        // A null preview token is not a preview.
+        var withNull = FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers());
+        withNull["previewToken"] = null;
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, withNull));
+        Assert.Equal(1, await SubmissionCountAsync(host));
+    }
+
+    [Fact]
+    public async Task Schema_pending_says_the_answers_stay_on_the_page()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        var registry = host.Services.GetRequiredService<SchemaRegistry>();
+        var previous = registry.View;
+        try
+        {
+            registry.Set(new SchemaView(registry.CodeSchema));
+            var reply = await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers()));
+            reply.Expect(HttpStatusCode.ServiceUnavailable);
+            Assert.Equal("schemaPending", (string?)reply.Json["reason"]);
+            Assert.Contains("stay on the page", (string?)reply.Json["hint"]!, StringComparison.Ordinal);
+            Assert.Contains("send again", (string?)reply.Json["hint"]!, StringComparison.Ordinal);
+            Assert.DoesNotContain("drops", (string?)reply.Json["hint"]!, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            registry.Set(previous);
+        }
     }
 
     [Fact]
@@ -743,6 +855,58 @@ public sealed class FormsSubmissionTests
         }
     }
 
+    [Fact]
+    public async Task Two_slow_spam_checks_share_one_five_second_limit()
+    {
+        var first = new SlowCheck();
+        var second = new SlowCheck();
+        var previous = FormSubmissions.SpamCheckTimeout;
+        FormSubmissions.SpamCheckTimeout = TimeSpan.FromMilliseconds(100);
+        try
+        {
+            await using var host = await FormsSubmissions.StartAsync(configure: cms =>
+            {
+                cms.Services.AddSingleton<IFormSpamCheck>(first);
+                cms.Services.AddSingleton<IFormSpamCheck>(second);
+            });
+            using var root = FormsSubmissions.Root(host);
+            var token = await FormsSubmissions.TokenAsync(host);
+            var form = await FormsSubmissions.CreateFormAsync(host);
+            var id = Guid.CreateVersion7();
+            var sending = FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, form, FormsSubmissions.GoodAnswers()));
+            // Both checks start before the clock moves, so they run at the same time.
+            await Task.WhenAll(first.Entered.Task, second.Entered.Task).WaitAsync(Ct);
+            host.Clock.Advance(TimeSpan.FromMilliseconds(150));
+            FormsSubmissions.ExpectSent(await sending.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+            Assert.False((await StoredAsync(host, id))!.Spam);
+        }
+        finally
+        {
+            FormSubmissions.SpamCheckTimeout = previous;
+        }
+    }
+
+    [Fact]
+    public async Task A_slow_spam_check_does_not_hide_another_checks_spam()
+    {
+        var slow = new SlowCheck();
+        var spam = new DecidingCheck { IsSpam = true };
+        await using var host = await FormsSubmissions.StartAsync(configure: cms =>
+        {
+            cms.Services.AddSingleton<IFormSpamCheck>(slow);
+            cms.Services.AddSingleton<IFormSpamCheck>(spam);
+        });
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        var id = Guid.CreateVersion7();
+        var sending = FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, form, FormsSubmissions.GoodAnswers()));
+        await slow.Entered.Task.WaitAsync(Ct);
+        // The fast check decides without waiting for the slow one or for the shared limit.
+        FormsSubmissions.ExpectSent(await sending.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+        Assert.True((await StoredAsync(host, id))!.Spam);
+    }
+
     // -----------------------------------------------------------------------------------------------------------
     // Preview
     // -----------------------------------------------------------------------------------------------------------
@@ -791,6 +955,20 @@ public sealed class FormsSubmissionTests
     // -----------------------------------------------------------------------------------------------------------
     // Retention, expiry reads and the job
     // -----------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_maximum_retention_over_3650_days_is_refused_at_startup()
+    {
+        var validator = new FormsOptionsValidator();
+        Assert.True(validator.Validate(null, new FormsOptions { MaxRetentionDays = 3650 }).Succeeded);
+        Assert.False(validator.Validate(null, new FormsOptions { MaxRetentionDays = 3651 }).Succeeded);
+        var error = await Assert.ThrowsAsync<AroniaStartupException>(() => FormsSubmissions.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Forms:MaxRetentionDays"] = "5000000",
+        }));
+        Assert.Contains("Aronia:Forms:MaxRetentionDays", error.Message, StringComparison.Ordinal);
+        Assert.Contains("3650", error.Message, StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task Retention_uses_the_host_default_and_maximum_and_the_forms_own_days_for_normal_and_spam()
@@ -1182,6 +1360,32 @@ public sealed class FormsSubmissionTests
     // -----------------------------------------------------------------------------------------------------------
     // The checks and helpers the tests register
     // -----------------------------------------------------------------------------------------------------------
+
+    private sealed class MainOnlyFormsModel : IContentModel
+    {
+        public static ContentModel Model { get; } = Build();
+
+        private static ContentModel Build()
+        {
+            var source = FormsTestModel.Model;
+            var manifest = JsonNode.Parse(source.ManifestJson)!.AsObject();
+            var type = manifest["types"]!.AsArray().OfType<JsonObject>().Single(t => (string?)t["key"] == "form")!;
+            type["allowedSites"] = new JsonArray("main");
+            manifest["hash"] = "sha256:mainonlyforms0001";
+            return new ContentModel(manifest.ToJsonString(), "sha256:mainonlyforms0001", source.Types, source.Sites);
+        }
+    }
+
+    private sealed class CapturingCheck : IFormSpamCheck
+    {
+        public List<string> Pages { get; } = [];
+
+        public ValueTask<bool> IsSpamAsync(FormSpamCheckContext context, CancellationToken cancellationToken)
+        {
+            Pages.Add(context.Page);
+            return ValueTask.FromResult(false);
+        }
+    }
 
     private sealed class MeetingSpamCheck(int count) : IFormSpamCheck
     {

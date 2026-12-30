@@ -29,7 +29,10 @@ internal sealed class FormSubmissionEndpoints : IAroniaEndpoints
     /// <summary>The header a site sends the visitor's address in, for the rate limit and a site's spam check only.</summary>
     public const string VisitorAddressHeader = "Aronia-Visitor-Address";
 
-    /// <summary>The header a site sends the visitor's visibility groups in, as the Query API reads them.</summary>
+    /// <summary>
+    /// The header a site sends the visitor's visibility groups in. Without it the visitor counts as not signed in,
+    /// while the Query API without it uses all of the read token's groups.
+    /// </summary>
     public const string VisitorGroupsHeader = Reading.ReadScopes.VisitorGroupsHeader;
 
     public void Map(IEndpointRouteBuilder endpoints)
@@ -60,7 +63,7 @@ internal sealed class FormSubmissionEndpoints : IAroniaEndpoints
         if (!view.IsApplied)
         {
             throw Fail.Unavailable(UnavailableReason.SchemaPending, "The database hasn't the content model's schema yet.",
-                "Apply the schema plan; the site drops what it couldn't send meanwhile.");
+                "Apply the schema plan; the answers stay on the page, and the visitor can send again.");
         }
         if (!MediaTypeHeaderValue.TryParse(context.Request.ContentType, out var type) || !type.MediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase))
         {
@@ -166,7 +169,7 @@ internal sealed class FormSubmissionEndpoints : IAroniaEndpoints
         var form = Uuid(body, "form");
         var site = RequiredText(body, "site", 100);
         var locale = RequiredText(body, "locale", 100);
-        var page = RequiredText(body, "page", 2048);
+        var page = Page(body);
         var hidden = OptionalText(body, "hidden", 10_000);
         var previewToken = OptionalText(body, "previewToken", 1000);
         var answers = Answers(body);
@@ -192,6 +195,16 @@ internal sealed class FormSubmissionEndpoints : IAroniaEndpoints
             return id;
         }
         throw Bad(StatusCodes.Status400BadRequest, $"'{name}' is a non-empty UUID.");
+    }
+
+    private static string Page(JsonObject body)
+    {
+        if (body["page"] is not JsonValue value || !value.TryGetValue<string>(out var text) || string.IsNullOrWhiteSpace(text))
+        {
+            throw Bad(StatusCodes.Status400BadRequest, "'page' is a text.");
+        }
+        CheckUsable("page", text);
+        return FormText.Page(text);
     }
 
     private static string RequiredText(JsonObject body, string name, int maxLength)
@@ -276,9 +289,10 @@ internal sealed class FormSubmissionEndpoints : IAroniaEndpoints
     }
 
     /// <summary>
-    /// The visitor's groups from <c>Aronia-Visitor-Groups</c>, as the Query API reads them: absent or <c>public</c> for a
-    /// visitor who isn't signed in (null), an empty value or <c>signedIn</c> for a signed-in visitor in no group. The
-    /// header's own parsing is shared with the Query API's <see cref="Reading.ReadScopes.WithVisitorGroups"/>.
+    /// The visitor's groups from <c>Aronia-Visitor-Groups</c>: absent or <c>public</c> is a visitor who isn't signed in
+    /// (null), while the Query API without it uses all of its read token's groups; an empty value or <c>signedIn</c> is
+    /// a signed-in visitor in no group. The header's own parsing is shared with the Query API's
+    /// <see cref="Reading.ReadScopes.WithVisitorGroups"/>.
     /// </summary>
     private static IReadOnlyCollection<string>? VisitorGroups(HttpRequest http) =>
         http.Headers.TryGetValue(VisitorGroupsHeader, out var header) ? Reading.ReadScopes.ParseVisitorGroups(header.ToString()) : null;

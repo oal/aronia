@@ -123,8 +123,37 @@ public sealed record FormSpamCheckContext
     public string? VisitorAddress { get; init; }
 }
 
-/// <summary>Checks the request's strings for characters that can't be used: NUL and unpaired surrogates.</summary>
+/// <summary>Rules for the request's text: characters that can't be used, and the page address.</summary>
 internal static class FormText
 {
+    /// <summary>The most characters of a page address kept for spam checks.</summary>
+    public const int MaxPageLength = 2048;
+
+    /// <summary>Whether the text has no NUL and no unpaired surrogate.</summary>
     public static bool IsUsable(string? text) => text is null || !FormInputChecker.HasUnusableCharacters([text]);
+
+    /// <summary>
+    /// The page address as spam checks get it: the query and fragment dropped, then cut to <see cref="MaxPageLength"/>
+    /// without splitting a surrogate pair. The caller checks the text is usable first.
+    /// </summary>
+    public static string Page(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var path = text.Trim();
+        var cut = path.IndexOfAny(['?', '#']);
+        if (cut >= 0)
+        {
+            path = path[..cut];
+        }
+        if (path.Length > MaxPageLength)
+        {
+            var length = MaxPageLength;
+            if (char.IsHighSurrogate(path[length - 1]))
+            {
+                length--;
+            }
+            path = path[..length];
+        }
+        return path;
+    }
 }

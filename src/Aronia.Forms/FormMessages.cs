@@ -189,7 +189,7 @@ public sealed class FormsOptions
     /// <summary>The days a submission is kept when the form does not choose its own (default 30).</summary>
     public int DefaultRetentionDays { get; set; } = 30;
 
-    /// <summary>The most days a form may keep its submissions (default 365): a form asking for more gets this.</summary>
+    /// <summary>The most days a form may keep its submissions (default 365, at most 3650): a form asking for more gets this.</summary>
     public int MaxRetentionDays { get; set; } = 365;
 
     /// <summary>How long suspected spam is kept, unless the form's own time is shorter.</summary>
@@ -258,6 +258,10 @@ internal sealed class FormsOptionsValidator : IValidateOptions<FormsOptions>
         if (options.MaxRetentionDays < 1)
         {
             failures.Add($"{FormsOptions.Section}:MaxRetentionDays is {options.MaxRetentionDays}; use 1 or more.");
+        }
+        else if (options.MaxRetentionDays > 3650)
+        {
+            failures.Add($"{FormsOptions.Section}:MaxRetentionDays is {options.MaxRetentionDays}; use at most 3650.");
         }
         if (options.DefaultRetentionDays > options.MaxRetentionDays)
         {
