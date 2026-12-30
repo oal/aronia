@@ -81,6 +81,7 @@ Each of these has several implementations on purpose, held together by shared ca
 |---|---|---|
 | An entry's title | `titles` | core, admin |
 | Slugs | `slugs` | core, admin |
+| UI language | `languages` | core, admin |
 | Visibility group names | `visibility` | core, `client` |
 | Safe links | `links` | core, `richtext` |
 | Markdown | `richtext/markdown` | core, `richtext` |

@@ -1284,12 +1284,13 @@ public static RoutePattern<Product> Route { get; } = RoutePattern.For<Product>()
 A **slug** is lowercase letters and digits, with `-` and `_` inside, starting and ending with a letter or digit
 (`hello-world`, `reports_2023_q4`, `a--b`). Repeated hyphens and underscores are allowed; `.` and upper case are refused.
 A literal segment follows the same rule (and may hold `/` between segments). A slug made from text (by an editor's
-title, a text field in a route, or `Routing.Slugify`) still has single hyphens.
+title, a text field in a route, or `Routing.Slugify`) has single hyphens, and writes æ as ae, ø as o, ß as ss, đ as d, ł as l,
+œ as oe, þ as th and ð as d. Stored slugs stay as they are. An address made from text is computed again at each
+publish, and a changed one redirects.
 
 A pattern that uses `.MountedAt` or a segment from a referenced entry has an **anchor**: the mount page, or the
 pattern up to that segment (`products/{category.slug}`). A pattern has at most one anchor, so it can't combine
-`.MountedAt` with a reference segment, or use two reference segments (analyzer `ARN0009`). Routes are stored relative to
-their anchor ([Routes](#routes)).
+`.MountedAt` with a reference segment, or use two reference segments (analyzer `ARN0009`).
 
 - **Tree pages** live in a site's tree. A site has one root page (a tree page with no parent), whose path is the
   locale prefix (`/`, or `/en` with a locale prefix); its slug isn't part of any path. Every other tree page appends
@@ -1299,10 +1300,9 @@ their anchor ([Routes](#routes)).
   `nb` variant first, or in the same changeset). In a site that serves fallback routes, the parent's fallback route
   places the page's own fallback route, never a canonical one ([Fallback and routes](#fallback-and-routes)). A second root page
   fails the publish on route uniqueness (`routeTaken`). Use the tree for hierarchical, navigation-shaped content. The tree rules
-  (`[ChildTypes<…>]`, `[ParentTypes<…>]`, `[LeafPage]`) are checked by the analyzer and by moves. As built, they are
-  in the manifest and checked when a page is created with a parent and when it moves (`notAllowedChild`): the
-  parent's child types and leaf flag, and the child's parent types (a page with parent types can't be a root). Only
-  tree pages have parents; a collection declaring tree rules is `ARN0010`.
+  (`[ChildTypes<…>]`, `[ParentTypes<…>]`, `[LeafPage]`) are checked by the analyzer, when a page is created with a
+  parent and when it moves (`notAllowedChild`): the parent's child types and leaf flag, and the child's parent types
+  (a page with parent types can't be a root). Only tree pages have parents; a collection declaring them is `ARN0010`.
 - **Collections** (articles, products, people) are routable without being in the tree, so 50,000 articles don't
   become children of one page. Their URLs can still follow a page: moving the news page moves every article's URL.
   Because their routes are stored relative to their anchor (below), that is a single-row change.
@@ -1379,7 +1379,7 @@ CMS. Publishing there is refused.
 A page has a route in locale L only when it is live in L. This is Umbraco's behaviour, and it matches Google's
 guidance that untranslated duplicates shouldn't compete as separate pages. Links and alternates never point to a
 locale where the page isn't live. A link from an `nb` page to an entry with no `nb` variant resolves to the fallback
-locale's URL, with `hreflang` set to that locale (As built, a resolved link carries only the URL; front ends set `hreflang` on page
+locale's URL, with `hreflang` set to that locale. (A resolved link carries only the URL; front ends set `hreflang` on page
 alternates, which are per locale.)
 
 A site can choose a different **fallback-routing mode**:
