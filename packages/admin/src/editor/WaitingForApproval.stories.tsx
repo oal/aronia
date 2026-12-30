@@ -37,7 +37,7 @@ export const SentBack: Story = inIt(changesets.april, { rejected: true });
 export const ReadOnly: Story = { ...inIt(changesets.newsletter), args: { changeset: changesets.newsletter, canWrite: false } };
 
 /** The same entry open in the shared draft, where those changes aren't seen. */
-function InTheSharedDraft({ canWrite }: { canWrite: boolean }) {
+function InTheSharedDraft({ canWrite, hasChanges = false }: { canWrite: boolean; hasChanges?: boolean }) {
   const target = { entry: ids.gardenTalk, locale: null, changeset: null };
   const work = useSentWork(target);
   return (
@@ -45,7 +45,7 @@ function InTheSharedDraft({ canWrite }: { canWrite: boolean }) {
       <div className="editor">
         <div className="editor-strip">
           <div className="editor-slot">
-            <SentNotes work={work} target={target} title="Garden talk in April" canWrite={canWrite} />
+            <SentNotes work={work} target={target} title="Garden talk in April" canWrite={canWrite} hasChanges={hasChanges} onUpdate={() => undefined} />
           </div>
         </div>
       </div>
@@ -68,3 +68,5 @@ export const YoursWaitsElsewhere: Story = beside(changesets.readingHour, "Readin
 export const WaitsElsewhere: Story = beside(changesets.newsletter, "Autumn newsletter");
 /** Its changes go live by themselves. */
 export const ScheduledElsewhere: Story = beside(changesets.summer, "Summer opening hours", { state: "scheduled" });
+/** The draft has newer changes than what is scheduled. */
+export const NewerThanScheduled: Story = { ...beside(changesets.summer, "Summer opening hours", { state: "scheduled" }), render: ({ canWrite }) => <InTheSharedDraft canWrite={canWrite} hasChanges /> };

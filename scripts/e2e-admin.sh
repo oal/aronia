@@ -197,6 +197,10 @@
 #  32. No work left behind (scripts/admin-shots.mjs keptFlow), on a desktop and by touch: a picture uploaded into a published
 #      article goes live with it, and what will be missing is said when it is left out. Screenshots in
 #      artifacts/admin-shots/kept/. E2E_ONLY=kept.
+#  33. When a page is on the site (scripts/admin-shots.mjs endTimesFlow): a page that was never published gets the time it goes live and the
+#      time it is taken off in one dialog, one is changed and the other cancelled, and brought near, it goes live and is gone. An end
+#      time refused by name on a live page, and newer changes taken into what is scheduled. Screenshots in
+#      artifacts/admin-shots/end-times/. E2E_ONLY=end-times.
 #
 # ARONIA_E2E_ADMIN_SHARD=<part> runs one part of all that: the flows E2E_PARTS names in scripts/admin-shots.mjs (printed by
 # `node scripts/admin-shots.mjs --parts`), with a host, a database and a work folder (artifacts/e2e-admin/<part>) of its own.

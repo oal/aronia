@@ -40,11 +40,13 @@ interface Props {
   others?: boolean;
   /** It comes off the site at a time: it will, or couldn't. */
   ends?: "later" | "failed";
+  /** The person may change that. */
+  mayEnd?: boolean;
 }
 
 const claude: Lease = { locale: "en", layer: null, actor: { kind: "user", id: people.kari.id, client: "Claude" }, name: people.kari.name, since: ago(3), expiresAt: inHours(0.1) } as Lease;
 
-function Inspector({ tab: initial, check: state, others = false, ends }: Props) {
+function Inspector({ tab: initial, check: state, others = false, ends, mayEnd = true }: Props) {
   const i18n = useI18n();
   const { t } = i18n;
   const [tab, setTab] = useState<Tab>(initial);
@@ -77,6 +79,8 @@ function Inspector({ tab: initial, check: state, others = false, ends }: Props) 
                   { locale: "nb", status: "published" },
                 ]}
                 others={others ? [claude] : []}
+                ends={ends === undefined ? [] : [...(ends === "later" ? [{ locale: "en", at: "2027-04-25T16:00:00Z" }] : []), { locale: null, at: "2027-05-01T16:00:00Z" }]}
+                onEnd={mayEnd ? () => undefined : null}
               />
             </div>
           </aside>
@@ -129,6 +133,9 @@ export const Details: Story = { args: { tab: "details", check: "idle", others: t
 
 /** It comes off the site at a time, sooner in English than as a whole, as this changeset has it. */
 export const EndTime: Story = { args: { tab: "details", check: "idle", ends: "later" } };
+
+/** Somebody who may not change it is only told. */
+export const EndTimeRead: Story = { args: { tab: "details", check: "idle", ends: "later", mayEnd: false } };
 
 /** Its time came and it couldn't be taken down, so it is still published. */
 export const EndTimeRefused: Story = { args: { tab: "details", check: "idle", ends: "failed" } };

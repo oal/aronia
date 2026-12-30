@@ -10,6 +10,7 @@ import { AroniaError, isAroniaError, type ProblemError } from "@aronia-cms/clien
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, type Access } from "../../app.js";
 import { notLiveIn, type NotLive } from "../../model/notLive.js";
+import { refusesEnd } from "../../model/endTime.js";
 import { endTimes, type EndTimed } from "../../model/publishUntil.js";
 import { mayChangeSomewhere, rightsFor, writes } from "../../model/rights.js";
 import { captureDryRun } from "../../confirmation.js";
@@ -19,6 +20,8 @@ export type PublishResult = AuthoringResult<"entries.publish">;
 export interface PublishInput {
   entry: string;
   with: string[];
+  /** When the whole of `entry` is taken off the site again. */
+  publishUntil?: string;
 }
 
 /** How the person can bring about an entry that another needs. */
@@ -155,6 +158,8 @@ interface Head {
 export interface Question {
   entries: readonly string[];
   leftOut: ReadonlySet<string>;
+  /** When the first of the entries is taken off the site again, all of it. */
+  until?: string | null;
 }
 /** The pictures an open form has a session for, as its entry uses them now. */
 export interface Used {
@@ -181,10 +186,10 @@ class Asker {
   }
 
   /** Asks about these entries and the media that goes along with them, which may need more of it. */
-  async ask({ entries, leftOut }: Question): Promise<Answer> {
+  async ask({ entries, leftOut, until = null }: Question): Promise<Answer> {
     const brought = new Map<string, { target: string; type: string | null; by: string[] }>();
     for (;;) {
-      const answer = await this.#askAbout([...entries, ...brought.keys()]);
+      const answer = await this.#askAbout([...entries, ...brought.keys()], until);
       if (answer.kind !== "answered") return answer;
       const known = brought.size;
       for (const [entry, part] of answer.parts) {
@@ -199,22 +204,24 @@ class Asker {
     }
   }
 
-  async #askAbout(entries: readonly string[]): Promise<Answer> {
+  async #askAbout(entries: readonly string[], until: string | null): Promise<Answer> {
     try {
       // Before the dry run: an edit saved between them makes the revision too old, never too new.
       const drafts = new Map(await fewAtATime(entries, async (e) => [e, await this.#drafts(e)] as const));
       const revisions = new Map([...drafts].map(([e, items]) => [e, revisionOf(items)]));
-      const input: PublishInput = { entry: entries[0]!, with: entries.slice(1) };
+      const input = inputOf(entries, until);
       const known = this.#probe?.entries === entries.join() ? this.#probe.tried : null;
       this.#probe = null;
       const { result, token, error } = known ?? (await this.#try(input));
       const refs = notLiveIn(result === null ? error.extensions?.["warnings"] : result.warnings).items.filter((r) => entries.includes(r.entry));
       const edited = await this.#editedPictures(entries, refs);
       if (result !== null) {
-        const { lacks } = await this.#missing(entries, [], refs, edited);
+        const { lacks } = await this.#missing(entries, [], refs, edited, until);
         const parts = new Map([...partsOf(input, result)].map(([entry, part]) => [entry, { ...part, lacks: lacks.get(entry) ?? [] }]));
         return { kind: "answered", input, parts, brought: [], token, refused: null, revisions };
       }
+      // Its end time, or another entry's, is in the way: nothing is wrong with the writing.
+      if (refusesEnd(error, until !== null)) return { kind: "answered", input, parts: new Map(), brought: [], token: null, refused: error, revisions };
       const only = entries.length === 1 ? { entry: entries[0]! } : {};
       const errors = error.fieldErrors.map((e) => ({ ...only, ...e })).filter((e) => e.entry !== undefined);
       const whole = errors.length === 0;
@@ -226,7 +233,7 @@ class Asker {
       // What is ticked goes along.
       const found = looked.flatMap((l) => l.errors).filter((e) => !isNeed(e) || !entries.includes(e.target!));
       const unseen = looked.flatMap((l) => l.notLive).filter((r) => !entries.includes(r.target) && !refs.some((known) => known.entry === r.entry && known.target === r.target));
-      const { needs, lacks } = await this.#missing(entries, [...errors, ...found].filter(isNeed), [...refs, ...unseen], edited);
+      const { needs, lacks } = await this.#missing(entries, [...errors, ...found].filter(isNeed), [...refs, ...unseen], edited, until);
       const parts = new Map(
         await fewAtATime(entries, async (entry): Promise<[string, Part]> => {
           const own: ProblemError[] = [...(whole ? [{ pointer: "/entry", code: error.reason!, message: error.detail ?? error.title, entry }] : errors), ...found].filter((e) => e.entry === entry);
@@ -342,7 +349,7 @@ class Asker {
    * What each entry needs, and what it refers to that won't be on the site, with the way to each: a dry run with all of them says
    * whether ticking it would do.
    */
-  async #missing(entries: readonly string[], errors: readonly ProblemError[], notLive: readonly NotLive[], edited: readonly NotLive[]): Promise<{ needs: Map<string, Need[]>; lacks: Map<string, Lack[]> }> {
+  async #missing(entries: readonly string[], errors: readonly ProblemError[], notLive: readonly NotLive[], edited: readonly NotLive[], until: string | null): Promise<{ needs: Map<string, Need[]>; lacks: Map<string, Lack[]> }> {
     const refs = [...notLive, ...edited];
     const needs = new Map<string, Need[]>();
     const lacks = new Map<string, Lack[]>();
@@ -354,7 +361,7 @@ class Asker {
     let probed: readonly ProblemError[] = [];
     let absent = notLive;
     if (extra.length > 0) {
-      const tried = await this.#try({ entry: entries[0]!, with: [...entries.slice(1), ...extra] });
+      const tried = await this.#try(inputOf([...entries, ...extra], until));
       this.#probe = { entries: [...entries, ...extra].join(), tried };
       probed = tried.error?.fieldErrors ?? [];
       absent = notLiveIn(tried.result === null ? tried.error.extensions?.["warnings"] : tried.result.warnings).items;
@@ -409,6 +416,8 @@ export function problemsFound({ valid, problem, problems }: Pick<AuthoringResult
     return errors.length > 0 ? errors.map((e) => ({ ...named, ...e })) : [{ ...named, pointer: "/entry", code: p.reason ?? "problem", message: p.detail ?? p.title }];
   });
 }
+
+const inputOf = (entries: readonly string[], until: string | null): PublishInput => ({ entry: entries[0]!, with: entries.slice(1), ...(until === null ? {} : { publishUntil: until }) });
 
 /** The changesets that hold an entry's edits, when the shared draft holds none (what `hasDraftChanges` says of an entry). */
 function awayIn(items: Drafts): { id: string; title: string }[] {

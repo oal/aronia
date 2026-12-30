@@ -102,6 +102,8 @@ export interface SentWork {
   takenDown: boolean;
   /** The languages it changes, where it changes nothing in the one that is open. */
   elsewhere: readonly string[];
+  /** The shared draft has changes that are newer than what is scheduled. */
+  newer: boolean;
 }
 
 /** What the bar says in place of "Nothing to publish" while work is on its way. */
@@ -161,6 +163,7 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
       retry: false,
     })),
   });
+  const newer = drafts.data?.items.some((d) => d.changeset === null && d.changedFields.length > 0) === true;
   return [...layers].flatMap(([id, { locales, ...layer }], i): SentWork[] => {
     const changeset = records[i]?.data ?? null;
     const state = changeset?.state ?? layer.state;
@@ -168,12 +171,21 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
     const found = changeset === null ? null : recorded(changeset, target);
     const here = locales.some((l) => l === null || l === target.locale) || found !== null;
     if (!here && locales.length === 0) return [];
-    return [{ id, state: state as SentWork["state"], changeset, layer, takenDown: found === "takenDown" && state === "scheduled", elsewhere: here ? [] : locales.filter((l) => l !== null) }];
+    return [{ id, state: state as SentWork["state"], changeset, layer, takenDown: found === "takenDown" && state === "scheduled", newer: newer && state === "scheduled" && locales.length > 0 && found !== "takenDown", elsewhere: here ? [] : locales.filter((l) => l !== null) }];
   });
 }
 
 /** Over the bar, in the shared draft: the entry's changes that aren't seen here because they wait or are scheduled, and the way to them. */
-export function SentNotes({ work, target, title: name, canWrite }: { work: readonly SentWork[]; target: EditorTarget; title: string; canWrite: boolean }) {
+export function SentNotes({ work, target, title: name, canWrite, hasChanges = false, onUpdate = null }: {
+  work: readonly SentWork[];
+  target: EditorTarget;
+  title: string;
+  canWrite: boolean;
+  /** The open form has changes that aren't on the site. */
+  hasChanges?: boolean;
+  /** Takes the newer changes into what is scheduled; null where the person can't. */
+  onUpdate?: ((request: { id: string; title: string }) => void) | null;
+}) {
   const i18n = useI18n();
   const { t, rich } = i18n;
   const isMe = useIsMe();
@@ -187,7 +199,7 @@ export function SentNotes({ work, target, title: name, canWrite }: { work: reado
   }, [saidHere, dismissLeft]);
   return (
     <div role="status" className="sent-notes">
-      {work.map(({ id, state, changeset, layer, takenDown, elsewhere }) => {
+      {work.map(({ id, state, changeset, layer, takenDown, elsewhere, newer }) => {
         const title = elsewhere.length > 0 ? t("sent.titleIn", { title: name, language: i18n.list(elsewhere.map((l) => i18n.languageName(l, true))) }) : name;
         const asked = changeset?.review?.requested ?? null;
         const mine = asked !== null && isMe(asked.by);
@@ -197,6 +209,7 @@ export function SentNotes({ work, target, title: name, canWrite }: { work: reado
             {changesetTitle(changeset ?? layer, i18n)}
           </Link>
         );
+        const isBehind = state === "scheduled" && !takenDown && (newer || (hasChanges && elsewhere.length === 0));
         const goesOn = state !== "scheduled" && canWrite && (mine || !reviews);
         return (
           <div key={id} className="editor-note approval-note" data-testid="sent-note" data-state={state}>
@@ -210,9 +223,14 @@ export function SentNotes({ work, target, title: name, canWrite }: { work: reado
                   ? rich(mine ? "sent.asked.mine" : "sent.asked", { who: actorWithClient(asked.by, i18n, adminClient), when: <RelativeTime value={asked.at} />, changeset: link })
                   : rich(takenDown ? "sent.takenDownIn" : "sent.in", { changeset: link })}{" "}
                 {state === "in_review" && mine && changeset?.review.approvers && !changeset.review.approvers.you ? `${approversText(changeset.review.approvers, i18n)} ` : null}
-                {takenDown || elsewhere.length > 0 ? null : t("sent.without", { title })}
+                {takenDown || elsewhere.length > 0 ? null : isBehind ? t("sent.newer") : t("sent.without", { title })}
               </span>
             </p>
+            {isBehind && onUpdate !== null ? (
+              <Button size="sm" onPress={() => onUpdate({ id, title: changesetTitle(changeset ?? layer, i18n) })} data-testid="sent-update">
+                {t("sent.update")}
+              </Button>
+            ) : null}
             {goesOn ? (
               <Link to="/entries/$id" params={{ id: target.entry }} search={{ ...((elsewhere[0] ?? target.locale) ? { locale: elsewhere[0] ?? target.locale! } : {}), changeset: id, mode: "edit" }} className="button button-secondary button-sm" data-testid="sent-go-on">
                 {t("sent.goOn")}

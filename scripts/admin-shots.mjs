@@ -60,6 +60,7 @@ export const E2E_FLOWS = {
   "review-again": { fns: ["reviewAgainFlow"], news: true },
   stage: { fns: ["stageFlow"], news: true },
   kept: { fns: ["keptFlow"] },
+  "end-times": { fns: ["endTimesFlow"] },
   week: { fns: ["weekFlow"], news: true },
   statistics: { fns: ["statisticsFlow"] },
   redirects: { fns: ["redirectsFlow"] },
@@ -84,7 +85,7 @@ export const E2E_PARTS = {
   article: ["m12b", "m12b2", "m13a", "m13b", "m17a", "m17b", "m17c", "hints", "m22b", "m22", "phone"],
   content: ["m14a", "m14b", "cross-site", "m20d", "m21b", "multisite"],
   people: ["m15b", "four-eyes", "redirects"],
-  changesets: ["m15a", "m24", "writemode", "review-again", "stage", "kept"],
+  changesets: ["m15a", "m24", "writemode", "review-again", "stage", "kept", "end-times"],
   fields: ["m18c", "m23", "week", "statistics"],
 };
 
@@ -10638,6 +10639,205 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
   }
   await asDev("POST", `changesets/${changeset}/abandon`, {});
   ok("an entry whose changeset waits for approval says who asked and since when, and takes edits");
+  return written;
+}
+
+/**
+ * When a page goes live and when it is taken off again (`end-times`). A page that was never published gets both times in the publish
+ * dialog, which makes one scheduled request. The end time is taken out of it, the day it goes live is moved, and another end
+ * time is set from the page's details. Then both times are brought near through the API, and the page is seen live and gone. On a live
+ * page the end time is set, changed and cancelled, and refused with the page in the way by name; newer changes are taken into
+ * what is scheduled. Norwegian and dark on a phone, 320 px. Axe and the CSP on each. Screenshots in artifacts/admin-shots/end-times/.
+ */
+export async function endTimesFlow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot, until, changesetOf, waitState } = flowKit({ browser, host, out, asDev, written });
+  const tag = Date.now().toString(36);
+  const front = (await asDev("GET", "entries?type=landingPage&site=main&limit=50")).items.find((e) => e.url === "/").id;
+  const make = async (slug, heading, { parent = front, live = true } = {}) => {
+    const id = (await asDev("POST", "entries", { type: "landingPage", site: "main", locale: "en", parent, target: "shared", fields: { slug: `${slug}-${tag}`, heading, summary: "Seedlings from noon to four." } })).entry.id;
+    if (live) await asDev("POST", `entries/${id}/publish`, {});
+    return id;
+  };
+  const sysOf = async (id, layer = "") => (await asDev("GET", `entries/${id}?locale=en${layer}`)).sys;
+  const onSite = async (path) => (await fetch(`${host}/api/query/v1/sites/main/resolve?path=${path}`)).json().then((r) => r.entry?.fields?.heading ?? null, () => null);
+  const at = (iso) => Date.parse(iso ?? "");
+  const seen = (locator, what) => locator.first().waitFor({ timeout: 20_000 }).catch(() => fail(what));
+  const settled = (locator, page) => locator.and(page.locator(":enabled"));
+  const pick = async (dialog, id, date, time) => {
+    await dialog.getByTestId(`${id}-date`).fill(date);
+    await dialog.getByTestId(`${id}-time`).fill(time);
+  };
+
+  // 1. Never published: both times at once, in the publish dialog.
+  const market = await make("plant-market", "Plant market", { live: false });
+  const a = await open({ storageState });
+  const { page } = a;
+  await page.goto(`${host}/admin/entries/${market}?locale=en&mode=edit`);
+  await page.getByTestId("editor-publish").click({ timeout: 20_000 });
+  const dialog = page.getByTestId("publish-entry");
+  await dialog.getByTestId("publish-schedule").click({ timeout: 20_000 });
+  if ((await dialog.getByTestId("end-date").count()) !== 0) fail("an end time is asked for before anyone wants one");
+  await pick(dialog, "schedule", "2030-12-02", "09:00");
+  await dialog.getByTestId("end-fields").getByText("Take it off the site at a set time").click();
+  await pick(dialog, "end", "2030-12-01", "17:00");
+  await seen(dialog.getByTestId("end-problem").filter({ hasText: "before it goes live" }), "nothing says that the page would be taken off before it goes live");
+  await pick(dialog, "end", "2030-12-20", "17:00");
+  await dialog.getByTestId("end-problem").waitFor({ state: "detached", timeout: 5_000 });
+  await settled(dialog.getByTestId("publish-schedule-confirm"), page).waitFor({ timeout: 15_000 });
+  await check(page, a.errors, "both times in the publish dialog", { strict: true });
+  await shoot(page, "both-times-en-light-desktop");
+  await dialog.getByTestId("publish-schedule-confirm").click();
+  await page.waitForURL(/\/changesets\/[0-9a-f-]{36}/, { timeout: 20_000 }).catch(async () => fail(`scheduling both times stopped: ${await dialog.innerText().catch(() => "")}`));
+  const cs = page.url().match(/changesets\/([0-9a-f-]{36})/)[1];
+  const planned = await changesetOf(cs);
+  if (planned.state !== "scheduled" || at(planned.publishAt) !== at("2030-12-02T08:00:00Z")) fail(`the page's request is ${planned.state} for ${planned.publishAt}`);
+  const endIn = async () => (await sysOf(market, `&changeset=${cs}`)).publishUntilEntry ?? null;
+  if (at(await endIn()) !== at("2030-12-20T16:00:00Z")) fail(`the page's end time in the request is ${await endIn()}`);
+  ok("a page that was never published got both its times in the publish dialog, as one scheduled request");
+
+  // 2. The review says it in words. Off the schedule, the end time is taken out, and the day it goes live is moved.
+  const text = async () => {
+    await page.getByTestId("compare").waitFor({ timeout: 20_000 });
+    const button = page.getByTestId("compare-view-text").filter({ visible: true });
+    if (await button.count()) await button.first().click();
+  };
+  await text();
+  const words = page.getByTestId("review-publish-until").filter({ visible: true });
+  await seen(words.filter({ hasText: /taken off the site .*2030/i }), "the review doesn't say when the page is taken off the site");
+  if ((await words.getByTestId("end-take-out").count()) !== 0) fail("the end time can be taken out of a scheduled request, which takes no changes");
+  await reviewAct(page, "manage-unschedule");
+  await waitState(cs, "open", "after unscheduling");
+  await text();
+  await words.getByTestId("end-take-out").click({ timeout: 15_000 });
+  await seen(page.getByRole("alertdialog").or(page.getByRole("dialog")).filter({ hasText: "until someone unpublishes it" }), "taking the end time out doesn't say what happens then");
+  await check(page, a.errors, "taking the end time out of a request", { strict: true });
+  await shoot(page, "take-out-of-request-en-light-desktop");
+  await page.getByRole("button", { name: "Take it out", exact: true }).click();
+  await until("the end time is still in the request", async () => (await endIn()) === null);
+  await words.waitFor({ state: "detached", timeout: 15_000 }).catch(() => fail("the review still shows the end time that was taken out"));
+  await reviewAct(page, "manage-schedule");
+  const schedule = page.getByTestId("schedule-dialog");
+  await pick(schedule, "schedule", "2030-12-05", "10:00");
+  await settled(schedule.getByTestId("schedule-confirm"), page).click({ timeout: 15_000 });
+  await waitState(cs, "scheduled", "after another day was picked");
+  if (at((await changesetOf(cs)).publishAt) !== at("2030-12-05T09:00:00Z")) fail(`moved, the page goes live ${(await changesetOf(cs)).publishAt}`);
+  ok("the end time was cancelled in the request, and the day it goes live moved");
+
+  // 3. An end time again, from the page's details in the request. Both times brought near: it goes live, and is gone.
+  await reviewAct(page, "manage-unschedule");
+  await waitState(cs, "open", "after unscheduling again");
+  await page.goto(`${host}/admin/entries/${market}?locale=en&mode=edit&changeset=${cs}`);
+  await openDrawer(page, "details");
+  await page.getByTestId("end-set").click({ timeout: 15_000 });
+  const ends = page.getByTestId("end-dialog");
+  await pick(ends, "end", "2030-12-21", "12:00");
+  await settled(ends.getByTestId("end-confirm"), page).click({ timeout: 15_000 });
+  await ends.waitFor({ state: "detached", timeout: 15_000 }).catch(async () => fail(`setting the end time in the request stopped: ${await ends.innerText()}`));
+  if (at(await endIn()) !== at("2030-12-21T11:00:00Z")) fail(`the end time set in the request is ${await endIn()}`);
+  const starts = Date.now() + 4_000;
+  const stops = Date.now() + 50_000;
+  await asDev("POST", `entries/${market}/publish-until`, { publishUntil: new Date(stops).toISOString(), changeset: cs });
+  await asDev("POST", `changesets/${cs}/schedule`, { publishAt: new Date(starts).toISOString() });
+  const path = `/plant-market-${tag}`;
+  await until("the page didn't go live at its time", async () => (await onSite(path)) === "Plant market", 160);
+  if (Date.now() < starts) fail("the page was live before its time");
+  await page.goto(`${host}/admin/entries/${market}?locale=en&mode=edit`);
+  await openDrawer(page, "details");
+  await seen(page.getByTestId("publish-until"), "the live page's details don't say when it is taken off the site");
+  await until("the page is still on the site after its end time", async () => (await onSite(path)) === null, 360);
+  if (Date.now() < stops) fail("the page was taken off the site before its time");
+  const gone = await sysOf(market);
+  if (gone.status !== "unpublished") fail(`after its end time the page is ${gone.status}`);
+  await page.reload();
+  await seen(page.getByTestId("editor-publish"), "a page that was taken off the site can't be published again");
+  await check(page, a.errors, "a page after its end time", { strict: true });
+  await shoot(page, "gone-en-light-desktop");
+  ok("the page went live at its time and was taken off the site at its end time");
+
+  // 4. A live page: set from its details, changed and cancelled; refused with the page in the way by name.
+  const fair = await make("summer-fair", "Summer fair");
+  const stalls = await make("stalls", "Book a stall", { parent: fair });
+  await page.goto(`${host}/admin/entries/${fair}?locale=en&mode=edit`);
+  await openDrawer(page, "details");
+  await page.getByTestId("end-set").click({ timeout: 15_000 });
+  await pick(ends, "end", "2031-03-03", "09:00");
+  const refused = ends.getByTestId("end-refused");
+  await seen(refused.getByRole("link", { name: "Book a stall" }), "the refusal doesn't name the page in the way with a link");
+  if (await ends.getByTestId("end-confirm").isEnabled()) fail("a refused end time can be saved");
+  await check(page, a.errors, "an end time that is refused", { strict: true });
+  await shoot(page, "refused-en-light-desktop");
+  await asDev("POST", `entries/${stalls}/publish-until`, { publishUntil: "2031-03-01T08:00:00Z", target: "shared" });
+  await pick(ends, "end", "2031-03-03", "09:30");
+  await settled(ends.getByTestId("end-confirm"), page).click({ timeout: 15_000 });
+  const details = page.getByTestId("publish-until");
+  await seen(details.filter({ hasText: /March 3, 2031.*9:30/ }), "the details don't say when the page is taken off the site");
+  await check(page, a.errors, "a live page with an end time", { strict: true });
+  await shoot(page, "details-en-light-desktop");
+  await details.getByTestId("end-change").click();
+  await pick(ends, "end", "2031-03-10", "12:00");
+  await settled(ends.getByTestId("end-confirm"), page).click({ timeout: 15_000 });
+  await until("the end time wasn't changed", async () => at((await sysOf(fair)).publishUntilEntry) === at("2031-03-10T11:00:00Z"));
+  await seen(details.filter({ hasText: /March 10, 2031/ }), "the details don't say the changed end time");
+  await details.getByTestId("end-cancel").click();
+  await settled(ends.getByTestId("end-confirm"), page).waitFor({ timeout: 15_000 });
+  await check(page, a.errors, "cancelling an end time", { strict: true });
+  await shoot(page, "cancel-en-light-desktop");
+  await ends.getByTestId("end-confirm").click();
+  await until("the end time wasn't cancelled", async () => ((await sysOf(fair)).publishUntilEntry ?? null) === null);
+  await seen(page.getByTestId("end-set"), "after cancelling, the details don't offer an end time");
+  ok("a live page's end time was refused by name, set, changed and cancelled");
+
+  // 5. What is scheduled is older than the draft: the page says so, and takes the newer text in.
+  await asDev("PATCH", `entries/${fair}`, { target: "shared", locale: "en", set: { summary: "Forty stalls." } });
+  const later = (await asDev("POST", "changesets", { title: "Summer fair in June" })).id;
+  await asDev("POST", `changesets/${later}/entries`, { entry: fair, move: true });
+  await asDev("POST", `changesets/${later}/schedule`, { publishAt: "2031-05-01T08:00:00Z" });
+  await asDev("PATCH", `entries/${fair}`, { target: "shared", locale: "en", set: { summary: "Fifty stalls." } });
+  await page.goto(`${host}/admin/entries/${fair}?locale=en&mode=edit`);
+  await seen(page.getByTestId("sent-update"), "nothing says that the draft is newer than what is scheduled");
+  await check(page, a.errors, "a draft newer than what is scheduled", { strict: true });
+  await shoot(page, "newer-en-light-desktop");
+  await page.getByTestId("sent-update").click();
+  const update = page.getByTestId("update-scheduled-dialog");
+  await settled(update.getByTestId("update-confirm"), page).waitFor({ timeout: 15_000 }).catch(async () => fail(`what is scheduled can't be updated: ${await update.innerText()}`));
+  await seen(update.getByTestId("update-taken").filter({ hasText: "Summary" }), "the dialog doesn't say what is taken in");
+  await check(page, a.errors, "updating what is scheduled", { strict: true });
+  await shoot(page, "update-en-light-desktop");
+  await update.getByTestId("update-confirm").click();
+  await until("the scheduled request didn't get the newer text", async () => (await asDev("GET", `entries/${fair}?locale=en&changeset=${later}`)).fields.summary === "Fifty stalls.");
+  const updated = await changesetOf(later);
+  if (updated.state !== "scheduled" || at(updated.publishAt) !== at("2031-05-01T08:00:00Z")) fail(`updated, the request is ${updated.state} for ${updated.publishAt}`);
+  await page.getByTestId("sent-update").waitFor({ state: "detached", timeout: 15_000 }).catch(() => fail("the page still offers the update that was made"));
+  ok("newer changes were taken into what is scheduled, for the same time");
+  await a.context.close();
+
+  // 6. In Norwegian and dark on a phone, by touch, and at 320 px.
+  const b = await open({ storageState, lang: "nb", theme: "dark", device: "phone" });
+  const small = await make("host-marked", "Autumn market", { live: false });
+  await b.page.goto(`${host}/admin/entries/${small}?locale=en&mode=edit`);
+  await b.page.getByTestId("editor-publish").tap({ timeout: 20_000 });
+  const low = b.page.getByTestId("publish-entry");
+  await low.getByTestId("publish-schedule").tap({ timeout: 20_000 });
+  await pick(low, "schedule", "2030-12-02", "09:00");
+  await low.getByTestId("end-fields").getByText("Ta den av nettstedet").first().tap();
+  await pick(low, "end", "2030-12-20", "17:00");
+  await low.getByTestId("end-fields").scrollIntoViewIfNeeded();
+  await check(b.page, b.errors, "both times (nb, dark, phone)", { strict: true });
+  await shoot(b.page, "both-times-nb-dark-phone");
+  await b.page.setViewportSize({ width: 320, height: 640 });
+  await b.page.waitForTimeout(250);
+  const wide = await low.evaluate((el) => [...el.querySelectorAll("*")].filter((x) => x.getBoundingClientRect().right > innerWidth + 1).map((x) => x.className));
+  if (wide.length > 0) fail(`the dialog is wider than 320 px: ${wide.slice(0, 5).join(", ")}`);
+  await low.getByTestId("end-fields").scrollIntoViewIfNeeded();
+  await check(b.page, b.errors, "both times (nb, dark, 320 px)", { strict: true });
+  await shoot(b.page, "both-times-nb-dark-320");
+  await b.context.close();
+  await asDev("POST", `changesets/${later}/unschedule`, {});
+  await asDev("POST", `changesets/${later}/abandon`, {});
+  ok("both times can be chosen in Norwegian on a phone, down to 320 px");
   return written;
 }
 

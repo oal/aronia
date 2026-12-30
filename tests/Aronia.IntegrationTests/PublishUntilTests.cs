@@ -418,6 +418,7 @@ public sealed class PublishUntilTests
         // A required reference (the article's author) blocks the author's end.
         var refused = (await SetUntilAsync(host, author, At(host, TimeSpan.FromHours(1)))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
         Assert.Contains(article, (string?)refused["detail"], StringComparison.Ordinal);
+        Assert.Equal((article, "en"), ((string?)refused["errors"]![0]!["target"], (string?)refused["errors"]![0]!["locale"]));
         // Content that ends no later does not count.
         (await SetUntilAsync(host, article, At(host, TimeSpan.FromMinutes(30)))).Expect(HttpStatusCode.OK);
         Assert.Equal(Parse(At(host, TimeSpan.FromMinutes(30))), await StoredUntilAsync(host, article));
@@ -435,6 +436,7 @@ public sealed class PublishUntilTests
         var (pageRoot, pages) = await Cs.PagesAsync(host, "child");
         var childRefused = (await SetUntilAsync(host, pageRoot, At(host, TimeSpan.FromHours(1)))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "liveChildren");
         Assert.Contains(pages[0], (string?)childRefused["detail"], StringComparison.Ordinal);
+        Assert.Equal(pages[0], (string?)childRefused["errors"]![0]!["target"]);
         (await SetUntilAsync(host, pages[0], At(host, TimeSpan.FromMinutes(30)))).Expect(HttpStatusCode.OK);
         (await SetUntilAsync(host, pageRoot, At(host, TimeSpan.FromHours(1)))).Expect(HttpStatusCode.OK);
 
@@ -902,6 +904,7 @@ public sealed class PublishUntilTests
         Assert.NotNull(await StoredUntilAsync(host, author));
         var view = (await host.Authoring.GetJson($"entries/{author}?locale=en")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("referenced", (string?)view["sys"]!["publishUntilFailed"]!["reason"]);
+        Assert.Equal(article, (string?)view["sys"]!["publishUntilFailed"]!["errors"]![0]!["target"]);
         var found = (await host.Authoring.GetJson("entries?type=author")).Expect(HttpStatusCode.OK).Json;
         Assert.NotNull(found["items"]!.AsArray().Single(i => (string?)i!["id"] == author)!["publishUntilFailed"]);
         Assert.Equal(1, await Database.CountEventsAsync(host, "entry.publishUntilFailed"));

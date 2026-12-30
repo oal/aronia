@@ -1,7 +1,7 @@
 // Shared drafts that are scheduled or wait for approval together, through a changeset of their own
 // (docs/spec/13-admin.md#publishing): the changeset is made, each entry's shared draft moves into it
 // (changesets.addEntry with move, and the revision that was checked; after a dry run whose leasedBy warnings are shown first),
-// and then it is scheduled or sent for review. Every write carries an idempotency key, the same one when the same call is tried again.
+// an end time is set in it, and then it is scheduled, sent for review or published. Every write carries an idempotency key, the same one when the same call is tried again.
 // A step that fails keeps what the earlier ones made, so running it again goes on from there. It holds no rule: each
 // step is the core's to refuse.
 import type { AuthoringCallOptions, AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
@@ -9,7 +9,14 @@ import { isAroniaError } from "@aronia-cms/client";
 import { captureDryRun, confirmed, dryRunOutdated } from "../../confirmation.js";
 
 /** What happens to the changeset once every entry is in it. */
-export type Goal = { kind: "review"; comment: string } | { kind: "schedule"; at: string; despiteLapse: boolean };
+export type Goal = { kind: "review"; comment: string } | { kind: "schedule"; at: string; despiteLapse: boolean } | { kind: "publish" };
+
+/** When an entry is taken off the site again, set in the changeset: null cancels the time it has. `locales` null: the whole entry. */
+export interface End {
+  entry: string;
+  at: string | null;
+  locales: readonly string[] | null;
+}
 
 /** An entry with the revision its shared draft had when it was checked. */
 export interface EntryToMove {
@@ -17,7 +24,7 @@ export interface EntryToMove {
   revision: number | null;
 }
 
-export type StepName = "create" | "move" | Goal["kind"];
+export type StepName = "create" | "move" | "end" | Goal["kind"];
 
 /** Someone else holds an edit lease on what is about to move: the core's words, for one entry. */
 export interface LeaseWarning {
@@ -99,13 +106,15 @@ export class SharedMove {
   #version = 0;
   /** It stopped before anything moved, for a reason that isn't the changeset's: closing drops the empty changeset. */
   #stoppedEmpty = false;
+  /** The end time it has by now, as it was sent. */
+  #ended: string | null = null;
 
   constructor(api: AuthoringClient) {
     this.#api = api;
   }
 
   /** Goes through the steps that aren't done, throwing what the core refuses (`failed` says which step). */
-  async run(entries: readonly EntryToMove[], title: string, goal: Goal, moveAnyway = false): Promise<MoveOutcome> {
+  async run(entries: readonly EntryToMove[], title: string, goal: Goal, moveAnyway = false, end: End | null = null): Promise<MoveOutcome> {
     this.failed = null;
     this.#stoppedEmpty = false;
     const changeset = await this.#step("create", null, () => this.#create(title));
@@ -122,6 +131,13 @@ export class SharedMove {
       throw error;
     }
     for (const e of waiting) await this.#step("move", e.entry, () => this.#move(changeset, e));
+    if (end !== null)
+      try {
+        await this.#step("end", end.entry, () => this.#end(changeset, end));
+      } catch (error) {
+        this.#stoppedEmpty = this.moved.size === 0 && this.#ended === null;
+        throw error;
+      }
     this.#goal = goal;
     return this.#step(goal.kind, null, async () => {
       try {
@@ -192,6 +208,15 @@ export class SharedMove {
     this.moved.add(entry);
   }
 
+  async #end(changeset: string, { entry, at, locales }: End): Promise<void> {
+    const input = { entry, publishUntil: at, changeset, ...(locales ? { locales: [...locales] } : {}) };
+    const id = JSON.stringify(input);
+    if (this.#ended === id) return;
+    const send = (options: AuthoringCallOptions) => this.#api.call("entries.setPublishUntil", input, options);
+    await this.#write("entries.setPublishUntil", input, (await captureDryRun(send)).token, send);
+    this.#ended = id;
+  }
+
   async #finish(changeset: string, goal: Goal): Promise<MoveOutcome> {
     if (goal.kind === "review") {
       const input = { changeset, ...(goal.comment ? { comment: goal.comment } : {}) };
@@ -201,6 +226,12 @@ export class SharedMove {
     // Read as it is now. Done already, when the answer to the last try is what got lost.
     const view = await this.#api.call("changesets.get", { changeset });
     if (reached(view, goal)) return { kind: "done" };
+    if (goal.kind === "publish") {
+      const input = { changeset, contentHash: view.contentHash };
+      const send = (options: AuthoringCallOptions) => this.#api.call("changesets.publish", input, options);
+      await this.#write("changesets.publish", input, (await captureDryRun(send)).token, send);
+      return { kind: "done" };
+    }
     const input = { changeset, publishAt: goal.at, contentHash: view.contentHash };
     const send = (options: AuthoringCallOptions) => this.#api.call("changesets.schedule", input, options);
     const { result, token } = await captureDryRun(send);
@@ -232,6 +263,7 @@ export class SharedMove {
 /** Whether a changeset is where a goal brings it. */
 function reached(view: AuthoringResult<"changesets.get">, goal: Goal): boolean {
   if (goal.kind === "review") return view.state === "in_review";
+  if (goal.kind === "publish") return view.state === "published";
   return view.state === "scheduled" && view.publishAt !== null && Date.parse(view.publishAt) === Date.parse(goal.at);
 }
 

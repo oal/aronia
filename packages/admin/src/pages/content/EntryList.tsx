@@ -260,6 +260,7 @@ export function EntryList({
                       <AddToChangesetButton entry={item.id} changeset={changeset} title={item.title ?? t("entry.untitled")} />
                     ) : null}
                     {item.scheduledAt ? <span className="cell-detail">{t("content.list.scheduled", { when: i18n.dateTime(item.scheduledAt) })}</span> : null}
+                    {item.publishUntil ? <span className="cell-detail">{t(item.publishUntilFailed ? "content.list.endFailed" : "content.list.ends", { when: i18n.dateTime(item.publishUntil) })}</span> : null}
                   </td>
                   {types ? (
                     <td data-label={t("content.col.type")} className="cell-muted">

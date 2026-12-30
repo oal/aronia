@@ -44,6 +44,22 @@ describe("a long section", () => {
     expect(finds(h.calls).every((f) => f["limit"] === "50")).toBe(true);
   });
 
+  it("says in words when a page is taken off the site, or should have been", async () => {
+    const base = bigSiteHost();
+    const h = fakeHost(async (call) => {
+      const answer = (await base(call)) as { body: { items: { title: string }[] } } | undefined;
+      if (!new URL(call.path, "https://cms.example.com").searchParams.has("sort") || !answer?.body.items) return answer as never;
+      const [first, second, ...rest] = answer.body.items;
+      const at = "2031-05-01T16:00:00Z";
+      return { ...answer, body: { ...answer.body, items: [{ ...first, publishUntil: at }, { ...second, publishUntil: at, publishUntilFailed: { title: "No" } }, ...rest] } } as never;
+    });
+    renderAt(`/admin/content?under=${under}`, h);
+    const [, first, second, third] = within(await screen.findByTestId("section-list")).getAllByRole("row");
+    expect(first!.textContent).toMatch(/Taken off the site .*2031/);
+    expect(second!.textContent).toMatch(/Still on the site after .*2031/);
+    expect(third!.textContent).not.toMatch(/the site (after|\w+day|\d)/);
+  });
+
   it("asks in the changeset the tab works in", async () => {
     sessionStorage.setItem("aronia:working-in", changesets.april);
     const h = fakeHost(bigSiteHost());
