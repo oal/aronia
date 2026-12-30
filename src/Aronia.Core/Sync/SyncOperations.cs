@@ -1210,13 +1210,14 @@ internal static class SyncApplier
         await ctx.Platform.UpsertSyncSourceAsync(new SyncSourceRow(key, direction, page.Environment.Id, page.Environment.Name, page.Environment.Kind, page.Next, changeset,
             CaughtUp: !page.More, ctx.Now, row?.LastPublishedAt, ctx.Now), ct).ConfigureAwait(false);
         await ctx.Platform.UpsertSyncEntriesAsync(key, [.. settled ?? [], .. unchanged], ctx.Now, ct).ConfigureAwait(false);
-        // A page that writes into the same open changeset drops the pending bases it names and settles what the page
-        // settled. A non-live entry it doesn't name keeps the state recorded when the changeset went to review: the
-        // changeset still publishes that state, and a change made here since is still a conflict.
+        // A page that writes into the same open changeset drops the pending bases of the entries it writes. A non-live
+        // entry it doesn't write (not in the page, unchanged or left as a conflict) keeps the state recorded when the
+        // changeset went to review: the changeset still publishes that state, and a change made here since is still a conflict.
         if (pending is { } openChangeset)
         {
             var recorded = await ctx.Platform.GetSyncPendingBasesAsync(key, openChangeset, ct).ConfigureAwait(false);
-            var keep = recorded.Where(p => !ids.Contains(p.Key) && PendingNotLive(p.Value)).Select(p => (p.Key, p.Value)).ToList();
+            var writtenEntries = accepted.Select(a => a.Item.Entry).ToHashSet();
+            var keep = recorded.Where(p => !writtenEntries.Contains(p.Key) && PendingNotLive(p.Value)).Select(p => (p.Key, p.Value)).ToList();
             if (keep.Count > 0)
             {
                 await ctx.Platform.ReplaceSyncPendingBasesAsync(key, openChangeset, keep, ct).ConfigureAwait(false);

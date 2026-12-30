@@ -1326,7 +1326,7 @@ public sealed class SyncModelChangeTests : IDisposable
     [InlineData("end", true, false)]
     [InlineData("end", false, true)]
     [InlineData("end", true, true)]
-    public async Task A_reviewers_edit_in_a_reviewed_unpublish_is_a_conflict(string edit, bool push, bool bySync)
+    public async Task A_reviewers_move_or_visibility_in_a_reviewed_unpublish_is_a_conflict_and_an_end_time_is_not(string edit, bool push, bool bySync)
     {
         await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs);
         var (_, _, right, page, waiting) = await ReviewedUnpublishedWaitingAsync(pair, endTime: edit == "end");
@@ -1647,9 +1647,13 @@ public sealed class SyncModelChangeTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_move_here_is_a_conflict_after_a_rejected_changeset_takes_another_page(bool bySync)
+    [InlineData("other", false)]
+    [InlineData("other", true)]
+    [InlineData("conflict", false)]
+    [InlineData("conflict", true)]
+    [InlineData("unchanged", false)]
+    [InlineData("unchanged", true)]
+    public async Task A_move_here_is_a_conflict_after_a_rejected_changeset_takes_another_page(string next, bool bySync)
     {
         await using var pair = await Pair.StartAsync(true, _sourceBlobs, _targetBlobs);
         var root = await PublishPageAsync(pair.Source, "home");
@@ -1665,11 +1669,21 @@ public sealed class SyncModelChangeTests : IDisposable
         await WaitForChangeAsync(pair.Source, page, i => !i.Live && !i.Deleted, pair.Target);
         var waiting = await pair.WaitingChangesetAsync();
         var id = Guid.Parse(page);
+        if (next == "unchanged")
+        {
+            await pair.Target.ExecuteConfirmedAsync(new UnpublishEntry { Entry = new EntryRef(id) });
+        }
         await pair.Target.ExecuteConfirmedAsync(new MoveEntry { Entry = new EntryRef(id), Parent = new EntryRef(Guid.Parse(right)) });
         await pair.RejectChangesetAsync(waiting);
+        if (next != "other")
+        {
+            // The next page has the entry in it, as unpublished as before, and doesn't write it.
+            (await pair.Source.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+            (await pair.Source.Authoring.PostJson($"entries/{page}/unpublish")).Expect(HttpStatusCode.OK);
+        }
         await EditAsync(pair.Source, other, "summary", "Other source");
         await WaitForChangeAsync(pair.Source, other, i => ItemField(i, "summary") == "Other source", pair.Target);
-        Assert.Empty(await pair.SyncAsync());
+        Assert.Equal(next == "conflict" ? [id] : [], await pair.SyncAsync());
         if (bySync)
         {
             await pair.PublishWaitingByNextSyncStepAsync(waiting);

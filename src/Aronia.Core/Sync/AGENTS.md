@@ -22,6 +22,6 @@
   M10-C1: a sync changeset that goes to review (or is found waiting) records the base each entry will have once it
   publishes, hash and state (`sync_pending_bases`, built from `Publisher.Prepare`); once recorded, a non-live entry
   keeps that state while the changeset waits. Settling one a person published takes those as the bases, never the
-  entries' state when the next sync runs (an edit made after that publish must stay a conflict). A delete of an
-  already unpublished page ignores a move recorded with it, so `PendingBaseAsync` corrects its parent to the stored
+  entries' state when the next sync runs (an edit made after that publish must stay a conflict). A delete of a
+  page with no stored placement ignores a move recorded with it, so `PendingBaseAsync` corrects its parent to the stored
   drafted place.
