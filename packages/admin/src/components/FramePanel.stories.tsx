@@ -34,7 +34,7 @@ function Inside({ tab, assistant, owner }: PanelArgs) {
   return (
     <div className="app" data-panel="open">
       <div className="app-body">
-        <FramePanel panel={{ open: true, beside: true, tab: shown, tabs, setOpen: nothing, select: setShown, restore: nothing, lend: nothing }} waiting={waiting} owner={owner} onClose={nothing} onPick={nothing} find={{ asked: 0, back: () => false, done: nothing, left: nothing }} slotRef={() => null} />
+        <FramePanel panel={{ open: true, beside: true, tab: shown, tabs, setOpen: nothing, select: setShown, restore: nothing, lend: nothing }} waiting={waiting} owner={owner} onClose={nothing} onPick={nothing} find={{ asked: 0, back: () => false, done: nothing, left: nothing }} taken={false} slotRef={() => null} />
       </div>
     </div>
   );

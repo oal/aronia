@@ -6,6 +6,9 @@ import { createPortal } from "react-dom";
 import type { PanelTab } from "../model/panel.js";
 import type { SectionPath } from "./sections.js";
 
+/** From this width the panel stands beside the page; below it, it lies over the page. */
+export const PANEL_BESIDE = "(min-width: 1180px)";
+
 /** A step of the bar's address: a section to go back to, or (the last) the page itself. */
 export interface Crumb {
   label: string;
@@ -15,7 +18,7 @@ export interface Crumb {
 /** The bar's places for a page: its modes after the address, its save state beside where edits go, and its main action at the end. */
 export type BarPlace = "modes" | "state" | "action";
 
-/** The panel's places for a page: the top of a tab. */
+/** The panel's places for a page: the top of a tab, on Site under Find. */
 export type PanelPlace = "site" | "today";
 
 /** The frame's elements a page fills (null until the frame is drawn, and on a page without it). */
@@ -45,11 +48,14 @@ export interface PagePanel {
   lend: (tab: PanelTab | null) => void;
   /** Opens the panel at a tab, with the focus on `target` (an element's id), else on the tab. */
   show: (tab: PanelTab, target?: string) => void;
+  /** Whether the page's own content has the Site tab, in the place of the site's pages. */
+  taken: boolean;
+  take: (taken: boolean) => void;
   /** Something in the panel was picked: over the page, the panel makes way for it. */
   picked: () => void;
 }
 
-const NO_PANEL: PagePanel = { shown: null, lend: () => {}, show: () => {}, picked: () => {} };
+const NO_PANEL: PagePanel = { shown: null, lend: () => {}, show: () => {}, taken: false, take: () => {}, picked: () => {} };
 
 /** How the bar lays itself out, by how much text fits in it (Bar.tsx). */
 export type BarSize = "wide" | "medium" | "rows" | "small" | "phone" | "narrow" | "tight";
@@ -63,9 +69,11 @@ export interface ShellControls {
   setCrumbs: (crumbs: readonly Crumb[] | null) => void;
   slots: Slots;
   panel: PagePanel;
+  /** Finds these words everywhere: Find takes them, with the focus. */
+  findText: (text: string) => void;
 }
 
-export const ShellContext = createContext<ShellControls>({ barSize: "wide", setStaged: () => {}, setStagedTitle: () => {}, setCrumbs: () => {}, slots: NO_SLOTS, panel: NO_PANEL });
+export const ShellContext = createContext<ShellControls>({ barSize: "wide", setStaged: () => {}, setStagedTitle: () => {}, setCrumbs: () => {}, slots: NO_SLOTS, panel: NO_PANEL, findText: () => {} });
 
 /** The entry on the stage, and apart from it its title, which changes with every keystroke: only what shows it is drawn again. */
 export const StagedContext = createContext<Staged | null>(null);
@@ -117,7 +125,7 @@ export function BarSlot({ place, children }: { place: BarPlace; children: ReactN
 }
 
 /**
- * Draws a page's own content at the top of the panel's Site or Today tab while the page shows: `<PanelSlot place="today">…</PanelSlot>`.
+ * Draws a page's own content at the top of the panel's Site (under Find) or Today tab while the page shows: `<PanelSlot place="today">…</PanelSlot>`.
  * It is there whether or not the tab is the one shown. Nothing is drawn where there is no panel.
  */
 export function PanelSlot({ place, children }: { place: PanelPlace; children: ReactNode }) {

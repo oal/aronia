@@ -1,15 +1,15 @@
 // A site's redirects (docs/spec/13-admin.md#redirects), in place of the plain list of the model's redirect type: those people
 // made and those moved pages left (redirects.list), in the tab's layer, a page of 50 at a time. One search box looks in
 // addresses and pages, and what reads as an address is looked up too (redirects.check), above the table. The search and
-// filters are in the URL, and the plain list's links work (`?status=draft`, `?mine=1`, `?deleted=1`). It holds no rule: what
+// filters are in the panel and in the URL, and the plain list's links work (`?status=draft`, `?mine=1`, `?deleted=1`). It holds no rule: what
 // an address does, what may be made and what may be published are the core's answers.
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useApp, useSite, useWorkingIn } from "../../app.js";
-import { useBreadcrumbs } from "../../components/frame.js";
-import { Icon } from "../../components/icons.js";
+import { BarSlot, useBreadcrumbs } from "../../components/frame.js";
+import { ListFiltersButton, ListPanel, NothingMatches, PanelChoice, PanelSearch } from "../../components/ListPanel.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { AddToChangesetButton, SharedOnlyChip, sharedOnly } from "../../components/sharedDraft.js";
 import { Badge, Button, CheckboxField, EmptyState, EntryStatusBadge, Notice, PageHeader, SelectField } from "../../components/ui.js";
@@ -25,9 +25,9 @@ import { mayChangeSomewhere, rightsFor } from "../../model/rights.js";
 import { writtenPath } from "../statistics/RedirectDialog.js";
 import { AddressTrace, useVerdict } from "./AddressTrace.js";
 import { EntryActionDialog, type EntryAction } from "./EntryActions.js";
-import { LeaseAvatars } from "./parts.js";
+import { LeaseAvatars, NewInBar } from "./parts.js";
 import { RedirectForm } from "./RedirectForm.js";
-import type { TypeListSearch } from "./TypeList.js";
+import { activeFilters, useCameFrom, useListCount, type ListSearch } from "./EntryList.js";
 
 const PAGE = 50;
 
@@ -47,7 +47,7 @@ const SHOWS = {
 type Show = keyof typeof SHOWS;
 
 /** redirects.list's input for the view. */
-export function redirectsInput(site: string, changeset: string | null, search: TypeListSearch): AuthoringInput<"redirects.list"> {
+export function redirectsInput(site: string, changeset: string | null, search: ListSearch): AuthoringInput<"redirects.list"> {
   const status = search.deleted ? "deleted" : search.status;
   // A redirect a moved page left has neither a status nor an editor.
   const moved = search.origin === "moved" && !status && !search.mine;
@@ -61,7 +61,7 @@ export function redirectsInput(site: string, changeset: string | null, search: T
   };
 }
 
-export function Redirects({ model, type, site, search }: { model: FormModel; type: TypeDef; site: string; search: TypeListSearch }) {
+export function Redirects({ model, type, site, search }: { model: FormModel; type: TypeDef; site: string; search: ListSearch }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -69,28 +69,12 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
   const navigate = useNavigate();
   const { sites } = useSite();
   const { changeset, checking } = useWorkingIn();
-  const searchId = useId();
+  const count = useListCount();
+  const cameFrom = useCameFrom();
   const label = t("redirects.title");
   useDocumentTitle(label);
   useBreadcrumbs([{ label: t("nav.content"), to: "/content" }, { label }]);
-  const set = (next: TypeListSearch) => void navigate({ to: "/content/types/$type", params: { type: type.key }, search: next, replace: true });
-
-  // What is typed goes to the URL once the typing pauses; the URL changed otherwise (Back, a link) is what the box shows.
-  const [text, setText] = useState(search.q ?? "");
-  const sent = useRef(search.q ?? "");
-  useEffect(() => {
-    if ((search.q ?? "") === sent.current) return;
-    sent.current = search.q ?? "";
-    setText(search.q ?? "");
-  }, [search.q]);
-  useEffect(() => {
-    if (text.trim() === sent.current.trim()) return;
-    const timer = setTimeout(() => {
-      sent.current = text.trim();
-      set({ ...search, q: text.trim() || undefined });
-    }, 250);
-    return () => clearTimeout(timer);
-  });
+  const set = (next: ListSearch) => void navigate({ to: "/content/types/$type", params: { type: type.key }, search: next, replace: true });
 
   const here = sites.find((s) => s.id === site);
   // With a host per locale a path doesn't say its locale, so it is chosen; a full URL's host says it.
@@ -150,7 +134,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
     ) : null;
   };
   const open = (id: string, from: string, children: ReactNode, className: string) => (
-    <Link to="/entries/$id" params={{ id }} search={changeset ? { changeset } : {}} className={className} {...(className === "cell-title" ? {} : { "aria-label": t("redirects.openNamed", { title: from }) })}>
+    <Link to="/entries/$id" params={{ id }} search={changeset ? { changeset } : {}} className={className} {...(className === "cell-title" ? {} : { "aria-label": t("redirects.openNamed", { title: from }) })} data-came-from={className === "cell-title" && id === cameFrom.id ? "" : undefined} onClick={() => cameFrom.onOpen(id)}>
       {children}
     </Link>
   );
@@ -163,42 +147,32 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
     if (next === "moved") delete rest.mine;
     set({ ...rest, ...(next === "all" ? {} : next === "manual" || next === "moved" ? { origin: next } : next === "deleted" ? { deleted: true } : { status: next }) });
   };
+  const clear = () => set(search.locale ? { locale: search.locale } : {});
 
   return (
     <div className="type-list redirects">
-      <PageHeader
-        title={label}
-        lede={t(changeset ? "redirects.ledeChangeset" : "redirects.lede")}
-        actions={
-          mayCreate ? (
-            <Button ref={newButton} variant="primary" icon="plus" onPress={() => add("", locale)} isDisabled={adding !== null}>
-              {t("redirects.new")}
-            </Button>
-          ) : null
-        }
-      />
-      <div className="redirect-toolbar" role="group" aria-label={t("changesets.filters")}>
-        <div className="field redirect-search">
-          <label className="visually-hidden" htmlFor={searchId}>
-            {t("redirects.search")}
-          </label>
-          <span className="search-input">
-            <Icon name="search" />
-            <input id={searchId} className="input" type="search" value={text} placeholder={t("redirects.search")} spellCheck={false} autoComplete="off" onChange={(e) => setText(e.target.value)} data-testid="redirect-search" />
-          </span>
-        </div>
+      <PageHeader title={label} lede={t(changeset ? "redirects.ledeChangeset" : "redirects.lede")} actions={<ListFiltersButton active={activeFilters({ ...search, locale: undefined })} />} />
+      <BarSlot place="action">{mayCreate ? <NewInBar ref={newButton} label={t("redirects.new")} onPress={() => add("", locale)} isDisabled={adding !== null} /> : null}</BarSlot>
+      <ListPanel
+        name={label}
+        active={activeFilters({ ...search, locale: undefined })}
+        onClear={clear}
+        count={query.isSuccess && !query.isPlaceholderData ? count(items.length, query.hasNextPage) : null}
+      >
+        <PanelSearch label={t("redirects.search")} value={search.q ?? ""} onChange={(q) => set({ ...search, q: q || undefined })} testId="redirect-search">
+          {/* Said once it is known; the region is there before, or it isn't announced. */}
+          <p className="panel-search-says" role="status" data-testid="address-verdict">
+            {asked !== null && check.data ? `${asked}: ${verdict(check.data)}` : ""}
+          </p>
+        </PanelSearch>
         {locale !== null ? (
-          <SelectField label={t("content.filter.locale")} hideLabel value={locale} options={locales.map((l) => ({ id: l, label: i18n.languageName(l) }))} onChange={(l) => set({ ...search, locale: l })} />
+          <SelectField label={t("content.filter.locale")} value={locale} options={locales.map((l) => ({ id: l, label: i18n.languageName(l) }))} onChange={(l) => set({ ...search, locale: l })} />
         ) : null}
-        <SelectField label={t("redirects.show")} hideLabel value={show} options={(Object.keys(SHOWS) as Show[]).map((id) => ({ id, label: t(SHOWS[id]) }))} onChange={showing} />
+        <PanelChoice label={t("list.show")} value={show} options={(Object.keys(SHOWS) as Show[]).map((id) => ({ id, label: t(SHOWS[id]) }))} onChange={showing} />
         <CheckboxField isSelected={search.mine === true} isDisabled={show === "moved"} onChange={(on) => set({ ...search, mine: on ? true : undefined })}>
           {t("content.filter.mine")}
         </CheckboxField>
-      </div>
-      {/* Said once it is known; the region is there before, or it isn't announced. */}
-      <p className="visually-hidden" role="status" data-testid="address-verdict">
-        {asked !== null && check.data ? `${asked}: ${verdict(check.data)}` : ""}
-      </p>
+      </ListPanel>
       {asked === null ? null : check.isError ? (
         <ProblemNotice error={check.error} changeset={changeset} />
       ) : check.data ? (
@@ -254,8 +228,10 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
           <Loading label={t("common.loading")} />
         ) : query.isError ? (
           <ProblemNotice error={query.error} />
+        ) : items.length === 0 && filtered ? (
+          <NothingMatches icon="swap" title={t("redirects.emptyFiltered")} onClear={clear} />
         ) : items.length === 0 ? (
-          <EmptyState icon="swap" title={t(filtered ? "redirects.emptyFiltered" : "redirects.empty")} />
+          <EmptyState icon="swap" title={t("redirects.empty")} />
         ) : (
           <table className="list redirect-table" data-testid="redirect-list">
             <caption className="visually-hidden">{label}</caption>

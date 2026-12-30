@@ -481,7 +481,8 @@ export async function tour({ browser, host, storageState, out, review, open }) {
         await page.getByTestId("entry-editor").waitFor({ timeout: 15_000 });
         if (variant.device !== "phone") await page.getByTestId("today-section-waiting").waitFor({ timeout: 15_000 });
       } else if (name === "review") await page.getByTestId("review-panel").locator(".review-valid").or(page.getByTestId("review-open-panel")).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
-      else await page.getByText(ready[name][lang], { exact: false }).first().waitFor({ timeout: 15_000 });
+      // (The panel may have the same words in a tab that is hidden.)
+      else await page.getByText(ready[name][lang], { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
       if (name === "tree" || name === "treecs") {
         // The front page opened, so the shot shows its pages (the tree remembers nothing between visits).
         const root = stageTree(page).locator('[role="row"]').first();
@@ -3611,6 +3612,27 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   await check(a.page, a.errors, "type list with filters (en, light, desktop)");
   await shoot(a.page, "type-list-filters-en-light-desktop", { fullPage: true });
   ok("the article list sorts by title and filters by status and who edited, in the address");
+
+  // One section of the tree as a list: searched in the panel, with New page in the bar, and its order one link away.
+  await a.page.goto(`${host}/admin/content?under=${home.id}&sort=title`);
+  const sectionRows = a.page.getByTestId("section-list").locator("tbody tr");
+  await sectionRows.first().waitFor({ timeout: 15_000 });
+  const inSection = await sectionRows.count();
+  await check(a.page, a.errors, "a section as a list (en, light, desktop)");
+  await shoot(a.page, "section-list-en-light-desktop");
+  await a.page.getByTestId("list-search").fill("Plant swap");
+  await until("the section's search didn't leave Plant swap alone", async () => (await sectionRows.count()) === 1 && /Plant swap/.test(await sectionRows.first().innerText()));
+  if (inSection < 2) fail(`${home.title} has ${inSection} pages in its list`);
+  await a.page.reload();
+  await until("the search isn't kept on a reload", async () => (await sectionRows.count()) === 1 && (await a.page.getByTestId("list-search").inputValue()) === "Plant swap");
+  await a.page.getByRole("button", { name: "New page" }).click();
+  await a.page.getByRole("dialog", { name: `New under ${home.title}` }).waitFor({ timeout: 10_000 });
+  await a.page.keyboard.press("Escape");
+  await a.page.getByRole("link", { name: "Change the order" }).click();
+  await a.page.waitForURL(/order=/, { timeout: 10_000 });
+  await a.page.goBack();
+  await sectionRows.first().waitFor({ timeout: 15_000 });
+  ok("a section lists its pages to search, sort and add to, in the address, and its order is one link away");
 
   // 7. Delete Plant swap after a dry run; it is listed under the deleted filter, and Restore brings it back.
   await openTree(a.page);
@@ -8426,7 +8448,7 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
   const a = await open({ viewport: { width: 1440, height: 900 } });
   await a.page.goto(`${host}/admin/content/types/article`);
   await a.page.getByTestId("type-list").waitFor({ timeout: 15_000 });
-  await a.page.getByRole("button", { name: "New", exact: true }).click();
+  await a.page.getByRole("button", { name: "New article" }).click();
   const types = a.page.getByTestId("new-entry-types");
   const step = a.page.getByTestId("create-step");
   await Promise.race([types.waitFor({ timeout: 10_000 }), step.waitFor({ timeout: 10_000 })]);
@@ -9072,6 +9094,7 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
     { lang: "en", theme: "light", device: "phone" },
     { lang: "nb", theme: "dark", device: "phone" },
     { lang: "nb", theme: "light", viewport: { width: 320, height: 720 }, label: "nb-light-320" },
+    { lang: "en", theme: "light", viewport: { width: 1024, height: 768 }, label: "en-light-1024" },
   ]) {
     const label = v.label ?? `${v.lang}-${v.theme}-${v.device}`;
     const b = await open(v);
@@ -9086,10 +9109,46 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
       await check(b.page, b.errors, `Redirects, ${name} (${label})`, { strict: true });
       await shoot(b.page, `${name}-${label}`, { fullPage: v.device !== "desktop" });
     }
+    if (v.device !== "desktop") {
+      // On a phone the list comes first; its filters are in the panel, which gives way to the list again.
+      await b.page.goto(`${host}/admin/content/types/redirect`);
+      await b.page.getByTestId("list-filters").click();
+      await b.page.getByTestId("redirect-search").fill("/fitting");
+      await b.page.getByTestId("address-verdict").filter({ hasText: "/fitting:" }).waitFor({ timeout: 15_000 });
+      await noSidewaysScroll(b.page, `Redirects, the filters (${label})`);
+      await check(b.page, b.errors, `Redirects, the filters (${label})`, { strict: true });
+      await shoot(b.page, `filters-${label}`);
+      await tabsInSight(b.page, `Redirects, the filters (${label})`);
+      await b.page.getByTestId("redirect-search").press("Enter");
+      await b.page.getByTestId("list-panel").waitFor({ state: "hidden", timeout: 5_000 });
+      await b.page.getByTestId("address-trace").waitFor({ timeout: 5_000 });
+    }
     await b.context.close();
   }
   ok(`Redirects is axe and CSP clean in English and Norwegian, light and dark, from 320 px up; ${written.length} screenshots in ${out}`);
   return written;
+}
+
+/** Tab, from a list's search to Show the list and back: what has the focus is never behind that button, which stays at the panel's foot (WCAG 2.4.11). */
+async function tabsInSight(page, what) {
+  await page.locator(".panel-search input").focus();
+  for (const key of ["Tab", "Shift+Tab"]) {
+    let steps = 0;
+    for (; steps < 40; steps++) {
+      const at = await page.evaluate(() => {
+        const el = document.activeElement;
+        const foot = document.querySelector(".list-panel-done");
+        if (foot.contains(el)) return { foot: true };
+        if (el.matches(".panel-search input")) return { search: true };
+        const box = (el.closest("label") ?? el).getBoundingClientRect();
+        return { name: (el.closest("label") ?? el).textContent.trim(), over: Math.round(box.bottom - foot.getBoundingClientRect().top) };
+      });
+      if (at.over > 0) fail(`${what}: ${key} put the focus on ${at.name}, ${at.over} px of it behind Show the list`);
+      if (key === "Tab" ? at.foot : at.search && steps > 0) break;
+      await page.keyboard.press(key);
+    }
+    if (steps < 2 || steps === 40) fail(`${what}: ${key} took ${steps} steps between the search and Show the list`);
+  }
 }
 
 /**

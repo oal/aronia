@@ -373,12 +373,13 @@ Export entries as a plan folder (plan.yaml, and published assets' files in files
 
 ## `aronia find [type]`
 
-Find entries (entries.find): by type, site, title text, status, locale, editor and media type, newest first or sorted, a page at a time (meta.next).
+Find entries (entries.find): by type, site, parent page, title text, status, locale, editor and media type, newest first or sorted, a page at a time (meta.next).
 
 | Option | Description |
 |---|---|
 | `--q`, `-q` `<text>` | Text to look for in titles. |
 | `--site` `<site>` | Only entries of this site. |
+| `--parent` `<id>` | Only the pages right under this page (its id), published or not. |
 | `--locale`, `-l` `<locale>` | Only entries in this locale, each summarised in it. |
 | `--changeset`, `-c` `<id>` | Write to (or read through) this changeset instead of the current target. |
 | `--deleted` | Find deleted entries (to restore one). |

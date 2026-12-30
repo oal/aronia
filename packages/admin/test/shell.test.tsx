@@ -429,7 +429,10 @@ describe("a page's places in the frame", () => {
     // The save state is beside the switch that says where edits go.
     expect(within(bar).getByText("Saved").closest(".bar-layer")?.contains(await within(bar).findByTestId("working-in"))).toBe(true);
     const tab = (id: string) => document.getElementById(`panel-panel-${id}`)!;
-    expect(tab("site").firstElementChild?.textContent).toBe("Filters");
+    // On Site under Find, which stays at the top.
+    const slot = () => tab("site").querySelector(".panel-slot");
+    expect(slot()?.textContent).toBe("Filters");
+    expect(slot()?.previousElementSibling?.classList.contains("find")).toBe(true);
     // Today hasn't been opened: what the page put there waits, unseen.
     expect(tab("today").hidden).toBe(true);
     expect(tab("today").firstElementChild?.textContent).toBe("Entries");
@@ -439,7 +442,7 @@ describe("a page's places in the frame", () => {
     expect(within(bar).queryByText("Modes")).toBeNull();
     expect(within(bar).queryByRole("button", { name: "Publish" })).toBeNull();
     expect(within(bar).queryByText("Saved")).toBeNull();
-    expect(tab("site").firstElementChild?.childElementCount).toBe(0);
+    expect(slot()?.childElementCount).toBe(0);
   });
 });
 
