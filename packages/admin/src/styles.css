@@ -5807,6 +5807,35 @@ img.ProseMirror-separator {
 .approval-note > .icon {
   color: var(--cs);
 }
+/* Together one of the strip's notes, and none when empty. */
+.editor-strip > .editor-slot > .sent-notes {
+  padding: 0;
+  border: 0;
+}
+.sent-notes > .approval-note {
+  margin: 0;
+  padding: var(--space-2) var(--space-5);
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+/* The changeset's name is a finger's height to press, under the button beside it. */
+@media (pointer: coarse) {
+  .sent-notes .text-link {
+    position: relative;
+    display: inline-block;
+  }
+  .sent-notes .text-link::after {
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 44px;
+    transform: translateY(-50%);
+    content: "";
+  }
+  .sent-notes .button {
+    position: relative;
+    z-index: 1;
+  }
+}
 /* The text's tools, right over the bar: their room is always there, so nothing moves as the caret goes in and out of a text. */
 .editor-tools {
   --tools-height: 47px;
@@ -10947,7 +10976,7 @@ table.list tbody tr:hover th {
 .toast-place {
   position: fixed;
   inset-inline: var(--space-4);
-  bottom: calc(var(--bar-top) + var(--space-4));
+  bottom: calc(var(--bar-top) + var(--over-notes, 0px) + var(--space-4));
   z-index: 40;
   display: flex;
   justify-content: center;
@@ -11953,6 +11982,10 @@ table.redirect-table th:nth-child(2) {
   }
 }
 /* And with the keyboard up: what is written has the room, the heads and the tools scroll away with it. */
+/* What isn't about the words being typed gives them its room. */
+:root[data-low][data-keyboard] .sent-notes {
+  display: none;
+}
 :root[data-low][data-keyboard] {
   .editor-drawer {
     scroll-padding-top: 0;

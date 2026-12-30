@@ -173,7 +173,7 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
 
 type Fake = ReturnType<typeof host>;
 /** The writes that weren't dry runs, as `operation path`. */
-const writes = (fake: Fake) => fake.calls.filter((c) => c.method === "POST" && !isDry(c) && /^\/(changesets|entries\/[^/]+\/publish)/.test(pathOf(c)));
+const writes = (fake: Fake) => fake.calls.filter((c) => c.method === "POST" && !isDry(c) && /^\/(changesets|entries\/[^/]+\/publish)/.test(pathOf(c)) && !pathOf(c).endsWith("/validate"));
 const published = (fake: Fake, entry: string, dry: boolean) => fake.calls.filter((c) => pathOf(c) === `/entries/${entry}/publish` && isDry(c) === dry);
 
 async function open(fake: Fake) {
@@ -372,7 +372,7 @@ describe("what an entry refers to that isn't on the site", () => {
     const dialog = await open(fake);
     await waitFor(async () => expect(await checked(dialog, "ridge.jpg")).toBe(true));
     await press(dialog, "Ask for approval");
-    await screen.findByTestId("toast");
+    await askedNote();
     expect(fake.changeset.entries).toEqual([HERE, PICTURE]);
   });
 
@@ -477,6 +477,9 @@ describe("publishing", () => {
   });
 });
 
+/** What says that approval was asked for: the line over the bar, or the page's own note once that is read. */
+const askedNote = () => waitFor(() => screen.queryByTestId("working-left") ?? screen.getByTestId("sent-note"));
+
 /** Opens Ask for approval of what is ticked and sends it. */
 async function askFor(dialog: HTMLElement) {
   await waitFor(() => expect(within(dialog).getByTestId<HTMLButtonElement>("publish-ask").disabled).toBe(false));
@@ -498,7 +501,7 @@ describe("a step that fails", () => {
     expect(await within(dialog).findByText(/The entries are busy/)).toBeTruthy();
     expect(within(dialog).queryByTestId("publish-request-made")).toBeNull();
     await press(dialog, "Ask for approval");
-    await screen.findByTestId("toast");
+    await askedNote();
     const made = writes(fake).filter((c) => pathOf(c) === "/changesets");
     expect(made).toHaveLength(2);
     expect(made[0]!.body).toEqual({ title: "Publish Planning a spring garden and 1 more" });
@@ -518,7 +521,7 @@ describe("a step that fails", () => {
     expect(await button(dialog, "Close")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
     await press(dialog, "Try again");
-    await screen.findByTestId("toast");
+    await askedNote();
     expect(writes(fake).map((c) => (c.body as { entry?: string }).entry ?? pathOf(c))).toEqual(["/changesets", HERE, MINE, MINE, `/changesets/${CS}/request-review`]);
     const keys = writes(fake).map((c) => c.idempotencyKey);
     expect(keys[2]).toBe(keys[3]);
@@ -545,7 +548,7 @@ describe("a step that fails", () => {
     fireEvent.click(within(dialog).getByTestId("publish-schedule-confirm"));
     expect((await within(dialog).findByTestId("publish-request-made")).textContent).toContain("nobody is asked to approve it yet");
     await press(dialog, "Ask for approval");
-    expect((await screen.findByTestId("toast")).textContent).toContain("is waiting for approval");
+    expect((await askedNote()).textContent).toContain("is waiting for approval");
     expect(writes(fake).filter((c) => pathOf(c) === "/changesets")).toHaveLength(1);
   });
 });
@@ -553,7 +556,7 @@ describe("a step that fails", () => {
 describe("asking for approval", () => {
   const needs = problem(403, "refused", "approvalRequired", "Publishing this needs an approval.", "Ask for one.");
 
-  it("is the main action where one is needed, with a title and a message, and keeps the person on the entry in the changeset", async () => {
+  it("is the main action where one is needed, with a title and a message, and leaves the changeset for its page where the entry was never published", async () => {
     const fake = host({ refused: { [HERE]: needs, [MINE]: needs } });
     const dialog = await open(fake);
     await within(dialog).findByTestId("publish-needs-approval");
@@ -565,9 +568,10 @@ describe("asking for approval", () => {
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Message (optional)" }), { target: { value: "For Monday." } });
     expect(await axeViolations()).toEqual([]);
     await press(dialog, "Ask for approval");
-    expect((await screen.findByTestId("toast")).textContent).toContain("“Spring gardening” is waiting for approval. You find it under Changesets.");
+    expect((await askedNote()).textContent).toContain("Spring gardening is waiting for approval. What you write next goes to the shared draft, and isn't added to it.");
     expect(writes(fake).at(-1)!.body).toEqual({ comment: "For Monday." });
-    await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `/entries/${HERE}` && urlOf(c).searchParams.get("changeset") === CS)).toBe(true));
+    expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
+    expect(screen.queryByTestId("editor-publish")).toBeNull();
   });
 
   it("can be asked for by someone who could publish", async () => {
@@ -580,7 +584,7 @@ describe("asking for approval", () => {
     expect(await button(dialog, "Publish this page")).toBeTruthy();
     fireEvent.click(within(dialog).getByTestId("publish-ask"));
     await press(dialog, "Ask for approval");
-    await screen.findByTestId("toast");
+    await askedNote();
     expect(fake.changeset.state).toBe("in_review");
   });
 
@@ -743,7 +747,7 @@ describe("what goes out is what was shown", () => {
     expect(fake.changeset.entries).toEqual([]);
     if (needed) await press(dialog, "Ask for approval");
     else await askFor(dialog);
-    await screen.findByTestId("toast");
+    await askedNote();
     // The changeset made the first time takes it.
     expect(writes(fake).map(pathOf)).toEqual(["/changesets", `/changesets/${CS}/entries`, `/changesets/${CS}/request-review`]);
     expect(writes(fake)[1]!.body).toEqual({ entry: HERE, move: true, baseRevision: 4 });
@@ -764,7 +768,7 @@ describe("what goes out is what was shown", () => {
     expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Pruning roses was edited after you ticked it, so it hasn't moved.");
     expect(fake.changeset.entries).toEqual([HERE]);
     await press(dialog, "Try again");
-    await screen.findByTestId("toast");
+    await askedNote();
     expect(fake.changeset.entries).toEqual([HERE, MINE]);
   });
 
@@ -808,7 +812,7 @@ describe("what goes out is what was shown", () => {
     expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Pruning roses has moved since you ticked it. Its address will be /beta/roses.");
     expect(writes(fake)).toEqual([]);
     await askFor(dialog);
-    await screen.findByTestId("toast");
+    await askedNote();
     expect(fake.changeset.entries).toEqual([HERE, MINE]);
   });
 

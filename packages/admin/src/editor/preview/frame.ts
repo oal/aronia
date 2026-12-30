@@ -170,6 +170,8 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
   // Back to the page the link names already, from one the person walked to in the frame: the same link, loaded again.
   const returns = useRef(0);
   const homing = useRef(false);
+  // Another page was asked for and hasn't said it shows: `showing` is the page before it, which a new token never goes back to.
+  const leaving = useRef(false);
   const secret = token.data?.secret ?? null;
   // A version overlay's page that hasn't said it shows a few seconds after its link loaded: its token is asked about (below).
   const [probe, setProbe] = useState(0);
@@ -182,7 +184,8 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
     const keep = fresh && sameFrame && showing !== null && at !== null && linkPath.current !== null && start !== null && samePath(start, at);
     if (!keep) {
       const before = linkPath.current;
-      linkPath.current = fresh || showing === null || homing.current ? start : showing;
+      linkPath.current = fresh || showing === null || homing.current || leaving.current ? start : showing;
+      if (fresh) leaving.current = true;
       if (fresh && sameFrame && showing !== null && before !== null && before === linkPath.current) returns.current++;
     }
     homing.current = false;
@@ -257,6 +260,7 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
         ownLoad.current = false;
         const before = showingRef.current;
         showingRef.current = message.path;
+        leaving.current = false;
         setShowing(message.path);
         setReady(true);
         // Whether the site's overlay keeps two frames of a tab apart: the review loads a second

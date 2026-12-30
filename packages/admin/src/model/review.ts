@@ -119,6 +119,38 @@ export function returnedOf(changeset: { state: string; review?: Pick<Review, "re
   return changeset.state === "open" && rejected && (!requested || rejected.at >= requested.at) ? rejected : null;
 }
 
+/** Whether somebody was asked about the changeset, so it is no longer only its writers': waiting, approved, sent back, scheduled or finished. */
+export function wasSent(changeset: Parameters<typeof returnedOf>[0]): boolean {
+  return changeset.state !== "open" || returnedOf(changeset) !== null;
+}
+
+/** Whether the changeset changes an entry. */
+export function changesEntry(changeset: { entries: readonly { id: string }[] }, entry: string): boolean {
+  return changeset.entries.some((e) => e.id === entry);
+}
+
+/** A changeset the person chose for the page they had open, and when approval of it had been asked for by then. */
+export interface ChosenChangeset {
+  changeset: string;
+  entry: string | null;
+  asked: string | null;
+}
+
+/**
+ * Whether what is written on an entry may go into the changeset: nobody was asked about it, the entry is in it, or the
+ * person chose it for this entry knowing of the last request.
+ */
+export function takesEntry(changeset: Parameters<typeof wasSent>[0] & { id: string; entries: readonly { id: string }[] }, entry: string | null, chosen: ChosenChangeset | null = null): boolean {
+  if (!wasSent(changeset) || (entry !== null && changesEntry(changeset, entry))) return true;
+  const asked = changeset.review?.requested?.at ?? null;
+  return chosen !== null && chosen.asked !== null && asked !== null && entry !== null && chosen.entry === entry && sameId(chosen.changeset, changeset.id) && Date.parse(chosen.asked) === Date.parse(asked);
+}
+
+/** Whether two ids are the same: an address may have one in capitals. */
+export function sameId(a: string | null, b: string | null): boolean {
+  return a?.toLowerCase() === b?.toLowerCase();
+}
+
 /** What tells who an actor is. */
 export interface ActorRef {
   id: string;

@@ -52,7 +52,7 @@ export class FormSaving {
     }
     const { model, session } = this.form;
     const locale = type.localized ? session.target.locale : null;
-    const own = new EditorSession(this.api, { entry: entry.id, locale, changeset: session.target.changeset }, entry, { ...sessionOptions(model, type), me: session.me, ...(session.lostNote ? { lostNote: session.lostNote } : {}), addsLocale: true });
+    const own = new EditorSession(this.api, { entry: entry.id, locale, changeset: session.target.changeset }, entry, { ...sessionOptions(model, type), me: session.me, ...(session.lostNote ? { lostNote: session.lostNote } : {}), ...(session.takes ? { takes: session.takes } : {}), addsLocale: true });
     const form: PictureForm = { session: own, model, type, path, entered: false };
     this.pictures.set(entry.id, form);
     this.follow(own);
@@ -113,6 +113,11 @@ export class FormSaving {
     await Promise.all(this.sessions.map((s) => s.flush()));
   }
 
+  /** As the page is hidden or going away (`EditorSession.flushLeaving`). */
+  async flushLeaving(): Promise<void> {
+    await Promise.all(this.sessions.map((s) => s.flushLeaving()));
+  }
+
   async saved(): Promise<boolean> {
     await this.flush();
     return !this.unsaved;
@@ -133,15 +138,31 @@ export class FormSaving {
    * The pictures described here go on in the shared draft: all, or those a changeset refused for this reason. One that
    * can't be read there keeps its text, unsaved, where it is.
    */
-  async movePictures(refusedFor?: string): Promise<void> {
+  async movePictures(...refusedFor: string[]): Promise<void> {
     await Promise.all(
       this.pictureForms.map(async ({ session }) => {
-        if (refusedFor !== undefined && !session.heldAt().some((h) => h.refusal.reason === refusedFor)) return;
+        if (refusedFor.length > 0 && !session.heldAt().some((h) => h.refusal.reason !== null && refusedFor.includes(h.refusal.reason))) return;
         const { entry, locale } = session.target;
         try {
           await session.moveTo(null, await this.api.call("entries.get", { entry, locale, changeset: null }));
         } catch {
           // Still held, with what the core said.
+        }
+      }),
+    );
+  }
+
+  /** The pictures described here that are in another layer than their form's go on there. */
+  async followPictures(): Promise<void> {
+    await Promise.all(
+      this.pictureForms.map(async ({ session }) => {
+        if (session.foundIn === null) return;
+        const { entry, locale } = session.target;
+        const { changeset } = session.foundIn;
+        try {
+          await session.moveTo(changeset, await this.api.call("entries.get", { entry, locale, changeset }));
+        } catch {
+          // Tried again when it is read again.
         }
       }),
     );

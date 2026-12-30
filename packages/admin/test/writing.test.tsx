@@ -142,7 +142,7 @@ function host({ page = false, state = "in_review", asker = ME, through = ADMIN_C
           kind: "standard",
           state: now.state,
           owner: by(asker),
-          entries: [],
+          entries: [{ id: ID, type: "article", title: "Hello", created: false, parts: [], changes: [] }],
           conflicts: [],
           review: {
             requested: now.state === "open" ? null : { by: by(asker, through), at: "2026-12-01T09:00:00Z", contentHash: "a", comment: null },

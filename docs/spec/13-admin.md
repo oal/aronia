@@ -72,7 +72,7 @@ What needs the person now, and what they were doing. The sections come in this o
 
 1. **Sent back to you**: their own work with the editor's comment, until they ask again. It opens in Edit.
 2. **Waiting for you**: reviews this person can give, as the core says (`awaitingMyReview`), without those they asked for themselves.
-3. **With an editor**: their own work that waits for someone or is approved.
+3. **With an editor**: their own work that waits for someone or is approved. It follows the editor without a reload.
 4. **Carry on writing**: their own unpublished edits in the shared draft and their own open changesets, newest first.
 5. **In progress**, **Scheduled** (soonest first) and **Published lately**.
 6. The first findings of [Statistics](#statistics), and a link to all changesets.
@@ -159,37 +159,39 @@ The core refuses the rest.
 
 ## Where edits go
 
-- **The shared draft by default.** Opening an entry and typing writes its shared draft, the everyday flow
+- **The shared draft by default.** Opening an entry and typing writes its shared draft
   ([03](03-content-model.md#the-shared-draft-the-everyday-flow)).
 - **Working in a changeset.** The switch in the bar reads **Edits go to** and the layer's name. It picks an open changeset, or makes a new one.
-  From then on every write (fields, moves, unpublish, delete, restore) goes there, the tree and the lists show the changeset's
-  view, and the page shows its preview stack.
-- **While the changeset waits for approval, or has it**, the switch says **With an editor** or **Approved** in place of Edits go to.
-- **Agents' changesets** are opened like any other: read, previewed, edited (which makes the person an author), reviewed and published.
-- **Where a direct publish needs an approval**, editing still happens in the shared draft. Publishing goes through a changeset
-  ([Publishing](#publishing)).
+  Every write (fields, moves, unpublish, delete, restore) goes there, and the tree, the lists and the page show the changeset's view.
+- **While it waits for approval, or has it**, the switch says **With an editor** or **Approved**.
+- **Agents' changesets** are edited (which makes the person an author), reviewed and published like any other.
+- **Where a direct publish needs an approval**, [publishing](#publishing) goes through a changeset.
 
 The choice is per tab, and is forgotten when the person signs out. An entry's address carries it (`?changeset=`):
 
-- Opening an entry while the tab works in a changeset opens it there.
-- A link into a changeset makes the tab work in it.
-- **Switching asks the open form first**, the same check as leaving the page. The form writes what is typed. When something still isn't
-  saved, the person chooses **Keep editing**, **Copy what isn't saved** or **Discard and switch**.
+- An entry opened while the tab works in a changeset opens there, and a link into one makes the tab work in it.
+- **Switching asks the open form first**, as leaving the page does.
 
-**The frame says which it is**: the switch and the bar's edge have the changeset colour, and the words are the switch's description for screen
-readers. A person who may only read and follows a link into a changeset can go back to the shared draft and nothing more.
+**The frame says which it is**: the switch and the bar's edge have the changeset colour, and screen readers get the words. A person who may only
+read can only go back to the shared draft.
 
 **A changeset that someone else closes never moves a person who works in it, and a finished one is never taken up on load.**
 
-- While the admin is open, a changeset that stops taking edits keeps the tab where it is. An alert over the bar names it and its state,
-  with **Back to the shared draft**.
-- **Scheduling or publishing the changeset one works in** goes back to the shared draft, and a line says so with a link to the changeset. An entry that was never on the
-  site has nothing there to go on from, so its changeset is shown.
-- When the admin starts in a changeset, or follows an address into one, it reads the changeset first, and nothing is read in it
-  meanwhile. A published or abandoned one isn't taken up: the tab goes to the shared draft and a line says so once.
+- When one stops taking edits, an alert over the bar names it and its state, with **Back to the shared draft**.
+- **Asking for approval of the changeset one works in, scheduling it or publishing it** goes back to the shared draft, and a line says so with a link to
+  the changeset. For an entry that was never on the site, its changeset is shown.
+- **An entry never joins a changeset that was sent** (waiting, approved, scheduled or sent back) by being opened or typed in. The changeset is read
+  before the first write: once it is sent, the text goes to the shared draft ([Saving](#saving)), and while it can't be read, nothing is written.
+  Adding an entry takes a choice: the switch, or **Add to changeset**.
+- **New content goes to the shared draft too**, unless its parent or original is only in the changeset. The dialog says so.
+- **A never published entry opens, and is written, only in the layer that has it.** When it moves to another, the open form follows with
+  what is typed, and says so.
+- **In the shared draft, an entry says that changes of its wait or go live later**, or when it is taken down.
+- When the admin starts in a changeset, or follows an address into one, it reads the changeset first. From a finished
+  one the tab goes to the shared draft, and a line says so once.
 
-**An entry that exists only as a shared draft** is marked **Shared draft only** in a changeset's view, with **Add to changeset**. Choosing it
-in a picker adds it first, so that a reference to it publishes with the changeset.
+**An entry that exists only as a shared draft** is marked **Shared draft only** in a changeset's view, with **Add to changeset**. A picker adds
+it first, so that the reference publishes too.
 
 ## The entry editor
 
@@ -252,16 +254,16 @@ The main action is the next thing to do, one at a time:
 
 1. **2 to decide**, when two texts wait for a choice. It goes to the first ([Saving](#saving)).
 2. **3 things to fix**, for an edit that was refused or a problem the last check found. It goes to the first.
-3. **See your request**, in a changeset the person asked approval for, unless they can publish it now. While it waits, they can when they may publish without an approval. It leads to the review.
+3. **See your request**, in a changeset the person asked approval for, unless they can publish it now. While it waits, they can when they may publish without an approval.
 4. **Publish…**, or **Ask for approval…** where the core says that it is needed.
-5. **Nothing to publish**, as text.
+5. **Nothing to publish**, or that its changes wait or are scheduled, as text.
 
 Where the bar has no room for another button, a save that failed makes it **Try again**, until a save has arrived. Pressing it gives the text its caret back. A person who may neither publish nor ask has only the first three.
 
 ### Notes
 
 A strip over the bar says what the person must know now, whatever has the stage: who else is editing, with **Take over**, and
-changes that aren't saved. In a changeset that waits for approval, or has it, the strip says who asked or approved and when, and leads to the review unless the main action does. It also says what
+changes that aren't saved. In a changeset that waits for approval, or has it, it says who asked or approved and when, leads to the review unless the main action does, and says what
 editing does: the request goes on waiting, but an approval has to be given again. What is always so of the entry stands at the top of the form: that it can only be read and why, or that its
 site has no preview.
 
@@ -413,7 +415,7 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 - **A refused change is held.** When a write is refused, the draft is read again first, and if it has moved the change is rebased as after a conflict. Otherwise the changes the refusal names
   are held in their fields with the core's reason, and the rest is sent. A refusal that names none (a blocking lease, a missing permission) holds them all. The person tries a held
   change again, changes it or discards it.
-- **A changeset that closes under a writer** (published, scheduled, discarded, or the entry taken out): what isn't saved goes on in the shared draft, in the same form.
+- **A changeset that closes under a writer** (published, scheduled, discarded, sent, or the entry taken out): what isn't saved goes on in the shared draft, in the same form.
   A notice says so, and what to do if it can't. The browser keeps it till it is.
 - **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note.
 - **Undo** is the field's own while it has the focus. Anything larger is History.
@@ -476,14 +478,12 @@ problems show on their fields as they come back.
 - **Right before anything goes out**, what is typed is saved, and it stops while something isn't. If an entry was edited, moved or
   deleted since the dry run, nothing goes out, and the dialog shows it as it is now.
 - **Schedule…** and **Ask for approval…** are in the same dialog. They move what is ticked into a changeset of its own, then
-  schedule it or ask for its review. Each move names the revision that was checked. Others' edit leases are
-  shown first.
+  schedule it or ask for its review. Others' edit leases are shown first.
 - **A step that fails keeps what was made.** The dialog says where it stopped and what is in the changeset, and **Try again** goes on from
-  there. When the last answer is lost, the changeset is read before anything is said about it.
-  A changeset that nothing moved into, because of a lease warning or an entry saved since, is abandoned again.
+  there. A changeset that nothing moved into is abandoned again.
 - **Where the policy needs approval** for direct publishes, asking for it is the dialog's main action and the bar's button says so.
 - **Afterwards** a message says what went live, or which changeset it waits in. What went live has a link to its page on the site, as the entry's "…" menu has
-  while it is live. After asking for approval the entry stays open in its changeset, in Browse.
+  while it is live. After asking for approval the person is back in the shared draft ([Where edits go](#where-edits-go)).
 - **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
 - **Publish until** is beside Publish: the end time of the entry or of chosen languages, set or cancelled now or in a
   changeset ([03](03-content-model.md#publish-until)). When the worker is refused at the time, Details shows the problem. The publish dialog, Details and a review say the end times.
@@ -497,12 +497,12 @@ Who may read an entry ([09](09-security.md#visibility-m20)) is in the drawer's D
 
 - **It shows** the entry's own visibility, what it inherits and from which page, the type's minimum, and who reads it in the end.
 - **Changing it** is a dry run of `entries.setVisibility`. Narrowing applies at once. Widening asks first, naming how many pages become readable to
-  whom. Without `content.visibility` it is read-only.
+  whom. It asks again if the layer changes meanwhile. Without `content.visibility` it is read-only.
 - **In the shared draft, a change to a live entry is on the site at once**, and the panel says so. In a changeset it is a change like a move.
 - **The tree and the library** mark what is restricted. A field with `[Visibility]` says who reads it beside its label.
 - **A review** shows a change of visibility as a change of its own, and highlights widening ("Makes 14 pages readable by everyone"). It also shows a move
   under a page that other readers read.
-- A preview shows every visibility. Previewing as a visitor in a given group comes later.
+- A preview shows every visibility.
 
 ## Edit leases
 
@@ -724,9 +724,9 @@ a schema plan.
 | Failed to publish | Unschedule | |
 | Is published or abandoned | none: it says so | |
 
-- **Approve sends the content hash the person opened.** If the changeset has changed since, the review says so, and approving waits until they say that they have looked at the latest changes. The dialog names the entries
+- **Approve sends the content hash the person opened.** If it has changed since, the review and the dialog say so, and approving waits until they say in either that they have looked at what is new. The dialog names the entries
   they haven't ticked, those unchanged since their own earlier review apart. **Send back** needs a comment, which stays over the bar while the work is written again. Approving may ask for a step-up, and comes back to the same place ([09](09-security.md#approvals)).
-- **Publishing** runs `changesets.publish` as a dry run with the content hash, lists what each entry publishes, and confirms with the dry run's token and the same hash.
+- **Publishing** lists what each entry publishes, from a dry run, and publishes that and nothing newer.
 - **Scheduling** asks for a date, a time and a time zone, and shows the instant in the browser's zone too. The dry run says what would refuse it. A time that a clock
   change skips moves forward by the gap, and one that happens twice is the first. A time past what the person's roles from an identity provider last gives a notice, and stops nothing.
 - **Adding an entry** asks how it comes in: a copy of the shared draft, the shared draft moved in, or what is published. **Removing one** keeps its edits: they go

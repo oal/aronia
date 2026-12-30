@@ -75,7 +75,7 @@ export function NewEntryDialog({
               suggested={suggested}
               title={title}
               onBack={() => (types.length > 1 ? setChosen(null) : onClose())}
-              onCreated={(entry, created) => {
+              onCreated={(entry, created, changeset) => {
                 onClose();
                 // The tree and the lists show it.
                 void client.invalidateQueries({ queryKey: ["content"] });
@@ -83,7 +83,7 @@ export function NewEntryDialog({
                 void navigate({
                   to: "/entries/$id",
                   params: { id: entry.id },
-                  search: { ...(created.localized && entry.locale ? { locale: entry.locale } : {}), ...(scope.changeset ? { changeset: scope.changeset } : {}) },
+                  search: { ...(created.localized && entry.locale ? { locale: entry.locale } : {}), ...(changeset ? { changeset } : {}) },
                 });
               }}
             />

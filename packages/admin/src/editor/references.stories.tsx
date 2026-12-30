@@ -198,7 +198,7 @@ export const CreateNewForm: Story = {
       <ScratchForm scratch={scratch}>
         {({ session, type }) => (
           <div className="dialog picker story-dialog" role="dialog" aria-label="Create new">
-            <CreatedForm entry={{ id: SAMPLE_ID, type: type.key, locale: null, sys: session.sys, fields: session.values } as Entry} type={type} onDone={() => undefined} />
+            <CreatedForm changeset={null} entry={{ id: SAMPLE_ID, type: type.key, locale: null, sys: session.sys, fields: session.values } as Entry} type={type} onDone={() => undefined} />
           </div>
         )}
       </ScratchForm>

@@ -10,6 +10,7 @@ import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
 import { useStaged } from "../../components/frame.js";
 import { Icon } from "../../components/icons.js";
 import { ProblemNotice } from "../../components/Problem.js";
+import { useLayerFor } from "../../components/WorkingIn.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel, type FormModel, type TypeDef } from "../../model/form.js";
 import { mayChangeSomewhere, mayRead } from "../../model/rights.js";
@@ -118,6 +119,7 @@ function SingletonLink({ model, type, site, current, onPick }: { model: FormMode
   const { api } = useApp();
   const navigate = useNavigate();
   const { changeset } = useWorkingIn();
+  const layerFor = useLayerFor();
   const access = useAccess();
   const locale = useSiteLocale();
   const [problem, setProblem] = useState<unknown>(null);
@@ -135,7 +137,8 @@ function SingletonLink({ model, type, site, current, onPick }: { model: FormMode
       } catch (error) {
         if (!(isAroniaError(error, "not_found") && mayRun(access.data, "entries.create"))) throw error;
         try {
-          const created = await api.call("entries.create", { type: type.key, site, ...(type.localized && locale ? { locale } : {}), ...(changeset ? { changeset } : { target: "shared" }), fields: {} });
+          const newIn = await layerFor(changeset, null);
+          const created = await api.call("entries.create", { type: type.key, site, ...(type.localized && locale ? { locale } : {}), ...(newIn ? { changeset: newIn } : { target: "shared" }), fields: {} });
           id = created.entry.id;
         } catch (raced) {
           // Someone made it meanwhile: open theirs.

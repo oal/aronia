@@ -9,7 +9,7 @@ import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { FormModel, TypeDef } from "../model/form.js";
 import { siteLabelOf } from "../model/site.js";
-import type { CameFrom } from "../model/keptText.js";
+import type { CameFrom, ClosedBy } from "../model/keptText.js";
 import { holderName, type LeaseState } from "./lease.js";
 import { UnsavedNotice } from "./leave.js";
 import { MarkersNotice } from "./markers.js";
@@ -48,7 +48,8 @@ export function StripNotices({
   const adminClient = useAdminClient();
   const agent = lease.holder ? throughAgent(lease.holder.actor, adminClient) : false;
   const name = lease.holder ? holderName(lease.holder, t, adminClient) : t("lease.someone");
-  const waits: CarriedWaits = from === null || !saving.unsaved ? null : !mayWrite ? { for: "right" } : lease.status === "other" || lease.status === "takenOver" ? { for: "lease", name } : null;
+  // (What it says is about the shared draft: for text that went on elsewhere, the ordinary notices say it.)
+  const waits: CarriedWaits = from === null || SAYS[from.from.by] !== undefined || !saving.unsaved ? null : !mayWrite ? { for: "right" } : lease.status === "other" || lease.status === "takenOver" ? { for: "lease", name } : null;
   // Refused for what the note on the text already says.
   const told = waits !== null && session.conflictList().length === 0 && session.heldAt().every((h) => h.refusal.reason === (waits.for === "right" ? "missingPermission" : "draftLeased"));
   const leasedBy = session.warnings.filter((w) => w.code === "leasedBy");
@@ -103,26 +104,30 @@ export function StripNotices({
   );
 }
 
-/** Text that went on in the shared draft, as its changeset closed before it was saved. */
+/** Text that went on in another layer, as its changeset closed before it was saved or the entry moved, or an entry that opened in the only layer that has it. */
 export interface Carried {
   from: CameFrom;
   fresh: boolean;
 }
 
+/** What each says once nothing waits to be saved, where it isn't the shared draft the words are in. */
+const SAYS: { readonly [by in ClosedBy]?: "carried.goesOn" | "carried.awayText" | "carried.goesThere" } = { moved: "carried.goesOn", movedOut: "carried.goesOn", movedAway: "carried.awayText", only: "carried.goesThere", onlyShared: "carried.goesThere" };
 /** What the text can't be saved there without: the right to write, or the lease someone else has. */
 type CarriedWaits = { for: "right" } | { for: "lease"; name: string } | null;
 
 /** What happened to the changeset the person wrote in, and where their last words are: saved, or still waiting. */
 export function CarriedNotice({ from, fresh, saved, waits = null, onClose }: { from: CameFrom; fresh: boolean; saved: boolean; waits?: CarriedWaits; onClose: () => void }) {
   const { t } = useI18n();
+  // An entry that opened in another layer brought no words with it.
+  const settled = saved || from.by === "only" || from.by === "onlyShared";
   return (
-    <div className="editor-note" role="status" data-testid="editor-carried" data-saved={saved}>
-      <Icon name={saved ? "changesets" : "alert"} />
+    <div className="editor-note" role="status" data-testid="editor-carried" data-saved={settled}>
+      <Icon name={settled ? "changesets" : "alert"} />
       <p className="editor-note-text">
         <strong className="editor-note-title">{t(`carried.${from.by}`, { title: from.title ?? t("working.aChangeset") })}</strong>
-        <span>{waits?.for === "lease" ? t("carried.leased", { name: waits.name }) : t(waits ? "carried.notAllowed" : !saved ? "carried.unsaved" : fresh ? "carried.newDraft" : "carried.draft")}</span>
+        <span>{waits?.for === "lease" ? t("carried.leased", { name: waits.name }) : t(waits ? "carried.notAllowed" : !settled ? "carried.unsaved" : SAYS[from.by] ?? (fresh ? "carried.newDraft" : "carried.draft"))}</span>
       </p>
-      {saved ? (
+      {settled ? (
         <Button size="sm" variant="quiet" onPress={onClose}>
           {t("common.close")}
         </Button>

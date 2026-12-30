@@ -1,7 +1,7 @@
 // The panel's Today tab and `/admin` against the fake host: which section a changeset is in, how lists are read and go on,
 // the number on the tab, and where `/admin` leads.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mergeNewest, sortChangesets, type Changeset, type Detail } from "../src/model/today.js";
 import { isPerson } from "../src/model/review.js";
 import { ago, changesets, editorHost, ids, libraryHost, people } from "../testing/fixtures.js";
@@ -111,6 +111,32 @@ describe("Today", () => {
       { editedBy: "me", status: "draft", sort: "-updatedAt", limit: "20" },
       { editedBy: "me", status: "changed", sort: "-updatedAt", limit: "20" },
     ]);
+  });
+
+  it("lets go of what was with an editor once the editor published it, without a reload, and reads what is live again", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      const base = libraryHost({ withEditor: true });
+      let published = false;
+      const fake = fakeHost(async (call) => {
+        const answer = (await base(call)) as { status: number; body: { items?: { id: string }[] } } | undefined;
+        if (!published || url(call).pathname !== `${BASE}/changesets` || !answer?.body.items) return answer as never;
+        return { ...answer, body: { ...answer.body, items: answer.body.items.filter((c) => c.id !== changesets.readingHour) } } as never;
+      });
+      renderAt("/admin/people", fake);
+      fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
+      const others = await section("With an editor");
+      await waitFor(() => expect(titles(others)).toContain("Reading hour for families"));
+      const lately = () => of(fake.calls, "/changesets").filter((q) => q["state"] === "published").length;
+      await waitFor(() => expect(lately()).toBeGreaterThan(0));
+      const before = lately();
+      published = true;
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+      await waitFor(() => expect(titles(screen.getByRole("tabpanel", { name: /^Today/ }))).not.toContain("Reading hour for families"));
+      await waitFor(() => expect(lately()).toBeGreaterThan(before));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("reads nothing for someone who can't approve, nor while it can't be seen", async () => {

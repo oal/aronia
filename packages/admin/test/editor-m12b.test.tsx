@@ -386,6 +386,7 @@ describe("history in a changeset", () => {
     const notFound = { status: 404, body: { type: "urn:aronia:problem:not_found", title: "Not found", status: 404, code: "not_found", reason: "entry", detail: "There is no entry.", hint: null, fix: null, errors: [] } };
     const h = host((call) => {
       const path = pathOf(call);
+      if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: { id: CS, title: "Spring", description: null, kind: "named", state: "open", contentHash: "h", version: 1, conflicts: 0, publishAt: null, publishedAt: null, owner: { kind: "user", id: "ola@example.com", client: null, name: null }, entries: [] } };
       if (path === `${BASE}/entries/${ID}/versions`) {
         const changeset = url(call).searchParams.get("changeset");
         const cursor = url(call).searchParams.get("cursor");
@@ -1470,9 +1471,9 @@ describe("working in a changeset", () => {
     expect(screen.queryByTestId("working-closed")).toBeNull();
   });
 
-  it("keeps a restored changeset that is in review or scheduled: the frame says it takes no edits, nothing switches", async () => {
+  it("keeps a restored changeset that is in review or scheduled for an entry in it: the frame says it takes no edits, nothing switches", async () => {
     sessionStorage.setItem("aronia:working-in", CS);
-    const h = host(((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: finished("scheduled") } : undefined)));
+    const h = host(((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: { ...finished("scheduled"), entries: [{ id: ID, type: "article", title: "Hello", created: false, parts: [], changes: [] }] } } : undefined)));
     await open(h);
     await waitFor(() => expect(screen.getByTestId("working-in").dataset["closed"]).toBe("true"));
     expect(inChangeset()).toBe(true);

@@ -144,7 +144,7 @@ function PickerBody({
   const { t } = useI18n();
   const access = useAccess();
   const { sites, ready } = useSite();
-  const [step, setStep] = useState<{ kind: "search" } | { kind: "create" } | { kind: "form"; entry: Entry; type: TypeDef }>({ kind: start });
+  const [step, setStep] = useState<{ kind: "search" } | { kind: "create" } | { kind: "form"; entry: Entry; type: TypeDef; changeset: string | null }>({ kind: start });
   const creatable = mayCreate ? creatableTypes(model, targets, access.data, reference, sites, ready) : [];
   const heading = (
     <Heading slot="title" className="dialog-title">
@@ -159,9 +159,9 @@ function PickerBody({
           types={creatable}
           reference={reference}
           onBack={() => (start === "create" ? onClose() : setStep({ kind: "search" }))}
-          onCreated={(entry, type) => {
+          onCreated={(entry, type, changeset) => {
             onCreated();
-            setStep({ kind: "form", entry, type });
+            setStep({ kind: "form", entry, type, changeset });
           }}
         />
       </>
@@ -171,7 +171,7 @@ function PickerBody({
     return (
       <>
         {heading}
-        <CreatedForm entry={step.entry} type={step.type} onDone={onPick} />
+        <CreatedForm entry={step.entry} type={step.type} changeset={step.changeset} onDone={onPick} />
       </>
     );
   }

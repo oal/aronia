@@ -545,6 +545,31 @@ describe("pointing (M22-A)", () => {
     expect(readPreviewMessage({ type: "aronia:point", version: 1, on: false })).toBeNull();
   });
 
+  function Moving() {
+    const channel = useMemo(() => new PreviewChannel(SITE_ORIGIN), []);
+    const [at, setAt] = useState<{ start: string; changeset: string | null }>({ start: "/news/hello", changeset: CS });
+    const frame = usePreviewFrame({ channel, template: PREVIEW, site: "main", ...at, linkLocale: null, onFocus: () => undefined });
+    return (
+      <div>
+        <button type="button" onClick={() => setAt({ start: "/news/other", changeset: null })}>
+          Move
+        </button>
+        {frame.src ? <iframe key={frame.nonce} ref={frame.frameRef} src={frame.src} title="Site" data-testid="preview-frame" /> : null}
+      </div>
+    );
+  }
+
+  it("shows the page that was opened when the layer changes with it, not the page before it", async () => {
+    render(
+      <FakeAdmin services={servicesFor(host(), { previewUrl: PREVIEW })} queries={testQueryClient()}>
+        <Moving />
+      </FakeAdmin>,
+    );
+    fromSite(await frame(), ready("/news/hello"));
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(new URL(screen.getByTestId<HTMLIFrameElement>("preview-frame").src).searchParams.get("path")).toBe("/news/other"));
+  });
+
   function Pointer({ onPoint, onFocus }: { onPoint: (focus: FocusRequest | null) => void; onFocus: (focus: FocusRequest) => void }) {
     const channel = useMemo(() => new PreviewChannel(SITE_ORIGIN), []);
     const [on, setOn] = useState(false);

@@ -621,7 +621,7 @@ row opens inside the table's card, on `--surface-2`, never in a dialog; addresse
   a phone the buttons go under the words.
 
 ### The toast
-`components/Toast.tsx`, `--surface` with `--shadow-lg` at the foot of the page, over the bar: what was just done, one action, and a
+`components/Toast.tsx`, `--surface` with `--shadow-lg` at the foot of the page, over the bar and the notes on it: what was just done, one action, and a
 close button. It never leaves by itself and there is one at a time. Use it where there is something to take back (**Undo**), and where
 the publish dialog is done: that it is live, or which changeset the work went to (**Open the changeset**).
 

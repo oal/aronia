@@ -22,12 +22,12 @@ import { sessionOptions, useFormValue } from "./useFormValue.js";
  * message, and the same leave check before anything closes it (navigating away, switching where edits go). Done
  * writes what is left and picks it; while something isn't saved, Done stays and the notice says what.
  */
-export function CreatedForm({ entry, type, onDone }: { entry: Entry; type: TypeDef; onDone: (picked: Picked) => void }) {
+export function CreatedForm({ entry, type, changeset, onDone }: { entry: Entry; type: TypeDef; /** Where it was made. */ changeset: string | null; onDone: (picked: Picked) => void }) {
   const { t } = useI18n();
   const { api, session: auth } = useApp();
   const parent = useForm();
   const model = parent.model;
-  const target: EditorTarget = useMemo(() => ({ entry: entry.id, locale: type.localized ? entry.locale : null, changeset: parent.changeset }), [entry, type, parent.changeset]);
+  const target: EditorTarget = useMemo(() => ({ entry: entry.id, locale: type.localized ? entry.locale : null, changeset }), [entry, type, changeset]);
   const [session] = useState(() => new EditorSession(api, target, entry, { ...sessionOptions(model, type), me: auth.info?.user.id ?? null, lostNote: t("conflict.lostNote") }));
   const [saving] = useState(() => new FormSaving(api, { session, model, type }));
   useSyncExternalStore(saving.subscribe, saving.getVersion, saving.getVersion);

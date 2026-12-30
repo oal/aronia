@@ -386,10 +386,14 @@ describe("the changeset review page", () => {
     await approve();
     expect(await screen.findByTestId("changed-since")).toBeTruthy();
     expect(fake.calls.find((c) => c.path.endsWith("/approve"))!.body).toEqual({ contentHash: "sha256:one" });
-    expect((await openApprove()).disabled).toBe(true);
+    // The dialog says why it can't be approved, and has the way on itself.
+    const submit = await openApprove();
+    expect(submit.disabled).toBe(true);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("You can approve once you have said that you looked at them.");
+    fireEvent.click(within(dialog).getByTestId("approve-reviewed"));
+    await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-
-    fireEvent.click(await screen.findByRole("button", { name: "I've reviewed the latest changes" }));
     expect(screen.queryByTestId("changed-since")).toBeNull();
     await approve();
     expect(await screen.findByText(/Approved\. This changeset is ready to publish/)).toBeTruthy();

@@ -23,13 +23,32 @@ import { actorName } from "../model/review.js";
 import type { EditorMode, EditorSearch } from "./search.js";
 import type { FormSaving } from "./saving.js";
 import { useChoice } from "./useChoice.js";
-import type { ConflictView, EditorSession, EditorTarget } from "./session.js";
+import { ELSEWHERE, type ConflictView, type EditorSession, type EditorTarget } from "./session.js";
 
 /** An open form, as the leave check names what isn't saved in it. */
 export interface OpenForm {
   session: EditorSession;
   model: FormModel;
   type: TypeDef;
+}
+
+/** How long to wait for text to be on its way to another layer, before the person is asked about it. */
+const GOES_ON_MS = 10_000;
+
+/** Waits for text its layer didn't take, as the changeset was sent for approval or the entry is in another, to be saved where the form goes on (`useCarryOn`). */
+async function wentOn(session: EditorSession): Promise<void> {
+  const refused = () => session.heldAt().some((h) => h.refusal.reason === "changesetSent" || h.refusal.reason === ELSEWHERE);
+  if (!refused()) return;
+  await new Promise<void>((resolve) => {
+    const done = () => {
+      stop();
+      clearTimeout(timer);
+      resolve();
+    };
+    const stop = session.subscribe(() => (refused() ? undefined : done()));
+    const timer = setTimeout(done, GOES_ON_MS);
+  });
+  await session.flush();
 }
 
 /**
@@ -42,7 +61,7 @@ export function useLeaveQuestion(kind: "leave" | "switch"): { ask: (forms: reado
   const cancel = useCallback(() => pending.current?.(false), []);
   const ask = useCallback(
     async (forms: readonly OpenForm[]) => {
-      await Promise.all(forms.map((f) => f.session.flush()));
+      await Promise.all(forms.map((f) => f.session.flush().then(() => wentOn(f.session))));
       const unsaved = forms.filter((f) => f.session.unsaved);
       if (unsaved.length === 0) return true;
       cancel();

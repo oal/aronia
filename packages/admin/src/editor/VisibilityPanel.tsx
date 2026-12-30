@@ -3,17 +3,19 @@
 // on the site in the end. Changing it is entries.setVisibility: the dry run first, then narrowing applies; widening asks,
 // naming how many pages become readable by whom, and confirms with the dry run's token. Without content.visibility it is
 // read-only (a hint from access.mine; the core decides). In a changeset a change is recorded there and shows as one.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } from "react-aria-components";
 import { useQuery } from "@tanstack/react-query";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useAccess, useApp, type Access } from "../app.js";
+import { useLayerFor } from "../components/WorkingIn.js";
 import { confirmed, dryRun } from "../confirmation.js";
 import { Icon } from "../components/icons.js";
 import { ProblemNotice } from "../components/Problem.js";
 import { Badge, Button, CheckboxField, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { FormModel, TypeDef } from "../model/form.js";
+import { sameId } from "../model/review.js";
 import {
   choiceOf,
   isPublic,
@@ -227,16 +229,32 @@ export function VisibilityDialog({
   const [busy, setBusy] = useState(false);
   const chosen: VisibilityChoice = choice.kind === "groups" ? { kind: "groups", groups: picked } : choice;
   const empty = chosen.kind === "groups" && chosen.groups.length === 0;
-  const input = {
-    entry: target.entry,
-    visibility: namesOf(chosen),
-    ...(target.changeset ? { changeset: target.changeset } : { target: "shared" }),
+  // Where the change goes, as the dialog says it. The form may go on elsewhere with the dialog open, and the changeset may be
+  // sent: nothing is applied there before the person has read that and says so again.
+  const [layer, setLayer] = useState(target.changeset);
+  const [moved, setMoved] = useState(false);
+  const goesTo = (next: string | null): boolean => {
+    if (sameId(next, layer)) return false;
+    setLayer(next);
+    setMoved(true);
+    setWidening(null);
+    return true;
+  };
+  useEffect(() => void goesTo(target.changeset), [target.changeset]);
+  const layerFor = useLayerFor();
+  /** What is sent, or null where it would go somewhere else than the dialog says. */
+  const inputNow = async () => {
+    const changeset = await layerFor(target.changeset, target.entry);
+    if (goesTo(changeset)) return null;
+    return { entry: target.entry, visibility: namesOf(chosen), ...(changeset ? { changeset } : { target: "shared" }) };
   };
   const save = () => {
     setBusy(true);
     setError(null);
-    dryRun(api, "entries.setVisibility", input)
-      .then(async ({ result: dry, token }) => {
+    inputNow()
+      .then(async (input) => {
+        if (input === null) return;
+        const { result: dry, token } = await dryRun(api, "entries.setVisibility", input);
         if (dry.visibility?.widens && token) {
           setWidening({ result: dry, token });
           return;
@@ -250,9 +268,10 @@ export function VisibilityDialog({
     if (!widening) return;
     setBusy(true);
     setError(null);
-    api
-      .call("entries.setVisibility", input, confirmed(widening.token))
-      .then(onDone)
+    inputNow()
+      .then(async (input) => {
+        if (input !== null) onDone(await api.call("entries.setVisibility", input, confirmed(widening.token)));
+      })
       .catch((err: unknown) => setError(err))
       .finally(() => setBusy(false));
   };
@@ -274,7 +293,7 @@ export function VisibilityDialog({
                   <Notice tone="warning">
                     <p data-testid="visibility-widen">{t("visibility.widen.text", { count, who })}</p>
                   </Notice>
-                  <p>{target.changeset ? t("visibility.widen.later") : live ? t("visibility.widen.live") : t("visibility.notLive")}</p>
+                  <p>{layer ? t("visibility.widen.later") : live ? t("visibility.widen.live") : t("visibility.notLive")}</p>
                   {error ? <ProblemNotice error={error} /> : null}
                 </div>
                 <div className="dialog-actions">
@@ -295,6 +314,11 @@ export function VisibilityDialog({
                   {t("visibility.dialog.title")}
                 </Heading>
                 <div className="dialog-body">
+                  {moved ? (
+                    <Notice tone="warning" role="alert" testId="visibility-moved" title={t("visibility.moved")}>
+                      <p>{layer ? t("visibility.widen.later") : live ? t("visibility.liveShared") : t("visibility.notLive")}</p>
+                    </Notice>
+                  ) : null}
                   <p className="muted">{t("visibility.dialog.help")}</p>
                   <RadioGroup
                     className="radio-group"
