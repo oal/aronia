@@ -1525,7 +1525,8 @@ internal static class SyncApplier
     /// <summary>
     /// The base an entry will have once the changeset publishes, from its prepared after-state. A delete of a page with
     /// no stored placement drops a move recorded with it and keeps the page's stored drafted place, so the after-state's
-    /// parent is corrected to what publishing leaves.
+    /// parent is corrected to what publishing leaves. A page the changeset creates has no placement yet: publishing
+    /// places it under its current parent, so its after-state gets that place.
     /// </summary>
     internal static async ValueTask<SyncBaseRow> PendingBaseAsync(OperationContext ctx, EntryOutcome outcome, CancellationToken ct)
     {
@@ -1538,6 +1539,13 @@ internal static class SyncApplier
             {
                 after = after with { Placement = new PlacementRow(after.Entry.Id, stored.CurrentParent, "", after.Entry.SiteId ?? "") };
             }
+        }
+        var live = after.Type.IsTreePage && after.Entry.Lifecycle == "active" && after.Entry.CreatedIn is null
+            ? Publishing.LiveKeys(ctx.Schema, after).Count
+            : 0;
+        if (after.Placement is null && live > 0)
+        {
+            after = after with { Placement = new PlacementRow(after.Entry.Id, after.CurrentParent, "", after.Entry.SiteId ?? "") };
         }
         return SyncItems.Base(after);
     }
