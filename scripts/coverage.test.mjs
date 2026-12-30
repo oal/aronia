@@ -114,6 +114,7 @@ test("arguments that don't fit are refused", () => {
   assert.throws(() => parseArgs(["--only", "Nope"]), /unknown suite/);
   assert.throws(() => parseArgs(["--only", "Aronia.Core.Tests", "--report"]), /--only runs tests/);
   assert.throws(() => parseArgs(["--area"]), /needs a value/);
+  assert.throws(() => parseArgs(["--area", "src", "--html"]), /only prints/);
   assert.throws(() => parseArgs(["--nope"]), /unknown option/);
   assert.equal(parseArgs(["--area", "./src/Aronia.Core/"]).area, "src/Aronia.Core");
 });

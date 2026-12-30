@@ -34,7 +34,7 @@
   suites and the template's E2E on SQLite with `e2e-sqlite.sh`, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`).
   It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited).
 - **`scripts/coverage.sh` lists the .NET code no test runs**: the suites on both storages under `dotnet-coverage`, in the gate's queue, into
-  `artifacts/coverage/report.md` and `html/`. It is for finding gaps, by hand and never part of a gate or a target. `--area src/Aronia.Core/Query` prints every gap
+  `artifacts/coverage/report.md` (`--html` adds pages, about 600 MB). It is for finding gaps, by hand and never part of a gate or a target. `--area src/Aronia.Core/Query` prints every gap
   under a path from the last run. A gap is a question: test a behaviour that would break unnoticed, delete code nothing needs, or leave it.
 - `scripts/e2e-m1.sh` is the M1 end-to-end proof (extended with M2-A's references, components and a second locale,
   M2-D's redirects, M3's tokens, confirm tokens and runs, M4-A's listings, M4-B's preview, batch and search, and M6-A's

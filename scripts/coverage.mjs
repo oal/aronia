@@ -1,5 +1,5 @@
 // scripts/coverage.sh: which .NET code no test runs. Runs the gate's .NET suites under dotnet-coverage, through the gate's own queue,
-// and writes a ranked list for agents (artifacts/coverage/report.md) and a page per file (artifacts/coverage/html).
+// and writes a ranked list for agents (artifacts/coverage/report.md) and, on request, a page per class (artifacts/coverage/html).
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
@@ -19,17 +19,18 @@ const COMPARED = SUITE_NAMES.filter((n) => n.endsWith("-sqlite")).map((n) => n.s
 const FIRST = [/^src\/Aronia\.Core\/(Operations|Query)\//, /^src\/Aronia\.(Postgres|Sqlite)\//];
 const STORAGE_ONLY = /^src\/Aronia\.(EntityFrameworkCore\.)?(Postgres|Sqlite)\//;
 
-const USAGE = `Usage: scripts/coverage.sh [--only <suite,…>] [--report] [--area <path>]
+const USAGE = `Usage: scripts/coverage.sh [--only <suite,…>] [--report] [--html] [--area <path>]
 
-Runs the .NET suites on Postgres and SQLite under coverage and writes ${REPORT} and ${HTML}/index.html.
+Runs the .NET suites on Postgres and SQLite under coverage and writes ${REPORT}.
 It needs a clean worktree, and its suites wait in the gate's queue (ARONIA_GATE_SLOTS).
   --only a,b     run only these suites: ${SUITE_NAMES.join(", ")}
   --report       write the report again from the last run; run no tests
+  --html         also write ${HTML}/index.html and a page per class (about 600 MB)
   --area <path>  with the last run's data, print every gap under a path, such as src/Aronia.Core/Query; run no tests
   -h, --help     show this help`;
 
 export function parseArgs(argv) {
-  const args = { only: null, report: false, area: null, help: false };
+  const args = { only: null, report: false, html: false, area: null, help: false };
   const value = (i, flag) => {
     if (argv[i] === undefined || argv[i].startsWith("--")) throw new Error(`${flag} needs a value`);
     return argv[i];
@@ -39,10 +40,12 @@ export function parseArgs(argv) {
     if (a === "--only") args.only = value(++i, a).split(",").map((s) => s.trim()).filter(Boolean);
     else if (a === "--area") args.area = value(++i, a).replace(/^\.\//, "").replace(/\/+$/, "");
     else if (a === "--report") args.report = true;
+    else if (a === "--html") args.html = true;
     else if (a === "-h" || a === "--help") args.help = true;
     else throw new Error(`unknown option '${a}'`);
   }
   if (args.only && (args.report || args.area)) throw new Error("--only runs tests; --report and --area read the last run");
+  if (args.area && (args.report || args.html)) throw new Error("--area only prints; leave out --report and --html");
   if (args.only && !args.only.length) throw new Error("--only needs a suite");
   for (const name of args.only || []) if (!SUITE_NAMES.includes(name)) throw new Error(`unknown suite '${name}'; the suites are ${SUITE_NAMES.join(", ")}`);
   return args;
@@ -256,10 +259,12 @@ async function main() {
   const text = report(files, { commit, suites, asked, projects, old });
   fs.writeFileSync(path.join(root, REPORT), text);
   console.log(`${text.split("\n")[2]}\n${REPORT}`);
-  const html = spawnSync(path.join(root, TOOLS, "reportgenerator"), [`-reports:${found.map((f) => path.join(root, DATA, f)).join(";")}`, `-targetdir:${path.join(root, HTML)}`,
-    "-reporttypes:Html", "-filefilters:+*/src/*;-*/obj/*;-*.g.cs", "-verbosity:Error"], { cwd: root, stdio: "inherit" });
-  if (html.status === 0) console.log(`${HTML}/index.html`);
-  else { console.error("reportgenerator failed; the report above is complete without its pages."); exitCode ||= 1; }
+  if (args.html) {
+    const html = spawnSync(path.join(root, TOOLS, "reportgenerator"), [`-reports:${found.map((f) => path.join(root, DATA, f)).join(";")}`, `-targetdir:${path.join(root, HTML)}`,
+      "-reporttypes:Html", "-filefilters:+*/src/*;-*/obj/*;-*.g.cs", "-verbosity:Error"], { cwd: root, stdio: "inherit" });
+    if (html.status === 0) console.log(`${HTML}/index.html`);
+    else { console.error("reportgenerator failed; the report above is complete without its pages."); exitCode ||= 1; }
+  }
   if (!args.report && asked.some((s) => !suites.includes(s))) exitCode ||= 1;
   if (exitCode) console.error("Not a clean run: see the steps above. The figures may be too low or belong to changed files.");
   return exitCode;
