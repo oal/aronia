@@ -69,7 +69,8 @@ internal static partial class FieldDecimal
         var e = s.IndexOfAny(['e', 'E']);
         if (e >= 0)
         {
-            exponent = int.Parse(s[(e + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+            // JSON sets no limit on an exponent. One past an int is far from any a decimal has, so its sign doesn't matter.
+            exponent = int.TryParse(s[(e + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var written) ? written : int.MaxValue / 2;
             s = s[..e];
         }
         var dot = s.IndexOf('.');

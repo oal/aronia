@@ -99,6 +99,8 @@ public sealed class PlanValuesTests
     [InlineData("\"1\"", "\"1.00000000000000000000000000001\"", false)]
     [InlineData("\"1\"", "1.00000000000000000000000000001", false)]
     [InlineData("\"0\"", "1e-40", false)]
+    [InlineData("\"0\"", "1e-999999999999999999", false)]
+    [InlineData("\"0\"", "0e-999999999999999999", true)]
     public void A_decimal_stays_only_where_the_host_accepts_it(string stored, string before, bool stays)
     {
         var written = Exported(stored, before, new ManifestField { Key = "price", Kind = "decimal" });
