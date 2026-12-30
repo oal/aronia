@@ -1,0 +1,289 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Aronia.Testing;
+using Aronia.TestStorage;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>
+/// Moving pages in one changeset and renaming a page above them in the next keeps every stored path and placement in
+/// step (#926).
+/// </summary>
+public sealed class MovedRenamedTests
+{
+    private static readonly int[] Parents = [-1, -1, 1, 0, 0, 0, 1, -1, 2, 4, 1];
+
+    private static string Id(int n) => $"01900000-0000-7000-8000-{n:x12}";
+
+    private static async Task<Dictionary<int, string>> TreeAsync(AroniaTestHost host, bool outerIdAfterInner = false)
+    {
+        var pages = new Dictionary<int, string> { [-1] = Id(0) };
+        for (var i = 0; i < Parents.Length; i++)
+        {
+            var number = i + 1;
+            if (outerIdAfterInner && i == 1)
+            {
+                number = 3;
+            }
+            else if (outerIdAfterInner && i == 2)
+            {
+                number = 2;
+            }
+            pages[i] = Id(number);
+        }
+        for (var i = -1; i < Parents.Length; i++)
+        {
+            var parent = i < 0 ? null : pages[Parents[i]];
+            var body = Entries.LandingPage($"p{i}", $"Heading p{i}", site: "main", parent: parent);
+            if (i >= 0)
+            {
+                body["id"] = pages[i];
+            }
+            else
+            {
+                body["id"] = pages[-1];
+            }
+            await Entries.CreateAndPublishAsync(host, body);
+        }
+        return pages;
+    }
+
+    private static async Task MoveAsync(AroniaTestHost host, string page, string parent, string changeset) =>
+        (await Routes.MoveAsync(host, page, new JsonObject { ["parent"] = parent, ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+
+    private static async Task RenameAsync(AroniaTestHost host, string page, string slug, string changeset, string? locale = null)
+    {
+        var body = new JsonObject
+        {
+            ["set"] = new JsonObject { ["slug"] = slug },
+            ["changeset"] = changeset,
+        };
+        if (locale is not null)
+        {
+            body["locale"] = locale;
+        }
+        (await host.Authoring.PatchJson($"entries/{page}", body)).Expect(HttpStatusCode.OK);
+    }
+
+    private static async Task PublishChangesetAsync(AroniaTestHost host, string changeset) =>
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+
+    private static async Task AssertRoutesAsync(AroniaTestHost host, IReadOnlyDictionary<int, string> pages, IReadOnlyDictionary<int, string> expected,
+        string site = "main", string locale = "en")
+    {
+        foreach (var (page, path) in expected)
+        {
+            var stored = await Database.ScalarTextAsync(host,
+                "SELECT path FROM aronia.routes WHERE entry_id = $1::uuid AND site_id = $2 AND locale = $3 AND kind = 'canonical'",
+                pages[page], site, locale);
+            Assert.Equal(path, stored);
+            Assert.Equal(pages[page], await Routes.EntryAtAsync(host, path, site));
+        }
+    }
+
+    private static readonly Dictionary<int, int?> MovedParents = new() { [1] = 8, [2] = 9 };
+
+    private static async Task AssertPlacementsAsync(AroniaTestHost host, IReadOnlyDictionary<int, string> pages, IReadOnlyDictionary<int, int?>? parentOverrides = null)
+    {
+        var stored = new Dictionary<Guid, (Guid? Parent, string TreePath)>();
+        await using (var connection = await TestDb.OpenAsync(host.ConnectionString))
+        await using (var command = connection.Command("SELECT entry_id, parent_id, tree_path FROM aronia.placements"))
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                stored[reader.GetGuid(0)] = (reader.IsDBNull(1) ? null : reader.GetGuid(1), reader.GetString(2));
+            }
+        }
+        Assert.Equal(pages.Count, stored.Count);
+        int? ParentOf(int page) => parentOverrides?.TryGetValue(page, out var overridden) == true ? overridden : page < 0 ? null : Parents[page];
+        foreach (var (page, id) in pages)
+        {
+            var expected = new List<Guid>();
+            for (int? at = page; at is { } index; at = ParentOf(index))
+            {
+                expected.Add(Guid.Parse(pages[index]));
+            }
+            expected.Reverse();
+            var parent = ParentOf(page) is { } parentIndex ? Guid.Parse(pages[parentIndex]) : (Guid?)null;
+            var actual = stored[Guid.Parse(id)];
+            Assert.Equal(parent, actual.Parent);
+            Assert.Equal(string.Join("/", expected), actual.TreePath);
+        }
+    }
+
+    private static async Task AssertRedirectAsync(AroniaTestHost host, string from, string to, string site = "main")
+    {
+        var (location, status) = await Routes.RedirectAsync(host, from, site);
+        Assert.Equal(to, location);
+        Assert.Equal(301, status);
+    }
+
+    private static Dictionary<int, string> RoutesAfterRename(bool renamed = true)
+    {
+        var paths = new Dictionary<int, string>
+        {
+            [0] = "/p0", [1] = "/p0/p4/p9/p2/p8/p1", [2] = "/p0/p4/p9/p2", [3] = "/p0/p3", [4] = "/p0/p4",
+            [5] = "/p0/p5", [6] = "/p0/p4/p9/p2/p8/p1/p6", [7] = "/p7", [8] = "/p0/p4/p9/p2/p8", [9] = "/p0/p4/p9",
+            [10] = "/p0/p4/p9/p2/p8/p1/p10",
+        };
+        if (renamed)
+        {
+            paths[2] = "/p0/p4/p9/r2-2";
+            paths[8] = "/p0/p4/p9/r2-2/p8";
+            paths[1] = "/p0/p4/p9/r2-2/p8/p1";
+            paths[6] = "/p0/p4/p9/r2-2/p8/p1/p6";
+            paths[10] = "/p0/p4/p9/r2-2/p8/p1/p10";
+        }
+        return paths;
+    }
+
+    private static async Task AssertMovedAsync(AroniaTestHost host, IReadOnlyDictionary<int, string> pages)
+    {
+        await AssertRoutesAsync(host, pages, RoutesAfterRename(renamed: false));
+        await AssertPlacementsAsync(host, pages, MovedParents);
+        await AssertRedirectAsync(host, "/p1/p6", "/p0/p4/p9/p2/p8/p1/p6");
+    }
+
+    private static async Task AssertRenamedAsync(AroniaTestHost host, IReadOnlyDictionary<int, string> pages)
+    {
+        await AssertRoutesAsync(host, pages, RoutesAfterRename());
+        await AssertPlacementsAsync(host, pages, MovedParents);
+        await AssertRedirectAsync(host, "/p0/p4/p9/p2", "/p0/p4/p9/r2-2");
+        await AssertRedirectAsync(host, "/p0/p4/p9/p2/p8/p1/p6", "/p0/p4/p9/r2-2/p8/p1/p6");
+    }
+
+    [Fact]
+    public async Task Moving_two_pages_then_renaming_one_moves_pages_far_below_it_too()
+    {
+        await using var host = await Routes.StartAsync();
+        var pages = await TreeAsync(host);
+        var first = await Cs.CreateAsync(host);
+        await MoveAsync(host, pages[2], pages[9], first);
+        await MoveAsync(host, pages[1], pages[8], first);
+        await PublishChangesetAsync(host, first);
+        await AssertMovedAsync(host, pages);
+        await AssertRedirectAsync(host, "/p1", "/p0/p4/p9/p2/p8/p1");
+        await AssertRedirectAsync(host, "/p1/p2", "/p0/p4/p9/p2");
+        await AssertRedirectAsync(host, "/p1/p2/p8", "/p0/p4/p9/p2/p8");
+        await AssertRedirectAsync(host, "/p1/p6", "/p0/p4/p9/p2/p8/p1/p6");
+        await AssertRedirectAsync(host, "/p1/p10", "/p0/p4/p9/p2/p8/p1/p10");
+
+        var second = await Cs.CreateAsync(host);
+        await RenameAsync(host, pages[2], "r2-2", second);
+        await PublishChangesetAsync(host, second);
+        await AssertRenamedAsync(host, pages);
+        await AssertRedirectAsync(host, "/p0/p4/p9/p2/p8", "/p0/p4/p9/r2-2/p8");
+        await AssertRedirectAsync(host, "/p0/p4/p9/p2/p8/p1", "/p0/p4/p9/r2-2/p8/p1");
+        await AssertRedirectAsync(host, "/p0/p4/p9/p2/p8/p1/p10", "/p0/p4/p9/r2-2/p8/p1/p10");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_moves_and_the_rename_publish_the_same_whichever_order_the_pages_are_planned_in(bool outerIdAfterInner)
+    {
+        await using var host = await Routes.StartAsync();
+        var pages = await TreeAsync(host, outerIdAfterInner);
+        var first = await Cs.CreateAsync(host);
+        await MoveAsync(host, pages[2], pages[9], first);
+        await MoveAsync(host, pages[1], pages[8], first);
+        await PublishChangesetAsync(host, first);
+        await AssertMovedAsync(host, pages);
+
+        var second = await Cs.CreateAsync(host);
+        await RenameAsync(host, pages[2], "r2-2", second);
+        await PublishChangesetAsync(host, second);
+        await AssertRenamedAsync(host, pages);
+    }
+
+    [Fact]
+    public async Task A_move_and_a_rename_in_one_changeset_move_the_whole_subtree()
+    {
+        await using var host = await Routes.StartAsync();
+        var pages = await TreeAsync(host);
+        var changeset = await Cs.CreateAsync(host);
+        await MoveAsync(host, pages[2], pages[9], changeset);
+        await MoveAsync(host, pages[1], pages[8], changeset);
+        await RenameAsync(host, pages[2], "r2-2", changeset);
+        await RenameAsync(host, pages[1], "r1-1", changeset);
+        await PublishChangesetAsync(host, changeset);
+
+        var expected = new Dictionary<int, string>
+        {
+            [0] = "/p0", [1] = "/p0/p4/p9/r2-2/p8/r1-1", [2] = "/p0/p4/p9/r2-2", [3] = "/p0/p3", [4] = "/p0/p4",
+            [5] = "/p0/p5", [6] = "/p0/p4/p9/r2-2/p8/r1-1/p6", [7] = "/p7", [8] = "/p0/p4/p9/r2-2/p8", [9] = "/p0/p4/p9",
+            [10] = "/p0/p4/p9/r2-2/p8/r1-1/p10",
+        };
+        await AssertRoutesAsync(host, pages, expected);
+        await AssertPlacementsAsync(host, pages, MovedParents);
+        await AssertRedirectAsync(host, "/p1/p6", "/p0/p4/p9/r2-2/p8/r1-1/p6");
+        await AssertRedirectAsync(host, "/p1/p10", "/p0/p4/p9/r2-2/p8/r1-1/p10");
+    }
+
+    [Fact]
+    public async Task Pages_below_a_moved_and_renamed_page_follow_it_in_every_language()
+    {
+        await using var host = await Routes.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        async Task<string> PageAsync(int n, string slug, string nbSlug, string? parent)
+        {
+            var body = Entries.Article(slug, slug, author, parent);
+            body["id"] = Id(n);
+            body["site"] = "docs";
+            var id = await Entries.CreateAndPublishAsync(host, body);
+            (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+            {
+                ["locale"] = "nb", ["from"] = "en", ["fields"] = new JsonObject { ["heading"] = nbSlug, ["slug"] = nbSlug },
+            })).Expect(HttpStatusCode.Created);
+            (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+            return id;
+        }
+        var pages = new Dictionary<int, string>();
+        pages[-1] = await PageAsync(1, "home", "heim", null);
+        pages[0] = await PageAsync(2, "section", "seksjon", pages[-1]);
+        pages[1] = await PageAsync(3, "inner", "indre", pages[0]);
+        pages[2] = await PageAsync(4, "child", "barn", pages[1]);
+        pages[3] = await PageAsync(5, "leaf", "blad", pages[0]);
+        pages[4] = await PageAsync(6, "target", "mal", pages[-1]);
+        var first = await Cs.CreateAsync(host);
+        await MoveAsync(host, pages[1], pages[4], first);
+        await MoveAsync(host, pages[0], pages[2], first);
+        await PublishChangesetAsync(host, first);
+
+        var moved = new Dictionary<int, (string En, string Nb)>
+        {
+            [-1] = ("/en", "/nb"), [0] = ("/en/target/inner/child/section", "/nb/mal/indre/barn/seksjon"),
+            [1] = ("/en/target/inner", "/nb/mal/indre"), [2] = ("/en/target/inner/child", "/nb/mal/indre/barn"),
+            [3] = ("/en/target/inner/child/section/leaf", "/nb/mal/indre/barn/seksjon/blad"), [4] = ("/en/target", "/nb/mal"),
+        };
+        foreach (var (page, (en, nb)) in moved)
+        {
+            await AssertRoutesAsync(host, pages, new Dictionary<int, string> { [page] = en }, "docs", "en");
+            await AssertRoutesAsync(host, pages, new Dictionary<int, string> { [page] = nb }, "docs", "nb");
+        }
+        await AssertPlacementsAsync(host, pages, new Dictionary<int, int?> { [0] = 2, [1] = 4 });
+        await AssertRedirectAsync(host, "/en/section/leaf", "/en/target/inner/child/section/leaf", "docs");
+        await AssertRedirectAsync(host, "/nb/seksjon/blad", "/nb/mal/indre/barn/seksjon/blad", "docs");
+
+        var second = await Cs.CreateAsync(host);
+        await RenameAsync(host, pages[1], "renamed", second, "en");
+        await RenameAsync(host, pages[1], "omdopt", second, "nb");
+        await PublishChangesetAsync(host, second);
+        var renamed = new Dictionary<int, (string En, string Nb)>
+        {
+            [1] = ("/en/target/renamed", "/nb/mal/omdopt"),
+            [2] = ("/en/target/renamed/child", "/nb/mal/omdopt/barn"),
+            [0] = ("/en/target/renamed/child/section", "/nb/mal/omdopt/barn/seksjon"),
+            [3] = ("/en/target/renamed/child/section/leaf", "/nb/mal/omdopt/barn/seksjon/blad"),
+        };
+        foreach (var (page, (en, nb)) in renamed)
+        {
+            await AssertRoutesAsync(host, pages, new Dictionary<int, string> { [page] = en }, "docs", "en");
+            await AssertRoutesAsync(host, pages, new Dictionary<int, string> { [page] = nb }, "docs", "nb");
+        }
+        await AssertPlacementsAsync(host, pages, new Dictionary<int, int?> { [0] = 2, [1] = 4 });
+        await AssertRedirectAsync(host, "/en/target/inner/child/section/leaf", "/en/target/renamed/child/section/leaf", "docs");
+        await AssertRedirectAsync(host, "/nb/mal/indre/barn/seksjon/blad", "/nb/mal/omdopt/barn/seksjon/blad", "docs");
+    }
+}

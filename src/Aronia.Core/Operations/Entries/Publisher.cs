@@ -890,7 +890,8 @@ internal static class Publisher
         var ids = outcomes.Select(o => o.After.Entry.Id).ToList();
         var parents = outcomes.Select(o => o.After.CurrentParent).Concat(outcomes.Select(o => o.Before.CurrentParent)).OfType<Guid>().Distinct().ToList();
         var tree = outcomes.Where(o => o.After.Type.IsTreePage && o.After.Entry.SiteId is not null).ToList();
-        var writes = new PublishWrites(await ctx.Content.GetPublishInputsAsync(ids, changesetId, parents, SiblingProbes(tree), ct).ConfigureAwait(false), [.. ids, .. parents]);
+        var writes = new PublishWrites(await ctx.Content.GetPublishInputsAsync(ids, changesetId, parents, SiblingProbes(tree), ct).ConfigureAwait(false), [.. ids, .. parents],
+            outcomes.Where(o => o.After.Type.IsTreePage).ToDictionary(o => o.After.Entry.Id, o => o.After.CurrentParent));
         foreach (var (id, effective) in await ctx.Content.GetEffectiveVisibilitiesAsync([.. parents.Where(p => !ids.Contains(p))], ct).ConfigureAwait(false))
         {
             writes.Effective[id] = effective;
@@ -1103,9 +1104,11 @@ internal static class Publisher
     /// kept current as they write: revisions and version numbers count up, placements and the last child sort keys of
     /// parents follow what was placed.
     /// </summary>
-    private sealed class PublishWrites(PublishInputs inputs, IEnumerable<Guid> placed)
+    private sealed class PublishWrites(PublishInputs inputs, IEnumerable<Guid> placed, IReadOnlyDictionary<Guid, Guid?> treeParents)
     {
         public PublishInputs Inputs { get; } = inputs;
+
+        private readonly Dictionary<Guid, string?> _futureTreePaths = [];
 
         /// <summary>
         /// The effective visibility of the publish's entries and their parents (read before the first write), kept current
@@ -1149,6 +1152,44 @@ internal static class Publisher
                 Remember(entryId, placement);
             }
             return placement;
+        }
+
+        /// <summary>
+        /// Where a page sits in the tree after this publish, before its own placement is written: its future parent's path
+        /// (the parent may still have a stored path from before a move of one of its ancestors in this publish).
+        /// </summary>
+        public async ValueTask<string?> FutureTreePathAsync(OperationContext ctx, Guid entryId, CancellationToken ct)
+        {
+            if (_futureTreePaths.TryGetValue(entryId, out var known))
+            {
+                return known;
+            }
+            if (treeParents.TryGetValue(entryId, out var parent))
+            {
+                var path = entryId.ToString();
+                if (parent is { } above && await FutureTreePathAsync(ctx, above, ct).ConfigureAwait(false) is { } prefix)
+                {
+                    path = prefix + "/" + path;
+                }
+                return _futureTreePaths[entryId] = path;
+            }
+            var placement = await PlacementAsync(ctx, entryId, ct).ConfigureAwait(false);
+            if (placement is null)
+            {
+                return _futureTreePaths[entryId] = null;
+            }
+            var segments = placement.TreePath.Split('/');
+            for (var i = segments.Length - 1; i >= 0; i--)
+            {
+                if (!Guid.TryParse(segments[i], out var ancestor) || !treeParents.ContainsKey(ancestor))
+                {
+                    continue;
+                }
+                var above = await FutureTreePathAsync(ctx, ancestor, ct).ConfigureAwait(false);
+                var rest = string.Join('/', segments.Skip(i + 1));
+                return _futureTreePaths[entryId] = above is null ? null : rest.Length == 0 ? above : above + "/" + rest;
+            }
+            return _futureTreePaths[entryId] = placement.TreePath;
         }
 
         public async ValueTask UpsertPlacementAsync(OperationContext ctx, PlacementRow placement, PlacementRow? stored, CancellationToken ct)
@@ -1663,7 +1704,7 @@ internal static class Publisher
     {
         var parentId = loaded.CurrentParent;
         var stored = await writes.PlacementAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false);
-        var parentPath = parentId is { } pid ? (await writes.PlacementAsync(ctx, pid, ct).ConfigureAwait(false))?.TreePath : null;
+        var parentPath = parentId is { } pid ? await writes.FutureTreePathAsync(ctx, pid, ct).ConfigureAwait(false) : null;
         var treePath = parentPath is null ? loaded.Entry.Id.ToString() : parentPath + "/" + loaded.Entry.Id;
         var sortKey = writes.Placer.Resolve(siteId, parentId, Request(loaded, stored));
         if (stored is not null && stored.ParentId == parentId && stored.TreePath == treePath && sortKey == stored.SortKey)
