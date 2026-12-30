@@ -127,7 +127,7 @@ internal static class Publishing
     public static void CheckTargetLanguages(OperationContext ctx, FutureState state, LoadedEntry after,
         IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> marked, Guid? layer)
     {
-        var missing = new List<(string Locale, ReferenceOccurrence Ref, string? SiteId, Guid? CreatedIn, bool SiteLacksLanguage)>();
+        var missing = new List<(string Locale, ReferenceOccurrence Ref, Guid? CreatedIn, bool SiteLacksLanguage)>();
         foreach (var (key, reference) in marked)
         {
             if (state.TargetVariants(reference.Target, layer) is not { } target ||
@@ -138,7 +138,7 @@ internal static class Publishing
             }
             var siteLacksLanguage = target.SiteId is { } siteId && ctx.Schema.FindSite(siteId) is { } site &&
                 !site.Locales.Contains(key.Locale, StringComparer.Ordinal);
-            missing.Add((key.Locale, reference, target.SiteId, target.CreatedIn, siteLacksLanguage));
+            missing.Add((key.Locale, reference, target.CreatedIn, siteLacksLanguage));
         }
         if (missing.Count == 0)
         {
@@ -148,7 +148,7 @@ internal static class Publishing
         var impossible = missing.FindIndex(m => m.SiteLacksLanguage);
         var hint = impossible < 0
             ? "Add the language to the referenced entry with entries.addLocale. The variant doesn't have to be published."
-            : $"The site '{missing[impossible].SiteId}' of the referenced entry doesn't have the '{missing[impossible].Locale}' language. Point the reference to another entry.";
+            : $"The referenced entry's site doesn't have the '{missing[impossible].Locale}' language. Point the reference to another entry.";
         var fixInput = new JsonObject { ["entry"] = first.Ref.Target.ToString(), ["locale"] = first.Locale };
         if (impossible < 0 && layer is { } changeset && first.CreatedIn == changeset)
         {

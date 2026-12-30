@@ -337,6 +337,50 @@ public sealed class TargetLanguageTests
     }
 
     [Fact]
+    public async Task The_mark_refuses_no_change_that_publishes_no_content()
+    {
+        await using var host = await EditedModel.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        // The tag has only nb, and the articles are live in en and nb before the mark is added.
+        var tag = await Entries.CreateAsync(host, new JsonObject { ["type"] = "tag", ["locale"] = "nb", ["fields"] = new JsonObject { ["label"] = "Stikkord" } });
+        (await PublishAsync(host, tag)).Expect(HttpStatusCode.OK);
+        var articles = new List<string>();
+        foreach (var name in new[] { "one", "two", "three", "four" })
+        {
+            var article = await Entries.CreateAsync(host, Entries.Article(name, name, author, parent: articles.FirstOrDefault(), extra: new JsonObject { ["tags"] = new JsonArray(tag) }));
+            (await AddLocaleAsync(host, article, "nb", new JsonObject { ["slug"] = name, ["heading"] = name })).Expect(HttpStatusCode.Created);
+            (await PublishAsync(host, article)).Expect(HttpStatusCode.OK);
+            articles.Add(article);
+        }
+        EditedModel.Use(m => Mark(m, "article", "tags"));
+        await using var newer = await host.RestartAsync();
+        Task<long> LiveAsync(string article) => Database.ScalarAsync(newer,
+            "SELECT count(*) FROM aronia.published_documents WHERE entry_id = $1::uuid AND locale = 'nb'", article);
+
+        // An unpublish, directly and in a changeset.
+        (await newer.Authoring.PostJson($"entries/{articles[1]}/unpublish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        Assert.Equal(0, await LiveAsync(articles[1]));
+        var changeset = await Cs.CreateAsync(newer, "Take the page down in nb");
+        (await newer.Authoring.PostJson($"entries/{articles[2]}/unpublish", new JsonObject { ["changeset"] = changeset, ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        (await newer.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(0, await LiveAsync(articles[2]));
+
+        // An end time, which the worker keeps when it comes.
+        (await newer.Authoring.PostJson($"entries/{articles[3]}/publish-until", new JsonObject
+        {
+            ["publishUntil"] = newer.Clock.GetUtcNow().AddMinutes(1).ToString("O"),
+            ["locales"] = new JsonArray("nb"),
+        })).Expect(HttpStatusCode.OK);
+        newer.Clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.True(await newer.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(TestContext.Current.CancellationToken) > 0);
+        Assert.Equal(0, await LiveAsync(articles[3]));
+
+        // Publishing the content again is what the mark refuses.
+        (await newer.Authoring.PatchJson($"entries/{articles[0]}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Again" } })).Expect(HttpStatusCode.OK);
+        Problem(await PublishAsync(newer, articles[0]), ("/fields/tags/0", "en", tag));
+    }
+
+    [Fact]
     public async Task A_variant_taken_down_by_its_time_still_counts()
     {
         EditedModel.Use(m => Mark(m, "article", "tags"));
@@ -709,7 +753,7 @@ public sealed class TargetLanguageTests
         var problem = (await PublishAsync(host, hero)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "targetLanguageMissing");
         Assert.Null(problem["fix"]);
         var hint = (string?)problem["hint"];
-        Assert.Contains("main", hint, StringComparison.Ordinal);
+        Assert.DoesNotContain("main", hint, StringComparison.Ordinal);
         Assert.Contains("nb", hint, StringComparison.Ordinal);
         Assert.Contains("another entry", hint, StringComparison.Ordinal);
         Assert.DoesNotContain("entries.addLocale", hint, StringComparison.Ordinal);

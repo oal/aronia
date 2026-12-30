@@ -260,10 +260,10 @@ internal static class Publisher
         {
             references[outcome.After.Entry.Id] = Publishing.References(ctx, outcome.After, state.LiveKeys(outcome.After));
         }
-        if (references.Values.Any(r => r.TargetLanguage.Count > 0))
-        {
-            await state.PrefetchEntryVariantsAsync(references.Values.SelectMany(r => r.TargetLanguage).Select(x => x.Ref.Target), changesetId, ct).ConfigureAwait(false);
-        }
+        // [RequiresTargetLanguage] is judged only when the entry's content is published: an unpublish, an end time or a move
+        // of an entry that was live before the mark was added isn't refused.
+        await state.PrefetchEntryVariantsAsync(outcomes.Where(o => !o.Plan.OnlyReroutes && o.Plan.Publish.Count > 0)
+            .SelectMany(o => references[o.After.Entry.Id].TargetLanguage).Select(x => x.Ref.Target), changesetId, ct).ConfigureAwait(false);
 
         // A page whose routes alone are recomputed isn't published: what is published stays under rules that came after it
         // (a target's new minimum visibility, [Unique]) until it is published again, as with every schema change.
@@ -388,14 +388,11 @@ internal static class Publisher
         {
             throw Publishing.HoldsItself(ctx.Schema, after, through);
         }
-        var found = references.TryGetValue(entry.Id, out var known)
-            ? known
-            : Publishing.References(ctx, after, state.LiveKeys(after));
-        var required = found.Required;
+        var (required, targetLanguage) = references[entry.Id];
         await Publishing.CheckRequiredReferencesAsync(ctx, state, after, required, ct).ConfigureAwait(false);
-        if (found.TargetLanguage.Count > 0)
+        if (parts.Count > 0)
         {
-            Publishing.CheckTargetLanguages(ctx, state, after, found.TargetLanguage, changesetId);
+            Publishing.CheckTargetLanguages(ctx, state, after, targetLanguage, changesetId);
         }
         await Publishing.CheckReferenceVisibilityAsync(ctx, state, before, after, required, ct).ConfigureAwait(false);
 

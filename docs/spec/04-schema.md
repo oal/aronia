@@ -367,7 +367,7 @@ tables. Dedicated taxonomy and navigation tables would be a second model to main
 
 ## Validation
 
-The core enforces them everywhere ([12](12-roadmap.md#after-v1)).
+The core enforces the first two everywhere; the third is planned ([12](12-roadmap.md#after-v1)).
 
 1. **Declarative attributes:**
    - `[MaxLength]`, `[MinLength]`, `[Range]`, `[Pattern]`, `[MaxItems]`;
