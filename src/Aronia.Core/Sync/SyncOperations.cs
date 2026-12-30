@@ -701,10 +701,19 @@ internal static class SyncItems
         return "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Query.QueryCursor.CanonicalWhere(shape)!)));
     }
 
-    /// <summary>The base of an entry as loaded: the hash, and the published versions and non-value state the hash's model-independent parts record.</summary>
-    public static SyncBaseRow Base(LoadedEntry loaded)
+    /// <summary>
+    /// The base of an entry as loaded: the hash, and the published versions and non-value state the hash's model-independent
+    /// parts record. With <paramref name="withoutHashPlacement"/>, the hash reads the page as unplaced while its state keeps
+    /// the place: for a prepared after-state of a page publishing no longer has live in any language, which publishing leaves
+    /// without a placement but with its drafted place.
+    /// </summary>
+    public static SyncBaseRow Base(LoadedEntry loaded, bool withoutHashPlacement = false)
     {
         var item = From(loaded);
+        if (withoutHashPlacement && item.Live)
+        {
+            item = item with { Parent = null };
+        }
         var stateItem = item with
         {
             Parent = loaded.Placement?.ParentId ?? loaded.CurrentParent,
@@ -1547,7 +1556,10 @@ internal static class SyncApplier
         {
             after = after with { Placement = new PlacementRow(after.Entry.Id, after.CurrentParent, "", after.Entry.SiteId ?? "") };
         }
-        return SyncItems.Base(after);
+        // Publishing leaves a page with no live language without a placement (it keeps its drafted place), so the hash
+        // of the after-state has no parent either; the state still records the place it was drafted under.
+        var withoutPlacement = live == 0 && after.Type.IsTreePage && SyncItems.From(after).Live && after.Placement is not null;
+        return SyncItems.Base(after, withoutPlacement);
     }
 
     /// <summary>
@@ -1856,7 +1868,9 @@ internal static class SyncApplier
             {
                 steps.Add(new PlanStep { Unpublish = JsonValue.Create(item.Entry.ToString()), Locale = gone });
             }
-            if (existing is { Live: true } && type.IsTreePage && existing.Parent != item.Parent)
+            // A page that isn't live in any language has no published place in the feed (its parent reads as null),
+            // which isn't a move to the root: it keeps the place it has here.
+            if (existing is { Live: true } && type.IsTreePage && existing.Parent != item.Parent && (!type.HasVariants || variants.Count > 0))
             {
                 steps.Add(new PlanStep { Move = JsonValue.Create(item.Entry.ToString()), Parent = item.Parent is { } to ? JsonValue.Create(to.ToString()) : null });
             }
