@@ -65,7 +65,7 @@ public sealed class StatisticsBuffer : IStatisticsCollector
         {
             return Dropped;
         }
-        var (site, hostLocale) = at;
+        var (site, hostLocale, host) = at;
         var now = _clock.GetUtcNow();
         var day = DateOnly.FromDateTime(now.UtcDateTime);
         // Only a locale of the site: a made-up one could otherwise be a way to store any text.
@@ -76,7 +76,7 @@ public sealed class StatisticsBuffer : IStatisticsCollector
         switch (e.Type)
         {
             case StatisticsEventType.View when e is { Entry: { } entry, Locale: { } locale }:
-                return Add(c => c.Views, new ViewKey(site.Id, day, locale, entry, e.Entrance ? EntranceFrom(e, site) : null), static (_, n) => n + 1);
+                return Add(c => c.Views, new ViewKey(site.Id, day, locale, entry, e.Entrance ? EntranceFrom(e, site, host) : null), static (_, n) => n + 1);
             case StatisticsEventType.Search when e.Locale is { } locale:
                 if (StatisticsText.Term(e.Term) is not { } term)
                 {
@@ -129,28 +129,42 @@ public sealed class StatisticsBuffer : IStatisticsCollector
         }
     }
 
-    /// <summary>The site an event is of, and the locale its host is, on a site with a host per locale; null when it is no site this host serves.</summary>
-    private (SiteDefinition Site, string? Locale)? SiteOf(StatisticsEvent e)
+    /// <summary>The site an event is of, the locale its host is on a site with a host per locale, and the event's host when an
+    /// entrance compares it; null when it is no site this host serves.</summary>
+    private (SiteDefinition Site, string? Locale, string? Host)? SiteOf(StatisticsEvent e)
     {
-        var match = _origins.Configured && e.Host is { Length: > 0 } host
-            // Which scheme the site was read on isn't said, and only decides which port a host without one has.
-            ? (RequestUrl.TryParse($"https://{host}/", out var secure) ? _origins.Match(secure) : null)
-                ?? (RequestUrl.TryParse($"http://{host}/", out var plain) ? _origins.Match(plain) : null)
-            : null;
-        var site = e.Site is { Length: > 0 } named ? _registry.FindServedSite(named)
-            : match?.Site ?? (_registry.ServedSites.Count == 1 ? _registry.ServedSites[0] : null);
-        return site is null ? null : (site, match?.Site.Id == site.Id && site.UrlStrategy == UrlStrategy.HostPerLocale ? match.Locale : null);
-    }
-
-    /// <summary>The host an entrance came from, empty when it isn't known; null when it came from the site itself and is none.</summary>
-    private string? EntranceFrom(StatisticsEvent e, SiteDefinition site)
-    {
-        var from = StatisticsText.Host(e.Referrer);
-        if (from is not null && (from == StatisticsText.Host(e.Host) || (_hosts.TryGetValue(site.Id, out var own) && own.Contains(from))))
+        var hasNamed = e.Site is { Length: > 0 };
+        var named = hasNamed ? _registry.FindServedSite(e.Site!) : null;
+        if (hasNamed && named is null)
         {
             return null;
         }
-        return KnownReferrers.HostOfSource(e.Source) ?? StatisticsText.Referrer(e.Referrer);
+        SiteMatch? match = null;
+        if ((named is null || named.UrlStrategy == UrlStrategy.HostPerLocale) && _origins.Configured && e.Host is { Length: > 0 } host)
+        {
+            // Which scheme the site was read on isn't said, and only decides which port a host without one has.
+            match = (RequestUrl.TryParse($"https://{host}/", out var secure) ? _origins.Match(secure) : null)
+                ?? (RequestUrl.TryParse($"http://{host}/", out var plain) ? _origins.Match(plain) : null);
+        }
+        var site = named ?? match?.Site ?? (_registry.ServedSites.Count == 1 ? _registry.ServedSites[0] : null);
+        if (site is null)
+        {
+            return null;
+        }
+        var locale = match?.Site.Id == site.Id && site.UrlStrategy == UrlStrategy.HostPerLocale ? match.Locale : null;
+        var entranceHost = e is { Type: StatisticsEventType.View, Entrance: true } ? StatisticsText.Host(e.Host) : null;
+        return (site, locale, entranceHost);
+    }
+
+    /// <summary>The host an entrance came from, empty when it isn't known; null when it came from the site itself and is none.</summary>
+    private string? EntranceFrom(StatisticsEvent e, SiteDefinition site, string? host)
+    {
+        var from = StatisticsText.Host(e.Referrer);
+        if (from is not null && (from == host || (_hosts.TryGetValue(site.Id, out var own) && own.Contains(from))))
+        {
+            return null;
+        }
+        return KnownReferrers.HostOfSource(e.Source) ?? (from is not null && from.Contains('.', StringComparison.Ordinal) ? from : "");
     }
 
     private static HashSet<string> HostsOf(SiteAddress address)

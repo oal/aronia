@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using HotChocolate.Language;
 using HotChocolate.Validation;
@@ -439,7 +440,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         public JsonArray Errors { get; } = errors;
     }
 
-    private sealed record Call(string Key, string Name, List<FieldNode> Nodes, string? Site, long Cost, string? Select,
+    private sealed record Call(string Key, string Name, IReadOnlyList<FieldNode> Nodes, string? Site, long Cost, string? Select,
         Func<ReadScope, CancellationToken, ValueTask<QueryResult>>? Run, Func<JsonObject, JsonNode?> Project);
 
     private sealed class Prepared
@@ -491,7 +492,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             throw new GraphQLError("The Query API is read-only: only queries run here. Changes go through the Authoring API.", "notSupported").At(definition.Location);
         }
         var operation = new Operation(schema, document, definition, GraphQLVariables.Coerce(schema, definition, request.Variables, Literal));
-        var roots = Collect(operation, [definition.SelectionSet], _ => true);
+        var roots = operation.Collect(definition.SelectionSet);
         var count = roots.Count(r => r.Nodes[0].Name.Value != "__typename");
         if (count > Options.MaxRootFields)
         {
@@ -539,8 +540,160 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
 
     private static string Shorten(string text) => text.Length > 40 ? text[..40] + "…" : text;
 
+    private readonly record struct CollectedField(string Key, IReadOnlyList<FieldNode> Nodes);
+
+    private enum FilterKind : byte
+    {
+        Any,
+        Exact,
+        Schema,
+    }
+
+    /// <summary>Which fragment type conditions apply to the object being collected: all, one or two names, or a content type's interfaces.</summary>
+    private readonly struct TypeFilter : IEquatable<TypeFilter>
+    {
+        private readonly FilterKind _kind;
+        private readonly string? _first;
+        private readonly string? _second;
+        private readonly ContentTypeSchema? _type;
+
+        private TypeFilter(FilterKind kind, string? first, string? second, ContentTypeSchema? type)
+        {
+            _kind = kind;
+            _first = first;
+            _second = second;
+            _type = type;
+        }
+
+        public static TypeFilter Any => new(FilterKind.Any, null, null, null);
+
+        public static TypeFilter Exact(string name, string? second = null) => new(FilterKind.Exact, name, second, null);
+
+        public static TypeFilter Applies(ContentTypeSchema type) => new(FilterKind.Schema, null, null, type);
+
+        public bool Matches(Operation operation, string condition) => _kind switch
+        {
+            FilterKind.Any => true,
+            FilterKind.Exact => condition == _first || (_second is not null && condition == _second),
+            _ => _type is not null && operation.Schema.Applies(_type, condition),
+        };
+
+        public bool Equals(TypeFilter other) =>
+            _kind == other._kind
+            && string.Equals(_first, other._first, StringComparison.Ordinal)
+            && string.Equals(_second, other._second, StringComparison.Ordinal)
+            && ReferenceEquals(_type, other._type);
+
+        public override bool Equals(object? obj) => obj is TypeFilter other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add((int)_kind);
+            hash.Add(_first, StringComparer.Ordinal);
+            hash.Add(_second, StringComparer.Ordinal);
+            hash.Add(_type is null ? 0 : RuntimeHelpers.GetHashCode(_type));
+            return hash.ToHashCode();
+        }
+    }
+
+    /// <summary>A field's merged nodes by the identity of each syntax node, so a filtered copy of a cached list hits the same entry.</summary>
+    private readonly struct FieldNodeListKey : IEquatable<FieldNodeListKey>
+    {
+        private readonly IReadOnlyList<FieldNode> _nodes;
+
+        public FieldNodeListKey(IReadOnlyList<FieldNode> nodes) => _nodes = nodes;
+
+        public bool Equals(FieldNodeListKey other)
+        {
+            if (ReferenceEquals(_nodes, other._nodes))
+            {
+                return true;
+            }
+            if (_nodes.Count != other._nodes.Count)
+            {
+                return false;
+            }
+            for (var i = 0; i < _nodes.Count; i++)
+            {
+                if (!ReferenceEquals(_nodes[i], other._nodes[i]))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        public override bool Equals(object? obj) => obj is FieldNodeListKey other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            foreach (var node in _nodes)
+            {
+                hash.Add(RuntimeHelpers.GetHashCode(node));
+            }
+            return hash.ToHashCode();
+        }
+    }
+
+    private readonly struct CollectKey : IEquatable<CollectKey>
+    {
+        private readonly FieldNodeListKey _nodes;
+        private readonly TypeFilter _filter;
+
+        public CollectKey(IReadOnlyList<FieldNode> nodes, TypeFilter filter)
+        {
+            _nodes = new FieldNodeListKey(nodes);
+            _filter = filter;
+        }
+
+        public bool Equals(CollectKey other) => _filter.Equals(other._filter) && _nodes.Equals(other._nodes);
+
+        public override bool Equals(object? obj) => obj is CollectKey other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(_filter);
+            hash.Add(_nodes);
+            return hash.ToHashCode();
+        }
+    }
+
+    private readonly struct FieldSelectionKey : IEquatable<FieldSelectionKey>
+    {
+        private readonly IFieldSet _owner;
+        private readonly FieldSchema _field;
+        private readonly FieldNodeListKey _nodes;
+
+        public FieldSelectionKey(IFieldSet owner, FieldSchema field, IReadOnlyList<FieldNode> nodes)
+        {
+            _owner = owner;
+            _field = field;
+            _nodes = new FieldNodeListKey(nodes);
+        }
+
+        public bool Equals(FieldSelectionKey other) =>
+            ReferenceEquals(_owner, other._owner) && ReferenceEquals(_field, other._field) && _nodes.Equals(other._nodes);
+
+        public override bool Equals(object? obj) => obj is FieldSelectionKey other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(RuntimeHelpers.GetHashCode(_owner));
+            hash.Add(RuntimeHelpers.GetHashCode(_field));
+            hash.Add(_nodes);
+            return hash.ToHashCode();
+        }
+    }
+
     private sealed class Operation(GraphQLSchema schema, DocumentNode document, OperationDefinitionNode definition, JsonObject variables)
     {
+        private Dictionary<CollectKey, IReadOnlyList<CollectedField>>? _collected;
+        private Dictionary<FieldSelectionKey, FieldSelection>? _fieldSelections;
+
         public GraphQLSchema Schema { get; } = schema;
 
         public Dictionary<string, FragmentDefinitionNode> Fragments { get; } =
@@ -549,6 +702,33 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         public OperationDefinitionNode Definition { get; } = definition;
 
         public JsonObject Variables { get; } = variables;
+
+        /// <summary>The fields of a field node list, collected once per operation for a type filter and shared by compile and projection.</summary>
+        public IReadOnlyList<CollectedField> Collect(IReadOnlyList<FieldNode> nodes, TypeFilter filter)
+        {
+            _collected ??= new();
+            var key = new CollectKey(nodes, filter);
+            if (!_collected.TryGetValue(key, out var fields))
+            {
+                fields = CollectSets(this, nodes.Select(n => n.SelectionSet).OfType<SelectionSetNode>(), filter);
+                _collected[key] = fields;
+            }
+            return fields;
+        }
+
+        public IReadOnlyList<CollectedField> Collect(SelectionSetNode root) => CollectSets(this, [root], TypeFilter.Any);
+
+        public FieldSelection FieldSelection(IFieldSet owner, FieldSchema field, IReadOnlyList<FieldNode> nodes)
+        {
+            _fieldSelections ??= new();
+            var key = new FieldSelectionKey(owner, field, nodes);
+            if (!_fieldSelections.TryGetValue(key, out var selection))
+            {
+                selection = ComputeFieldSelection(this, owner, field, nodes);
+                _fieldSelections[key] = selection;
+            }
+            return selection;
+        }
 
         /// <summary>A value node with variables bound (already coerced), as JSON.</summary>
         public JsonNode? Value(IValueNode node) => node switch
@@ -618,9 +798,9 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
 
     /// <summary>
     /// The fields of selection sets for an object whose type the fragments' conditions are tested against
-    /// (<paramref name="applies"/>), merged by response key, in document order (the spec's CollectFields).
+    /// (<paramref name="filter"/>), merged by response key, in document order (the spec's CollectFields).
     /// </summary>
-    private static List<(string Key, List<FieldNode> Nodes)> Collect(Operation operation, IEnumerable<SelectionSetNode> sets, Func<string, bool> applies)
+    private static IReadOnlyList<CollectedField> CollectSets(Operation operation, IEnumerable<SelectionSetNode> sets, TypeFilter filter)
     {
         var fields = new List<(string Key, List<FieldNode> Nodes)>();
         var index = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -645,11 +825,11 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                         }
                         break;
                     }
-                    case InlineFragmentNode inline when operation.Included(inline.Directives) && (inline.TypeCondition is null || applies(inline.TypeCondition.Name.Value)):
+                    case InlineFragmentNode inline when operation.Included(inline.Directives) && (inline.TypeCondition is null || filter.Matches(operation, inline.TypeCondition.Name.Value)):
                         Walk(inline.SelectionSet);
                         break;
                     case FragmentSpreadNode spread when operation.Included(spread.Directives) && visited.Add(spread.Name.Value)
-                        && operation.Fragments.TryGetValue(spread.Name.Value, out var fragment) && applies(fragment.TypeCondition.Name.Value):
+                        && operation.Fragments.TryGetValue(spread.Name.Value, out var fragment) && filter.Matches(operation, fragment.TypeCondition.Name.Value):
                         Walk(fragment.SelectionSet);
                         break;
                 }
@@ -659,23 +839,21 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         {
             Walk(set);
         }
-        return fields;
+        return [.. fields.Select(f => new CollectedField(f.Key, f.Nodes.ToArray()))];
     }
 
-    private static IEnumerable<SelectionSetNode> Sets(IEnumerable<FieldNode> nodes) => nodes.Select(n => n.SelectionSet).OfType<SelectionSetNode>();
-
     /// <summary>The field nodes named <paramref name="field"/> inside a selection, for objects of type <paramref name="parentType"/>.</summary>
-    private static List<FieldNode> Subfields(Operation operation, IEnumerable<FieldNode> nodes, string parentType, string field) =>
-        [.. Collect(operation, Sets(nodes), t => t == parentType).Where(f => f.Nodes[0].Name.Value == field).SelectMany(f => f.Nodes)];
+    private static IReadOnlyList<FieldNode> Subfields(Operation operation, IReadOnlyList<FieldNode> nodes, string parentType, string field) =>
+        [.. operation.Collect(nodes, TypeFilter.Exact(parentType)).Where(f => f.Nodes[0].Name.Value == field).SelectMany(f => f.Nodes)];
 
-    private static bool Selects(Operation operation, IEnumerable<FieldNode> nodes, string parentType, string field) =>
-        Collect(operation, Sets(nodes), t => t == parentType).Any(f => f.Nodes[0].Name.Value == field);
+    private static bool Selects(Operation operation, IReadOnlyList<FieldNode> nodes, string parentType, string field) =>
+        operation.Collect(nodes, TypeFilter.Exact(parentType)).Any(f => f.Nodes[0].Name.Value == field);
 
     // ---------------------------------------------------------------------------------------------------------------
     // Root fields: each compiles to an engine call (with what it costs) and a projection of its REST-shaped result
     // ---------------------------------------------------------------------------------------------------------------
 
-    private Call CompileRoot(Operation operation, string key, List<FieldNode> nodes)
+    private Call CompileRoot(Operation operation, string key, IReadOnlyList<FieldNode> nodes)
     {
         var schema = operation.Schema;
         var field = nodes[0];
@@ -860,7 +1038,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         var fragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
         foreach (var type in candidates)
         {
-            var fields = Collect(operation, Sets(nodes), t => schema.Applies(type, t));
+            var fields = operation.Collect(nodes, TypeFilter.Applies(type));
             var selection = FieldSet(operation, type, fields);
             if (selection.Fields.Count > 0)
             {
@@ -883,7 +1061,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         ?? set.Fields.FirstOrDefault(f => f.EarlierKeys.Contains(name));
 
     /// <summary>The selection inside a field set (an entry or component type, or a plain object) from its collected fields.</summary>
-    private static Selection FieldSet(Operation operation, IFieldSet set, List<(string Key, List<FieldNode> Nodes)> collected)
+    private static Selection FieldSet(Operation operation, IFieldSet set, IReadOnlyList<CollectedField> collected)
     {
         var fields = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
         foreach (var (_, nodes) in collected)
@@ -892,19 +1070,19 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             {
                 continue;
             }
-            var compiled = FieldSelectionOf(operation, set, field, nodes);
+            var compiled = operation.FieldSelection(set, field, nodes);
             fields[field.Key] = fields.TryGetValue(field.Key, out var other) ? FieldSelection.Merge(other, compiled) : compiled;
         }
         return new Selection(false, false, fields, new Dictionary<string, Selection>(StringComparer.Ordinal));
     }
 
-    private static FieldSelection FieldSelectionOf(Operation operation, IFieldSet owner, FieldSchema field, List<FieldNode> nodes)
+    private static FieldSelection ComputeFieldSelection(Operation operation, IFieldSet owner, FieldSchema field, IReadOnlyList<FieldNode> nodes)
     {
         var schema = operation.Schema;
         switch (field.Kind)
         {
             case FieldKind.Object or FieldKind.Objects when field.Object is { } obj:
-                return Nested(FieldSet(operation, obj, Collect(operation, Sets(nodes), _ => true)));
+                return Nested(FieldSet(operation, obj, operation.Collect(nodes, TypeFilter.Any)));
             case FieldKind.Component or FieldKind.Components:
             {
                 var union = schema.UnionOf(OwnerKey(owner), field);
@@ -916,7 +1094,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                         continue;
                     }
                     var name = schema.TypeName(componentKey);
-                    var selection = FieldSet(operation, component, Collect(operation, Sets(nodes), t => t == name || t == union));
+                    var selection = FieldSet(operation, component, operation.Collect(nodes, TypeFilter.Exact(name, union)));
                     if (selection.Fields.Count > 0)
                     {
                         fragments[componentKey] = selection;
@@ -934,7 +1112,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             }
             case FieldKind.Link:
             {
-                var refs = Collect(operation, Sets(nodes), _ => true).Where(f => f.Nodes[0].Name.Value == "ref").SelectMany(f => f.Nodes).ToList();
+                var refs = operation.Collect(nodes, TypeFilter.Any).Where(f => f.Nodes[0].Name.Value == "ref").SelectMany(f => f.Nodes).ToList();
                 var targets = schema.Targets(field.Targets);
                 return refs.Count == 0 || StubOnly(operation, refs, false, targets)
                     ? new FieldSelection(null, null, [])
@@ -959,9 +1137,9 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
     };
 
     /// <summary>The image presets asked for in an asset's <c>presets { … }</c>.</summary>
-    private static IReadOnlyList<string> PresetsOf(Operation operation, List<FieldNode> nodes) =>
-        [.. Collect(operation, Sets(nodes), _ => true).Where(f => f.Nodes[0].Name.Value == "presets")
-            .SelectMany(f => Collect(operation, Sets(f.Nodes), _ => true)).Select(f => f.Nodes[0].Name.Value).Where(n => n != "__typename").Distinct(StringComparer.Ordinal)];
+    private static IReadOnlyList<string> PresetsOf(Operation operation, IReadOnlyList<FieldNode> nodes) =>
+        [.. operation.Collect(nodes, TypeFilter.Any).Where(f => f.Nodes[0].Name.Value == "presets")
+            .SelectMany(f => operation.Collect(f.Nodes, TypeFilter.Any)).Select(f => f.Nodes[0].Name.Value).Where(n => n != "__typename").Distinct(StringComparer.Ordinal)];
 
     /// <summary>The fields a reference stub carries (an asset's adds what an image needs): asking for no others keeps the reference a stub, as REST does.</summary>
     private static readonly HashSet<string> StubFields = new(StringComparer.Ordinal) { "__typename", "id", "sys" };
@@ -970,19 +1148,19 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
 
     private static readonly HashSet<string> StubSysFields = new(StringComparer.Ordinal) { "__typename", "title", "url", "locale" };
 
-    private static bool StubOnly(Operation operation, List<FieldNode> nodes, bool asset, IReadOnlyList<ContentTypeSchema> targets)
+    private static bool StubOnly(Operation operation, IReadOnlyList<FieldNode> nodes, bool asset, IReadOnlyList<ContentTypeSchema> targets)
     {
         var allowed = asset ? AssetStubFields : StubFields;
         foreach (var type in targets)
         {
-            foreach (var (_, fields) in Collect(operation, Sets(nodes), t => operation.Schema.Applies(type, t)))
+            foreach (var (_, fields) in operation.Collect(nodes, TypeFilter.Applies(type)))
             {
                 var field = fields[0].Name.Value;
                 if (!allowed.Contains(field))
                 {
                     return false;
                 }
-                if (field == "sys" && Collect(operation, Sets(fields), _ => true).Any(s => !StubSysFields.Contains(s.Nodes[0].Name.Value)))
+                if (field == "sys" && operation.Collect(fields, TypeFilter.Any).Any(s => !StubSysFields.Contains(s.Nodes[0].Name.Value)))
                 {
                     return false;
                 }
@@ -995,14 +1173,14 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
     // Projecting the engine's REST-shaped results into the GraphQL response
     // ---------------------------------------------------------------------------------------------------------------
 
-    private static JsonObject ProjectResolve(Operation operation, List<FieldNode> nodes, JsonObject body)
+    private static JsonObject ProjectResolve(Operation operation, IReadOnlyList<FieldNode> nodes, JsonObject body)
     {
         var kind = (string?)body["kind"];
         var redirect = kind == "redirect";
         var gone = kind == "gone";
         var typeName = redirect ? "Redirect" : gone ? "Gone" : "EntryRoute";
         var result = new JsonObject();
-        foreach (var (key, fields) in Collect(operation, Sets(nodes), t => t == typeName || t == "ResolveResult"))
+        foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Exact(typeName, "ResolveResult")))
         {
             result[key] = fields[0].Name.Value switch
             {
@@ -1019,10 +1197,10 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         return result;
     }
 
-    private static JsonObject ProjectBreadcrumb(Operation operation, List<FieldNode> nodes, JsonObject crumb)
+    private static JsonObject ProjectBreadcrumb(Operation operation, IReadOnlyList<FieldNode> nodes, JsonObject crumb)
     {
         var result = new JsonObject();
-        foreach (var (key, fields) in Collect(operation, Sets(nodes), _ => true))
+        foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Any))
         {
             result[key] = fields[0].Name.Value switch
             {
@@ -1037,10 +1215,10 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         return result;
     }
 
-    private static JsonObject ProjectConnection(Operation operation, List<FieldNode> nodes, string connection, JsonObject body)
+    private static JsonObject ProjectConnection(Operation operation, IReadOnlyList<FieldNode> nodes, string connection, JsonObject body)
     {
         var result = new JsonObject();
-        foreach (var (key, fields) in Collect(operation, Sets(nodes), t => t == connection))
+        foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Exact(connection)))
         {
             result[key] = fields[0].Name.Value switch
             {
@@ -1056,10 +1234,10 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
     }
 
     /// <summary>Counts by a field's values: each value in the member of the union its kind has.</summary>
-    private static JsonObject ProjectCounts(Operation operation, List<FieldNode> nodes, JsonObject body)
+    private static JsonObject ProjectCounts(Operation operation, IReadOnlyList<FieldNode> nodes, JsonObject body)
     {
         var result = new JsonObject();
-        foreach (var (key, fields) in Collect(operation, Sets(nodes), t => t == SdlWriter.ValueCounts))
+        foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Exact(SdlWriter.ValueCounts)))
         {
             result[key] = fields[0].Name.Value switch
             {
@@ -1072,10 +1250,10 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         return result;
     }
 
-    private static JsonObject ProjectCount(Operation operation, List<FieldNode> nodes, JsonObject item)
+    private static JsonObject ProjectCount(Operation operation, IReadOnlyList<FieldNode> nodes, JsonObject item)
     {
         var result = new JsonObject();
-        foreach (var (key, fields) in Collect(operation, Sets(nodes), t => t == SdlWriter.ValueCount))
+        foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Exact(SdlWriter.ValueCount)))
         {
             result[key] = fields[0].Name.Value switch
             {
@@ -1088,35 +1266,40 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         return result;
     }
 
-    private static JsonObject ProjectCountedValue(Operation operation, List<FieldNode> nodes, JsonNode value)
+    private static JsonObject ProjectCountedValue(Operation operation, IReadOnlyList<FieldNode> nodes, JsonNode value)
     {
-        var (typeName, values) = value switch
+        var stub = value as JsonObject;
+        var typeName = stub is not null ? SdlWriter.CountedEntry : value.GetValueKind() switch
         {
-            JsonObject stub => (SdlWriter.CountedEntry, new JsonObject
-            {
-                ["id"] = stub["id"]?.DeepClone(), ["type"] = stub["type"]?.DeepClone(), ["title"] = stub["sys"]?["title"]?.DeepClone(), ["url"] = stub["sys"]?["url"]?.DeepClone(),
-            }),
-            _ => value.GetValueKind() switch
-            {
-                System.Text.Json.JsonValueKind.Number => (SdlWriter.CountedNumber, new JsonObject { ["number"] = value.DeepClone() }),
-                System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False => (SdlWriter.CountedBoolean, new JsonObject { ["boolean"] = value.DeepClone() }),
-                _ => (SdlWriter.CountedString, new JsonObject { ["string"] = value.DeepClone() }),
-            },
+            System.Text.Json.JsonValueKind.Number => SdlWriter.CountedNumber,
+            System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False => SdlWriter.CountedBoolean,
+            _ => SdlWriter.CountedString,
         };
         var result = new JsonObject();
-        foreach (var (key, fields) in Collect(operation, Sets(nodes), t => t == typeName || t == SdlWriter.CountedValue))
+        foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Exact(typeName, SdlWriter.CountedValue)))
         {
             var name = fields[0].Name.Value;
-            result[key] = name == "__typename" ? typeName : values[name]?.DeepClone();
+            result[key] = name switch
+            {
+                "__typename" => typeName,
+                "id" when stub is not null => stub["id"]?.DeepClone(),
+                "type" when stub is not null => stub["type"]?.DeepClone(),
+                "title" when stub is not null => stub["sys"]?["title"]?.DeepClone(),
+                "url" when stub is not null => stub["sys"]?["url"]?.DeepClone(),
+                "number" when typeName == SdlWriter.CountedNumber => value.DeepClone(),
+                "boolean" when typeName == SdlWriter.CountedBoolean => value.DeepClone(),
+                "string" when typeName == SdlWriter.CountedString => value.DeepClone(),
+                _ => null,
+            };
         }
         return result;
     }
 
     /// <summary>A search hit: REST's item is the entry, its snippet in <c>meta.snippet</c>.</summary>
-    private static JsonObject ProjectHit(Operation operation, List<FieldNode> nodes, JsonObject item)
+    private static JsonObject ProjectHit(Operation operation, IReadOnlyList<FieldNode> nodes, JsonObject item)
     {
         var result = new JsonObject();
-        foreach (var (key, fields) in Collect(operation, Sets(nodes), t => t == "SearchHit"))
+        foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Exact("SearchHit")))
         {
             result[key] = fields[0].Name.Value switch
             {
@@ -1129,10 +1312,10 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         return result;
     }
 
-    private static JsonObject ProjectSnippet(Operation operation, List<FieldNode> nodes, JsonObject snippet)
+    private static JsonObject ProjectSnippet(Operation operation, IReadOnlyList<FieldNode> nodes, JsonObject snippet)
     {
         var result = new JsonObject();
-        foreach (var (key, fields) in Collect(operation, Sets(nodes), t => t == "SearchSnippet"))
+        foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Exact("SearchSnippet")))
         {
             result[key] = fields[0].Name.Value switch
             {
@@ -1147,10 +1330,10 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
     }
 
     /// <summary>A tree page: REST's items are the entries with their <c>depth</c> and <c>hasChildren</c>.</summary>
-    private static JsonObject ProjectTreeConnection(Operation operation, List<FieldNode> nodes, JsonObject body)
+    private static JsonObject ProjectTreeConnection(Operation operation, IReadOnlyList<FieldNode> nodes, JsonObject body)
     {
         var result = new JsonObject();
-        foreach (var (key, fields) in Collect(operation, Sets(nodes), t => t == "TreeConnection"))
+        foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Exact("TreeConnection")))
         {
             result[key] = fields[0].Name.Value switch
             {
@@ -1164,10 +1347,10 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         return result;
     }
 
-    private static JsonObject ProjectTreeItem(Operation operation, List<FieldNode> nodes, JsonObject item)
+    private static JsonObject ProjectTreeItem(Operation operation, IReadOnlyList<FieldNode> nodes, JsonObject item)
     {
         var result = new JsonObject();
-        foreach (var (key, fields) in Collect(operation, Sets(nodes), t => t == "TreeItem"))
+        foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Exact("TreeItem")))
         {
             result[key] = fields[0].Name.Value switch
             {
@@ -1182,10 +1365,10 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
     }
 
     /// <summary>An object whose GraphQL fields are its JSON properties (a route, page info).</summary>
-    private static JsonObject ProjectPlain(Operation operation, List<FieldNode> nodes, JsonObject value, string typeName)
+    private static JsonObject ProjectPlain(Operation operation, IReadOnlyList<FieldNode> nodes, JsonObject value, string typeName)
     {
         var result = new JsonObject();
-        foreach (var (key, fields) in Collect(operation, Sets(nodes), t => t == typeName))
+        foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Exact(typeName)))
         {
             var name = fields[0].Name.Value;
             result[key] = name == "__typename" ? typeName : value[name]?.DeepClone();
@@ -1194,7 +1377,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
     }
 
     /// <summary>An entry (shaped, or a reference stub) as the GraphQL type its <c>type</c> names.</summary>
-    private static JsonNode? ProjectEntry(Operation operation, List<FieldNode> nodes, JsonObject entry)
+    private static JsonNode? ProjectEntry(Operation operation, IReadOnlyList<FieldNode> nodes, JsonObject entry)
     {
         var schema = operation.Schema;
         var typeKey = (string?)entry["type"] ?? "";
@@ -1203,7 +1386,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         var values = entry["fields"] as JsonObject;
         var blob = values?["blob"] as JsonObject;
         var result = new JsonObject();
-        foreach (var (key, fields) in Collect(operation, Sets(nodes), t => type is null ? t == "Entry" : schema.Applies(type, t)))
+        foreach (var (key, fields) in operation.Collect(nodes, type is null ? TypeFilter.Exact("Entry") : TypeFilter.Applies(type)))
         {
             var name = fields[0].Name.Value;
             result[key] = name switch
@@ -1228,10 +1411,10 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
     /// An entry's <c>sys</c>. <c>locale</c> is the locale <c>url</c> is in: a stub's own (REST's <c>sys.locale</c>), or for
     /// an entry read whole its document's locale.
     /// </summary>
-    private static JsonObject ProjectSys(Operation operation, List<FieldNode> nodes, JsonObject sys, JsonNode? entryLocale)
+    private static JsonObject ProjectSys(Operation operation, IReadOnlyList<FieldNode> nodes, JsonObject sys, JsonNode? entryLocale)
     {
         var result = new JsonObject();
-        foreach (var (key, fields) in Collect(operation, Sets(nodes), _ => true))
+        foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Any))
         {
             var name = fields[0].Name.Value;
             result[key] = name switch
@@ -1247,7 +1430,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         return result;
     }
 
-    private static JsonNode? ProjectValue(Operation operation, IFieldSet owner, FieldSchema field, List<FieldNode> nodes, JsonNode? value)
+    private static JsonNode? ProjectValue(Operation operation, IFieldSet owner, FieldSchema field, IReadOnlyList<FieldNode> nodes, JsonNode? value)
     {
         if (value is null)
         {
@@ -1264,7 +1447,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             case FieldKind.Link when value is JsonObject link:
             {
                 var result = new JsonObject();
-                foreach (var (key, fields) in Collect(operation, Sets(nodes), _ => true))
+                foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Any))
                 {
                     var name = fields[0].Name.Value;
                     result[key] = name switch
@@ -1289,10 +1472,10 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         }
     }
 
-    private static JsonObject ProjectObject(Operation operation, ObjectSchema obj, List<FieldNode> nodes, JsonObject values, JsonNode? itemKey)
+    private static JsonObject ProjectObject(Operation operation, ObjectSchema obj, IReadOnlyList<FieldNode> nodes, JsonObject values, JsonNode? itemKey)
     {
         var result = new JsonObject();
-        foreach (var (key, fields) in Collect(operation, Sets(nodes), _ => true))
+        foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Any))
         {
             var name = fields[0].Name.Value;
             result[key] = name switch
@@ -1306,7 +1489,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         return result;
     }
 
-    private static JsonObject ProjectComponent(Operation operation, IFieldSet owner, FieldSchema field, List<FieldNode> nodes, JsonObject component)
+    private static JsonObject ProjectComponent(Operation operation, IFieldSet owner, FieldSchema field, IReadOnlyList<FieldNode> nodes, JsonObject component)
     {
         var schema = operation.Schema;
         var typeKey = (string?)component["type"] ?? "";
@@ -1315,7 +1498,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         var union = schema.UnionOf(OwnerKey(owner), field);
         var values = component["fields"] as JsonObject;
         var result = new JsonObject();
-        foreach (var (key, fields) in Collect(operation, Sets(nodes), t => t == typeName || t == union))
+        foreach (var (key, fields) in operation.Collect(nodes, TypeFilter.Exact(typeName, union)))
         {
             var name = fields[0].Name.Value;
             result[key] = name switch

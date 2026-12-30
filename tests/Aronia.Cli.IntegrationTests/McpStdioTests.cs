@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Threading.Channels;
 using System.Text.Json.Nodes;
 using Aronia.Cli.Host;
 using Microsoft.Extensions.DependencyInjection;
@@ -248,6 +249,90 @@ public sealed class McpStdioTests
     }
 
     [Fact]
+    public async Task Declining_elicitation_leaves_the_content_unchanged_and_a_later_call_asks_again()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await SampleHost.StartAsync(listen: true);
+        var address = host.Address!.ToString().TrimEnd('/');
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        (await cli.RunAsync("login", "--env", address)).Ok();
+        (await cli.RunAsync("seed", "--env", address)).Ok();
+        File.WriteAllText(Path.Combine(cli.Home, "aronia.json"), new JsonObject
+        {
+            ["environments"] = new JsonObject { ["local"] = new JsonObject { ["url"] = address } },
+        }.ToJsonString());
+        await using var mcp = McpProcess.Start(cli.Home, cli.ConfigDirectory);
+        await mcp.RequestAsync("initialize", new JsonObject
+        {
+            ["protocolVersion"] = "2025-06-18",
+            ["capabilities"] = new JsonObject { ["elicitation"] = new JsonObject() },
+            ["clientInfo"] = new JsonObject { ["name"] = "test-agent", ["version"] = "1.0" },
+        }, ct);
+        await mcp.NotifyAsync("notifications/initialized", ct);
+        var found = await mcp.CallAsync("find_entries", new JsonObject { ["type"] = new JsonArray("article"), ["q"] = "layering" }, ct);
+        var id = (string)found["items"]![0]!["id"]!;
+        var updated = await mcp.CallAsync("update_entry", new JsonObject { ["entry"] = id, ["set"] = new JsonObject { ["summary"] = "Declined first." } }, ct);
+        var changeset = (string)updated["target"]!["changeset"]!["id"]!;
+
+        var call = await mcp.StartRequestAsync("tools/call", new JsonObject { ["name"] = "publish_changeset", ["arguments"] = new JsonObject { ["changeset"] = changeset } }, ct);
+        var question = await mcp.ReadServerRequestAsync("elicitation/create", ct);
+        await mcp.RespondAsync(question["id"]!, new JsonObject { ["action"] = "decline" }, ct);
+        var declined = JsonNode.Parse((string)(await mcp.ReadResponseAsync(call, ct))["content"]![0]!["text"]!)!;
+        Assert.True((bool?)declined["declined"]);
+        Assert.Equal("Frost in the shade, sun on the summit and rain on the way down. Three layers keep you comfortable through all of it.",
+            (string?)(JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", ct))!["entry"]!["fields"]!["summary"]));
+
+        call = await mcp.StartRequestAsync("tools/call", new JsonObject { ["name"] = "publish_changeset", ["arguments"] = new JsonObject { ["changeset"] = changeset } }, ct);
+        question = await mcp.ReadServerRequestAsync("elicitation/create", ct);
+        await mcp.RespondAsync(question["id"]!, new JsonObject { ["action"] = "accept", ["content"] = new JsonObject { ["confirm"] = true } }, ct);
+        var published = await mcp.ReadResponseAsync(call, ct);
+        Assert.False((bool)published["isError"]!, published.ToJsonString());
+        Assert.Equal("Declined first.",
+            (string?)(JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", ct))!["entry"]!["fields"]!["summary"]));
+        Assert.Equal(0, await mcp.CloseAsync(ct));
+    }
+
+    [Fact]
+    public async Task A_confirmation_question_ends_with_confirmation_timeout_after_its_deadline()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await SampleHost.StartAsync(listen: true);
+        var address = host.Address!.ToString().TrimEnd('/');
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        (await cli.RunAsync("login", "--env", address)).Ok();
+        (await cli.RunAsync("seed", "--env", address)).Ok();
+        File.WriteAllText(Path.Combine(cli.Home, "aronia.json"), new JsonObject
+        {
+            ["environments"] = new JsonObject { ["local"] = new JsonObject { ["url"] = address } },
+        }.ToJsonString());
+        cli.WorkingDirectory = cli.Home;
+        await using var mcp = new InProcessMcp(cli, TimeSpan.FromMilliseconds(300));
+        await mcp.RequestAsync("initialize", new JsonObject
+        {
+            ["protocolVersion"] = "2025-06-18",
+            ["capabilities"] = new JsonObject { ["elicitation"] = new JsonObject() },
+            ["clientInfo"] = new JsonObject { ["name"] = "test-agent", ["version"] = "1.0" },
+        }, ct);
+        await mcp.NotifyAsync("notifications/initialized", ct);
+        var found = await mcp.CallAsync("find_entries", new JsonObject { ["type"] = new JsonArray("article"), ["q"] = "layering" }, ct);
+        var id = (string)found["items"]![0]!["id"]!;
+        var updated = await mcp.CallAsync("update_entry", new JsonObject { ["entry"] = id, ["set"] = new JsonObject { ["summary"] = "Never answered." } }, ct);
+        var changeset = (string)updated["target"]!["changeset"]!["id"]!;
+
+        var call = await mcp.StartRequestAsync("tools/call", new JsonObject { ["name"] = "publish_changeset", ["arguments"] = new JsonObject { ["changeset"] = changeset } }, ct);
+        await mcp.ReadServerRequestAsync("elicitation/create", ct);
+        var response = await mcp.ReadResponseAsync(call, ct);
+        Assert.True((bool)response["isError"]!, response.ToJsonString());
+        var error = JsonNode.Parse((string)response["content"]![0]!["text"]!)!["error"]!;
+        Assert.Equal("unavailable", (string?)error["code"]);
+        Assert.Equal("confirmationTimeout", (string?)error["reason"]);
+        Assert.Contains("Nothing changed", (string?)error["message"], StringComparison.Ordinal);
+        Assert.Equal("Frost in the shade, sun on the summit and rain on the way down. Three layers keep you comfortable through all of it.",
+            (string?)(JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", ct))!["entry"]!["fields"]!["summary"]));
+        Assert.Equal(0, await mcp.CloseAsync(ct));
+    }
+
+    [Fact]
     public async Task Request_review_opens_the_approval_page_through_url_elicitation_or_returns_its_url()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -394,6 +479,126 @@ public sealed class McpStdioTests
         }
         await mcp.RequestAsync("ping", [], ct);
         Assert.Equal(0, await mcp.CloseAsync(ct));
+    }
+
+    /// <summary>The aronia CLI's <c>mcp</c> command in process, with a test-chosen confirmation deadline.</summary>
+    private sealed class InProcessMcp : IAsyncDisposable
+    {
+        private readonly Channel<string?> _input = Channel.CreateUnbounded<string?>();
+        private readonly StringWriter _output = new();
+        private readonly TextWriter _written;
+        private readonly Task<int> _run;
+        private int _offset;
+        private int _id;
+
+        public InProcessMcp(CliSession cli, TimeSpan confirmationTimeout)
+        {
+            _written = TextWriter.Synchronized(_output);
+            var context = cli.CreateContext(_written, TextWriter.Synchronized(new StringWriter()), new ChannelLineReader(_input.Reader), confirmationTimeout);
+            _run = AroniaCli.RunAsync(["mcp"], context, TestContext.Current.CancellationToken);
+        }
+
+        public async Task<JsonObject> RequestAsync(string method, JsonObject parameters, CancellationToken ct)
+        {
+            var id = ++_id;
+            await WriteAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = parameters }, ct);
+            return (await ReadUntilAsync(m => m["method"] is null && (int?)m["id"] == id, ct))["result"]!.AsObject();
+        }
+
+        public async Task<int> StartRequestAsync(string method, JsonObject parameters, CancellationToken ct)
+        {
+            var id = ++_id;
+            await WriteAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = parameters }, ct);
+            return id;
+        }
+
+        public Task<JsonObject> ReadServerRequestAsync(string method, CancellationToken ct) =>
+            ReadUntilAsync(m => (string?)m["method"] == method, ct);
+
+        public async Task<JsonObject> ReadResponseAsync(int id, CancellationToken ct) =>
+            (await ReadUntilAsync(m => m["method"] is null && (int?)m["id"] == id, ct))["result"]!.AsObject();
+
+        public async Task<JsonObject> CallAsync(string tool, JsonObject arguments, CancellationToken ct, bool expectError = false)
+        {
+            var result = await RequestAsync("tools/call", new JsonObject { ["name"] = tool, ["arguments"] = arguments }, ct);
+            Assert.True((bool)result["isError"]! == expectError, $"{tool}: {result.ToJsonString()}");
+            Assert.Null(result["structuredContent"]);
+            return JsonNode.Parse((string)result["content"]![0]!["text"]!)!.AsObject();
+        }
+
+        public Task NotifyAsync(string method, CancellationToken ct) =>
+            WriteAsync(new JsonObject { ["jsonrpc"] = "2.0", ["method"] = method }, ct);
+
+        private Task WriteAsync(JsonObject message, CancellationToken ct) =>
+            _input.Writer.WriteAsync(message.ToJsonString(), ct).AsTask();
+
+        private async Task<JsonObject> ReadUntilAsync(Func<JsonObject, bool> match, CancellationToken ct)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            while (true)
+            {
+                string text;
+                lock (_written)
+                {
+                    text = _output.ToString();
+                }
+                while (_offset < text.Length)
+                {
+                    var newline = text.IndexOf('\n', _offset);
+                    if (newline < 0)
+                    {
+                        break;
+                    }
+                    var line = text[_offset..newline].TrimEnd('\r');
+                    _offset = newline + 1;
+                    if (line.Length == 0)
+                    {
+                        continue;
+                    }
+                    var message = JsonNode.Parse(line)!.AsObject();
+                    if (match(message))
+                    {
+                        return message;
+                    }
+                }
+                await Task.Delay(10, timeout.Token);
+            }
+        }
+
+        public async Task<int> CloseAsync(CancellationToken ct)
+        {
+            _input.Writer.TryComplete();
+            return await _run.WaitAsync(TimeSpan.FromSeconds(30), ct);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _input.Writer.TryComplete();
+            try
+            {
+                await _run.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // The test has ended.
+            }
+        }
+    }
+
+    private sealed class ChannelLineReader(ChannelReader<string?> lines) : TextReader
+    {
+        public override async ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await lines.ReadAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (ChannelClosedException)
+            {
+                return null;
+            }
+        }
     }
 
     /// <summary>The aronia CLI's <c>mcp</c> command as a process, spoken to line by line.</summary>

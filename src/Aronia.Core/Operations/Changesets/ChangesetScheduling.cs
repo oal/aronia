@@ -54,11 +54,15 @@ internal static class ChangesetScheduling
     public static async ValueTask<string> ValidateScheduleAsync(OperationContext ctx, ChangesetRow changeset, DateTimeOffset publishAt, string? expectedHash, CancellationToken ct,
         bool checkApproval = true, FutureState? guardBaseline = null, bool guardLater = true)
     {
-        var hash = await ChangesetRules.CheckContentHashAsync(ctx, changeset, expectedHash, ct).ConfigureAwait(false);
-        // Scheduling is publishing later: it needs the approval publishing would (and it is checked again when due).
+        string hash;
         if (checkApproval)
         {
-            await ChangesetReviews.EnsureApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
+            // Scheduling is publishing later: it needs the approval publishing would (and it is checked again when due).
+            hash = (await PublishFinalization.CheckApprovalAsync(ctx, changeset, expectedHash, ct).ConfigureAwait(false)).ContentHash;
+        }
+        else
+        {
+            hash = await ChangesetRules.CheckContentHashAsync(ctx, changeset, expectedHash, ct).ConfigureAwait(false);
         }
         await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct, scheduling: true).ConfigureAwait(false);
 

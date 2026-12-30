@@ -109,29 +109,76 @@ internal sealed class PostgresStatisticsStore(NpgsqlConnection connection, Npgsq
         if (counts.Views.Count > 0)
         {
             var rows = counts.Views.OrderBy(r => r.Site, bytes).ThenBy(r => r.Day).ThenBy(r => r.Locale, bytes).ThenBy(r => r.Entry).ToList();
+            var sites = new string[rows.Count];
+            var days = new DateOnly[rows.Count];
+            var locales = new string[rows.Count];
+            var entries = new Guid[rows.Count];
+            var views = new long[rows.Count];
+            var entrances = new long[rows.Count];
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                sites[i] = row.Site;
+                days[i] = row.Day;
+                locales[i] = row.Locale;
+                entries[i] = row.Entry;
+                views[i] = row.Views;
+                entrances[i] = row.Entrances;
+            }
             await ExecuteAsync(
                 """
                 INSERT INTO statistics_views AS t (site_id, day, locale, entry_id, views, entrances)
                 SELECT * FROM unnest($1::text[], $2::date[], $3::text[], $4::uuid[], $5::bigint[], $6::bigint[])
                 ON CONFLICT (site_id, day, locale, entry_id) DO UPDATE SET views = t.views + EXCLUDED.views, entrances = t.entrances + EXCLUDED.entrances
                 """,
-                ct, Sql.TextArray(rows.Select(r => r.Site)), Dates(rows.Select(r => r.Day)), Sql.TextArray(rows.Select(r => r.Locale)), Sql.UuidArray(rows.Select(r => r.Entry)),
-                Longs(rows.Select(r => r.Views)), Longs(rows.Select(r => r.Entrances))).ConfigureAwait(false);
+                ct, Sql.TextArray(sites), Dates(days), Sql.TextArray(locales), Sql.UuidArray(entries), Longs(views), Longs(entrances)).ConfigureAwait(false);
         }
         if (counts.Referrers.Count > 0)
         {
             var rows = counts.Referrers.OrderBy(r => r.Site, bytes).ThenBy(r => r.Day).ThenBy(r => r.Host, bytes).ToList();
+            var sites = new string[rows.Count];
+            var days = new DateOnly[rows.Count];
+            var hosts = new string[rows.Count];
+            var entrances = new long[rows.Count];
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                sites[i] = row.Site;
+                days[i] = row.Day;
+                hosts[i] = row.Host;
+                entrances[i] = row.Entrances;
+            }
             await ExecuteAsync(
                 """
                 INSERT INTO statistics_referrers AS t (site_id, day, host, entrances)
                 SELECT * FROM unnest($1::text[], $2::date[], $3::text[], $4::bigint[])
                 ON CONFLICT (site_id, day, host) DO UPDATE SET entrances = t.entrances + EXCLUDED.entrances
                 """,
-                ct, Sql.TextArray(rows.Select(r => r.Site)), Dates(rows.Select(r => r.Day)), Sql.TextArray(rows.Select(r => r.Host)), Longs(rows.Select(r => r.Entrances))).ConfigureAwait(false);
+                ct, Sql.TextArray(sites), Dates(days), Sql.TextArray(hosts), Longs(entrances)).ConfigureAwait(false);
         }
         if (counts.Searches.Count > 0)
         {
             var rows = counts.Searches.OrderBy(r => r.Site, bytes).ThenBy(r => r.Day).ThenBy(r => r.Locale, bytes).ThenBy(r => r.Term, bytes).ToList();
+            var sites = new string[rows.Count];
+            var days = new DateOnly[rows.Count];
+            var locales = new string[rows.Count];
+            var terms = new string[rows.Count];
+            var searches = new long[rows.Count];
+            var withoutResults = new long[rows.Count];
+            var clicks = new long[rows.Count];
+            var results = new long[rows.Count];
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                sites[i] = row.Site;
+                days[i] = row.Day;
+                locales[i] = row.Locale;
+                terms[i] = row.Term;
+                searches[i] = row.Searches;
+                withoutResults[i] = row.WithoutResults;
+                clicks[i] = row.Clicks;
+                results[i] = row.Results;
+            }
             await ExecuteAsync(
                 """
                 INSERT INTO statistics_searches AS t (site_id, day, locale, term, searches, without_results, clicks, results)
@@ -140,64 +187,135 @@ internal sealed class PostgresStatisticsStore(NpgsqlConnection connection, Npgsq
                     searches = t.searches + EXCLUDED.searches, without_results = t.without_results + EXCLUDED.without_results, clicks = t.clicks + EXCLUDED.clicks,
                     results = CASE WHEN EXCLUDED.searches > 0 THEN EXCLUDED.results ELSE t.results END
                 """,
-                ct, Sql.TextArray(rows.Select(r => r.Site)), Dates(rows.Select(r => r.Day)), Sql.TextArray(rows.Select(r => r.Locale)), Sql.TextArray(rows.Select(r => r.Term)),
-                Longs(rows.Select(r => r.Searches)), Longs(rows.Select(r => r.WithoutResults)), Longs(rows.Select(r => r.Clicks)), Longs(rows.Select(r => r.Results))).ConfigureAwait(false);
+                ct, Sql.TextArray(sites), Dates(days), Sql.TextArray(locales), Sql.TextArray(terms),
+                Longs(searches), Longs(withoutResults), Longs(clicks), Longs(results)).ConfigureAwait(false);
         }
         if (counts.Clicks.Count > 0)
         {
             var rows = counts.Clicks.OrderBy(r => r.Site, bytes).ThenBy(r => r.Day).ThenBy(r => r.Locale, bytes).ThenBy(r => r.Term, bytes).ThenBy(r => r.Entry).ToList();
+            var sites = new string[rows.Count];
+            var days = new DateOnly[rows.Count];
+            var locales = new string[rows.Count];
+            var terms = new string[rows.Count];
+            var entries = new Guid[rows.Count];
+            var clicks = new long[rows.Count];
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                sites[i] = row.Site;
+                days[i] = row.Day;
+                locales[i] = row.Locale;
+                terms[i] = row.Term;
+                entries[i] = row.Entry;
+                clicks[i] = row.Clicks;
+            }
             await ExecuteAsync(
                 """
                 INSERT INTO statistics_search_clicks AS t (site_id, day, locale, term, entry_id, clicks)
                 SELECT * FROM unnest($1::text[], $2::date[], $3::text[], $4::text[], $5::uuid[], $6::bigint[])
                 ON CONFLICT (site_id, day, locale, term, entry_id) DO UPDATE SET clicks = t.clicks + EXCLUDED.clicks
                 """,
-                ct, Sql.TextArray(rows.Select(r => r.Site)), Dates(rows.Select(r => r.Day)), Sql.TextArray(rows.Select(r => r.Locale)), Sql.TextArray(rows.Select(r => r.Term)),
-                Sql.UuidArray(rows.Select(r => r.Entry)), Longs(rows.Select(r => r.Clicks))).ConfigureAwait(false);
+                ct, Sql.TextArray(sites), Dates(days), Sql.TextArray(locales), Sql.TextArray(terms), Sql.UuidArray(entries), Longs(clicks)).ConfigureAwait(false);
         }
         if (counts.Missing.Count > 0)
         {
             var rows = counts.Missing.OrderBy(r => r.Site, bytes).ThenBy(r => r.Day).ThenBy(r => r.Locale, bytes).ThenBy(r => r.Path, bytes).ThenBy(r => r.Bot, bytes).ToList();
+            var sites = new string[rows.Count];
+            var days = new DateOnly[rows.Count];
+            var locales = new string[rows.Count];
+            var paths = new string[rows.Count];
+            var bots = new string[rows.Count];
+            var requests = new long[rows.Count];
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                sites[i] = row.Site;
+                days[i] = row.Day;
+                locales[i] = row.Locale;
+                paths[i] = row.Path;
+                bots[i] = row.Bot;
+                requests[i] = row.Requests;
+            }
             await ExecuteAsync(
                 """
                 INSERT INTO statistics_missing AS t (site_id, day, locale, path, bot, requests)
                 SELECT * FROM unnest($1::text[], $2::date[], $3::text[], $4::text[], $5::text[], $6::bigint[])
                 ON CONFLICT (site_id, day, locale, path, bot) DO UPDATE SET requests = t.requests + EXCLUDED.requests
                 """,
-                ct, Sql.TextArray(rows.Select(r => r.Site)), Dates(rows.Select(r => r.Day)), Sql.TextArray(rows.Select(r => r.Locale)), Sql.TextArray(rows.Select(r => r.Path)),
-                Sql.TextArray(rows.Select(r => r.Bot)), Longs(rows.Select(r => r.Requests))).ConfigureAwait(false);
+                ct, Sql.TextArray(sites), Dates(days), Sql.TextArray(locales), Sql.TextArray(paths), Sql.TextArray(bots), Longs(requests)).ConfigureAwait(false);
         }
         if (counts.Fetches.Count > 0)
         {
             var bots = counts.Fetches.GroupBy(r => (r.Site, r.Day, r.Bot)).OrderBy(g => g.Key.Site, bytes).ThenBy(g => g.Key.Day).ThenBy(g => g.Key.Bot, bytes).ToList();
+            var botSites = new string[bots.Count];
+            var botDays = new DateOnly[bots.Count];
+            var botNames = new string[bots.Count];
+            var fetches = new long[bots.Count];
+            for (var i = 0; i < bots.Count; i++)
+            {
+                var group = bots[i];
+                botSites[i] = group.Key.Site;
+                botDays[i] = group.Key.Day;
+                botNames[i] = group.Key.Bot;
+                fetches[i] = group.Sum(r => r.Fetches);
+            }
             await ExecuteAsync(
                 """
                 INSERT INTO statistics_bots AS t (site_id, day, bot, fetches)
                 SELECT * FROM unnest($1::text[], $2::date[], $3::text[], $4::bigint[])
                 ON CONFLICT (site_id, day, bot) DO UPDATE SET fetches = t.fetches + EXCLUDED.fetches
                 """,
-                ct, Sql.TextArray(bots.Select(g => g.Key.Site)), Dates(bots.Select(g => g.Key.Day)), Sql.TextArray(bots.Select(g => g.Key.Bot)), Longs(bots.Select(g => g.Sum(r => r.Fetches))))
+                ct, Sql.TextArray(botSites), Dates(botDays), Sql.TextArray(botNames), Longs(fetches))
                 .ConfigureAwait(false);
             var pages = counts.Fetches.OrderBy(r => r.Site, bytes).ThenBy(r => r.Day).ThenBy(r => r.Locale, bytes).ThenBy(r => r.Entry).ThenBy(r => r.Bot, bytes).ToList();
+            var pageSites = new string[pages.Count];
+            var pageDays = new DateOnly[pages.Count];
+            var pageLocales = new string[pages.Count];
+            var pageEntries = new Guid[pages.Count];
+            var pageBots = new string[pages.Count];
+            var pageFetches = new long[pages.Count];
+            for (var i = 0; i < pages.Count; i++)
+            {
+                var row = pages[i];
+                pageSites[i] = row.Site;
+                pageDays[i] = row.Day;
+                pageLocales[i] = row.Locale;
+                pageEntries[i] = row.Entry;
+                pageBots[i] = row.Bot;
+                pageFetches[i] = row.Fetches;
+            }
             await ExecuteAsync(
                 """
                 INSERT INTO statistics_bot_pages AS t (site_id, day, locale, entry_id, bot, fetches)
                 SELECT * FROM unnest($1::text[], $2::date[], $3::text[], $4::uuid[], $5::text[], $6::bigint[])
                 ON CONFLICT (site_id, day, locale, entry_id, bot) DO UPDATE SET fetches = t.fetches + EXCLUDED.fetches
                 """,
-                ct, Sql.TextArray(pages.Select(r => r.Site)), Dates(pages.Select(r => r.Day)), Sql.TextArray(pages.Select(r => r.Locale)), Sql.UuidArray(pages.Select(r => r.Entry)),
-                Sql.TextArray(pages.Select(r => r.Bot)), Longs(pages.Select(r => r.Fetches))).ConfigureAwait(false);
+                ct, Sql.TextArray(pageSites), Dates(pageDays), Sql.TextArray(pageLocales), Sql.UuidArray(pageEntries),
+                Sql.TextArray(pageBots), Longs(pageFetches)).ConfigureAwait(false);
             var latest = counts.Fetches.GroupBy(r => (r.Site, r.Locale, r.Entry, r.Bot))
                 .OrderBy(g => g.Key.Site, bytes).ThenBy(g => g.Key.Locale, bytes).ThenBy(g => g.Key.Entry).ThenBy(g => g.Key.Bot, bytes).ToList();
+            var latestSites = new string[latest.Count];
+            var latestLocales = new string[latest.Count];
+            var latestEntries = new Guid[latest.Count];
+            var latestBots = new string[latest.Count];
+            var lastFetched = new DateTime[latest.Count];
+            for (var i = 0; i < latest.Count; i++)
+            {
+                var group = latest[i];
+                latestSites[i] = group.Key.Site;
+                latestLocales[i] = group.Key.Locale;
+                latestEntries[i] = group.Key.Entry;
+                latestBots[i] = group.Key.Bot;
+                lastFetched[i] = group.Max(r => r.LastFetched).UtcDateTime;
+            }
             await ExecuteAsync(
                 """
                 INSERT INTO statistics_bot_latest AS t (site_id, locale, entry_id, bot, last_fetched)
                 SELECT * FROM unnest($1::text[], $2::text[], $3::uuid[], $4::text[], $5::timestamptz[])
                 ON CONFLICT (site_id, locale, entry_id, bot) DO UPDATE SET last_fetched = greatest(t.last_fetched, EXCLUDED.last_fetched)
                 """,
-                ct, Sql.TextArray(latest.Select(g => g.Key.Site)), Sql.TextArray(latest.Select(g => g.Key.Locale)), Sql.UuidArray(latest.Select(g => g.Key.Entry)),
-                Sql.TextArray(latest.Select(g => g.Key.Bot)),
-                new NpgsqlParameter { Value = latest.Select(g => g.Max(r => r.LastFetched).UtcDateTime).ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.TimestampTz })
+                ct, Sql.TextArray(latestSites), Sql.TextArray(latestLocales), Sql.UuidArray(latestEntries), Sql.TextArray(latestBots),
+                new NpgsqlParameter { Value = lastFetched, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.TimestampTz })
                 .ConfigureAwait(false);
         }
     }
@@ -524,7 +642,7 @@ internal sealed class PostgresStatisticsStore(NpgsqlConnection connection, Npgsq
 
     private static NpgsqlParameter Date(DateOnly day) => new() { Value = day, NpgsqlDbType = NpgsqlDbType.Date };
 
-    private static NpgsqlParameter Dates(IEnumerable<DateOnly> days) => new() { Value = days.ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Date };
+    private static NpgsqlParameter Dates(DateOnly[] days) => new() { Value = days, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Date };
 
-    private static NpgsqlParameter Longs(IEnumerable<long> values) => new() { Value = values.ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bigint };
+    private static NpgsqlParameter Longs(long[] values) => new() { Value = values, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bigint };
 }

@@ -1040,6 +1040,20 @@ public sealed class PublishUntilTests
         Assert.Equal(replacement, await Routes.EntryAtAsync(host, "/offer"));
         Assert.Equal("published", (string?)(await Cs.GetAsync(host, cs))["state"]);
 
+        // The event names only the changeset's entry, and its cache tags leave out the takedown-only entry.
+        await host.WaitForEventsAsync(Ct);
+        await using var connection = await TestDb.OpenAsync(host);
+        await using var command = connection.Command(connection.Of(
+            "SELECT payload::text, to_json(cache_tags)::text FROM aronia.events WHERE type = 'changeset.published' AND changeset_id = $1",
+            "SELECT payload, cache_tags FROM events WHERE type = 'changeset.published' AND changeset_id = $1"), Guid.Parse(cs));
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        Assert.True(await reader.ReadAsync(Ct), "no changeset.published event");
+        var publishedEvent = JsonNode.Parse(reader.GetString(0))!;
+        Assert.Equal([replacement], publishedEvent["entries"]!.AsArray().Select(e => (string)e!["entry"]!));
+        var tags = JsonAssert.Strings(JsonNode.Parse(reader.GetString(1))!);
+        Assert.Contains($"e:{replacement}", tags);
+        Assert.DoesNotContain($"e:{offer}", tags);
+
         // The same when the changeset was due later and the worker was down: moments are processed in order.
         await using var host2 = await Hosts.StartAsync();
         var root2 = await Routes.PageAsync(host2, "home");

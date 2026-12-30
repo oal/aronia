@@ -1062,6 +1062,8 @@ public sealed class SortingFieldsTests
         Assert.Equal(ids.Count, (await host.Query.GetJson("entries?site=main&type=sorted&sort=lede&limit=50")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Count);
         if (!SqliteTestStorage.Selected)
         {
+            // The first use fetches the cursor key once; that isn't what this test measures.
+            await PageAsync();
             var one = await DerivedDraftRouteTests.RoundTripsAsync(host, PageAsync);
             for (var i = 0; i < 5; i++)
             {
