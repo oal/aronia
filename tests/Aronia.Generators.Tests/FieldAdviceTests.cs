@@ -175,43 +175,10 @@ public sealed class FieldAdviceTests
 
     [Theory]
     [MemberData(nameof(ListKinds))]
-    public void An_override_of_an_abstract_base_property_is_not_told_to_return_base(string kind, string type, string nonEmpty)
+    public void An_abstract_property_implemented_in_the_middle_is_told_to_return_base(string kind, string type, string nonEmpty)
     {
         _ = kind;
         string Source(string body) => $$"""
-            {{SharedTypes}}
-            public abstract record BaseThing
-            {
-                [Title] public string? Name { get; init; }
-                public abstract {{type}} X { get; init; }
-            }
-            [Entry("leaf")] public sealed partial record Leaf : BaseThing, IEntry
-            {
-                {{body}}
-            }
-            """;
-
-        var bad = Run(Source($$"""
-            private {{type}} _x = {{nonEmpty}};
-            public override {{type}} X { get => _x; init => _x = value; }
-            """));
-        var diagnostic = Assert.Single(bad.GeneratorDiagnostics, d => d.Id == "ARN0045");
-        var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains("auto-property", message, StringComparison.Ordinal);
-        Assert.Contains("'= []'", message, StringComparison.Ordinal);
-        Assert.DoesNotContain("return base.X", message, StringComparison.Ordinal);
-
-        var fixedRun = Run(Source($"public override {type} X {{ get; init; }} = [];"));
-        Assert.Empty(fixedRun.GeneratorDiagnostics);
-        Assert.Empty(fixedRun.CompileErrors);
-    }
-
-    [Theory]
-    [MemberData(nameof(ListKinds))]
-    public void An_abstract_property_further_up_the_chain_is_not_told_to_return_base(string kind, string type, string nonEmpty)
-    {
-        _ = kind;
-        var run = Run($$"""
             {{SharedTypes}}
             public abstract record Root
             {
@@ -224,12 +191,20 @@ public sealed class FieldAdviceTests
             }
             [Entry("leaf")] public sealed partial record Leaf : Middle, IEntry
             {
-                private {{type}} _x = {{nonEmpty}};
-                public override {{type}} X { get => _x; init => _x = value; }
+                {{body}}
             }
-            """);
-        var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045");
-        Assert.DoesNotContain("return base.X", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            """;
+        var bad = Run(Source($$"""
+            private {{type}} _x = {{nonEmpty}};
+            public override {{type}} X { get => _x; init => _x = value; }
+            """));
+        var diagnostic = Assert.Single(bad.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        Assert.Contains("return base.X", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var fixedRun = Run(Source($"public override {type} X {{ get => base.X; init => base.X = value; }}"));
+        Assert.Empty(fixedRun.GeneratorDiagnostics);
+        Assert.Empty(fixedRun.CompileErrors);
+        Assert.Contains("\"default\": []", fixedRun.Source("aronia.schema.g.cs"), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -251,7 +226,7 @@ public sealed class FieldAdviceTests
             private {{type}} _x = {{nonEmpty}};
             public {{type}} X { get => _x; init => _x = value; }
             """));
-        var diagnostic = Assert.Single(bad.GeneratorDiagnostics, d => d.Id == "ARN0012");
+        var diagnostic = Assert.Single(bad.GeneratorDiagnostics, d => d.Id == "ARN0045");
         var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains("auto-property", message, StringComparison.Ordinal);
         Assert.DoesNotContain("return base.X", message, StringComparison.Ordinal);
@@ -277,7 +252,7 @@ public sealed class FieldAdviceTests
             """;
 
         var bad = Run(Source($"public {type} X {{ get => {nonEmpty}; init {{ }} }}"));
-        var diagnostic = Assert.Single(bad.GeneratorDiagnostics, d => d.Id == "ARN0012");
+        var diagnostic = Assert.Single(bad.GeneratorDiagnostics, d => d.Id == "ARN0045");
         var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains("auto-property", message, StringComparison.Ordinal);
         Assert.Contains("'= []'", message, StringComparison.Ordinal);

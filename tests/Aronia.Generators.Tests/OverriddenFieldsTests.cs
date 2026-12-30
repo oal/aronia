@@ -2208,6 +2208,77 @@ public sealed class OverriddenFieldsTests
         Assert.Equal(expected, Schema(alone).FindType("thing")!.FindField("x")!.Manifest.Default!.ToJsonString());
     }
 
+    [Theory]
+    [InlineData("abstractOverride", 0)]
+    [InlineData("abstractOverride", 5)]
+    [InlineData("baseReturning", 0)]
+    [InlineData("baseReturning", 5)]
+    [InlineData("own", 0)]
+    [InlineData("own", 5)]
+    public void A_positional_scalar_Default_is_checked_against_the_C_sharp_default(string shape, int value)
+    {
+        var source = shape switch
+        {
+            "abstractOverride" => $$"""
+                public abstract record BaseThing
+                {
+                    [Default({{value}})] public abstract int X { get; init; }
+                }
+                [Entry("thing")]
+                public sealed partial record Thing(int X) : BaseThing, IEntry
+                {
+                    public Thing() : this(0) { }
+                    [Title] public string? Name { get; init; }
+                }
+                public static class Probe
+                {
+                    public static string Run() => new Thing().X.ToString();
+                }
+                """,
+            "baseReturning" => $$"""
+                public abstract record BaseThing([property: Default({{value}})] int X);
+                [Entry("thing")]
+                public sealed partial record Thing : BaseThing, IEntry
+                {
+                    public Thing() : base(0) { }
+                    [Title] public string? Name { get; init; }
+                    public new int X { get => base.X; init => base.X = value; }
+                }
+                public static class Probe
+                {
+                    public static string Run() => new Thing().X.ToString();
+                }
+                """,
+            _ => $$"""
+                [Entry("thing")]
+                public sealed partial record Thing([property: Default({{value}})] int X) : IEntry
+                {
+                    public Thing() : this(0) { }
+                    [Title] public string? Name { get; init; }
+                }
+                public static class Probe
+                {
+                    public static string Run() => new Thing().X.ToString();
+                }
+                """,
+        };
+        var run = Run(source);
+        Assert.Empty(run.CompileErrors);
+        if (value == 0)
+        {
+            Assert.Empty(run.GeneratorDiagnostics);
+            Assert.Equal("0", Schema(run).FindType("thing")!.FindField("x")!.Manifest.Default!.ToJsonString());
+            Assert.Equal("0", RunProbe(run, "Sample.Model.Probe", "Run"));
+        }
+        else
+        {
+            var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045");
+            var message = diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Contains("ordinary property", message, StringComparison.Ordinal);
+            Assert.Contains("initializer", message, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void A_positional_value_with_Default_asks_for_an_ordinary_property_with_an_initializer()
     {
@@ -2312,8 +2383,7 @@ public sealed class OverriddenFieldsTests
             """);
         var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045");
         var message = diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
-        Assert.Contains("starts empty", message, StringComparison.Ordinal);
-        Assert.Contains("= []", message, StringComparison.Ordinal);
+        Assert.Contains("remove the attribute and write '= []'", message, StringComparison.Ordinal);
         Assert.DoesNotContain("[Default(…)]", message, StringComparison.Ordinal);
     }
 
