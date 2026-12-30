@@ -3906,6 +3906,41 @@ public sealed class SyncModelChangeTests : IDisposable
         Assert.Equal(0, await InChangesetAsync(Guid.Parse(gone)));
     }
 
+    [Fact]
+    public async Task A_draft_left_as_it_was_leaves_with_the_created_entry_it_still_refers_to()
+    {
+        await using var pair = await Pair.StartAsync(push: true, _sourceBlobs, _targetBlobs);
+        var (author, root) = await DocsBaseAsync(pair);
+        var entry = await PublishArticleAsync(pair, "entry", author, root);
+        await WaitForChangeAsync(pair.Source, entry, i => i.Live, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        var gone = await PublishArticleAsync(pair, "gone", author, root);
+        await EditAsync(pair.Source, entry, "related", gone, "en");
+        await WaitForChangeAsync(pair.Source, entry, i => SyncItemRefersTo(i, gone), pair.Target);
+        await ApplyOpenAsync(pair, push: true, 330);
+
+        // A new page refers to the entry that goes, and the changed one to that new page instead: neither can be brought.
+        var added = await PublishArticleAsync(pair, "added", author, root, related: gone);
+        await EditAsync(pair.Source, entry, "related", added, "en");
+        (await pair.Source.Authoring.PostJson($"entries/{gone}/delete")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, gone, i => !i.Live, pair.Target);
+        await WaitForChangeAsync(pair.Source, entry, i => SyncItemRefersTo(i, added), pair.Target);
+        Assert.Equal([.. new[] { Guid.Parse(entry), Guid.Parse(added) }.Order()], (await pair.SyncAsync()).Order());
+
+        Assert.Equal(0, await Database.ScalarAsync(pair.Target, "SELECT count(*) FROM aronia.entries WHERE id = $1", Guid.Parse(gone)));
+        Assert.Equal(0, await Database.ScalarAsync(pair.Target, "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1", Guid.Parse(entry)));
+
+        // Nothing is stuck: the entry comes once it can be brought.
+        await EditAsync(pair.Source, entry, "related", root, "en");
+        await WaitForChangeAsync(pair.Source, entry, i => SyncItemRefersTo(i, root), pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        Assert.Equal(1, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.reference_index WHERE from_entry_id = $1 AND to_entry_id = $2", Guid.Parse(entry), Guid.Parse(root)));
+    }
+
+    private static bool SyncItemRefersTo(SyncItem item, string entry) =>
+        System.Text.Json.JsonSerializer.Serialize(item).Contains(entry, StringComparison.OrdinalIgnoreCase);
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

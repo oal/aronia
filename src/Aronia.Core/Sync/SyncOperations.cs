@@ -1259,7 +1259,8 @@ internal static class SyncApplier
 
         // References: each to an entry this environment has, or one this page writes. Then b: from what is left
         // accepted, work out the closed set that leaves the changeset. A created root stays and becomes a conflict
-        // when a member of its own set that isn't accepted here holds a reviewer's work.
+        // when a member of its own set that isn't accepted here holds a reviewer's work. An item left out keeps what the
+        // changeset has for it, which may depend on what leaves: so the set is worked out again until nothing changes.
         bool Here(Guid id) => heads.TryGetValue(id, out var h) && (h.CreatedIn is null || h.CreatedIn == pending);
         var closedRemovals = new HashSet<Guid>();
         while (true)
@@ -1275,7 +1276,10 @@ internal static class SyncApplier
             {
                 var left = missing.Select(m => live[m.Index].Item.Entry).ToHashSet();
                 accepted.RemoveAll(a => a.Item.Live && left.Contains(a.Item.Entry));
+                continue;
             }
+            closedRemovals.Clear();
+            var setAside = false;
             if (createdRemovals.Count > 0 && pending is { } createdPendingId && pendingRow is not null)
             {
                 var closure = await CreatedRemovalClosureAsync(ctx, createdPendingId, createdRemovals, accepted, ct).ConfigureAwait(false);
@@ -1299,7 +1303,7 @@ internal static class SyncApplier
                             continue;
                         }
                         var state = await PendingStateOfAsync(ctx, pendingRow, createdPendingId, member, pendingStates, ct).ConfigureAwait(false);
-                        if (ChangedInReview(ctx, state, pendingBases) || conflicts.Any(c => c.Entry == member))
+                        if (ChangedInReview(ctx, state, pendingBases) || conflicts.Any(c => c.Entry == member && c.Reason == "changedHere"))
                         {
                             blockers.Add(member);
                         }
@@ -1322,10 +1326,6 @@ internal static class SyncApplier
                         conflicts.Add(new SyncConflict(root, rootType, "changedHere",
                             $"The sync changeset holds a reviewer's work on the entry {blocking[0]}{(blocking.Count == 1 ? "" : " and others")}, which depends on this entry, which the source no longer has live: left as it is (sync with theirs to take the source's state)."));
                     }
-                    if (createdRemovals.Count == 0)
-                    {
-                        continue;
-                    }
                     closure = await CreatedRemovalClosureAsync(ctx, createdPendingId, createdRemovals, accepted, ct).ConfigureAwait(false);
                 }
                 foreach (var member in closure.All.Order())
@@ -1334,6 +1334,7 @@ internal static class SyncApplier
                     if (a is not null)
                     {
                         accepted.Remove(a);
+                        setAside = true;
                         conflicts.Add(new SyncConflict(member, a.Item.Type, "invalid",
                             SetAsideReason(closure.Reasons.GetValueOrDefault(member, $"It depends on the entry {createdRemovals.First()}, which the source no longer has live."))));
                         continue;
@@ -1353,11 +1354,8 @@ internal static class SyncApplier
                         SetAsideReason(closure.Reasons.GetValueOrDefault(member, $"It depends on the entry {createdRemovals.First()}, which the source no longer has live."))));
                 }
                 closedRemovals.UnionWith(closure.InChangeset);
-                createdRemovals.Clear();
-                // Removing accepted items can change what is left to check: repeat until nothing changes.
-                continue;
             }
-            if (missing.Count == 0)
+            if (!setAside)
             {
                 break;
             }
