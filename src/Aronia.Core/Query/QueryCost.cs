@@ -29,7 +29,7 @@ public static class QueryCost
 
     /// <summary>A query's cost: <paramref name="items"/> entries of <paramref name="types"/> with a selection (checked or not), and a fixed weight.</summary>
     public static long Of(ContentSchema schema, Selection selection, IReadOnlyList<ContentTypeSchema> types, int items, int weight = 0) =>
-        weight + (items * new Estimate(schema).Entry(selection, types, 0));
+        selection.Depth == 0 ? weight + items : weight + (items * new Estimate(schema).Entry(selection, types, 0));
 
     /// <summary>The page size a request is charged for: what it asks for within what the engine gives.</summary>
     public static int PageSize(QueryOptions options, int? limit) =>

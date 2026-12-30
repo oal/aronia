@@ -31,7 +31,7 @@ internal static class DiffText
                 names.Titles[id] = title;
             }
         }
-        var catalog = await connection.CatalogAsync(ct).ConfigureAwait(false);
+        var catalog = await connection.DispatchCatalogAsync(ct).ConfigureAwait(false);
         var get = catalog.Get("entries.get");
         var calls = 0;
         async Task<JsonNode?> GetAsync(string id, bool inChangeset)

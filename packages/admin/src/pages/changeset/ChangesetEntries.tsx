@@ -8,7 +8,7 @@
 // them first.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
@@ -73,7 +73,7 @@ export interface ChangesetEntriesProps {
   canRemove: boolean;
 }
 
-export function ChangesetEntries({ view, diff, model, titles, compare, shownOn, ticks, onTick, canAdd, canRemove }: ChangesetEntriesProps) {
+export const ChangesetEntries = memo(function ChangesetEntries({ view, diff, model, titles, compare, shownOn, ticks, onTick, canAdd, canRemove }: ChangesetEntriesProps) {
   const { t } = useI18n();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Held | null>(null);
@@ -126,7 +126,7 @@ export function ChangesetEntries({ view, diff, model, titles, compare, shownOn, 
               complete={diff?.complete ?? false}
               ticks={ticks}
               onTick={onTick}
-              onRemove={canRemove ? () => setRemoving(entry) : null}
+              onRemove={canRemove ? setRemoving : null}
             />
           ))}
           {unlisted.map((entry) => (
@@ -138,13 +138,13 @@ export function ChangesetEntries({ view, diff, model, titles, compare, shownOn, 
       <RemoveEntryDialog view={view} entry={removing} onClose={() => setRemoving(null)} onRemoveInstead={setRemoving} />
     </section>
   );
-}
+});
 
 /**
  * One entry's card: what changesets.get says of it (`held`) and its changes as changesets.diff reads them (`diff`, null
  * while its page of the diff is on its way). Either may be missing for a moment, never both.
  */
-function HeldEntry({
+const HeldEntry = memo(function HeldEntry({
   held,
   diff,
   changeset,
@@ -168,7 +168,7 @@ function HeldEntry({
   complete: boolean;
   ticks: Ticks;
   onTick: (entry: string, fingerprint: string, ticked: boolean) => void;
-  onRemove: (() => void) | null;
+  onRemove: ((entry: Held) => void) | null;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -238,8 +238,8 @@ function HeldEntry({
                 {unfolded ? t("csEntries.hideChanges") : t("csEntries.showChanges")}
               </Button>
             ) : null}
-            {onRemove ? (
-              <Button size="sm" variant="quiet" className="cs-entry-remove" onPress={onRemove} aria-label={t("csEntries.removeNamed", { title })}>
+            {onRemove && held ? (
+              <Button size="sm" variant="quiet" className="cs-entry-remove" onPress={() => onRemove(held)} aria-label={t("csEntries.removeNamed", { title })}>
                 {t("csEntries.remove")}
               </Button>
             ) : null}
@@ -278,7 +278,7 @@ function HeldEntry({
       </section>
     </li>
   );
-}
+});
 
 /** A page the core named as under an entry it won't remove: its title and where the changeset lists it, if it does. */
 export interface NamedChild {

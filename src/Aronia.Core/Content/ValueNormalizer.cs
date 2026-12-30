@@ -53,6 +53,9 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
     /// <summary>A plan's keys while it applies: Markdown's key links (<c>aronia:$routes</c>) resolve with them; without them they keep their text (<c>keyLink</c>).</summary>
     public Func<string, Guid?>? MarkdownKeys { get; init; }
 
+    /// <summary>Markdown already parsed for a plan's key links, by its text, taken once per value.</summary>
+    public Dictionary<string, MarkdownResult>? ParsedMarkdown { get; init; }
+
     /// <summary>
     /// The node budget of the part the values normalised from here on go into (<see cref="Drafts.Prepare"/> sets it per
     /// change); when null, each rich-text value has <see cref="MaxRichTextNodes"/> of its own.
@@ -149,8 +152,16 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
                     }
                     try
                     {
-                        // What is left of the part's budget: the conversion stops as soon as its document passes it.
-                        converted = Markdown.ToRichText(source, (int)Math.Clamp(budget.Remaining, 0, int.MaxValue), MarkdownKeys);
+                        if (ParsedMarkdown is not null && ParsedMarkdown.Remove(source, out var parsed))
+                        {
+                            // The plan already parsed this text for its key links; the document is this write's own.
+                            converted = parsed;
+                        }
+                        else
+                        {
+                            // What is left of the part's budget: the conversion stops as soon as its document passes it.
+                            converted = Markdown.ToRichText(source, (int)Math.Clamp(budget.Remaining, 0, int.MaxValue), MarkdownKeys);
+                        }
                     }
                     catch (MarkdownTooLargeException ex) when (ex.TooManyNodes)
                     {

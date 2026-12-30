@@ -332,23 +332,39 @@ internal static partial class AuthoringEndpoints
         }
         // Read at most a chunk past the cap, so a body without a Content-Length can't make us buffer more.
         const int chunkSize = 8192;
-        var chunk = ArrayPool<byte>.Shared.Rent(chunkSize);
+        LetServerRead(context, (long)limit.Bytes + chunkSize);
+        var initial = request.ContentLength is { } contentLength && contentLength > 0 ? (int)Math.Min(contentLength, limit.Bytes) : chunkSize;
+        var buffer = ArrayPool<byte>.Shared.Rent(Math.Max(initial, chunkSize));
         try
         {
-            LetServerRead(context, (long)limit.Bytes + chunkSize);
-            using var buffer = new MemoryStream(request.ContentLength is { } contentLength && contentLength > 0 ? (int)Math.Min(contentLength, limit.Bytes) : 0);
-            int read;
-            while ((read = await request.Body.ReadAsync(chunk.AsMemory(0, chunkSize), context.RequestAborted).ConfigureAwait(false)) > 0)
+            var length = 0;
+            while (true)
             {
-                buffer.Write(chunk, 0, read);
-                if (buffer.Length > limit.Bytes)
+                if (length == buffer.Length)
+                {
+                    if (buffer.Length > limit.Bytes)
+                    {
+                        throw limit.Exceeded();
+                    }
+                    var larger = ArrayPool<byte>.Shared.Rent(buffer.Length * 2);
+                    buffer.AsSpan(0, length).CopyTo(larger);
+                    ArrayPool<byte>.Shared.Return(buffer);
+                    buffer = larger;
+                }
+                var read = await request.Body.ReadAsync(buffer.AsMemory(length, buffer.Length - length), context.RequestAborted).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+                length += read;
+                if (length > limit.Bytes)
                 {
                     throw limit.Exceeded();
                 }
             }
-            var bytes = buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
+            var bytes = buffer.AsSpan(0, length);
             // An empty (or whitespace-only) body is no input at all: `{}`.
-            if (bytes.Span.Trim(" \t\r\n"u8).IsEmpty)
+            if (bytes.Trim(" \t\r\n"u8).IsEmpty)
             {
                 return [];
             }
@@ -358,7 +374,7 @@ internal static partial class AuthoringEndpoints
             }
             try
             {
-                return RequestJson.Parse(bytes.Span) switch
+                return RequestJson.Parse(bytes) switch
                 {
                     null => [],
                     JsonObject obj => obj,
@@ -372,7 +388,7 @@ internal static partial class AuthoringEndpoints
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(chunk);
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 

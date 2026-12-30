@@ -61,15 +61,65 @@ internal static class Sql
     /// JSON with its keys in the order Postgres's <c>jsonb</c> keeps them (shorter first, then by their bytes): readers see
     /// one order on both, and equal content has one text, so one ETag.
     /// </summary>
-    public static SqliteParameter Jsonb(string json) => Of(Ordered(StoredJson.Parse(json)));
+    private static readonly JsonDocumentOptions StoredDocumentOptions = new() { MaxDepth = StoredJson.MaxDepth, AllowDuplicateProperties = false };
+
+    public static SqliteParameter Jsonb(string json)
+    {
+        using var document = JsonDocument.Parse(json, StoredDocumentOptions);
+        return Of(Ordered(document.RootElement, json.Length + 16));
+    }
 
     public static SqliteParameter Jsonb(JsonNode node) => Of(Ordered(node));
 
     public static SqliteParameter NullableJsonb(JsonNode? node) => Of(node is null ? null : Ordered(node));
 
+    private readonly struct JsonPropertyValue(string name, JsonElement value, int bytes)
+    {
+        public string Name => name;
+
+        public JsonElement Value => value;
+
+        public int Bytes => bytes;
+    }
+
+    private readonly struct NodeProperty(string name, JsonNode? value, int bytes)
+    {
+        public string Name => name;
+
+        public JsonNode? Value => value;
+
+        public int Bytes => bytes;
+    }
+
+    private sealed class JsonPropertyComparer : IComparer<JsonPropertyValue>
+    {
+        public static readonly JsonPropertyComparer Instance = new();
+
+        public int Compare(JsonPropertyValue x, JsonPropertyValue y) =>
+            x.Bytes != y.Bytes ? x.Bytes.CompareTo(y.Bytes) : string.CompareOrdinal(x.Name, y.Name);
+    }
+
+    private sealed class NodePropertyComparer : IComparer<NodeProperty>
+    {
+        public static readonly NodePropertyComparer Instance = new();
+
+        public int Compare(NodeProperty x, NodeProperty y) =>
+            x.Bytes != y.Bytes ? x.Bytes.CompareTo(y.Bytes) : string.CompareOrdinal(x.Name, y.Name);
+    }
+
+    private static string Ordered(JsonElement element, int capacity)
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>(capacity);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            Write(writer, element);
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
     private static string Ordered(JsonNode? node)
     {
-        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>(256);
         using (var writer = new Utf8JsonWriter(buffer))
         {
             Write(writer, node);
@@ -77,18 +127,74 @@ internal static class Sql
         return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
+    private static void Write(Utf8JsonWriter writer, JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                WriteObject(writer, element);
+                break;
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in element.EnumerateArray())
+                {
+                    Write(writer, item);
+                }
+                writer.WriteEndArray();
+                break;
+            default:
+                element.WriteTo(writer);
+                break;
+        }
+    }
+
+    private static void WriteObject(Utf8JsonWriter writer, JsonElement element)
+    {
+        var count = 0;
+        foreach (var _ in element.EnumerateObject())
+        {
+            count++;
+        }
+        writer.WriteStartObject();
+        if (count == 1)
+        {
+            foreach (var property in element.EnumerateObject())
+            {
+                writer.WritePropertyName(property.Name);
+                Write(writer, property.Value);
+            }
+        }
+        else if (count > 1)
+        {
+            var properties = System.Buffers.ArrayPool<JsonPropertyValue>.Shared.Rent(count);
+            try
+            {
+                var index = 0;
+                foreach (var property in element.EnumerateObject())
+                {
+                    properties[index++] = new JsonPropertyValue(property.Name, property.Value, Encoding.UTF8.GetByteCount(property.Name));
+                }
+                Array.Sort(properties, 0, count, JsonPropertyComparer.Instance);
+                for (var i = 0; i < count; i++)
+                {
+                    writer.WritePropertyName(properties[i].Name);
+                    Write(writer, properties[i].Value);
+                }
+            }
+            finally
+            {
+                System.Buffers.ArrayPool<JsonPropertyValue>.Shared.Return(properties, clearArray: true);
+            }
+        }
+        writer.WriteEndObject();
+    }
+
     private static void Write(Utf8JsonWriter writer, JsonNode? node)
     {
         switch (node)
         {
             case JsonObject o:
-                writer.WriteStartObject();
-                foreach (var (key, value) in o.OrderBy(p => System.Text.Encoding.UTF8.GetByteCount(p.Key)).ThenBy(p => p.Key, StringComparer.Ordinal))
-                {
-                    writer.WritePropertyName(key);
-                    Write(writer, value);
-                }
-                writer.WriteEndObject();
+                WriteObject(writer, o);
                 break;
             case JsonArray a:
                 writer.WriteStartArray();
@@ -107,13 +213,49 @@ internal static class Sql
         }
     }
 
+    private static void WriteObject(Utf8JsonWriter writer, JsonObject o)
+    {
+        writer.WriteStartObject();
+        if (o.Count == 1)
+        {
+            foreach (var (key, value) in o)
+            {
+                writer.WritePropertyName(key);
+                Write(writer, value);
+            }
+        }
+        else if (o.Count > 1)
+        {
+            var properties = System.Buffers.ArrayPool<NodeProperty>.Shared.Rent(o.Count);
+            try
+            {
+                var index = 0;
+                foreach (var (key, value) in o)
+                {
+                    properties[index++] = new NodeProperty(key, value, Encoding.UTF8.GetByteCount(key));
+                }
+                Array.Sort(properties, 0, o.Count, NodePropertyComparer.Instance);
+                for (var i = 0; i < o.Count; i++)
+                {
+                    writer.WritePropertyName(properties[i].Name);
+                    Write(writer, properties[i].Value);
+                }
+            }
+            finally
+            {
+                System.Buffers.ArrayPool<NodeProperty>.Shared.Return(properties, clearArray: true);
+            }
+        }
+        writer.WriteEndObject();
+    }
+
     public static SqliteParameter Actor(ActorRef actor) => Of(JsonSerializer.Serialize(actor, AroniaJson.Context.ActorRef));
 
     public static SqliteParameter NullableFullActor(Actor? actor) => Of(actor is null ? null : JsonSerializer.Serialize(actor, AroniaJson.Context.Actor));
 
     public static SqliteParameter TextArray(IEnumerable<string?> values)
     {
-        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>(values is ICollection<string?> collection ? 2 + collection.Count * 8 : 32);
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartArray();
@@ -134,8 +276,32 @@ internal static class Sql
     }
 
     /// <summary>Rows of texts, as an array of arrays.</summary>
-    public static SqliteParameter TextRows(IEnumerable<string?[]> rows) =>
-        Of(new JsonArray([.. rows.Select(row => (JsonNode?)new JsonArray([.. row.Select(v => (JsonNode?)v)]))]).ToJsonString());
+    public static SqliteParameter TextRows(IEnumerable<string?[]> rows)
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>(32);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartArray();
+            foreach (var row in rows)
+            {
+                writer.WriteStartArray();
+                foreach (var value in row)
+                {
+                    if (value is null)
+                    {
+                        writer.WriteNullValue();
+                    }
+                    else
+                    {
+                        writer.WriteStringValue(value);
+                    }
+                }
+                writer.WriteEndArray();
+            }
+            writer.WriteEndArray();
+        }
+        return Of(Encoding.UTF8.GetString(buffer.WrittenSpan));
+    }
 
     public static SqliteParameter NullableTextArray(IEnumerable<string?> values) => TextArray(values);
 
@@ -143,7 +309,7 @@ internal static class Sql
 
     public static SqliteParameter UuidArray(IEnumerable<Guid> values)
     {
-        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>(values is ICollection<Guid> collection ? 2 + collection.Count * 38 : 32);
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartArray();

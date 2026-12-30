@@ -779,7 +779,8 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
     }
 
     /// <summary>Whether a bearer value looks like one of Aronia's tokens.</summary>
-    public static bool IsAroniaToken(string token) => token.Length > 4 && token[..4] is "aru_" or "ars_" or "arr_" or "arp_" or "aro_";
+    public static bool IsAroniaToken(string token) =>
+        token.Length > 4 && token[0] == 'a' && token[1] == 'r' && token[2] is 'u' or 's' or 'r' or 'p' or 'o' && token[3] == '_';
 
     /// <summary>
     /// A Query API token (read or preview): valid, not revoked, not expired. Authoring tokens are refused there, as

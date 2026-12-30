@@ -33,7 +33,7 @@ internal sealed class PlanSkips
     public static async Task<Result> RemoveAsync(Connection connection, JsonObject document, IReadOnlyList<PlanAssets.RefusedFile> refused, CancellationToken cancellationToken)
     {
         var schema = await FieldValues.SchemaAsync(connection, cancellationToken).ConfigureAwait(false);
-        var operation = (await connection.CatalogAsync(cancellationToken).ConfigureAwait(false)).Get("entries.get");
+        var operation = (await connection.DispatchCatalogAsync(cancellationToken).ConfigureAwait(false)).Get("entries.get");
         var changeset = document["changeset"] is JsonObject named ? Text(named["id"]) : null;
         return await RemoveAsync(document, refused, schema, async (id, ct) =>
         {
