@@ -7696,9 +7696,14 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   if (await b.page.getByTestId("review-panel").isVisible()) fail("the panel is open at first on a phone");
   if (!/^\D+0 av 2$/.test((await b.page.getByTestId("review-open-panel").textContent()) ?? "")) fail(`the panel's button doesn't say how many are left: ${await b.page.getByTestId("review-open-panel").textContent()}`);
   if ((await b.page.getByTestId("compare-view-pages").count()) !== 0) fail("side by side is offered on a phone");
-  // The author is selected at first and changed text only: on a phone it opens on the text alone.
+  // The article is first, whatever came into the changeset first. The author changed text only: on a phone it opens on the text alone.
+  const picks = await reviewPanel(b.page);
+  const firstPick = picks.getByTestId("compare-entry-pick").first();
+  if (!/compared/.test(await firstPick.innerText()) || (await firstPick.getAttribute("aria-current")) !== "true") fail(`the review doesn't begin with the article: ${await firstPick.innerText()}`);
+  await picks.getByTestId("compare-entry-pick").filter({ hasText: "Hedda Compare" }).click();
+  await picks.waitFor({ state: "hidden", timeout: 5_000 }).catch(() => fail("picking the author doesn't close the panel over the page"));
   await until("a text-only entry didn't open on the text on a phone", async () => (await b.page.locator(".review-workspace").getAttribute("data-view")) === "text");
-  if ((await b.page.getByTestId("compare-diff").count()) !== 1 || (await b.page.getByTestId("compare-frame-after").count()) !== 0) fail("the phone's text view isn't the text alone");
+  if ((await b.page.getByTestId("compare-diff").count()) !== 1 || (await b.page.getByTestId("compare-frame-after").isVisible())) fail("the phone's text view isn't the text alone");
   await b.page.getByTestId("compare-side-after").click();
   await until("After didn't show the frame on a phone", async () => (await b.page.locator(".review-workspace").getAttribute("data-view")) === "page");
   await frameOf(b.page, "after").and(b.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail("the phone's After frame didn't load"));
