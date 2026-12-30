@@ -31,11 +31,11 @@ export function changeTargets(entry: string | null, current: EntryChange | null)
  * The outlines: the selected entry's changed fields, and its changed blocks inside the rich-text fields, labelled with its
  * type and the title it has on that side. Null for none.
  */
-export function useOutlines({ on, row, diff, changes, current, titleBefore }: { on: boolean; row: Pick<ReviewRow, "id" | "name" | "typeName"> | null; diff: EntryDiff | undefined; changes: readonly EntryChange[]; current: string | null; titleBefore: string | null }): Record<CompareSide, OutlineSet> | null {
+export function useOutlines({ on, row, isNew, diff, changes, current, titleBefore }: { on: boolean; row: Pick<ReviewRow, "id" | "name" | "typeName"> | null; /** The whole page is new. */ isNew: boolean; diff: EntryDiff | undefined; changes: readonly EntryChange[]; current: string | null; titleBefore: string | null }): Record<CompareSide, OutlineSet> | null {
   const { t } = useI18n();
   return useMemo(() => {
     if (!on || row === null) return null;
-    if (diff?.created) {
+    if (diff !== undefined && isNew) {
       // Everything on a new page is new, which its label says once: only the change the person is on is outlined.
       const at = changes.find((c) => c.key === current)?.path;
       const label = t("compare.outline.new", { type: row.typeName, title: row.name });
@@ -61,5 +61,5 @@ export function useOutlines({ on, row, diff, changes, current, titleBefore }: { 
       before: { entries: [side(blocks.before, blocks.beforeComponents, blocks.currentBefore, blocks.currentComponentBefore)], style: "dashed", labels: { [row.id]: titleBefore ? `${row.typeName}: ${titleBefore}` : row.typeName } },
       after: { entries: [side(blocks.after, blocks.afterComponents, blocks.currentAfter, blocks.currentComponentAfter)], style: "solid", labels: { [row.id]: `${row.typeName}: ${row.name}` } },
     };
-  }, [on, row, diff, changes, current, titleBefore, t]);
+  }, [on, row, isNew, diff, changes, current, titleBefore, t]);
 }

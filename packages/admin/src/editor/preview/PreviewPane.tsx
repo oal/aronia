@@ -90,21 +90,17 @@ export interface PreviewPaneProps {
   view?: RefObject<ViewMenuProps | null> | null;
   /** Opens the entry's fields, offered where there is no page to show; left out where they aren't a press away. */
   onFields?: (() => void) | undefined;
-  /** While the page has no address: the fields the core says it still needs for one, and the way to a field. */
-  needs?: readonly AddressField[] | undefined;
-  onNeed?: ((path: string) => void) | undefined;
+  /** While the page has no address: the names of the fields the core says it still needs for one, and where the editor draws them. */
+  needs?: readonly string[] | undefined;
+  onNeeds?: ((place: HTMLElement | null) => void) | undefined;
+  /** Those fields can only be read here. */
+  needsRead?: boolean | undefined;
 }
 
 /** Where the frame is when it shows no entry's page, and what goes back to the page it was opened at. */
 export interface Away {
   path: string;
   back: () => void;
-}
-
-/** A field a page's address is built from. */
-export interface AddressField {
-  path: string;
-  label: string;
 }
 
 /** A page that uses an entry without a page of its own, to preview it there. */
@@ -144,8 +140,8 @@ export function usePreviewPages(target: EditorTarget, usesLocale: string | null,
   return { uses, pages };
 }
 
-export function PreviewPane({ channel, template, site, target, usesLocale = null, model, routed, url, title, onFocus, onFollow, onAway, onPage, fields = null, onEdit, onPageLoad, onRegion, onShown, pointValues, visible = true, viewSlot = null, view = null, onFields, needs = [], onNeed }: PreviewPaneProps) {
-  const { t } = useI18n();
+export function PreviewPane({ channel, template, site, target, usesLocale = null, model, routed, url, title, onFocus, onFollow, onAway, onPage, fields = null, onEdit, onPageLoad, onRegion, onShown, pointValues, visible = true, viewSlot = null, view = null, onFields, needs = [], onNeeds, needsRead = false }: PreviewPaneProps) {
+  const { t, list } = useI18n();
   const { api } = useApp();
   const { sites } = useSite();
   const changeset = target.changeset;
@@ -262,18 +258,10 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
     body = (
       <div className="preview-state" data-testid="preview-no-address">
         <EmptyState icon="preview" title={t(changeset === null ? "preview.noAddress.title" : "preview.noAddress.changeset.title")}>
-          {needs.length > 0 && onNeed ? (
+          {needs.length > 0 ? (
             <>
-              <p>{t("preview.noAddress.needs")}</p>
-              <ul className="preview-needs" data-testid="preview-needs">
-                {needs.map((field) => (
-                  <li key={field.path}>
-                    <Button variant="primary" onPress={() => onNeed(field.path)}>
-                      {field.label}
-                    </Button>
-                  </li>
-                ))}
-              </ul>
+              <p>{t(needsRead ? "preview.noAddress.needsRead" : "preview.noAddress.needs", { fields: list(needs.map((field) => t("problem.field.name", { field }))) })}</p>
+              <div className="preview-needs-place" ref={onNeeds} />
             </>
           ) : (
             <p>{t(changeset === null ? "preview.noAddress.text" : "preview.noAddress.changeset.text")}</p>

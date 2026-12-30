@@ -10,7 +10,7 @@ import { readRecent, rememberRecent } from "../src/model/recent.js";
 import { NewEntryDialog } from "../src/pages/content/NewEntry.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
 import { FakeAdmin, servicesFor, testQueryClient } from "../testing/fakeHost.js";
-import { ADMIN_CLIENT, accessOf, axeViolations, fakeHost, renderAt, type Call, type Json } from "./harness.js";
+import { ADMIN_CLIENT, accessOf, axeViolations, fakeHost, openDrawer, renderAt, type Call, type Json } from "./harness.js";
 
 const BASE = "/api/authoring/v1";
 const SENT = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e10";
@@ -18,6 +18,8 @@ const OTHER = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e11";
 const INSIDE = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01";
 const OUTSIDE = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e02";
 const COPY = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e03";
+/** A changeset this person can't read. */
+const GONE = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e12";
 const NAMES: { [id: string]: string } = { [INSIDE]: "Opening hours", [OUTSIDE]: "Careers", [COPY]: "A copy" };
 const KEY = "aronia:working-in";
 const operations = ["access.mine", "entries.find", "entries.get", "entries.update", "entries.create", "entries.duplicate", "drafts.lease", "drafts.list", "schema.get", "sites.list", "changesets.get", "changesets.list", "changesets.create", "changesets.addEntry", "changesets.requestReview"];
@@ -39,11 +41,13 @@ interface Options {
   closed?: boolean;
   /** What the request records about the page without a draft of it. */
   change?: string;
+  /** Something in it stops the request. */
+  problems?: boolean;
   /** The languages the page has drafts in there. */
   drafts?: (string | null)[];
 }
 
-function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, onlyShared = false, closed = false, change, drafts = change ? [] : [null] }: Options = {}) {
+function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, onlyShared = false, closed = false, problems = false, change, drafts = change ? [] : [null] }: Options = {}) {
   const now = { fails: false, hangs: false, state, returned, entries: onlyShared ? [] : [INSIDE], asked: state !== "open" || returned, moved, onlyShared, live };
   const me: Json = { kind: "user", id: "ola@example.com", client: ADMIN_CLIENT, name: "Ola Nordmann" };
   const kari: Json = { kind: "user", id: "kari@example.com", client: ADMIN_CLIENT, name: "Kari Nordmann" };
@@ -82,11 +86,22 @@ function host({ state = "in_review", returned = false, live = true, may = operat
     if (path === "/access") return { status: 200, body: accessOf({ operations: may, approve: false, publishDirectly: false }) };
     if (path === "/schema") return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
     if (path === `/changesets/${OTHER}`) return { status: 200, body: other() };
+    if (path === `/changesets/${GONE}`) return missing("changeset");
     if (path.startsWith(`/changesets/${SENT}`) && closed) return missing("changeset");
     if (path === `/changesets/${SENT}/request-review`) {
       Object.assign(now, { state: "in_review", returned: false, asked: true });
       return { status: 200, body: view() };
     }
+    if (path === `/changesets/${SENT}/validate`) return { status: 200, body: { valid: !problems, conflicts: 0, problem: null, entries: [], problems: problems ? [{ entry: INSIDE, title: "Opening hours", locale: null, problem: { status: 422, code: "validation", reason: "validationFailed", title: "It has problems.", detail: "Fix them.", errors: [{ pointer: "/fields/heading", code: "required", message: "The heading is required.", entry: INSIDE, locale: null }] } }] : [], warnings: [] } };
+    const removed = new RegExp(`^/changesets/${SENT}/entries/([^/]+)/remove$`).exec(path)?.[1];
+    if (removed !== undefined) {
+      if (call.path.includes("dryRun=true")) return { status: 200, body: view(), headers: { "aronia-confirm-token": "remove" } };
+      now.entries = now.entries.filter((e) => e !== removed);
+      texts.set(`${removed}|null`, texts.get(`${removed}|${SENT}`) ?? NAMES[removed]!);
+      Object.assign(now, { moved: false, onlyShared: true });
+      return { status: 200, body: view() };
+    }
+    if (path === `/changesets/${SENT}/abandon`) return { status: 200, body: view(), headers: { "aronia-confirm-token": "abandon" } };
     if (path === `/changesets/${SENT}` && now.fails) return { status: 503, body: { status: 503, code: "unavailable", title: "The host is busy.", detail: "Try again." } };
     if (path === "/changesets") {
       const asked = url.searchParams.get("state");
@@ -106,6 +121,10 @@ function host({ state = "in_review", returned = false, live = true, may = operat
     if (rest === "drafts") {
       const open = now.entries.includes(id) && now.state !== "published";
       return { status: 200, body: { entry: id, items: [...(id === INSIDE && (now.moved || now.onlyShared) ? [{ changeset: null, locale: null, revision: 3, changedFields: now.moved ? [] : ["heading"], conflicts: 0, updatedBy: me, updatedAt: "2026-12-01T09:00:00Z" }] : []), ...(open ? drafts.map((locale) => ({ changeset: { id: SENT, title: "Summer news", kind: "standard", state: now.state, owner: me }, locale, revision: 2, changedFields: ["heading"], conflicts: 0, updatedBy: me, updatedAt: "2026-12-01T09:00:00Z" })) : [])] } };
+    }
+    if (rest === "versions") {
+      const version = (n: number, note: string | null, changeset: string | null): Json => ({ id: `v${n}`, number: null, kind: "checkpoint", reason: "discard", locale: null, createdAt: "2026-12-01T09:00:00Z", actor: me, note, changeset, changedFields: ["heading"], parent: null, schemaHash: "h", status: null, live: false });
+      return { status: 200, body: { items: [version(1, `Moved into the changeset ${SENT}`, null), version(2, `Moved out of the changeset ${GONE}`, null), version(3, "Before the summer", SENT)], next: null } };
     }
     if (rest === "leases") return { status: 200, body: { entry: id, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
     if (rest !== "") return undefined;
@@ -181,30 +200,89 @@ describe("asking for approval of the changeset one works in", () => {
     fireEvent.click(await screen.findByTestId("request-review-confirm"));
   };
 
-  it("goes back to the shared draft, where the page says that its changes wait, with the way in", async () => {
-    const { fake } = host({ state: "open" });
+  it.each([true, false])("stays on the page, which says that it waits (on the site: %s)", async (live) => {
+    const { fake } = host({ state: "open", live });
     const { router } = renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
     await heading();
     await ask();
-    const note = await screen.findByTestId("sent-note");
-    expect(note.textContent).toContain("Your changes to Opening hours are waiting for approval.");
-    expect(layerOf(router)).toBeUndefined();
-    expect(sessionStorage.getItem(KEY)).toBeNull();
-    await waitFor(() => expect(screen.queryByTestId("working-left")).toBeNull());
-    expect(within(note).getByRole("link", { name: "Summer news" }).getAttribute("href")).toContain(`/changesets/${SENT}`);
-    fireEvent.click(within(note).getByTestId("sent-go-on"));
-    await screen.findByTestId("approval-note");
+    const note = await screen.findByTestId("approval-note");
+    expect(note.textContent).toContain("An editor decides whether it goes on the site.");
+    expect(within(note).getByRole("link", { name: "See what was sent" }).getAttribute("href")).toContain(`/changesets/${SENT}`);
+    expect(router.state.location.pathname).toContain(INSIDE);
     expect(layerOf(router)).toBe(SENT);
+    expect(await axeViolations()).toEqual([]);
   });
 
-  it("shows the changeset for a page that was never on the site", async () => {
-    const { fake } = host({ state: "open", live: false });
-    const { router } = renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
+  it("shows what stops it before anybody is asked, with a link to the field", async () => {
+    const { fake } = host({ state: "open", may: [...operations, "changesets.validate"], problems: true });
+    renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
     await heading();
-    await ask();
-    await waitFor(() => expect(router.state.location.pathname).toContain(`/changesets/${SENT}`));
-    expect((await screen.findByTestId("working-left")).textContent).toContain("Summer news is waiting for approval.");
-    expect(sessionStorage.getItem(KEY)).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /^Ask for approval/ }));
+    const stopped = await screen.findByTestId("request-review-stopped");
+    expect((screen.getByTestId("request-review-confirm") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(stopped).getAllByRole("link")[0]!);
+    await waitFor(() => expect(screen.queryByTestId("request-review-stopped")).toBeNull());
+    expect(fake.calls.some((c) => c.path.endsWith("/request-review"))).toBe(false);
+  });
+});
+
+describe("taking back what was asked", () => {
+  const may = [...operations, "changesets.removeEntry", "changesets.abandon"];
+
+  it("puts the page back in the shared draft and abandons the empty request", async () => {
+    const { fake, now } = host({ may, moved: true, live: false });
+    const { router } = renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=browse`, fake);
+    fireEvent.click(await screen.findByTestId("approval-take-back"));
+    const dialog = await screen.findByTestId("take-back");
+    const confirm = within(dialog).getByTestId<HTMLButtonElement>("take-back-confirm");
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(layerOf(router)).toBeUndefined());
+    expect((await screen.findByTestId("toast")).textContent).toContain("Opening hours is back in the shared draft.");
+    expect((await heading()).value).toBe("Opening hours");
+    const done = fake.calls.filter((c) => c.method === "POST" && !c.path.includes("dryRun") && c.path.includes(SENT));
+    expect(done.map((c) => [c.path.split(SENT)[1], c.confirmToken])).toEqual([[`/entries/${INSIDE}/remove`, "remove"], ["/abandon", "abandon"]]);
+    expect(done[0]!.body).toEqual({ move: true, baseRevision: 2 });
+    expect(now.entries).toEqual([]);
+    await waitFor(() => expect(screen.queryByTestId("approval-note")).toBeNull());
+    expect(readRecent("ola@example.com").map((r) => r.changeset)).toEqual([null]);
+  });
+
+  it("leaves the others in the request unless they are ticked", async () => {
+    const { fake, now } = host({ may, moved: true, live: false });
+    now.entries.push(OUTSIDE);
+    renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=browse`, fake);
+    fireEvent.click(await screen.findByTestId("approval-take-back"));
+    const dialog = await screen.findByTestId("take-back");
+    expect((await within(dialog).findByRole<HTMLInputElement>("checkbox", { name: "Careers" })).checked).toBe(false);
+    const confirm = within(dialog).getByTestId<HTMLButtonElement>("take-back-confirm");
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    fireEvent.click(confirm);
+    await waitFor(() => expect(now.entries).toEqual([OUTSIDE]));
+    expect(fake.calls.some((c) => c.path.endsWith("/abandon"))).toBe(false);
+  });
+
+  it("isn't offered to who may not, or once it is approved", async () => {
+    renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=browse`, host().fake);
+    await screen.findByTestId("approval-note");
+    expect(screen.queryByTestId("approval-take-back")).toBeNull();
+  });
+});
+
+describe("the history of a page that was in a changeset", () => {
+  it("names the changesets by their titles, linked where the person may read them", async () => {
+    renderAt(`/admin/entries/${OUTSIDE}?mode=edit`, host({ may: [...operations, "entries.versions", "entries.events"] }).fake);
+    await heading();
+    await openDrawer("history");
+    const list = await screen.findByTestId("history-versions");
+    await waitFor(() => expect(within(list).getAllByRole("link", { name: "Summer news" })).toHaveLength(2));
+    const rows = within(list).getAllByRole("listitem").map((li) => li.textContent);
+    expect(rows[0]).toContain("Moved into Summer news");
+    expect(rows[1]).toContain("Moved out of a changeset");
+    expect(rows[2]).toContain("in Summer news");
+    expect(rows[2]).toContain("Before the summer");
+    expect(list.textContent).not.toMatch(/[0-9a-f]{8}-/);
   });
 });
 
@@ -435,6 +513,7 @@ describe("a page that only the request has", () => {
     await heading();
     fireEvent.click(await screen.findByRole("button", { name: /^Ask for approval/ }));
     fireEvent.click(await screen.findByTestId("request-review-confirm"));
+    fireEvent.click(within(await screen.findByTestId("approval-note")).getByRole("link", { name: "See what was sent" }));
     await waitFor(() => expect(router.state.location.pathname).toContain(`/changesets/${SENT}`));
     router.history.back();
     await screen.findByTestId("approval-note");

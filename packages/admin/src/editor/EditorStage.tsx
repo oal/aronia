@@ -16,7 +16,7 @@ import { ModeControl, ModeToggle } from "./EditorBar.js";
 import { DRAWER_TABS, useDrawer, type DrawerState } from "./EditorDrawer.js";
 import { PreviewChannel, type FocusRequest, type PageEdit, type PageFields, type RegionUpdate } from "./preview/link.js";
 import { tabIds } from "./preview/layout.js";
-import { PreviewPane, type AddressField, type Away } from "./preview/PreviewPane.js";
+import { PreviewPane, type Away } from "./preview/PreviewPane.js";
 import { TextToolsSlot } from "./richtext/toolsSlot.js";
 import type { ViewMenuProps } from "./preview/ViewMenu.js";
 import type { EditorMode } from "./search.js";
@@ -66,9 +66,10 @@ export interface PaneSpec {
   onShown: (walked: boolean) => void;
   /** The form's values, for what the person points at for the assistant when it is this entry (M22-C). */
   pointValues: (entry: string, locale: string | null) => PointedSession | null;
-  /** The fields the page still needs for an address, and the way to one. */
-  needs: readonly AddressField[];
-  onNeed: (path: string) => void;
+  /** The names of the fields the page still needs for an address, where the editor draws them, and whether they can only be read. */
+  needs: readonly string[];
+  onNeeds: (place: HTMLElement | null) => void;
+  needsRead: boolean;
 }
 
 function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
@@ -93,7 +94,8 @@ function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
     a.onShown === b.onShown &&
     a.pointValues === b.pointValues &&
     a.needs === b.needs &&
-    a.onNeed === b.onNeed
+    a.onNeeds === b.onNeeds &&
+    a.needsRead === b.needsRead
   );
 }
 
@@ -310,7 +312,8 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
                     view={view}
                     onFields={() => openTab("fields")}
                     needs={pane.needs}
-                    onNeed={pane.onNeed}
+                    onNeeds={pane.onNeeds}
+                    needsRead={pane.needsRead}
                   />
                 ) : null}
               </div>

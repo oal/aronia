@@ -85,6 +85,8 @@ export interface FormContextValue {
    * patch left it showing another value (a held change discarded, a conflict's other side taken).
    */
   syncPage?: (path: string, value: string) => void;
+  /** Goes to a field of the form, wherever it is drawn. */
+  goTo?: (path: string) => void;
   /** The field the page in the pane is editing in place (M17-C), its row marked; null for none. */
   onPage?: string | null;
   /** Changes the core refused at a path, held with their values (shown on the field with Try again and Discard). */

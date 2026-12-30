@@ -424,7 +424,8 @@ describe("the changeset review page", () => {
   it("hides Approve and Send back from someone access.mine says can't approve, and says why", async () => {
     const fake = host({ access: { approve: false, operations: ["changesets.get", "changesets.list"] } });
     renderAt(`/admin/changesets/${ID}`, fake);
-    expect(await screen.findByText(/needs a permission you don't have/)).toBeTruthy();
+    expect(await screen.findByText(/waits for an editor to approve it. You can look through what was sent/)).toBeTruthy();
+    expect(screen.queryByText(/permission/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Send back…" })).toBeNull();
     // The diff still shows.
