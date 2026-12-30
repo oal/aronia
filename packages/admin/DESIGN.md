@@ -434,11 +434,11 @@ by the text, `spark` among them.
 ### A list's filters (`ListPanel`)
 In the Site tab under Find, in the place of the pages: the way back to them in `--accent`, the list's name (`--text-lg`), then its filters 16 px apart with their labels above, the search first.
 
-- **The main filter** (`PanelChoice`) has every choice in sight as 36 px rows (44 px under a finger). The chosen one is on `--accent-soft`, 600, with a check mark: the full
-  `--accent-solid` is for what is on the stage. The other filters are selects and check boxes as wide as the panel.
+- **The main filter** (`PanelChoice`) has every choice in sight as 36 px rows (44 px under a finger). A known count follows in `--text-3`. The chosen one is on `--accent-soft`, 600, with a check mark: the full
+  `--accent-solid` is for what is on the stage. The others are as wide as the panel.
 - **Right under the name** is how many the list shows, a live region, then how many filters are set (600) with Clear filters. They are never below the filters, where a low window hides them.
-- **Over the page**, the search is the first control and has the focus, the way back to the pages comes last, and Show the list sticks to the panel's foot. On the stage, a secondary **Search and filter** button with the number set shows whenever the panel doesn't have them.
-- **Nothing matches** (`NothingMatches`) has Clear filters, and Find “…” everywhere when an entry list has a search.
+- **Over the page**, the search is the first control and has the focus, the way back to the pages comes last, and Show the list sticks to the panel's foot. On the stage, a secondary **Search and filter** button (**Filters** without a search) has the number set while the panel doesn't show them.
+- **Nothing matches** (`NothingMatches`) has Clear filters, and Find “…” everywhere for a searched entry list.
 
 ### The asset library and its picker
 - **Cards** (`.asset-card`) are 196 px or wider, two in a row on a phone: a 4:3 thumbnail, name, facts, status.
@@ -446,8 +446,8 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   **Use picture**, the one filled button. While the field can't be written the bar says why, and it is off. A chosen card has a 2 px `--accent` line and its text on `--accent-soft`.
 
 ### A document (`DocumentPage`)
-- People and the person's settings: the section's tabs (`DocumentSection`), then one `h1` with its state as a badge beside it, a lede in
-  `--text-2`, and the parts as cards (`DocumentPart`, an `h2` in each) or a table card, `--space-5` apart. A name that leads to its page is a link in `--accent`, underlined. Tabs and page are at most `--document-width` (960 px).
+- People, Statistics, System, the person's settings and the schema plan: the section's tabs (`DocumentSection`), then one `h1` with its state as a badge beside it, a lede in
+  `--text-2`, and the parts as cards (`DocumentPart`, an `h2` in each, with its state and its own buttons on that row) or a table card, never a card in a card, `--space-5` apart. A name that leads to its page is a link in `--accent`, underlined. Tabs and page are at most `--document-width` (960 px).
 - The main action is a `BarAction` in the bar. Buttons on the page are secondary, and danger ones come last.
 - `Read` shows what loads, failed or is there; `EmptyDocument` and `NoAccess` say why there is nothing, in a card with an icon.
 
@@ -523,7 +523,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 - **The System section's dialogs** (`SystemDialog` in `pages/system/Webhooks.tsx`): the People dialogs' frame; a
   destructive one (a job that removes data, Skip, Forget) is an alert dialog with a danger action. Wide (`.modal-wide`)
   for the webhook form and a job with input. A JSON editor is the plain textarea in `--font-mono`, its refusal under it
-  as any field's; a schema or a receiver's answer in `.json-block`.
+  as any field's.
 - **The event picker** (`.event-picker`): one fieldset; each group (`.event-group`, a hairline box) titled in `--text-2`
   600, its prefix's `*` pattern first, then the types in a grid of columns at least 16 rem, each with its name after it.
 - **A choice of how something reaches a person** (`DeliveryChoice`): compact radio cards (`.radio-card.radio-compact`)
@@ -584,7 +584,7 @@ One document straight from the model (`editor/write/WriteDocument.tsx`): it read
 - **The `/` and `@` menus** (`.slash-menu`, every layout): one listbox at the caret, `min(340px, 100vw - 16px)` wide and
   at most 380 px high, the popover's surface, shadow and radius; groups with a small heading ("In the text", "Elsewhere
   in this article"; for `@`, "Entries"), each item an icon in a 28 px tile, its name and, quieter, its shortcut or where
-  it lands (for an entry, its type and address on the line under the title, wrapping anywhere); the active one on
+  it lands (for an entry, its type and address); the active one on
   `--accent-soft`. A shared-draft-only entry carries the "Shared draft only" chip and why it is added on choosing. A failed search or refused add is in `--danger`. z-index 60, over a chip's popover.
 - **The link picker** (`.link-picker-place`, every layout): the popover's surface, border, radius and shadow, 400 px, under the chosen
   words or over them where there is no room. Its heading (`--text-md`) names the words, or where the link leads in bold.

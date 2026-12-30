@@ -25,7 +25,6 @@ import { Passkeys } from "./pages/Passkeys.js";
 import { readPeopleSearch, type PeopleSearch } from "./pages/peopleSearch.js";
 import { SchemaPlan } from "./pages/SchemaPlan.js";
 import { GeneralSettings, SettingsSection } from "./pages/Settings.js";
-import { SiteSettings } from "./pages/SiteSettings.js";
 import { Start } from "./pages/Start.js";
 
 const root = createRootRoute({ component: Shell, notFoundComponent: NotFound });
@@ -333,13 +332,14 @@ const schemaPlan = createRoute({
 });
 
 /** The System section loads when first opened (its own chunk). */
-const SystemLayout = lazyPage(() => import("./pages/system/System.js").then((m) => ({ default: m.SystemLayout })));
+const SystemSection = lazyPage(() => import("./pages/system/System.js").then((m) => ({ default: m.SystemSection })));
 const SystemIndex = lazyPage(() => import("./pages/system/System.js").then((m) => ({ default: m.SystemIndex })));
 const WebhooksPage = lazyPage(() => import("./pages/system/Webhooks.js").then((m) => ({ default: m.WebhooksPage })));
 const WebhookPage = lazyPage(() => import("./pages/system/Webhooks.js").then((m) => ({ default: m.WebhookPage })));
 const JobsPage = lazyPage(() => import("./pages/system/Jobs.js").then((m) => ({ default: m.JobsPage })));
 const JobPage = lazyPage(() => import("./pages/system/Jobs.js").then((m) => ({ default: m.JobPage })));
 const HandlersPage = lazyPage(() => import("./pages/system/Handlers.js").then((m) => ({ default: m.HandlersPage })));
+const SiteSettings = lazyPage(() => import("./pages/SiteSettings.js").then((m) => ({ default: m.SiteSettings })));
 
 const system = createRoute({
   getParentRoute: () => root,
@@ -347,7 +347,7 @@ const system = createRoute({
   component: function SystemRoute() {
     return (
       <Suspense fallback={<EditorLoading />}>
-        <SystemLayout />
+        <SystemSection />
       </Suspense>
     );
   },
@@ -400,6 +400,9 @@ const job = createRoute({
 
 const handlers = createRoute({ getParentRoute: () => system, path: "/handlers", component: () => <Suspense fallback={<EditorLoading />}><HandlersPage /></Suspense> });
 
+/** The sites as the host has them, for everybody: it asks for no permission. */
+const systemSites = createRoute({ getParentRoute: () => system, path: "/sites", component: () => <Suspense fallback={<EditorLoading />}><SiteSettings /></Suspense> });
+
 const settings = createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsSection });
 
 const general = createRoute({ getParentRoute: () => settings, path: "/", component: GeneralSettings });
@@ -408,9 +411,16 @@ const passkeys = createRoute({ getParentRoute: () => settings, path: "/passkeys"
 
 const connections = createRoute({ getParentRoute: () => settings, path: "/connections", component: Connections });
 
-const siteSettings = createRoute({ getParentRoute: () => settings, path: "/sites", component: SiteSettings });
+/** Where the sites were before they were in System (links are out there). */
+const siteSettings = createRoute({
+  getParentRoute: () => settings,
+  path: "/sites",
+  beforeLoad: () => {
+    throw redirect({ to: "/system/sites", replace: true });
+  },
+});
 
-const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people.addChildren([peopleList, peopleConnections, person]), system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people.addChildren([peopleList, peopleConnections, person]), system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers, systemSites]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {

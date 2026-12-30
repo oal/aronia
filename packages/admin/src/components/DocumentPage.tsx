@@ -131,26 +131,50 @@ function useFocusKept(page: { readonly current: HTMLElement | null }, said: stri
   }, [page, said]);
 }
 
+export interface DocumentPartProps {
+  id: string;
+  title: ReactNode;
+  text?: ReactNode;
+  /** What the part's thing is now, beside its name (a Badge). */
+  mark?: ReactNode;
+  /** What can be done with this part alone, at the end of its heading's row. */
+  tools?: ReactNode;
+  /** Without a card around it: what it holds has one (a table). */
+  bare?: boolean;
+  children: ReactNode;
+}
+
 /** A part of a document in a card, under its own heading. */
-export function DocumentPart({ id, title, text, children }: { id: string; title: string; text?: ReactNode; children: ReactNode }) {
+export function DocumentPart({ id, title, text, mark, tools, bare = false, children }: DocumentPartProps) {
+  const heading = (
+    <h2 id={id} className="section-title">
+      {title}
+    </h2>
+  );
   return (
-    <section className="card document-part" aria-labelledby={id}>
-      <h2 id={id} className="section-title">
-        {title}
-      </h2>
+    <section className={bare ? "document-part" : "card document-part"} aria-labelledby={id}>
+      {mark || tools ? (
+        <div className="document-part-head">
+          {heading}
+          {mark}
+          {tools ? <div className="buttons">{tools}</div> : null}
+        </div>
+      ) : (
+        heading
+      )}
       {text ? <p className="section-text">{text}</p> : null}
       {children}
     </section>
   );
 }
 
-/** A page's main action in the bar; a phone's bar says `short`. */
-export function BarAction({ ref, icon, label, short, onPress, isDisabled, testId }: { ref?: Ref<HTMLButtonElement>; icon?: IconName; label: string; short?: string; onPress: () => void; isDisabled?: boolean; testId?: string }) {
+/** A page's main action in the bar; a phone's bar says `short`. `danger`: it takes something away. */
+export function BarAction({ ref, icon, label, short, danger = false, onPress, isDisabled, testId }: { ref?: Ref<HTMLButtonElement>; icon?: IconName; label: string; short?: string; danger?: boolean; onPress: () => void; isDisabled?: boolean; testId?: string }) {
   const { panel } = useContext(ShellContext);
   return (
     <Button
       ref={ref}
-      variant="primary"
+      variant={danger ? "danger" : "primary"}
       {...(icon ? { icon } : {})}
       isDisabled={isDisabled ?? false}
       onPress={() => {

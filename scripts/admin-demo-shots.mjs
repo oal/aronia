@@ -104,7 +104,7 @@ const shots = {
   "statistics-pages": {
     scene: "statistics-pages",
     alt: "Statistics › Pages: the site's pages by how much they are read, with their change and how often AI fetched them, and the first one's own numbers beside the list.",
-    pins: { period: "main button:has-text('28 days')", filters: '[role="group"][aria-label="Show"]', list: "main table >> nth=0", page: '[data-testid="stats-page-panel"]' },
+    pins: { period: "[data-testid='list-panel'] button:has-text('28 days')", filters: "[data-testid='list-panel'] [role='radiogroup']", list: "main table >> nth=0", page: '[data-testid="stats-page-panel"]' },
   },
   handlers: {
     scene: "handlers",

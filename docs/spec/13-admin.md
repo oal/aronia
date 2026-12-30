@@ -712,7 +712,7 @@ to an unknown id, shows the ordinary not-found page.
 - **New request…** makes one with a title and a description, and the tab works in it.
 
 **One page for one changeset**: `/admin/changesets/{id}` is [the review](#comparing-on-the-pages-m24), whatever its state. `/admin/schema/plans/{hash}` stays the approval page of
-a schema plan.
+a schema plan, a [document](#documents) under System with *Approve* in the bar.
 
 **The main action** goes by the state and the person, with at most one other action beside it. The rest are in the "…" menu.
 
@@ -809,7 +809,7 @@ A link's text can say anything, so whoever reviews or follows it is told where i
 
 ## Documents
 
-People and the person's own settings are plain documents on the stage, and each works the same way:
+People, Statistics, System, the person's own settings and a schema plan's approval page are plain documents on the stage, and each works the same way:
 
 - One heading, which names the page, and one width. A section with several pages has them as tabs over the heading; with one page there are none.
 - The bar's steps are the one way back, to a list as it was left. The bar has the page's main action, and no [switch](#where-edits-go): changes here are made at once. Quieter actions are on the page, what takes something away last, and it asks first.
@@ -892,32 +892,18 @@ then goes to the sign-in. *Roles from an identity provider* (`access.mine`'s `pr
 tokens. When they don't count in this session either (it was started with a passkey, say), a notice above the page says so on every page, and scrolls away with the page, with *Sign out to sign in
 again* (`signInAgain`; the refusal of `access.mine` itself when the person has nothing else); for a provider that doesn't give those roles here any more it says to ask for a role given here ([09](09-security.md#mapped-roles-and-connections)).
 
-*Sites*: `/admin/settings/sites` shows each served site from `sites.list`, read only: its id, its name (the model's
-label in the UI language), its locales (the default marked), how its addresses carry the locale, its origin, its
-aliases, where the admin previews it (`preview`, per locale with a host per locale, or "None: neither a preview URL nor
-an origin here" with a warning naming `Aronia:Sites:{site}:PreviewUrl`) and whether search engines may index it, headed
-by its name ([The admin follows the chosen site](#the-admin-follows-the-chosen-site)). A note says these come from the host's configuration in this environment, not from
-content ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)), and where (`Aronia:Sites:{site}`); a site
-without an origin gets a warning naming the key to set. A site with a host per locale shows each locale's origin and
-aliases instead (`sites.list`'s `origins` and `localeAliases`), and a warning for each locale without an origin, naming
-`Aronia:Sites:{site}:Locales:{locale}:Origin`. The slug field's prefix shows the host of the form's locale's origin.
-
 ## System
 
-A section of its own, not part of Settings (the person's own things and
-the sites as configured), shown when the actor holds any of `webhooks.manage`, `jobs.run` or `handlers.manage`, with a
-tab for each it holds. `/admin/system` goes to the first tab the actor holds; the panel's System entry
-shows with any of the three permissions, and a tab opened
-by hand without its permission says so. Every check is the core's: the forms send what the person wrote and show what
-the dry run answers.
+Shown when the actor holds any of `webhooks.manage`, `jobs.run` or `handlers.manage`, with a tab for each it holds, and Sites. `/admin/system` goes to the
+first of them. A page opened by hand without its permission says so. Every check is the core's: the forms send what the person wrote and show what the dry run
+answers. *New webhook…*, *Send test* and a job's *Run now* are in the bar.
 
 - **Webhooks** (`/admin/system/webhooks`, `/admin/system/webhooks/{id}`): the list, then a webhook's page (its facts,
   its filters, its documents and as whom they are read, its warnings, Edit…, Send test, Delete…, Enable again, and the
   newest 50 deliveries, each with Redeliver). The form (create and edit in one dialog) runs
-  `webhooks.create` or `webhooks.update` as a dry run 400 ms after each change and shows the core's refusals under the
+  `webhooks.create` or `webhooks.update` as a dry run after each change and shows the core's refusals under the
   field their pointer names (`/where`, `/select`, `/events`, `/url`, …), or as a notice when none does; a `where` that
-  isn't a JSON object, or a header line without `Name: value`, is said before asking. To place them, the core's
-  refusals of a delivery's `types`, `where` and `select` carry a pointer to the field. The
+  isn't a JSON object, or a header line without `Name: value`, is said before asking. The
   event picker groups `events.types` by first word (entries with `draft.*`, changesets, schema, people and access, the
   rest under Other), offers each prefix's `*` pattern beside the types, and keeps patterns it doesn't list (from the
   API) as checked boxes. Module event types from `events.types` appear under Other with their labels, and a stored
@@ -931,7 +917,7 @@ the dry run answers.
   can no longer read its documents shows the warning ([10](10-platform.md#documents-in-deliveries-m18-b)).
 - **Jobs** (`/admin/system/jobs`, `/admin/system/jobs/{name}`): the list (schedule or "When run", next run, the last
   run's state), and a job's page with its runs (state, trigger and who, input, result or error). "Run now" opens one dialog for every job: a job with an input schema gets a JSON editor
-  (prefilled `{}` when input is required) checked by `jobs.run`'s dry run as the person types, with the schema below
+  checked by `jobs.run`'s dry run as the person types, with the schema below
   it; a destructive job's dialog is an alert dialog saying it removes what can't be brought back, and sends
   `allowDestructive: true`. Restored mode and a host without the scheduler (`schedulerOn`, the worker role) are notices
   from `jobs.list`'s `restored` and `schedulerOn`.
@@ -943,8 +929,7 @@ the dry run answers.
   `clients.create` and `clients.rotateSecret` from a session need the step-up, returning to `/admin/settings/connections`;
   the admin makes neither today). The admin keeps what to run (job and input) in the tab's
   `sessionStorage` under a nonce, sends the person to the step-up page with `?resume=<nonce>` on the way back, and runs
-  it once, if the nonce is this tab's, the same person's and under 15 minutes old; the address loses the
-  nonce at once. Signing out forgets it.
+  it once, if the nonce is this tab's, the same person's and under 15 minutes old. Signing out forgets it.
 - **Event handlers** (`/admin/system/handlers`): a card per handler (declared or not) with its state (up to date,
   catching up, waiting on a failing event or for another operation, no longer declared), events, kinds, lag and oldest pending event, what it does on
   failure, the event it waits on with its error and next attempt (a wait for another operation, the failure's `reason`, is
@@ -952,6 +937,15 @@ the dry run answers.
   `state: parked`) each with Replay, and Replay all. Skip… runs `handlers.skip` as a dry run first, shows the event it
   moves past from the dry run's answer, and skips with that confirm token; Forget… (only for a handler no longer
   declared) runs `handlers.forget`.
+- **Sites** (`/admin/system/sites`; `/admin/settings/sites` leads there) asks for no permission. It shows each served site from `sites.list`, read only: its id, its name (the model's
+  label in the UI language), its locales (the default marked), how its addresses carry the locale, its origin, its
+  aliases, where the admin previews it (`preview`, per locale with a host per locale, or "None: neither a preview URL nor
+  an origin here" with a warning naming `Aronia:Sites:{site}:PreviewUrl`) and whether search engines may index it, headed
+  by its name ([The admin follows the chosen site](#the-admin-follows-the-chosen-site)). A note says these come from the host's configuration in this environment, not from
+  content ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)), and where (`Aronia:Sites:{site}`); a site
+  without an origin gets a warning naming the key to set. A site with a host per locale shows each locale's origin and
+  aliases instead (`sites.list`'s `origins` and `localeAliases`), and a warning for each locale without an origin, naming
+  `Aronia:Sites:{site}:Locales:{locale}:Origin`. The slug field's prefix shows the host of the form's locale's origin.
 
 ## Statistics
 
@@ -977,7 +971,7 @@ operations. Each word and state is in the [plan](../plans/statistics.md#12-the-a
 - **It holds no rule.** Which findings there are, their minimums and order, what a bot is and who sees what come from the core. Terms and addresses are typed by
   strangers: they are shown as text, and wrap wherever they are long.
 
-The filter, sorting, period and opened page are in the address.
+The filters, period and sorting are in the panel, and with the opened page in the address. To do is always about the last 28 days, so it has none.
 
 ## Permissions in the admin
 

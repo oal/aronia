@@ -1,4 +1,4 @@
-// Covers: ToDo.tsx, Pages.tsx, Lists.tsx, Finding.tsx, parts.tsx, actions.tsx
+// Covers: StatisticsPage.tsx, ToDo.tsx, Pages.tsx, Lists.tsx, Finding.tsx, parts.tsx, actions.tsx
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { statisticsHost } from "../../../testing/statisticsFixtures.js";
 import { ids } from "../../../testing/fixtures.js";

@@ -347,7 +347,9 @@ export const en = {
   "diff.unchangedRows": { one: "{count} unchanged row", other: "{count} unchanged rows" },
 
   // The schema plan page
-  "plan.title": "Schema plan",
+  "plan.title": "Changes to the content model",
+  "plan.lede": "A new version of the site changes how its content is stored. Read what each step does before you approve it.",
+  "plan.approveShort": "Approve",
   "plan.hashes": "Plan {hash} to {to}",
   "plan.hashesFrom": "Plan {hash} from {from} to {to}",
   "plan.upToDate": "The schema is up to date. Nothing to approve.",
@@ -374,7 +376,6 @@ export const en = {
   "settings.language.browserNow": "Follows your browser (now {language})",
   "settings.language.noUser": "You're signed in without a personal user account, so language preferences can't be saved. The admin uses your browser's language.",
   "settings.language.saved": "Saved",
-  "settings.tab.sites": "Sites",
   "settings.sites.fromConfiguration":
     "Public site addresses come from this environment's host configuration rather than the database, so restoring a database copy won't overwrite another environment's URLs. Update them under Aronia:Sites (Origin, Aliases, and Indexable) and restart the host.",
   "settings.sites.id": "Id",
@@ -1956,15 +1957,16 @@ export const en = {
   "diff.file.fingerprint": "Fingerprint",
   // The System section (M18-C)
   "nav.system": "System",
-  "system.lede": "Webhooks, jobs and event handlers: how this site reaches other systems and the work it does in the background.",
   "system.sections": "System sections",
   "system.tab.webhooks": "Webhooks",
   "system.tab.jobs": "Jobs",
   "system.tab.handlers": "Event handlers",
+  "system.tab.sites": "Sites",
   "system.noAccess": "You can't manage webhooks, jobs or event handlers here.",
   "system.noTabAccess": "You don't have access to this part of System.",
   "system.syntax.json": "This isn't valid JSON yet.",
   "webhooks.lede": "A webhook sends events to another system's address as they happen, signed with its secret.",
+  "webhooks.one": "Webhook",
   "webhooks.new": "New webhook",
   "webhooks.newTitle": "New webhook",
   "webhooks.editTitle": "Edit {name}",

@@ -8,12 +8,12 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringInput, AuthoringResult } from "@aronia-cms/client/authoring";
 import { useAccess, useApp } from "../../app.js";
-import { useBreadcrumbs } from "../../components/frame.js";
+import { BarAction, DocumentPage, DocumentPart, EmptyDocument, Read } from "../../components/DocumentPage.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
-import { Badge, Button, CheckboxField, ConfirmDialog, EmptyState, Notice, RelativeTime, TextAreaField, TextInputField, type Tone } from "../../components/ui.js";
-import { useDocumentTitle, useI18n, type I18n } from "../../i18n/i18n.js";
+import { Badge, Button, CheckboxField, ConfirmDialog, Notice, RelativeTime, TextAreaField, TextInputField, type Tone } from "../../components/ui.js";
+import { useI18n, type I18n } from "../../i18n/i18n.js";
 import { actorName } from "../../model/review.js";
-import { NoTabAccess } from "./System.js";
+import { NoTabAccess, useSystemTrail } from "./System.js";
 
 export type Webhook = AuthoringResult<"webhooks.list">["items"][number];
 export type Delivery = AuthoringResult<"webhooks.deliveries">["items"][number];
@@ -56,81 +56,75 @@ export function WebhooksPage() {
   const { t } = i18n;
   const { api } = useApp();
   const access = useAccess();
-  useDocumentTitle(t("system.tab.webhooks"));
+  const trail = useSystemTrail("webhooks");
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<{ id: string; name: string; secret: string } | null>(null);
   const navigate = useNavigate();
   const list = useQuery({ queryKey: ["webhooks"], queryFn: () => api.call("webhooks.list"), retry: false });
-  if (access.data !== undefined && !access.data.permissions.includes("webhooks.manage")) return <NoTabAccess />;
+  if (access.data !== undefined && !access.data.permissions.includes("webhooks.manage")) return <NoTabAccess page="webhooks" />;
   return (
-    <section className="system-tab" aria-labelledby="webhooks-heading">
-      <div className="section-head-row">
-        <h2 id="webhooks-heading" className="section-title">
-          {t("system.tab.webhooks")}
-        </h2>
-        <Button variant="primary" icon="plus" onPress={() => setCreating(true)} data-testid="webhook-new">
-          {t("webhooks.new")}
-        </Button>
-      </div>
-      <p className="section-text">{t("webhooks.lede")}</p>
-      {list.isPending ? (
-        <Loading label={t("common.loading")} />
-      ) : list.isError ? (
-        <ProblemNotice error={list.error} />
-      ) : list.data.items.length === 0 ? (
-        <div className="card">
-          <EmptyState icon="link" title={t("webhooks.empty")}>
-            {t("webhooks.emptyText")}
-          </EmptyState>
-        </div>
-      ) : (
-        <div className="table-card">
-          <table className="list system-table" data-testid="webhook-list">
-            <caption className="visually-hidden">{t("webhooks.caption")}</caption>
-            <thead>
-              <tr>
-                <th scope="col">{t("webhooks.col.name")}</th>
-                <th scope="col">{t("webhooks.col.url")}</th>
-                <th scope="col">{t("webhooks.col.events")}</th>
-                <th scope="col">{t("webhooks.col.state")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.data.items.map((webhook) => {
-                const state = webhookState(webhook, i18n);
-                return (
-                  <tr key={webhook.id} data-webhook={webhook.name}>
-                    <th scope="row">
-                      <Link to="/system/webhooks/$id" params={{ id: webhook.id }} className="cell-title">
-                        {webhook.name}
-                      </Link>
-                      <span className="cell-detail">
-                        {webhook.kind === "revalidate" ? t("webhooks.kind.revalidate") : t("webhooks.kind.events")}
-                        {webhook.source === "config" ? ` · ${t("webhooks.fromConfig")}` : ""}
-                        {webhook.include ? ` · ${t("webhooks.withDocuments")}` : ""}
-                      </span>
-                    </th>
-                    <td data-label={t("webhooks.col.url")} className="cell-muted cell-url">
-                      {webhook.url}
-                    </td>
-                    <td data-label={t("webhooks.col.events")} className="cell-muted">
-                      {eventsText(webhook, i18n)}
-                    </td>
-                    <td data-label={t("webhooks.col.state")}>
-                      <Badge tone={state.tone}>{state.label}</Badge>
-                      {webhook.failingSince && webhook.enabled ? (
-                        <span className="cell-detail">
-                          {t("webhooks.failingSince")} <RelativeTime value={webhook.failingSince} />
-                        </span>
-                      ) : null}
-                    </td>
+    <DocumentPage
+      title={t("system.tab.webhooks")}
+      trail={trail}
+      lede={t("webhooks.lede")}
+      action={<BarAction icon="plus" label={t("webhooks.new")} onPress={() => setCreating(true)} testId="webhook-new" />}
+    >
+      <Read query={list}>
+        {({ items }) =>
+          items.length === 0 ? (
+            <EmptyDocument icon="link" title={t("webhooks.empty")}>
+              {t("webhooks.emptyText")}
+            </EmptyDocument>
+          ) : (
+            <div className="table-card">
+              <table className="list system-table" data-testid="webhook-list">
+                <caption className="visually-hidden">{t("webhooks.caption")}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">{t("webhooks.col.name")}</th>
+                    <th scope="col">{t("webhooks.col.url")}</th>
+                    <th scope="col">{t("webhooks.col.events")}</th>
+                    <th scope="col">{t("webhooks.col.state")}</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+                </thead>
+                <tbody>
+                  {items.map((webhook) => {
+                    const state = webhookState(webhook, i18n);
+                    return (
+                      <tr key={webhook.id} data-webhook={webhook.name}>
+                        <th scope="row">
+                          <Link to="/system/webhooks/$id" params={{ id: webhook.id }} className="cell-title">
+                            {webhook.name}
+                          </Link>
+                          <span className="cell-detail">
+                            {webhook.kind === "revalidate" ? t("webhooks.kind.revalidate") : t("webhooks.kind.events")}
+                            {webhook.source === "config" ? ` · ${t("webhooks.fromConfig")}` : ""}
+                            {webhook.include ? ` · ${t("webhooks.withDocuments")}` : ""}
+                          </span>
+                        </th>
+                        <td data-label={t("webhooks.col.url")} className="cell-muted cell-url">
+                          {webhook.url}
+                        </td>
+                        <td data-label={t("webhooks.col.events")} className="cell-muted">
+                          {eventsText(webhook, i18n)}
+                        </td>
+                        <td data-label={t("webhooks.col.state")}>
+                          <Badge tone={state.tone}>{state.label}</Badge>
+                          {webhook.failingSince && webhook.enabled ? (
+                            <span className="cell-detail">
+                              {t("webhooks.failingSince")} <RelativeTime value={webhook.failingSince} />
+                            </span>
+                          ) : null}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )
+        }
+      </Read>
       <WebhookDialog
         isOpen={creating}
         webhook={null}
@@ -148,7 +142,7 @@ export function WebhooksPage() {
           if (id) void navigate({ to: "/system/webhooks/$id", params: { id } });
         }}
       />
-    </section>
+    </DocumentPage>
   );
 }
 
@@ -173,12 +167,15 @@ export function WebhookPage({ id }: { id: string }) {
   const [tested, setTested] = useState<Delivery | null>(null);
   const [problem, setProblem] = useState<unknown>(null);
   const [announcement, setAnnouncement] = useState<string | null>(null);
-  const name = webhook.data?.name ?? t("system.tab.webhooks");
-  useDocumentTitle(name);
-  useBreadcrumbs([{ label: t("nav.system"), to: "/system" }, { label: name }]);
-  if (access.data !== undefined && !access.data.permissions.includes("webhooks.manage")) return <NoTabAccess />;
-  if (webhook.isPending) return <Loading label={t("common.loading")} />;
-  if (webhook.isError) return <ProblemNotice error={webhook.error} />;
+  const trail = useSystemTrail("webhooks", true);
+  if (access.data !== undefined && !access.data.permissions.includes("webhooks.manage")) return <NoTabAccess page="webhooks" />;
+  if (webhook.data === undefined || webhook.isError) {
+    return (
+      <DocumentPage title={t("webhooks.one")} trail={trail}>
+        <Read query={webhook}>{() => null}</Read>
+      </DocumentPage>
+    );
+  }
   const w = webhook.data;
   const config = w.source === "config";
   const state = webhookState(w, i18n);
@@ -209,36 +206,26 @@ export function WebhookPage({ id }: { id: string }) {
       .finally(() => setTesting(false));
   };
   return (
-    <div className="system-detail" data-testid="webhook-page">
-      <div className="section-head-row">
-        <h2 className="section-title">
-          {w.name} <Badge tone={state.tone}>{state.label}</Badge>
-        </h2>
-        <div className="section-actions">
-          {!config ? (
+    <DocumentPage
+      title={w.name}
+      trail={trail}
+      mark={<Badge tone={state.tone}>{state.label}</Badge>}
+      tools={
+        config ? null : (
+          <>
             <Button icon="pencil" onPress={() => setEditing(true)} data-testid="webhook-edit">
               {t("webhooks.edit")}
             </Button>
-          ) : null}
-          <Button icon="play" onPress={test} isDisabled={testing} data-testid="webhook-test">
-            {testing ? t("webhooks.testing") : t("webhooks.test")}
-          </Button>
-          {!config ? (
             <Button variant="danger" icon="trash" onPress={() => setDeleting(true)} data-testid="webhook-delete">
               {t("webhooks.delete")}
             </Button>
-          ) : null}
-        </div>
-      </div>
-      <div className="visually-hidden" role="status" aria-live="polite">
-        {announcement ?? ""}
-      </div>
-      {announcement ? (
-        <Notice tone="success" testId="webhook-done">
-          <p>{announcement}</p>
-        </Notice>
-      ) : null}
-      {problem ? <ProblemNotice error={problem} /> : null}
+          </>
+        )
+      }
+      action={<BarAction icon="play" label={testing ? t("webhooks.testing") : t("webhooks.test")} onPress={test} isDisabled={testing} testId="webhook-test" />}
+      said={announcement}
+      problem={problem}
+    >
       {config ? (
         <Notice tone="info" testId="webhook-config">
           <p>{t("webhooks.configText", { name: w.name })}</p>
@@ -324,16 +311,9 @@ export function WebhookPage({ id }: { id: string }) {
           ) : null}
         </dl>
       </div>
-      <h3 className="section-title" id="deliveries-heading">
-        {t("webhooks.deliveries")}
-      </h3>
-      {deliveries.isPending ? (
-        <Loading label={t("common.loading")} />
-      ) : deliveries.isError ? (
-        <ProblemNotice error={deliveries.error} />
-      ) : (
-        <DeliveryTable deliveries={deliveries.data.items} onRedelivered={(message) => act(async () => message)} onError={setProblem} />
-      )}
+      <DocumentPart id="deliveries-heading" title={t("webhooks.deliveries")} bare>
+        <Read query={deliveries}>{({ items }) => <DeliveryTable deliveries={items} onRedelivered={(message) => act(async () => message)} onError={setProblem} />}</Read>
+      </DocumentPart>
       <WebhookDialog isOpen={editing} webhook={w} onClose={() => setEditing(false)} onSaved={() => {
         setEditing(false);
         act(async () => t("webhooks.saved", { name: w.name }));
@@ -355,7 +335,7 @@ export function WebhookPage({ id }: { id: string }) {
       >
         <p>{t("webhooks.deleteText")}</p>
       </ConfirmDialog>
-    </div>
+    </DocumentPage>
   );
 }
 
@@ -388,11 +368,7 @@ export function DeliveryTable({ deliveries, onRedelivered, onError }: { deliveri
   const client = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
   if (deliveries.length === 0) {
-    return (
-      <div className="card">
-        <EmptyState icon="clock" title={t("webhooks.noDeliveries")} />
-      </div>
-    );
+    return <EmptyDocument icon="clock" title={t("webhooks.noDeliveries")} />;
   }
   const redeliver = (delivery: Delivery) => {
     setBusy(delivery.id);
@@ -711,10 +687,10 @@ export function WebhookDialog({ isOpen, webhook, onClose, onSaved }: { isOpen: b
                   <p className="event-group-title">{t(group.label)}</p>
                   {group.id !== "other"
                     ? prefixes.map((prefix) => (
-                        <CheckboxField key={prefix} isSelected={form.events.includes(`${prefix}.*`)} onChange={(on) => toggle(`${prefix}.*`, on)}>
-                          {t("webhooks.events.allOf", { group: prefix })} <code>{`${prefix}.*`}</code>
-                        </CheckboxField>
-                      ))
+                      <CheckboxField key={prefix} isSelected={form.events.includes(`${prefix}.*`)} onChange={(on) => toggle(`${prefix}.*`, on)}>
+                        {t("webhooks.events.allOf", { group: prefix })} <code>{`${prefix}.*`}</code>
+                      </CheckboxField>
+                    ))
                     : null}
                   <ul className="event-list">
                     {group.items.map((e) => (
