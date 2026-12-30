@@ -440,7 +440,7 @@ internal sealed partial class PostgresContentStore
         var text = query.Sort == EntrySorts.Title ? 27 : 26;
         var only = (query.Types is null ? "" : " AND s.type = ANY ($1)") + (query.ReadableSites is null ? "" : " AND (s.site_id IS NULL OR s.site_id = ANY ($23))");
         var (layer, shared) = query.Changeset is null ? ("$21", null) : ("$5", "$21");
-        var sides = words.Locales.SelectMany((_, i) => SearchSides(layer, shared).Select(side => $"""
+        var sides = words.Locales.SelectMany((_, i) => SearchSides(layer, shared, all: true).Select(side => $"""
             SELECT s.entry_id FROM {side.From}
             WHERE s.locale = ${text + 1 + i} AND s.tsv @@ websearch_to_tsquery({SearchSql.Config($"${text + 1 + i}")}, ${text}){only} AND {side.Where}
             """));

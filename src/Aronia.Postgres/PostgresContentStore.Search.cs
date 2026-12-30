@@ -98,14 +98,20 @@ internal sealed partial class PostgresContentStore
     /// <summary>
     /// The search documents (<c>s</c>) a layer reads: its drafted documents through their draft search documents, the rest through the
     /// published ones, and in a changeset's view (<paramref name="shared"/> is then the shared layer) the shared drafts it reads.
+    /// With <paramref name="all"/> every match is read and not the newest: the layer's drafts are then hashed once, where a lookup for each
+    /// match took most of the time of a word that most documents have.
     /// </summary>
-    private static IEnumerable<(bool Drafted, string From, string Where)> SearchSides(string layer, string? shared)
+    private static IEnumerable<(bool Drafted, string From, string Where)> SearchSides(string layer, string? shared, bool all = false)
     {
         const string Drafts = """
             draft_search_documents s JOIN draft_documents dd ON dd.layer_id = s.layer_id AND dd.entry_id = s.entry_id AND dd.locale = s.locale
                 AND dd.site_id IS NOT DISTINCT FROM s.site_id AND NOT dd.tombstone
             """;
-        yield return (false, "search_documents s", $"""
+        yield return (false, "search_documents s", all
+            ? $"""
+            (s.entry_id, s.locale, coalesce(s.site_id, '')) NOT IN (SELECT dd.entry_id, dd.locale, coalesce(dd.site_id, '') FROM draft_documents dd WHERE dd.layer_id = {layer})
+            """
+            : $"""
             NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = {layer} AND dd.entry_id = s.entry_id AND dd.locale = s.locale
                         AND dd.site_id IS NOT DISTINCT FROM s.site_id)
             """);

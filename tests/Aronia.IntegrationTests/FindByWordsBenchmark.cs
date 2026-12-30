@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Search;
+using Aronia.Storage;
 using Aronia.TestStorage;
 using Aronia.Testing;
 
@@ -13,7 +14,8 @@ namespace Aronia.IntegrationTests;
 /// <summary>
 /// entries.find's <c>q</c> on either storage: a page of 50 among <c>ARONIA_PERF_ENTRIES</c> articles (default 2 000), a third of them
 /// with a shared draft, for words that match much, little and nothing. 500 are made through the API and indexed, and their rows are
-/// copied under other ids until there are enough. Reports p50/p95 over HTTP in process. Runs only with <c>ARONIA_PERF=1</c>.
+/// copied under other ids until there are enough. Each search is timed at the store in turn with the same one of titles alone, in one piece (what
+/// <c>q</c> was before), so that what else the machine does slows both. Runs only with <c>ARONIA_PERF=1</c>.
 /// </summary>
 public sealed class FindByWordsBenchmark(ITestOutputHelper output)
 {
@@ -45,17 +47,19 @@ public sealed class FindByWordsBenchmark(ITestOutputHelper output)
         await CopyAsync(host, count / Made);
         var changeset = await Cs.CreateAsync(host, "Words");
 
-        var report = new StringBuilder().AppendLine(CultureInfo.InvariantCulture, $"{(SqliteTestStorage.Selected ? "SQLite" : "Postgres")}, {count:N0} articles, p50 / p95 in ms");
+        var report = new StringBuilder()
+            .AppendLine(CultureInfo.InvariantCulture, $"{(SqliteTestStorage.Selected ? "SQLite" : "Postgres")}, {count:N0} articles: ms (rows), titles alone → with words")
+            .AppendLine("| Search | newest first | last edit | title | last edit, in a changeset |").AppendLine("|---|---|---|---|---|");
         foreach (var (kind, q) in new[]
         {
-            ("no q", ""), ("much, in titles", "story"), ("much, in texts", "common"), ("little, in titles", "lighthouse"), ("little, in texts", "quincy"),
+            ("much, in titles", "story"), ("much, in texts", "common"), ("little, in titles", "lighthouse"), ("little, in texts", "quincy"),
             ("two words", "keepers lighthouse"), ("part of a word", "lighth"), ("none", "zeppelin"),
         })
         {
             var line = new StringBuilder($"| {kind} |");
-            foreach (var rest in new[] { "", "&sort=-updatedAt", "&sort=title", "&sort=-updatedAt&type=article", $"&sort=-updatedAt&type=article&changeset={changeset}" })
+            foreach (var (sort, layer) in new (string, Guid?)[] { (EntrySorts.CreatedAt, null), (EntrySorts.UpdatedAt, null), (EntrySorts.Title, null), (EntrySorts.UpdatedAt, Guid.Parse(changeset)) })
             {
-                line.Append(' ').Append(await TimeAsync(host, $"entries?limit=50{(q.Length == 0 ? "" : "&q=" + Uri.EscapeDataString(q))}{rest}")).Append(" |");
+                line.Append(' ').Append(await TimeAsync(host, q, sort, layer)).Append(" |");
             }
             report.AppendLine(line.ToString());
         }
@@ -66,22 +70,39 @@ public sealed class FindByWordsBenchmark(ITestOutputHelper output)
         }
     }
 
-    private static async Task<string> TimeAsync(AroniaTestHost host, string path)
+    private static async Task<string> TimeAsync(AroniaTestHost host, string q, string sort, Guid? changeset)
     {
-        var times = new List<double>();
-        var found = 0;
-        for (var run = 0; run < 14; run++)
+        var words = new EntryFindQuery(changeset, 51)
         {
-            var started = Stopwatch.GetTimestamp();
-            var answer = (await host.Authoring.GetJson(path)).Expect(HttpStatusCode.OK);
-            if (run >= 2)
+            Types = ["article"],
+            VariantTypes = ["article"],
+            TitlePatterns = [.. q.Split(' ').OrderByDescending(w => w.Length).Select(w => $"%{w}%")],
+            EveryPattern = true,
+            Words = (q, ["en", "nb"]),
+            Sort = sort,
+            Descending = sort != EntrySorts.Title,
+            DefaultLocales = new Dictionary<string, string> { ["main"] = "en", ["docs"] = "en" },
+            SharedDefaultLocale = "en",
+        };
+        var queries = new[] { words with { Words = null, TitlePatterns = [$"%{q}%"] }, words };
+        var times = new List<double>[] { [], [] };
+        var rows = new int[2];
+        var storage = host.Services.GetRequiredService<IStorage>();
+        for (var run = 0; run < 13; run++)
+        {
+            for (var i = 0; i < 2; i++)
             {
-                times.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                await using var session = await storage.BeginReadAsync(Ct);
+                var started = Stopwatch.GetTimestamp();
+                rows[i] = (await session.Content.FindEntriesAsync(queries[i], Ct)).Count;
+                if (run >= 2)
+                {
+                    times[i].Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                }
             }
-            found = answer.Json["items"]!.AsArray().Count;
         }
-        times.Sort();
-        return string.Create(CultureInfo.InvariantCulture, $"{times[times.Count / 2]:F0} / {times[^1]:F0} ({found})");
+        string Median(int i) => string.Create(CultureInfo.InvariantCulture, $"{times[i].Order().ElementAt(times[i].Count / 2):F0} ({Math.Min(rows[i], 50)})");
+        return $"{Median(0)} → {Median(1)}";
     }
 
     /// <summary>Copies the rows of every UUID the clock made (they begin with 01) under ids that begin with 02, 03 and so on.</summary>
