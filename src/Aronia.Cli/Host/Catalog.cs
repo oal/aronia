@@ -69,6 +69,53 @@ internal sealed record CatalogList
     public List<CatalogOperation> Items { get; init; } = [];
 }
 
+/// <summary>The catalog without what only <c>op</c>, <c>ops</c>, <c>mcp</c> and <c>skill</c> read (input and result schemas, examples, reasons, MCP tool).</summary>
+internal sealed record CatalogSummaryList
+{
+    public List<CatalogSummary> Items { get; init; } = [];
+}
+
+/// <summary>One operation as calling it needs it.</summary>
+internal sealed record CatalogSummary
+{
+    public string Name { get; init; } = "";
+
+    public string Effect { get; init; } = "";
+
+    public string Scope { get; init; } = "";
+
+    public string Summary { get; init; } = "";
+
+    public bool Idempotent { get; init; }
+
+    public bool DryRun { get; init; }
+
+    public CatalogHttp? Http { get; init; }
+
+    public List<string> Permissions { get; init; } = [];
+
+    public bool Destructive { get; init; }
+
+    public bool LongRunning { get; init; }
+
+    public bool NoAgents { get; init; }
+
+    public CatalogOperation ToOperation() => new()
+    {
+        Name = Name,
+        Effect = Effect,
+        Scope = Scope,
+        Summary = Summary,
+        Idempotent = Idempotent,
+        DryRun = DryRun,
+        Http = Http,
+        Permissions = Permissions,
+        Destructive = Destructive,
+        LongRunning = LongRunning,
+        NoAgents = NoAgents,
+    };
+}
+
 /// <summary>One operation as <c>GET /operations</c> describes it: what the CLI binds <c>aronia op</c>, the curated verbs and the MCP tools from.</summary>
 internal sealed record CatalogOperation
 {

@@ -58,7 +58,7 @@ internal sealed class StatisticsEndpoints : IAroniaEndpoints
         {
             throw Bad("The body is application/json.", StatusCodes.Status415UnsupportedMediaType);
         }
-        var events = Parse(await ReadAsync(context.Request, context.RequestAborted).ConfigureAwait(false));
+        var events = await ReadEventsAsync(context.Request, context.RequestAborted).ConfigureAwait(false);
         // The body can take its time: it counts by what its token allows now that it is here.
         await AuthorizeAsync(context, services).ConfigureAwait(false);
         var collector = services.GetRequiredService<StatisticsBuffer>();
@@ -90,40 +90,56 @@ internal sealed class StatisticsEndpoints : IAroniaEndpoints
         }
     }
 
-    private static async Task<ReadOnlyMemory<byte>> ReadAsync(HttpRequest request, CancellationToken ct)
+    private static async Task<List<StatisticsEvent>> ReadEventsAsync(HttpRequest request, CancellationToken ct)
     {
         if (request.ContentLength > StatisticsEventJson.MaxBytes)
         {
             throw TooLarge();
         }
         const int chunkSize = 8192;
-        var chunk = ArrayPool<byte>.Shared.Rent(chunkSize);
+        var initial = request.ContentLength is { } contentLength && contentLength > 0 ? (int)Math.Min(contentLength, StatisticsEventJson.MaxBytes) : chunkSize;
+        var buffer = ArrayPool<byte>.Shared.Rent(Math.Max(initial, chunkSize));
         try
         {
-            using var buffer = new MemoryStream(request.ContentLength is { } contentLength && contentLength > 0 ? (int)Math.Min(contentLength, StatisticsEventJson.MaxBytes) : 0);
-            int read;
-            while ((read = await request.Body.ReadAsync(chunk.AsMemory(0, chunkSize), ct).ConfigureAwait(false)) > 0)
+            var length = 0;
+            while (true)
             {
-                buffer.Write(chunk, 0, read);
-                if (buffer.Length > StatisticsEventJson.MaxBytes)
+                if (length == buffer.Length)
+                {
+                    if (buffer.Length > StatisticsEventJson.MaxBytes)
+                    {
+                        throw TooLarge();
+                    }
+                    var larger = ArrayPool<byte>.Shared.Rent(buffer.Length * 2);
+                    buffer.AsSpan(0, length).CopyTo(larger);
+                    ArrayPool<byte>.Shared.Return(buffer);
+                    buffer = larger;
+                }
+                var read = await request.Body.ReadAsync(buffer.AsMemory(length, buffer.Length - length), ct).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+                length += read;
+                if (length > StatisticsEventJson.MaxBytes)
                 {
                     throw TooLarge();
                 }
             }
-            return buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
+            return Parse(buffer.AsSpan(0, length));
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(chunk);
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
-    private static List<StatisticsEvent> Parse(ReadOnlyMemory<byte> body)
+    private static List<StatisticsEvent> Parse(ReadOnlySpan<byte> body)
     {
         JsonNode? parsed;
         try
         {
-            parsed = RequestJson.Parse(body.Span);
+            parsed = RequestJson.Parse(body);
         }
         catch (JsonException)
         {

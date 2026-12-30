@@ -39,17 +39,25 @@ internal static class McpMessages
         {
             return gone ? false : throw TooLarge(limit);
         }
+        // Never sized from Content-Length: the memory taken is what has arrived, whatever was announced.
         var body = new MemoryStream();
         context.Response.RegisterForDispose(body);
-        var chunk = new byte[16 * 1024];
-        int read;
-        while ((read = await request.Body.ReadAsync(chunk, context.RequestAborted).ConfigureAwait(false)) > 0)
+        var chunk = System.Buffers.ArrayPool<byte>.Shared.Rent(16 * 1024);
+        try
         {
-            body.Write(chunk, 0, read);
-            if (body.Length > limit)
+            int read;
+            while ((read = await request.Body.ReadAsync(chunk.AsMemory(0, 16 * 1024), context.RequestAborted).ConfigureAwait(false)) > 0)
             {
-                return gone ? false : throw TooLarge(limit);
+                body.Write(chunk, 0, read);
+                if (body.Length > limit)
+                {
+                    return gone ? false : throw TooLarge(limit);
+                }
             }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(chunk);
         }
         if (body.Length > MaxEnvelopeBytes && body.Length - ArgumentBytes(body.GetBuffer().AsSpan(0, (int)body.Length)) > MaxEnvelopeBytes)
         {

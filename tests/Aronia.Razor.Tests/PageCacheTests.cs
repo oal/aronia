@@ -49,6 +49,20 @@ public sealed class PageCacheTests
     }
 
     [Fact]
+    public async Task A_page_with_structured_data_ends_whole_on_a_miss_and_a_hit()
+    {
+        await using var host = await StartAsync();
+        foreach (var expected in new[] { "miss", "hit" })
+        {
+            var page = await host.GetAsync("/en/jam");
+            Assert.Equal(expected, page.Header("X-Aronia-Cache"));
+            Assert.Contains("application/ld+json", page.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("\0", page.Text, StringComparison.Ordinal);
+            Assert.EndsWith("</html>", page.Text.TrimEnd(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task A_page_is_kept_with_its_headers_and_answers_again()
     {
         await using var host = await StartAsync();

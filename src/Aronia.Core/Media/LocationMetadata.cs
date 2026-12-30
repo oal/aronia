@@ -39,23 +39,32 @@ public static class LocationMetadata
     public static bool IsInFile(string path, CancellationToken cancellationToken = default)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 0, FileOptions.SequentialScan);
-        var buffer = new byte[(int)Math.Clamp(file.Length, 1, Window)];
-        var budget = new Budget();
-        var kept = 0;
-        while (true)
+        var size = (int)Math.Clamp(file.Length, 1, Window);
+        var rented = System.Buffers.ArrayPool<byte>.Shared.Rent(size);
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var filled = kept + file.ReadAtLeast(buffer.AsSpan(kept), buffer.Length - kept, throwOnEndOfStream: false);
-            if (IsIn(buffer.AsSpan(0, filled), budget))
+            var buffer = rented.AsSpan(0, size);
+            var budget = new Budget();
+            var kept = 0;
+            while (true)
             {
-                return true;
+                cancellationToken.ThrowIfCancellationRequested();
+                var filled = kept + file.ReadAtLeast(buffer[kept..], buffer.Length - kept, throwOnEndOfStream: false);
+                if (IsIn(buffer[..filled], budget))
+                {
+                    return true;
+                }
+                if (filled < buffer.Length || file.Position >= file.Length)
+                {
+                    return PartedMetadata.HasLocation(path, budget, cancellationToken);
+                }
+                kept = Overlap;
+                buffer.Slice(filled - kept, kept).CopyTo(buffer);
             }
-            if (filled < buffer.Length || file.Position >= file.Length)
-            {
-                return PartedMetadata.HasLocation(path, budget, cancellationToken);
-            }
-            kept = Overlap;
-            buffer.AsSpan(filled - kept, kept).CopyTo(buffer);
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(rented);
         }
     }
 

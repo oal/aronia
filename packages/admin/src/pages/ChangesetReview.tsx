@@ -54,7 +54,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
   });
   // Every page of the diff, one after another: a reviewer approves the whole changeset, so all of it is shown first.
   const { pages, loaded, complete } = useChangesetDiff(id);
-  const diff = { data: complete, isFetching: pages.isFetching };
+  const diff = useMemo(() => ({ data: complete, isFetching: pages.isFetching }), [complete, pages.isFetching]);
   // The changeset's content changed (an edit, an entry added or removed, an agent's write): the diff and the validation
   // are read again for it, and the approval state comes with them.
   // Only a change of the hash changesets.get reports counts (not a difference from the diff's, which may be newer).

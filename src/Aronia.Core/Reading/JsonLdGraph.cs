@@ -156,6 +156,10 @@ public static class JsonLdGraph
     {
         ArgumentNullException.ThrowIfNull(graph);
         var json = graph.ToJsonString(s_readable);
+        if (json.IndexOfAny(EscapedInScript) < 0)
+        {
+            return json;
+        }
         var text = new StringBuilder(json.Length);
         foreach (var c in json)
         {
@@ -170,6 +174,8 @@ public static class JsonLdGraph
         }
         return text.ToString();
     }
+
+    private static readonly char[] EscapedInScript = ['<', '>', '&', '\u2028', '\u2029'];
 
     // Letters as they are, not as character references; Text escapes what could end the script.
     private static readonly JsonSerializerOptions s_readable = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };

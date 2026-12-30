@@ -213,8 +213,21 @@ function siteOf(tags: readonly string[]): string | null {
  * A `max` below 1 is treated as 1, so a page still carries at least one tag a publish can purge.
  */
 export function budgetTags(tags: readonly string[], sites: readonly string[] = [], max = 200): string[] {
-  const distinct = [...new Set(tags)];
   const limit = Math.max(1, max);
+  // Most pages are under the limit with no repeats: keep their order without building a Set.
+  if (tags.length <= limit && tags.length <= 64) {
+    const distinct: string[] = [];
+    let duplicate = false;
+    for (const tag of tags) {
+      if (distinct.includes(tag)) {
+        duplicate = true;
+        break;
+      }
+      distinct.push(tag);
+    }
+    if (!duplicate) return distinct;
+  }
+  const distinct = [...new Set(tags)];
   if (distinct.length <= limit) return distinct;
   const touched = new Set<string>();
   const add = (site: string | undefined) => {
@@ -239,16 +252,24 @@ const TRACKING = /^(utm_.*|gclid|fbclid|msclkid|mc_cid|mc_eid)$/i;
 
 /** The default key: the path and its query string sorted, tracking parameters dropped (the host only through `Vary: Host`). */
 export function defaultCacheKey(url: URL): string {
+  if (url.search === "") return url.pathname;
   const params = [...url.searchParams].filter(([name]) => !TRACKING.test(name));
+  if (params.length === 0) return url.pathname;
   params.sort(([a, av], [b, bv]) => (a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0));
   const query = new URLSearchParams(params).toString();
   return query.length > 0 ? `${url.pathname}?${query}` : url.pathname;
 }
 
+/** Shared answer of `varyOf` for a response with no Vary header (never mutated). */
+const NO_VARY: string[] = [];
+
 /** The header names a response varies on (lower case), or null for `Vary: *`. */
 function varyOf(response: Response): string[] | null {
-  const names = (response.headers.get("Vary") ?? "").split(",").map((n) => n.trim().toLowerCase()).filter((n) => n.length > 0);
+  const header = response.headers.get("Vary");
+  if (header === null || header.length === 0) return NO_VARY;
+  const names = header.split(",").map((n) => n.trim().toLowerCase()).filter((n) => n.length > 0);
   if (names.includes("*")) return null;
+  if (names.length <= 1) return names;
   return [...new Set(names)].sort();
 }
 
@@ -425,8 +446,25 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
   /** Hosts other than a page's origin that render its page rather than redirect, until when (bounded by clearing). */
   const sharedHosts = new Map<string, number>();
 
-  const parseTags = (response: Response): string[] =>
-    (response.headers.get(tagHeader) ?? "").split(",").map((t) => t.trim()).filter((t) => t.length > 0);
+  const parseTags = (response: Response): string[] => {
+    const value = response.headers.get(tagHeader);
+    if (value === null || value.length === 0) return [];
+    const tags: string[] = [];
+    let start = -1;
+    for (let i = 0; i <= value.length; i++) {
+      const code = i < value.length ? value.charCodeAt(i) : 44; // a trailing comma at the end
+      if (code === 44) {
+        if (start !== -1) {
+          const tag = value.slice(start, i).trim();
+          if (tag.length > 0) tags.push(tag);
+          start = -1;
+        }
+      } else if (start === -1 && code !== 32 && (code < 9 || code > 13)) {
+        start = i;
+      }
+    }
+    return tags;
+  };
 
   /** Rewrites a response's tag header to the capped set (the body is kept as it is). */
   function withHeader(response: Response, full: readonly string[], capped: readonly string[]): Response {
@@ -463,7 +501,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
     const headers = new Headers(hit.headers);
     headers.set("X-Aronia-Cache", "hit");
     if (hit.limited) headers.set("Age", String(Math.max(0, Math.floor((now() - hit.storedAt) / 1000))));
-    return new Response(head ? null : hit.body.slice(0), { status: hit.status, headers });
+    return new Response(head ? null : hit.body, { status: hit.status, headers });
   }
 
   return {
@@ -588,7 +626,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
           unrefuse(`${host}\n${storeKey}`);
           again = true;
         }
-        return new Response(body.slice(0), { status: response.status, headers: fresh });
+        return new Response(body, { status: response.status, headers: fresh });
       } finally {
         if (!head) endRender();
         // However the render ended, one whose visitor left says nothing about the page: it is another's to try.

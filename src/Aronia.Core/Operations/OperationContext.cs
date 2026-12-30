@@ -556,6 +556,12 @@ public sealed class OperationContext
     /// </summary>
     internal Func<string, Guid?>? MarkdownKeys { get; set; }
 
+    /// <summary>
+    /// While a plan applies: the Markdown parsed for its key links, so the write doesn't parse each value again
+    /// (<see cref="Aronia.Content.ValueNormalizer.ParsedMarkdown"/>). Each result is handed out once.
+    /// </summary>
+    internal Dictionary<string, Aronia.Content.MarkdownResult>? ParsedMarkdown { get; set; }
+
     /// <summary>Whether this run asked for confirmation (its dry run then returns a confirm token).</summary>
     public bool ConfirmationRequested { get; private set; }
 

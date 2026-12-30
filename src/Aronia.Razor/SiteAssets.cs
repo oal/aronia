@@ -13,11 +13,12 @@ namespace Aronia.Razor;
 internal sealed class SiteAssets(EndpointDataSource endpoints)
 {
     private ResourceAssetCollection? _collection;
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Endpoint, Endpoint> _withAssets = [];
 
     /// <summary>The request's endpoint, knowing the static files too.</summary>
     public Endpoint? With(Endpoint? endpoint) =>
         endpoint is null || endpoint.Metadata.GetMetadata<ResourceAssetCollection>() is not null ? endpoint
-            : new Endpoint(endpoint.RequestDelegate, new EndpointMetadataCollection(endpoint.Metadata.Append(Collection)), endpoint.DisplayName);
+            : _withAssets.GetValue(endpoint, e => new Endpoint(e.RequestDelegate, new EndpointMetadataCollection(e.Metadata.Append(Collection)), e.DisplayName));
 
     // Read once, at the first page: every endpoint is mapped by then, whatever the order.
     private ResourceAssetCollection Collection => _collection ??= new ResourceAssetCollection(
