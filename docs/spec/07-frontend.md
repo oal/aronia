@@ -479,16 +479,17 @@ An asset that isn't published has no public URL, and an `<img>` carries no token
 
 ## Caching and revalidation
 
-- **Pages tag themselves** with what they read, and **a publish purges exactly those tags** ([06](06-api.md)). A `revalidate` webhook posts them to the front end, which drops its pages and calls the CDN's purge.
-- **The message** is a Standard Webhook with `data.tags`. A publish with more than 250 tags comes in parts. The front end checks the signature over the raw body and a timestamp within five minutes. It checks the headers before it reads the body, and reads at most 256 KiB. A failed purge
-  is answered with an error, so the host sends it again. A message whose purge succeeded isn't done twice.
+- **Pages tag themselves** with what they read, and **a publish purges exactly those tags** ([06](06-api.md)). A `revalidate` webhook posts them to the front end, which drops its pages and purges the CDN.
+- **The message** is a Standard Webhook with `data.tags`. A publish with more than 250 tags comes in parts. The front end checks the headers and a timestamp within five minutes before reading at most 256 KiB, then verifies the signature over the raw body. A failed purge
+  is answered with an error so the host retries; one whose purge succeeded isn't done twice.
 - `s:{site}` stands for the whole site. `x:{site}` purges the answers whose tags were collapsed, and every publish that can change the site sends it.
 
-**The adapters' page cache** (`createTagCache`) is on by default when a revalidate secret is set, outside development. Without a secret nothing would say what changed, so there is none, and the adapter logs that once.
+**The adapters' page cache** (`createTagCache`) is on by default outside development when a revalidate secret is set: without one nothing says what changed, and the adapter logs that once.
 
-- It keeps tagged, public GET answers with status 200 that set no cookie, for an hour at most. It is bounded by entries, bytes and eight variants a path.
-- **The key is the path without the host**, so made-up `Host` headers share one page, unless the page says `Vary: Host`. A kept page is served on its own origin and to a probe host, so an alias still reaches its redirect. A host seen to render the page itself, such as one a proxy rewrote, shares it too.
-- **A page being rendered when one of its tags is purged is sent but not kept.** A cache that an app writes itself in a shared store needs the same: take a ticket before reading, check it in the write's own atomic step, and keep the record of purges in the store, since the webhook reaches one process.
+- It keeps tagged, public GET answers with status 200 and no cookie, for an hour at most, bounded by entries, bytes and eight variants a path.
+- **The key is the path without the host**, so made-up `Host` headers share one page, unless the page says `Vary: Host`. A kept page is served on its own origin and probe hosts, so an alias still redirects; a host seen to render the page itself shares it too.
+- **A page being rendered when one of its tags is purged is sent but not kept.** A cache in a shared store needs the same: take a ticket before reading, check it in the write's atomic step, and keep the purges in the store, since the webhook reaches one process.
+- **A purge forgets the client's reads under way before purging**, so new renders re-read. Adapters do it; apps wiring `createTagCache` and `handleRevalidate` call `forgetReads()` first.
 - **One render at a time per page**, with the rules of [Razor's cache](#the-page-cache).
 - It never answers 304: the kept page's policy names that render's scripts, and the browser may hold another body.
 

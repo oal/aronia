@@ -784,6 +784,12 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
    * reads (menus, singletons, listings) go to its site. It keeps the token, visitor, stega and tag collector.
    */
   forSite<K extends SiteOf<S>>(site: K): AroniaClient<S, SiteLocaleOf<S, K>>;
+  /**
+   * Forgets the GETs this client has in flight and its kept `site()`/`sites()` answers, so callers after this start
+   * new reads instead of joining old ones. Callers already waiting still get their answers. Call it with a purge of the
+   * page cache (the framework adapters do, in their revalidate endpoint).
+   */
+  forgetReads(): void;
 }
 
 /**
@@ -801,7 +807,10 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
 export function createClient<S extends SchemaShape, const TSite extends SiteOf<S> = SiteOf<S>>(
   options: ClientOptions<S, TSite>,
 ): AroniaClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>> {
-  return makeClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false, hints: false, visitor: visitorScope(options.visitor), deadline: null }, new Map());
+  const inFlight = new Map<string, Promise<Fetched>>();
+  const sitesKept = new Map<string, KeptSite>();
+  registerReads(inFlight, sitesKept);
+  return makeClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>>(normalize(options), inFlight, { collector: null, token: options.token ?? null, stega: false, hints: false, visitor: visitorScope(options.visitor), deadline: null }, sitesKept);
 }
 
 /**
@@ -847,10 +856,46 @@ interface KeptSite {
   good: { value: unknown; at: number; read: number } | null;
   /** Stops new callers joining the in-flight read this kept answer came from, once a caller gives up on it. */
   leave?: () => void;
+  /** Forgot by `forgetReads`: a late answer is returned to its own callers but never kept again. */
+  forgotten: boolean;
 }
 
 /** Numbers the reads of kept answers in the order they start, so a late answer never replaces a newer one. */
 let siteReads = 0;
+
+/** Every root client's maps of reads in flight and kept site answers, so a purge can forget them all. */
+const clients = new Set<WeakRef<Map<string, Promise<Fetched>>>>();
+const keptSites = new Set<WeakRef<Map<string, KeptSite>>>();
+
+function registerReads(inFlight: Map<string, Promise<Fetched>>, sitesKept: Map<string, KeptSite>): void {
+  clients.add(new WeakRef(inFlight));
+  keptSites.add(new WeakRef(sitesKept));
+}
+
+/**
+ * Forgets every GET in flight and every kept `site()`/`sites()` answer of every client made by `createClient`,
+ * including clients made separately or with `withTags`, `withVisitor`, `forSite` and the rest. Callers already waiting
+ * still get their answers; callers after this start new reads. Call it before purging the page cache on a publish.
+ */
+export function forgetReads(): void {
+  for (const ref of clients) {
+    const inFlight = ref.deref();
+    if (inFlight === undefined) {
+      clients.delete(ref);
+      continue;
+    }
+    inFlight.clear();
+  }
+  for (const ref of keptSites) {
+    const sitesKept = ref.deref();
+    if (sitesKept === undefined) {
+      keptSites.delete(ref);
+      continue;
+    }
+    for (const kept of sitesKept.values()) kept.forgotten = true;
+    sitesKept.clear();
+  }
+}
 
 /** Whether a failed read may pass: the host unreachable or timing out (status 0), a 5xx or a 429. */
 function passing(error: unknown): boolean {
@@ -1168,13 +1213,15 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
         throw late();
       }
       const read = ++siteReads;
-      const entry: KeptSite = { expires: now + SITE_CACHE_MS, value: Promise.resolve(), good };
+      const entry: KeptSite = { expires: now + SITE_CACHE_MS, value: Promise.resolve(), good, forgotten: false };
       // The answer is kept for every visitor: its own request is not limited by this caller's deadline.
       const sharedDeadline = config.deadlineMs === null ? null : Date.now() + config.deadlineMs;
       const value = send_(query, options, sharedDeadline, url, (leave) => {
         entry.leave = leave;
       }).then(
         (answer) => {
+          // A forgotten read still answers its own callers, but never puts its answer back.
+          if (entry.forgotten) return answer;
           // A late answer fills the entry unless a newer read has answered: one that is still waiting is no answer.
           const current = sitesKept.get(key) ?? entry;
           if (current.good === null || current.good.read <= read) {
@@ -1490,6 +1537,11 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       }
       if (site === config.site) return client as unknown as AroniaClient<S, SiteLocaleOf<S, K>>;
       return makeClient<S, SiteLocaleOf<S, K>>({ ...config, site }, inFlight, scope, sitesKept);
+    },
+    forgetReads() {
+      inFlight.clear();
+      for (const kept of sitesKept.values()) kept.forgotten = true;
+      sitesKept.clear();
     },
   };
   return client;

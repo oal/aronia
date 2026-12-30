@@ -1,6 +1,13 @@
 // One render of a page for everyone who asks for it at once (docs/spec/07-frontend.md#the-page-cache).
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createTagCache, type TagCache } from "../src/index.js";
+import { createClient, createTagCache, createTagCollector, forgetReads, type Entry, type TagCache } from "../src/index.js";
+
+type Article = Entry<"article", { title: string }, "en">;
+interface IssueSchema {
+  types: { article: Article };
+  pageTypes: "article";
+  sites: { main: { locales: "en" } };
+}
 
 const PAGE = { "Cache-Tag": "e:1,r:main:en" };
 
@@ -312,5 +319,207 @@ describe("renders shared by requests at once", () => {
     page.release(1);
     await settle();
     await Promise.all(all);
+  });
+});
+
+/** A Query API whose first answer is held until released, and whose content changes at the publish. */
+function controlledApi() {
+  let content = "old";
+  let requests = 0;
+  let release!: () => void;
+  let started!: () => void;
+  const firstStarted = new Promise<void>((resolve) => (started = resolve));
+  const firstGate = new Promise<void>((resolve) => (release = resolve));
+  const fetchImpl = (async () => {
+    const n = ++requests;
+    const title = content;
+    if (n === 1) {
+      started();
+      await firstGate;
+    }
+    return new Response(JSON.stringify({ items: [{ id: "1", fields: { title } }], meta: { cacheTags: ["e:1"] } }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+  return {
+    fetch: fetchImpl,
+    firstStarted,
+    release: () => release(),
+    get requests() {
+      return requests;
+    },
+    set content(value: string) {
+      content = value;
+    },
+  };
+}
+
+/** Pages cached with a client that reads through the controlled API. `publish` does what an adapter's revalidate does. */
+function cachedPages(api: ReturnType<typeof controlledApi>, cache: TagCache) {
+  const cms = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: api.fetch });
+  return {
+    cms,
+    get(path: string) {
+      return cache.handle(new Request(`https://www.example.com${path}`), async () => {
+        const tags = createTagCollector();
+        const list = await cms.withTags(tags).entries("article");
+        return new Response(list.items[0]!.fields.title, { headers: { "Cache-Tag": tags.tags.join(",") } });
+      });
+    },
+    publish() {
+      cms.forgetReads();
+      cache.purge(["e:1"]);
+    },
+  };
+}
+
+describe("a publish while a read is under way", () => {
+  it("reads again for another page that makes the same read", async () => {
+    const api = controlledApi();
+    const pages = cachedPages(api, createTagCache());
+    const a = pages.get("/a");
+    await api.firstStarted;
+    api.content = "new";
+    pages.publish();
+    const b = pages.get("/b");
+    await settle();
+    api.release();
+    expect(await texts([a, b])).toEqual(["old", "new"]);
+    const later = await pages.get("/b");
+    expect(await later.text()).toBe("new");
+    expect(later.headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(api.requests).toBe(2);
+  });
+
+  it("reads again for the same page when the old read ends within the wait", async () => {
+    const api = controlledApi();
+    const pages = cachedPages(api, createTagCache());
+    const a = pages.get("/a");
+    await api.firstStarted;
+    api.content = "new";
+    pages.publish();
+    const b = pages.get("/a");
+    await settle();
+    api.release();
+    expect(await texts([a, b])).toEqual(["old", "new"]);
+    const later = await pages.get("/a");
+    expect(await later.text()).toBe("new");
+    expect(later.headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(api.requests).toBe(2);
+  });
+
+  it("reads again for the same page when the old read outlasts the wait", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const api = controlledApi();
+    const pages = cachedPages(api, createTagCache());
+    const a = pages.get("/a");
+    await api.firstStarted;
+    api.content = "new";
+    pages.publish();
+    const b = pages.get("/a");
+    await vi.advanceTimersByTimeAsync(2_000);
+    api.release();
+    expect(await texts([a, b])).toEqual(["old", "new"]);
+    const later = await pages.get("/a");
+    expect(await later.text()).toBe("new");
+    expect(later.headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(api.requests).toBe(2);
+  });
+
+  it("answers those already waiting on a forgotten read, and a late old read doesn't remove a newer one", async () => {
+    let requests = 0;
+    const gates = new Map<number, () => void>();
+    const ready = new Map<number, () => void>();
+    const started = [1, 2].map((n) => new Promise<void>((resolve) => ready.set(n, resolve)));
+    const fetchImpl = (async () => {
+      const n = ++requests;
+      const title = n === 1 ? "old" : "new";
+      ready.get(n)?.();
+      await new Promise<void>((resolve) => gates.set(n, resolve));
+      return new Response(JSON.stringify({ items: [{ id: "1", fields: { title } }], meta: { cacheTags: ["e:1"] } }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+    const cms = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: fetchImpl });
+    const first = cms.entries("article");
+    const alsoFirst = cms.entries("article");
+    await started[0]!;
+    expect(requests).toBe(1);
+    cms.forgetReads();
+    const fresh = cms.entries("article");
+    await started[1]!;
+    expect(requests).toBe(2);
+    gates.get(1)!();
+    expect((await first).items[0]!.fields.title).toBe("old");
+    expect((await alsoFirst).items[0]!.fields.title).toBe("old");
+    const joined = cms.entries("article");
+    expect(requests).toBe(2);
+    gates.get(2)!();
+    expect((await fresh).items[0]!.fields.title).toBe("new");
+    expect((await joined).items[0]!.fields.title).toBe("new");
+    expect(requests).toBe(2);
+  });
+
+  it("forgets reads under way in every client made by createClient", async () => {
+    let requests = 0;
+    const gates = new Map<number, () => void>();
+    let bothStarted!: () => void;
+    const started = new Promise<void>((resolve) => (bothStarted = resolve));
+    const fetchImpl = (async () => {
+      const n = ++requests;
+      if (n === 2) bothStarted();
+      if (n <= 2) await new Promise<void>((resolve) => gates.set(n, resolve));
+      const title = n <= 2 ? "old" : "new";
+      return new Response(JSON.stringify({ items: [{ id: "1", fields: { title } }], meta: { cacheTags: ["e:1"] } }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+    const first = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: fetchImpl });
+    const second = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: fetchImpl });
+    const one = first.entries("article");
+    const two = second.entries("article");
+    await started;
+    expect(requests).toBe(2);
+    forgetReads();
+    const freshOne = first.entries("article");
+    const freshTwo = second.entries("article");
+    await settle();
+    expect(requests).toBe(4);
+    gates.get(1)!();
+    gates.get(2)!();
+    expect((await one).items[0]!.fields.title).toBe("old");
+    expect((await two).items[0]!.fields.title).toBe("old");
+    expect((await freshOne).items[0]!.fields.title).toBe("new");
+    expect((await freshTwo).items[0]!.fields.title).toBe("new");
+  });
+
+  it("forgets a kept site answer too, and a late old one doesn't put it back", async () => {
+    let requests = 0;
+    let release!: () => void;
+    let started!: () => void;
+    const firstStarted = new Promise<void>((resolve) => (started = resolve));
+    const firstGate = new Promise<void>((resolve) => (release = resolve));
+    const fetchImpl = (async () => {
+      const n = ++requests;
+      if (n === 1) {
+        started();
+        await firstGate;
+      }
+      const origin = n === 1 ? "https://old.example.com" : "https://new.example.com";
+      return new Response(
+        JSON.stringify({ id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin, origins: {}, indexable: true, meta: { cacheTags: [] } }),
+        { headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const cms = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: fetchImpl });
+    const old = cms.site();
+    await firstStarted;
+    cms.forgetReads();
+    const fresh = cms.site();
+    release();
+    expect((await old).origin).toBe("https://old.example.com");
+    expect((await fresh).origin).toBe("https://new.example.com");
+    expect((await cms.site()).origin).toBe("https://new.example.com");
+    expect(requests).toBe(2);
   });
 });
