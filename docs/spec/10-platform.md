@@ -109,7 +109,8 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   The log stays append-only: what happened is never changed. Two writes touch an event's text without its place or its cursor: deleting a
   user pseudonymizes them, and a schema plan that renames a visibility group renames it in `entry.visibilityChanged`. Expired `draft` events are removed by a declared, non-destructive maintenance job.
 - **Event types from modules.** A module registers event types with `cms.AddEventTypes(…)` ([Modules](#modules)): each has
-  its name, retention class and labels in English and Norwegian. The first version has no document or entry flag. A
+  its name, retention class and labels in English and Norwegian (`LocalizedText`, the same type publish check titles
+  use). The first version has no document or entry flag. A
   module type's name follows the webhook event rule in one place (`EventPatterns`): lower-case letters, optionally
   followed by a dot and letters, such as `form.submitted`, without digits, capitals, wildcards or extra dots. The part
   before the dot must not be one of the core's own event areas, taken from `EventTypes`, so `entry.somethingNew` is
@@ -1069,8 +1070,8 @@ public sealed class NewsletterModule : IAroniaModule
 | Extension point | Kind | Runs |
 |---|---|---|
 | Content types and field types | Model | Compile time and startup |
-| `IValidator<T>`, `IChangesetValidator` | Synchronous, in the transaction | On save and on validation |
-| `IBeforeSave<T>` | Synchronous, in the transaction; its changes are reported as `sideEffects` | On save |
+| `IValidator<T>` | Synchronous, in the publish's transaction under the publish lock, without a database session; keep checks quick and make no network calls | On publish and when a publish is validated ahead (validation, scheduling, dry runs, simulations) |
+| `IChangesetValidator`, `IBeforeSave<T>` | Not built yet | – |
 | Operations | Through the executor | Requests |
 | Event consumers ([event handlers](#event-handlers), M18-A) | Asynchronous, from the outbox | After commit |
 | Jobs | Scheduled | The worker |
@@ -1103,12 +1104,15 @@ Not built yet ([12](12-roadmap.md#after-v1)): `IAroniaModule`, `AddModule` and t
 `AddMigrations`, `ConfigureModel`); content types and field types registered by a module at startup (a host has one
 content model, `AddContentModel`, and the field kinds of [04](04-schema.md#field-types); a NuGet package brings entry
 and component types to that one model at compile time by `[ContentModel(Include = …)]`, [04](04-schema.md#content-types-from-packages));
-and the validation and save hooks
-(`IValidator<T>`, `IChangesetValidator`, `IBeforeSave<T>`; [04](04-schema.md#validation)). Event consumers come with
-M18-A's event handlers, and admin extensions later. What a module does today, from the host's `AddAronia`:
+and the changeset and save hooks (`IChangesetValidator`, `IBeforeSave<T>`; [04](04-schema.md#validation)). Event
+consumers come with M18-A's event handlers, and admin extensions later. What a module does today, from the host's
+`AddAronia`:
 
 - operations with `cms.AddOperations(…)`, as above, and MCP tools with `[McpTool]` on them
   ([08](08-agents.md#module-tools));
+- publish checks for a content type with `cms.AddValidator<TEntry, TValidator>()`
+  ([04](04-schema.md#validation)), which a site registers the same way; a check runs in the publish transaction under
+  the publish lock for the database transaction's duration, so it must be quick and make no network calls;
 - event types with `cms.AddEventTypes(…)` ([Event log](#event-log)): each has a name that follows the webhook event rule
   and avoids the core's event areas, a retention class and labels in English and Norwegian; the first version has no
   document or entry flag;

@@ -80,7 +80,8 @@ public sealed class AgentToolContractTests
         var p = item["problem"]!;
         var problem = new AgentTools.ToolProblem((string)p["code"]!, (string?)p["reason"], (string)p["message"]!, (string?)p["hint"], p["fix"] as JsonObject)
         {
-            Errors = [.. (p["errors"] as JsonArray ?? []).Select(e => new AgentTools.ToolProblemItem((string)e!["pointer"]!, (string)e["code"]!, (string)e["message"]!, (string?)e["entry"], (string?)e["locale"]))],
+            Errors = [.. (p["errors"] as JsonArray ?? []).Select(e => new AgentTools.ToolProblemItem((string)e!["pointer"]!, (string)e["code"]!, (string)e["message"]!, (string?)e["entry"], (string?)e["locale"],
+                (string?)e["detail"], (string?)e["hint"], e["title"] is JsonObject title ? new AgentTools.ToolTitle((string)title["en"]!, (string)title["nb"]!) : null))],
             Pages = p["pages"],
         };
         Same(new JsonObject { ["error"] = item["error"]!.DeepClone() }, AgentTools.Error(problem, (bool)item["withFix"]!));

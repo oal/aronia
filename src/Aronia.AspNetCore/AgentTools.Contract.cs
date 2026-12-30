@@ -36,8 +36,12 @@ internal static partial class AgentTools
         public JsonNode? Pages { get; init; }
     }
 
-    /// <summary>One of a problem's errors.</summary>
-    public sealed record ToolProblemItem(string Pointer, string Code, string Message, string? Entry = null, string? Locale = null);
+    /// <summary>One of a problem's errors. <paramref name="Title"/> is a publish check's title in English and Norwegian, as the admin shows it.</summary>
+    public sealed record ToolProblemItem(string Pointer, string Code, string Message, string? Entry = null, string? Locale = null,
+        string? Detail = null, string? Hint = null, ToolTitle? Title = null);
+
+    /// <summary>A text in the languages the admin speaks, English and Norwegian.</summary>
+    public sealed record ToolTitle(string En, string Nb);
 
     /// <summary>The host's own <c>usage</c>/<c>badInput</c> problem, for an input of the wrong type.</summary>
     private static partial Exception BadInput(string message, string hint);
@@ -225,6 +229,18 @@ internal static partial class AgentTools
     private static JsonNode Item(ToolProblemItem error)
     {
         var item = new JsonObject { ["pointer"] = error.Pointer, ["code"] = error.Code, ["message"] = error.Message };
+        if (error.Detail is { } detail)
+        {
+            item["detail"] = detail;
+        }
+        if (error.Hint is { } hint)
+        {
+            item["hint"] = hint;
+        }
+        if (error.Title is { } title)
+        {
+            item["title"] = new JsonObject { ["en"] = title.En, ["nb"] = title.Nb };
+        }
         if (error.Entry is { } entry)
         {
             item["entry"] = entry;

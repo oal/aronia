@@ -220,6 +220,7 @@ internal static class Publisher
     public static async ValueTask ValidateAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, Guid? changesetId, CancellationToken ct,
         ICollection<ChangesetProblem>? problems = null, DateTimeOffset? publishMoment = null)
     {
+        await using var validationScope = ctx.Validators.CreateScope();
         foreach (var outcome in outcomes)
         {
             state.Apply(outcome.After);
@@ -260,7 +261,7 @@ internal static class Publisher
         {
             try
             {
-                await ValidateEntryAsync(ctx, state, outcome, holdingThemselves, outcomes.Count, changesetId, publishMoment ?? ctx.Now, ct).ConfigureAwait(false);
+                await ValidateEntryAsync(ctx, state, outcome, holdingThemselves, outcomes.Count, changesetId, publishMoment ?? ctx.Now, validationScope, ct).ConfigureAwait(false);
             }
             catch (ProblemException ex) when (!Fail.IsBusy(ex))
             {
@@ -290,7 +291,7 @@ internal static class Publisher
     }
 
     private static async ValueTask ValidateEntryAsync(OperationContext ctx, FutureState state, EntryOutcome outcome, IReadOnlyDictionary<Guid, Guid> holdingThemselves, int count,
-        Guid? changesetId, DateTimeOffset publishMoment, CancellationToken ct)
+        Guid? changesetId, DateTimeOffset publishMoment, ValidationScope validationScope, CancellationToken ct)
     {
         var before = outcome.Before;
         var after = outcome.After;
@@ -392,6 +393,8 @@ internal static class Publisher
 
         // Last: a field that breaks a rule says more than the model's code failing on it.
         outcome.Computed = Publishing.CheckComputed(ctx, state, after);
+        // And after every core check: the host's own publish checks, once for each language this publish makes live.
+        ctx.Validators.Validate(state, outcome, validationScope, ct);
     }
 
     /// <summary>

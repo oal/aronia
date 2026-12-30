@@ -363,20 +363,35 @@ tables. Dedicated taxonomy and navigation tables would be a second model to main
 
 ## Validation
 
-There are three layers, all in C#. Each runs in the domain core, so every surface enforces them. Layer 1 is built;
-layers 2 and 3 are not built yet ([12](12-roadmap.md#after-v1)).
+All three layers are in the domain core, so every surface enforces them; layers 1 and 2 are built, 3 is not
+([12](12-roadmap.md#after-v1)).
 
 1. **Declarative attributes:**
    - `[MaxLength]`, `[MinLength]`, `[Range]`, `[Pattern]`, `[MaxItems]`;
    - `[Unique]` (unique per site, type and locale among live entries);
    - the tree rules (`[ChildTypes<…>]`, `[ParentTypes<…>]`, `[LeafPage]`) and `[AllowedIn<…>]` (which sites);
    - the nullability rules above.
-2. **Type validators:** `IValidator<Article>`, resolved from DI. They can query the CMS and return field-scoped
-   problems with JSON Pointers.
+2. **Type validators:** `IValidator<Article>`, registered with `cms.AddValidator<TEntry, TValidator>()` and resolved
+   from a DI scope per publish validation. A check runs synchronously in the publish's transaction, without a
+   database session, on typed live values after the core's checks: per live language, or once with
+   `ValidationContext.Locale` null without localized fields. Cancellation stops it. Problems have a pointer (else
+   `/entry`), a `LocalizedText` title, optional detail and hint, reason `checkFailed`, entry and language (none without
+   variants); invariant pointers (the invariant part or an `[Invariant]` item field) have no language and later
+   languages skip them once that check reported them; at most 100 per check and language. Error text is English;
+   `title` has both languages. Each error carries its detail and hint; the problem fills them from one error, or builds
+   detail from titles with several. A throw refuses internally, logged without values or exception text; a scheduled
+   changeset retries it, then fails after five attempts.
+   - Typed values omit retired fields, and what is inside them, at every level; anything unreadable is internal,
+     logged without content. Repeating a validator for the same entry type does nothing; one class registered for
+     several matching entry types runs once per concrete type, by the first registration.
+   - A check runs on direct, changeset, scheduled, plan and sync publishes and whenever publishing is validated ahead
+     (`changesets.validate`, scheduling, dry runs, simulation), not on save, unpublish, end-time changes or another
+     entry. Languages not made live aren't checked; no-variant types are checked once. Checks across entries need
+     `IChangesetValidator`.
 3. **Changeset validators:** `IChangesetValidator`, for rules that span entries ("a campaign's landing page and
    its teaser publish together").
 
-Until then, a site's rules are the attributes of layer 1. A rule they can't express goes into a module operation
+Until layer 3 is built, a rule that spans entries goes into a module operation
 ([06](06-api.md#the-operation-catalog), [10](10-platform.md#modules)) that checks it and writes through the
 executor, but nothing stops other writes from skipping that operation.
 
@@ -920,8 +935,7 @@ module tools and tests use ([08 Agents](08-agents.md#typed-plans-in-c)). That ch
 and needs approval where the policy requires it, then publishes like any other. It is deterministic, so a dry run
 shows exactly what will change. A migration never mutates history and never bypasses validation.
 
-As built (M2-E): the id is the base class's constructor argument (an attribute would need reflection over the
-migration class). `migrations.run` (`POST migrations/{id}/run`, with `publish`) calls `Migrate` for every published entry
+`migrations.run` (`POST migrations/{id}/run`, with `publish`) calls `Migrate` for every published entry
 of the type (once per published variant for a type with localized fields; invariant fields are set from the first
 locale), writes the resulting `set` steps into the changeset `UUIDv5(migrations, id)` of kind `migration` through
 `plans.apply`, and publishes it when asked. A migration whose changeset published is recorded in `content_migrations`
@@ -1025,9 +1039,7 @@ and doesn't run again (`alreadyApplied`, naming its changeset only for an actor 
   `plan`, the approved hash: `aronia schema apply --plan <hash>`) runs only when an approval of the current plan's hash
   exists and its approver can still apply schema plans (checked again). Without one it is `refused`/`approvalRequired`
   (with `planHash` and `approvalPath`); when `plan` names another hash, or a plan from the same applied manifest was
-  approved but not this one, `conflict`/`approvalStale`. In development `allowDestructive` alone is enough. This replaced
-  M3's stand-in (the confirm token of a dry run), which replaced M2-E's `Aronia:Schema:AllowDestructive`; an agent
-  client still confirms `schema.apply` with its dry run's token (the confirmation policy, which is not a boundary). A host whose plan needs destructive
+  approved but not this one, `conflict`/`approvalStale`. In development `allowDestructive` alone is enough. A host whose plan needs destructive
   steps starts with the schema pending in every environment (reads work, writes are `unavailable`/`schemaPending`)
   until that apply. While it is pending, the Query API reads with the newest applied manifest (documents keep the
   shape they were stored in, and `Aronia-Schema` names that manifest), not with the code's manifest over data its plan

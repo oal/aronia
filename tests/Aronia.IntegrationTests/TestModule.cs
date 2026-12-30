@@ -55,8 +55,8 @@ public static class TestModuleEvents
 
     public static readonly ModuleEventType[] Registered =
     [
-        new(Submitted, new EventTypeLabel("Test module submitted", "Testmodul sendt")),
-        new(DraftNote, new EventTypeLabel("Test module draft note", "Testmodul utkast")),
+        new(Submitted, new LocalizedText("Test module submitted", "Testmodul sendt")),
+        new(DraftNote, new LocalizedText("Test module draft note", "Testmodul utkast")),
     ];
 }
 

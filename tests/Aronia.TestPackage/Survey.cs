@@ -60,3 +60,22 @@ public sealed record SurveyText : ISurveyInput
 
     public bool Required { get; init; } = false;
 }
+
+/// <summary>
+/// A publish check the survey package ships for its own type: it reads the typed values and refuses a survey with more
+/// than five rounds.
+/// </summary>
+public sealed class SurveyFormCheck : IValidator<SurveyForm>
+{
+    public IEnumerable<ValidationProblem> Validate(SurveyForm value, ValidationContext context, CancellationToken cancellationToken)
+    {
+        if (value.Rounds > 5)
+        {
+            yield return new ValidationProblem("/fields/rounds", new LocalizedText("Too many rounds", "For mange runder"))
+            {
+                Detail = $"A survey takes at most 5 rounds, not {value.Rounds}.",
+                Hint = "Set rounds to 5 or fewer.",
+            };
+        }
+    }
+}

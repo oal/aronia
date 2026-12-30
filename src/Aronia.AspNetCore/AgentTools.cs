@@ -48,7 +48,8 @@ internal static partial class AgentTools
         new ToolProblem(p.Code.WireName(), p.Reason, p.Detail ?? p.Title, p.Hint,
             p.Fix is { } fix ? new JsonObject { ["operation"] = fix.Operation, ["input"] = fix.Input.DeepClone() } : null)
         {
-            Errors = [.. p.Errors.Select(e => new ToolProblemItem(e.Pointer, e.Code, e.Message, e.Entry?.ToString(), e.Locale))],
+            Errors = [.. p.Errors.Select(e => new ToolProblemItem(e.Pointer, e.Code, e.Message, e.Entry?.ToString(), e.Locale,
+                e.Detail, e.Hint, e.Title is { } title ? new ToolTitle(title.En, title.Nb) : null))],
             Pages = p.Extensions?["pages"],
         }, withFix);
 
