@@ -728,8 +728,8 @@ relations.
   takes no writes or direct publish; its title and description are held too (`changesets.update`).
   Scheduling or publishing no changes warns `nothingToPublish`.
 - **Updating what is scheduled.** `changesets.updateScheduled` takes the shared drafts of its entries (all or named)
-  in, validates with the new content instead of the old and schedules it again for the same
-  `publishAt` in one transaction. Newer shared drafts replace or merge field by field, unknown fields too; conflicts
+  in, validates the new content in place of the old and keeps the same `publishAt` in one transaction. Newer shared
+  drafts replace or merge field by field, unknown fields too; conflicts
   refuse (`conflict`/`fieldConflict`, naming entry and field); nothing newer changes nothing (`nothingNewer`). A later
   scheduled changeset that depends on this one isn't an obstacle unless the new content breaks it (`breaksScheduled`). A
   retry-waiting changeset can be updated; its old time is kept for the worker. Where approval is required it leaves the
