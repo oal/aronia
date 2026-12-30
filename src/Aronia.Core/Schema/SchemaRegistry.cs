@@ -7,12 +7,14 @@ namespace Aronia.Schema;
 /// </summary>
 public sealed class SchemaRegistry
 {
+    private readonly ContentSchema _code;
     private SchemaView _view;
 
     public SchemaRegistry(ContentModel model, IReadOnlyList<SiteDefinition> servedSites)
     {
         Model = model;
-        _view = new SchemaView(ContentSchema.From(model));
+        _code = ContentSchema.From(model);
+        _view = new SchemaView(_code);
         var unknown = servedSites.Where(s => Schema.FindSite(s.Id) is null).Select(s => s.Id).ToList();
         if (unknown.Count > 0)
         {
@@ -22,6 +24,9 @@ public sealed class SchemaRegistry
     }
 
     public ContentModel Model { get; }
+
+    /// <summary>The schema the code declares, parsed once: the host's own model, never a stored or applied manifest.</summary>
+    public ContentSchema CodeSchema => _code;
 
     /// <summary>The sites this host serves (<c>AddSite&lt;T&gt;()</c>).</summary>
     public IReadOnlyList<SiteDefinition> ServedSites { get; }

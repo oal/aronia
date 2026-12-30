@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.Content;
@@ -702,9 +703,18 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var treeTypes = scope.Schema.Types.Where(t => t.IsTreePage).ToList();
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), scope.Schema, treeTypes);
         CheckCost(scope, selection, treeTypes, limit, QueryCost.Tree);
-        var key = await CursorKeyAsync(ct).ConfigureAwait(false);
-        var fingerprint = TreeCursor.Fingerprint(site.Id, locale, request.Root, depth);
-        var after = request.Cursor is { Length: > 0 } cursor ? TreeCursor.Decode(cursor, fingerprint, key, depth) : null;
+        var cursor = request.Cursor is { Length: > 0 } supplied ? supplied : null;
+        byte[]? key = null;
+        async ValueTask<byte[]> KeyAsync()
+        {
+            if (key is not null)
+            {
+                return key;
+            }
+            return key = await CursorKeyAsync(ct).ConfigureAwait(false);
+        }
+        var fingerprint = cursor is null ? null : TreeCursor.Fingerprint(site.Id, locale, request.Root, depth);
+        var after = cursor is null ? null : TreeCursor.Decode(cursor, fingerprint!, await KeyAsync().ConfigureAwait(false), depth);
         var page = await Store.GetTreePageAsync(new TreeQuery(scope.Source, site.Id, locale, request.Root, depth, limit, Math.Max(1, options.TreeBudget), scope.Reader.Filter,
             [.. treeTypes.Select(t => t.Key)]) { After = after, Fields = StoredFields(selection, treeTypes, scope.Schema, scope.Reader) }, ct).ConfigureAwait(false);
         var tags = new List<string> { $"r:{site.Id}:{locale}" };
@@ -726,7 +736,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var body = new JsonObject
         {
             ["items"] = new JsonArray([.. shaped]),
-            ["next"] = page.Next is { } next ? TreeCursor.Encode(next, fingerprint, key) : null,
+            ["next"] = page.Next is { } next ? TreeCursor.Encode(next, fingerprint ??= TreeCursor.Fingerprint(site.Id, locale, request.Root, depth), await KeyAsync().ConfigureAwait(false)) : null,
         };
         return new QueryResult(body, tags, shaper.Restricted) { Meta = new JsonObject { ["treeVersion"] = page.Version } };
     }
@@ -738,8 +748,15 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     private static DocumentFieldCut? StoredFields(Selection selection, IReadOnlyList<ContentTypeSchema> types, ContentSchema schema, Reader reader) =>
         selection.IncludesAll ? null : selection.CutFields(schema, types, reader);
 
+    private static readonly ConditionalWeakTable<ContentSchema, List<ContentTypeSchema>> AllEntryTypeCache = new();
+
+    private static readonly ConditionalWeakTable<ContentSchema, List<ContentTypeSchema>> EntryTypeCache = new();
+
+    private static readonly ConditionalWeakTable<ContentSchema, string[]> PresetCache = new();
+
     /// <summary>Every type that can be an entry (for a read whose type is learned from the document).</summary>
-    private static List<ContentTypeSchema> AllEntryTypes(ContentSchema schema) => [.. schema.Types.Where(t => t.CanBeEntry)];
+    private static List<ContentTypeSchema> AllEntryTypes(ContentSchema schema) =>
+        AllEntryTypeCache.GetValue(schema, static s => [.. s.Types.Where(t => t.CanBeEntry)]);
 
     /// <summary>
     /// <c>GET /sites/{site}/routes</c>: every canonical route of the site (a locale, or all) with <c>lastModified</c> and
@@ -2486,10 +2503,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     }
 
     /// <summary>Every entry type but the standalone components: what <c>resolve</c> may return.</summary>
-    private static List<ContentTypeSchema> EntryTypesOf(ContentSchema schema) => [.. schema.Types.Where(t => t.CanBeEntry && !t.IsComponent)];
+    private static List<ContentTypeSchema> EntryTypesOf(ContentSchema schema) =>
+        EntryTypeCache.GetValue(schema, static s => [.. s.Types.Where(t => t.CanBeEntry && !t.IsComponent)]);
 
     /// <summary>The image presets the manifest declares.</summary>
-    public IReadOnlyCollection<string> Presets => [.. Schema.Manifest.Presets?.Select(p => p.Name) ?? []];
+    public IReadOnlyCollection<string> Presets => PresetCache.GetValue(Schema, static s => [.. s.Manifest.Presets?.Select(p => p.Name) ?? []]);
 
     internal IQueryStore QueryStore => Store;
 }

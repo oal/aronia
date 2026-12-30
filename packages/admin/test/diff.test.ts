@@ -234,6 +234,14 @@ describe("diffComponents", () => {
     ]);
     expect(diffComponents([hero, quote], [quote, hero]).map((r) => r.status)).toEqual(["same", "moved"]);
   });
+
+  it("keeps the rows by identity and recomputes for cloned inputs", () => {
+    const before = [{ key: "h1", type: "hero", fields: { heading: "Hi" } }];
+    const after = [{ key: "h1", type: "hero", fields: { heading: "Hello" } }];
+    const first = diffComponents(before, after);
+    expect(diffComponents(before, after)).toBe(first);
+    expect(diffComponents(structuredClone(before), structuredClone(after))).not.toBe(first);
+  });
 });
 
 describe("referencedIds and readModel", () => {

@@ -25,6 +25,7 @@ import {
   snippetParts,
   toBatchEntry,
 } from "../src/index.js";
+import { SITE_CACHE_MAX_ENTRIES, SITE_CACHE_MS, SITE_STALE_MS } from "../src/client.js";
 
 // A schema in the shape aronia codegen writes.
 type Article = Entry<
@@ -359,6 +360,45 @@ describe("resolve", () => {
       now += 60_001;
       await cms.site();
       expect(calls.length).toBe(5);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("bounds kept site answers and keeps recently used ones", async () => {
+    const site = { id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin: null, origins: {}, indexable: false, meta: { cacheTags: [] } };
+    const { impl, calls } = fakeFetch([() => json(site)]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, retries: 0 });
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      // Fill the cache with one answer per token.
+      for (let i = 0; i < SITE_CACHE_MAX_ENTRIES; i++) {
+        await cms.withToken(`tok_${i}`).site();
+      }
+      expect(calls.length).toBe(SITE_CACHE_MAX_ENTRIES);
+      // Touching the oldest keeps it recently used.
+      await cms.withToken("tok_0").site();
+      expect(calls.length).toBe(SITE_CACHE_MAX_ENTRIES);
+      // A new entry evicts the least recently used (tok_1), not the touched one.
+      await cms.withToken("tok_new").site();
+      expect(calls.length).toBe(SITE_CACHE_MAX_ENTRIES + 1);
+      await cms.withToken("tok_0").site();
+      expect(calls.length).toBe(SITE_CACHE_MAX_ENTRIES + 1);
+      await cms.withToken("tok_1").site();
+      expect(calls.length).toBe(SITE_CACHE_MAX_ENTRIES + 2);
+      // Expired entries without a usable stale answer are pruned: after refreshing one and filling the cache
+      // again, the refreshed one is still a hit (without pruning it would have been the first evicted).
+      now += SITE_STALE_MS + SITE_CACHE_MS;
+      await cms.withToken("tok_2").site();
+      expect(calls.length).toBe(SITE_CACHE_MAX_ENTRIES + 3);
+      const beforeRefill = calls.length;
+      for (let i = 0; i < SITE_CACHE_MAX_ENTRIES - 1; i++) {
+        await cms.withToken(`tok_next_${i}`).site();
+      }
+      expect(calls.length).toBe(beforeRefill + SITE_CACHE_MAX_ENTRIES - 1);
+      await cms.withToken("tok_2").site();
+      expect(calls.length).toBe(beforeRefill + SITE_CACHE_MAX_ENTRIES - 1);
     } finally {
       clock.mockRestore();
     }

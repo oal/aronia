@@ -12,21 +12,51 @@ namespace Aronia.Razor;
 internal static class Markup
 {
     private static readonly string[] RawText = ["script", "style", "title", "textarea"];
+    private static readonly byte[] StructuredDataRoom = Encoding.UTF8.GetBytes(SiteHead.StructuredData);
 
     /// <summary>The page with its structured data where <see cref="SiteHead"/> left room for it.</summary>
     public static ReadOnlyMemory<byte> WithStructuredData(ReadOnlyMemory<byte> page, string script)
     {
-        var room = Encoding.UTF8.GetBytes(SiteHead.StructuredData);
-        var at = page.Span.IndexOf(room);
+        var at = page.Span.IndexOf(StructuredDataRoom);
         if (at < 0)
         {
             return page;
         }
         var added = Encoding.UTF8.GetBytes(script);
-        var result = new byte[page.Length - room.Length + added.Length];
+        var result = new byte[page.Length - StructuredDataRoom.Length + added.Length];
         page.Span[..at].CopyTo(result);
         added.CopyTo(result.AsSpan(at));
-        page.Span[(at + room.Length)..].CopyTo(result.AsSpan(at + added.Length));
+        page.Span[(at + StructuredDataRoom.Length)..].CopyTo(result.AsSpan(at + added.Length));
+        return result;
+    }
+
+    /// <summary>
+    /// <see cref="WithStructuredData(ReadOnlyMemory{byte}, string)"/> over the stream a page was rendered into: the
+    /// placeholder is replaced in the stream's own buffer when it has room, and only a page that must grow gets a new array.
+    /// </summary>
+    public static ReadOnlyMemory<byte> WithStructuredData(MemoryStream page, string script)
+    {
+        var length = (int)page.Length;
+        var buffer = page.GetBuffer();
+        var at = buffer.AsSpan(0, length).IndexOf(StructuredDataRoom);
+        if (at < 0)
+        {
+            return buffer.AsMemory(0, length);
+        }
+        var added = Encoding.UTF8.GetBytes(script);
+        var newLength = length - StructuredDataRoom.Length + added.Length;
+        if (newLength <= buffer.Length)
+        {
+            // SetLength first: growing a MemoryStream clears the new tail, which would wipe what we move there.
+            page.SetLength(newLength);
+            buffer.AsSpan(at + StructuredDataRoom.Length, length - (at + StructuredDataRoom.Length)).CopyTo(buffer.AsSpan(at + added.Length));
+            added.CopyTo(buffer.AsSpan(at));
+            return buffer.AsMemory(0, newLength);
+        }
+        var result = new byte[newLength];
+        buffer.AsSpan(0, at).CopyTo(result);
+        added.CopyTo(result.AsSpan(at));
+        buffer.AsSpan(at + StructuredDataRoom.Length, length - (at + StructuredDataRoom.Length)).CopyTo(result.AsSpan(at + added.Length));
         return result;
     }
 

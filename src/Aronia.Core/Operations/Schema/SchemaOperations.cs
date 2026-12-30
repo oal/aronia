@@ -181,11 +181,15 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
             stillWaiting?.Dispose();
         }
         var latest = await ctx.Session.Schema.GetLatestRevisionAsync(ct).ConfigureAwait(false);
-        var applied = latest is null ? null : ContentSchema.Parse(latest.ManifestJson);
+        var sameAsCode = latest is not null && latest.Hash == code.Hash;
+        var applied = latest is null ? null : sameAsCode ? code : ContentSchema.Parse(latest.ManifestJson);
         // Reads go through the key history of the applied revisions, whatever happens next (a pending plan included), and so does the plan.
         var (history, revisions) = await SchemaHistories.LoadAsync(ctx.Session.Schema, latest, ct).ConfigureAwait(false);
         var appliedHistory = new SchemaHistory(history, revisions);
-        applied?.AttachHistory(appliedHistory);
+        if (!sameAsCode)
+        {
+            applied?.AttachHistory(appliedHistory);
+        }
         var plan = SchemaPlanner.Plan(applied, code);
         code.AttachHistory(appliedHistory);
         if (applied is not null && latest!.Hash != code.Hash && !ctx.DryRun && ctx.Registry.IsPending)

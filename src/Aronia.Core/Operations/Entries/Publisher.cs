@@ -147,7 +147,8 @@ internal static class Publisher
             foreach (var part in plan.Publish)
             {
                 var raw = part.RawCurrent;
-                var data = part.Schema.Carry(part.Schema.Upgrade(raw), raw);
+                var data = part.Schema.UpgradeTaking(raw);
+                part.Schema.CarryInto(data, raw);
                 var version = new VersionRow(
                     ctx.NewId(), entry.Id, part.Locale, 0, "published", data, part.IsInvariant ? after.CurrentParent : null, ctx.VersionHash,
                     part.Base is null ? [] : [part.Base.Id], changesetId, ctx.Actor.ToRef(), ctx.Now)
@@ -1289,7 +1290,7 @@ internal static class Publisher
             await ctx.Content.SetPublishedReferencesAsync(entry.Id, publishedPart.Locale, version.Id, ct).ConfigureAwait(false);
             after = after.WithPart(publishedPart with { Part = row, Published = version });
 
-            var changed = beforePart.Schema.ChangedFields(newBase, oldBase);
+            var changed = publishedChanged;
             changes.AddRange(FieldChanges.Between(beforePart.Schema, beforePart.Published is null ? null : oldBase, newBase, changed));
             publishedParts.Add(new PublishedPart(publishedPart.IsInvariant ? null : publishedPart.Locale, version.Id, version.Number, changed));
         }
