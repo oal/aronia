@@ -30,6 +30,7 @@ internal sealed class PlanValueMapper
     private readonly IReadOnlyDictionary<string, IReadOnlyList<string>> _fileShas;
     private readonly Func<string, string> _idOfKey;
     private readonly IReadOnlyDictionary<string, string> _keyOf;
+    private readonly Func<string, string?> _typeOf;
     private readonly Connection _connection;
     private readonly IReadOnlySet<string> _sharedTextFiles;
     private readonly FileBatch? _files;
@@ -81,7 +82,8 @@ internal sealed class PlanValueMapper
         IReadOnlyDictionary<string, string> KeyOf,
         Connection Connection,
         IReadOnlySet<string> SharedTextFiles,
-        FileBatch? Files = null);
+        FileBatch? Files = null,
+        Func<string, string?>? TypeOf = null);
 
     /// <summary>Creates the mapper for one plan folder and its keys, assets and file hashes.</summary>
     public PlanValueMapper(Context context)
@@ -105,6 +107,7 @@ internal sealed class PlanValueMapper
         _fileShas = context.References.FileShas;
         _idOfKey = context.IdOfKey;
         _keyOf = context.KeyOf;
+        _typeOf = context.TypeOf ?? (_ => null);
         _connection = context.Connection;
         _sharedTextFiles = context.SharedTextFiles;
         _files = context.Files;
@@ -185,7 +188,8 @@ internal sealed class PlanValueMapper
         }
         if (field?.Kind is "list" or "refs" && node is JsonArray items)
         {
-            var item = field.Kind == "refs" ? RefField
+            var item = field.Kind == "refs"
+                ? field.Targets is null ? RefField : new ManifestField { Kind = "ref", Targets = field.Targets }
                 : field.Item is { } defined ? new ManifestField { Kind = defined.Kind, Format = defined.Format, Enum = defined.Enum } : null;
             var result = new JsonArray([.. items.Select(value => Expand(state, value, item, fromPlan, record))]);
             return fromPlan ? Record(state, result, node, true, record) : result;
@@ -202,12 +206,24 @@ internal sealed class PlanValueMapper
                     ? Record(state, JsonValue.Create(ids[^1])!, obj, true, record)
                     : NormalizeGeneric(state, obj, fromPlan, record);
             }
-            if (fromPlan && Text(obj["$key"]) is { } key)
+            if (fromPlan && ReferenceRules.ContainsKey(obj))
             {
-                return Record(state, JsonValue.Create(_idOfKey(key))!, obj, true, record);
+                if (ReferenceRules.Refuses(obj))
+                {
+                    return RefusedReference();
+                }
+                return Record(state, JsonValue.Create(_idOfKey(ReferenceRules.Key(obj)!))!, obj, true, record);
             }
-            if (fromPlan && field?.Kind is ("ref" or "asset") && Text(obj["id"]) is { } referenceId)
-                return Record(state, JsonValue.Create(Guid.TryParse(referenceId, out var guid) ? guid.ToString() : referenceId)!, obj, true, record);
+            if (fromPlan && field is { Kind: "ref" or "asset" } referenceField && ReferenceRules.Id(obj) is { } referenceId)
+            {
+                var normalizedId = ReferenceRules.NormalizeId(referenceId);
+                var targetType = _typeOf(normalizedId);
+                if (ReferenceRules.Refuses(obj, targetType, targetType is null ? referenceField.Targets : null))
+                {
+                    return RefusedReference();
+                }
+                return Record(state, JsonValue.Create(normalizedId)!, obj, true, record);
+            }
             if (obj.ContainsKey("$blob"))
             {
                 return Blob(state, obj, fromPlan, record);
@@ -433,7 +449,7 @@ internal sealed class PlanValueMapper
             {
                 continue;
             }
-            var expanded = name == "ref" && fromPlan && value is JsonObject referenceObject && Text(referenceObject["id"]) is not null
+            var expanded = name == "ref" && fromPlan && value is JsonObject referenceObject && ReferenceRules.Id(referenceObject) is not null
                 ? Expand(state, referenceObject, RefField, fromPlan, record)
                 : Expand(state, value, null, fromPlan, record);
             if (name == "href" && expanded is JsonValue hrefValue && hrefValue.GetValueKind() == JsonValueKind.String)
@@ -521,7 +537,7 @@ internal sealed class PlanValueMapper
         JsonNode? shared = (item["sys"] as JsonObject)?["ref"] ?? item["ref"];
         if (shared is not null)
         {
-            if (Expand(state, shared, null, fromPlan, record) is { } expandedShared)
+            if (Expand(state, shared, RefField, fromPlan, record) is { } expandedShared)
             {
                 if (expandedShared is JsonValue sharedText && sharedText.GetValueKind() == JsonValueKind.String
                     && NormalizeGuid(sharedText.GetValue<string>()) is { } canonical)
@@ -1406,6 +1422,9 @@ internal sealed class PlanValueMapper
 
     private static string? Text(JsonNode? node) =>
         node is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;
+
+    // Comparing ignores a null and an empty text, so a reference the host refuses becomes a number, which no stored reference has.
+    private static JsonNode RefusedReference() => JsonValue.Create(0)!;
 
     private static IEnumerable<JsonNode> Walk(JsonNode? node)
     {

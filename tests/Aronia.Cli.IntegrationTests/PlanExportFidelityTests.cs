@@ -2917,6 +2917,136 @@ public sealed class PlanExportFidelityTests
         await NothingChangesAsync(cli, plan);
     }
 
+    /// <summary>The sample model with a reference field on its hero component.</summary>
+    private sealed class HeroAuthorModel : IContentModel
+    {
+        private const string Hash = "sha256:heroauthor00000000000000000000";
+
+        public static ContentModel Model { get; } = Make();
+
+        private static ContentModel Make()
+        {
+            var manifest = JsonNode.Parse(Aronia.TestModel.TestModel.Model.ManifestJson)!.AsObject();
+            var hero = manifest["types"]!.AsArray().Single(t => (string)t!["key"]! == "hero")!;
+            hero["fields"]!.AsArray().Add(new JsonObject
+            {
+                ["key"] = "by", ["kind"] = "ref", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
+                ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, ["targets"] = new JsonArray("author"),
+            });
+            manifest["hash"] = Hash;
+            return new ContentModel(manifest.ToJsonString(), Hash, Aronia.TestModel.TestModel.Model.Types, Aronia.TestModel.TestModel.Model.Sites);
+        }
+    }
+
+    [Fact]
+    public async Task A_reference_apply_refuses_is_replaced_with_the_hosts_and_the_plan_applies_again()
+    {
+        await using var host = await SampleHost.StartAsync<HeroAuthorModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        static string ArticleFields(string author, string tags, string related, string link, string bodyRef, string by, string sharedRef, string kept) =>
+            "  - create: article\n    key: art\n    site: main\n    parent: { $key: front }\n    fields:\n"
+            + "      slug: art\n      heading: Art\n      publishedOn: 2026-01-02\n"
+            + $"      author: {author}\n"
+            + $"      tags: {tags}\n"
+            + $"      related: {related}\n"
+            + $"      callToAction: {{ kind: internal, ref: {link} }}\n"
+            + "      body: { type: doc, attrs: { schemaVersion: 1 }, content: [ { type: paragraph, content: [ { type: text, text: Kari, marks: [ { type: link, attrs: { kind: internal, ref: "
+            + bodyRef + " } } ] } ] } ] }\n"
+            + "      sections:\n"
+            + $"        - type: hero\n          key: h1\n          fields: {{ headline: Inline, by: {by} }}\n"
+            + $"        - type: hero\n          key: h2\n          sys: {{ ref: {sharedRef} }}\n"
+            + $"        - type: hero\n          key: h3\n          fields: {{ headline: Kept, by: {kept} }}\n";
+        const string Front = "  - create: landingPage\n    key: front\n    site: main\n    fields: { slug: front, heading: Front, publishedOn: 2026-01-01 }\n";
+        var seed = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: author\n    key: kari\n    fields: { name: Kari }\n"
+            + "  - create: tag\n    key: t1\n    fields: { label: One }\n"
+            + Front
+            + "  - create: hero\n    key: shared-hero\n    fields: { headline: Shared }\n"
+            + ArticleFields("{ $key: kari }", "[ { $key: t1 } ]", "{ $key: front }", "{ $key: kari }", "{ $key: kari }", "{ $key: kari }", "{ $key: shared-hero }", "{ $key: kari }")));
+        await ApplyAndPublishAsync(cli, seed);
+
+        var frontId = Id("front");
+        var kariId = Id("kari");
+        var sharedHeroId = Id("shared-hero");
+        var kariIdWithoutHyphens = kariId.Replace("-", "");
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: author\n    key: kari\n    fields: { name: Kari }\n"
+            + "  - create: tag\n    key: t1\n    fields: { label: One }\n"
+            + Front
+            + "  - create: hero\n    key: shared-hero\n    fields: { headline: Shared }\n"
+            + ArticleFields($"{{ $key: kari, type: wrong }}", "[ { $key: t1, id: null } ]",
+                $"{{ id: {frontId}, type: landingPage }}", $"{{ id: {kariIdWithoutHyphens}, type: wrong }}",
+                $"{{ id: {kariId}, type: wrong }}", $"{{ id: {kariId}, type: wrong }}", $"{{ id: {sharedHeroId}, type: wrong }}",
+                "{ $key: kari, note: x }")));
+        var refused = await cli.RunAsync("apply", plan, "--dry-run");
+        Assert.NotEqual(0, refused.Exit);
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var warnings = export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!).ToList() ?? [];
+        Assert.Empty(warnings);
+        var fields = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        Assert.True(JsonNode.DeepEquals(new JsonObject { ["$key"] = "kari" }, fields["author"]), fields["author"]?.ToJsonString());
+        Assert.True(JsonNode.DeepEquals(new JsonObject { ["$key"] = "t1" }, fields["tags"]![0]), fields["tags"]?.ToJsonString());
+        Assert.True(JsonNode.DeepEquals(new JsonObject { ["id"] = Id("front"), ["type"] = "landingPage" }, fields["related"]), fields["related"]?.ToJsonString());
+        Assert.True(JsonNode.DeepEquals(new JsonObject { ["$key"] = "kari" }, fields["callToAction"]!["ref"]), fields["callToAction"]?.ToJsonString());
+        var body = fields["body"]!;
+        if (body is JsonObject markdown && markdown.ContainsKey("$markdown"))
+        {
+            Assert.Equal("[Kari](aronia:$kari)", (string?)markdown["$markdown"]);
+        }
+        else
+        {
+            Assert.True(JsonNode.DeepEquals(new JsonObject { ["$key"] = "kari" }, body["content"]![0]!["content"]![0]!["marks"]![0]!["attrs"]!["ref"]),
+                body.ToJsonString());
+        }
+        var sections = fields["sections"]!.AsArray().OfType<JsonObject>().ToDictionary(s => (string)s["key"]!, s => s);
+        Assert.True(JsonNode.DeepEquals(new JsonObject { ["$key"] = "kari" }, sections["h1"]["fields"]!["by"]), sections["h1"].ToJsonString());
+        Assert.True(JsonNode.DeepEquals(new JsonObject { ["$key"] = "shared-hero" }, sections["h2"]["sys"]!["ref"]), sections["h2"].ToJsonString());
+        Assert.True(JsonNode.DeepEquals(new JsonObject { ["$key"] = "kari", ["note"] = "x" }, sections["h3"]["fields"]!["by"]), sections["h3"].ToJsonString());
+
+        (await cli.RunAsync("apply", plan, "--dry-run")).Ok();
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task A_refused_reference_to_a_target_outside_the_plan_is_replaced_from_the_hosts_stub()
+    {
+        await using var host = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        const string Front = "  - create: landingPage\n    key: front\n    site: main\n    fields: { slug: front, heading: Front, publishedOn: 2026-01-01 }\n";
+        var seed = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: author\n    key: kari\n    fields: { name: Kari }\n"
+            + Front
+            + "  - create: article\n    key: art\n    site: main\n    parent: { $key: front }\n    fields:\n"
+            + "      slug: art\n      heading: Art\n      publishedOn: 2026-01-02\n"
+            + "      author: { $key: kari }\n"
+            + "      related: { $key: front }\n"
+            + "      callToAction: { kind: internal, ref: { $key: kari } }\n"));
+        await ApplyAndPublishAsync(cli, seed);
+
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: article\n    key: art\n    site: main\n    parent: { id: " + Id("front") + " }\n    fields:\n"
+            + "      slug: art\n      heading: Art\n      publishedOn: 2026-01-02\n"
+            + $"      author: {{ id: {Id("kari")}, type: wrong }}\n"
+            + $"      related: {{ id: {Id("front")}, type: article }}\n"
+            + $"      callToAction: {{ kind: internal, ref: {{ id: {Id("kari")}, type: wrong }} }}\n"));
+        var refused = await cli.RunAsync("apply", plan, "--dry-run");
+        Assert.NotEqual(0, refused.Exit);
+
+        var export = await cli.RunAsync("export", Id("art"), "--into", plan);
+        export.Ok();
+
+        var fields = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        Assert.Equal(Id("kari"), (string?)fields["author"]);
+        Assert.Equal(Id("front"), (string?)fields["related"]);
+        Assert.Equal(Id("kari"), (string?)fields["callToAction"]!["ref"]);
+
+        (await cli.RunAsync("apply", plan, "--dry-run")).Ok();
+    }
+
     [Fact]
     public async Task A_component_that_changes_type_leaves_out_the_old_types_fields_and_applies_again()
     {

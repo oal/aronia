@@ -1850,11 +1850,7 @@ internal static class PlanExecutor
     {
         switch (node)
         {
-            case JsonObject o when o.Count == 1 && o["$key"] is { } keyNode:
-                if (!TryString(keyNode, out var key))
-                {
-                    throw Fail.Usage(UsageReason.BadRef, $"'{InputBinding.Shorten(o.ToJsonString())}' isn't a key reference: \"$key\" takes a plan key (a string).");
-                }
+            case JsonObject o when ReferenceRules.Key(o) is { } key:
                 return JsonValue.Create(idOf(key).ToString());
             case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue escaping && escaping.TryGetValue<string>(out var path) && IsEscapingFileReference(path):
                 throw Fail.Usage(UsageReason.BadInput, $"The file reference '{InputBinding.Shorten(path)}' must be a relative path inside the plan's folder.",
@@ -1871,6 +1867,14 @@ internal static class PlanExecutor
                 // HTML for a rich-text field: the field's normaliser converts it (Aronia.Content.Html); links stay external.
                 return o.DeepClone();
             case JsonObject o:
+                if (ReferenceRules.ContainsKey(o))
+                {
+                    if (o.Count == 1)
+                    {
+                        throw Fail.Usage(UsageReason.BadRef, $"'{InputBinding.Shorten(o.ToJsonString())}' isn't a key reference: \"$key\" takes a plan key (a string).");
+                    }
+                    throw Fail.Usage(UsageReason.NotSupported, $"The plan directive '{ReferenceRules.KeyName}' isn't supported here (files, '@path', are read by the CLI's plan apply, M5).");
+                }
                 if (o.Select(p => p.Key).FirstOrDefault(k => k.StartsWith('$')) is { } directive)
                 {
                     throw Fail.Usage(UsageReason.NotSupported, $"The plan directive '{InputBinding.Shorten(directive)}' isn't supported here (files, '@path', are read by the CLI's plan apply, M5).");

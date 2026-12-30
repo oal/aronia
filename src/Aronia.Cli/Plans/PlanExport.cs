@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Aronia.Cli.Commands;
+using Aronia.Cli.Content;
 using Aronia.Cli.Host;
 using Aronia.Cli.Manifest;
 
@@ -244,6 +245,7 @@ internal static class PlanExport
         var exported = new Dictionary<string, Exported>(StringComparer.OrdinalIgnoreCase);
         var skipped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var referenceNodes = new HashSet<JsonNode>(ReferenceEqualityComparer.Instance);
+        var referenceTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var order = new List<string>();
         while (queue.Count > 0)
         {
@@ -306,7 +308,7 @@ internal static class PlanExport
                 FirstPublished(first);
                 create["publishedAt"] = null;
             }
-            create["fields"] = Fields(first["fields"] as JsonObject, rules, type, computed, null, references, referenceNodes);
+            create["fields"] = Fields(first["fields"] as JsonObject, rules, type, computed, null, references, referenceNodes, referenceTypes);
             // A plain export saves the file; export --into leaves the stored blob for the merge, which downloads a file
             // only when it writes a new blob.
             if (originals is null && type.Kind == "asset" && create["fields"]?["blob"] is JsonObject blob && (string?)blob["sha256"] is { Length: 64 })
@@ -322,7 +324,7 @@ internal static class PlanExport
                     FirstPublished(read);
                 }
                 var localized = rules.LocalizedKeys(type);
-                var localeFields = Fields(read["fields"] as JsonObject, rules, type, computed, localized, references, referenceNodes);
+                var localeFields = Fields(read["fields"] as JsonObject, rules, type, computed, localized, references, referenceNodes, referenceTypes);
                 steps.Add(new JsonObject { ["set"] = (string?)first["id"], ["locale"] = other, ["fields"] = localeFields });
             }
             if (publishedAt && firstPublished.Count > 0)
@@ -388,7 +390,7 @@ internal static class PlanExport
                 places.Push(child);
             }
         }
-        return new Export(sorted, exported, skipped, referenceNodes, schema);
+        return new Export(sorted, exported, skipped, referenceNodes, schema, referenceTypes);
     }
 
     /// <summary>
@@ -471,8 +473,9 @@ internal static class PlanExport
     /// </summary>
     internal sealed record Exported(List<JsonObject> Steps, HashSet<string> References, string? Parent, string? Site, bool Tree, Manifest.ManifestType Type, bool KnowsVisibility, JsonObject? Read = null);
 
-    /// <summary>What <see cref="CollectAsync"/> found: the entries in plan order, each one's steps, those the selection found but left out (<c>skip</c>), the reference nodes in their values, and the schema.</summary>
-    internal sealed record Export(List<string> Order, Dictionary<string, Exported> Entries, HashSet<string> Skipped, HashSet<JsonNode> ReferenceNodes, Manifest.SchemaManifest Schema);
+    /// <summary>What <see cref="CollectAsync"/> found: the entries in plan order, each one's steps, those the selection found but left out (<c>skip</c>), the reference nodes in their values, the schema, and the type each reference stub named by its id.</summary>
+    internal sealed record Export(List<string> Order, Dictionary<string, Exported> Entries, HashSet<string> Skipped, HashSet<JsonNode> ReferenceNodes, Manifest.SchemaManifest Schema,
+        Dictionary<string, string>? ReferenceTypes = null);
 
     /// <summary>A file's name as one part of a path here: the host's name for it, without what would lead to another folder or that a plan's file reference refuses.</summary>
     internal static string LocalName(string name) =>
@@ -630,8 +633,9 @@ internal static class PlanExport
         return ids;
     }
 
-    /// <summary>Field values as a write takes them: reference stubs as ids (collected, and their nodes kept), computed fields left out, only <paramref name="only"/> when given. A JSON field is copied as it is.</summary>
-    internal static JsonObject Fields(JsonObject? fields, PlanRules rules, ManifestType type, IReadOnlySet<string> computed, IReadOnlySet<string>? only, HashSet<string> references, HashSet<JsonNode> nodes)
+    /// <summary>Field values as a write takes them: reference stubs as ids (collected, their nodes kept and their target types recorded by id), computed fields left out, only <paramref name="only"/> when given. A JSON field is copied as it is.</summary>
+    internal static JsonObject Fields(JsonObject? fields, PlanRules rules, ManifestType type, IReadOnlySet<string> computed, IReadOnlySet<string>? only, HashSet<string> references, HashSet<JsonNode> nodes,
+        Dictionary<string, string>? types = null)
     {
         var result = new JsonObject();
         foreach (var (key, value) in fields ?? [])
@@ -641,7 +645,7 @@ internal static class PlanExport
                 continue;
             }
             var field = PlanRules.Current(type.Fields, key);
-            result[key] = Ids(value, references, nodes, rules, field);
+            result[key] = Ids(value, references, nodes, rules, field, types);
         }
         return result;
     }
@@ -654,7 +658,7 @@ internal static class PlanExport
         _ => false,
     };
 
-    private static JsonNode? Ids(JsonNode? node, HashSet<string> references, HashSet<JsonNode> nodes, PlanRules rules, ManifestField? field)
+    private static JsonNode? Ids(JsonNode? node, HashSet<string> references, HashSet<JsonNode> nodes, PlanRules rules, ManifestField? field, Dictionary<string, string>? types)
     {
         if (field?.Kind == "json")
         {
@@ -669,6 +673,10 @@ internal static class PlanExport
             case JsonObject stub when stub["id"] is JsonValue id && id.TryGetValue<string>(out var text) && Guid.TryParse(text, out _)
                                       && stub.ContainsKey("type") && stub.ContainsKey("sys") && !stub.ContainsKey("fields"):
                 references.Add(text);
+                if (types is not null && stub["type"] is JsonValue typeValue && typeValue.TryGetValue<string>(out var type) && type.Length > 0)
+                {
+                    types[ReferenceRules.NormalizeId(text)] = type;
+                }
                 var reference = JsonValue.Create(text);
                 nodes.Add(reference);
                 return reference;
@@ -676,7 +684,7 @@ internal static class PlanExport
                 // A link as a write takes it: the url (and its locale) the host computes left out, and an internal link's empty
                 // anchor and query.
                 return new JsonObject(link.Where(p => p.Key is not ("url" or "locale") && !(p.Key is "anchor" or "query" && p.Value is null))
-                    .Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, rules, null))));
+                    .Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, rules, null, types))));
             case JsonObject obj:
                 if (obj["sys"] is JsonObject sys && sys.All(p => p.Key is "ref" or "locale") && sys["ref"] is JsonValue shared && shared.TryGetValue<string>(out var sharedId))
                 {
@@ -686,39 +694,40 @@ internal static class PlanExport
                     var sharedRef = JsonValue.Create(sharedId);
                     nodes.Add(sharedRef);
                     return new JsonObject(obj.Where(p => p.Key != "fields")
-                        .Select(p => KeyValuePair.Create(p.Key, p.Key == "sys" ? new JsonObject { ["ref"] = sharedRef } : Ids(p.Value, references, nodes, rules, null))));
+                        .Select(p => KeyValuePair.Create(p.Key, p.Key == "sys" ? new JsonObject { ["ref"] = sharedRef } : Ids(p.Value, references, nodes, rules, null, types))));
                 }
                 if (field?.Kind == "object" && rules.ObjectFields(field.Object) is { } objectFields)
                 {
-                    return IdsFields(obj, objectFields, references, nodes, rules);
+                    return IdsFields(obj, objectFields, references, nodes, rules, types);
                 }
                 if (field?.Kind is "component" or "components" or "objects" && obj["fields"] is JsonObject componentFields)
                 {
                     var componentFieldsDefs = field.Kind == "objects" ? rules.ObjectFields(field.Object) : rules.TypeFields(Text(obj["type"]));
                     return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key,
                         p.Key == "fields" && componentFieldsDefs is not null
-                            ? IdsFields(componentFields, componentFieldsDefs, references, nodes, rules)
-                            : Ids(p.Value, references, nodes, rules, null))));
+                            ? IdsFields(componentFields, componentFieldsDefs, references, nodes, rules, types)
+                            : Ids(p.Value, references, nodes, rules, null, types))));
                 }
                 if (obj["componentType"] is JsonValue componentTypeValue && componentTypeValue.TryGetValue<string>(out var richComponent)
                     && obj["fields"] is JsonObject richFields)
                 {
                     return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key,
-                        p.Key == "fields" ? IdsFields(richFields, rules.TypeFields(richComponent), references, nodes, rules) : Ids(p.Value, references, nodes, rules, null))));
+                        p.Key == "fields" ? IdsFields(richFields, rules.TypeFields(richComponent), references, nodes, rules, types) : Ids(p.Value, references, nodes, rules, null, types))));
                 }
-                return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, rules, null))));
+                return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, rules, null, types))));
             case JsonArray array when field?.Kind is "components" or "objects":
-                return new JsonArray([.. array.Select(i => i is JsonObject ? Ids(i, references, nodes, rules, field) : Ids(i, references, nodes, rules, null))]);
+                return new JsonArray([.. array.Select(i => i is JsonObject ? Ids(i, references, nodes, rules, field, types) : Ids(i, references, nodes, rules, null, types))]);
             case JsonArray array:
-                return new JsonArray([.. array.Select(i => Ids(i, references, nodes, rules, null))]);
+                return new JsonArray([.. array.Select(i => Ids(i, references, nodes, rules, null, types))]);
             default:
                 return node?.DeepClone();
         }
     }
 
-    private static JsonObject IdsFields(JsonObject fields, List<ManifestField>? definitions, HashSet<string> references, HashSet<JsonNode> nodes, PlanRules rules) =>
+    private static JsonObject IdsFields(JsonObject fields, List<ManifestField>? definitions, HashSet<string> references, HashSet<JsonNode> nodes, PlanRules rules,
+        Dictionary<string, string>? types) =>
         new(fields.Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, rules,
-            definitions is null ? null : PlanRules.Current(definitions, p.Key)))));
+            definitions is null ? null : PlanRules.Current(definitions, p.Key), types))));
 
     private static string? Text(JsonNode? node) => node is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String ? value.GetValue<string>() : null;
 }
