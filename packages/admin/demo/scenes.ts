@@ -587,7 +587,7 @@ function directoryHost(directory: Map<string, ListedRow>): Handler {
     if (rest === "leases") return { status: 200, body: { entry: id, locale, changeset: layer, held: true, lease: null, takenOver: false, renewAfter: 30 } };
     if (rest === "leases/release") return { status: 200, body: { released: true } };
     if (rest === "events") return { status: 200, body: { items: [], next: null } };
-    if (rest === "drafts") return { status: 200, body: { entry: id, items: [] } };
+    if (rest === "drafts") return { status: 200, body: { entry: id, items: [], changes: [] } };
     if (rest === "references") return { status: 200, body: { items: [], next: null } };
     if (rest === "versions" && reads) {
       return {

@@ -784,7 +784,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     }
     if (rest === "drafts") {
       const items = LOCALES.filter((l) => drafts.has(`${SHARED}|${l}`)).map((l) => ({ changeset: null, locale: l, revision: revisionOf(SHARED, l), changedFields: changesBetween(published[l] ?? null, drafts.get(`${SHARED}|${l}`)!).map((c) => c.path), conflicts: 0, updatedBy: ingrid, updatedAt: now() }));
-      return ok({ entry: ids.article, items } as unknown as Json);
+      return ok({ entry: ids.article, items, changes: [] } as unknown as Json);
     }
     if (rest === "leases") return ok({ entry: ids.article, locale, changeset: layer === SHARED ? null : layer, held: true, lease: null, takenOver: false, renewAfter: 30 });
     if (rest === "leases/release") return ok({ released: true });

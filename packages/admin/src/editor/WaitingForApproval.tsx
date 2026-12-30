@@ -109,19 +109,15 @@ export const SENT_WORDS = { in_review: "review.bar.waiting", approved: "state.ap
 
 const REFRESH_MS = 30_000;
 
-/** How many scheduled changesets are read to see whether one takes the entry off the site: the ones that go live first. */
-const SCHEDULED_READ = 20;
-
-/** What a scheduled changeset records about an entry without a draft of it, in this language: taken off the site, or another change (a move). */
-function recorded(changeset: ChangesetRecord, target: EditorTarget): "takenDown" | "change" | null {
-  const changes = (changeset.entries.find((e) => e.id === target.entry)?.changes ?? []).filter((c) => c.locale === null || c.locale === target.locale);
-  return changes.some((c) => c.kind === "unpublish" || c.kind === "delete") ? "takenDown" : changes.length > 0 ? "change" : null;
+/** Whether a recorded change takes its entry or part off the site. */
+function takesDown(kind: string): boolean {
+  return kind === "unpublish" || kind === "delete";
 }
 
 /**
  * The entry's changes that wait for approval, have it or are scheduled, for the entry open in the shared draft. They are read
- * again while there are any. `drafts.list` has only drafts, so what a scheduled changeset records without one (that a page is
- * taken off the site) is read from the scheduled changesets themselves.
+ * again while there are any. Both its drafts and the changes recorded without one (unpublish, delete, move, visibility,
+ * publishUntil) come from `drafts.list`; `changesets.get` names the one asked and when it goes live.
  */
 export function useSentWork(target: EditorTarget): readonly SentWork[] {
   const { api } = useApp();
@@ -134,41 +130,49 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
     queryFn: () => api.call("drafts.list", { entry: target.entry }),
     enabled,
     retry: false,
-    refetchInterval: (query) => (query.state.data?.items.some((d) => d.changeset !== null && d.changeset.state in SENT_WORDS) ? REFRESH_MS : false),
+    refetchInterval: (query) => (
+      query.state.data?.items.some((d) => d.changeset !== null && d.changeset.state in SENT_WORDS)
+      || query.state.data?.changes.some((c) => c.changeset.state in SENT_WORDS)
+        ? REFRESH_MS
+        : false),
   });
-  const reads = inShared && mayRun(access.data, "changesets.list") && mayRun(access.data, "changesets.get");
-  const scheduled = useQuery({
-    queryKey: ["changesets", "scheduled-first"],
-    queryFn: () => api.call("changesets.list", { state: "scheduled", sort: "publishAt", limit: SCHEDULED_READ }),
-    enabled: reads,
-    retry: false,
-    staleTime: REFRESH_MS,
-  });
-  const layers = new Map<string, SentWork["layer"] & { state: string; locales: (string | null)[] }>();
+  const layers = new Map<string, SentWork["layer"] & { state: string; locales: (string | null)[]; changes: { kind: string; locale: string | null }[] }>();
+  const layerOf = (changeset: SentWork["layer"] & { id: string; state: string }) => {
+    const layer = layers.get(changeset.id) ?? { ...changeset, locales: [], changes: [] };
+    layers.set(changeset.id, layer);
+    return layer;
+  };
   for (const d of enabled ? (drafts.data?.items ?? []) : []) {
     if (d.changeset === null || !(d.changeset.state in SENT_WORDS)) continue;
-    const layer = layers.get(d.changeset.id) ?? { ...d.changeset, locales: [] };
-    layer.locales.push(d.locale);
-    layers.set(d.changeset.id, layer);
+    layerOf(d.changeset).locales.push(d.locale);
   }
-  for (const c of reads ? (scheduled.data?.items ?? []) : []) if (!layers.has(c.id)) layers.set(c.id, { ...c, locales: [] });
+  for (const c of enabled ? (drafts.data?.changes ?? []) : []) {
+    // A recorded restore does nothing here: `drafts.list` only answers for an entry that isn't deleted.
+    if (!(c.changeset.state in SENT_WORDS) || c.kind === "restore") continue;
+    layerOf(c.changeset).changes.push({ kind: c.kind, locale: c.locale });
+  }
   const records = useQueries({
-    queries: [...layers].map(([id, { locales }]) => ({
+    queries: [...layers].map(([id]) => ({
       queryKey: ["changeset", id, "get"],
       queryFn: () => api.call("changesets.get", { changeset: id }),
       staleTime: REFRESH_MS,
-      refetchInterval: locales.length > 0 ? REFRESH_MS : (false as const),
+      refetchInterval: REFRESH_MS,
       retry: false,
     })),
   });
-  return [...layers].flatMap(([id, { locales, ...layer }], i): SentWork[] => {
+  return [...layers].flatMap(([id, { locales, changes, ...layer }], i): SentWork[] => {
     const changeset = records[i]?.data ?? null;
     const state = changeset?.state ?? layer.state;
     if (!(state in SENT_WORDS)) return [];
-    const found = changeset === null ? null : recorded(changeset, target);
-    const here = locales.some((l) => l === null || l === target.locale) || found !== null;
-    if (!here && locales.length === 0) return [];
-    return [{ id, state: state as SentWork["state"], changeset, layer, takenDown: found === "takenDown" && state === "scheduled", elsewhere: here ? [] : locales.filter((l) => l !== null) }];
+    const here = [...locales.filter((l) => l === null || l === target.locale), ...changes.filter((c) => c.locale === null || c.locale === target.locale)].length > 0;
+    const elsewhere = here
+      ? []
+      : [...new Set([...locales.filter((l): l is string => l !== null), ...changes.map((c) => c.locale).filter((l): l is string => l !== null)])];
+    if (!here && elsewhere.length === 0) return [];
+    const takenDown = here
+      ? changes.some((c) => (c.locale === null || c.locale === target.locale) && takesDown(c.kind))
+      : elsewhere.every((l) => changes.some((c) => c.locale === l && takesDown(c.kind)));
+    return [{ id, state: state as SentWork["state"], changeset, layer, takenDown, elsewhere }];
   });
 }
 
@@ -197,18 +201,25 @@ export function SentNotes({ work, target, title: name, canWrite }: { work: reado
             {changesetTitle(changeset ?? layer, i18n)}
           </Link>
         );
-        const goesOn = state !== "scheduled" && canWrite && (mine || !reviews);
+        const goesOn = state !== "scheduled" && !takenDown && canWrite && (mine || !reviews);
+        const says = takenDown
+          ? state === "scheduled"
+            ? (at ? t("sent.takenDown", { title, when: i18n.dateTime(at) }) : t("sent.takenDownPlain", { title }))
+            : state === "approved"
+              ? t("sent.takenDown.approved", { title })
+              : t(mine ? "sent.takenDown.waiting.mine" : "sent.takenDown.waiting", { title })
+          : state === "scheduled"
+            ? (at ? t("sent.scheduled", { title, when: i18n.dateTime(at) }) : t("sent.scheduledPlain", { title }))
+            : t(state === "approved" ? "sent.approved" : mine ? "sent.waiting.mine" : "sent.waiting", { title });
         return (
           <div key={id} className="editor-note approval-note" data-testid="sent-note" data-state={state}>
             <Icon name={state === "scheduled" ? "clock" : state === "approved" ? "check" : "review"} />
             <p className="editor-note-text">
               <span>
-                <strong className="editor-note-title">
-                  {takenDown ? (at ? t("sent.takenDown", { title, when: i18n.dateTime(at) }) : t("sent.takenDownPlain", { title })) : state === "scheduled" ? (at ? t("sent.scheduled", { title, when: i18n.dateTime(at) }) : t("sent.scheduledPlain", { title })) : t(state === "approved" ? "sent.approved" : mine ? "sent.waiting.mine" : "sent.waiting", { title })}
-                </strong>{" "}
+                <strong className="editor-note-title">{says}</strong>{" "}
                 {state === "in_review" && asked
                   ? rich(mine ? "sent.asked.mine" : "sent.asked", { who: actorWithClient(asked.by, i18n, adminClient), when: <RelativeTime value={asked.at} />, changeset: link })
-                  : rich(takenDown ? "sent.takenDownIn" : "sent.in", { changeset: link })}{" "}
+                  : rich(takenDown ? (state === "approved" ? "sent.takenDownApprovedIn" : "sent.takenDownIn") : "sent.in", { changeset: link })}{" "}
                 {state === "in_review" && mine && changeset?.review.approvers && !changeset.review.approvers.you ? `${approversText(changeset.review.approvers, i18n)} ` : null}
                 {takenDown || elsewhere.length > 0 ? null : t("sent.without", { title })}
               </span>

@@ -183,8 +183,8 @@ describe("preview per site", () => {
     expect((await screen.findByTestId("address-no-preview"))?.textContent).toContain("Events doesn't have a preview URL or origin configured in this environment");
   });
 
-  it("shows each site's preview address, or why there is none, in Settings → Sites", async () => {
-    renderAt("/admin/settings/sites", fakeHost(libraryHost({ twoSites: true })), { previewUrl: PREVIEW });
+  it("shows each site's preview address, or why there is none, in System → Sites", async () => {
+    renderAt("/admin/system/sites", fakeHost(libraryHost({ twoSites: true })), { previewUrl: PREVIEW });
     const events = (await screen.findByRole("heading", { name: "Events" })).closest("section")!;
     expect((events)?.textContent).toContain("None: neither a preview URL nor an origin here");
     expect((events)?.textContent).toContain("Aronia:Sites:events:PreviewUrl");

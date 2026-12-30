@@ -63,6 +63,8 @@ function peopleHost(handle: (call: Call) => { status: number; body: Json; header
     const url = new URL(call.path, "https://cms.example.com");
     if (url.pathname === `${BASE}/access`) return { status: 200, body: access };
     if (url.pathname === `${BASE}/roles`) return { status: 200, body: ROLES };
+    const one = [KARI, PER].find((u) => url.pathname === `${BASE}/users/${encodeURIComponent((u as { id: string }).id)}`);
+    if (one && call.method === "GET") return { status: 200, body: one };
     if (url.pathname === `${BASE}/users` && call.method === "GET") {
       if (url.searchParams.get("after") === "per@example.com") return { status: 200, body: { items: [user("zoe@example.com", { name: "Zoe" })], next: null } };
       return { status: 200, body: { items: [KARI, PER], next: "per@example.com" } };
@@ -71,15 +73,19 @@ function peopleHost(handle: (call: Call) => { status: number; body: Json; header
   });
 }
 
-async function openActions(name: string) {
-  const row = (await screen.findByText(name)).closest("tr")!;
-  fireEvent.click(within(row as HTMLElement).getByRole("button", { name: `Actions for ${name}` }));
-  return screen.findByRole("menu");
+/** Opens someone's page from the list. */
+async function openPerson(name: string) {
+  if (screen.queryByRole("heading", { level: 1, name: new RegExp(`^${name}`) })) return;
+  fireEvent.click(await screen.findByRole("link", { name }));
+  await screen.findByRole("heading", { level: 1, name: new RegExp(`^${name}`) });
+  await screen.findByTestId("person-facts");
 }
+
+const act = async (kind: string) => fireEvent.click(await screen.findByTestId(`person-${kind}`));
 
 describe("what disabling ends", () => {
   it("names only the counts that aren't zero", async () => {
-    const { revokesText } = await import("../src/pages/People.js");
+    const { revokesText } = await import("../src/pages/PeopleDialogs.js");
     const { createI18n } = await import("../src/i18n/i18n.js");
     const en = createI18n("en");
     expect(revokesText({ sessions: 2, tokens: 0, connections: 0 }, en)).toBe("This ends 2 sessions.");
@@ -134,19 +140,111 @@ describe("People", () => {
     // Providers by the names the core gives them (a configured display name).
     expect(per.textContent).toContain("Viewerfrom Corp SSO");
     expect(per.textContent).toContain("2 passkeys, a password, and Corp SSO");
-    expect(screen.getByTestId("people-count").textContent).toBe("The first 2 people");
+    expect(screen.getByTestId("list-count").textContent).toBe("The first 2 people");
     expect(await axeViolations()).toEqual([]);
 
     fireEvent.click(screen.getByRole("button", { name: "Show more" }));
     expect(await within(table).findByText("Zoe")).toBeTruthy();
-    expect(screen.getByTestId("people-count").textContent).toBe("3 people");
+    expect(screen.getByTestId("list-count").textContent).toBe("3 people");
 
     fireEvent.change(screen.getByRole("searchbox", { name: "Search people" }), { target: { value: "nordmann" } });
     await waitFor(() => expect(fake.calls.some((c) => c.method === "GET" && c.path.includes("q=nordmann"))).toBe(true));
 
-    fireEvent.click(screen.getByRole("button", { name: /State/ }));
-    fireEvent.click(await screen.findByRole("option", { name: "Disabled" }));
+    fireEvent.click(within(screen.getByTestId("list-panel")).getByRole("radio", { name: "Disabled" }));
     await waitFor(() => expect(fake.calls.some((c) => c.method === "GET" && c.path.includes("state=disabled") && c.path.includes("q=nordmann"))).toBe(true));
+  });
+
+  it("keeps the search and the state in the address, for Back and a reload", async () => {
+    const fake = peopleHost();
+    const { router } = renderAt("/admin/people?q=per&state=active", fake);
+    expect(((await screen.findByRole("searchbox", { name: "Search people" })) as HTMLInputElement).value).toBe("per");
+    expect((screen.getByRole("radio", { name: "Active" }) as HTMLInputElement).checked).toBe(true);
+    await waitFor(() => expect(fake.calls.some((c) => c.path.includes("q=per") && c.path.includes("state=active"))).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+  });
+
+  it("opens one person: what they hold, the main action in the bar, and the way back", async () => {
+    renderAt("/admin/people/per%40example.com", peopleHost(undefined, accessOf({ operations: [...(accessOf()["operations"] as string[]), ...PEOPLE_OPS], permissions: ["users.manage", "tokens.manage"] })));
+    expect(await screen.findByRole("heading", { level: 1, name: "Per Hansen Active" })).toBeTruthy();
+    expect(document.title).toContain("Per Hansen");
+    expect(screen.getByTestId("person-facts").textContent).toContain("2 passkeys, a password, and Corp SSO");
+    expect(within(screen.getByTestId("bar")).getByRole("button", { name: "Set roles…" })).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(within(screen.getByRole("navigation", { name: "People sections" })).getByRole("link", { name: "People" }).getAttribute("aria-current")).toBe("page");
+    const steps = screen.getByTestId("breadcrumbs");
+    expect(steps.textContent).toContain("Per Hansen");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(steps).getByRole("link", { name: "People" }));
+    expect(await screen.findByTestId("people-list")).toBeTruthy();
+  });
+
+  it("goes back to the list with its search and state", async () => {
+    renderAt("/admin/people?q=per&state=active", peopleHost());
+    fireEvent.click(await screen.findByRole("link", { name: "Per Hansen" }));
+    await screen.findByRole("heading", { level: 1, name: /Per Hansen/ });
+    expect(within(screen.getByTestId("breadcrumbs")).getByRole("link", { name: "People" }).getAttribute("href")).toBe("/admin/people?q=per&state=active");
+  });
+
+  it("doesn't say where edits go, and the tab's request is there again on the next page with content", async () => {
+    sessionStorage.setItem("aronia:working-in", "cs_1");
+    const writer = accessOf({ operations: [...(accessOf()["operations"] as string[]), ...PEOPLE_OPS, "entries.update"], permissions: ["users.manage"] });
+    renderAt("/admin/people", peopleHost((call) => (call.path === `${BASE}/changesets/cs_1` ? { status: 200, body: { id: "cs_1", title: "Spring", state: "open", kind: "user", entries: [] } } : undefined), writer));
+    await screen.findByTestId("people-list");
+    expect(screen.queryByTestId("working-in")).toBeNull();
+    expect(document.querySelector(".app")?.getAttribute("data-layer")).toBe("shared");
+    fireEvent.click(screen.getByRole("tab", { name: /^Today/ }));
+    fireEvent.click(await screen.findByRole("link", { name: /requests/i }));
+    expect((await screen.findByTestId("working-in")).dataset["changeset"]).toBe("cs_1");
+  });
+
+  it("offers what fits the person's state and the permissions held", async () => {
+    const { personActions } = await import("../src/pages/People.js");
+    const access = accessOf({ operations: PEOPLE_OPS, permissions: ["users.manage"] }) as never;
+    expect([...personActions({ state: "active" }, access)]).toEqual(["roles", "recover", "disable", "delete"]);
+    expect([...personActions({ state: "invited", invitationExpiresAt: "2099-01-01T00:00:00Z" }, access)]).toEqual(["roles", "resend", "revoke", "disable", "delete"]);
+    expect([...personActions({ state: "invited" }, access)]).toEqual(["roles", "resend", "disable", "delete"]);
+    expect([...personActions({ state: "disabled" }, access)]).toEqual(["enable", "delete"]);
+    expect([...personActions({ state: "active" }, accessOf({ operations: ["users.list"] }) as never)]).toEqual([]);
+  });
+
+  it("says that somebody isn't here, with nothing to try again", async () => {
+    renderAt("/admin/people/nobody%40example.com", fakeHost(libraryPeople()));
+    expect((await screen.findByTestId("document-empty")).textContent).toContain("There is no such person here");
+    expect(document.body.textContent).not.toContain("users.list");
+    expect(screen.getByRole("heading", { level: 1, name: "Person" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("tries again after a failed read", async () => {
+    let down = true;
+    const fake = peopleHost((call) => (down && call.path.startsWith(`${BASE}/users?`) ? problem(503, "unavailable", null as never, "The database is away.", null as never) : undefined));
+    renderAt("/admin/people", fake);
+    const again = await screen.findByRole("button", { name: "Try again" });
+    down = false;
+    fireEvent.click(again);
+    expect(await screen.findByTestId("people-list")).toBeTruthy();
+  });
+
+  it("has everyone's connected apps beside the people, for whoever has tokens.manage", async () => {
+    const fake = fakeHost(libraryPeople({ connections: true }));
+    renderAt("/admin/people", fake);
+    const tabs = await screen.findByRole("navigation", { name: "People sections" });
+    fireEvent.click(within(tabs).getByRole("link", { name: "Connected apps" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Connected apps" })).toBeTruthy();
+    expect(await screen.findAllByText("kari@example.com")).toHaveLength(1);
+    expect(fake.calls.some((c) => c.path.startsWith(`${BASE}/connections?`) && c.path.includes("all=true"))).toBe(true);
+    cleanup();
+    // tokens.manage alone: the section opens on them, and the people are refused nowhere.
+    const alone = fakeHost((call) => (call.path === `${BASE}/access` ? { status: 200, body: accessOf({ permissions: ["content.read", "tokens.manage"] }) } : libraryPeople({ connections: true })(call)));
+    renderAt("/admin/people", alone);
+    expect(await screen.findByRole("heading", { level: 1, name: "Connected apps" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "People sections" })).toBeNull();
+    expect(within(screen.getByTestId("breadcrumbs")).queryByRole("link")).toBeNull();
+    expect(alone.calls.some((c) => c.path.startsWith(`${BASE}/users`))).toBe(false);
+    cleanup();
+    renderAt("/admin/people/connections", peopleHost(undefined, accessOf({ permissions: ["users.manage"] })));
+    expect((await screen.findByTestId("document-empty")).textContent).toContain("You can't see everyone's connected apps here");
   });
 
   it("is in the navigation only for people who manage users (users.list needs it)", async () => {
@@ -181,8 +279,8 @@ describe("People", () => {
     fireEvent.click(within(dialog).getByTestId("invite-confirm"));
     await waitFor(() => expect(fake.calls.find((c) => c.method === "POST" && c.path === `${BASE}/users`)?.body).toEqual({ email: "anne@example.com", roles: ["editor"], language: "nb" }));
     expect(fake.calls.find((c) => c.method === "POST" && c.path === `${BASE}/users`)?.idempotencyKey).toBeTruthy();
-    expect((await screen.findByTestId("people-done")).textContent).toBe("Invitation sent to anne@example.com in Norwegian Bokmål.");
-    expect(screen.getByTestId("people-status").textContent).toContain("Invitation sent");
+    expect((await screen.findByTestId("document-said")).textContent).toBe("Invitation sent to anne@example.com in Norwegian Bokmål.");
+    expect(screen.getByTestId("document-status").textContent).toContain("Invitation sent");
   });
 
   it("sets roles with configuration and provider roles read-only, and shows the core's refusal", async () => {
@@ -193,8 +291,8 @@ describe("People", () => {
       return { status: 200, body: PER };
     });
     renderAt("/admin/people", fake);
-    const menu = await openActions("Per Hansen");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Set roles…" }));
+    await openPerson("Per Hansen");
+    await act("roles");
     const dialog = await screen.findByTestId("roles-dialog");
     expect(within(dialog).getByTestId("roles-fixed").textContent).toContain("Viewer (from Corp SSO)");
     expect((within(dialog).getByRole("checkbox", { name: /Administrator/ }) as HTMLInputElement).checked).toBe(true);
@@ -214,7 +312,7 @@ describe("People", () => {
     expect(within(dialog).queryByText(/roles\.manage/)).toBeNull();
     refuse = false;
     fireEvent.click(within(dialog).getByTestId("roles-save"));
-    expect((await screen.findByTestId("people-done")).textContent).toBe("Roles saved for Per Hansen.");
+    expect((await screen.findByTestId("document-said")).textContent).toBe("Roles saved for Per Hansen.");
   });
 
   it("shows each grant's limits and gives a grant limited to a page's subtree, showing the core's refusal (M21-B)", async () => {
@@ -224,6 +322,7 @@ describe("People", () => {
     const fake = peopleHost((call) => {
       const url = new URL(call.path, "https://cms.example.com");
       if (url.pathname === `${BASE}/users` && call.method === "GET") return { status: 200, body: { items: [SIRI], next: null } };
+      if (url.pathname === `${BASE}/users/siri%40example.com` && call.method === "GET") return { status: 200, body: SIRI };
       if (url.pathname === `${BASE}/sites/main/tree`)
         return { status: 200, body: { site: "main", changeset: null, items: [{ id: BLOG, type: "landingPage", locale: "en", title: "Blog", status: "published", statuses: [], locales: ["en"], parent: null, url: "/blog", updatedAt: "2026-11-01T10:00:00Z", depth: 0, hasChildren: false, moved: false }], next: null } };
       if (url.pathname === `${BASE}/entries/${BLOG}`) return { status: 200, body: { id: BLOG, type: "landingPage", locale: "en", sys: { title: "Blog" }, fields: {} } };
@@ -234,8 +333,8 @@ describe("People", () => {
     renderAt("/admin/people", fake);
     const row = (await screen.findByText("Siri Dahl")).closest("tr")!;
     await waitFor(() => expect(row.textContent).toContain("Editorin main, for author"));
-    const menu = await openActions("Siri Dahl");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Set roles…" }));
+    await openPerson("Siri Dahl");
+    await act("roles");
     const dialog = await screen.findByTestId("roles-dialog");
     // The limited grant is listed apart; the Editor checkbox (the role everywhere) isn't checked.
     expect((within(dialog).getByRole("checkbox", { name: /^Editor/ }) as HTMLInputElement).checked).toBe(false);
@@ -263,7 +362,7 @@ describe("People", () => {
     fireEvent.click(within(dialog).getAllByTestId("grant-remove")[0]!);
     fireEvent.click(within(dialog).getByTestId("roles-save"));
     await waitFor(() => expect(fake.calls.filter((c) => c.method === "PUT").at(-1)?.body).toEqual({ roles: ["viewer"], grants: [{ role: "author", site: "main", subtree: BLOG }] }));
-    expect((await screen.findByTestId("people-done")).textContent).toBe("Roles saved for Siri Dahl.");
+    expect((await screen.findByTestId("document-said")).textContent).toBe("Roles saved for Siri Dahl.");
   });
 
   it("disables after a dry run that says what it revokes, with the dry run's token", async () => {
@@ -275,14 +374,16 @@ describe("People", () => {
           : undefined,
     );
     renderAt("/admin/people", fake);
-    const menu = await openActions("Per Hansen");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Disable…" }));
+    await openPerson("Per Hansen");
+    await act("disable");
     const dialog = await screen.findByTestId("disable-dialog");
     expect((await within(dialog).findByTestId("disable-revokes")).textContent).toBe("This ends 2 sessions, revokes 3 tokens, and ends 1 app connection.");
     expect(dialog.getAttribute("role")).toBe("alertdialog");
     fireEvent.click(within(dialog).getByTestId("disable-confirm"));
     await waitFor(() => expect(fake.calls.find((c) => c.method === "POST" && c.path.endsWith("/disable"))?.confirmToken).toBe("ct_disable"));
-    expect((await screen.findByTestId("people-done")).textContent).toBe("Per Hansen is disabled.");
+    expect((await screen.findByTestId("document-said")).textContent).toBe("Per Hansen is disabled.");
+    // The button that was pressed is gone.
+    await waitFor(() => expect(document.activeElement?.tagName).toBe("H1"));
   });
 
   it("deletes with the dry run's token, and resends or revokes a pending invitation", async () => {
@@ -294,24 +395,25 @@ describe("People", () => {
       return undefined;
     });
     renderAt("/admin/people", fake);
-    let menu = await openActions("Kari Nordmann");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Send the invitation again…" }));
+    await openPerson("Kari Nordmann");
+    await act("resend");
     fireEvent.click(within(await screen.findByTestId("resend-dialog")).getByTestId("resend-confirm"));
     await waitFor(() => expect(fake.calls.find((c) => c.method === "POST" && c.path === `${BASE}/users`)?.body).toEqual({ email: "kari@example.com" }));
-    expect((await screen.findByTestId("people-done")).textContent).toBe("Sent a new invitation to kari@example.com.");
+    expect((await screen.findByTestId("document-said")).textContent).toBe("Sent a new invitation to kari@example.com.");
 
-    menu = await openActions("Kari Nordmann");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Revoke the invitation…" }));
+    await openPerson("Kari Nordmann");
+    await act("revoke");
     fireEvent.click(within(await screen.findByTestId("revoke-dialog")).getByTestId("revoke-confirm"));
-    await waitFor(() => expect(screen.getByTestId("people-done").textContent).toBe("The invitation to Kari Nordmann is revoked."));
+    await waitFor(() => expect(screen.getByTestId("document-said").textContent).toBe("The invitation to Kari Nordmann is revoked."));
 
-    menu = await openActions("Kari Nordmann");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Delete…" }));
+    await openPerson("Kari Nordmann");
+    await act("delete");
     const dialog = await screen.findByTestId("delete-dialog");
     await waitFor(() => expect((within(dialog).getByTestId("delete-confirm") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(dialog).getByTestId("delete-confirm"));
     await waitFor(() => expect(fake.calls.find((c) => c.method === "POST" && c.path.endsWith("/delete"))?.confirmToken).toBe("ct_delete"));
-    await waitFor(() => expect(screen.getByTestId("people-done").textContent).toBe("Kari Nordmann is deleted."));
+    await waitFor(() => expect(screen.getByTestId("document-said").textContent).toBe("Kari Nordmann is deleted."));
+    expect(screen.getByTestId("people-list")).toBeTruthy();
   });
 
   it("invites with a link to share: the dry run's confirm token, then the link shown once, copied, and said on closing", async () => {
@@ -348,7 +450,7 @@ describe("People", () => {
     await waitFor(() => expect(within(dialog).getByTestId("handed-link-status").textContent).toBe("Copied"));
     expect(writeText).toHaveBeenCalledWith(link);
     fireEvent.click(within(dialog).getByTestId("invite-done"));
-    expect((await screen.findByTestId("people-done")).textContent).toBe("Invitation link created for Anne Larsen.");
+    expect((await screen.findByTestId("document-said")).textContent).toBe("Invitation link created for Anne Larsen.");
     await waitFor(() => expect(screen.queryByTestId("invite-dialog")).toBeNull());
   });
 
@@ -390,24 +492,24 @@ describe("People", () => {
     });
     renderAt("/admin/people", fake);
     // Not offered for someone invited.
-    let menu = await openActions("Kari Nordmann");
-    expect(within(menu).queryByRole("menuitem", { name: "Recovery link…" })).toBeNull();
-    fireEvent.keyDown(menu, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await openPerson("Kari Nordmann");
+    expect(screen.getByTestId("person-resend")).toBeTruthy();
+    expect(screen.queryByTestId("person-recover")).toBeNull();
+    fireEvent.click(within(screen.getByTestId("breadcrumbs")).getByRole("link", { name: "People" }));
 
-    menu = await openActions("Per Hansen");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Recovery link…" }));
+    await openPerson("Per Hansen");
+    await act("recover");
     let dialog = await screen.findByTestId("recover-dialog");
     expect(within(dialog).getByRole("heading").textContent).toBe("A recovery link for Per Hansen");
     expect(dialog.textContent).toContain("registers a new passkey");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("recover-confirm"));
     await waitFor(() => expect(fake.calls.find(recover)?.body).toEqual({}));
-    expect((await screen.findByTestId("people-done")).textContent).toBe("A recovery link went to per@example.com.");
+    expect((await screen.findByTestId("document-said")).textContent).toBe("A recovery link went to per@example.com.");
 
     fake.calls.length = 0;
-    menu = await openActions("Per Hansen");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Recovery link…" }));
+    await openPerson("Per Hansen");
+    await act("recover");
     dialog = await screen.findByTestId("recover-dialog");
     fireEvent.click(within(dialog).getByTestId("recover-link"));
     const url = (await within(dialog).findByRole("textbox", { name: "Recovery link for Per Hansen" })) as HTMLInputElement;
@@ -423,7 +525,7 @@ describe("People", () => {
     await waitFor(() => expect(within(dialog).getByTestId("handed-link-status").textContent).toContain("the link is selected"));
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("recover-done"));
-    await waitFor(() => expect(screen.getByTestId("people-done").textContent).toBe("Recovery link created for Per Hansen."));
+    await waitFor(() => expect(screen.getByTestId("document-said").textContent).toBe("Recovery link created for Per Hansen."));
   });
 
   it("sends an invitation again as a link to share instead", async () => {
@@ -433,8 +535,8 @@ describe("People", () => {
       return { status: 201, body: { user: KARI, sentTo: null, expiresAt: "2099-12-13T10:00:00Z", link: "https://cms.example.com/auth/invitation?token=inv_2" } };
     });
     renderAt("/admin/people", fake);
-    const menu = await openActions("Kari Nordmann");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Send the invitation again…" }));
+    await openPerson("Kari Nordmann");
+    await act("resend");
     const dialog = await screen.findByTestId("resend-dialog");
     fireEvent.click(within(dialog).getByTestId("resend-link"));
     expect(((await within(dialog).findByTestId("handed-link-url")) as HTMLInputElement).value).toBe("https://cms.example.com/auth/invitation?token=inv_2");
@@ -444,7 +546,7 @@ describe("People", () => {
       [`${BASE}/users`, { email: "kari@example.com", delivery: "link" }, "ct_resend"],
     ]);
     fireEvent.click(within(dialog).getByTestId("resend-done"));
-    await waitFor(() => expect(screen.getByTestId("people-done").textContent).toBe("Invitation link created for Kari Nordmann."));
+    await waitFor(() => expect(screen.getByTestId("document-said").textContent).toBe("Invitation link created for Kari Nordmann."));
   });
 
   it("speaks Norwegian", async () => {
@@ -515,8 +617,8 @@ describe("confirming it's you", () => {
   it("comes back to the roles as chosen, not to the ones stored", async () => {
     const plain = fakeHost(libraryPeople({ needsStepUp: true }));
     renderAt("/admin/people", plain);
-    const menu = await openActions("Nora Berg");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Set roles…" }));
+    await openPerson("Nora Berg");
+    await act("roles");
     let dialog = await screen.findByTestId("roles-dialog");
     const reviewer = (await within(dialog).findByRole("checkbox", { name: /Reviewer/i })) as HTMLInputElement;
     const before = reviewer.checked;
@@ -537,15 +639,15 @@ describe("confirming it's you", () => {
 
   it("reads the person again for a deletion, a recovery link and enabling, and waits for the person each time", async () => {
     const rows = [
-      { name: "Nora Berg", item: "Delete…", dialog: "delete-dialog", confirm: "delete-confirm", path: "/delete" },
-      { name: "Nora Berg", item: "Recovery link…", dialog: "recover-dialog", confirm: "recover-confirm", path: "/recover" },
-      { name: "Per Hansen", item: "Enable…", dialog: "enable-dialog", confirm: "enable-confirm", path: "/enable" },
+      { name: "Nora Berg", item: "delete", dialog: "delete-dialog", confirm: "delete-confirm", path: "/delete" },
+      { name: "Nora Berg", item: "recover", dialog: "recover-dialog", confirm: "recover-confirm", path: "/recover" },
+      { name: "Per Hansen", item: "enable", dialog: "enable-dialog", confirm: "enable-confirm", path: "/enable" },
     ];
     for (const row of rows) {
       const plain = fakeHost(libraryPeople({ needsStepUp: true }));
       renderAt("/admin/people", plain);
-      const menu = await openActions(row.name);
-      fireEvent.click(within(menu).getByRole("menuitem", { name: row.item }));
+      await openPerson(row.name);
+      await act(row.item);
       let dialog = await screen.findByTestId(row.dialog);
       // The person reads what it does first: opening the dialog never leaves the page, though the dry run was refused.
       await waitFor(() => expect((within(dialog).getByTestId(row.confirm) as HTMLButtonElement).disabled).toBe(false));

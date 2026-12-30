@@ -1,25 +1,28 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { settingsHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
+import { Frame } from "../components/Shell.js";
 import { Connections } from "./Connections.js";
-import { SettingsLayout } from "./Settings.js";
+import { SettingsSection } from "./Settings.js";
 
 function Page() {
   return (
     <StoryRouter path="/settings/connections" outlet={<Connections />}>
-      <SettingsLayout />
+      <Frame>
+        <SettingsSection />
+      </Frame>
     </StoryRouter>
   );
 }
 
 /**
  * The apps that act for you: each connection with its app and host, its kind, its scopes, when it was made and last
- * used; Revoke (asked first). With tokens.manage, Everyone's connections too.
+ * used; Revoke (asked first). Everyone's are a page of People.
  */
 const meta = {
   title: "Settings/Connections",
   component: Page,
-  parameters: { fakeHost: settingsHost() },
+  parameters: { layout: "fullscreen", fakeHost: settingsHost() },
 } satisfies Meta<typeof Page>;
 
 export default meta;

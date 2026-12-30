@@ -157,6 +157,7 @@
   --bar-height: var(--bar-row);
   --panel-width: 340px;
   --content-width: 1160px;
+  --document-width: 960px;
 
   font-family: var(--font);
   font-size: 100%;
@@ -667,6 +668,14 @@ html:has(.bar) {
 .panel-choice .nav-link[data-focus-visible] {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
+}
+.panel-choice-count {
+  color: var(--text-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.panel-choice .nav-link[data-selected] .panel-choice-count {
+  color: inherit;
 }
 .panel-choice-mark {
   display: none;
@@ -1700,27 +1709,12 @@ html:has(.bar) {
   font-size: var(--text-md);
   font-weight: var(--weight-semibold);
 }
-.section-subtitle {
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-}
 .section-text {
   color: var(--text-2);
 }
 .section-head {
   display: grid;
   gap: var(--space-1);
-}
-.section-head-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-3);
-}
-.section-count {
-  color: var(--text-3);
-  font-size: var(--text-sm);
 }
 .buttons {
   display: flex;
@@ -2585,9 +2579,6 @@ table.list tbody tr:hover td {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
-.changes > .section-head-row {
-  margin-bottom: 0;
-}
 .entry {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -3070,8 +3061,59 @@ table.list tbody tr:hover td {
   border-color: var(--danger-line);
 }
 
-/* ---------- Settings ---------- */
+/* ---------- Documents (People, Statistics, System, your settings, the schema plan) ---------- */
+/* One width for the tabs and the page under them, and one distance between the page's parts. */
+.document {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  max-width: var(--document-width);
+
+  .page-header,
+  > .notice {
+    margin: 0;
+  }
+  /* An email address or an address on the web is one long word. */
+  h1,
+  .page-lede {
+    overflow-wrap: anywhere;
+  }
+  h1 .badge {
+    vertical-align: middle;
+  }
+  a.cell-title {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  [role="status"] > .notice {
+    margin: var(--space-5) 0 0;
+  }
+}
+.document-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+
+  .notice {
+    margin: 0;
+  }
+}
+.document-part-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+
+  .section-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .buttons {
+    margin-inline-start: auto;
+  }
+}
 .tabs {
+  max-width: var(--document-width);
   display: flex;
   gap: var(--space-1);
   margin-bottom: var(--space-6);
@@ -3101,25 +3143,6 @@ table.list tbody tr:hover td {
 .tab .icon {
   width: 18px;
   height: 18px;
-}
-.settings-page {
-  display: grid;
-  gap: var(--space-5);
-  max-width: 960px;
-}
-.settings-section {
-  display: grid;
-  gap: var(--space-3);
-}
-.settings-section .notice {
-  margin: 0;
-}
-.settings-section-stack {
-  display: grid;
-  gap: var(--space-4);
-}
-.settings-section-stack > .notice {
-  margin: 0;
 }
 .radio-group {
   display: grid;
@@ -3200,6 +3223,10 @@ table.list tbody tr:hover td {
 .facts dd {
   margin: 0;
 }
+/* Hosts and preview addresses are long words. */
+.site-facts dd {
+  overflow-wrap: anywhere;
+}
 /* A list of like things (your passkeys): one panel, its rows apart by hairlines, never cards in a stack. */
 .cards {
   list-style: none;
@@ -3259,22 +3286,6 @@ table.list tbody tr:hover td {
 .passkey-meta {
   color: var(--text-3);
   font-size: var(--text-sm);
-}
-.add-passkey {
-  display: grid;
-  gap: var(--space-3);
-}
-.add-passkey .notice {
-  margin: 0;
-}
-.add-passkey-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--space-3);
-}
-.add-passkey-row .field {
-  flex: 1 1 260px;
 }
 .not-found {
   display: grid;
@@ -3337,6 +3348,21 @@ table.list tbody tr:hover td {
     grid-area: layer;
     align-self: start;
     gap: 4px;
+  }
+  /* A page where nothing goes to a draft: its name alone, in the middle. */
+  &[data-plain] .bar-layer {
+    display: none;
+  }
+  &[data-plain] .crumbs {
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+  &[data-plain] .crumb-link {
+    min-height: 44px;
+    translate: 0;
+  }
+  &[data-plain] .crumb-link::after {
+    inset: 0 -8px;
   }
   .bar-save:has(.review-open) {
     min-width: 0;
@@ -3419,6 +3445,11 @@ table.list tbody tr:hover td {
     white-space: nowrap;
   }
   .crumb-sep {
+    display: none;
+  }
+  /* The one step back is the last before the page. */
+  .crumb:nth-last-child(n + 3),
+  .crumb:not(:last-child):not(:has(.crumb-link)) {
     display: none;
   }
   .crumbs-list {
@@ -3652,6 +3683,12 @@ table.list tbody tr:hover td {
   }
   .card {
     padding: var(--space-4);
+  }
+  .document-part-head .buttons {
+    margin-inline-start: 0;
+  }
+  .table-caption {
+    display: block;
   }
   /* A list's rows on a phone: one panel, each row a block of its labelled values, apart by hairlines. */
   .table-card {
@@ -10318,22 +10355,6 @@ select.input.native-select {
 }
 
 /* ---------- M15-B: People ---------- */
-.people-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
-}
-.people-search {
-  flex: 1 1 260px;
-  max-width: 420px;
-  margin: 0;
-}
-.people-toolbar .select-field {
-  margin: 0;
-  min-width: 180px;
-}
 /* The person is each row's header: it reads like a cell. */
 table.list tbody th {
   padding: var(--space-3) var(--space-5);
@@ -10360,13 +10381,6 @@ table.list tbody tr:hover th {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-/* A row's menu: a visible control (its border at 3:1), at least 24 px. */
-.people-table .icon-button {
-  width: 32px;
-  height: 32px;
-  border-color: var(--control-border);
-  color: var(--text);
 }
 .role-chip {
   display: inline-flex;
@@ -10529,26 +10543,6 @@ table.list tbody tr:hover th {
 }
 
 /* ---------- System (webhooks, jobs, event handlers) ---------- */
-.system-page {
-  display: grid;
-  gap: var(--space-5);
-  margin-top: var(--space-5);
-}
-.system-tab,
-.system-detail {
-  display: grid;
-  gap: var(--space-4);
-  min-width: 0;
-}
-.system-tab > .section-title,
-.system-detail .section-title {
-  margin: 0;
-}
-.section-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
 .system-table .cell-url,
 .facts .cell-url {
   overflow-wrap: anywhere;
@@ -10597,7 +10591,6 @@ table.list tbody tr:hover th {
   gap: var(--space-4);
 }
 .system-form .textarea,
-.system-detail .textarea,
 .dialog .textarea {
   font-family: var(--font-mono);
 }
@@ -10667,22 +10660,17 @@ table.list tbody tr:hover th {
   padding: 0;
   list-style: none;
 }
-.handler-card article {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-}
-.handler-name {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  font-size: var(--text-md);
-  overflow-wrap: anywhere;
-}
+/* A handler's parked events, in its own card: to the card's edges, apart by a line. */
 .handler-parked {
-  margin-top: var(--space-2);
+  margin: var(--space-2) calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+  border-top: 1px solid var(--border);
+  overflow-x: auto;
+}
+@media (max-width: 760px) {
+  .handler-parked {
+    margin-inline: calc(-1 * var(--space-4));
+    margin-bottom: calc(-1 * var(--space-4));
+  }
 }
 .table-caption {
   padding: var(--space-3) var(--space-4);
@@ -10690,13 +10678,6 @@ table.list tbody tr:hover th {
   font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
   text-align: left;
-}
-.system-tab .section-head-row,
-.system-detail .section-head-row,
-.handler-card .section-head-row {
-  flex-wrap: wrap;
-  align-items: center;
-  margin-bottom: 0;
 }
 /* A System dialog taller than the window (the webhook form, a job's input and schema): its body scrolls between the
    title and the actions. */
@@ -11353,24 +11334,13 @@ table.list tbody tr:hover th {
   }
 }
 
-.stats-period {
-  min-width: 164px;
-}
-.stats .tabs {
-  margin-bottom: var(--space-5);
-}
-.stats-page {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
-}
 /* Strangers' text, however long: it breaks anywhere rather than widen the page. */
-.stats-page :is(code, .stats-term, .stats-bot, .cell-title),
-.stats-finding :is(code, .stats-term),
+.document :is(.stats-term, .stats-bot, .cell-title),
+.stats-finding .stats-term,
 .redirect-facts code {
   overflow-wrap: anywhere;
 }
-.stats-page code,
+.stats-table code,
 .stats-finding code,
 .redirect-facts code {
   font-family: var(--font-mono);
@@ -11403,17 +11373,6 @@ table.list tbody tr:hover th {
 }
 .stats-site-name {
   font-weight: var(--weight-medium);
-}
-.stats-lede {
-  margin: 0;
-  color: var(--text-2);
-}
-.stats-lead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3) var(--space-5);
 }
 .stats-note {
   margin: 0;
@@ -11528,52 +11487,13 @@ table.list .stats-num {
   overflow-wrap: anywhere;
 }
 
-/* Lists: chips to choose what is shown, and tables whose numbers line up. */
-.stats-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.stats-filter {
-  flex: none;
-  min-height: 32px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text-2);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-.stats-filter:hover {
-  background: var(--surface-2);
-  color: var(--text);
-}
-.stats-filter:focus-visible,
+/* Lists: tables whose numbers line up. */
 .stats-sort:focus-visible,
 .stats-open:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
-.stats-filter[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-soft-text);
-  font-weight: var(--weight-semibold);
-}
-.stats-filter-count {
-  margin-inline-start: 4px;
-  color: var(--text-3);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-.stats-filter[aria-pressed="true"] .stats-filter-count {
-  color: inherit;
-}
-.stats-sort-field,
 .stats-phone-unit {
   display: none;
 }
@@ -11584,7 +11504,11 @@ table.list .stats-num {
   align-items: start;
 }
 .stats-pages-beside {
-  grid-template-columns: minmax(0, 1fr) 368px;
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+/* The chosen page's own chart is beside it. */
+.stats-pages-beside .stats-spark-cell {
+  display: none;
 }
 .stats-pages-beside .stats-page-panel {
   position: sticky;
@@ -11740,34 +11664,6 @@ table.stats-pages-table :is(th, td):last-child {
   gap: var(--space-5);
   align-items: start;
 }
-.stats-switch {
-  display: inline-flex;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-3);
-}
-.stats-switch .react-aria-ToggleButton {
-  min-height: 30px;
-  padding: 0 var(--space-3);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--text-2);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-.stats-switch .react-aria-ToggleButton[data-selected] {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-sm);
-}
-.stats-switch .react-aria-ToggleButton[data-focus-visible] {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
 .stats-drawer {
   width: min(480px, 100vw);
 }
@@ -11827,15 +11723,6 @@ table.stats-pages-table :is(th, td):last-child {
   .stats-actions {
     flex-wrap: wrap;
     gap: 0;
-  }
-  .stats-filters {
-    flex-wrap: nowrap;
-    margin-inline: calc(-1 * var(--space-4));
-    padding: 3px var(--space-4);
-    overflow-x: auto;
-  }
-  .stats-sort-field {
-    display: block;
   }
   .stats-group-lede,
   .stats-pad,

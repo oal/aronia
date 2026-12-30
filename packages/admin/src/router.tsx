@@ -1,4 +1,4 @@
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, redirect, retainSearchParams, type RouterHistory } from "@tanstack/react-router";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, redirect, retainSearchParams, useRouterState, type RouterHistory } from "@tanstack/react-router";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { PageError } from "./components/PageError.js";
 import { Loading } from "./components/Problem.js";
@@ -22,9 +22,9 @@ import { useSite, useWorkingIn } from "./app.js";
 import { EmptyState, PageHeader } from "./components/ui.js";
 import { Connections } from "./pages/Connections.js";
 import { Passkeys } from "./pages/Passkeys.js";
+import { readPeopleSearch, type PeopleSearch } from "./pages/peopleSearch.js";
 import { SchemaPlan } from "./pages/SchemaPlan.js";
-import { GeneralSettings, SettingsLayout } from "./pages/Settings.js";
-import { SiteSettings } from "./pages/SiteSettings.js";
+import { GeneralSettings, SettingsSection } from "./pages/Settings.js";
 import { Start } from "./pages/Start.js";
 
 const root = createRootRoute({ component: Shell, notFoundComponent: NotFound });
@@ -280,21 +280,45 @@ const statisticsSources = createRoute({
   },
 });
 
-/** People loads when first opened (its own chunk). */
-const PeoplePage = lazyPage(() => import("./pages/People.js").then((m) => ({ default: m.PeoplePage })));
+/** The People section loads when first opened (its own chunk). */
+const PeopleSection = lazyPage(() => import("./pages/People.js").then((m) => ({ default: m.PeopleSection })));
+const PeopleList = lazyPage(() => import("./pages/People.js").then((m) => ({ default: m.PeopleList })));
+const PersonPage = lazyPage(() => import("./pages/People.js").then((m) => ({ default: m.PersonPage })));
 
 /** `?resume=<nonce>`: back from the step-up page, open the form this tab left, filled in as it was. */
 const people = createRoute({
   getParentRoute: () => root,
   path: "/people",
-  validateSearch: (search: Record<string, unknown>): { resume?: string } => (typeof search["resume"] === "string" ? { resume: search["resume"] } : {}),
   component: function PeopleRoute() {
-    const { resume } = people.useSearch();
+    const resume = useRouterState({ select: (s) => readPeopleSearch(s.location.search as Record<string, unknown>).resume });
     return (
       <Suspense fallback={<EditorLoading />}>
-        <PeoplePage resume={resume ?? null} />
+        <PeopleSection resume={resume ?? null} />
       </Suspense>
     );
+  },
+});
+
+/** The list, its filters in the address (`?q=&state=`). */
+const peopleList = createRoute({
+  getParentRoute: () => people,
+  path: "/",
+  validateSearch: (search: Record<string, unknown>): PeopleSearch => readPeopleSearch(search),
+  component: function PeopleListRoute() {
+    const search = peopleList.useSearch();
+    return <Suspense fallback={<EditorLoading />}><PeopleList search={search} /></Suspense>;
+  },
+});
+
+/** Everyone's connected apps, a page of their own beside the people. */
+const peopleConnections = createRoute({ getParentRoute: () => people, path: "/connections", component: () => <Connections everyone /> });
+
+const person = createRoute({
+  getParentRoute: () => people,
+  path: "/$id",
+  component: function PersonRoute() {
+    const { id } = person.useParams();
+    return <Suspense fallback={<EditorLoading />}><PersonPage key={id} id={id} /></Suspense>;
   },
 });
 
@@ -308,13 +332,14 @@ const schemaPlan = createRoute({
 });
 
 /** The System section loads when first opened (its own chunk). */
-const SystemLayout = lazyPage(() => import("./pages/system/System.js").then((m) => ({ default: m.SystemLayout })));
+const SystemSection = lazyPage(() => import("./pages/system/System.js").then((m) => ({ default: m.SystemSection })));
 const SystemIndex = lazyPage(() => import("./pages/system/System.js").then((m) => ({ default: m.SystemIndex })));
 const WebhooksPage = lazyPage(() => import("./pages/system/Webhooks.js").then((m) => ({ default: m.WebhooksPage })));
 const WebhookPage = lazyPage(() => import("./pages/system/Webhooks.js").then((m) => ({ default: m.WebhookPage })));
 const JobsPage = lazyPage(() => import("./pages/system/Jobs.js").then((m) => ({ default: m.JobsPage })));
 const JobPage = lazyPage(() => import("./pages/system/Jobs.js").then((m) => ({ default: m.JobPage })));
 const HandlersPage = lazyPage(() => import("./pages/system/Handlers.js").then((m) => ({ default: m.HandlersPage })));
+const SiteSettings = lazyPage(() => import("./pages/SiteSettings.js").then((m) => ({ default: m.SiteSettings })));
 
 const system = createRoute({
   getParentRoute: () => root,
@@ -322,7 +347,7 @@ const system = createRoute({
   component: function SystemRoute() {
     return (
       <Suspense fallback={<EditorLoading />}>
-        <SystemLayout />
+        <SystemSection />
       </Suspense>
     );
   },
@@ -375,7 +400,10 @@ const job = createRoute({
 
 const handlers = createRoute({ getParentRoute: () => system, path: "/handlers", component: () => <Suspense fallback={<EditorLoading />}><HandlersPage /></Suspense> });
 
-const settings = createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsLayout });
+/** The sites as the host has them, for everybody: it asks for no permission. */
+const systemSites = createRoute({ getParentRoute: () => system, path: "/sites", component: () => <Suspense fallback={<EditorLoading />}><SiteSettings /></Suspense> });
+
+const settings = createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsSection });
 
 const general = createRoute({ getParentRoute: () => settings, path: "/", component: GeneralSettings });
 
@@ -383,9 +411,16 @@ const passkeys = createRoute({ getParentRoute: () => settings, path: "/passkeys"
 
 const connections = createRoute({ getParentRoute: () => settings, path: "/connections", component: Connections });
 
-const siteSettings = createRoute({ getParentRoute: () => settings, path: "/sites", component: SiteSettings });
+/** Where the sites were before they were in System (links are out there). */
+const siteSettings = createRoute({
+  getParentRoute: () => settings,
+  path: "/sites",
+  beforeLoad: () => {
+    throw redirect({ to: "/system/sites", replace: true });
+  },
+});
 
-const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people, system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people.addChildren([peopleList, peopleConnections, person]), system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers, systemSites]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {
