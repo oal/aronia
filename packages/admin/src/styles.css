@@ -649,6 +649,9 @@ html:has(.bar) {
   display: grid;
   gap: 2px;
 }
+.panel-choice .nav-link {
+  position: relative;
+}
 .panel-choice .field-label {
   padding: 0 10px;
 }
@@ -2306,7 +2309,9 @@ a.row-title:hover {
   color: var(--text-3);
 }
 /* The whole label is the target: at least 24 px tall (WCAG 2.5.8), whatever the text's size. */
+/* Positioned: the input in it is hidden with `position: absolute`, and scrolls into view with it only then. */
 .checkbox {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
