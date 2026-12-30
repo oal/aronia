@@ -679,7 +679,8 @@ internal sealed class PlanValueMapper
     private JsonNode? MapValue(Call state, JsonNode? stored, JsonNode? expanded, bool sameShape = true)
     {
         if (Equal(state, stored, expanded))
-            return expanded is not null && state.Origin.TryGetValue(expanded, out var origin) ? MergeHostKeys(origin, stored) : expanded?.DeepClone();
+            return expanded is not null && state.Origin.TryGetValue(expanded, out var origin) ? MergeHostKeys(origin, stored)
+                : WriteMain(state, stored);
         if ((stored is not null && state.Json.Contains(stored)) || (expanded is not null && state.Json.Contains(expanded)))
             return WriteMain(state, stored);
         if (expanded is not null && state.Origin.TryGetValue(expanded, out var source) && source is JsonObject directive
