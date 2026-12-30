@@ -438,6 +438,12 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 - **Under them** is how many the list shows, a live region, and Clear filters while one is set.
 - **Over the page**, Show the list sticks to the panel's foot. On the stage, a secondary **Filters** button with the number set shows whenever the panel doesn't have them.
 
+### A document (`DocumentPage`)
+- People and the person's settings: the section's tabs (`DocumentSection`), then one `h1` with its state as a badge beside it, a lede in
+  `--text-2`, and the parts as cards (`DocumentPart`, an `h2` in each) or a table card, `--space-5` apart. Tabs and page are at most `--document-width` (960 px).
+- The main action is a `BarAction` in the bar. Buttons on the page are secondary, and danger ones come last.
+- `Read` shows what loads, failed or is there; `EmptyDocument` and `NoAccess` say why there is nothing, in a card with an icon.
+
 ### Inputs / Fields
 - **Style:** 40 px, 6 px, 1 px `--control-border`, white, 16 px text; label 15 px/600 above, description in `--text-2`,
   a red `*` after a required field's label and a 16 px grey globe after a shared (invariant) one's, explained by

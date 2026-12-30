@@ -809,22 +809,28 @@ A link's text can say anything, so whoever reviews or follows it is told where i
 - **The assistant's answers** show an external link's host.
 - A link whose text is its address says nothing more.
 
+## Documents
+
+People and the person's own settings are plain documents on the stage, and each works the same way:
+
+- One heading, which names the page, and one width. A section with several pages has them as tabs over the heading; with one page there are none.
+- The bar's steps are the one way back, and the bar has the page's main action. Quieter actions are on the page, what takes something away last, and it asks first.
+- A list's search and filters are in the panel, as for a type's entries, and in the address.
+- While a page is read, when that fails (with *Try again*, unless the answer would be the same), when there is nothing and when it isn't for the person, every page looks and reads alike. What was just done is said under the heading, in a live region.
+
 ## People
 
-For actors with `users.manage`: the user list (state, roles and their source, sign-in methods, last
-sign-in), **Invite** (an email, roles, and the language of the invitation), set roles from the roles configuration
-defines (`roles.list`; roles aren't edited here), disable, enable and delete (destructive, confirmed). Every rule (a
-role needing every permission it grants, the target-permissions rule) stays the core's
-([09](09-security.md#effective-rights)).
+For actors with `users.manage`: who can sign in, a page for each person, and **Invite…**. Every rule (a role needing
+every permission it grants, the target-permissions rule) stays the core's ([09](09-security.md#effective-rights)). Roles
+themselves aren't edited here. With `tokens.manage` the section also has **Connected apps** (`/admin/people/connections`): everyone's
+connections, each with whom it acts for, and Revoke. The section shows in the panel's foot and in Find with either permission, and opens on what the person may see.
+`users.list` needs `users.manage`, so `roles.manage` alone sets roles through the API and the CLI, not here.
 
-`/admin/people`. The section shows in the panel's foot and in
-Find when `access.mine`'s `permissions` hold `users.manage` (`users.list` needs it, so `roles.manage`
-alone sets roles through the API and the CLI, not here). The page lists `users.list` 50 at a time
-with Show more. It searches with `q` (the id, email or name, case-insensitive) and filters by state. Each row has the
-person (a row header), the state, the roles with where each comes from ("from configuration", "from
-login.example.com"; built-in roles by their names in the UI language), how they sign in ("2 passkeys, a password and
-login.example.com"), and the last sign-in or, for someone invited, until when the invitation is open. A row's menu
-offers what `access.mine`'s operations allow:
+`/admin/people` lists `users.list` 50 at a time with Show more, `?q=` searching the id, email or name and `?state=` filtering. Each row has the
+person, a link to their page, the state, the roles with where each comes from ("from configuration", "from
+login.example.com"; built-in roles by their names in the UI language), how they sign in, and the last sign-in or, for someone invited, until when the invitation is open.
+
+`/admin/people/{id}` is one person: the same facts, and what `access.mine`'s operations and their state allow. Set roles…, or for someone disabled Enable…, is in the bar.
 
 - **Set roles…** (not for someone disabled): the roles `roles.list` gives, with their permissions. A role held through configuration or an
   identity provider shows checked and read-only (a disabled checkbox), with where it comes from as its accessible
@@ -840,7 +846,7 @@ offers what `access.mine`'s operations allow:
 
 **Invite…** asks for an email, an optional name, how the invitation reaches them (by email, the default, or a link to
 share), the language (the shipped UI languages; it becomes the person's preference) and roles. Roles are offered only with `roles.manage`; the core checks each one. It sends an
-idempotency key. Done messages are announced in a live region. Every refusal comes from the core and shows as it comes,
+idempotency key. Every refusal comes from the core and shows as it comes,
 for example `ownUser` ("You can't do that to yourself") when an administrator removes their own roles.manage. The
 admin says what `ownUser` and `lastRoleManager` mean in its own words (en and nb, keyed by the reason), and
 the core's English stays the API's. How someone signs in and where a provider's role comes from name the provider by
@@ -857,7 +863,7 @@ words and switches the invitation to the link.
 the session, which is the core's rule ([09](09-security.md#approvals)); revoking an invitation and disabling don't. Each of
 those dialogs says the person may be asked. Refused with `stepUpRequired`, the admin keeps the form as filled in (what was
 typed and chosen; never a link or a confirm token) in the tab's `sessionStorage` under a nonce, and follows the problem's
-`stepUp` link, returning to `/admin/people?resume=<nonce>`. There it opens the same dialog, filled in, with a notice that nothing
+`stepUp` link, returning to `/admin/people?resume=<nonce>`. From there it opens the same dialog, filled in, over the page it belongs to, with a notice that nothing
 has been done yet: the person finishes it. A deletion's dry run can already be refused so; the dialog then still says what
 goes, and Delete leads to the step-up page. The nonce works once, in this tab, for 15 minutes, and leaves the address at once.
 The round trip is shared with approving and destructive jobs, which act on the way back; People doesn't. For
@@ -878,15 +884,11 @@ page is limited through the API or the CLI.
 
 ## Settings
 
-The person's own **language** ([Languages](#languages)), **passkeys** and **connections**, and
-sign-out.
-
-`/admin/settings` (General: the language, who is signed in and how, sign-out),
-`/admin/settings/passkeys` and `/admin/settings/connections`. The language is a radio group:
+The person's own things, reached from their picture at the panel's foot: `/admin/settings` (General: the language, who is signed in and how, sign-out),
+`/admin/settings/passkeys` (Add a passkey is in the bar) and `/admin/settings/connections`. The language ([Languages](#languages)) is a radio group:
 "Browser default" (saved as null) and each shipped language by its own name. Choosing one saves it with
 `users.setPreferences` and switches the page at once (the answer replaces the cached `access.mine`). For an actor
-without a stored user (`preferences: null`) the group is disabled with a sentence saying why. The connections page
-offers "Everyone's connections" only with `tokens.manage`.
+without a stored user (`preferences: null`) the group is disabled with a sentence saying why.
 
 *Removing a passkey* ends the browser sessions that were started, or last stepped up, with it, and its question says so ([09](09-security.md#identity)): that
 other browsers are signed out and this one isn't, or, where this session was started with it (`current`), that it is signed out here too; the page
@@ -908,19 +910,7 @@ aliases instead (`sites.list`'s `origins` and `localeAliases`), and a warning fo
 
 A section of its own, not part of Settings (the person's own things and
 the sites as configured), shown when the actor holds any of `webhooks.manage`, `jobs.run` or `handlers.manage`, with a
-tab for each it holds:
-
-- **Webhooks**: the list (kind, URL, events, enabled, failing since), creating and editing, the deliveries (status,
-  attempts, the start of the response, redeliver), and "Send test" with the receiver's answer. The secret is shown
-  once, when it is made, with a copy button; header values never (the API returns their names). When the address moves to another server the core
-  asks for the headers again ([10](10-platform.md#webhooks)), and the form says so by the field, where "Send no headers" drops them. Webhooks from
-  configuration are read only, saying so; a disabled one says why and offers to enable it again. The event picker
-  comes from `events.types` (grouped: entries, changesets, schema, people; labels in en and nb); `where` and `select`
-  show only when every chosen event is an entry event and are validated by `webhooks.create`'s dry run as the person
-  types, as the editor validates fields ([10](10-platform.md#documents-in-deliveries-m18-b)). A webhook whose creator
-  can no longer read its documents shows the warning.
-
-`/admin/system` goes to the first tab the actor holds; the panel's System entry
+tab for each it holds. `/admin/system` goes to the first tab the actor holds; the panel's System entry
 shows with any of the three permissions, and a tab opened
 by hand without its permission says so. Every check is the core's: the forms send what the person wrote and show what
 the dry run answers.
@@ -939,6 +929,10 @@ the dry run answers.
   alone, as the core requires. Editing sends the lists as they are, header values only
   when written again (their names are listed), and `include: none` when documents are turned off. The secret shows
   once, after creating, in a dialog with Copy; closing it opens the new webhook's page.
+  "Send test" shows the receiver's answer. When the address moves to another server the core
+  asks for the headers again ([10](10-platform.md#webhooks)), and the form says so by the field, where "Send no headers" drops them. Webhooks from
+  configuration are read only, saying so. A disabled one says why. A webhook whose creator
+  can no longer read its documents shows the warning ([10](10-platform.md#documents-in-deliveries-m18-b)).
 - **Jobs** (`/admin/system/jobs`, `/admin/system/jobs/{name}`): the list (schedule or "When run", next run, the last
   run's state), and a job's page with its runs (state, trigger and who, input, result or error). "Run now" opens one dialog for every job: a job with an input schema gets a JSON editor
   (prefilled `{}` when input is required) checked by `jobs.run`'s dry run as the person types, with the schema below
