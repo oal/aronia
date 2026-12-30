@@ -14,7 +14,7 @@ export interface ToastMessage {
 }
 
 /** What stands right over the bar: the toast goes above it, so it never covers what the person must know. */
-const NOTES = ".stage-notes, .editor-strip";
+const NOTES = ".stage-notes, .editor-strip, .editor-tools";
 
 function useAboveNotes(place: RefObject<HTMLDivElement | null>, shown: boolean): void {
   useLayoutEffect(() => {

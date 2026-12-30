@@ -9078,7 +9078,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
     await seen(at, "the page isn't in the panel");
     await at.getByText(name).first().click();
     await i.waitForURL((u) => u.pathname.endsWith(id), { timeout: 15_000 });
-    await seen(i.locator(`[data-testid="entry-editor"]`), "the page didn't open");
+    await i.frameLocator('[data-testid="preview-frame"]:visible').getByRole("heading", { name }).first().waitFor({ timeout: 20_000 }).catch(() => fail(`${name} is open, and the stage shows another page`));
   };
   await i.goto(`${host}/admin/entries/${hours}?locale=en&mode=edit`);
   await write("Monday to Saturday, 10 to 18.");
@@ -9181,6 +9181,10 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await publishing.waitFor({ state: "detached", timeout: 20_000 }).catch(async () => fail(`scheduling stopped: ${await publishing.innerText()}`));
   await seen(a.getByTestId("toast").filter({ hasText: /shared draft/ }), "nothing says where the next edits go");
   if ((await a.getByTestId("toast").getByRole("button", { name: "Open the changeset" }).count()) !== 1) fail("the line has no way to the scheduled changeset");
+  await until("the message about scheduling covers what the page says of its changes", async () => {
+    const [toast, note] = await Promise.all([a.getByTestId("toast").boundingBox(), a.getByTestId("sent-note").boundingBox()]);
+    return toast !== null && note !== null && toast.y + toast.height <= note.y;
+  });
   await check(a, anna.errors, "scheduled, back in the shared draft", { strict: true });
   await shoot(a, "scheduled-en-light-desktop");
   await seen(a.getByTestId("sent-note").filter({ hasText: /Changes to Winter tours go live .*2030/ }), "the page doesn't say when its changes go live");
@@ -9757,16 +9761,20 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
         asked = new URL(page.url()).pathname.split("/").pop();
         want((await page.evaluate(() => sessionStorage.getItem("aronia:working-in"))) === null, `${when}, the tab still works in the changeset`);
         if (when === "once asked") await page.getByTestId("working-left").filter({ hasText: "is waiting for approval." }).waitFor({ timeout: 15_000 }).catch(() => fail("nothing says that it waits for approval"));
-        const today = page.getByTestId("panel-tab-today");
-        if ((await today.getAttribute("aria-selected")) !== "true") await today.click();
+        if (when === "once asked") {
+          await check(page, errors, "approval asked for", { strict: true });
+          await shoot(page, `asked-${input.type}-en-light-desktop`);
+        }
+        // The panel has the changeset while it is on the stage: Today is beside any other page.
+        await page.goto(`${host}/admin/entries/${home}?locale=en`);
+        await page.getByTestId("panel-tab-today").click();
         const row = page.locator(`.today-link[href*="${asked}"]`);
         await page.getByTestId("today-section-editor").locator(row).filter({ hasText: "You asked for a review" }).waitFor({ timeout: 15_000 }).catch(() => fail(`${when}, Today doesn't list it under With an editor`));
         await page.waitForLoadState("networkidle").catch(() => {});
         want((await row.count()) === 1, `${when}, Today lists it more than once`);
         want((await count()) === before, `${when}, ${await count()} wait for the person, not ${before}`);
         if (when === "once asked") {
-          await check(page, errors, "approval asked for", { strict: true });
-          await shoot(page, `asked-${input.type}-en-light-desktop`);
+          await page.goto(`${host}/admin/changesets/${asked}`);
           await page.reload();
         }
       }
