@@ -48,20 +48,22 @@ export function parseArgs(argv) {
   return args;
 }
 
-/** The gate's steps for these suites, each test command wrapped in the collector. */
+/** The gate's steps for these suites, each test command wrapped in the collector. Names of their own keep them out of the gate's results. */
 export function coverageSteps(names = SUITE_NAMES) {
+  const own = (name) => `coverage-${name}`;
   const install = (tool, version) => `{ ls ${TOOLS}/.store/${tool}/${version} >/dev/null 2>&1 || dotnet tool update ${tool} --version ${version} --allow-downgrade --tool-path ${TOOLS}; }`;
   const prepare = {
-    name: "coverage-tools", deps: [], kind: "prelude", env: {}, alwaysRun: true,
-    command: `rm -rf ${DATA} ${HTML} ${REPORT} && mkdir -p ${DATA} && git rev-parse HEAD > ${DATA}/commit && ${install("dotnet-coverage", COLLECTOR)} && ${install("dotnet-reportgenerator-globaltool", GENERATOR)}`,
+    name: own("tools"), deps: [], kind: "prelude", env: {}, alwaysRun: true,
+    command: `rm -rf ${DATA} ${HTML} ${REPORT} && mkdir -p ${DATA} && git rev-parse HEAD > ${DATA}/commit && echo ${names.join(",")} > ${DATA}/suites && ${install("dotnet-coverage", COLLECTOR)} && ${install("dotnet-reportgenerator-globaltool", GENERATOR)}`,
   };
   const { selected } = selectSteps({ only: names.map((n) => `dotnet-test-${n}`).join(",") });
   return [{ step: prepare, reason: "coverage" }, ...selected.map((item) => {
-    if (item.step.kind !== "dotnet-test") return item;
+    const deps = [...item.step.deps, "tools"].map(own);
+    if (item.step.kind !== "dotnet-test") return { ...item, step: { ...item.step, name: own(item.step.name), deps } };
     const name = short(item.step);
     // A retry of a flaky test is a shell of its own, so $$ keeps the first attempt's file.
-    return { ...item, step: { ...item.step, name: `coverage-${name}`, alwaysRun: true, deps: [...item.step.deps, prepare.name],
-      command: `${TOOLS}/dotnet-coverage collect -s scripts/coverage.xml -f cobertura -o ${DATA}/${name}.$$.xml ${item.step.command}` } };
+    return { ...item, step: { ...item.step, name: own(name), alwaysRun: true, deps,
+      command: `node scripts/coverage.mjs __collect ${DATA}/${name}.$$.xml ${item.step.command}` } };
   })];
 }
 
@@ -138,6 +140,12 @@ function fileLine(name, file, m, most) {
 const byGap = (a, b) => b.m.missed - a.m.missed || b.m.half - a.m.half || a.name.localeCompare(b.name);
 const measured = (files) => [...files].map(([name, file]) => ({ name, file, m: measure(file) }));
 
+/** What the figures leave out: suites that weren't asked for, and those that ran and gave nothing. */
+export function partial(suites, asked) {
+  const notRun = SUITE_NAMES.filter((s) => !asked.includes(s)), empty = asked.filter((s) => !suites.includes(s));
+  const parts = [notRun.length ? `not run: ${notRun.join(", ")}` : "", empty.length ? `gave no data: ${empty.join(", ")}` : ""].filter(Boolean);
+  return parts.length ? `Partial, so the figures are too low; ${parts.join("; ")}.` : null;
+}
 /** Every gap under one path, for the agent that works on it. */
 export function areaReport(files, area) {
   const under = measured(files).filter((f) => f.name === area || f.name.startsWith(`${area}/`));
@@ -146,7 +154,7 @@ export function areaReport(files, area) {
   return `${gaps.map((f) => fileLine(f.name, f.file, f.m, Infinity)).join("\n") || "No gaps."}\n`;
 }
 
-export function report(files, { commit, suites, projects = [] }) {
+export function report(files, { commit, suites, asked = SUITE_NAMES, projects = [] }) {
   const all = measured(files), areas = new Map(), total = { lines: 0, missed: 0, half: 0 };
   for (const { name, m } of all) {
     const area = areas.get(areaOf(name)) ?? { lines: 0, missed: 0, half: 0 };
@@ -154,13 +162,14 @@ export function report(files, { commit, suites, projects = [] }) {
     areas.set(areaOf(name), area);
   }
   const gaps = all.filter((f) => f.m.missed || f.m.half).sort(byGap), first = (f) => FIRST.some((r) => r.test(f.name));
-  const list = (items, most) => items.slice(0, most).map((f) => fileLine(f.name, f.file, f.m, 12)).join("\n") || "None.";
-  const left = SUITE_NAMES.filter((s) => !suites.includes(s));
+  const more = (n, most) => (n > most ? [`- And ${n - most} more files; \`--area <path>\` lists them.`] : []);
+  const list = (items, most) => [...items.slice(0, most).map((f) => fileLine(f.name, f.file, f.m, 12)), ...more(items.length, most)].join("\n") || "None.";
+  const left = partial(suites, asked);
   const unloaded = projects.filter((p) => ![...files.keys()].some((f) => f.startsWith(`src/${p}/`)));
   const out = [
     "# .NET code no test runs", "",
-    `Commit ${commit.slice(0, 9)}. ${percent(total)} of ${total.lines} handwritten lines ran; ${total.missed} never did, and ${total.half} more took a condition only one way.`, "",
-    `- Suites: ${suites.join(", ")}.${left.length ? ` **Partial: ${left.join(", ")} gave no data.**` : ""}`,
+    `Commit ${commit.slice(0, 9)}. ${percent(total)} of ${total.lines} handwritten lines ran; ${total.missed} never did. Of those that ran, ${total.half} took a condition only one way.`, "",
+    `- Suites: ${suites.join(", ")}.${left ? ` **${left}**` : ""}`,
     "- A line that ran isn't a line that was checked. Don't write a test to raise the number: write one for a behaviour that would break unnoticed, or delete the code if nothing needs it.",
     "- Timing tests, npm tests and E2E scripts aren't counted, so what only they reach is listed here.",
     "- \"One way only\" can be wrong where two suites each took one way.",
@@ -177,7 +186,8 @@ export function report(files, { commit, suites, projects = [] }) {
     for (const [title, gap] of [["Only on Postgres", only("", "-sqlite")], ["Only on SQLite", only("-sqlite", "")]]) {
       const found = all.filter((f) => !STORAGE_ONLY.test(f.name)).map((f) => ({ name: f.name, runs: ranges(f.file, gap) }))
         .map((f) => ({ ...f, lines: f.runs.reduce((n, r) => n + r.lines, 0) })).filter((f) => f.lines).sort((a, b) => b.lines - a.lines || a.name.localeCompare(b.name));
-      out.push(`### ${title}`, "", found.slice(0, 20).map((f) => `- \`${f.name}\` ${f.lines} lines: ${rangeText(f.runs, 12)}`).join("\n") || "None.", "");
+      out.push(`### ${title}`, "", [...found.slice(0, 20).map((f) => `- \`${f.name}\` ${f.lines} lines: ${rangeText(f.runs, 12)}`),
+        ...(found.length > 20 ? [`- And ${found.length - 20} more files.`] : [])].join("\n") || "None.", "");
     }
   }
   return out.join("\n");
@@ -192,10 +202,27 @@ async function readData(root) {
     suites.add(suite);
     await addCobertura(files, readline.createInterface({ input: fs.createReadStream(path.join(dir, name)), crlfDelay: Infinity }), suite, root);
   }
-  return { files, found, suites: SUITE_NAMES.filter((s) => suites.has(s)), commit: fs.readFileSync(path.join(dir, "commit"), "utf8").trim() };
+  const note = (name) => fs.readFileSync(path.join(dir, name), "utf8").trim();
+  return { files, found, suites: SUITE_NAMES.filter((s) => suites.has(s)), asked: note("suites").split(","), commit: note("commit") };
+}
+
+const pass = (run) => { if (run.error) throw run.error; return run.status ?? 1; };
+/**
+ * Runs a command under the collector. The collector splits an argument with quotes and spaces, as a retry's filter has, so the
+ * command goes past it in a variable and `__run` starts it.
+ */
+function collect([output, ...command]) {
+  return pass(spawnSync(`${TOOLS}/dotnet-coverage`, ["collect", "-s", "scripts/coverage.xml", "-f", "cobertura", "-o", output, "--", "node", "scripts/coverage.mjs", "__run"],
+    { stdio: "inherit", env: { ...process.env, ARONIA_COVERAGE_COMMAND: JSON.stringify(command) } }));
+}
+function runCollected() {
+  const { ARONIA_COVERAGE_COMMAND, ...env } = process.env, [file, ...args] = JSON.parse(ARONIA_COVERAGE_COMMAND);
+  return pass(spawnSync(file, args, { stdio: "inherit", env }));
 }
 
 async function main() {
+  if (process.argv[2] === "__collect") return collect(process.argv.slice(3));
+  if (process.argv[2] === "__run") return runCollected();
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const args = parseArgs(process.argv.slice(2));
   if (args.help) { console.log(USAGE); return 0; }
@@ -206,23 +233,26 @@ async function main() {
     // Refused or interrupted: what is there is another run's, or half of one.
     if (run.refused || exitCode >= 128 || exitCode === 2) return exitCode;
   }
-  const { files, found, suites, commit } = await readData(root);
-  if (git(root, ["rev-parse", "HEAD"]).trim() !== commit) console.error(`Warning: the data is from ${commit.slice(0, 9)}, so line numbers may be off.`);
+  const { files, found, suites, asked, commit } = await readData(root);
+  if (git(root, ["diff", "--name-only", commit, "--", "src"]).trim()) console.error(`Warning: src/ has changed since the run at ${commit.slice(0, 9)}, so line numbers may be off.`);
   if (args.area) {
     const text = areaReport(files, args.area);
     if (text === null) throw new Error(`no measured file under '${args.area}'`);
+    const left = partial(suites, asked);
+    if (left) console.error(`Warning: ${left}`);
     process.stdout.write(text);
     return 0;
   }
-  const projects = fs.readdirSync(path.join(root, "src"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
-  const text = report(files, { commit, suites, projects });
+  const projects = [...new Set(git(root, ["ls-files", "src/*/*.cs", "src/*/*.razor"]).trim().split("\n").map((f) => f.split("/")[1]))];
+  const text = report(files, { commit, suites, asked, projects });
   fs.writeFileSync(path.join(root, REPORT), text);
   console.log(`${text.split("\n")[2]}\n${REPORT}`);
   const html = spawnSync(path.join(root, TOOLS, "reportgenerator"), [`-reports:${found.map((f) => path.join(root, DATA, f)).join(";")}`, `-targetdir:${path.join(root, HTML)}`,
     "-reporttypes:Html", "-filefilters:+*/src/*;-*/obj/*;-*.g.cs", "-verbosity:Error"], { cwd: root, stdio: "inherit" });
   if (html.status === 0) console.log(`${HTML}/index.html`);
   else { console.error("reportgenerator failed; the report above is complete without its pages."); exitCode ||= 1; }
-  if (exitCode) console.error("A suite failed or gave no data, so the figures may be too low.");
+  if (!args.report && asked.some((s) => !suites.includes(s))) exitCode ||= 1;
+  if (exitCode) console.error("Not a clean run: see the steps above. The figures may be too low or belong to changed files.");
   return exitCode;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
