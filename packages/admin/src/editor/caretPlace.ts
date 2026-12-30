@@ -1,32 +1,11 @@
 // The caret where a person clicked on the page (docs/spec/13-admin.md#on-the-page): the overlay says which block of text was
 // clicked and where in it, and the same place is found in the field's editor. The page's spaces and line breaks are the
 // template's, so places are counted in the letters between them. Holds no rule.
+import type { CaretPlace } from "@aronia-cms/preview/protocol";
 import type { Editor } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 
-/** Where in a region's text the person clicked; the numbers count characters of `text`. */
-export interface CaretPlace {
-  text: string;
-  /** How many blocks before it in the region have the same text. */
-  nth: number;
-  at: number;
-  /** The word there. */
-  from: number;
-  to: number;
-  /** A double-click: the word is selected. */
-  select: boolean;
-}
-
-/** Reads the place in a focus message; undefined for anything else (an older overlay sends none). */
-export function readCaretPlace(data: unknown): CaretPlace | undefined {
-  if (typeof data !== "object" || data === null) return undefined;
-  const m = data as { [key in keyof CaretPlace]?: unknown };
-  const count = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0;
-  if (typeof m.text !== "string" || !count(m.nth) || !count(m.at) || !count(m.from) || !count(m.to)) return undefined;
-  const { length } = m.text;
-  if (m.at > length || m.from > m.at || m.to < m.at || m.to > length) return undefined;
-  return { text: m.text, nth: m.nth, at: m.at, from: m.from, to: m.to, select: m.select === true };
-}
+export type { CaretPlace };
 
 const squeeze = (text: string) => text.replace(/\s+/g, "");
 

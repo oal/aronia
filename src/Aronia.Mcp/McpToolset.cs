@@ -56,8 +56,6 @@ internal sealed class AroniaMcpOptionsValidator : IValidateOptions<AroniaMcpOpti
 /// </summary>
 public sealed partial class McpToolset
 {
-    private const int TruncateAbove = 2000;
-
     private sealed record ToolEntry(Tool Tool, OperationDescriptor? Operation, Func<Actor, McpServer, JsonObject, CancellationToken, Task<JsonObject>>? Composite);
 
     private readonly OperationExecutor _executor;
@@ -112,21 +110,9 @@ public sealed partial class McpToolset
             {
                 continue;
             }
-            var schema = JsonNode.Parse(_executor.Catalog.InputSchema(operation).GetRawText())!.AsObject();
-            var properties = schema["properties"] as JsonObject ?? [];
-            schema["properties"] = properties;
-            AgentTools.Describe(tool.Name, properties);
-            if (operation.Metadata.Effect != Effect.Read)
-            {
-                properties["dryRun"] = new JsonObject { ["type"] = "boolean", ["description"] = "Run it and roll it back: see what would happen and get a confirmToken." };
-                properties["confirmToken"] = new JsonObject { ["type"] = "string", ["description"] = "The confirmToken from this tool's dry run, once the user agreed." };
-            }
-            // The executor checks input against the operation's schema; clients only need the shape.
-            schema.Remove("additionalProperties");
-            schema.Remove("unevaluatedProperties");
-            schema.Remove("$schema");
-            _tools.Add(new ToolEntry(Define(tool.Name, McpToolRules.Title(tool), tool.Description ?? operation.Metadata.Summary, schema, McpToolRules.Annotations(operation.Metadata)),
-                operation, null));
+            var input = JsonNode.Parse(_executor.Catalog.InputSchema(operation).GetRawText())!.AsObject();
+            var definition = AgentTools.Define(tool.Name, McpToolRules.Title(tool), tool.Description ?? operation.Metadata.Summary, input, confirms: operation.Metadata.Effect != Effect.Read);
+            _tools.Add(new ToolEntry(Define(definition, McpToolRules.Annotations(operation.Metadata)), operation, null));
         }
         if (_executor.Catalog.Find("preview.createToken") is { } preview)
         {
@@ -146,17 +132,17 @@ public sealed partial class McpToolset
     }
 
     private void Composite(string name, string title, string description, JsonObject schema, McpToolAnnotations annotations, Func<Actor, McpServer, JsonObject, CancellationToken, Task<JsonObject>> call) =>
-        _tools.Add(new ToolEntry(Define(name, title, description, schema, annotations), null, call));
+        _tools.Add(new ToolEntry(Define(new AgentTools.Definition(name, title, description, schema), annotations), null, call));
 
-    private static Tool Define(string name, string title, string description, JsonObject schema, McpToolAnnotations annotations) => new()
+    private static Tool Define(AgentTools.Definition definition, McpToolAnnotations annotations) => new()
     {
-        Name = name,
-        Title = title,
-        Description = description,
-        InputSchema = JsonDocument.Parse(schema.ToJsonString()).RootElement.Clone(),
+        Name = definition.Name,
+        Title = definition.Title,
+        Description = definition.Description,
+        InputSchema = JsonDocument.Parse(definition.InputSchema.ToJsonString()).RootElement.Clone(),
         Annotations = new ToolAnnotations
         {
-            Title = title,
+            Title = definition.Title,
             ReadOnlyHint = annotations.ReadOnlyHint,
             DestructiveHint = annotations.DestructiveHint,
             IdempotentHint = annotations.IdempotentHint,
@@ -244,50 +230,13 @@ public sealed partial class McpToolset
         catch (ProblemException ex)
         {
             var p = ex.Problem;
-            var error = Error(p.Code.WireName(), p.Reason ?? "", p.Detail ?? p.Title, p.Hint);
+            var error = AgentTools.Error(p, withFix: true);
             if (p.Reason is "approvalRequired" or "approvalStale" && (string?)p.Extensions?["approvalPath"] is { } path && origin is not null)
             {
                 var url = origin.TrimEnd('/') + path;
                 error["error"]!["approvalUrl"] = url;
                 error["error"]!["approval"] = await AskForApprovalAsync(server, url, $"{p.Detail} A person approves it on its approval page; then publish it again.", cancellationToken)
                     .ConfigureAwait(false);
-            }
-            if (p.Fix is { } fix)
-            {
-                error["error"]!["fix"] = new JsonObject { ["operation"] = fix.Operation, ["input"] = fix.Input.DeepClone() };
-            }
-            if (p.Errors.Count > 0)
-            {
-                error["error"]!["errors"] = new JsonArray([.. p.Errors.Select(e =>
-                {
-                    var item = new JsonObject { ["pointer"] = e.Pointer, ["code"] = e.Code, ["message"] = e.Message };
-                    if (e.Detail is { } detail)
-                    {
-                        item["detail"] = detail;
-                    }
-                    if (e.Hint is { } hint)
-                    {
-                        item["hint"] = hint;
-                    }
-                    if (e.Title is { } title)
-                    {
-                        item["title"] = new JsonObject { ["en"] = title.En, ["nb"] = title.Nb };
-                    }
-                    if (e.Entry is { } entry)
-                    {
-                        item["entry"] = entry.ToString();
-                    }
-                    if (e.Locale is { } locale)
-                    {
-                        item["locale"] = locale;
-                    }
-                    return (JsonNode)item;
-                })]);
-            }
-            if (p.Extensions?["pages"] is { } pages)
-            {
-                // The pages of a treeCycle, which its hint speaks of.
-                error["error"]!["pages"] = pages.DeepClone();
             }
             return Result(error, isError: true);
         }
@@ -339,7 +288,7 @@ public sealed partial class McpToolset
     private static partial void LogFailure(Microsoft.Extensions.Logging.ILogger logger, string tool, Exception exception);
 
     private static JsonObject Error(string code, string reason, string message, string? hint) =>
-        new() { ["error"] = new JsonObject { ["code"] = code, ["reason"] = reason, ["message"] = message, ["hint"] = hint } };
+        AgentTools.Error(new AgentTools.ToolProblem(code, reason, message, hint), withFix: false);
 
     /// <summary>A call refused before it reached its tool, in the same form as a problem the tool reports.</summary>
     internal static CallToolResult BadInput(string message) => Result(Error(ProblemCode.Usage.WireName(), "badInput", message, null), isError: true);

@@ -321,7 +321,7 @@ refresh got its answers.
 ### The admin preview pane
 
 The admin ([13](13-admin.md#preview)) shows the site in a sandboxed frame. The two talk by `postMessage`, in **protocol version 2**. A message with another version is ignored. New abilities don't raise the version: each side names what it can do in `features`, and without a feature both send what they
-sent before, so packages and admins of different versions work together.
+sent before, so packages and admins of different versions work together. Both sides take the messages from `@aronia-cms/preview/protocol`.
 
 | Message | From | Says |
 |---|---|---|
@@ -341,7 +341,7 @@ sent before, so packages and admins of different versions work together.
 - **The overlay trusts one origin**: the link's admin origin, and only when the host confirms it (`Aronia:Admin:Origin`, else the issuer's). It never uses the referrer. The admin accepts messages only from its frame's window and origin.
 - **`aronia:focus` acts only while it follows the person's own click or key press in the frame**, so a script in the previewed site can't move the form's focus. [Edits](#editing-on-the-page) have the same rule for their start and input.
 - **Framing.** A preview page allows the confirmed admin origin in `frame-ancestors`. A site that sends its own framing headers must too.
-- A preview across two sites needs https, since its cookies are `Secure`. Chromium takes them over plain http on loopback.
+- A preview across two sites needs https, since its cookies are `Secure`. Chromium allows http on loopback.
 
 **Slots.** Cookies are per site, not per frame, and one browser can preview two layers at once. So each admin tab has a slot, each slot has cookies of its own, and **every request names its slot**: in a header on fetches, in the query on full-page loads and on the stream.
 

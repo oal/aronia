@@ -2,6 +2,7 @@
 // order and groups, through the form's own rows. The layout model; the document on the stage in Edit, with the page in
 // Browse and the form while translating; Enter and ArrowUp between places; chips and their popover (Go to field opens
 // one); a component list's last line; and the `/` menu going elsewhere and Escape coming back.
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import type { Editor } from "@tiptap/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -669,9 +670,9 @@ describe("an entry opened at a field (?field=)", () => {
     Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => site });
     const say = (data: Json) => window.dispatchEvent(new MessageEvent("message", { data, origin: "https://www.example.com", source: site as unknown as Window }));
     act(() => {
-      say({ type: "aronia:ready", version: 2, path: "/news/hello" });
+      say({ type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/hello" });
       iframe.focus();
-      say({ type: "aronia:focus", version: 2, entry: AUTHOR, locale: "en", path: "name" });
+      say({ type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: AUTHOR, locale: "en", path: "name" });
     });
     fireEvent.click(await screen.findByTestId("editor-edit-other"));
     // Its form shows on the stage the article had until the pages that use it are read.

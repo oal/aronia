@@ -3,6 +3,7 @@
 // field's region) and which of the pages the changeset compared it is on. Also whether an entry only changed text, which
 // decides which compare view leads. Reads changesets.diff's values; holds no rule about what is allowed.
 import type { JsonValue } from "@aronia-cms/client";
+import { FINGERPRINT_LENGTH } from "@aronia-cms/preview/protocol";
 import type { TableCellNode, TableHeaderNode, TableNode, TableRowNode } from "@aronia-cms/richtext";
 import type { FormModel } from "./form.js";
 import {
@@ -65,9 +66,7 @@ export interface EntryChange {
   scrollAfter?: BlockRef | undefined;
 }
 
-export const FINGERPRINT_LENGTH = 64;
-
-/** A short fingerprint of a block's text, as the overlay's `fingerprint()` makes it: whitespace collapsed, at most 64 characters. */
+/** A short fingerprint of a block's text, as the overlay's `fingerprint()` makes it: whitespace collapsed, at most {@link FINGERPRINT_LENGTH} characters. */
 export function fingerprintText(text: string): string {
   return text.replace(/\s+/g, " ").trim().slice(0, FINGERPRINT_LENGTH);
 }

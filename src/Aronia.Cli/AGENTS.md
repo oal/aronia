@@ -26,6 +26,8 @@
   host has a variant in, for entries and images; don't add locale warnings in the merge or `PlanImages`.
 - `PlanValueMapper.ParseMarkdown`/`ParseHtml` accept conversion warnings when comparing `$markdown`/`$html`;
   only text the host refuses compares unequal. A `$asset` without a `type` walks every asset type's fields.
+  Its decimal rule, allowed-node walk and rich-text mark removal are the core's `FieldDecimal`, `RichTextAllowed`
+  and `RichTextMarks`, compiled in through the project file; don't copy them.
 - `tests/Aronia.Cli.IntegrationTests` runs the CLI in process against a `AroniaTestHost` of the sample model
   (`CliSession`: its own config folder and environment variables, none of the machine's), and `aronia mcp` as a process
   against a host started with `listen: true`. After changing commands, options or descriptions, regenerate

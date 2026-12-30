@@ -592,9 +592,13 @@ public sealed record InlineComponent : IOperation<ComponentResult>, IValidatable
 }
 
 /// <summary>A component extracted or inlined: the entry that holds it (as written) and the shared component entry.</summary>
-public sealed record ComponentResult(EntryWriteResult Entry, Guid Component, string Path) : IVersionedResult
+public sealed record ComponentResult(EntryWriteResult Entry, Guid Component, string Path) : IVersionedResult, IWarningResult
 {
     string IVersionedResult.ETag => ((IVersionedResult)Entry).ETag;
+
+    IReadOnlyList<WriteWarning> IWarningResult.Warnings => Entry.Warnings;
+
+    object IWarningResult.WithWarnings(IReadOnlyList<WriteWarning> warnings) => this with { Entry = Entry with { Warnings = warnings } };
 }
 
 [McpTool("set_entry_visibility", Title = "Set who may read an entry",

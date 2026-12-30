@@ -1274,8 +1274,7 @@ Description = …)]` on an operation record puts `mcpTool: { name, title, descri
 ### Stdio MCP for coding agents
 
 `aronia mcp` serves the same tools over stdio, using the CLI's sign-in and environment. It adds developer tools such
-as `schema_status`, `schema_plan` and `codegen`. Coding agents that prefer MCP to shelling out get the same
-contract.
+as `schema_status`, `schema_plan` and `codegen`.
 
 JSON-RPC 2.0 over stdio, one message per line (`initialize`, `ping`, `tools/list`, `tools/call`,
 `notifications/cancelled`, which stops the request's work and sends no response for it, and `elicitation/create` sent
@@ -1296,7 +1295,7 @@ the user and call again with `confirmToken`. A problem is a tool result with `is
 hint and fix. Read tools return the API's JSON (long rich text shortened unless `full`); Markdown out isn't offered
 by the tools. A result's JSON comes
 once, as text content (the tools declare no output schema, so there is no `structuredContent` for a host to pass along
-twice), and a write's result names the entry it wrote (`entry: { id, type, locale, sys }`) beside its `changes`
+twice), and a write's result names the entry it wrote (`entry: { id, type, locale, sys }`, and any `withheld`) beside its `changes`
 instead of repeating its fields; `get_entry` reads them. The input schemas carry the catalog's property descriptions
 (`[Description]`, and `[AllowedValues]` as an `enum`): `update_entry` documents its `set` paths, its `ops` (`insert`,
 `move`, `remove`) and `$markdown` with directives. `get_entry`'s `select` and the CLI's `--select` pick fields on the client: the Authoring

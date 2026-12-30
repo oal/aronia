@@ -1,6 +1,7 @@
 // The entry on the stage (docs/spec/13-admin.md#layout): Browse, Edit and Translate, in the address and kept between
 // entries; the drawer, remembered beside the page and closed at first over it; the page's frame and the form's element,
 // which nothing here makes again; the bar's main action; F6 through the frame's parts; and a page that doesn't open.
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { barSize } from "../src/components/Bar.js";
@@ -130,7 +131,7 @@ async function frame() {
   const say = (data: object) =>
     act(() => {
       iframe.focus();
-      window.dispatchEvent(new MessageEvent("message", { data: { version: 2, ...data }, origin: ORIGIN, source: site as unknown as Window }));
+      window.dispatchEvent(new MessageEvent("message", { data: { version: PREVIEW_PROTOCOL_VERSION, ...data }, origin: ORIGIN, source: site as unknown as Window }));
     });
   const sent = (type: string) => post.mock.calls.map((c) => c[0] as { type: string; on?: boolean }).filter((m) => m.type === type);
   return { iframe, say, sent };

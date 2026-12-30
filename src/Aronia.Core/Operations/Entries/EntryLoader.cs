@@ -112,6 +112,10 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
     /// <summary>The authoring view of this part: <see cref="RawCurrent"/> in its shape.</summary>
     public JsonObject CurrentFields => Schema.UpgradeTaking(RawCurrent);
 
+    /// <summary>The authoring view of a shared draft this layer can fork from: the draft's changed fields over the
+    /// part's base or defaults.</summary>
+    public JsonObject SharedFields(DraftRow shared) => Schema.Upgrade(Drafts.Overlay(BaseFields, shared.Data, shared.ChangedFields));
+
     /// <summary>The draft's changed fields that the running schema doesn't know; they are carried, never dropped.</summary>
     public IEnumerable<string> UnknownChangedFields => Draft?.ChangedFields.Where(f => Schema.Type.FindField(f) is null) ?? [];
 
@@ -270,6 +274,15 @@ internal sealed record LoadedEntry(EntryRow Entry, ContentTypeSchema Type, PartS
         }
         return field.CreateDefault();
     }
+
+    /// <summary>
+    /// The fields a write to <paramref name="locale"/> starts from in this layer: a changeset variant that exists only
+    /// in the shared drafts starts from its shared draft, which its fork copies, as if it had already been forked.
+    /// </summary>
+    public JsonObject WriterFields(string? locale) =>
+        Variant(locale) is { Draft: null, Published: null, SharedDraft: { } shared } part
+            ? part.SharedFields(shared)
+            : CurrentFields(locale);
 
     /// <summary>The revision of a read in a locale: the newest of the parts it combines.</summary>
     public long Revision(string? locale) => PartsFor(locale).Max(p => p.ViewRevision);

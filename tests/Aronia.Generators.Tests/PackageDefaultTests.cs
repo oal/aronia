@@ -589,7 +589,7 @@ public sealed class PackageDefaultTests
     }
 
     [Fact]
-    public void A_site_types_lists_keep_their_existing_diagnostics_and_defaults()
+    public void A_site_types_lists_record_empty_and_report_missing_initializers()
     {
         var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
             using System.Collections.Generic;
@@ -601,7 +601,7 @@ public sealed class PackageDefaultTests
             public sealed record Thing : IEntry
             {
                 [Title] public string Name { get; init; } = "";
-                public IReadOnlyList<SiteMeta> Items { get; init; }
+                public IReadOnlyList<SiteMeta> Items { get; init; } = [];
             }
             """);
         Assert.Empty(run.GeneratorDiagnostics);
@@ -622,6 +622,23 @@ public sealed class PackageDefaultTests
         var error = Assert.Single(missing.GeneratorDiagnostics);
         Assert.Equal("ARN0012", error.Id);
         Assert.Equal("The property 'Values' is optional but has no default the manifest can record: mark it 'required', make it nullable, or give it a constant initializer", error.GetMessage(CultureInfo.InvariantCulture));
+
+        var missingObjects = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using System.Collections.Generic;
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            public sealed record SiteMeta { public string? Text { get; init; } }
+            [Entry("thing")]
+            public sealed record Thing : IEntry
+            {
+                [Title] public string Name { get; init; } = "";
+                public IReadOnlyList<SiteMeta> Items { get; init; }
+            }
+            """);
+        var objectError = Assert.Single(missingObjects.GeneratorDiagnostics);
+        Assert.Equal("ARN0012", objectError.Id);
+        Assert.Equal("The property 'Items' is optional but has no default the manifest can record: mark it 'required', or give it '= []'", objectError.GetMessage(CultureInfo.InvariantCulture));
     }
 
     [Theory]

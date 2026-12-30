@@ -120,7 +120,7 @@ internal static class ContentCommands
         return command;
     }
 
-    /// <summary>The fields a <c>--select</c> (or the MCP's <c>select</c>) names, in its order; unknown names are left out.</summary>
+    /// <summary>The fields a <c>--select</c> names, in its order; unknown names are left out.</summary>
     public static JsonObject Select(JsonObject fields, string select)
     {
         var selected = new JsonObject();

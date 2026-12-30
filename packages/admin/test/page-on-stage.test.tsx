@@ -3,6 +3,7 @@
 // its own; an address without an entry reached from an open entry; edits on the page that can't be saved, or not yet
 // (leaving asks, the page is taken back, the text is drawn again, the save is tried again); who else has the entry; and
 // pointing (`aronia:point`) on the channel and the frame. The pages hold no rule.
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -229,7 +230,7 @@ function fromSite(iframe: HTMLIFrameElement, data: Json, gesture = true) {
   });
 }
 
-const ready = (path: string, features = ["stega", "patch", "edit", "point"]): Json => ({ type: "aronia:ready", version: 2, path, features });
+const ready = (path: string, features = ["stega", "patch", "edit", "point"]): Json => ({ type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path, features });
 const at = (path: string, extra = "") => `/admin/preview?site=main&layer=${CS}&path=${encodeURIComponent(path)}&locale=en${extra}`;
 
 const title = () => screen.getByRole("heading", { level: 1 }).textContent;
@@ -327,7 +328,7 @@ describe("an address without an entry, reached from an open entry", () => {
 });
 
 describe("an edit on the page that isn't saved, or not yet", () => {
-  const edit = (phase: string, value: string): Json => ({ type: "aronia:edit", version: 2, entry: ID, locale: "en", path: "heading", value, phase });
+  const edit = (phase: string, value: string): Json => ({ type: "aronia:edit", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading", value, phase });
   const sent = (iframe: HTMLIFrameElement, type: string) => siteOf(iframe).postMessage.mock.calls.map((c) => c[0] as { type: string; entry: string; previous: string; value: string; editable: { path: string }[] }).filter((m) => m.type === type);
   const offered = (iframe: HTMLIFrameElement) => waitFor(() => expect(sent(iframe, "aronia:fields").at(-1)).toMatchObject({ entry: ID, editable: [{ path: "heading" }, { path: "summary" }] }));
   const writes = (fake: ReturnType<typeof fakeHost>) => fake.calls.filter((c) => c.method === "PATCH" && pathOf(c) === `${BASE}/entries/${ID}`);
@@ -529,23 +530,23 @@ describe("pointing (M22-A)", () => {
     expect(posted).toEqual([]);
     channel.ready(["stega", "patch", "edit", "point"]);
     expect(channel.point(true)).toBe(true);
-    expect(posted).toEqual([{ type: "aronia:point", version: 2, on: true }]);
+    expect(posted).toEqual([{ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: true }]);
     channel.ready(["point"]);
-    expect(posted.at(-1)).toEqual({ type: "aronia:point", version: 2, on: true });
+    expect(posted.at(-1)).toEqual({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: true });
     // A frame that goes and a new one (a Reload): still pointing, asked again once its overlay says it points.
     channel.attach(null);
     channel.attach(iframe);
     expect(channel.pointing).toBe(true);
     posted.length = 0;
     expect(channel.ready(["point"])).toBe(false);
-    expect(posted).toEqual([{ type: "aronia:point", version: 2, on: true }]);
+    expect(posted).toEqual([{ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: true }]);
     expect(channel.takePoint()).toBe(true);
     expect(channel.pointing).toBe(false);
     expect(channel.takePoint()).toBe(false);
     channel.point(true);
     channel.point(false);
-    expect(posted.at(-1)).toEqual({ type: "aronia:point", version: 2, on: false });
-    expect(readPreviewMessage({ type: "aronia:point", version: 2, on: false })).toEqual({ kind: "point", on: false });
+    expect(posted.at(-1)).toEqual({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: false });
+    expect(readPreviewMessage({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: false })).toEqual({ kind: "point", on: false });
     expect(readPreviewMessage({ type: "aronia:point", version: 1, on: false })).toBeNull();
   });
 
@@ -604,16 +605,16 @@ describe("pointing (M22-A)", () => {
     fromSite(iframe, ready("/news/hello"));
     fireEvent.click(screen.getByRole("button", { name: "Point" }));
     expect(screen.getByTestId("pointing").textContent).toBe("on");
-    expect(siteOf(iframe).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: 2, on: true }, SITE_ORIGIN);
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading" });
+    expect(siteOf(iframe).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: true }, SITE_ORIGIN);
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading" });
     expect(onPoint).toHaveBeenCalledWith({ entry: ID, locale: "en", path: "heading" });
     expect(onFocus).not.toHaveBeenCalled();
     // Pointing ended with the region: the next click is a focus again.
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: AUTHOR, locale: "en", path: "name" });
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: AUTHOR, locale: "en", path: "name" });
     expect(onFocus).toHaveBeenCalledWith({ entry: AUTHOR, locale: "en", path: "name" });
     // Escape in the page ends it: the pointer hears null.
     fireEvent.click(screen.getByRole("button", { name: "Point" }));
-    fromSite(iframe, { type: "aronia:point", version: 2, on: false });
+    fromSite(iframe, { type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: false });
     expect(onPoint).toHaveBeenLastCalledWith(null);
   });
 
@@ -631,7 +632,7 @@ describe("pointing (M22-A)", () => {
     await waitFor(() => expect(screen.getByTestId("preview-frame")).not.toBe(first));
     const second = await frame();
     fromSite(second, ready("/news/hello"));
-    expect(siteOf(second).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: 2, on: true }, SITE_ORIGIN);
+    expect(siteOf(second).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: true }, SITE_ORIGIN);
     expect(onPoint).not.toHaveBeenCalled();
     // The page there now, without pointing: it ends, and the pointer hears it.
     fromSite(second, ready("/news/hello", ["stega", "patch", "edit"]));

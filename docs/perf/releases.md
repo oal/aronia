@@ -32,6 +32,7 @@ changes nothing. Times are p50. "Empty", "At most" and "After the work" are the 
 | [0.1.0-preview.22](releases/0.1.0-preview.22) `1ab46fc5` | 8.4 s | 898 ms | 182 MB | 65.4 | 54.1 ms | 78.2 ms | 826 ms | 14.7 ms | 2 453 ms | 2.24 MB | 11.3 s | 0.80 ms | 268 ms | 77.2 MB | 236 MB | 226 MB |
 | [0.1.0-preview.23](releases/0.1.0-preview.23) `f829fa1b` | 8.4 s | 952 ms | 184 MB | 64.6 | 53.5 ms | 81.7 ms | 823 ms | 15.3 ms | 2 461 ms | 2.23 MB | 11.3 s | 0.72 ms | 251 ms | 77.5 MB | 241 MB | 225 MB |
 | [0.1.0-preview.24](releases/0.1.0-preview.24) `f6a8ba27` | 8.4 s | 936 ms | 185 MB | 65.4 | 55.4 ms | 78.4 ms | 811 ms | 15.4 ms | 2 518 ms | 2.24 MB | 11.4 s | 0.78 ms | 268 ms | 77.9 MB | 244 MB | 228 MB |
+| [0.1.0-preview.25](releases/0.1.0-preview.25) `c23920c5` | 8.2 s | 968 ms | 125 MB | 67.8 | 52.8 ms | 87.4 ms | 790 ms | 14.7 ms | 2 536 ms | 1.85 MB | 10.5 s | 0.79 ms | 258 ms | 72.5 MB | 256 MB | 254 MB |
 
 ## small, Intel(R) Core(TM) i5-6500T CPU @ 2.50GHz, 2 threads, 2 GB
 
@@ -53,3 +54,4 @@ changes nothing. Times are p50. "Empty", "At most" and "After the work" are the 
 | [0.1.0-preview.22](releases/0.1.0-preview.22) `1ab46fc5` | 7.5 s | 1 253 ms | 186 MB | – | 24.3 ms | 35.5 ms | 840 ms | 8.84 ms | 1 895 ms | 2.46 MB | 11.4 s | 0.69 ms | 323 ms | 63.0 MB | 236 MB | 202 MB |
 | [0.1.0-preview.23](releases/0.1.0-preview.23) `f829fa1b` | 7.1 s | 1 201 ms | 188 MB | – | 24.3 ms | 34.3 ms | 850 ms | 8.62 ms | 1 914 ms | 2.46 MB | 11.1 s | 0.74 ms | 348 ms | 63.0 MB | 244 MB | 244 MB |
 | [0.1.0-preview.24](releases/0.1.0-preview.24) `f6a8ba27` | 7.3 s | 1 239 ms | 187 MB | – | 28.3 ms | 34.2 ms | 804 ms | 8.79 ms | 1 906 ms | 2.46 MB | 11.4 s | 0.65 ms | 332 ms | 62.9 MB | 237 MB | 230 MB |
+| [0.1.0-preview.25](releases/0.1.0-preview.25) `c23920c5` | 6.6 s | 1 203 ms | 126 MB | – | 27.3 ms | 30.1 ms | 715 ms | 9.70 ms | 1 951 ms | 1.95 MB | 12.2 s | 0.67 ms | 296 ms | 65.5 MB | 224 MB | 210 MB |

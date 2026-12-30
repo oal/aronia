@@ -1,5 +1,6 @@
 // What a key press in the entry editor renders, and that a row not rendered again still shows everything that changes
 // from elsewhere. Counts renders of the editors (through the registry), never time.
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RouterProvider } from "@tanstack/react-router";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -427,7 +428,7 @@ describe("typing in the entry editor renders what it changes", () => {
     const fromSite = (data: Json) =>
       act(() => {
         iframe.focus();
-        window.dispatchEvent(new MessageEvent("message", { data: { version: 2, entry: ID, locale: "en", ...(data as object) }, origin: ORIGIN, source: site as unknown as Window }));
+        window.dispatchEvent(new MessageEvent("message", { data: { version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", ...(data as object) }, origin: ORIGIN, source: site as unknown as Window }));
       });
     fromSite({ type: "aronia:ready", path: "/directory", features: ["stega", "patch", "edit"] });
     // Collapse the sections; a focus from the preview opens both levels and focuses the nested field.
@@ -535,7 +536,7 @@ describe("folding keeps what is in an item", () => {
     const site = { postMessage: vi.fn() };
     Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => site });
     act(() => {
-      window.dispatchEvent(new MessageEvent("message", { data: { version: 2, entry: ID, locale: "en", type: "aronia:ready", path: "/directory", features: ["stega", "patch", "edit"] }, origin: ORIGIN, source: site as unknown as Window }));
+      window.dispatchEvent(new MessageEvent("message", { data: { version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", type: "aronia:ready", path: "/directory", features: ["stega", "patch", "edit"] }, origin: ORIGIN, source: site as unknown as Window }));
     });
     const el = input("sections[k:s0].title");
     fireEvent.change(el, { target: { value: "Refused" } });

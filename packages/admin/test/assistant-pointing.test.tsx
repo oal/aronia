@@ -4,6 +4,7 @@
 // changes are saved; regions that aren't an entry's field are refused; Escape and Stop pointing; a page that can't be
 // pointed at; no pointer while a drawer lies over the page; working in an open changeset the person chose; and the
 // pointing helpers.
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -166,7 +167,7 @@ function fromSite(iframe: HTMLIFrameElement, data: Json, inFrame = true) {
   });
 }
 
-const ready = (features = ["stega", "patch", "edit", "point"]): Json => ({ type: "aronia:ready", version: 2, path: "/news/hello", features });
+const ready = (features = ["stega", "patch", "edit", "point"]): Json => ({ type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/hello", features });
 const at = (changeset: string | null) => `/admin/entries/${ID}?locale=en&mode=edit${changeset ? `&changeset=${changeset}` : ""}`;
 const turns = (fake: { calls: Call[] }) => fake.calls.filter((c) => pathOf(c) === `${BASE}/assistant/turns`);
 
@@ -184,8 +185,8 @@ async function openPanel(changeset: string | null = null, features?: string[], o
 
 async function point(iframe: HTMLIFrameElement, path = "heading", entry = ID, locale = "en") {
   fireEvent.click(await screen.findByTestId("assistant-point"));
-  await waitFor(() => expect(siteOf(iframe).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: 2, on: true }, SITE_ORIGIN));
-  fromSite(iframe, { type: "aronia:focus", version: 2, entry, locale, path }, false);
+  await waitFor(() => expect(siteOf(iframe).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: true }, SITE_ORIGIN));
+  fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry, locale, path }, false);
   return screen.findByTestId("assistant-pointed");
 }
 
@@ -205,7 +206,7 @@ it("names the page in the turn's context on an address without an entry, by its 
     return (turns(fake)[0]!.body as { context: { [key: string]: Json } }).context;
   };
   const { fake, iframe } = await openPanel(null, undefined, { turn: () => turnAnswer(script()) });
-  fromSite(iframe, { type: "aronia:ready", version: 2, path: "/search", features: ["stega"] });
+  fromSite(iframe, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/search", features: ["stega"] });
   await screen.findByTestId("no-entry");
   const behind = await ask(fake);
   expect(behind).toMatchObject({ layer: "shared", page: { site: "main", path: "/search", locale: "en" } });
@@ -229,12 +230,12 @@ describe("pointing on the stage", () => {
     expect(pointButton.textContent).toBe("Point");
     fireEvent.click(pointButton);
     // Pointing is on: the overlay was asked, and the panel says what to do.
-    expect(siteOf(iframe).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: 2, on: true }, SITE_ORIGIN);
+    expect(siteOf(iframe).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: true }, SITE_ORIGIN);
     expect((await within(panel).findByTestId("assistant-pointing")).textContent).toContain("Click something on the page");
     expect(panel.getAttribute("data-pointing")).toBe("true");
     // Stop pointing takes the focus from the Point button it replaced.
     expect(document.activeElement).toBe(within(panel).getByTestId("assistant-point-stop"));
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading" });
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading" });
     const chip = await within(panel).findByTestId("assistant-pointed");
     expect(chip.textContent).toContain("Heading on Hello");
     expect(panel.getAttribute("data-pointing")).toBeNull();
@@ -273,9 +274,9 @@ describe("pointing on the stage", () => {
     const { iframe, panel } = await openPanel();
     fireEvent.click(within(panel).getByTestId("assistant-point"));
     await within(panel).findByTestId("assistant-pointing");
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: "not-an-id", locale: "en", path: "heading" }, false);
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: "not-an-id", locale: "en", path: "heading" }, false);
     fireEvent.click(within(panel).getByTestId("assistant-point"));
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading[0]" }, false);
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading[0]" }, false);
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(within(panel).queryByTestId("assistant-pointed")).toBeNull();
   });
@@ -286,7 +287,7 @@ describe("pointing on the stage", () => {
     await within(panel).findByTestId("assistant-pointing");
     fireEvent.keyDown(screen.getByTestId("assistant-box"), { key: "Escape" });
     await waitFor(() => expect(within(panel).queryByTestId("assistant-pointing")).toBeNull());
-    expect(siteOf(iframe).postMessage).toHaveBeenLastCalledWith({ type: "aronia:point", version: 2, on: false }, SITE_ORIGIN);
+    expect(siteOf(iframe).postMessage).toHaveBeenLastCalledWith({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: false }, SITE_ORIGIN);
     expect(screen.getByTestId("assistant-panel")).toBe(panel);
     fireEvent.click(within(panel).getByTestId("assistant-point"));
     fireEvent.click(await within(panel).findByTestId("assistant-point-stop"));
@@ -295,7 +296,7 @@ describe("pointing on the stage", () => {
     // Escape on the page: the overlay says so.
     fireEvent.click(within(panel).getByTestId("assistant-point"));
     await within(panel).findByTestId("assistant-pointing");
-    fromSite(iframe, { type: "aronia:point", version: 2, on: false });
+    fromSite(iframe, { type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: false });
     await waitFor(() => expect(within(panel).queryByTestId("assistant-pointing")).toBeNull());
     // Nothing pointed at: no chip.
     expect(within(panel).queryByTestId("assistant-pointed")).toBeNull();
@@ -358,7 +359,7 @@ describe("pointing on the stage", () => {
       turn: () => turnAnswer(scriptTurn([], { person: "Hi", parts: [{ say: "Hello." }] })),
     });
     fireEvent.click(within(panel).getByTestId("assistant-point"));
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: AUTHOR, locale: "", path: "name" }, false);
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: AUTHOR, locale: "", path: "name" }, false);
     fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Hi" } });
     fireEvent.click(screen.getByTestId("assistant-send"));
     await within(panel).findByText("Hello.");
@@ -408,7 +409,7 @@ describe("pointing on the stage", () => {
 describe("a focus from the page while not pointing", () => {
   it("still needs the frame to have the focus (only the pointed region does without it)", async () => {
     const { iframe, panel } = await openPanel();
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: AUTHOR, locale: "en", path: "name" }, false);
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: AUTHOR, locale: "en", path: "name" }, false);
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(within(panel).queryByTestId("assistant-pointed")).toBeNull();
     expect(screen.queryByTestId("editor-other-entry")).toBeNull();
@@ -500,7 +501,7 @@ describe("pointing where the panel lies over the page", () => {
     await screen.findByTestId("assistant-pointing");
     expect(stage()).toBeNull();
     expect(screen.getByTestId("panel").hidden).toBe(false);
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading" }, false);
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading" }, false);
     expect((await screen.findByTestId("assistant-pointed")).textContent).toContain("Heading on Hello");
     expect(stage()).not.toBeNull();
   });
@@ -541,7 +542,7 @@ describe("pointing's helpers", () => {
   });
 });
 
-const edit = (phase: string, value: string): Json => ({ type: "aronia:edit", version: 2, entry: ID, locale: "en", path: "heading", value, phase });
+const edit = (phase: string, value: string): Json => ({ type: "aronia:edit", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading", value, phase });
 const ok = () => turnAnswer(scriptTurn([], { person: "Shorter", parts: [{ say: "Ok." }] }));
 const tick = (ms = 40) => act(() => new Promise((r) => setTimeout(r, ms)));
 describe("the panel while something waits", () => {
@@ -585,7 +586,7 @@ describe("the panel while something waits", () => {
     fireEvent.click(screen.getByTestId("panel-toggle"));
     await tick();
     expect(screen.getByTestId("panel").hidden).toBe(true);
-    expect(siteOf(iframe).postMessage).toHaveBeenLastCalledWith({ type: "aronia:point", version: 2, on: false }, SITE_ORIGIN);
+    expect(siteOf(iframe).postMessage).toHaveBeenLastCalledWith({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: false }, SITE_ORIGIN);
   });
   it("a value with the closing tag keeps the label", () => {
     expect(pointedIn('<context>\n' + JSON.stringify({ pointed: { field: "Heading", title: "T", value: "a </context> b" } }).replaceAll("<", "\\u003c") + '\n</context>')).not.toBeNull();

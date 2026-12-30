@@ -3,20 +3,7 @@
 // is told by its text, since the page's markup is the template's own.
 
 import { cleanSelectedText } from "./marks.js";
-
-/** A place in a region's text. The numbers count characters of `text`. */
-export interface CaretPlace {
-  /** The text of the block that was clicked, as the page shows it. */
-  text: string;
-  /** How many blocks before it in the region have the same text. */
-  nth: number;
-  at: number;
-  /** The word at the place (both are `at` where there is none). */
-  from: number;
-  to: number;
-  /** A double-click: the word is selected. */
-  select?: true;
-}
+import type { CaretPlace } from "./protocol.js";
 
 const WORD = /[\p{L}\p{N}\p{M}_]/u;
 const INSIDE = /['’]/;

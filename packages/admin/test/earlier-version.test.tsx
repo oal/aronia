@@ -1,6 +1,7 @@
 // An earlier version on the stage and two texts to decide between (docs/spec/13-admin.md#saving), against a small host that
 // keeps a draft: a version's page or its text, bringing back all of it or one field, Undo, a draft that changed meanwhile;
 // and a conflict opened at its field over the page, or in the drawer where the page doesn't show it, one after the other.
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RouterProvider } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -138,7 +139,7 @@ function siteIn(iframe: HTMLIFrameElement) {
   const win = { postMessage: post };
   Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => win });
   const say = (data: { type: string; [key: string]: unknown }) =>
-    act(() => void window.dispatchEvent(new MessageEvent("message", { data: { version: 2, entry: ID, locale: "en", ...data }, origin: ORIGIN, source: win as unknown as Window })));
+    act(() => void window.dispatchEvent(new MessageEvent("message", { data: { version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", ...data }, origin: ORIGIN, source: win as unknown as Window })));
   return { say, sent: (type: string) => post.mock.calls.map(([m]) => m).filter((m) => m.type === type) };
 }
 

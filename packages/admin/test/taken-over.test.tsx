@@ -1,6 +1,7 @@
 // Someone else takes over while a person types (docs/spec/13-admin.md#edit-leases), with two sessions on one simulated host:
 // Ingrid in the admin or in a session of her own, and Anna. No word goes: what Ingrid types from then on is held, put in
 // the history and shown as not saved, wherever she types it.
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RouterProvider } from "@tanstack/react-router";
 import type { Editor } from "@tiptap/core";
@@ -387,7 +388,7 @@ async function open(site: Shared, path: string, gone?: (call: Call) => boolean) 
   const say = (data: { type: string; [key: string]: unknown }) =>
     act(() => {
       if (data.type === "aronia:focus") iframe.focus();
-      window.dispatchEvent(new MessageEvent("message", { data: { version: 2, entry: PAGE, locale: "en", ...data }, origin: ORIGIN, source: win as unknown as Window }));
+      window.dispatchEvent(new MessageEvent("message", { data: { version: PREVIEW_PROTOCOL_VERSION, entry: PAGE, locale: "en", ...data }, origin: ORIGIN, source: win as unknown as Window }));
     });
   await screen.findByTestId("editor-drawer-toggle");
   say({ type: "aronia:ready", path: "/news/hello", features: ["stega", "patch", "edit", "point", "open"] });

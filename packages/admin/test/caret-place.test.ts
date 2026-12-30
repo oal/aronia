@@ -1,8 +1,9 @@
 // The caret where a person clicked on the page, found again in the field's text (`caretPlace.ts`).
+import { readCaretPlace } from "@aronia-cms/preview/protocol";
 import { describe, expect, it } from "vitest";
-import { findPlace, readCaretPlace, type CaretPlace } from "../src/editor/caretPlace.js";
+import { findPlace, type CaretPlace } from "../src/editor/caretPlace.js";
 
-const place = (text: string, at: number, more: Partial<CaretPlace> = {}): CaretPlace => ({ text, nth: 0, at, from: at, to: at, select: false, ...more });
+const place = (text: string, at: number, more: Partial<CaretPlace> = {}): CaretPlace => ({ text, nth: 0, at, from: at, to: at, ...more });
 
 describe("the place in the field's text", () => {
   it("is the same block and letter, whatever spaces the page's template adds", () => {

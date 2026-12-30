@@ -1,5 +1,6 @@
 // A review's views, going change by change, and the changed blocks outlined on the pages (M24, issue #552), with the ticks and
 // the wording in the panel.
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,7 +50,7 @@ async function frameOf(side: "before" | "after"): Promise<HTMLIFrameElement> {
 function fromSite(iframe: HTMLIFrameElement, data: Json, origin = SITE_ORIGIN) {
   act(() => void window.dispatchEvent(new MessageEvent("message", { data, origin, source: siteOf(iframe) as unknown as Window })));
 }
-const ready = (path: string, features: string[] = ["stega", "patch", "edit", "point", "open", "compare", "blocks"]): Json => ({ type: "aronia:ready", version: 2, path, features });
+const ready = (path: string, features: string[] = ["stega", "patch", "edit", "point", "open", "compare", "blocks"]): Json => ({ type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path, features });
 const checks = (iframe: HTMLIFrameElement, type: string) => sent(iframe, type);
 
 /** The sample compare host with Garden talk's date change removed: only text and rich text changed. */
@@ -292,7 +293,7 @@ describe("change by change", () => {
     expect((oldOutline["entries"] as { blocks?: unknown }[])[0]!.blocks).toBeUndefined();
     fireEvent.click(screen.getByTestId("compare-next-change"));
     await waitFor(() => expect(checks(old, "aronia:scrollTo").length).toBeGreaterThan(0));
-    expect(checks(old, "aronia:scrollTo").at(-1)).toEqual({ type: "aronia:scrollTo", version: 2, anchors: [], ratio: 0, entry: ids.gardenTalk });
+    expect(checks(old, "aronia:scrollTo").at(-1)).toEqual({ type: "aronia:scrollTo", version: PREVIEW_PROTOCOL_VERSION, anchors: [], ratio: 0, entry: ids.gardenTalk });
     expect((router.state.location.search as { view?: string }).view).toBeUndefined();
   });
 

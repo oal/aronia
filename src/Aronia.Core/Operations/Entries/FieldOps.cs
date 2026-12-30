@@ -265,39 +265,60 @@ internal static class FieldOps
         }
     }
 
-    /// <summary>Where a component with a key is in an entry's view: its path (<c>sections[k:7Hq2]</c>) and its value.</summary>
-    public static (string Path, JsonObject Component)? FindComponent(ContentTypeSchema type, JsonObject view, string key)
+    /// <summary>Where a component with a key is in an entry's view: its path (<c>sections[k:7Hq2]</c>), its value, and
+    /// whether it is in a matched list or a matched item (so a shared reference it takes is the same in every language).</summary>
+    public static (string Path, JsonObject Component, bool Matched)? FindComponentIn(ContentTypeSchema type, JsonObject view, string key)
     {
-        (string, JsonObject)? Search(IFieldSet set, JsonObject values, string prefix, int depth)
+        (string, JsonObject, bool)? Search(IFieldSet set, JsonObject values, string prefix, int depth, MatchedContext context)
         {
             if (depth > 6)
             {
                 return null;
             }
-            foreach (var field in set.Fields.Where(f => f.Kind is FieldKind.Component or FieldKind.Components))
+            foreach (var field in set.Fields)
             {
-                var items = values[field.Key] switch
+                var childContext = field.ChildContext(context);
+                if (field.Kind is FieldKind.Component or FieldKind.Components)
                 {
-                    JsonArray array => array.OfType<JsonObject>(),
-                    JsonObject single => [single],
-                    _ => [],
-                };
-                foreach (var component in items)
-                {
-                    var path = field.Kind == FieldKind.Components ? $"{prefix}{field.Key}[k:{component["key"]}]" : $"{prefix}{field.Key}";
-                    if ((string?)component["key"] == key)
+                    var items = values[field.Key] switch
                     {
-                        return (path, component);
+                        JsonArray array => array.OfType<JsonObject>(),
+                        JsonObject single => [single],
+                        _ => [],
+                    };
+                    foreach (var component in items)
+                    {
+                        var path = field.Kind == FieldKind.Components ? $"{prefix}{field.Key}[k:{component["key"]}]" : $"{prefix}{field.Key}";
+                        if ((string?)component["key"] == key)
+                        {
+                            return (path, component, field.IsMatchedList(context) || context == MatchedContext.MatchedItem);
+                        }
+                        if (component["fields"] is JsonObject fields && field.Schema?.FindType((string?)component["type"] ?? "") is { } componentType &&
+                            Search(componentType, fields, path + ".", depth + 1, childContext) is { } nested)
+                        {
+                            return nested;
+                        }
                     }
-                    if (component["fields"] is JsonObject fields && field.Schema?.FindType((string?)component["type"] ?? "") is { } componentType &&
-                        Search(componentType, fields, path + ".", depth + 1) is { } nested)
+                }
+                else if (field.Kind == FieldKind.Object && field.Object is { } objectSchema && values[field.Key] is JsonObject objectValue &&
+                    Search(objectSchema, objectValue, prefix + field.Key + ".", depth + 1, childContext) is { } inObject)
+                {
+                    return inObject;
+                }
+                else if (field.Kind == FieldKind.Objects && field.Object is { } itemSchema && values[field.Key] is JsonArray objectItems)
+                {
+                    foreach (var item in objectItems.OfType<JsonObject>())
                     {
-                        return nested;
+                        if (item["fields"] is JsonObject itemFields &&
+                            Search(itemSchema, itemFields, $"{prefix}{field.Key}[k:{item["key"]}].", depth + 1, childContext) is { } inItem)
+                        {
+                            return inItem;
+                        }
                     }
                 }
             }
             return null;
         }
-        return Search(type, view, "", 0);
+        return Search(type, view, "", 0, MatchedContext.Entry);
     }
 }

@@ -6,7 +6,7 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   on happy-dom against a fake host (`packages/admin/test/harness.tsx`); keep it free of `any`, and of rules (it calls
   the Authoring API only). The page's CSP allows no inline script or style: host settings go in the
   `aronia-config` meta tag `Aronia.Admin` fills in. Storybook (M16-A, local only): `pnpm --filter @aronia-cms/admin
-  storybook` (port 6006) or `build-storybook` (CI builds it); every component in `src` (since M16-D every page and dialog)
+  storybook` (port 6006) or `build-storybook` (CI builds it); every component in `src` (every page and dialog too)
   gets stories in a `*.stories.tsx` in its own folder (`tags: ["autodocs"]`, no `any`), on the
   fake host in `packages/admin/testing/fakeHost.tsx` that `test/harness.tsx` re-exports and the fixtures in
   `packages/admin/testing/fixtures.ts` (a page's host: `changesetHost`, `assetHost`, `peopleHost`, `settingsHost`,
