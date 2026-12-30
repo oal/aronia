@@ -1536,7 +1536,7 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   preview (M4) can resolve draft-only paths and pages below a moved mount; the published pages below the published mount
   that the layer doesn't draft get
   derived routes below the layer's mount, one per page and locale, written again each time the layer's mount path changes
-  (in a fixed number of round trips: about 50 for 1,000 pages, under 40 ms). A draft write whose document or route derives from routes (a tree page, a page routed by a
+  (in a fixed number of round trips). A draft write whose document or route derives from routes (a tree page, a page routed by a
   reference prefix or a mount, a reference prefix source, or a mount's settings) holds the shared side of the global draft-routes
   lock and of its layer's own lock before reading them, and its layer's exclusive lock too when it moves a page, changes a path
   (a slug or route field, a move, a new locale), drafts a reference prefix or mount settings, or removes its drafts; that is
