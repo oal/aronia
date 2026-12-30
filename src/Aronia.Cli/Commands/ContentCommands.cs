@@ -148,9 +148,11 @@ internal static class ContentCommands
         var sort = new Option<string?>("--sort") { Description = "createdAt, updatedAt (the last edit) or title (in the language's alphabet); a leading - for descending (default -createdAt).", HelpName = "key" };
         var limit = new Option<int?>("--limit") { Description = "How many per page (1 to 100, default 20).", HelpName = "n" };
         var cursor = new Option<string?>("--cursor") { Description = "The next page: meta.next of the previous one.", HelpName = "cursor" };
+        var select = new Option<string?>("--select", "-s") { Description = "Only these fields in each summary (comma-separated), or * for all, as entries.get returns them.", HelpName = "fields" };
+        var full = Common.Full();
         var command = new Command("find", "Find entries (entries.find): by type, site, title text, status, locale, editor and media type, newest first or sorted, a page at a time (meta.next).")
         {
-            type, q, site, locale, changeset, deleted, status, editedBy, mediaType, sort, limit, cursor,
+            type, q, site, locale, changeset, deleted, status, editedBy, mediaType, sort, limit, cursor, select, full,
         };
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
@@ -176,6 +178,7 @@ internal static class ContentCommands
                 input["limit"] = n;
             }
             Put(input, "cursor", parse.GetValue(cursor));
+            Put(input, "select", parse.GetValue(select));
             var result = await Exec.RunAsync(connection, "entries.find", input, new ExecOptions(), ct).ConfigureAwait(false);
             var text = new StringBuilder();
             foreach (var item in result.Data?["items"]?.AsArray() ?? [])
@@ -186,7 +189,7 @@ internal static class ContentCommands
             {
                 text.Append($"(more: --cursor {next})\n");
             }
-            return Exec.Print(output(), result.Data, text: text.Length == 0 ? "(no entries)" : text.ToString().TrimEnd());
+            return Exec.Print(output(), result.Data, full: parse.GetValue(full), text: text.Length == 0 ? "(no entries)" : text.ToString().TrimEnd());
         });
         return command;
     }

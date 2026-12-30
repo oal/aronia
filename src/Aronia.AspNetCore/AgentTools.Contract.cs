@@ -24,7 +24,7 @@ internal static partial class AgentTools
     /// <summary>A tool made from an operation, as an agent sees it.</summary>
     public sealed record Definition(string Name, string Title, string Description, JsonObject InputSchema);
 
-    /// <summary>The inputs a call took beside its operation's: <c>full</c> and <c>select</c> of <c>get_entry</c>, <c>diff</c> and <c>diffCursor</c> of <c>get_changeset</c>.</summary>
+    /// <summary>The inputs a call took beside its operation's: <c>full</c> and <c>select</c> of <c>get_entry</c>, <c>diff</c> and <c>diffCursor</c> of <c>get_changeset</c>. <paramref name="Entry"/> says that the result has entries whose long rich text is shortened.</summary>
     public sealed record Extras(bool Entry, bool Full, string? Select, bool Diff, string? DiffCursor);
 
     /// <summary>What a tool's error says. <paramref name="Fix"/> is as the host has it (an operation with its input, or a command).</summary>
@@ -83,6 +83,8 @@ internal static partial class AgentTools
     public static Extras TakeExtras(string tool, JsonObject input) => tool switch
     {
         "get_entry" => new Extras(true, Flag(Take(input, "full"), "full"), Words(Take(input, "select"), "select"), false, null),
+        // Its select is the operation's own; the listed fields are shortened as get_entry's are.
+        "find_entries" => new Extras(true, false, null, false, null),
         "get_changeset" => new Extras(false, false, null, Flag(Take(input, "diff"), "diff"), Words(Take(input, "diffCursor"), "diffCursor")),
         _ => new Extras(false, false, null, false, null),
     };

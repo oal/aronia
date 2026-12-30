@@ -101,7 +101,31 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     private static string OnlyKeys(string column, string keys) =>
         $"(SELECT coalesce(jsonb_object_agg(k, o.data -> k), '{{}}') FROM (SELECT {column} || '{{}}'::jsonb AS data OFFSET 0) o, unnest({keys}::text[]) k WHERE o.data ? k)";
 
-    public async ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct, IReadOnlyCollection<string>? onlyKeys = null)
+    public async ValueTask<IReadOnlyDictionary<Guid, long>> GetEntrySizesAsync(IReadOnlyCollection<Guid> ids, Guid? changeset, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return new Dictionary<Guid, long>();
+        }
+        var rows = await ListAsync(
+            """
+            SELECT e.id,
+                   COALESCE((SELECT sum(char_length(d.data::text) + char_length(d.bases::text) + char_length(d.conflicts::text))::bigint FROM drafts d
+                             WHERE d.entry_id = e.id AND (d.changeset_id IS NULL OR d.changeset_id = $2)), 0)
+                 + COALESCE((SELECT sum(char_length(v.data::text))::bigint FROM versions v
+                             WHERE v.id IN (SELECT p.published_version_id FROM parts p WHERE p.entry_id = e.id AND p.published_version_id IS NOT NULL)), 0)
+                 + COALESCE((SELECT sum(char_length(v.data::text))::bigint FROM (
+                       SELECT DISTINCT ON (v.entry_id, v.locale) v.id, v.data
+                       FROM versions v JOIN parts p ON p.entry_id = v.entry_id AND p.locale = v.locale
+                       WHERE p.entry_id = e.id AND p.published_version_id IS NULL AND p.first_published_at IS NOT NULL AND v.kind = 'published'
+                       ORDER BY v.entry_id, v.locale, v.number DESC) v), 0)
+            FROM entries e WHERE e.id = ANY($1)
+            """,
+            r => (Id: r.GetGuid(0), Size: r.GetInt64(1)), ct, Sql.UuidArray(ids), Sql.Uuid(changeset)).ConfigureAwait(false);
+        return rows.ToDictionary(r => r.Id, r => r.Size);
+    }
+
+    public async ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct, IReadOnlyCollection<string>? onlyKeys = null, DraftsOf? only = null)
     {
         if (ids.Count == 0)
         {
@@ -113,8 +137,9 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         var entries = await ListAsync($"SELECT {EntryColumns} FROM entries WHERE id = ANY($1)", MapEntry, ct, Sql.UuidArray(ids)).ConfigureAwait(false);
         var parts = (await ListAsync($"SELECT {PartColumns} FROM parts WHERE entry_id = ANY($1) ORDER BY entry_id, locale COLLATE \"C\"", MapPart, ct, Sql.UuidArray(ids)).ConfigureAwait(false))
             .ToLookup(p => p.EntryId);
-        var drafts = (await ListAsync($"SELECT {Columns(DraftColumns, "d")} FROM drafts d WHERE entry_id = ANY($1) ORDER BY entry_id, changeset_id NULLS FIRST, locale COLLATE \"C\"", MapDraft, ct,
-            Values()).ConfigureAwait(false)).ToLookup(d => d.EntryId);
+        var layers = only is null ? "" : $" AND (d.changeset_id IS NULL OR d.changeset_id = ${(onlyKeys is null ? 2 : 3)})";
+        var drafts = (await ListAsync($"SELECT {Columns(DraftColumns, "d")} FROM drafts d WHERE entry_id = ANY($1){layers} ORDER BY entry_id, changeset_id NULLS FIRST, locale COLLATE \"C\"", MapDraft, ct,
+            only is { } read ? [.. Values(), Sql.Uuid(read.Changeset)] : Values()).ConfigureAwait(false)).ToLookup(d => d.EntryId);
         var versions = (await ListAsync(
             $"SELECT {Columns(VersionColumns, "v")} FROM versions v WHERE id IN (SELECT published_version_id FROM parts WHERE entry_id = ANY($1) AND published_version_id IS NOT NULL)",
             MapVersion, ct, Values()).ConfigureAwait(false)).ToLookup(v => v.EntryId);
@@ -845,6 +870,17 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         }
         return result;
     }
+
+    public async ValueTask<IReadOnlyDictionary<Guid, long>> GetReferencedSizesAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? new Dictionary<Guid, long>() : (await ListAsync(
+            // Chosen first, so that only the document that would be read is measured.
+            """
+            SELECT entry_id, char_length(doc::text)::bigint FROM (
+                SELECT DISTINCT ON (d.entry_id) d.entry_id, d.doc FROM published_documents d
+                WHERE d.entry_id = ANY($1) AND ($2::text IS NULL OR d.site_id = $2 OR d.site_id IS NULL) AND d.locale = ANY($3)
+                ORDER BY d.entry_id, array_position($3, d.locale), d.site_id IS NULL) c
+            """,
+            r => (Id: r.GetGuid(0), Size: r.GetInt64(1)), ct, Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales)).ConfigureAwait(false)).ToDictionary(r => r.Id, r => r.Size);
 
     private const string ReferenceColumns = "from_entry_id, from_locale, from_version_id, from_changeset_id, draft, published, field_path, to_entry_id, kind, required, latest";
 

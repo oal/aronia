@@ -321,7 +321,7 @@ public static class ReferenceExpander
     /// The ids of references not yet expanded, and whether the whole entry is needed (a shared component, a field the caller expands). Of the
     /// shared components only the first <paramref name="left"/>, which are those <see cref="Replace"/> takes: it goes through them in the same order.
     /// </summary>
-    private static IEnumerable<(Guid Id, bool Whole)> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool>? expanded, Func<JsonObject, bool>? plain, int left)
+    internal static IEnumerable<(Guid Id, bool Whole)> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool>? expanded, Func<JsonObject, bool>? plain, int left)
     {
         foreach (var (field, parent) in ValueWalker.Values(schema, set, values))
         {
