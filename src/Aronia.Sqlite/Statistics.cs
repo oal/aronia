@@ -25,6 +25,7 @@ internal static class Statistics
         ["draft_routes_path"] = ("draft_routes", "2500 600 600 300 1"),
         ["draft_search_documents_entry"] = ("draft_search_documents", "1000 2"),
         ["draft_search_documents_key"] = ("draft_search_documents", "1000 100 90 2 1"),
+        ["draft_search_documents_titleless"] = ("draft_search_documents", "1000 2"),
         ["drafts_changeset"] = ("drafts", "500 20"),
         ["drafts_part_changeset"] = ("drafts", "1000 2 2 1"),
         ["entries_created"] = ("entries", "20000 1 1"),
@@ -93,6 +94,7 @@ internal static class Statistics
         ["search_documents_entry"] = ("search_documents", "20000 2"),
         ["search_documents_key"] = ("search_documents", "20000 10000 2 1"),
         ["search_documents_newest"] = ("search_documents", "20000 10000 2 1 1"),
+        ["search_documents_titleless"] = ("search_documents", "20000 2"),
         ["search_documents_wordless"] = ("search_documents", "10000 10000"),
         // The statistics module's (docs/plans/statistics.md, item 8), made by it at startup (SqliteStatisticsStore): a few hundred pages a day.
         ["statistics_bot_pages_entry"] = ("statistics_bot_pages", "50000 100 5"),

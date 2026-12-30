@@ -957,6 +957,19 @@ describe("what an editor shows after Undo changes (M23)", () => {
     await waitFor(() => expect(site.fields()["more"]).toEqual({ kind: "external", href: "https://example.com" }));
   });
 
+  it.each(["index.html", "contact.html#form", "report.pdf", "index.php?page=2", "files/report.pdf", "/about", "../about", "#form", "mailto:ola@example.com", "tel:+4712345678"])("saves %s as it is typed", async (typed) => {
+    const { ask, site } = await open();
+    ask("more");
+    fireEvent.click(screen.getByRole("radio", { name: "A web address" }));
+    const address = () => screen.getByRole("textbox", { name: /Address/ }) as HTMLInputElement;
+    fireEvent.change(address(), { target: { value: typed } });
+    fireEvent.blur(address());
+    expect(address().value).toBe(typed);
+    done();
+    none();
+    await waitFor(() => expect(site.fields()["more"]).toEqual({ kind: "external", href: typed }));
+  });
+
   it("asks before closing over a link with no address: it isn't saved", async () => {
     const { ask } = await open();
     ask("more");

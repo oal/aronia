@@ -32,7 +32,8 @@ export function typedAddress(text: string): TypedAddress | null {
   if (/^([a-z][a-z0-9+.-]*:|[/\\#?]|\.\.?\/)/i.test(typed)) return { href: typed, place: "only" };
   if (/^[^@/]+@[^@/]+\.\p{L}{2,}$/iu.test(typed)) return { href: `mailto:${typed}`, place: "only" };
   if (host === null) return null;
-  return { href: `https://${typed}`, place: host[3] !== undefined || knownEnding(host[1]!) ? "first" : "last" };
+  // A path says the name before it is a host's. "contact.html#form" is a file.
+  return { href: `https://${typed}`, place: host[3]?.startsWith("/") || knownEnding(host[1]!) ? "first" : "last" };
 }
 
 /** "Dr.No" and "ASP.NET" are names: an address is written in small letters, or all in capitals, where .NET is the platform. */

@@ -5,4 +5,7 @@ ALTER TABLE search_documents ADD COLUMN title tsvector;
 ALTER TABLE draft_search_documents ADD COLUMN title tsvector;
 CREATE INDEX search_documents_title ON search_documents USING gin (title);
 CREATE INDEX draft_search_documents_title ON draft_search_documents USING gin (title);
+-- A search document without a title makes the indexer rebuild them all, as one without words does; these keep the check cheap.
+CREATE INDEX search_documents_titleless ON search_documents (entry_id) WHERE title IS NULL;
+CREATE INDEX draft_search_documents_titleless ON draft_search_documents (entry_id) WHERE title IS NULL;
 DELETE FROM system_keys WHERE name = 'search.fts';

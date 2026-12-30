@@ -4,6 +4,9 @@
 -- indexer has built every search document again, which it does at the start of its next pass.
 ALTER TABLE search_documents ADD COLUMN title TEXT;
 ALTER TABLE draft_search_documents ADD COLUMN title TEXT;
+-- A search document without a title makes the indexer rebuild them all, as one without words does; these keep the check cheap.
+CREATE INDEX search_documents_titleless ON search_documents (entry_id) WHERE title IS NULL;
+CREATE INDEX draft_search_documents_titleless ON draft_search_documents (entry_id) WHERE title IS NULL;
 
 CREATE VIRTUAL TABLE search_title_index USING fts5(title, content = 'search_documents', content_rowid = 'id', tokenize = 'ascii');
 

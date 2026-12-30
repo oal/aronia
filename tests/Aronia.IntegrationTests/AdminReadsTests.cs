@@ -305,6 +305,28 @@ public sealed partial class AdminReadsTests : IDisposable
         await CheckAsync("q=rain+jacket&locale=en");
     }
 
+    /// <summary>A host from before titles were kept may index first after the upgrade, and record the configurations as built.</summary>
+    [Theory]
+    [InlineData("search_documents")]
+    [InlineData("draft_search_documents")]
+    public async Task Search_documents_without_a_title_are_built_again(string table)
+    {
+        await using var host = await StartAsync();
+        var published = await Entries.CreateAndPublishAsync(host, Entries.Author("Rain Jacket"));
+        var draft = await Entries.CreateAsync(host, Entries.Author("Jacket Rain"));
+        await IndexAsync(host);
+        async Task<List<(string, bool)>> FindAsync() => [.. (await host.Authoring.GetJson("entries/search?q=rain+jacket")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray()
+            .Select(i => ((string)i!["entry"]!["id"]!, (bool)i["inTitle"]!)).Order()];
+        var all = new[] { (published, true), (draft, true) }.Order();
+        Assert.Equal(all, await FindAsync());
+
+        await Database.ExecuteAsync(host, $"UPDATE aronia.{table} SET title = NULL");
+        Assert.Contains(await FindAsync(), f => !f.Item2);
+        await IndexAsync(host);
+        Assert.Equal(all, await FindAsync());
+        Assert.Equal(0, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.{table} WHERE title IS NULL"));
+    }
+
     /// <summary>A search reads the newest 1 000 matches of a language: an entry whose title matches is found whatever its age.</summary>
     [Theory]
     [InlineData(false)]

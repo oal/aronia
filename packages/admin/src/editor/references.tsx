@@ -220,9 +220,10 @@ export function RefsEditor(p: FieldEditorProps) {
   );
 }
 
-/** The address a text in the field is saved as: a link picker's reading of it ("example.com" is https://example.com), else the text. */
+/** What a text in the field is saved as: "example.com" is https://example.com, as in the link picker. "index.html" is more likely a file beside the page, and stays as typed. */
 function addressOf(text: string): string {
-  return typedAddress(text)?.href ?? text.trim();
+  const address = typedAddress(text);
+  return address === null || address.place === "last" ? text.trim() : address.href;
 }
 
 type LinkKind = "none" | "internal" | "external";

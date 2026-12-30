@@ -2152,6 +2152,7 @@ describe("what is typed in the link picker's box", () => {
       [" example.com ", "https://example.com", "first"],
       ["Example.com", "https://Example.com", "first"],
       ["EXAMPLE.COM", "https://EXAMPLE.COM", "first"],
+      ["example.com#top", "https://example.com#top", "first"],
       ["example.org/a?b", "https://example.org/a?b", "first"],
       ["shop.example.co.uk", "https://shop.example.co.uk", "first"],
       ["my-shop.no", "https://my-shop.no", "first"],
@@ -2184,6 +2185,8 @@ describe("what is typed in the link picker's box", () => {
       ["St.Olav", "https://St.Olav", "last"],
       ["README.md", "https://README.md", "last"],
       ["report.pdf", "https://report.pdf", "last"],
+      ["contact.html#form", "https://contact.html#form", "last"],
+      ["index.php?page=2", "https://index.php?page=2", "last"],
       ["Org.nr", "https://Org.nr", "last"],
     ]);
   });
