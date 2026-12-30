@@ -91,6 +91,9 @@ public sealed class McpStdioTests
         Assert.Contains(article["fields"]!.AsArray(), f => (string?)f!["key"] == "body");
         var found = await mcp.CallAsync("find_entries", new JsonObject { ["type"] = new JsonArray("article"), ["q"] = "layering" }, ct);
         var id = (string)found["items"]![0]!["id"]!;
+        var withFields = await mcp.CallAsync("find_entries", new JsonObject { ["type"] = new JsonArray("article"), ["q"] = "layering", ["select"] = "heading,summary" }, ct);
+        Assert.Equal(["heading", "summary"], withFields["items"]![0]!["fields"]!.AsObject().Select(p => p.Key));
+        Assert.Equal("Layering for autumn hikes", (string?)withFields["items"]![0]!["fields"]!["heading"]);
         var read = await mcp.CallAsync("get_entry", new JsonObject { ["entry"] = id }, ct);
         Assert.Equal("Layering for autumn hikes", (string?)read["fields"]!["heading"]);
 
@@ -125,6 +128,18 @@ public sealed class McpStdioTests
             },
         }, ct);
         Assert.Contains(htmlUpdate["warnings"]!.AsArray(), w => (string?)w!["code"] == "htmlUnsupported" && ((string?)w["message"])!.Contains("image img", StringComparison.Ordinal));
+        // find_entries returns selected fields, with long rich text shortened as get_entry does.
+        await mcp.CallAsync("update_entry", new JsonObject
+        {
+            ["entry"] = id,
+            ["set"] = new JsonObject { ["body"] = new JsonObject { ["$markdown"] = "## Updated\n\n" + new string('x', 3000) } },
+        }, ct);
+        var listedWithBody = await mcp.CallAsync("find_entries", new JsonObject
+        {
+            ["type"] = new JsonArray("article"), ["q"] = "layering", ["changeset"] = changeset, ["select"] = "heading,body",
+        }, ct);
+        Assert.Equal(["heading", "body"], listedWithBody["items"]![0]!["fields"]!.AsObject().Select(p => p.Key));
+        Assert.True((bool?)listedWithBody["items"]![0]!["fields"]!["body"]!["$truncated"]);
         // The revision read before is the shared draft's: the refusal's fix is get_entry's input in the changeset.
         JsonObject Again(JsonNode revision) => new() { ["entry"] = id, ["set"] = new JsonObject { ["summary"] = "Rewritten again by a coding agent." }, ["baseRevision"] = revision.DeepClone() };
         var stale = (await mcp.CallAsync("update_entry", Again(read["sys"]!["revision"]!), ct, expectError: true))["error"]!;

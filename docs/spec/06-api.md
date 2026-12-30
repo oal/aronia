@@ -130,7 +130,7 @@ The catalog today:
 |---|---|---|
 | `entries.create` | Write | `POST /entries` (201, `Location`; a tree page takes `after` or `before`, a sibling, for its place, else it goes last; M14-A2: in the shared draft too, as its draft sort key, [03](03-content-model.md#entries); `publishedAt`, an imported entry's [original publish time](03-content-model.md#original-publish-time), which its first publish records, not later than now and needing `content.backdate`; issue 242: fields left out of `fields` take the type's starting content, written as this call's own input, [03](03-content-model.md#starting-content)) |
 | `entries.get` | Read | `GET /entries/{entry}` (*M12-B*: `sys.conflicts`, the conflict markers on the drafts the read shows, `{ field, base, published, theirs, mine, at, locale }` as write results' `draft.conflicts`, with references in `theirs` and `mine` expanded to stubs as the fields are; empty when none) |
-| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries). M11-A: `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter; `publishUntilFailed` ([below](#finding-entries)) |
+| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries; `select` adds each summary's `fields`, [below](#finding-entries)). M11-A: `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter; `publishUntilFailed` ([below](#finding-entries)) |
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
@@ -1185,10 +1185,23 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   unpublish doesn't fall back. In that view the entry is gone, so it isn't listed from its shared draft: not in
   `entries.find`'s rows or keys, `entries.search`'s shared side, `sites.tree` or where used. `layer` is an enum in the
   OpenAPI documents (`"shared"`, or absent).
+- **Fields (`select`).** `select` is a comma-separated list of top-level field keys, or `*` for all, parsed with the
+  Query API's projection syntax ([Paging, selection, filtering](#paging-selection-filtering)). Nested selections,
+  per-type selections, image presets and reference expansion are refused (`usage`/`badSelect`, saying they aren't
+  supported here). A key none of the asked types has (all entry types without `type`) is `badSelect`; a key only some
+  have is absent from the others' `fields`. Each summary then carries `fields` with exactly the values `entries.get`
+  returns for that entry in the summary's `locale`, with the same `changeset` and actor: draft over published,
+  references as stubs, computed and retired fields, field rights, personal data and nulls included. Without `select`
+  there is no `fields`. All of a page's entries and reference stubs are read in bulk, in a number of reads that doesn't
+  grow with the page. A page's selected fields are bounded at 4 000 000 characters of JSON: the entry that passes it is
+  the page's last, at least one entry is always returned, and `next` continues after the last entry given, so every sort
+  walks each entry once. `select` with `deleted` or `status: deleted` is `usage`/`badInput`, since `entries.get` doesn't
+  read deleted entries either. The CLI's `aronia find --select` and MCP's `find_entries` (`select`, with long rich text
+  shortened as `get_entry` does) pass it to this operation.
 - **Cost.** One statement finds a page (filters, sort and keyset position in SQL, with the schema facts it needs passed
   in: which types have variants, the blob fields' keys, each site's default locale); the page's entries and canonical
   routes are then read in bulk (`GetEntryInputsAsync`, one routes read) and summarised without further reads: no query
-  per row, and no reference expansion (a summary needs none). Storage cuts each draft and version to what a summary shows (title fields, an
+  per row, and no reference expansion without `select` (a plain summary needs none). Storage cuts each draft and version to what a summary shows (title fields, an
   asset's file, a reference its address goes by), so a list doesn't send or parse its entries' texts; `entries.search`, where used, `sites.tree`,
   `changesets.get` and `changesets.compare` read their entries the same way. *As built (M11-A2)*: sorted by `updatedAt` or `title`,
   a page reads `entry_find_keys` ([05](05-storage.md)), the sort keys the content store keeps for each

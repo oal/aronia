@@ -362,7 +362,7 @@ internal sealed class McpTools
         {
             data["fields"] = ContentCommands.Select(fields, select);
         }
-        else if (toolName == "get_entry" && !full)
+        else if (toolName is "get_entry" or "find_entries" && !full)
         {
             data = (JsonObject)Render.Truncate(data)!;
         }

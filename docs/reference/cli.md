@@ -388,6 +388,8 @@ Find entries (entries.find): by type, site, title text, status, locale, editor a
 | `--sort` `<key>` | createdAt, updatedAt (the last edit) or title (in the language's alphabet); a leading - for descending (default -createdAt). |
 | `--limit` `<n>` | How many per page (1 to 100, default 20). |
 | `--cursor` `<cursor>` | The next page: meta.next of the previous one. |
+| `--select`, `-s` `<fields>` | Only these fields in each summary (comma-separated), or * for all, as entries.get returns them. |
+| `--full` | Return long rich-text fields whole in JSON output (they are shortened to a preview otherwise). |
 
 ## `aronia get <ref>`
 

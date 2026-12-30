@@ -19,7 +19,11 @@ internal static class AgentTools
     /// <summary>A preview's length.</summary>
     private const int PreviewLength = 280;
 
-    /// <summary>The inputs a call took beside its operation's: <c>full</c> and <c>select</c> of <c>get_entry</c>, <c>diff</c> and <c>diffCursor</c> of <c>get_changeset</c>.</summary>
+    /// <summary>
+    /// The inputs a call took beside its operation's: <c>full</c> and <c>select</c> of <c>get_entry</c> (whose select is
+    /// client-side), the entry results of <c>find_entries</c> (its select is the operation's own), <c>diff</c> and
+    /// <c>diffCursor</c> of <c>get_changeset</c>.
+    /// </summary>
     public sealed record Extras(bool Entry, bool Full, string? Select, bool Diff, string? DiffCursor);
 
     /// <summary>Adds those inputs to a tool's schema.</summary>
@@ -41,6 +45,7 @@ internal static class AgentTools
     public static Extras TakeExtras(string tool, JsonObject input) => tool switch
     {
         "get_entry" => new Extras(true, Flag(Take(input, "full"), "full"), Words(Take(input, "select"), "select"), false, null),
+        "find_entries" => new Extras(true, false, null, false, null),
         "get_changeset" => new Extras(false, false, null, Flag(Take(input, "diff"), "diff"), Words(Take(input, "diffCursor"), "diffCursor")),
         _ => new Extras(false, false, null, false, null),
     };
@@ -82,7 +87,10 @@ internal static class AgentTools
         return node as JsonObject ?? new JsonObject { ["result"] = node };
     }
 
-    /// <summary>An entry read's fields as the call asked: the selected ones whole, or every one with long rich text previewed.</summary>
+    /// <summary>
+    /// An entry read's fields as the call asked: the selected ones whole, or every one with long rich text previewed.
+    /// Also shortens long rich text in each entry's fields of an entry listing (<c>find_entries</c>).
+    /// </summary>
     public static JsonObject ShapeEntry(JsonObject data, Extras extras)
     {
         if (extras.Select is { } select && data["fields"] is JsonObject fields)

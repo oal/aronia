@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:58ec9f1a9ac0c31484d395a27069a645588361f17d19f18a858775055d57634f"
+    "x-aronia-catalog-hash": "sha256:9e41b95078ba7ee3826487d461cb8854b8fef823bcb2d227b5ad20608b84d484"
   },
   "servers": [
     {
@@ -2656,7 +2656,7 @@
       },
       "get": {
         "operationId": "entries.find",
-        "summary": "Find entries as the Authoring API sees them (drafts included): by type and site, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); read one with entries.get.",
+        "summary": "Find entries as the Authoring API sees them (drafts included): by type and site, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.",
         "tags": [
           "entries"
         ],
@@ -2819,6 +2819,19 @@
               ]
             },
             "explode": false
+          },
+          {
+            "name": "select",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000
+            },
+            "explode": false
           }
         ],
         "responses": {
@@ -2857,7 +2870,8 @@
           "usage/unknownType",
           "not_found/site",
           "not_found/changeset",
-          "usage/badInput"
+          "usage/badInput",
+          "usage/badSelect"
         ],
         "x-aronia-examples": [
           {
@@ -2877,7 +2891,7 @@
             }
           },
           {
-            "summary": "As a changeset has them",
+            "summary": "Articles as a changeset has them",
             "value": {
               "type": [
                 "article"
@@ -2904,6 +2918,15 @@
             "summary": "Images",
             "value": {
               "mediaType": "image/*"
+            }
+          },
+          {
+            "summary": "Articles with their heading and summary",
+            "value": {
+              "type": [
+                "article"
+              ],
+              "select": "heading,summary"
             }
           }
         ]
@@ -30130,6 +30153,13 @@
               "string",
               "null"
             ]
+          },
+          "select": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
           }
         },
         "additionalProperties": false
@@ -30475,6 +30505,12 @@
                   "format": "date-time"
                 },
                 "publishUntilFailed": {
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "fields": {
                   "type": [
                     "object",
                     "null"
@@ -35580,6 +35616,12 @@
                         "object",
                         "null"
                       ]
+                    },
+                    "fields": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -40106,6 +40148,12 @@
                         "object",
                         "null"
                       ]
+                    },
+                    "fields": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -43402,6 +43450,12 @@
                             "object",
                             "null"
                           ]
+                        },
+                        "fields": {
+                          "type": [
+                            "object",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -43690,6 +43744,12 @@
                           "format": "date-time"
                         },
                         "publishUntilFailed": {
+                          "type": [
+                            "object",
+                            "null"
+                          ]
+                        },
+                        "fields": {
                           "type": [
                             "object",
                             "null"
@@ -44265,6 +44325,12 @@
                       "format": "date-time"
                     },
                     "publishUntilFailed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "fields": {
                       "type": [
                         "object",
                         "null"
