@@ -226,6 +226,8 @@ internal static class ChangesetPublishing
         }
     }
 
+    internal sealed record GuardNote(string Detail, string Hint);
+
     /// <summary>
     /// Refuses a change that would break a scheduled changeset: each one, in the order they come due, is validated over
     /// the future state with the change (<paramref name="with"/>) and without it (<paramref name="without"/>). One that
@@ -242,8 +244,6 @@ internal static class ChangesetPublishing
     /// gets the usual test: a page of a type the plan doesn't reroute, or in a rerouted site whose route doesn't move (one at
     /// an address reserved since it was scheduled, while only the site's fallback mode changes).
     /// </param>
-    internal sealed record GuardNote(string Detail, string Hint);
-
     public static async ValueTask GuardScheduledAsync(OperationContext ctx, IEnumerable<ChangesetRow> scheduled, FutureState with, FutureState without, CancellationToken ct,
         Rerouted? rerouted = null, bool endTimesChanged = false, GuardNote? note = null)
     {

@@ -156,7 +156,7 @@ The catalog today:
 | `changesets.validate` | Read | `POST /changesets/{changeset}/validate` |
 | `changesets.publish` | Publish | `POST /changesets/{changeset}/publish` |
 | `changesets.schedule` | Publish | `POST /changesets/{changeset}/schedule` |
-| `changesets.updateScheduled` | Publish | `POST /changesets/{changeset}/update-scheduled` (`entries` optional; where approval is required the time is kept as `wantedPublishAt` in `in_review`; [03](03-content-model.md#changeset-lifecycle)) |
+| `changesets.updateScheduled` | Publish | `POST /changesets/{changeset}/update-scheduled` (`entries` and `locales` optional; shared changed fields win, and the result's `taken` names the fields taken and replaced; where approval is required the time is kept as `wantedPublishAt` in `in_review`; [03](03-content-model.md#changeset-lifecycle)) |
 | `changesets.unschedule` | Publish | `POST /changesets/{changeset}/unschedule` |
 | `changesets.abandon` | Write (destructive) | `POST /changesets/{changeset}/abandon` (drafts discarded and entries created in it removed, with no checkpoint, so nothing comes back: everyone confirms with the dry run's token, bound to the changeset's state and content; an edit to it since is `conflict`/`approvalStale`) |
 | `changesets.requestReview` | Write | `POST /changesets/{changeset}/request-review` (M8-B2) |

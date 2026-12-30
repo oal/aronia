@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:a3f77ab3b3ed7df0ba38d0c86778382117e6b9df42174fb603314bfa742d901c"
+    "x-aronia-catalog-hash": "sha256:de6f5e50236bc9a6fd4e11694b943c547fd31a0e1ca9151ed93c3c3a146f5669"
   },
   "servers": [
     {
@@ -1837,7 +1837,7 @@
     "/changesets/{changeset}/update-scheduled": {
       "post": {
         "operationId": "changesets.updateScheduled",
-        "summary": "Take the shared drafts of a scheduled changeset's entries in again and schedule it for the same time, in one transaction. Entries and languages without a newer shared draft keep what the changeset has; a conflict between a shared draft and the changeset's own draft refuses it, naming the entry and field. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt.",
+        "summary": "Take the shared drafts of a scheduled changeset's entries in again where they differ (no write time is compared) and schedule it for the same time, in one transaction. Shared changed fields win over the changeset's, unknown fields too; other fields of the changeset stay. By default only the parts the changeset already has are taken in; locales names the parts to take, including new ones and invariant. Existing conflict markers still refuse. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. The result names, per entry and part, the fields taken in and those that replaced a changed value of the changeset's. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt.",
         "tags": [
           "changesets"
         ],
@@ -1896,6 +1896,18 @@
                   "value": {
                     "entries": [
                       "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"
+                    ]
+                  }
+                },
+                "example3": {
+                  "summary": "Update the nb language of one entry too",
+                  "value": {
+                    "entries": [
+                      "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"
+                    ],
+                    "locales": [
+                      "en",
+                      "nb"
                     ]
                   }
                 }
@@ -22296,6 +22308,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          "locales": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -22865,6 +22886,42 @@
           "approvalRequired": {
             "type": "boolean"
           },
+          "taken": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "locale": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "fields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "replaced": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "entry",
+                "locale",
+                "fields",
+                "replaced"
+              ]
+            }
+          },
           "warnings": {
             "type": "array",
             "items": {
@@ -22889,6 +22946,15 @@
             "items": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          "locales": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
             }
           }
         },

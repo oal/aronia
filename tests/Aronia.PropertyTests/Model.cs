@@ -2037,21 +2037,32 @@ public sealed class NoteModel
         return null;
     }
 
+    /// <summary>One entry part taken in by changesets.updateScheduled.</summary>
+    public sealed record UpdateScheduledTaken(int Entry, int Part, IReadOnlyList<string> Fields, IReadOnlyList<string> Replaced);
+
+    /// <summary>The refusal (or null) and the entry parts taken in.</summary>
+    public sealed record UpdateScheduledOutcome(string? Reason, IReadOnlyList<UpdateScheduledTaken> Taken);
+
     /// <summary>
-    /// changesets.updateScheduled: the shared drafts of the named entry (null: every entry the changeset has) that differ
-    /// from the changeset's view enter it and leave the shared drafts, the changeset is validated as scheduling at the same
-    /// time validates it, and its time stays. A shared draft changed on a field the changeset also changed, to a different
-    /// value, is <c>fieldConflict</c>; nothing newer changes nothing.
+    /// changesets.updateScheduled: the shared drafts of the selected entries that differ enter the changeset (shared
+    /// changed fields winning) for the languages the changeset already has, or the named locales, and leave the shared
+    /// drafts; the changeset is validated as scheduling at the same time validates it, and its time stays. Returns what
+    /// was taken and which fields replaced a changed value of the changeset's.
     /// </summary>
-    public string? UpdateScheduled(int slot, int? entry)
+    public UpdateScheduledOutcome UpdateScheduled(int slot, int? entry, IReadOnlyList<string>? locales = null)
     {
+        UpdateScheduledOutcome Fail(string reason) => new(reason, []);
         if (Slots[slot].State != SlotState.Scheduled)
         {
-            return "changesetNotOpen";
+            return Fail("changesetNotOpen");
         }
         if (Slots[slot].DueTime <= Now)
         {
-            return "badInput";
+            return Fail("badInput");
+        }
+        if (locales is { Count: 0 })
+        {
+            return Fail("badInput");
         }
         var inChangeset = Enumerable.Range(0, Entries.Length).Where(e => ChangesetTouches(e, slot)).ToList();
         List<int> selected;
@@ -2059,7 +2070,7 @@ public sealed class NoteModel
         {
             if (!inChangeset.Contains(one))
             {
-                return "badInput";
+                return Fail("badInput");
             }
             selected = [one];
         }
@@ -2067,11 +2078,31 @@ public sealed class NoteModel
         {
             selected = inChangeset;
         }
-        if (HoldsForeign(slot))
+        if (selected.Any(Foreign.Contains))
         {
-            return Limited;
+            return Fail(Limited);
         }
-        var takes = new List<(int Entry, int Part, Draft Merged)>();
+        HashSet<int>? requested = null;
+        if (locales is not null)
+        {
+            requested = [];
+            foreach (var locale in locales)
+            {
+                if (locale == "invariant")
+                {
+                    requested.Add(0);
+                }
+                else if (Array.IndexOf(Locales, locale) is var index and >= 0)
+                {
+                    requested.Add(index + 1);
+                }
+                else
+                {
+                    return Fail("badInput");
+                }
+            }
+        }
+        var takes = new List<(int Entry, int Part, Draft Merged, List<string> Taken, List<string> Replaced)>();
         foreach (var e in selected)
         {
             foreach (var part in new[] { 0, 1, 2 })
@@ -2082,69 +2113,58 @@ public sealed class NoteModel
                 {
                     continue;
                 }
-                if (shared.Conflicts.Count > 0)
-                {
-                    return "fieldConflict";
-                }
                 var cs = p.Changesets.GetValueOrDefault(slot);
-                if (cs is not null && cs.Conflicts.Count > 0)
+                var allowed = requested is not null ? requested.Contains(part) : cs is not null;
+                if (allowed && (shared.Conflicts.Count > 0 || (cs is not null && cs.Conflicts.Count > 0)))
                 {
-                    return "fieldConflict";
+                    return Fail("fieldConflict");
                 }
-                Draft merged;
-                if (cs is null)
+                var merged = cs is null ? shared.Clone() : cs.Clone();
+                if (cs is not null)
                 {
-                    merged = shared.Clone();
-                }
-                else
-                {
-                    merged = cs.Clone();
                     foreach (var (field, value) in shared.Changed)
                     {
-                        if (cs.Changed.TryGetValue(field, out var changed))
-                        {
-                            if (changed != value)
-                            {
-                                return "fieldConflict";
-                            }
-                        }
-                        else
-                        {
-                            merged.Changed[field] = value;
-                        }
+                        merged.Changed[field] = value;
                     }
                 }
                 var before = View(e, part, slot);
                 var differs = merged.Changed.Any(pair => before.GetValueOrDefault(pair.Key) != pair.Value);
-                if (!differs && cs is not null)
+                if (!differs && shared.Conflicts.Count == 0)
                 {
-                    differs = cs.Changed.Any(pair => merged.Changed.GetValueOrDefault(pair.Key) != pair.Value);
+                    continue;
                 }
-                if (differs)
+                if (Entries[e].DeletedIn.Contains(slot) || Entries[e].UnpublishedIn.Contains(slot))
                 {
-                    if (Entries[e].DeletedIn.Contains(slot) || Entries[e].UnpublishedIn.Contains(slot))
+                    if (entry is not null)
                     {
-                        return "badInput";
+                        return Fail("badInput");
                     }
-                    takes.Add((e, part, merged));
+                    continue;
                 }
+                if (!allowed || !differs)
+                {
+                    continue;
+                }
+                var taken = FieldsOf(part).Where(f => shared.Changed.ContainsKey(f) && before.GetValueOrDefault(f) != merged.Changed.GetValueOrDefault(f)).ToList();
+                var replaced = cs is null ? [] : taken.Where(f => cs.Changed.ContainsKey(f)).ToList();
+                takes.Add((e, part, merged, taken, replaced));
             }
         }
         if (takes.Count == 0)
         {
-            return null;
+            return new UpdateScheduledOutcome(null, []);
         }
-        foreach (var (e, part, _) in takes)
+        foreach (var (e, part, _, _, _) in takes)
         {
             Wrote(e, part, null);
             Wrote(e, part, slot);
         }
         if (Blocking && _writes is not null && _writes.Any(LeasedByOther))
         {
-            return "draftLeased";
+            return Fail("draftLeased");
         }
         var after = Clone();
-        foreach (var (e, part, merged) in takes)
+        foreach (var (e, part, merged, _, _) in takes)
         {
             var p = after.Entries[e].Parts[part];
             p.Changesets[slot] = merged.Clone();
@@ -2173,13 +2193,13 @@ public sealed class NoteModel
             {
                 if (part.PublishUntilIn.TryGetValue(slot, out var until) && until is { } at && at <= dueTime)
                 {
-                    return "badInput";
+                    return Fail("badInput");
                 }
             }
         }
         if (future.ValidateChangeset(slot, dueTime, timeline: true) is { } problem)
         {
-            return problem;
+            return Fail(problem);
         }
         var with = future.Clone();
         with.ApplyChangeset(slot);
@@ -2191,15 +2211,15 @@ public sealed class NoteModel
         var later = after.ScheduledInOrder().SkipWhile(s => s != slot).Skip(1).ToList();
         if (later.Count > 0 && Guard(later, with, without) is { } broken)
         {
-            return broken;
+            return Fail(broken);
         }
-        foreach (var (e, part, merged) in takes)
+        foreach (var (e, part, merged, _, _) in takes)
         {
             var p = Entries[e].Parts[part];
             p.Changesets[slot] = merged;
             p.Shared = p.Published is null ? new Draft() : null;
         }
-        return null;
+        return new UpdateScheduledOutcome(null, [.. takes.Select(t => new UpdateScheduledTaken(t.Entry, t.Part, t.Taken, t.Replaced))]);
     }
 
     /// <summary>The worker: all due work at or before the advanced clock, moments in time order.</summary>

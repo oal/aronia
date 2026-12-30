@@ -454,7 +454,8 @@ internal static class EntryWrites
     /// </remarks>
     /// <returns>The saved draft, or null when none remains.</returns>
     public static async ValueTask<DraftRow?> SaveDraftAsync(OperationContext ctx, PartState part, JsonObject view, Guid? parentId, long revision, CancellationToken ct,
-        IEnumerable<string>? viewChanged = null, bool autosave = true, bool checkpointBeforeRemoval = false, JsonObject? checkpointBefore = null)
+        IEnumerable<string>? viewChanged = null, bool autosave = true, bool checkpointBeforeRemoval = false, JsonObject? checkpointBefore = null,
+        IReadOnlyList<string>? unknownChanged = null)
     {
         if (autosave)
         {
@@ -475,25 +476,22 @@ internal static class EntryWrites
         var fields = schema.Upgrade(view);
         var changed = schema.ChangedFrom(fields, part.BaseStored);
         schema.CarryInto(fields, part.RawCurrent);
-        var viewHasUnknown = false;
-        foreach (var (key, value) in view)
+        if (unknownChanged is not null)
         {
-            if (schema.Type.IsUnknownKey(key))
+            // An explicit set of unknown changed fields (changesets.updateScheduled's merge): their values come from view.
+            foreach (var field in unknownChanged)
             {
-                fields[key] = value?.DeepClone();
-                viewHasUnknown = true;
-            }
-        }
-        if (viewHasUnknown)
-        {
-            // A raw view from another layer may carry fields this schema doesn't know: compare them with the base.
-            var baseRaw = part.BaseStored;
-            foreach (var key in fields.Select(p => p.Key).Concat(baseRaw?.Select(p => p.Key) ?? [])
-                .Where(k => schema.Type.IsUnknownKey(k)).Distinct(StringComparer.Ordinal))
-            {
-                if (!JsonNode.DeepEquals(fields[key], baseRaw?[key]) && !changed.Contains(key))
+                if (view.TryGetPropertyValue(field, out var value))
                 {
-                    changed.Add(key);
+                    fields[field] = value?.DeepClone();
+                }
+                else
+                {
+                    fields.Remove(field);
+                }
+                if (!changed.Contains(field))
+                {
+                    changed.Add(field);
                 }
             }
         }

@@ -14,9 +14,10 @@ using Aronia.TestModel;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// <c>changesets.updateScheduled</c> (issue 828, part 2): a scheduled changeset leaves the schedule, takes its entries'
-/// newer shared drafts in, is validated as scheduling validates it and is scheduled again for the same time, in one
-/// transaction; where approval is required it goes to review instead.
+/// <c>changesets.updateScheduled</c> (issue 828, part 2): a scheduled changeset takes in differing shared drafts of
+/// its entries (shared changed fields win, only the changeset's drafted parts by default or named locales), is
+/// validated as scheduling validates it and is scheduled again for the same time, in one transaction; where approval
+/// is required it goes to review instead.
 /// </summary>
 public sealed class UpdateScheduledTests
 {
@@ -29,8 +30,28 @@ public sealed class UpdateScheduledTests
             DateTimeOffset.Parse(actual!, System.Globalization.CultureInfo.InvariantCulture));
 
     private static Task<Reply> UpdateAsync(AroniaTestHost host, string changeset, params string[] entries) =>
-        host.Authoring.PostJson($"changesets/{changeset}/update-scheduled",
-            entries.Length == 0 ? null : new JsonObject { ["entries"] = new JsonArray([.. entries.Select(e => (JsonNode)e)]) });
+        UpdateWithAsync(host, changeset, null, entries);
+
+    private static Task<Reply> UpdateLocalesAsync(AroniaTestHost host, string changeset, string[] locales, params string[] entries) =>
+        UpdateWithAsync(host, changeset, locales, entries);
+
+    private static Task<Reply> UpdateWithAsync(AroniaTestHost host, string changeset, string[]? locales, params string[] entries)
+    {
+        if (entries.Length == 0 && locales is null)
+        {
+            return host.Authoring.PostJson($"changesets/{changeset}/update-scheduled");
+        }
+        var body = new JsonObject();
+        if (entries.Length > 0)
+        {
+            body["entries"] = new JsonArray([.. entries.Select(e => (JsonNode)e)]);
+        }
+        if (locales is not null)
+        {
+            body["locales"] = new JsonArray([.. locales.Select(l => (JsonNode)l)]);
+        }
+        return host.Authoring.PostJson($"changesets/{changeset}/update-scheduled", body);
+    }
 
     private static async Task<string> ScheduledAsync(AroniaTestHost host, string entry, JsonObject set, TimeSpan at)
     {
@@ -119,13 +140,24 @@ public sealed class UpdateScheduledTests
         var partial = (await UpdateAsync(host, changeset, articles[0])).Expect(HttpStatusCode.OK).Json;
         Assert.True((bool)partial["updated"]!);
         Assert.Equal("Shared en", (string?)(await Cs.EntryAsync(host, articles[0], changeset, "en"))["fields"]!["summary"]);
-        Assert.Equal("Shared nb", (string?)(await Cs.EntryAsync(host, articles[0], changeset, "nb"))["fields"]!["summary"]);
+        // The changeset has no nb draft, so the shared nb draft is left out with a warning.
+        Assert.Null((await Cs.EntryAsync(host, articles[0], changeset, "nb"))["fields"]!["summary"]);
+        var leftOut = Assert.Single(partial["warnings"]!.AsArray(), w => (string?)w!["code"] == "localeLeftOut")!;
+        Assert.Contains(articles[0], (string?)leftOut["message"], StringComparison.Ordinal);
+        Assert.Contains("nb", (string?)leftOut["message"], StringComparison.Ordinal);
         // The other entry keeps what the changeset had and its shared draft remains.
         Assert.Null((await Cs.EntryAsync(host, articles[1], changeset, "en"))["fields"]!["summary"]);
         Assert.Equal("Shared en", (string?)(await Cs.EntryAsync(host, articles[1], null, "en"))["fields"]!["summary"]);
         Assert.Equal("Shared nb", (string?)(await Cs.EntryAsync(host, articles[1], null, "nb"))["fields"]!["summary"]);
 
-        var rest = (await UpdateAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
+        // Naming nb takes in the language the changeset didn't have yet.
+        var withNb = (await UpdateLocalesAsync(host, changeset, ["nb"], articles[0])).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)withNb["updated"]!);
+        Assert.Equal("Shared nb", (string?)(await Cs.EntryAsync(host, articles[0], changeset, "nb"))["fields"]!["summary"]);
+        Assert.Equal(0, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id IS NULL", Guid.Parse(articles[0])));
+
+        var rest = (await UpdateLocalesAsync(host, changeset, ["en", "nb"], articles[1])).Expect(HttpStatusCode.OK).Json;
         Assert.True((bool)rest["updated"]!);
         foreach (var article in articles)
         {
@@ -149,7 +181,7 @@ public sealed class UpdateScheduledTests
     }
 
     [Fact]
-    public async Task Nothing_newer_says_so_and_changes_nothing()
+    public async Task Nothing_different_says_so_and_changes_nothing()
     {
         await using var host = await Hosts.StartAsync();
         var (_, pages) = await Cs.PagesAsync(host, "a");
@@ -160,32 +192,117 @@ public sealed class UpdateScheduledTests
         var result = (await UpdateAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
         Assert.False((bool)result["updated"]!);
         Assert.False((bool)result["approvalRequired"]!);
-        Assert.Equal("nothingNewer", (string?)result["warnings"]!.AsArray().Single()!["code"]);
+        var warning = result["warnings"]!.AsArray().Single()!;
+        Assert.Equal("nothingToTake", (string?)warning["code"]);
+        Assert.Contains("differs", (string?)warning["message"], StringComparison.Ordinal);
+        Assert.DoesNotContain("newer", ((string?)warning["message"])!, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("scheduled", (string?)result["changeset"]!["state"]);
         Assert.Equal(version, (long)(await Cs.GetAsync(host, changeset))["version"]!);
         Assert.Equal(events, await EventsAsync(host));
     }
 
     [Fact]
-    public async Task A_conflict_names_the_entry_and_field_and_changes_nothing()
+    public async Task Shared_draft_wins_names_taken_and_replaced_fields_and_checkpoints_the_replaced_draft()
     {
         await using var host = await Hosts.StartAsync();
         var (_, pages) = await Cs.PagesAsync(host, "a");
         var page = pages[0];
-        var changeset = await ScheduledAsync(host, page, new JsonObject { ["heading"] = "Campaign" }, TimeSpan.FromHours(1));
-        (await Cs.PatchAsync(host, page, null, new JsonObject { ["heading"] = "Shared heading" })).Expect(HttpStatusCode.OK);
-        var events = await EventsAsync(host);
+        var bucket = TimeSpan.FromMinutes(10).Ticks;
+        host.Clock.Advance(TimeSpan.FromTicks(bucket - host.Clock.GetUtcNow().UtcTicks % bucket));
+        var changeset = await ScheduledAsync(host, page, new JsonObject { ["heading"] = "Campagin", ["summary"] = "Scheduled summary" }, TimeSpan.FromHours(1));
+        (await SharedPatchAsync(host, page, new JsonObject { ["heading"] = "Campaign", ["tagline"] = "Shared tagline" })).Expect(HttpStatusCode.OK);
 
-        var problem = (await UpdateAsync(host, changeset)).Problem(HttpStatusCode.Conflict, "conflict", "fieldConflict");
-        Assert.Contains(page, (string?)problem["detail"], StringComparison.Ordinal);
-        Assert.Contains("heading", (string?)problem["detail"], StringComparison.Ordinal);
-        var field = problem["fields"]!.AsArray().Single()!;
-        Assert.Equal((page, "heading", "Shared heading", "Campaign"),
-            ((string?)field["entry"], (string?)field["field"], (string?)field["shared"], (string?)field["changeset"]));
-        Assert.Equal("scheduled", (string?)(await Cs.GetAsync(host, changeset))["state"]);
-        Assert.Equal("Campaign", (string?)(await Cs.EntryAsync(host, page, changeset))["fields"]!["heading"]);
-        Assert.Equal("Shared heading", (string?)(await Cs.EntryAsync(host, page))["fields"]!["heading"]);
-        Assert.Equal(events, await EventsAsync(host));
+        var dry = (await host.Authoring.PostJson($"changesets/{changeset}/update-scheduled?dryRun=true")).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)dry["updated"]!);
+        Assert.Equal("Campagin", (string?)(await Cs.EntryAsync(host, page, changeset))["fields"]!["heading"]);
+        var dryTaken = dry["taken"]!.AsArray().Single()!;
+        Assert.Equal(page, (string?)dryTaken["entry"]);
+        Assert.Null(dryTaken["locale"]);
+        Assert.Equal(new[] { "heading", "tagline" }, dryTaken["fields"]!.AsArray().Select(f => f!.GetValue<string>()).ToArray());
+        Assert.Equal(new[] { "heading" }, dryTaken["replaced"]!.AsArray().Select(f => f!.GetValue<string>()).ToArray());
+
+        var result = (await UpdateAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)result["updated"]!);
+        Assert.Equal(dry["taken"]!.ToJsonString(), result["taken"]!.ToJsonString());
+        var fields = (await Cs.EntryAsync(host, page, changeset))["fields"]!;
+        Assert.Equal("Campaign", (string?)fields["heading"]);
+        Assert.Equal("Scheduled summary", (string?)fields["summary"]);
+        Assert.Equal("Shared tagline", (string?)fields["tagline"]);
+        Assert.Equal("Heading a", (string?)(await Cs.EntryAsync(host, page))["fields"]!["heading"]);
+
+        // A shared value that replaced the changeset's own draft makes a checkpoint at once, in the same autosave bucket.
+        var checkpointId = await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT id::text FROM aronia.versions WHERE entry_id = $1::uuid AND locale = '' AND changeset_id = $2::uuid AND kind = 'checkpoint' AND reason = 'autosave' ORDER BY number DESC LIMIT 1",
+            "SELECT id FROM versions WHERE entry_id = $1 AND locale = '' AND changeset_id = $2 AND kind = 'checkpoint' AND reason = 'autosave' ORDER BY number DESC LIMIT 1"),
+            Guid.Parse(page), Guid.Parse(changeset));
+        Assert.NotNull(checkpointId);
+        var saved = JsonNode.Parse((await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT data::text FROM aronia.versions WHERE id = $1::uuid",
+            "SELECT data FROM versions WHERE id = $1"), Guid.Parse(checkpointId!)))!)!;
+        Assert.Equal("Campagin", (string?)saved["heading"]);
+        Assert.Equal("Scheduled summary", (string?)saved["summary"]);
+    }
+
+    [Fact]
+    public async Task A_conflict_marker_refuses_with_current_and_yours_without_showing_values()
+    {
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Kari", ["email"] = "base@example.com" },
+        });
+        var changeset = await ScheduledAsync(host, author, new JsonObject { ["email"] = "secret-mine@example.com" }, TimeSpan.FromHours(1));
+        (await SharedPatchAsync(host, author, new JsonObject { ["email"] = "secret-shared@example.com" })).Expect(HttpStatusCode.OK);
+        const string Marker = """[{"field":"email","theirs":"secret-shared@example.com","mine":"secret-mine@example.com"}]""";
+        await Database.ExecuteAsync(host, TestDb.Either(
+            "UPDATE aronia.drafts SET conflicts = $1::jsonb WHERE entry_id = $2::uuid AND locale = '' AND changeset_id = $3::uuid",
+            "UPDATE drafts SET conflicts = $1 WHERE entry_id = $2 AND locale = '' AND changeset_id = $3"),
+            Marker, Guid.Parse(author), Guid.Parse(changeset));
+
+        var withholding = Actor.LocalDeveloper("test") with { WithholdsPersonalData = true };
+        var exception = await Assert.ThrowsAsync<Aronia.Problems.ProblemException>(() =>
+            host.Executor.ExecuteAsync(new UpdateScheduledChangeset { Changeset = Guid.Parse(changeset) }, new ExecutionOptions(withholding), Ct));
+        var json = System.Text.Json.JsonSerializer.Serialize(exception.Problem, Aronia.Json.AroniaJsonContext.Default.Problem);
+        Assert.DoesNotContain("secret-mine@example.com", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-shared@example.com", json, StringComparison.Ordinal);
+        var field = exception.Problem.Extensions!["fields"]!.AsArray().Single()!.AsObject();
+        Assert.True(field.ContainsKey("current"));
+        Assert.True(field.ContainsKey("yours"));
+        Assert.False(field.ContainsKey("shared"));
+        Assert.False(field.ContainsKey("changeset"));
+        Assert.Null(field["current"]);
+        Assert.Null(field["yours"]);
+
+        var created = (await host.Authoring.PostJson("tokens", new JsonObject
+        {
+            ["name"] = "Readerless", ["scopes"] = new JsonArray("content:write", "content:publish"),
+        })).Expect(HttpStatusCode.Created).Json;
+        using var readerless = host.CreateAuthoringClient((string)created["secret"]!);
+        var reply = await readerless.PostJson($"changesets/{changeset}/update-scheduled");
+        Assert.Equal(HttpStatusCode.Conflict, reply.Status);
+        var text = reply.Body?.ToJsonString() ?? "";
+        Assert.DoesNotContain("secret-mine@example.com", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-shared@example.com", text, StringComparison.Ordinal);
+        var replyField = reply.Json["fields"]!.AsArray().Single()!.AsObject();
+        Assert.True(replyField.ContainsKey("current"));
+        Assert.True(replyField.ContainsKey("yours"));
+        Assert.Null(replyField["current"]);
+        Assert.Null(replyField["yours"]);
+    }
+
+    [Fact]
+    public async Task An_older_shared_draft_that_differs_is_taken_in_too()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, pages) = await Cs.PagesAsync(host, "a");
+        var page = pages[0];
+        (await SharedPatchAsync(host, page, new JsonObject { ["heading"] = "Shared first" })).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromMinutes(5));
+        var changeset = await ScheduledAsync(host, page, new JsonObject { ["heading"] = "Scheduled" }, TimeSpan.FromHours(1));
+        var result = (await UpdateAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)result["updated"]!);
+        Assert.Equal("Shared first", (string?)(await Cs.EntryAsync(host, page, changeset))["fields"]!["heading"]);
+        Assert.Equal(new[] { "heading" }, result["taken"]!.AsArray().Single()!["fields"]!.AsArray().Select(f => f!.GetValue<string>()).ToArray());
     }
 
     [Fact]
@@ -291,7 +408,7 @@ public sealed class UpdateScheduledTests
     }
 
     [Fact]
-    public async Task A_part_the_changeset_unpublishes_cannot_bring_a_shared_draft_in()
+    public async Task A_part_the_changeset_unpublishes_is_skipped_with_a_warning_and_named_refuses()
     {
         await using var host = await Hosts.StartAsync();
         var (_, pages) = await Cs.PagesAsync(host, "a");
@@ -301,12 +418,24 @@ public sealed class UpdateScheduledTests
         (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) })).Expect(HttpStatusCode.OK);
         (await Cs.PatchAsync(host, page, null, new JsonObject { ["summary"] = "Newer" })).Expect(HttpStatusCode.OK);
         var events = await EventsAsync(host);
+        var version = (long)(await Cs.GetAsync(host, changeset))["version"]!;
 
-        var problem = (await UpdateAsync(host, changeset)).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
-        Assert.Contains("unpublishes", (string?)problem["detail"], StringComparison.Ordinal);
+        // Without entries, the old shared draft is skipped and named in a warning.
+        var skipped = (await UpdateAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)skipped["updated"]!);
+        var warning = skipped["warnings"]!.AsArray().Single(w => (string?)w!["code"] == "takenDownLeftOut")!;
+        Assert.Contains(page, (string?)warning["message"], StringComparison.Ordinal);
+        Assert.Contains("invariant", (string?)warning["message"], StringComparison.Ordinal);
         Assert.Equal("scheduled", (string?)(await Cs.GetAsync(host, changeset))["state"]);
+        Assert.Equal(version, (long)(await Cs.GetAsync(host, changeset))["version"]!);
         Assert.Equal("Newer", (string?)(await Cs.EntryAsync(host, page))["fields"]!["summary"]);
         Assert.Equal(events, await EventsAsync(host));
+
+        // Naming the entry refuses, and names it.
+        var problem = (await UpdateAsync(host, changeset, page)).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Contains(page, (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.Equal("scheduled", (string?)(await Cs.GetAsync(host, changeset))["state"]);
+        Assert.Equal("Newer", (string?)(await Cs.EntryAsync(host, page))["fields"]!["summary"]);
     }
 
     [Fact]
@@ -553,7 +682,7 @@ public sealed class UpdateScheduledTests
         })).Expect(HttpStatusCode.OK);
         (await Cs.PatchAsync(host, id, null, new JsonObject { ["inputs[k:b].label"] = "B nb" }, "nb")).Expect(HttpStatusCode.OK);
 
-        var result = (await UpdateAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
+        var result = (await UpdateLocalesAsync(host, changeset, ["en", "nb"])).Expect(HttpStatusCode.OK).Json;
         Assert.True((bool)result["updated"]!);
         foreach (var locale in new[] { "en", "nb" })
         {
@@ -638,12 +767,19 @@ public sealed class UpdateScheduledTests
         var changeset = await ScheduledAsync(host, page, new JsonObject { ["heading"] = "Campaign" }, TimeSpan.FromHours(1));
         (await SharedPatchAsync(host, page, new JsonObject { ["summary"] = "Newer" })).Expect(HttpStatusCode.OK);
         await Database.ExecuteAsync(host, TestDb.Either(
+            """UPDATE aronia.drafts SET data = data || '{"futureField":"old"}'::jsonb, changed_fields = array_append(changed_fields, 'futureField') WHERE entry_id = $1::uuid AND locale = '' AND changeset_id = $2::uuid""",
+            """UPDATE drafts SET data = json_set(data, '$.futureField', 'old'), changed_fields = json_insert(changed_fields, '$[#]', 'futureField') WHERE entry_id = $1 AND locale = '' AND changeset_id = $2"""),
+            Guid.Parse(page), Guid.Parse(changeset));
+        await Database.ExecuteAsync(host, TestDb.Either(
             """UPDATE aronia.drafts SET data = data || '{"futureField":"newer"}'::jsonb, changed_fields = array_append(changed_fields, 'futureField') WHERE entry_id = $1::uuid AND locale = '' AND changeset_id IS NULL""",
             """UPDATE drafts SET data = json_set(data, '$.futureField', 'newer'), changed_fields = json_insert(changed_fields, '$[#]', 'futureField') WHERE entry_id = $1 AND locale = '' AND changeset_id IS NULL"""),
             Guid.Parse(page));
 
         var result = (await UpdateAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
         Assert.True((bool)result["updated"]!);
+        var taken = result["taken"]!.AsArray().Single()!;
+        Assert.Contains("futureField", taken["fields"]!.AsArray().Select(f => (string?)f));
+        Assert.Contains("futureField", taken["replaced"]!.AsArray().Select(f => (string?)f));
         var data = await Database.ScalarTextAsync(host, TestDb.Either(
             "SELECT data::text FROM aronia.drafts WHERE entry_id = $1::uuid AND locale = '' AND changeset_id = $2::uuid",
             "SELECT data FROM drafts WHERE entry_id = $1 AND locale = '' AND changeset_id = $2"), Guid.Parse(page), Guid.Parse(changeset));
@@ -793,6 +929,7 @@ public sealed class UpdateScheduledTests
         var article = await Entries.CreateAndPublishAsync(setup, Entries.Article("article", "Article", existing, parent: root));
         var later = await Cs.CreateAsync(setup, "The author's article");
         (await Cs.PatchAsync(setup, article, later, new JsonObject { ["author"] = author })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(setup, article, later, new JsonObject { ["summary"] = "Scheduled summary" }, "en")).Expect(HttpStatusCode.OK);
         (await setup.Authoring.PostJson($"changesets/{first}/schedule", new JsonObject { ["publishAt"] = At(setup, TimeSpan.FromHours(1)) })).Expect(HttpStatusCode.OK);
         (await setup.Authoring.PostJson($"changesets/{later}/schedule", new JsonObject { ["publishAt"] = At(setup, TimeSpan.FromHours(2)) })).Expect(HttpStatusCode.OK);
         await using var host = await setup.RestartAsync(new Dictionary<string, string?> { ["Aronia:Approvals:Required"] = "true" });
@@ -952,5 +1089,97 @@ public sealed class UpdateScheduledTests
             Assert.Null(item["publishAt"]);
             Assert.Null(item["wantedPublishAt"]);
         }
+    }
+
+    [Fact]
+    public async Task Languages_the_changeset_does_not_have_are_left_out_with_a_warning_and_locales_names_them()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["fields"] = new JsonObject { ["heading"] = "Hjem", ["slug"] = "hjem" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("article", "Article", author, parent: root));
+        (await host.Authoring.PostJson($"entries/{article}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["fields"] = new JsonObject { ["heading"] = "Norsk", ["slug"] = "norsk" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{article}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        var changeset = await Cs.CreateAsync(host, "English only");
+        (await Cs.PatchAsync(host, article, changeset, new JsonObject { ["heading"] = "Scheduled en" }, "en")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, article, null, new JsonObject { ["heading"] = "Shared en" }, "en")).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, article, null, new JsonObject { ["heading"] = "Shared nb" }, "nb")).Expect(HttpStatusCode.OK);
+        (await SharedPatchAsync(host, article, new JsonObject { ["publishedOn"] = "2027-03-02" })).Expect(HttpStatusCode.OK);
+
+        var result = (await UpdateAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)result["updated"]!);
+        Assert.Equal("Shared en", (string?)(await Cs.EntryAsync(host, article, changeset, "en"))["fields"]!["heading"]);
+        Assert.Equal("Norsk", (string?)(await Cs.EntryAsync(host, article, changeset, "nb"))["fields"]!["heading"]);
+        Assert.Equal("2027-03-01", (string?)(await Cs.EntryAsync(host, article, changeset, "en"))["fields"]!["publishedOn"]);
+        Assert.Equal("Shared nb", (string?)(await Cs.EntryAsync(host, article, null, "nb"))["fields"]!["heading"]);
+        var warnings = result["warnings"]!.AsArray().Select(w => (string?)w!["message"]).ToList();
+        Assert.Contains(warnings, m => m!.Contains(article, StringComparison.Ordinal) && m.Contains("nb", StringComparison.Ordinal));
+        Assert.Contains(warnings, m => m!.Contains(article, StringComparison.Ordinal) && m.Contains("invariant", StringComparison.Ordinal));
+
+        // Naming nb takes in only that new language.
+        var withNb = (await UpdateLocalesAsync(host, changeset, ["nb"])).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)withNb["updated"]!);
+        Assert.Equal("Shared nb", (string?)(await Cs.EntryAsync(host, article, changeset, "nb"))["fields"]!["heading"]);
+        Assert.Equal("2027-03-01", (string?)(await Cs.EntryAsync(host, article, changeset, "en"))["fields"]!["publishedOn"]);
+        var nbTaken = withNb["taken"]!.AsArray().Single(t => (string?)t!["locale"] == "nb")!;
+        Assert.Equal(new[] { "heading" }, nbTaken["fields"]!.AsArray().Select(f => f!.GetValue<string>()).ToArray());
+
+        // Naming invariant takes in the language-independent part.
+        var withInvariant = (await UpdateLocalesAsync(host, changeset, ["invariant"])).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)withInvariant["updated"]!);
+        Assert.Equal("2027-03-02", (string?)(await Cs.EntryAsync(host, article, changeset, "en"))["fields"]!["publishedOn"]);
+        var invariantTaken = withInvariant["taken"]!.AsArray().Single(t => t!["locale"] is null)!;
+        Assert.Equal(new[] { "publishedOn" }, invariantTaken["fields"]!.AsArray().Select(f => f!.GetValue<string>()).ToArray());
+    }
+
+    [Fact]
+    public async Task An_editor_limited_to_one_language_updates_only_it_and_a_refusal_names_the_language()
+    {
+        const string Editor = "nb-editor@example.com";
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
+            configuration: new Dictionary<string, string?>
+            {
+                [$"Aronia:Access:Grants:{Editor}:Roles:0"] = "editor",
+                [$"Aronia:Access:Grants:{Editor}:Locales:0"] = "nb",
+            });
+        using var editor = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Editor, "NB editor",
+            ["content:read", "content:write", "content:publish"], Ct));
+        var (author, root) = await Entries.DocsRootAsync(host);
+        (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["fields"] = new JsonObject { ["heading"] = "Hjem", ["slug"] = "hjem" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("article", "Article", author, parent: root));
+        (await host.Authoring.PostJson($"entries/{article}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["fields"] = new JsonObject { ["heading"] = "Norsk", ["slug"] = "norsk" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{article}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        var changeset = await Cs.CreateAsync(host, "Two languages");
+        (await Cs.PatchAsync(host, article, changeset, new JsonObject { ["heading"] = "Scheduled en" }, "en")).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, article, changeset, new JsonObject { ["heading"] = "Scheduled nb" }, "nb")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, article, null, new JsonObject { ["heading"] = "Shared en" }, "en")).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, article, null, new JsonObject { ["heading"] = "Shared nb" }, "nb")).Expect(HttpStatusCode.OK);
+
+        // The nb-limited editor updates nb alone.
+        var taken = (await editor.PostJson($"changesets/{changeset}/update-scheduled", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Shared nb", (string?)(await Cs.EntryAsync(host, article, changeset, "nb"))["fields"]!["heading"]);
+        Assert.Equal("Scheduled en", (string?)(await Cs.EntryAsync(host, article, changeset, "en"))["fields"]!["heading"]);
+        Assert.Equal("Shared en", (string?)(await Cs.EntryAsync(host, article, null, "en"))["fields"]!["heading"]);
+
+        // Asking for en is refused, and the refusal names en.
+        var problem = (await editor.PostJson($"changesets/{changeset}/update-scheduled", new JsonObject { ["locales"] = new JsonArray("en") }))
+            .Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        Assert.Contains("en", problem.ToJsonString(), StringComparison.Ordinal);
     }
 }

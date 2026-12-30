@@ -346,12 +346,13 @@ public sealed record ScheduleChangeset : IOperation<ChangesetScheduleResult>
 }
 
 [McpTool("update_scheduled_changeset", Title = "Update what is scheduled",
-    Description = "Take the shared drafts of a scheduled changeset's entries in again (all entries, or the named ones) and schedule it for the same time in one transaction, validated as scheduling would. Where approval is required, the changeset goes to in_review with the same time as its wish instead of being scheduled. Confirmed first when scheduling is.")]
+    Description = "Take the shared drafts of a scheduled changeset's entries in again (all entries, or the named ones) where they differ from the changeset's, and schedule it for the same time in one transaction, validated as scheduling would. By default only the parts the changeset already has are taken in; locales names the parts to take, including new ones. Shared changed fields win. Where approval is required, the changeset goes to in_review with the same time as its wish instead of being scheduled. Confirmed first when scheduling is.")]
 [Operation("changesets.updateScheduled", Effect = Effect.Publish, Scope = Scopes.ContentPublish, Permissions = [Access.Permissions.ContentWrite],
-    Summary = "Take the shared drafts of a scheduled changeset's entries in again and schedule it for the same time, in one transaction. Entries and languages without a newer shared draft keep what the changeset has; a conflict between a shared draft and the changeset's own draft refuses it, naming the entry and field. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt.")]
+    Summary = "Take the shared drafts of a scheduled changeset's entries in again where they differ (no write time is compared) and schedule it for the same time, in one transaction. Shared changed fields win over the changeset's, unknown fields too; other fields of the changeset stay. By default only the parts the changeset already has are taken in; locales names the parts to take, including new ones and invariant. Existing conflict markers still refuse. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. The result names, per entry and part, the fields taken in and those that replaced a changed value of the changeset's. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt.")]
 [HttpEndpoint("POST", "changesets/{changeset}/update-scheduled")]
 [OperationExample("Update what is scheduled from the shared drafts", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("Update one entry of the changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entries": ["0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"] }""")]
+[OperationExample("Update the nb language of one entry too", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entries": ["0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"], "locales": ["en", "nb"] }""")]
 [OperationReasons(NotFoundReason.Changeset, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ConflictReason.ApprovalStale,
     ConflictReason.SingletonExists, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid,
     ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled,
@@ -365,6 +366,9 @@ public sealed record UpdateScheduledChangeset : IOperation<ChangesetUpdateSchedu
 
     /// <summary>The entries whose shared drafts to take in. Null takes in the shared drafts of every entry the changeset has.</summary>
     public IReadOnlyList<Guid>? Entries { get; init; }
+
+    /// <summary>The parts to take in: a locale, or <c>invariant</c> for the language-independent part. Null takes in only the parts the changeset already has a draft for.</summary>
+    public IReadOnlyList<string>? Locales { get; init; }
 }
 
 /// <summary>What <c>changesets.updateScheduled</c> did: the changeset, the time it is (or asks to be) scheduled for, and whether it was updated or waits for approval.</summary>
@@ -377,15 +381,21 @@ public sealed record ChangesetUpdateScheduledResult : Entries.IWarningResult
     /// <summary>The time it is scheduled for, or the time it asks to be scheduled for when approval is required first.</summary>
     public required DateTimeOffset PublishAt { get; init; }
 
-    /// <summary>False when no shared draft of the selected entries is newer than what is scheduled: nothing changed.</summary>
+    /// <summary>False when no selected shared draft differs from what is scheduled: nothing changed.</summary>
     public required bool Updated { get; init; }
 
     /// <summary>True when the new content needs a person's approval: the changeset is in review, not scheduled, and asks for <see cref="PublishAt"/>.</summary>
     public bool ApprovalRequired { get; init; }
 
-    /// <summary><c>nothingNewer</c> when no shared draft was newer; <c>approvalRequired</c> when a review was requested; the schedule result's warnings otherwise.</summary>
+    /// <summary>For each entry and part taken in: the fields taken in and which of them replaced a changed value of the changeset's.</summary>
+    public IReadOnlyList<ChangesetUpdateScheduledTaken> Taken { get; init; } = [];
+
+    /// <summary><c>nothingToTake</c> when no shared draft differs, <c>localeLeftOut</c> or <c>takenDownLeftOut</c> for parts left out, <c>approvalRequired</c> when a review was requested; the schedule result's warnings otherwise.</summary>
     public IReadOnlyList<WriteWarning> Warnings { get; init; } = [];
 }
+
+/// <summary>One entry part taken in by <c>changesets.updateScheduled</c>: its taken fields and which replaced a changed value of the changeset's.</summary>
+public sealed record ChangesetUpdateScheduledTaken(Guid Entry, string? Locale, IReadOnlyList<string> Fields, IReadOnlyList<string> Replaced);
 
 [Operation("changesets.unschedule", Effect = Effect.Publish, Scope = Scopes.ContentPublish,
     Summary = "Take a scheduled (or failed) changeset back to open, so it can be edited. Refused if a later scheduled changeset relies on it.")]

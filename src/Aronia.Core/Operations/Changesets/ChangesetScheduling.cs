@@ -17,11 +17,14 @@ internal static class ChangesetScheduling
 {
     /// <summary>Unschedules a scheduled (or failed) changeset. With <paramref name="keepPublishAt"/> its time stays as the wish (updateScheduled moving to review).</summary>
     public static async ValueTask<ChangesetRow> UnscheduleAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct,
-        bool keepPublishAt = false, ChangesetPublishing.GuardNote? guardNote = null)
+        bool keepPublishAt = false, ChangesetPublishing.GuardNote? guardNote = null, bool checkLimits = true)
     {
         // Taking a publish off the schedule decides it as scheduling does: the actor may publish every entry in it (grant
         // limits; M21-B's verification).
-        await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct).ConfigureAwait(false);
+        if (checkLimits)
+        {
+            await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct).ConfigureAwait(false);
+        }
         if (changeset.State == ChangesetStates.Scheduled)
         {
             // Taking it out of the future published state mustn't break a later scheduled changeset that relies on it.
@@ -52,7 +55,7 @@ internal static class ChangesetScheduling
     /// validation against the future published state at <paramref name="publishAt"/> and of later scheduled changesets.
     /// </summary>
     public static async ValueTask<string> ValidateScheduleAsync(OperationContext ctx, ChangesetRow changeset, DateTimeOffset publishAt, string? expectedHash, CancellationToken ct,
-        bool checkApproval = true, FutureState? guardBaseline = null, bool guardLater = true)
+        bool checkApproval = true, FutureState? guardBaseline = null, bool guardLater = true, bool checkLimits = true)
     {
         string hash;
         if (checkApproval)
@@ -64,7 +67,10 @@ internal static class ChangesetScheduling
         {
             hash = await ChangesetRules.CheckContentHashAsync(ctx, changeset, expectedHash, ct).ConfigureAwait(false);
         }
-        await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct, scheduling: true).ConfigureAwait(false);
+        if (checkLimits)
+        {
+            await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct, scheduling: true).ConfigureAwait(false);
+        }
 
         // Validated against the future published state at publishAt: every scheduled changeset due before it applied.
         var (state, later) = await ChangesetPublishing.StateBeforeAsync(ctx, (publishAt, changeset.Id), changeset.Id, ct).ConfigureAwait(false);

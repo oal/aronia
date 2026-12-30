@@ -1691,6 +1691,7 @@ export interface ChangesetsUpdateResult {
 export interface ChangesetsUpdateScheduledInput {
   changeset: string;
   entries?: string[] | null;
+  locales?: string[] | null;
 }
 
 export interface ChangesetsUpdateScheduledResult {
@@ -1804,6 +1805,12 @@ export interface ChangesetsUpdateScheduledResult {
   publishAt: string;
   updated: boolean;
   approvalRequired?: boolean;
+  taken?: ({
+    entry: string;
+    locale: string | null;
+    fields: string[];
+    replaced: string[];
+  })[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -7811,7 +7818,7 @@ export interface AuthoringOperations {
   "changesets.unschedule": { input: ChangesetsUnscheduleInput; result: ChangesetsUnscheduleResult };
   /** Change a changeset's title or description. With version, refused when the changeset changed since. */
   "changesets.update": { input: ChangesetsUpdateInput; result: ChangesetsUpdateResult };
-  /** Take the shared drafts of a scheduled changeset's entries in again and schedule it for the same time, in one transaction. Entries and languages without a newer shared draft keep what the changeset has; a conflict between a shared draft and the changeset's own draft refuses it, naming the entry and field. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt. */
+  /** Take the shared drafts of a scheduled changeset's entries in again where they differ (no write time is compared) and schedule it for the same time, in one transaction. Shared changed fields win over the changeset's, unknown fields too; other fields of the changeset stay. By default only the parts the changeset already has are taken in; locales names the parts to take, including new ones and invariant. Existing conflict markers still refuse. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. The result names, per entry and part, the fields taken in and those that replaced a changed value of the changeset's. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt. */
   "changesets.updateScheduled": { input: ChangesetsUpdateScheduledInput; result: ChangesetsUpdateScheduledResult };
   /** Validate the changeset's whole future published state now, as publishing would: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets. */
   "changesets.validate": { input: ChangesetsValidateInput; result: ChangesetsValidateResult };
