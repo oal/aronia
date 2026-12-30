@@ -217,6 +217,7 @@ public static class ReasonCatalog
         Info(ValidationReason.PathTooLong, "The change would put the page, or one below it, at a path of more than 2048 bytes (UTF-8), longer than the one it has. A draft of such a page has no URL.", "Give the page, or one above it, a shorter slug, or move it up."),
         Info(ValidationReason.TreeTooDeep, "The change would put the page, or one below it, more than 64 levels below its site's root page, deeper than it is.", "Put the page further up."),
         Info(ValidationReason.Singleton, "Singletons can't be deleted.", "Change its fields instead."),
+        Info(ValidationReason.CheckFailed, "A publish check registered for the entry's content type reported a problem.", "Fix what the check reports, then publish again."),
 
         Info(NeedsConfirmationReason.ConfirmTokenRequired, "The operation needs the confirm token from its dry run here (an agent publishing, say).", "Run it with dryRun=true, show the result, then repeat it with the confirmToken."),
         Info(NeedsConfirmationReason.ReferencesWillBreak, "The change breaks references.", "Review them in the dry run, then confirm with its token."),

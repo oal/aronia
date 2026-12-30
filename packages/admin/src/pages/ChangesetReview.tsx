@@ -7,7 +7,7 @@ import { Link } from "@tanstack/react-router";
 import { mayRun, useAccess, useAnyPreview, useApp, useHasPreview, useSessionInfo, useSite } from "../app.js";
 import { ChangesetSites } from "../components/ChangesetSites.js";
 import { siteLabelOf } from "../model/site.js";
-import { cyclePages, describeProblem, errorText, explainProblem } from "../api.js";
+import { cyclePages, describeProblem, errorHint, errorText, explainProblem } from "../api.js";
 import { useReferenceTitles } from "../components/useTitles.js";
 import { Icon } from "../components/icons.js";
 import { useBreadcrumbs } from "../components/frame.js";
@@ -361,15 +361,20 @@ function Validation({ result, error, pending, changeset }: { result: AuthoringRe
                     const explained = explainProblem(problem.reason, problem.extensions, i18n) ?? { title: problem.title, message: problem.detail, hint: problem.hint };
                     const pages = cyclePages(problem.reason, problem.extensions);
                     return (
-                      <li key={i}>
-                        <strong>{explained.title}</strong>
-                        {explained.message ? <span> {explained.message}</span> : null}
+                      <li key={i} className="problem-entry">
+                        <span className="problem-summary">
+                          <strong>{explained.title}</strong>
+                          {explained.message ? <span> {explained.message}</span> : null}
+                        </span>
                         <CyclePages pages={pages} changeset={changeset} />
                         {pages.length === 0 && problem.errors && problem.errors.length > 0 ? (
                           <ul className="problem-list">
                             {problem.errors.map((e, j) => (
-                              <li key={j}>
-                                <code>{e.pointer}</code> {errorText(e, i18n)}
+                              <li key={j} className="problem-entry">
+                                <span className="problem-summary">
+                                  <code>{e.pointer}</code> {errorText(e, i18n)}
+                                </span>
+                                {errorHint(e) ? <p className="notice-hint">{errorHint(e)}</p> : null}
                               </li>
                             ))}
                           </ul>
@@ -391,8 +396,11 @@ function Validation({ result, error, pending, changeset }: { result: AuthoringRe
           {loop.length === 0 && result.problem.errors && result.problem.errors.length > 0 ? (
             <ul className="problem-list">
               {result.problem.errors.map((e, i) => (
-                <li key={i}>
-                  <code>{e.pointer}</code> {errorText(e, i18n)}
+                <li key={i} className="problem-entry">
+                  <span className="problem-summary">
+                    <code>{e.pointer}</code> {errorText(e, i18n)}
+                  </span>
+                  {errorHint(e) ? <p className="notice-hint">{errorHint(e)}</p> : null}
                 </li>
               ))}
             </ul>
