@@ -1,0 +1,936 @@
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Content;
+using Aronia.Forms;
+using Aronia.FormsModel;
+using Aronia.Hosting;
+using Aronia.Operations;
+using Aronia.Operations.Tokens;
+using Aronia.Storage;
+using Aronia.Testing;
+using Aronia.TestStorage;
+
+namespace Aronia.IntegrationTests.Forms;
+
+/// <summary>
+/// The forms package's submissions (issue 829, pull request 3): the store on both storages, the submit endpoint, its
+/// visibility and answer checks, idempotency, preview, spam checks, retention, expiry reads, the prune job and privacy.
+/// </summary>
+public sealed class FormsSubmissionTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static async Task<FormSubmissionRow?> StoredAsync(AroniaTestHost host, Guid id)
+    {
+        var storage = host.Services.GetRequiredService<IStorage>();
+        await using var session = await storage.BeginReadAsync(Ct);
+        return await session.Forms.GetAsync(id, host.Clock.GetUtcNow(), Ct);
+    }
+
+    private static Task<long> SubmissionCountAsync(AroniaTestHost host) =>
+        Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_submissions");
+
+    private static async Task<JsonObject> OkAsync(Reply reply)
+    {
+        reply.Expect(HttpStatusCode.OK);
+        Assert.Equal("sent", (string?)reply.Json["status"]);
+        return reply.Json;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // The store: what is kept, labels, options, checkbox text
+    // -----------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_submission_keeps_its_answers_labels_options_and_checkbox_text_and_ignores_unknown_inputs()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var inputs = new JsonArray(
+            FormsSubmissions.ShortText("Your name", required: true, name: "fullName"),
+            FormsSubmissions.Choice("topic", "Topic", new JsonArray(FormsSubmissions.Option("topic-a", "General"), FormsSubmissions.Option("topic-b", "Help")),
+                required: true, name: "topic"),
+            FormsSubmissions.MultipleChoice("topics", "Topics", new JsonArray(FormsSubmissions.Option("topics-a", "General"), FormsSubmissions.Option("topics-b", "Help")),
+                name: "topics"),
+            FormsSubmissions.Checkbox("agree", "I agree to the terms", required: true, name: "agree"),
+            FormsSubmissions.LongText("Message", required: false, name: "message"));
+        var form = await FormsSubmissions.CreateFormAsync(host, inputs, retentionDays: 14);
+        var id = Guid.CreateVersion7();
+        var reply = await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, form, new JsonObject
+        {
+            ["name"] = "Ada",
+            ["topic"] = "topic-a",
+            ["topics"] = new JsonArray("topics-b", "topics-a"),
+            ["agree"] = "on",
+            ["gone"] = "dropped",
+        }));
+        FormsSubmissions.ExpectSent(reply);
+
+        var stored = await StoredAsync(host, id);
+        Assert.NotNull(stored);
+        Assert.Equal(("main", "en", Guid.Parse(form), "Contact us"), (stored!.Site, stored.Locale, stored.FormId, stored.FormTitle));
+        Assert.Equal(("Thank you for your message.", (string?)null), (stored.SuccessMessage, stored.SuccessPage));
+        Assert.Equal((false, (string?)null, (DateTimeOffset?)null), (stored.Spam, stored.HandledBy, stored.HandledAt));
+        Assert.False(stored.Handled);
+        Assert.Equal(TimeSpan.FromDays(14), stored.DeleteAt - stored.ReceivedAt);
+        Assert.Equal(host.Clock.GetUtcNow(), stored.ReceivedAt);
+        // The optional message was empty, and the unknown input was dropped.
+        Assert.Equal(["name", "topic", "topics", "agree"], stored.Answers.Select(a => a.Key));
+
+        var name = stored.Answers[0];
+        Assert.Equal(("Your name", "fullName", "Ada"), (name.Label, name.Name, Assert.Single(name.Values)));
+        Assert.Empty(name.Options);
+        var topic = stored.Answers[1];
+        Assert.Equal(("Topic", "topic-a"), (topic.Label, Assert.Single(topic.Values)));
+        var option = Assert.Single(topic.Options);
+        Assert.Equal(("topic-a", "General"), (option.Key, option.Label));
+        var topics = stored.Answers[2];
+        Assert.Equal(["topics-b", "topics-a"], topics.Values);
+        Assert.Equal(["Help", "General"], topics.Options.Select(o => o.Label));
+        var agree = stored.Answers[3];
+        Assert.Equal(("I agree to the terms", "I agree to the terms"), (agree.Label, agree.AgreedText));
+        Assert.Equal(["true"], agree.Values);
+    }
+
+    [Fact]
+    public async Task Deleting_a_form_leaves_its_submissions_readable_until_their_time_is_out()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        var id = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, form, FormsSubmissions.GoodAnswers())));
+        (await host.Authoring.PostJson($"entries/{form}/delete")).Expect(HttpStatusCode.OK);
+        var stored = await StoredAsync(host, id);
+        Assert.NotNull(stored);
+        Assert.Equal("Contact us", stored!.FormTitle);
+        Assert.Equal(form, stored.FormId.ToString());
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Idempotency
+    // -----------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task The_same_id_twice_stores_one_submission_and_returns_the_first_result_even_if_the_form_changed()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        var id = Guid.CreateVersion7();
+        var first = await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, form, FormsSubmissions.GoodAnswers()));
+        FormsSubmissions.ExpectSent(first);
+        Assert.Equal(1, await SubmissionCountAsync(host));
+
+        // A problem stores nothing, so the same id can be sent again after it: here the form changed between the two.
+        var problemId = Guid.CreateVersion7();
+        FormsSubmissions.ExpectProblems(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(problemId, form, new JsonObject { ["name"] = "Ada", ["email"] = "not an email" })),
+            ("email", "Enter a valid email address."));
+        Assert.Equal(1, await SubmissionCountAsync(host));
+
+        // Change the form: new title, new success message, new label.
+        (await host.Authoring.PatchJson($"entries/{form}", new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["set"] = new JsonObject
+            {
+                ["title"] = "Renamed form",
+                ["successMessage"] = "Changed message.",
+                ["inputs[k:name].label"] = "Your full name",
+            },
+        })).Expect(HttpStatusCode.OK);
+        await FormsSubmissions.PublishFormAsync(host, form);
+
+        // The repeat with the first id gets the first result, unchanged.
+        var repeat = await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, form, new JsonObject
+        {
+            ["name"] = "Someone else", ["email"] = "else@example.com",
+        }));
+        FormsSubmissions.ExpectSent(repeat);
+        Assert.Equal(1, await SubmissionCountAsync(host));
+        var stored = await StoredAsync(host, id);
+        Assert.Equal(("Contact us", "Thank you for your message.", "Name"), (stored!.FormTitle, stored.SuccessMessage, stored.Answers[0].Label));
+        Assert.Equal("Ada", Assert.Single(stored.Answers[0].Values));
+
+        // The problem id was not stored, and now succeeds with the changed form.
+        var retried = await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(problemId, form, FormsSubmissions.GoodAnswers()));
+        FormsSubmissions.ExpectSent(retried, "Changed message.");
+        Assert.Equal(2, await SubmissionCountAsync(host));
+    }
+
+    [Fact]
+    public async Task Two_posts_with_one_id_at_the_same_time_store_one_submission_and_get_the_same_result()
+    {
+        var barrier = new MeetingSpamCheck(2);
+        await using var host = await FormsSubmissions.StartAsync(configure: cms => cms.Services.AddSingleton<IFormSpamCheck>(barrier));
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        var id = Guid.CreateVersion7();
+        var first = FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, form, FormsSubmissions.GoodAnswers("First", "first@example.com")));
+        var second = FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, form, FormsSubmissions.GoodAnswers("Second", "second@example.com")));
+        var replies = await Task.WhenAll(first, second);
+        Assert.Equal(2, barrier.Arrived);
+        FormsSubmissions.ExpectSent(replies[0]);
+        FormsSubmissions.ExpectSent(replies[1]);
+        Assert.Equal(1, await SubmissionCountAsync(host));
+        var stored = await StoredAsync(host, id);
+        Assert.NotNull(stored);
+        var name = stored!.Answers.Single(a => a.Key == "name");
+        var email = stored.Answers.Single(a => a.Key == "email");
+        Assert.True(name.Values[0] == "First" && email.Values[0] == "first@example.com"
+            || name.Values[0] == "Second" && email.Values[0] == "second@example.com");
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Form availability: site, published now, language, visibility
+    // -----------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_form_must_be_live_on_the_site_in_the_language_and_admitted_by_visibility()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var answers = FormsSubmissions.GoodAnswers();
+
+        // Another site's form.
+        var otherForm = await FormsSubmissions.CreateFormAsync(host, site: "other");
+        FormsSubmissions.ExpectUnavailable(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), otherForm, answers, site: "main")));
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), otherForm, answers, site: "other")));
+
+        // Unpublished.
+        var draftForm = await FormsSubmissions.CreateFormAsync(host, publish: false);
+        FormsSubmissions.ExpectUnavailable(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), draftForm, answers)));
+
+        // Missing in the language posted (the site has both en and nb, the form only en).
+        var englishOnly = await FormsSubmissions.CreateFormAsync(host);
+        FormsSubmissions.ExpectUnavailable(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), englishOnly, answers, locale: "nb")));
+
+        // Past its end time.
+        var timed = await FormsSubmissions.CreateFormAsync(host, publish: false);
+        var until = host.Clock.GetUtcNow().AddHours(1);
+        (await host.Authoring.PostJson($"entries/{timed}/publish", new JsonObject
+        {
+            ["locales"] = new JsonArray("en"), ["publishUntil"] = until.ToString("O"),
+        })).Expect(HttpStatusCode.OK);
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), timed, answers)));
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct);
+        FormsSubmissions.ExpectUnavailable(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), timed, answers)));
+
+        // Members only: without the visitor's groups unavailable, with them sent.
+        var members = await FormsSubmissions.CreateFormAsync(host);
+        (await host.Authoring.PostJson($"entries/{members}/visibility", new JsonObject { ["visibility"] = new JsonArray("signedIn") })).Expect(HttpStatusCode.OK);
+        FormsSubmissions.ExpectUnavailable(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), members, answers)));
+        FormsSubmissions.ExpectUnavailable(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), members, answers),
+            r => r.Headers.TryAddWithoutValidation("Aronia-Visitor-Groups", "public")));
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), members, answers),
+            r => r.Headers.TryAddWithoutValidation("Aronia-Visitor-Groups", "signedIn")));
+    }
+
+    [Fact]
+    public async Task Answers_to_removed_inputs_are_dropped_and_preview_marks_are_removed_before_checks()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var maxThree = FormsSubmissions.ShortText("Name", required: true, name: "name", maxLength: 3);
+        var form = await FormsSubmissions.CreateFormAsync(host, new JsonArray(maxThree, FormsSubmissions.Email()));
+        var marked = Stega.Mark("abc", Stega.Address(Guid.Parse(form), "en", "/contact"));
+        var id = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, form, new JsonObject
+        {
+            ["name"] = marked, ["email"] = "ada@example.com", ["old"] = "dropped",
+        })));
+        var stored = await StoredAsync(host, id);
+        Assert.Equal(["name", "email"], stored!.Answers.Select(a => a.Key));
+        Assert.Equal("abc", Assert.Single(stored.Answers[0].Values));
+
+        // Only preview marks is empty after unmarking, so required refuses it.
+        FormsSubmissions.ExpectProblems(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), form, new JsonObject
+        {
+            ["name"] = Stega.Encode(Stega.Address(Guid.Parse(form), "en", "/contact")),
+            ["email"] = "ada@example.com",
+        })), ("name", "This field is required."));
+
+        // Remove the email input from the form and publish: a later post's email answer is dropped.
+        (await host.Authoring.PatchJson($"entries/{form}", new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared", ["set"] = new JsonObject { ["inputs"] = new JsonArray(maxThree.DeepClone()) },
+        })).Expect(HttpStatusCode.OK);
+        await FormsSubmissions.PublishFormAsync(host, form);
+        var later = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(later, form, new JsonObject
+        {
+            ["name"] = "Ada", ["email"] = "ada@example.com",
+        })));
+        var laterStored = await StoredAsync(host, later);
+        Assert.Equal(["name"], laterStored!.Answers.Select(a => a.Key));
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Request limits, token, rate limit
+    // -----------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_body_over_256_KiB_is_refused_by_length_and_while_reading()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        var large = FormsSubmissions.Submission(Guid.CreateVersion7(), form, new JsonObject { ["name"] = new string('a', FormSubmissions.MaxBodyBytes), ["email"] = "ada@example.com" });
+        var reply = await FormsSubmissions.SubmitAsync(root, token, large);
+        reply.Expect(HttpStatusCode.RequestEntityTooLarge);
+        Assert.Equal("usage", (string?)reply.Json["code"]);
+
+        // Without a Content-Length the handler counts the bytes as it reads.
+        using var request = new HttpRequestMessage(HttpMethod.Post, FormsSubmissions.Path);
+        request.Headers.Authorization = new("Bearer", token);
+        request.Content = new StreamContent(new Endless(1 << 20));
+        request.Content.Headers.ContentType = new("application/json");
+        using var response = await root.SendAsync(request, Ct);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Equal(0, await SubmissionCountAsync(host));
+    }
+
+    [Fact]
+    public async Task Only_a_service_token_that_names_forms_submit_may_submit()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        JsonObject Body() => FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers());
+
+        (await FormsSubmissions.SubmitAsync(root, null, Body())).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "missingToken");
+        (await FormsSubmissions.SubmitAsync(root, "ars_" + new string('x', 32), Body())).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "invalidToken");
+        (await FormsSubmissions.SubmitAsync(root, AroniaTestHost.DevelopmentToken, Body())).Problem(HttpStatusCode.Forbidden, "refused", "missingScope");
+        var admin = await FormsSubmissions.TokenAsync(host, Scopes.Admin);
+        (await FormsSubmissions.SubmitAsync(root, admin, Body())).Problem(HttpStatusCode.Forbidden, "refused", "missingScope");
+        var other = await FormsSubmissions.TokenAsync(host, Scopes.ContentRead);
+        (await FormsSubmissions.SubmitAsync(root, other, Body())).Problem(HttpStatusCode.Forbidden, "refused", "missingScope");
+
+        var made = await host.ExecuteAsync(new CreateToken { Name = "site", Kind = TokenKinds.Service, Scopes = [Scopes.FormsSubmit] });
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, made.Secret!, Body()));
+        await host.ExecuteAsync(new RevokeToken { Token = made.Token.Id });
+        (await FormsSubmissions.SubmitAsync(root, made.Secret!, Body())).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "tokenRevoked");
+    }
+
+    [Fact]
+    public async Task The_rate_limit_is_counted_per_visitor()
+    {
+        await using var host = await FormsSubmissions.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:RateLimits:Enabled"] = "true",
+            ["Aronia:RateLimits:Forms:PerNetwork"] = "2",
+            ["Aronia:RateLimits:Forms:PerActor"] = "100",
+            ["Aronia:RateLimits:Forms:PerPrefix"] = "100",
+        });
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        host.RemoteAddress = System.Net.IPAddress.Parse("203.0.113.50");
+        const string Visitor = "198.51.100.10";
+        Action<HttpRequestMessage> asVisitor = r => r.Headers.TryAddWithoutValidation("Aronia-Visitor-Address", Visitor);
+        for (var i = 0; i < 2; i++)
+        {
+            FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers()), asVisitor));
+        }
+        var refused = await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers()), asVisitor);
+        refused.Expect(HttpStatusCode.TooManyRequests);
+        Assert.Equal("tooManyRequests", (string?)refused.Json["reason"]);
+        Assert.DoesNotContain(Visitor, refused.Body!.ToJsonString(), StringComparison.Ordinal);
+
+        // Another visitor of the same token has their own limit.
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers()),
+            r => r.Headers.TryAddWithoutValidation("Aronia-Visitor-Address", "198.51.100.11")));
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Spam checks
+    // -----------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task The_hidden_input_marks_suspected_spam_and_the_visitor_gets_the_ordinary_answer()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        var id = Guid.CreateVersion7();
+        var now = host.Clock.GetUtcNow();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(id, form, FormsSubmissions.GoodAnswers(), hidden: "I am a bot")));
+        var stored = await StoredAsync(host, id);
+        Assert.True(stored!.Spam);
+        Assert.Equal(now.AddDays(FormsOptions.SpamRetentionDays), stored.DeleteAt);
+    }
+
+    [Fact]
+    public async Task A_sites_spam_check_marks_spam_fails_open_and_never_logs_its_exception()
+    {
+        const string Secret = "secret-answer-text-829";
+        var throwing = new ThrowingCheck(Secret);
+        var deciding = new DecidingCheck();
+        var logs = new SubmissionLogs();
+        await using var host = await FormsSubmissions.StartAsync(
+            configure: cms =>
+            {
+                cms.Services.AddSingleton<IFormSpamCheck>(throwing);
+                cms.Services.AddSingleton<IFormSpamCheck>(deciding);
+            }, logs: logs);
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+
+        // A later check that says spam still wins after an earlier one threw.
+        deciding.IsSpam = true;
+        var spamId = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(spamId, form, new JsonObject { ["name"] = Secret, ["email"] = "ada@example.com" })));
+        Assert.True((await StoredAsync(host, spamId))!.Spam);
+        Assert.DoesNotContain(logs.Lines, line => line.Contains(Secret, StringComparison.Ordinal));
+        Assert.Contains(logs.Lines, line => line.Contains("form spam check", StringComparison.OrdinalIgnoreCase));
+
+        // A throwing check alone counts as not spam.
+        deciding.IsSpam = false;
+        var cleanId = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(cleanId, form, new JsonObject { ["name"] = Secret, ["email"] = "ada@example.com" })));
+        Assert.False((await StoredAsync(host, cleanId))!.Spam);
+        Assert.DoesNotContain(logs.Lines, line => line.Contains(Secret, StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Lines, line => line.Contains("threw", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_spam_check_that_takes_more_than_five_seconds_counts_as_not_spam()
+    {
+        var slow = new SlowCheck();
+        await using var host = await FormsSubmissions.StartAsync(configure: cms => cms.Services.AddSingleton<IFormSpamCheck>(slow));
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        var id = Guid.CreateVersion7();
+        var sending = FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, form, FormsSubmissions.GoodAnswers("Answer in slow check", "ada@example.com")));
+        await slow.Entered.Task.WaitAsync(Ct);
+        host.Clock.Advance(TimeSpan.FromSeconds(6));
+        FormsSubmissions.ExpectSent(await sending);
+        var stored = await StoredAsync(host, id);
+        Assert.False(stored!.Spam);
+        Assert.Equal(TimeSpan.FromDays(30), stored.DeleteAt - stored.ReceivedAt);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Preview
+    // -----------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_preview_reads_its_form_checks_everything_and_stores_and_sends_nothing()
+    {
+        var counted = new CountingCheck();
+        await using var host = await FormsSubmissions.StartAsync(configure: cms => cms.Services.AddSingleton<IFormSpamCheck>(counted));
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var home = await FormsSubmissions.CreatePageAsync(host, "home");
+        var page = await FormsSubmissions.CreatePageAsync(host, "thanks", parent: home);
+        var inputs = new JsonArray(FormsSubmissions.ShortText("Draft name", required: true, name: "name", maxLength: 3), FormsSubmissions.Email());
+        var form = await FormsSubmissions.CreateFormAsync(host, inputs, retentionDays: 14, publish: false, successMessage: "Draft thanks.", successPage: page);
+        var created = (await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["shared"] = true })).Expect(HttpStatusCode.Created).Json;
+        var preview = (string)created["secret"]!;
+
+        // Not published: unavailable without the preview token.
+        FormsSubmissions.ExpectUnavailable(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers("Ada", "ada@example.com"))));
+
+        // The preview reads the draft form: its draft message, page and label are used, and nothing is stored or checked for spam.
+        var sent = await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), form,
+            FormsSubmissions.GoodAnswers("Ada", "ada@example.com"), previewToken: preview));
+        FormsSubmissions.ExpectSent(sent, "Draft thanks.", "/en/thanks");
+        Assert.Equal(0, await SubmissionCountAsync(host));
+        Assert.Equal(0, counted.Calls);
+
+        // Problems are checked too, in the preview's form.
+        FormsSubmissions.ExpectProblems(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), form,
+            new JsonObject { ["name"] = "Ada", ["email"] = "not an email" }, previewToken: preview)),
+            ("email", "Enter a valid email address."));
+        Assert.Equal(0, await SubmissionCountAsync(host));
+
+        // After publishing, a normal post is stored; a preview post still isn't.
+        await FormsSubmissions.PublishFormAsync(host, form);
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), form,
+            FormsSubmissions.GoodAnswers("Ada", "ada@example.com"), previewToken: preview)), "Draft thanks.", "/en/thanks");
+        Assert.Equal(0, await SubmissionCountAsync(host));
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(Guid.CreateVersion7(), form,
+            FormsSubmissions.GoodAnswers("Ada", "ada@example.com"))), "Draft thanks.", "/en/thanks");
+        Assert.Equal(1, await SubmissionCountAsync(host));
+        Assert.Equal(1, counted.Calls);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Retention, expiry reads and the job
+    // -----------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Retention_uses_the_host_default_and_maximum_and_the_forms_own_days_for_normal_and_spam()
+    {
+        var defaults = new FormsOptions();
+        Assert.Equal((30, 365, 7), (defaults.DefaultRetentionDays, defaults.MaxRetentionDays, FormsOptions.SpamRetentionDays));
+
+        await using (var host = await FormsSubmissions.StartAsync(forms: options =>
+        {
+            options.DefaultRetentionDays = 10;
+            options.MaxRetentionDays = 30;
+        }))
+        {
+            using var root = FormsSubmissions.Root(host);
+            var token = await FormsSubmissions.TokenAsync(host);
+            foreach (var (formDays, normal, spam) in new (int?, int, int)[]
+            {
+                (null, 10, 7), (1, 1, 1), (3, 3, 3), (10, 10, 7), (20, 20, 7), (30, 30, 7), (100, 30, 7),
+            })
+            {
+                var form = await FormsSubmissions.CreateFormAsync(host, retentionDays: formDays);
+                var normalId = Guid.CreateVersion7();
+                var spamId = Guid.CreateVersion7();
+                FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(normalId, form, FormsSubmissions.GoodAnswers())));
+                FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(spamId, form, FormsSubmissions.GoodAnswers(), hidden: "bot")));
+                Assert.Equal(TimeSpan.FromDays(normal), (await StoredAsync(host, normalId))!.DeleteAt - (await StoredAsync(host, normalId))!.ReceivedAt);
+                Assert.Equal(TimeSpan.FromDays(spam), (await StoredAsync(host, spamId))!.DeleteAt - (await StoredAsync(host, spamId))!.ReceivedAt);
+            }
+        }
+
+        await using (var host = await FormsSubmissions.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Forms:DefaultRetentionDays"] = "5",
+            ["Aronia:Forms:MaxRetentionDays"] = "7",
+        }))
+        {
+            using var root = FormsSubmissions.Root(host);
+            var token = await FormsSubmissions.TokenAsync(host);
+            foreach (var (formDays, normal, spam) in new (int?, int, int)[] { (null, 5, 5), (3, 3, 3), (6, 6, 6), (20, 7, 7) })
+            {
+                var form = await FormsSubmissions.CreateFormAsync(host, retentionDays: formDays);
+                var normalId = Guid.CreateVersion7();
+                var spamId = Guid.CreateVersion7();
+                FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(normalId, form, FormsSubmissions.GoodAnswers())));
+                FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(spamId, form, FormsSubmissions.GoodAnswers(), hidden: "bot")));
+                Assert.Equal(TimeSpan.FromDays(normal), (await StoredAsync(host, normalId))!.DeleteAt - (await StoredAsync(host, normalId))!.ReceivedAt);
+                Assert.Equal(TimeSpan.FromDays(spam), (await StoredAsync(host, spamId))!.DeleteAt - (await StoredAsync(host, spamId))!.ReceivedAt);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Reads_leave_out_a_submission_as_soon_as_its_time_is_out_and_the_job_removes_it()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host, retentionDays: 1);
+        var id = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(id, form, FormsSubmissions.GoodAnswers("UNIQUE-EXPIRED-829", "ada@example.com"))));
+        var storage = host.Services.GetRequiredService<IStorage>();
+        await using (var session = await storage.BeginReadAsync(Ct))
+        {
+            Assert.NotNull(await session.Forms.GetAsync(id, host.Clock.GetUtcNow(), Ct));
+            Assert.Single(await session.Forms.ListAsync("main", [Guid.Parse(form)], null, null, host.Clock.GetUtcNow(), null, 10, Ct));
+            Assert.Equal(new FormSubmissionCounts(1, 1, 0), await session.Forms.CountAsync("main", [Guid.Parse(form)], host.Clock.GetUtcNow(), Ct));
+        }
+        host.Clock.Advance(TimeSpan.FromDays(1));
+        await using (var session = await storage.BeginReadAsync(Ct))
+        {
+            Assert.Null(await session.Forms.GetAsync(id, host.Clock.GetUtcNow(), Ct));
+            Assert.Empty(await session.Forms.ListAsync("main", [Guid.Parse(form)], null, null, host.Clock.GetUtcNow(), null, 10, Ct));
+            Assert.Equal(new FormSubmissionCounts(0, 0, 0), await session.Forms.CountAsync("main", [Guid.Parse(form)], host.Clock.GetUtcNow(), Ct));
+        }
+        // Still in the table, and the same id is stored anew.
+        Assert.Equal(1, await SubmissionCountAsync(host));
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(id, form, FormsSubmissions.GoodAnswers("Reused after expiry", "ada@example.com"))));
+        Assert.Equal(1, await SubmissionCountAsync(host));
+        Assert.Equal("Reused after expiry", Assert.Single((await StoredAsync(host, id))!.Answers[0].Values));
+
+        // The job removes what is past its time, and its result has only a count.
+        host.Clock.Advance(TimeSpan.FromDays(1));
+        (await host.Authoring.PostJson("jobs/forms.prune/run", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.Accepted);
+        var ran = await host.Services.GetRequiredService<Jobs.JobScheduler>().RunPendingAsync(Ct);
+        Assert.Equal(1, ran);
+        Assert.Equal(0, await SubmissionCountAsync(host));
+        var result = await Database.ScalarTextAsync(host, "SELECT result::text FROM aronia.job_runs WHERE job = 'forms.prune' ORDER BY created_at DESC LIMIT 1");
+        Assert.Equal(1, (int)JsonNode.Parse(result!)!["submissions"]!);
+        Assert.DoesNotContain("UNIQUE-EXPIRED-829", result ?? "", StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_prune_job_runs_on_a_restored_database_and_other_jobs_wait()
+    {
+        var host = await FormsSubmissions.StartAsync();
+        try
+        {
+            using var root = FormsSubmissions.Root(host);
+            var token = await FormsSubmissions.TokenAsync(host);
+            var form = await FormsSubmissions.CreateFormAsync(host, retentionDays: 1);
+            FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+                FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers())));
+            Assert.Equal(1, await SubmissionCountAsync(host));
+            host.Clock.Advance(TimeSpan.FromDays(2));
+
+            await Database.ExecuteAsync(host, "UPDATE aronia.environment SET environment_id = $1, name = 'prod', kind = 'production'", Guid.CreateVersion7());
+            host = await host.RestartAsync();
+            var scheduler = host.Services.GetRequiredService<Jobs.JobScheduler>();
+            await scheduler.QueueDueAsync(Ct);
+            host.Clock.Advance(TimeSpan.FromDays(2));
+            Assert.Equal(1, await scheduler.RunDueAsync(Ct));
+            Assert.Equal(0, await SubmissionCountAsync(host));
+            Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.job_runs WHERE job = 'retention.expired'"));
+            var result = await Database.ScalarTextAsync(host, "SELECT result::text FROM aronia.job_runs WHERE job = 'forms.prune' ORDER BY created_at DESC LIMIT 1");
+            Assert.Equal(1, (int)JsonNode.Parse(result!)!["submissions"]!);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Store reads for the inbox (part 4)
+    // -----------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task The_store_lists_pages_marks_and_deletes_always_narrowed_by_site_and_form()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        var otherForm = await FormsSubmissions.CreateFormAsync(host);
+        var ids = new List<Guid>();
+        for (var i = 0; i < 3; i++)
+        {
+            var id = Guid.CreateVersion7();
+            ids.Add(id);
+            FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+                FormsSubmissions.Submission(id, form, FormsSubmissions.GoodAnswers($"Visitor {i}", $"v{i}@example.com"))));
+            host.Clock.Advance(TimeSpan.FromMinutes(1));
+        }
+        var storage = host.Services.GetRequiredService<IStorage>();
+        var now = host.Clock.GetUtcNow();
+        await using (var session = await storage.BeginReadAsync(Ct))
+        {
+            var all = await session.Forms.ListAsync("main", [Guid.Parse(form)], null, null, now, null, 10, Ct);
+            Assert.Equal([ids[2], ids[1], ids[0]], all.Select(s => s.Id));
+            var firstPage = await session.Forms.ListAsync("main", [Guid.Parse(form)], null, null, now, null, 2, Ct);
+            Assert.Equal([ids[2], ids[1]], firstPage.Select(s => s.Id));
+            var secondPage = await session.Forms.ListAsync("main", [Guid.Parse(form)], null, null, now, (firstPage[1].ReceivedAt, firstPage[1].Id), 2, Ct);
+            Assert.Equal([ids[0]], secondPage.Select(s => s.Id));
+            Assert.Empty(await session.Forms.ListAsync("main", [Guid.Parse(otherForm)], null, null, now, null, 10, Ct));
+            Assert.Empty(await session.Forms.ListAsync("other", [Guid.Parse(form)], null, null, now, null, 10, Ct));
+            Assert.Equal(new FormSubmissionCounts(3, 3, 0), await session.Forms.CountAsync("main", [Guid.Parse(form)], now, Ct));
+            Assert.Equal(new FormSubmissionCounts(0, 0, 0), await session.Forms.CountAsync("other", [Guid.Parse(form)], now, Ct));
+        }
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            Assert.Equal(1, await session.Forms.MarkSpamAsync("main", [Guid.Parse(form)], [ids[1]], true, now, Ct));
+            Assert.Equal(0, await session.Forms.MarkSpamAsync("other", [Guid.Parse(form)], [ids[1]], true, now, Ct));
+            Assert.Equal(1, await session.Forms.MarkHandledAsync("main", [Guid.Parse(form)], [ids[2]], "handler@example.com", now, Ct));
+            await session.CommitAsync(Ct);
+        }
+        await using (var session = await storage.BeginReadAsync(Ct))
+        {
+            Assert.Equal(new FormSubmissionCounts(3, 2, 1), await session.Forms.CountAsync("main", [Guid.Parse(form)], now, Ct));
+            Assert.Equal([ids[1]], (await session.Forms.ListAsync("main", [Guid.Parse(form)], spam: true, null, now, null, 10, Ct)).Select(s => s.Id));
+            Assert.Equal([ids[2]], (await session.Forms.ListAsync("main", [Guid.Parse(form)], null, handled: true, now, null, 10, Ct)).Select(s => s.Id));
+            var handled = await session.Forms.GetAsync(ids[2], now, Ct);
+            Assert.Equal(("handler@example.com", true, true), (handled!.HandledBy, handled.Handled, handled.HandledAt == now));
+        }
+
+        // A deleted user's id is cleared from who handled it; the submission stays handled.
+        var records = host.Services.GetServices<Aronia.Operations.Users.IUserRecords>().ToList();
+        var formsRecords = Assert.Single(records, record => record.GetType().Name == "FormsUserRecords");
+        await formsRecords.DeleteUserAsync("handler@example.com", Ct);
+        await using (var session = await storage.BeginReadAsync(Ct))
+        {
+            var handled = await session.Forms.GetAsync(ids[2], now, Ct);
+            Assert.True(handled!.Handled);
+            Assert.Null(handled.HandledBy);
+            Assert.Equal(now, handled.HandledAt);
+        }
+
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            Assert.Equal(1, await session.Forms.DeleteAsync("main", [Guid.Parse(form)], [ids[0]], Ct));
+            Assert.Equal(0, await session.Forms.DeleteAsync("other", [Guid.Parse(form)], [ids[1]], Ct));
+            await session.CommitAsync(Ct);
+        }
+        Assert.Equal(2, await SubmissionCountAsync(host));
+    }
+
+    [Fact]
+    public async Task The_forms_service_receives_a_submission_in_process_without_http()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        var id = Guid.CreateVersion7();
+        using var scope = host.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<Aronia.Forms.FormSubmissions>();
+        var result = await service.SubmitAsync(new FormSubmissionRequest
+        {
+            Id = id,
+            Form = Guid.Parse(form),
+            Site = "main",
+            Locale = "en",
+            Page = "/contact",
+            Answers = new Dictionary<string, FormAnswer>(StringComparer.Ordinal)
+            {
+                ["name"] = "Ada",
+                ["email"] = "ada@example.com",
+            },
+        }, Ct);
+        Assert.Equal(FormSubmissionStatus.Sent, result.Status);
+        Assert.True(result.Stored);
+        Assert.Equal(1, await SubmissionCountAsync(host));
+        Assert.NotNull(await StoredAsync(host, id));
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Privacy
+    // -----------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task No_answer_or_visitor_address_goes_anywhere_but_the_forms_tables()
+    {
+        const string Success = "UNIQUE-SUCCESS-829";
+        const string Problem = "UNIQUE-PROBLEM-829";
+        const string Unavailable = "UNIQUE-UNAVAILABLE-829";
+        const string Large = "UNIQUE-LARGE-829";
+        const string Malformed = "UNIQUE-BADJSON-829";
+        const string SpamThrow = "UNIQUE-SPAM-THROW-829";
+        const string Visitor = "198.51.100.77";
+        var logs = new SubmissionLogs();
+        await using var host = await FormsSubmissions.StartAsync(
+            configure: cms => cms.Services.AddSingleton<IFormSpamCheck>(new ThrowingCheck("boom " + SpamThrow)), logs: logs);
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host, new JsonArray(
+            FormsSubmissions.ShortText("Name", required: true, name: "name"),
+            FormsSubmissions.Email()));
+        await host.Authoring.PostJson("webhooks", new JsonObject
+        {
+            ["name"] = "front-end", ["url"] = "https://hooks.example.com/aronia", ["events"] = new JsonArray("*"),
+        });
+
+        // A stored submission with the visitor's address header.
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers(Success, "ada@example.com")),
+            r => r.Headers.TryAddWithoutValidation("Aronia-Visitor-Address", Visitor)));
+
+        // Posts that fail in each way.
+        FormsSubmissions.ExpectProblems(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), form, new JsonObject { ["name"] = Problem, ["email"] = Problem })),
+            ("email", "Enter a valid email address."));
+        FormsSubmissions.ExpectUnavailable(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), Guid.NewGuid().ToString(), FormsSubmissions.GoodAnswers(Unavailable, "ada@example.com"))));
+        var large = await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), form, new JsonObject { ["name"] = new string('x', FormSubmissions.MaxBodyBytes), ["email"] = Large }));
+        large.Expect(HttpStatusCode.RequestEntityTooLarge);
+        using (var request = new HttpRequestMessage(HttpMethod.Post, FormsSubmissions.Path))
+        {
+            request.Headers.Authorization = new("Bearer", token);
+            request.Content = new StringContent($$"""{ "id": "{{Guid.CreateVersion7()}}", "form": "{{form}}", "site": "main", "locale": "en", "page": "/contact", "answers": { "name": "{{Malformed}}" """, Encoding.UTF8, "application/json");
+            using var broken = await root.SendAsync(request, Ct);
+            Assert.Equal(HttpStatusCode.BadRequest, broken.StatusCode);
+            Assert.DoesNotContain(Malformed, await broken.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
+        // The spam check throws with a secret in its message: it fails open, and the log has only its type.
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers("Ada", "spam@example.com"))));
+
+        // The forms table is the only place the stored text is.
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_submissions WHERE answers::text LIKE '%' || $1::text || '%'", Success));
+        foreach (var secret in new[] { Problem, Unavailable, Large, Malformed, SpamThrow, Visitor })
+        {
+            Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_submissions WHERE answers::text LIKE '%' || $1::text || '%'", secret));
+        }
+
+        // Search every other surface: the event log, the search index, sync's tables, idempotency keys, jobs, webhook deliveries and the log.
+        var surfaces = new Dictionary<string, string>
+        {
+            ["events"] = await AllTextAsync(host, "SELECT * FROM aronia.events"),
+            ["search"] = await AllTextAsync(host, "SELECT * FROM aronia.search_documents"),
+            ["draft search"] = await AllTextAsync(host, "SELECT * FROM aronia.draft_search_documents"),
+            ["sync sources"] = await AllTextAsync(host, "SELECT * FROM aronia.sync_sources"),
+            ["sync entries"] = await AllTextAsync(host, "SELECT * FROM aronia.sync_entries"),
+            ["sync bases"] = await AllTextAsync(host, "SELECT * FROM aronia.sync_pending_bases"),
+            ["idempotency"] = await AllTextAsync(host, "SELECT * FROM aronia.idempotency_keys"),
+            ["jobs"] = await AllTextAsync(host, "SELECT * FROM aronia.jobs"),
+            ["job runs"] = await AllTextAsync(host, "SELECT * FROM aronia.job_runs"),
+            ["webhook deliveries"] = await AllTextAsync(host, "SELECT * FROM aronia.webhook_deliveries"),
+            ["logs"] = string.Join("\n", logs.Lines),
+            ["forms"] = await AllTextAsync(host, "SELECT * FROM aronia.forms_submissions"),
+        };
+        Assert.Contains(Success, surfaces["forms"], StringComparison.Ordinal);
+        foreach (var (where, text) in surfaces)
+        {
+            if (where == "forms")
+            {
+                continue;
+            }
+            foreach (var secret in new[] { Success, Problem, Unavailable, Large, Malformed, SpamThrow, Visitor })
+            {
+                Assert.DoesNotContain(secret, text, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_database_error_while_storing_never_puts_an_answer_in_the_problem_or_log()
+    {
+        const string Secret = "UNIQUE-DB-829";
+        var logs = new SubmissionLogs();
+        await using var host = await FormsSubmissions.StartAsync(logs: logs);
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        await Database.ExecuteAsync(host, TestDb.Either(
+            """
+            CREATE OR REPLACE FUNCTION aronia.test_refuse_form() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'refused: %', NEW.answers::text;
+            END $$;
+            DROP TRIGGER IF EXISTS test_refuse_form ON aronia.forms_submissions;
+            CREATE TRIGGER test_refuse_form BEFORE INSERT ON aronia.forms_submissions FOR EACH ROW EXECUTE FUNCTION aronia.test_refuse_form();
+            """,
+            """
+            CREATE TRIGGER test_refuse_form BEFORE INSERT ON forms_submissions BEGIN SELECT RAISE(ABORT, 'refused'); END
+            """));
+        try
+        {
+            var reply = await FormsSubmissions.SubmitAsync(root, token,
+                FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers(Secret, "ada@example.com")));
+            reply.Expect(HttpStatusCode.ServiceUnavailable);
+            Assert.Equal("unavailable", (string?)reply.Json["code"]);
+            Assert.DoesNotContain(Secret, reply.Body!.ToJsonString(), StringComparison.Ordinal);
+            Assert.DoesNotContain(logs.Lines, line => line.Contains(Secret, StringComparison.Ordinal));
+            Assert.Contains(logs.Lines, line => line.Contains("Storing a form submission failed", StringComparison.Ordinal));
+            Assert.Equal(0, await SubmissionCountAsync(host));
+        }
+        finally
+        {
+            await Database.ExecuteAsync(host, TestDb.Either("DROP TRIGGER IF EXISTS test_refuse_form ON aronia.forms_submissions", "DROP TRIGGER IF EXISTS test_refuse_form"));
+            await Database.ExecuteAsync(host, TestDb.Either("DROP FUNCTION IF EXISTS aronia.test_refuse_form()", "SELECT 1"));
+        }
+    }
+
+    private static async Task<string> AllTextAsync(AroniaTestHost host, string sql)
+    {
+        await using var db = await TestDb.OpenAsync(host);
+        await using var command = db.Command(sql);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        var text = new StringBuilder();
+        while (await reader.ReadAsync(Ct))
+        {
+            for (var i = 0; i < reader.FieldCount; i++)
+            {
+                if (reader.IsDBNull(i))
+                {
+                    continue;
+                }
+                var value = reader.GetValue(i);
+                var shown = value switch
+                {
+                    byte[] bytes => Encoding.UTF8.GetString(bytes),
+                    System.Text.Json.JsonDocument json => json.RootElement.GetRawText(),
+                    _ => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture),
+                };
+                text.Append(shown).Append('\n');
+            }
+        }
+        return text.ToString();
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // The checks and helpers the tests register
+    // -----------------------------------------------------------------------------------------------------------
+
+    private sealed class MeetingSpamCheck(int count) : IFormSpamCheck
+    {
+        private readonly TaskCompletionSource _met = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _arrived;
+
+        public int Arrived => Volatile.Read(ref _arrived);
+
+        public async ValueTask<bool> IsSpamAsync(FormSpamCheckContext context, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _arrived) >= count)
+            {
+                _met.TrySetResult();
+            }
+            await _met.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+    }
+
+    private sealed class ThrowingCheck(string message) : IFormSpamCheck
+    {
+        public ValueTask<bool> IsSpamAsync(FormSpamCheckContext context, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException(message);
+    }
+
+    private sealed class DecidingCheck : IFormSpamCheck
+    {
+        public bool IsSpam { get; set; }
+
+        public ValueTask<bool> IsSpamAsync(FormSpamCheckContext context, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(IsSpam);
+    }
+
+    private sealed class CountingCheck : IFormSpamCheck
+    {
+        public int Calls { get; private set; }
+
+        public ValueTask<bool> IsSpamAsync(FormSpamCheckContext context, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return ValueTask.FromResult(false);
+        }
+    }
+
+    private sealed class SlowCheck : IFormSpamCheck
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async ValueTask<bool> IsSpamAsync(FormSpamCheckContext context, CancellationToken cancellationToken)
+        {
+            Entered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+    }
+
+    private sealed class Endless(int chunk) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            Array.Fill(buffer, (byte)' ', offset, Math.Min(count, chunk));
+            return Math.Min(count, chunk);
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+}

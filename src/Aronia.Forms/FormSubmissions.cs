@@ -1,0 +1,311 @@
+using Microsoft.Extensions.Logging;
+using Aronia.Content;
+using Aronia.Problems;
+using Aronia.Reading;
+using Aronia.Storage;
+
+namespace Aronia.Forms;
+
+/// <summary>
+/// The one service that receives a form submission, in process: the HTTP endpoint and a Razor site in the same host
+/// both call <see cref="SubmitAsync"/>. It reads the form as published now (or in a preview), checks the answers,
+/// runs the spam checks, computes the time the submission is kept, and stores it once per id.
+/// </summary>
+public sealed partial class FormSubmissions(
+    SiteReaders readers,
+    IStorage storage,
+    TimeProvider clock,
+    FormInputChecker checker,
+    FormsOptions options,
+    IEnumerable<IFormSpamCheck> spamChecks,
+    ILogger<FormSubmissions> logger)
+{
+    /// <summary>The most a spam check may take; after that it counts as not spam.</summary>
+    public static readonly TimeSpan SpamCheckTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>The most bytes a submission's body may have.</summary>
+    public const int MaxBodyBytes = 256 * 1024;
+
+    private readonly IReadOnlyList<IFormSpamCheck> _spamChecks = [.. spamChecks];
+
+    /// <summary>
+    /// Receives one submission. Never puts an answer or the visitor's address in a problem, exception, metric or log.
+    /// </summary>
+    public async ValueTask<FormSubmissionResult> SubmitAsync(FormSubmissionRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var now = clock.GetUtcNow();
+        var preview = request.PreviewToken is { Length: > 0 };
+        if (!preview)
+        {
+            // A repeat of an id still within its time gets the first result before anything is checked again, also when
+            // the form changed or went away since.
+            FormSubmissionRow? existing = null;
+            await using (var read = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                existing = await read.Forms.GetAsync(request.Id, now, cancellationToken).ConfigureAwait(false);
+            }
+            if (existing is not null)
+            {
+                return FormSubmissionResult.Sent(existing.SuccessMessage, existing.SuccessPage, stored: true);
+            }
+        }
+
+        var readForm = await ReadFormAsync(request, cancellationToken).ConfigureAwait(false);
+        if (readForm is null)
+        {
+            return FormSubmissionResult.Unavailable;
+        }
+        var form = readForm.Entry;
+        var (answers, problems) = BuildAnswers(form, request.Answers, request.Locale, cancellationToken);
+        if (problems.Count > 0)
+        {
+            return FormSubmissionResult.WithProblems(problems);
+        }
+        var successMessage = form.SuccessMessage;
+        var successPage = form.SuccessPage?.Url;
+        if (preview)
+        {
+            // Everything is checked and nothing is stored or sent on: no spam check is asked, as it may call outside.
+            return FormSubmissionResult.Sent(successMessage, successPage, stored: false);
+        }
+
+        var spam = await IsSpamAsync(request, form, cancellationToken).ConfigureAwait(false);
+        var deleteAt = now.AddDays(options.RetentionDaysFor(form.RetentionDays, spam));
+        var row = new FormSubmissionRow(
+            request.Id, request.Site, request.Locale, request.Form, form.Title, answers,
+            now, deleteAt, spam, null, null, successMessage, successPage);
+        FormSubmissionRow stored;
+        try
+        {
+            await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+            stored = await session.Forms.StoreAsync(row, cancellationToken).ConfigureAwait(false);
+            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // The exception's message could quote a value written; only its type is safe to log.
+            LogStoreFailed(logger, ex.GetType().Name);
+            throw Fail.Unavailable(UnavailableReason.DatabaseUnavailable,
+                "The submission could not be stored.",
+                "Send it again in a moment. Nothing of the answers is kept unless it was stored.");
+        }
+        return FormSubmissionResult.Sent(stored.SuccessMessage, stored.SuccessPage, stored: true);
+    }
+
+    /// <summary>The form as published now (or in the preview), in exactly the language asked, or null when it isn't available.</summary>
+    private async ValueTask<EntryRead<FormEntry>?> ReadFormAsync(FormSubmissionRequest request, CancellationToken cancellationToken)
+    {
+        var visitorGroups = request.PreviewToken is { Length: > 0 } ? null : request.VisitorGroups;
+        try
+        {
+            var reader = await readers.OpenAsync(new ReadRequest
+            {
+                Site = request.Site,
+                Locale = request.Locale,
+                VisitorGroups = visitorGroups,
+                PreviewToken = request.PreviewToken is { Length: > 0 } token ? token : null,
+            }, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var read = await reader.EntryAsync<FormEntry>(request.Form, cancellationToken: cancellationToken).ConfigureAwait(false);
+            // A fallback language is not the language posted: a form missing in it isn't available.
+            return read is not null && string.Equals(read.Locale, request.Locale, StringComparison.Ordinal) ? read : null;
+        }
+        catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.NotFound or ProblemCode.Refused or ProblemCode.Unauthenticated)
+        {
+            // Another site's form, unpublished, past its end time, not in the language, or not admitted: the same answer, with no reason.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Checks the form's inputs against the posted answers, dropping answers to inputs that no longer exist and removing
+    /// preview marks first. Returns the answers to store and the problems by input key (an empty map when all pass).
+    /// </summary>
+    private (IReadOnlyList<FormSubmissionAnswer> Answers, Dictionary<string, string> Problems) BuildAnswers(FormEntry form,
+        IReadOnlyDictionary<string, FormAnswer> posted, string locale, CancellationToken cancellationToken)
+    {
+        var problems = new Dictionary<string, string>(StringComparer.Ordinal);
+        var answers = new List<FormSubmissionAnswer>();
+        foreach (var component in form.Inputs)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var input = component.Value;
+            if (input is null or RichTextInput)
+            {
+                continue;
+            }
+            var key = component.Key ?? "";
+            var answer = posted.TryGetValue(key, out var raw) ? Clean(raw) : new FormAnswer();
+            string? problem;
+            try
+            {
+                problem = checker.Check(input, answer, locale);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // A site's own input check threw. Its message could hold the answer, so only the input and exception types are logged.
+                LogInputCheckFailed(logger, input.GetType().Name, ex.GetType().Name);
+                throw new ProblemException(new Problem
+                {
+                    Code = ProblemCode.Internal,
+                    Title = "Something went wrong",
+                    Detail = "An unexpected error occurred. It has been logged with the trace id below.",
+                });
+            }
+            if (problem is not null)
+            {
+                problems[key] = problem;
+                continue;
+            }
+            if (input is CheckboxInput)
+            {
+                if (IsChecked(answer))
+                {
+                    answers.Add(new FormSubmissionAnswer(key, input.Label, NameOf(input), ["true"], [], input.Label));
+                }
+                continue;
+            }
+            if (answer.IsEmpty)
+            {
+                continue;
+            }
+            var options = OptionsOf(input, answer);
+            var values = input is ChoiceInput or MultipleChoiceInput
+                ? [.. answer.Values.Select(v => v.Trim()).Where(v => v.Length > 0).Distinct(StringComparer.Ordinal)]
+                : answer.Values;
+            answers.Add(new FormSubmissionAnswer(key, input.Label, NameOf(input), values, options, null));
+        }
+        return (answers, problems);
+    }
+
+    private static FormAnswer Clean(FormAnswer answer) => new([.. answer.Values.Select(Stega.Unmark)]);
+
+    private static string? NameOf(IFormInput input) => string.IsNullOrWhiteSpace(input.Name) ? null : input.Name.Trim();
+
+    private static bool IsChecked(FormAnswer answer) => answer.Values.Any(value =>
+    {
+        var text = value.Trim().ToLowerInvariant();
+        return text.Length > 0 && text is not ("false" or "0" or "off" or "no" or "unchecked");
+    });
+
+    private static IReadOnlyList<FormSubmissionOption> OptionsOf(IFormInput input, FormAnswer answer)
+    {
+        var choices = input switch
+        {
+            ChoiceInput choice => choice.Options,
+            MultipleChoiceInput multiple => multiple.Options,
+            _ => null,
+        };
+        if (choices is null)
+        {
+            return [];
+        }
+        var labels = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var option in choices)
+        {
+            if (option.Value is not null && !string.IsNullOrEmpty(option.Key))
+            {
+                labels[option.Key] = option.Value.Label;
+            }
+        }
+        var chosen = new List<FormSubmissionOption>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var value in answer.Values)
+        {
+            var key = value.Trim();
+            if (key.Length > 0 && seen.Add(key) && labels.TryGetValue(key, out var label))
+            {
+                chosen.Add(new FormSubmissionOption(key, label));
+            }
+        }
+        return chosen;
+    }
+
+    /// <summary>
+    /// The hidden input, then every registered spam check. A check that throws or takes more than five seconds counts as
+    /// not spam. The exception's message is never logged: it could hold an answer.
+    /// </summary>
+    private async ValueTask<bool> IsSpamAsync(FormSubmissionRequest request, FormEntry form, CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(request.Hidden))
+        {
+            return true;
+        }
+        // Only the form's current inputs reach the check, with preview marks removed, as for storage.
+        var answers = new Dictionary<string, FormAnswer>(StringComparer.Ordinal);
+        foreach (var component in form.Inputs)
+        {
+            if (component.Value is null or RichTextInput)
+            {
+                continue;
+            }
+            var key = component.Key ?? "";
+            answers[key] = request.Answers.TryGetValue(key, out var raw) ? Clean(raw) : new FormAnswer();
+        }
+        var context = new FormSpamCheckContext
+        {
+            SubmissionId = request.Id,
+            Form = request.Form,
+            FormTitle = form.Title,
+            Site = request.Site,
+            Locale = request.Locale,
+            Page = request.Page,
+            Hidden = request.Hidden,
+            Answers = answers,
+            VisitorAddress = request.VisitorAddress,
+        };
+        foreach (var check in _spamChecks)
+        {
+            var name = check.GetType().Name;
+            using var timeout = new CancellationTokenSource(SpamCheckTimeout, clock);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+            try
+            {
+                var task = check.IsSpamAsync(context, linked.Token).AsTask();
+                try
+                {
+                    if (await task.WaitAsync(SpamCheckTimeout, clock, cancellationToken).ConfigureAwait(false))
+                    {
+                        return true;
+                    }
+                }
+                catch (TimeoutException)
+                {
+                    _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                    LogSpamCheckFailed(logger, name, "timed out");
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                LogSpamCheckFailed(logger, name, "timed out");
+            }
+            catch (Exception ex)
+            {
+                LogSpamCheckFailed(logger, name, ex.GetType().Name);
+            }
+        }
+        return false;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The form spam check {Check} failed ({Error}) and counts as not spam.")]
+    private static partial void LogSpamCheckFailed(ILogger logger, string check, string error);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "A form input check of {Input} failed ({ErrorType}); nothing of the answer is logged.")]
+    private static partial void LogInputCheckFailed(ILogger logger, string input, string errorType);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Storing a form submission failed ({ErrorType}); nothing of the answers is logged.")]
+    private static partial void LogStoreFailed(ILogger logger, string errorType);
+}

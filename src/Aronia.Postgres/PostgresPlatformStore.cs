@@ -395,34 +395,42 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
     private const string Claimable = "((r.state = 'queued' AND r.not_before <= $1) OR (r.state = 'running' AND r.lease_until < $1))";
     private const string KeyFree = "NOT EXISTS (SELECT 1 FROM job_runs o WHERE o.concurrency_key = r.concurrency_key AND o.id <> r.id AND o.state = 'running' AND o.lease_until >= $1)";
 
-    public async ValueTask<bool> HasRunnableJobRunAsync(TimeProvider clock, CancellationToken ct) =>
-        (await ListAsync($"""
-            SELECT EXISTS (SELECT 1 FROM job_runs r WHERE {Claimable} AND {KeyFree})
-            """, r => r.GetBoolean(0), ct, Sql.Time(clock.GetUtcNow())).ConfigureAwait(false))[0];
+    public async ValueTask<bool> HasRunnableJobRunAsync(TimeProvider clock, CancellationToken ct, IReadOnlyCollection<string>? jobs = null)
+    {
+        var filter = jobs is null ? "" : " AND r.job = ANY($2::text[])";
+        return (await ListAsync($"""
+            SELECT EXISTS (SELECT 1 FROM job_runs r WHERE {Claimable} AND {KeyFree}{filter})
+            """, r => r.GetBoolean(0), ct, Parameters(jobs, Sql.Time(clock.GetUtcNow()))).ConfigureAwait(false))[0];
+    }
+
+    private static NpgsqlParameter[] Parameters(IReadOnlyCollection<string>? jobs, params NpgsqlParameter[] basics) =>
+        jobs is null ? basics : [.. basics, Sql.TextArray(jobs)];
 
     // Claims are serialised per concurrency key: a candidate is locked, then the key's advisory lock is taken (held to
     // commit), and the claim re-checks the key on a fresh snapshot. Without the advisory lock two workers could claim two
     // runs of one key at once, each blind to the other's uncommitted claim.
-    public async ValueTask<JobRunRow?> ClaimJobRunAsync(TimeProvider clock, TimeSpan lease, CancellationToken ct)
+    public async ValueTask<JobRunRow?> ClaimJobRunAsync(TimeProvider clock, TimeSpan lease, CancellationToken ct, IReadOnlyCollection<string>? jobs = null)
     {
         var now = clock.GetUtcNow();
+        var candidateFilter = jobs is null ? "" : " AND r.job = ANY($2::text[])";
         var candidate = await SingleAsync($"""
             SELECT r.id, r.concurrency_key FROM job_runs r
-            WHERE {Claimable} AND {KeyFree}
+            WHERE {Claimable} AND {KeyFree}{candidateFilter}
             ORDER BY r.not_before, r.id
             LIMIT 1
             FOR UPDATE SKIP LOCKED
-            """, r => new ClaimCandidate(r.GetGuid(0), r.GetString(1)), ct, Sql.Time(now)).ConfigureAwait(false);
+            """, r => new ClaimCandidate(r.GetGuid(0), r.GetString(1)), ct, Parameters(jobs, Sql.Time(now))).ConfigureAwait(false);
         if (candidate is not { } c)
         {
             return null;
         }
         await LockAsync("pg_advisory_xact_lock(hashtext('aronia.job:' || $1))", () => Fail.WriteBusy("the job's queue"), ct, Sql.Text(c.Key)).ConfigureAwait(false);
+        var claimFilter = jobs is null ? "" : " AND r.job = ANY($4::text[])";
         return await SingleAsync($"""
             UPDATE job_runs r SET state = 'running', attempts = attempts + 1, lease_until = $2, started_at = coalesce(started_at, $1), heartbeat_at = $1
-            WHERE r.id = $3 AND {Claimable} AND {KeyFree}
+            WHERE r.id = $3 AND {Claimable} AND {KeyFree}{claimFilter}
             RETURNING {RunColumns}
-            """, MapRun, ct, Sql.Time(now), Sql.Time(clock.GetUtcNow() + lease), Sql.Uuid(c.Id)).ConfigureAwait(false);
+            """, MapRun, ct, Parameters(jobs, Sql.Time(now), Sql.Time(clock.GetUtcNow() + lease), Sql.Uuid(c.Id))).ConfigureAwait(false);
     }
 
     public async ValueTask<bool> HeartbeatJobRunAsync(Guid id, int attempts, TimeProvider clock, TimeSpan lease, CancellationToken ct)

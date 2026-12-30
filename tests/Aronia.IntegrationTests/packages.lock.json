@@ -793,7 +793,7 @@
         "type": "Project",
         "dependencies": {
           "Aronia.Abstractions": "[0.1.0, )",
-          "Aronia.Core": "[0.1.0, )"
+          "Aronia.AspNetCore": "[0.1.0, )"
         }
       },
       "aronia.formsmodel": {

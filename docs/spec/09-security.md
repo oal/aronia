@@ -1578,6 +1578,16 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   whole site (searches, missing pages, referrers, bots) need it for the whole site, and `statistics.findings` gives only what the actor may see.
   Dismissing a finding needs the `content:write` scope too. Cursors are encrypted: a position in a list can be a page outside the reader's reach.
 
+## Forms
+
+The optional forms package (`Aronia.Forms`) keeps what visitors send with a site's forms, in tables of its own.
+
+- **What is stored.** In `forms_submissions`: the submission's id, site, language, form id and title, the answers by input key, each input's label and a choice's option labels as they were, a checkbox's agreed text, when it was received and when it will be deleted, whether it is suspected spam, who marked it handled and when, and what the form said after sending. The visitor's address and the hidden input's value are not stored.
+- **The visitor's address.** A site sends it in `Aronia-Visitor-Address` for the `forms` rate limit, and it is given to a site's own `IFormSpamCheck` in its context. It is never in a problem, log line, exception, metric, trace, event, job or stored row.
+- **Answers are never elsewhere.** No answer goes in a problem, log line, exception, metric, trace, event, job input or result, webhook delivery, search index, sync answer or idempotency key. A problem names an input key and the visitor's message, never a value. A failing `IFormInput` check or `IFormSpamCheck` logs only the check's and exception's types, never the exception's message. A database error while storing answers returns a generic problem and logs only the exception's type.
+- **Retention.** 30 days by default, with the host's `Aronia:Forms:DefaultRetentionDays` and `Aronia:Forms:MaxRetentionDays` (365 by default). A form may ask for less, and more is capped at the maximum. Suspected spam is kept 7 days at most. Every read leaves out what is past its time; the destructive `forms.prune` job removes it and runs in restored mode too.
+- **The credential and preview.** Sending takes a service token with `forms:submit` ([Permissions](#permissions)); a token with only send-only scopes runs no operation. A preview token reads a preview, checks every answer and stores and sends nothing. A suspect post gets the same answer as a genuine one ([10](10-platform.md#forms)).
+
 ## Web hardening (on by default)
 
 - Host header validation (`RequireHost`). Forwarded headers are trusted only from configured proxies (the host sets
@@ -1765,6 +1775,8 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 
 | Threat | Handled by |
 |---|---|
+| A stranger fills a form with spam, or sends it again and again (issue 829) | The site checks the origin; the CMS checks a hidden input and every registered `IFormSpamCheck`, under the `forms` rate limit counted per visitor's network from `Aronia-Visitor-Address`; suspected spam is kept 7 days at most and gets the ordinary answer |
+| An answer or visitor address leaks through a problem, log, job, event or database error (issue 829) | The submission endpoint is not an operation; answers never go outside `forms_submissions`; checks that throw or time out fail open with only type names logged; store failures answer a generic problem |
 | A prompt-injected agent publishes or deletes | Scopes, per-client agent changesets, confirm tokens, environment policy, person-only approvals, "content is data" instructions |
 | An agent works around a refusal (other ref spelling, env, token) | Refusals are checked on the server against the actor and the resource, not the spelling. Attempts are audited. |
 | Draft content leaks to the public | Separate Query API, preview tokens only, `private, no-store` for previews |

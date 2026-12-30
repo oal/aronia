@@ -313,19 +313,26 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
     // Two reads and not one OR, so that each has its own index: a worker asks this all the time.
     internal const string Claimable = """
         SELECT r.id FROM (
-            SELECT id, concurrency_key, not_before FROM job_runs WHERE state = 'queued' AND not_before <= $1
-            UNION ALL SELECT id, concurrency_key, not_before FROM job_runs WHERE state = 'running' AND lease_until < $1) r
+            SELECT id, job, concurrency_key, not_before FROM job_runs WHERE state = 'queued' AND not_before <= $1
+            UNION ALL SELECT id, job, concurrency_key, not_before FROM job_runs WHERE state = 'running' AND lease_until < $1) r
         WHERE NOT EXISTS (SELECT 1 FROM job_runs o WHERE o.concurrency_key = r.concurrency_key AND o.id <> r.id AND o.state = 'running' AND o.lease_until >= $1)
         ORDER BY r.not_before, r.id LIMIT 1
         """;
 
-    public async ValueTask<bool> HasRunnableJobRunAsync(TimeProvider clock, CancellationToken ct) =>
-        (await ListAsync(Claimable, r => r.GetGuid(0), ct, Sql.Time(clock.GetUtcNow())).ConfigureAwait(false)).Count > 0;
+    /// <summary><see cref="Claimable"/> narrowed to these job names when given.</summary>
+    private static string ClaimableFor(IReadOnlyCollection<string>? jobs, string jobsParameter) => jobs is null ? Claimable
+        : Claimable.Replace("ORDER BY r.not_before", $"AND r.job IN (SELECT value FROM json_each({jobsParameter})) ORDER BY r.not_before", StringComparison.Ordinal);
 
-    public async ValueTask<JobRunRow?> ClaimJobRunAsync(TimeProvider clock, TimeSpan lease, CancellationToken ct)
+    private static SqliteParameter[] Parameters(IReadOnlyCollection<string>? jobs, params SqliteParameter[] basics) =>
+        jobs is null ? basics : [.. basics, Sql.TextArray(jobs)];
+
+    public async ValueTask<bool> HasRunnableJobRunAsync(TimeProvider clock, CancellationToken ct, IReadOnlyCollection<string>? jobs = null) =>
+        (await ListAsync(ClaimableFor(jobs, "$2"), r => r.GetGuid(0), ct, Parameters(jobs, Sql.Time(clock.GetUtcNow()))).ConfigureAwait(false)).Count > 0;
+
+    public async ValueTask<JobRunRow?> ClaimJobRunAsync(TimeProvider clock, TimeSpan lease, CancellationToken ct, IReadOnlyCollection<string>? jobs = null)
     {
         var asked = clock.GetUtcNow();
-        if ((await ListAsync(Claimable, r => r.GetGuid(0), ct, Sql.Time(asked)).ConfigureAwait(false)).Count == 0)
+        if ((await ListAsync(ClaimableFor(jobs, "$2"), r => r.GetGuid(0), ct, Parameters(jobs, Sql.Time(asked))).ConfigureAwait(false)).Count == 0)
         {
             return null;
         }
@@ -333,9 +340,9 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         var now = clock.GetUtcNow();
         return (await WriteListAsync($"""
             UPDATE job_runs SET state = 'running', attempts = attempts + 1, lease_until = $2, started_at = coalesce(started_at, $3), heartbeat_at = $3
-            WHERE id = ({Claimable})
+            WHERE id = ({ClaimableFor(jobs, "$4")})
             RETURNING {RunColumns}
-            """, MapRun, ct, Sql.Time(asked), Sql.Time(now + lease), Sql.Time(now)).ConfigureAwait(false)).FirstOrDefault();
+            """, MapRun, ct, Parameters(jobs, Sql.Time(asked), Sql.Time(now + lease), Sql.Time(now))).ConfigureAwait(false)).FirstOrDefault();
     }
 
     public async ValueTask<bool> HeartbeatJobRunAsync(Guid id, int attempts, TimeProvider clock, TimeSpan lease, CancellationToken ct)
