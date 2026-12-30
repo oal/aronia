@@ -75,35 +75,35 @@ export function PublishProblems({ error, changeset, entry }: { error: unknown; c
             const field = fieldOf(model, known?.type, e.pointer, t);
             const target = e.target ? titles.get(e.target) : undefined;
             return (
-              <li key={i} data-code={e.code}>
-                {about ? (
-                  <Link
-                    to="/entries/$id"
-                    params={{ id: about }}
-                    search={{ ...(e.locale ? { locale: e.locale } : {}), ...(changeset ? { changeset } : {}), ...(field ? { field: field.key } : {}) }}
-                    className="text-link"
-                  >
-                    {known?.title ?? untitled}
-                    {field ? ` · ${field.label}` : ""}
-                  </Link>
-                ) : null}
-                {e.locale ? <span className="chip">{i18n.languageName(e.locale)}</span> : null}{" "}
-                {e.code === "requiredRefNotLive" && e.target ? (
-                  <span>
-                    {i18n.rich("publish.mustPublishFirst", {
-                      entry: (
-                        <Link to="/entries/$id" params={{ id: e.target }} search={changeset ? { changeset } : {}} className="text-link">
-                          {target?.title ?? untitled}
-                        </Link>
-                      ),
-                    })}
-                  </span>
-                ) : (
-                  <>
+              <li key={i} className="problem-entry" data-code={e.code}>
+                <div className="problem-summary">
+                  {about ? (
+                    <Link
+                      to="/entries/$id"
+                      params={{ id: about }}
+                      search={{ ...(e.locale ? { locale: e.locale } : {}), ...(changeset ? { changeset } : {}), ...(field ? { field: field.key } : {}) }}
+                      className="text-link"
+                    >
+                      {known?.title ?? untitled}
+                      {field ? ` · ${field.label}` : ""}
+                    </Link>
+                  ) : null}
+                  {e.locale ? <span className="chip">{i18n.languageName(e.locale)}</span> : null}
+                  {e.code === "requiredRefNotLive" && e.target ? (
+                    <span>
+                      {i18n.rich("publish.mustPublishFirst", {
+                        entry: (
+                          <Link to="/entries/$id" params={{ id: e.target }} search={changeset ? { changeset } : {}} className="text-link">
+                            {target?.title ?? untitled}
+                          </Link>
+                        ),
+                      })}
+                    </span>
+                  ) : (
                     <span>{errorText(e, i18n)}</span>
-                    {errorHint(e) ? <p className="notice-hint">{errorHint(e)}</p> : null}
-                  </>
-                )}
+                  )}
+                </div>
+                {errorHint(e) ? <p className="notice-hint">{errorHint(e)}</p> : null}
               </li>
             );
           })}

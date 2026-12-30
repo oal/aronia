@@ -434,6 +434,25 @@ public sealed class PublishCheckTests
         public override string? SqlState => sqlState;
     }
 
+    private static Exception ThrownWithInner(Exception inner, string outerMessage)
+    {
+        try
+        {
+            throw inner;
+        }
+        catch (Exception caught)
+        {
+            try
+            {
+                throw new InvalidOperationException(outerMessage, caught);
+            }
+            catch (Exception outer)
+            {
+                return outer;
+            }
+        }
+    }
+
     private sealed class Logs(LogLevel minimum = LogLevel.Warning) : ILoggerProvider, ILogger
     {
         public ConcurrentQueue<string> Messages { get; } = new();
@@ -944,6 +963,62 @@ public sealed class PublishCheckTests
         Assert.Contains(" at ", logged, StringComparison.Ordinal);
         Assert.DoesNotContain("secret-commit-message", logged, StringComparison.Ordinal);
         Assert.Equal(1, await ChangesetValueAsync(host, changeset, "attempts"));
+    }
+
+    [Fact]
+    public async Task A_scheduled_publish_data_error_logs_the_attempt_failure_without_messages()
+    {
+        var faults = new FaultyStorage.Faults();
+        var logs = new Logs();
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>();
+            cms.Services.AddSingleton<IStorage>(sp => new FaultyStorage(TestDb.StorageOf(sp), faults));
+            cms.Services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
+            cms.Services.AddSingleton<ILoggerProvider>(logs);
+        });
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var changeset = await Cs.CreateAsync(host, "Refused alone");
+        (await Cs.PatchAsync(host, page, changeset, new JsonObject { ["heading"] = "Changed" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") }))
+            .Expect(HttpStatusCode.OK);
+        var refusal = TestDb.RefusedData();
+        var refusalMessage = refusal.Message;
+        faults.NextCommit = ThrownWithInner(refusal, "secret-commit-message");
+
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await RunDueAsync(host);
+
+        var logged = Assert.Single(logs.Messages, m => m.Contains("failed unexpectedly", StringComparison.Ordinal));
+        Assert.Contains("InvalidOperationException", logged, StringComparison.Ordinal);
+        var expected = refusal switch
+        {
+            Npgsql.PostgresException { SqlState: { Length: > 0 } state } => $"PostgresException [{state}]",
+            Microsoft.Data.Sqlite.SqliteException sqlite when sqlite.SqliteExtendedErrorCode == sqlite.SqliteErrorCode => $"SqliteException [{sqlite.SqliteErrorCode}]",
+            Microsoft.Data.Sqlite.SqliteException sqlite => $"SqliteException [{sqlite.SqliteErrorCode}/{sqlite.SqliteExtendedErrorCode}]",
+            _ => throw new InvalidOperationException("Unexpected refusal"),
+        };
+        Assert.Contains(expected, logged, StringComparison.Ordinal);
+        Assert.Contains(" at ", logged, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-commit-message", logged, StringComparison.Ordinal);
+        Assert.DoesNotContain(refusalMessage, logged, StringComparison.Ordinal);
+        Assert.Equal("failed", await ChangesetStateAsync(host, changeset));
+        var failure = (await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json["failure"]!.AsObject();
+        Assert.Equal("The database refused the change.", (string?)failure["detail"]);
+    }
+
+    [Fact]
+    public void A_SQLite_failure_logs_both_error_codes_and_the_inner_stack_without_messages()
+    {
+        var described = ProblemLog.Describe(ThrownWithInner(
+            new Microsoft.Data.Sqlite.SqliteException("secret-sqlite-message", 19, 1811),
+            "secret-outer-message"));
+
+        Assert.Contains("InvalidOperationException", described, StringComparison.Ordinal);
+        Assert.Contains("SqliteException [19/1811]", described, StringComparison.Ordinal);
+        Assert.True(described.Split(" at ", StringSplitOptions.None).Length - 1 >= 2, described);
+        Assert.DoesNotContain("secret-outer-message", described, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-sqlite-message", described, StringComparison.Ordinal);
     }
 
     [Theory]

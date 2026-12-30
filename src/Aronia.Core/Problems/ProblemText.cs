@@ -13,11 +13,14 @@ internal static class ProblemText
     private static string Sentence(ProblemError error)
     {
         var text = error.Message.TrimEnd();
-        var stop = text.EndsWith('.');
-        if (stop)
+        if (error.Locale is { } locale)
         {
-            text = text[..^1];
+            if (text.EndsWith('.'))
+            {
+                text = text[..^1];
+            }
+            return $"{text} in '{locale}'.";
         }
-        return error.Locale is { } locale ? $"{text} in '{locale}'." : $"{text}.";
+        return text.EndsWith('.') || text.EndsWith('!') || text.EndsWith('?') ? text : $"{text}.";
     }
 }

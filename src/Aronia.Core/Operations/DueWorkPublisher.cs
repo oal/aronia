@@ -1172,6 +1172,7 @@ public sealed partial class DueWorkPublisher(
             }
             catch (Exception ex) when (ex is not OperationCanceledException && storage.IsDataError(ex))
             {
+                LogAttemptFailed(logger, changeset.Id, ProblemLog.Describe(ex));
                 // The database's exception text can hold content; the problem is about the changeset, not its stored values.
                 failure = new Problem { Code = ProblemCode.Internal, Title = "The changeset couldn't be published", Detail = "The database refused the change." };
             }
