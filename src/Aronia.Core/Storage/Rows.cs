@@ -739,6 +739,9 @@ public sealed record DraftRouteRow(Guid LayerId, string SiteId, string Locale, s
     public Guid? DerivedFrom { get; init; }
 }
 
+/// <summary>The drafts one layer's view of an entry reads: the shared ones, and those of <paramref name="Changeset"/> when it is a changeset's.</summary>
+public readonly record struct DraftsOf(Guid? Changeset);
+
 /// <summary>
 /// Everything an entry's view is built from (<see cref="IContentStore.GetEntryInputsAsync"/>): the entry, its parts, its
 /// drafts, the versions its parts publish, the last published version of each unpublished part, its placement, and the

@@ -425,7 +425,7 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             loading += size;
         }
         var ids = loadedRows.Select(r => r.Id).ToList();
-        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct, only: new DraftsOf(changeset)).ConfigureAwait(false);
         var candidates = new List<SelectCandidate>();
         foreach (var row in loadedRows)
         {
@@ -439,12 +439,13 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
         }
         if (candidates.Count == 0)
         {
-            return new EntryList([], rows.Count > limit && page.Count > 0 ? EncodeCursor(sort, descending, page[^1]) : null);
+            // Every loaded entry went away since the page was found; those the page had no room for come next.
+            return new EntryList([], loadedRows.Count < page.Count || rows.Count > limit ? EncodeCursor(sort, descending, loadedRows[^1]) : null);
         }
-        var references = await PrefetchReferencesAsync(ctx, candidates, ct).ConfigureAwait(false);
+        var (references, fitting) = await PrefetchReferencesAsync(ctx, candidates, ct).ConfigureAwait(false);
         var included = new List<(SelectCandidate Candidate, JsonObject Fields, IReadOnlyList<string>? Withheld)>();
         long total = 0;
-        foreach (var candidate in candidates)
+        foreach (var candidate in candidates.Take(fitting))
         {
             var (built, withheld) = await EntryLoader.CompleteFieldsAsync(ctx, candidate.Layer, candidate.Locale, candidate.RawFields, null, references.LoaderFor(ctx, candidate.Group(ctx)), ct).ConfigureAwait(false);
             var selectedKeys = SelectedKeys(candidate.Layer.Type, selection);
@@ -504,27 +505,29 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
     }
 
     /// <summary>A value scanned for references to prefetch, with the room of the entry it belongs to.</summary>
-    private sealed record PrefetchTarget(PrefetchRoom Room, ReferenceGroup Group, IFieldSet Set, JsonObject Values);
+    private sealed record PrefetchTarget(int Entry, PrefetchRoom Room, ReferenceGroup Group, IFieldSet Set, JsonObject Values);
 
     /// <summary>
     /// Loads every reference stub a page of entries with selected fields needs, one storage read per reference group
     /// and shared-component level, never one per entry. Each entry's shared components are prefetched within the
     /// expander's own limits (<see cref="ReferenceExpander.MaxShared"/>, <see cref="ReferenceExpander.MaxSharedSize"/>);
-    /// anything past them is left to the fallback loader, which reads it as entries.get reads it.
+    /// anything past them is left to the fallback loader, which reads it as entries.get reads it. The page's shared
+    /// components together stay within <see cref="MaxLoadedJson"/>, by sizes read before them: <c>Fitting</c> is how many
+    /// leading entries there was room for, at least one.
     /// </summary>
-    private static async ValueTask<FindReferenceCache> PrefetchReferencesAsync(OperationContext ctx, IReadOnlyList<SelectCandidate> candidates, CancellationToken ct)
+    private static async ValueTask<(FindReferenceCache Cache, int Fitting)> PrefetchReferencesAsync(OperationContext ctx, IReadOnlyList<SelectCandidate> candidates, CancellationToken ct)
     {
         var cache = new FindReferenceCache();
         var pending = new List<PrefetchTarget>();
-        foreach (var candidate in candidates)
+        var fitting = candidates.Count;
+        long loading = 0;
+        foreach (var (i, candidate) in candidates.Index())
         {
-            pending.Add(new PrefetchTarget(new PrefetchRoom(), candidate.Group(ctx), candidate.Layer.Type, candidate.RawFields));
+            pending.Add(new PrefetchTarget(i, new PrefetchRoom(), candidate.Group(ctx), candidate.Layer.Type, candidate.RawFields));
         }
         for (var round = 0; round <= ReferenceExpander.MaxDepth && pending.Count > 0; round++)
         {
             var scans = new List<(PrefetchTarget Target, List<(Guid Id, bool Whole)> Occurrences)>();
-            var wantedStubs = new Dictionary<ReferenceGroup, List<Guid>>();
-            var wantedWhole = new Dictionary<ReferenceGroup, List<Guid>>();
             var leftForRound = new Dictionary<PrefetchRoom, int>();
             foreach (var target in pending)
             {
@@ -540,31 +543,46 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
                     if (occurrence.Whole)
                     {
                         left--;
-                        if (!wantedWhole.TryGetValue(target.Group, out var list))
-                        {
-                            wantedWhole[target.Group] = list = [];
-                        }
-                        list.Add(occurrence.Id);
-                    }
-                    else
-                    {
-                        if (!wantedStubs.TryGetValue(target.Group, out var list))
-                        {
-                            wantedStubs[target.Group] = list = [];
-                        }
-                        list.Add(occurrence.Id);
                     }
                 }
                 leftForRound[target.Room] = Math.Max(0, left);
                 scans.Add((target, occurrences));
             }
-            foreach (var group in wantedStubs.Keys.Union(wantedWhole.Keys).ToList())
+            // The round's shared components in the entries' order, until one doesn't fit: the page ends before its entry.
+            var sizes = new Dictionary<ReferenceGroup, IReadOnlyDictionary<Guid, long>>();
+            foreach (var shared in scans.GroupBy(s => s.Target.Group))
             {
-                var stubs = wantedStubs.GetValueOrDefault(group)?.Distinct().ToList() ?? [];
-                var whole = wantedWhole.GetValueOrDefault(group)?.Distinct().ToList() ?? [];
-                var missingStubs = stubs.Where(id => cache.Needs(group, id, whole: false)).ToList();
-                var missingWhole = whole.Where(id => cache.Needs(group, id, whole: true)).ToList();
-                var asked = missingStubs.Union(missingWhole).ToList();
+                var missing = shared.SelectMany(s => s.Occurrences).Where(o => o.Whole && cache.Needs(shared.Key, o.Id, whole: true)).Select(o => o.Id).Distinct().ToList();
+                if (missing.Count > 0)
+                {
+                    sizes[shared.Key] = await ctx.Content.GetReferencedSizesAsync(shared.Key.SiteId, ctx.Schema.ReadingChain(shared.Key.SiteId, shared.Key.Locale), missing, ct).ConfigureAwait(false);
+                }
+            }
+            var counted = new HashSet<(ReferenceGroup, Guid)>();
+            foreach (var (target, occurrences) in scans)
+            {
+                long added = 0;
+                foreach (var (id, whole) in occurrences)
+                {
+                    if (whole && sizes.TryGetValue(target.Group, out var known) && known.TryGetValue(id, out var size) && counted.Add((target.Group, id)))
+                    {
+                        added += size;
+                    }
+                }
+                if (added > 0 && loading + added > MaxLoadedJson && target.Entry > 0)
+                {
+                    fitting = target.Entry;
+                    break;
+                }
+                loading += added;
+            }
+            scans.RemoveAll(s => s.Target.Entry >= fitting);
+            foreach (var wanted in scans.GroupBy(s => s.Target.Group))
+            {
+                var group = wanted.Key;
+                var missing = wanted.SelectMany(s => s.Occurrences).Where(o => cache.Needs(group, o.Id, o.Whole)).ToList();
+                var asked = missing.Select(o => o.Id).Distinct().ToList();
+                var missingWhole = missing.Where(o => o.Whole).Select(o => o.Id).Distinct().ToList();
                 if (asked.Count == 0)
                 {
                     continue;
@@ -586,14 +604,14 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
                         target.Room.Brought(entry.Size);
                         if (entry.Fields is not null && ctx.Schema.FindTypeOrAlias(entry.Type) is { } type)
                         {
-                            next.Add(new PrefetchTarget(target.Room, target.Group, type, type.Upgrade(entry.Fields)));
+                            next.Add(new PrefetchTarget(target.Entry, target.Room, target.Group, type, type.Upgrade(entry.Fields)));
                         }
                     }
                 }
             }
             pending = next;
         }
-        return cache;
+        return (cache, fitting);
     }
 
     /// <summary>What reference stubs were read for a page, by reference group and id; a fallback read fills a gap the prefetch left.</summary>

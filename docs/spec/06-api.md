@@ -1200,7 +1200,8 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   fields left out for the actor are named in `withheld`, only for the selected keys, as `entries.get` names them. Without
   `select` there is no `fields` or `withheld`. All of a page's entries and reference stubs are read in bulk, in a number
   of reads that doesn't grow with the page. A page loads only the leading entries whose stored drafts in the layers read
-  and published versions fit 4 000 000 characters of JSON, always at least one, and ends there with `next`. The selected
+  and published versions fit 4 000 000 stored characters, and whose shared components do too, always at least one, and
+  ends there with `next`. The selected
   fields of a page are bounded at 4 000 000 characters of JSON too: the entry that passes it is the page's last, at
   least one entry is always returned, and `next` continues after the last entry given, so every sort walks each entry
   once. `select` with `deleted` or `status: deleted` is `usage`/`badInput`, since `entries.get` doesn't read deleted

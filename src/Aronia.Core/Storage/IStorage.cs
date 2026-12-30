@@ -313,15 +313,16 @@ public interface IContentStore
     /// What loading an entry reads (its row, parts, drafts in every layer, published and last published versions,
     /// placement and open changes), for many entries in a fixed number of statements: the preview overlay loads its
     /// entries with it. Missing ids are left out. With <paramref name="onlyKeys"/>, <c>Data</c> has only the values under those top-level keys
-    /// (<c>EntryLoader.SummaryInputsAsync</c>).
+    /// (<c>EntryLoader.SummaryInputsAsync</c>). With <paramref name="only"/>, the drafts are those of the layers one read looks at.
     /// </summary>
-    ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken, IReadOnlyCollection<string>? onlyKeys = null);
+    ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken, IReadOnlyCollection<string>? onlyKeys = null,
+        DraftsOf? only = null);
 
     /// <summary>
-    /// How much stored JSON loading these entries for a read would take (as <see cref="GetEntryInputsAsync"/> reads
-    /// them): each entry's drafts in the shared layer and in <paramref name="changeset"/>, and the versions its parts
-    /// publish (each part's published version, or its last published version when it is not published now). One statement
-    /// on each store. Missing ids are left out.
+    /// How much stored JSON <see cref="GetEntryInputsAsync"/> reads of these entries for one layer (<see cref="DraftsOf"/>), in
+    /// stored characters: the shared drafts and those of <paramref name="changeset"/>, with their bases and conflict markers, and
+    /// each part's published version, or its last published one when it is not published now. One statement on each store.
+    /// Missing ids are left out.
     /// </summary>
     ValueTask<IReadOnlyDictionary<Guid, long>> GetEntrySizesAsync(IReadOnlyCollection<Guid> ids, Guid? changeset, CancellationToken cancellationToken);
 
@@ -900,6 +901,9 @@ public interface IContentStore
     /// </summary>
     ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, IReadOnlyCollection<Guid>? whole,
         CancellationToken cancellationToken);
+
+    /// <summary>The size, in stored characters, of the document <see cref="GetReferencedAsync"/> finds for each id. Ids without one are left out.</summary>
+    ValueTask<IReadOnlyDictionary<Guid, long>> GetReferencedSizesAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
     /// <summary>
     /// For each of these values (scalars as JSON), the first live entry of a type, other than those in <paramref name="except"/>, that has it in a field in a

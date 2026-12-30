@@ -391,6 +391,8 @@ public sealed class FindEntriesSelectTests
         private IContentStore? _content;
         public List<Guid> Loaded { get; } = [];
         public int SizeReads { get; private set; }
+        public DraftsOf? Drafts { get; private set; }
+        public List<Guid> Whole { get; } = [];
 
         public static SeenLoads Of(OperationContext ctx)
         {
@@ -417,6 +419,11 @@ public sealed class FindEntriesSelectTests
             if (targetMethod.Name == nameof(IContentStore.GetEntryInputsAsync))
             {
                 Loaded.AddRange((IReadOnlyCollection<Guid>)args![0]!);
+                Drafts = (DraftsOf?)args[3];
+            }
+            if (targetMethod.Name == nameof(IContentStore.GetReferencedAsync))
+            {
+                Whole.AddRange((IReadOnlyCollection<Guid>?)args![3] ?? []);
             }
             return targetMethod.Invoke(_inner, BindingFlags.DoNotWrapExceptions, null, args, null);
         }
@@ -477,6 +484,86 @@ public sealed class FindEntriesSelectTests
         while (cursor is not null);
         Assert.Equal(expected, walked);
         Assert.Equal(5, walked.Distinct().Count());
+    }
+
+    private static async Task<(EntryList Page, SeenLoads Seen)> SeenAsync(AroniaTestHost host, FindEntries input)
+    {
+        var operation = host.Services.GetRequiredService<OperationCatalog>().Get(typeof(FindEntries));
+        (EntryList, SeenLoads)? result = null;
+        await host.Executor.RunInTransactionAsync(operation, host.Actor, input, async (ctx, ct) =>
+        {
+            var seen = SeenLoads.Of(ctx);
+            result = ((EntryList)(await operation.Invoke(host.Services, input, ctx, ct))!, seen);
+        }, Ct);
+        return result!.Value;
+    }
+
+    private static async Task<List<Guid>> WalkAsync(AroniaTestHost host, FindEntries input)
+    {
+        var walked = new List<Guid>();
+        do
+        {
+            var page = await host.Executor.ExecuteAsync(input, new ExecutionOptions(host.Actor), Ct);
+            Assert.NotEmpty(page.Items);
+            walked.AddRange(page.Items.Select(i => i.Id));
+            input = input with { Cursor = page.Next };
+        }
+        while (input.Cursor is not null);
+        return walked;
+    }
+
+    [Fact]
+    public async Task Drafts_of_other_changesets_are_not_loaded_and_do_not_end_a_page()
+    {
+        await using var host = await Hosts.StartAsync();
+        var changeset = await Cs.CreateAsync(host);
+        for (var i = 0; i < 4; i++)
+        {
+            var id = await Entries.CreateAndPublishAsync(host, Entries.Author($"A{i}", "small"));
+            (await Cs.PatchAsync(host, id, changeset, new JsonObject { ["bio"] = new string('a', 1_500_000) }, "en")).Expect(System.Net.HttpStatusCode.OK);
+        }
+        var input = new FindEntries { Type = ["author"], Select = "name", Limit = 100 };
+        var (page, seen) = await SeenAsync(host, input);
+        Assert.Equal(4, page.Items.Count);
+        Assert.Null(page.Next);
+        Assert.Equal(new DraftsOf(null), seen.Drafts);
+
+        var asked = input with { Changeset = Guid.Parse(changeset) };
+        (page, seen) = await SeenAsync(host, asked);
+        Assert.InRange(page.Items.Count, 1, 2);
+        Assert.Equal(new DraftsOf(asked.Changeset), seen.Drafts);
+        Assert.Equal(4, (await WalkAsync(host, asked)).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task A_page_ends_before_the_entry_whose_shared_components_do_not_fit()
+    {
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author));
+        for (var i = 0; i < 5; i++)
+        {
+            var hero = await Entries.CreateAndPublishAsync(host, new JsonObject
+            {
+                ["type"] = "hero", ["locale"] = "en",
+                ["fields"] = new JsonObject { ["headline"] = $"H{i}", ["raw"] = new JsonObject { ["t"] = new string('a', 1_500_000) } },
+            });
+            await Entries.CreateAsync(host, Entries.Article($"p{i}", $"P{i}", author, parent: root,
+                extra: new JsonObject { ["sections"] = new JsonArray(new JsonObject { ["type"] = "hero", ["ref"] = hero }) }));
+        }
+        foreach (var select in new[] { "heading", "sections" })
+        {
+            var input = new FindEntries { Type = ["article"], Select = select, Limit = 100 };
+            var (page, seen) = await SeenAsync(host, input);
+            // The root has no component, and entries made in the same instant come in the order of their ids.
+            Assert.Equal(2, page.Items.Count(i => i.Id.ToString() != root));
+            Assert.NotNull(page.Next);
+            Assert.Equal(2, seen.Whole.Count);
+            var expected = (await host.Executor.ExecuteAsync(input with { Select = null }, new ExecutionOptions(host.Actor), Ct)).Items.Select(i => i.Id);
+            Assert.Equal(expected, await WalkAsync(host, input));
+        }
+        var first = await host.Executor.ExecuteAsync(new FindEntries { Type = ["article"], Select = "*", Limit = 100 }, new ExecutionOptions(host.Actor), Ct);
+        await AssertFieldsEqualEntriesGetAsync(host, new FindEntries { Select = "*" }, first.Items, host.Actor);
     }
 
     private static async Task<long> CountRoundTripsAsync(AroniaTestHost host, Func<Task> action)
