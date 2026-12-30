@@ -1,9 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Cli.Content;
-using Aronia.Cli.Host;
 using Aronia.Cli.Manifest;
-using Aronia.Cli.Output;
 using Aronia.Cli.Plans;
 
 namespace Aronia.Cli.Tests;
@@ -67,7 +65,7 @@ public sealed class PlanValuesTests
     private const string EntryId = "11111111-1111-1111-1111-111111111111";
     private const string AssetId = "22222222-2222-2222-2222-222222222222";
 
-    private static PlanValueMapper Mapper(string folder = "/plan", string? homeId = null, Aronia.Cli.Host.Connection? connection = null)
+    private static PlanValueMapper Mapper(string folder = "/plan", string? homeId = null)
     {
         var references = new PlanImages.References(
             new Dictionary<string, IReadOnlyList<JsonObject>>(), new Dictionary<JsonObject, IReadOnlyList<string>>(),
@@ -81,26 +79,10 @@ public sealed class PlanValuesTests
                 _ => key,
             },
             homeId is null ? new Dictionary<string, string> { [AssetId] = "asset:dot" } : new Dictionary<string, string> { [homeId] = "home", [AssetId] = "asset:dot" },
-            Connection: connection!, new HashSet<string>()));
+            Connection: null!, new HashSet<string>()));
     }
 
     private static ManifestField Field(string key) => PlanRules.Current(Schema.Types[0].Fields, key)!;
-
-    private static Connection StubConnection(string folder, out CliOutput output)
-    {
-        var context = new CliContext
-        {
-            Out = TextWriter.Null,
-            Error = TextWriter.Null,
-            IsTerminal = false,
-            WorkingDirectory = folder,
-            GetEnvironmentVariable = name => name == "ARONIA_CONFIG_DIR" ? Path.Combine(folder, ".config") : null,
-        };
-        output = new CliOutput(context, OutputFormat.Json);
-        var connection = Connection.Open(context, output, "http://localhost:5999");
-        connection.Client.Token = "test";
-        return connection;
-    }
 
     /// <summary>What the export writes for a plan's value when the host has <paramref name="stored"/>.</summary>
     private static JsonNode? Exported(string stored, string before, ManifestField field) =>
@@ -201,6 +183,9 @@ public sealed class PlanValuesTests
     [InlineData("""{ "kind": "external", "href": "#top" }""", """{ "kind": "external", "href": "#top" }""", true)]
     [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""",
         """{ "kind": "external", "href": "javascript:alert(1)" }""", false)]
+    [InlineData("""{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111" }""",
+        """{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111", "anchor": null, "query": null }""", true)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "kind": "external", "href": "https://example.com/a", "anchor": null }""", false)]
     public void A_link_field_plan_value_stays_only_where_apply_takes_it(string stored, string before, bool stays)
     {
         var written = Exported(stored, before, Field("link"));
@@ -226,6 +211,38 @@ public sealed class PlanValuesTests
         var written = Mapper(homeId: EntryId).MapField(JsonNode.Parse(stored), JsonNode.Parse(before), beforePresent: true, Field("links"), "/steps/0");
 
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(expected), written), written?.ToJsonString());
+    }
+
+    // Rich text takes no null in a link, though comparing ignores one elsewhere.
+    [Theory]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "title": null }""", false)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "newTab": null }""", false)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "locale": null }""", false)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a", "title": "A" }""", """{ "title": null }""", false)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a", "newTab": true }""", """{ "newTab": null }""", false)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "title": false }""", false)]
+    [InlineData("""{ "kind": "external", "href": "https://example.com/a" }""", """{ "newTab": false }""", true)]
+    [InlineData("""{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111" }""", """{ "title": null }""", false)]
+    [InlineData("""{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111" }""", """{ "anchor": null }""", false)]
+    [InlineData("""{ "kind": "internal", "ref": "11111111-1111-1111-1111-111111111111" }""", """{ "url": null }""", true)]
+    public void A_rich_text_link_with_a_null_or_wrong_value_stays_only_where_apply_takes_it(string stored, string change, bool stays)
+    {
+        var storedAttrs = JsonNode.Parse(stored)!.AsObject();
+        var planAttrs = storedAttrs.DeepClone().AsObject();
+        foreach (var (name, value) in JsonNode.Parse(change)!.AsObject())
+        {
+            planAttrs[name] = value?.DeepClone();
+        }
+        // Mark-only text beside the link makes the comparison copy the text it joins.
+        var plan = LinkDocument(planAttrs);
+        var joined = LinkDocument(planAttrs);
+        joined["content"]![0]!["content"]!.AsArray().Add(new JsonObject { ["type"] = "text", ["text"] = Mark });
+
+        foreach (var before in new[] { plan, joined })
+        {
+            var written = Mapper(homeId: "33333333-3333-3333-3333-333333333333").MapField(LinkDocument(storedAttrs), before, beforePresent: true, RichTextField(), "/steps/0");
+            Assert.True(JsonNode.DeepEquals(stays ? before : LinkDocument(storedAttrs), written), written?.ToJsonString());
+        }
     }
 
     private static JsonObject LinkText(JsonObject attrs) => new()
@@ -322,30 +339,6 @@ public sealed class PlanValuesTests
 
         Assert.True(JsonNode.DeepEquals(ComponentLinkDocument(new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/card" }, expectedAttrs),
             written), written?.ToJsonString());
-    }
-
-    [Fact]
-    public void Replacing_a_link_apply_refuses_warns_what_was_left_out()
-    {
-        var folder = Directory.CreateTempSubdirectory("aronia-plan-values-").FullName;
-        try
-        {
-            using var connection = StubConnection(folder, out var output);
-            var mapper = Mapper(folder, connection: connection);
-            var stored = LinkDocument(new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/a" });
-            var plan = LinkDocument(new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/a", ["locale"] = "nb" });
-
-            var written = mapper.MapField(stored, plan, beforePresent: true, RichTextField(), "/steps/0");
-
-            Assert.True(JsonNode.DeepEquals(stored, written), written?.ToJsonString());
-            var warning = Assert.Single(output.Warnings);
-            Assert.Contains("/steps/0", warning.ToString(), StringComparison.Ordinal);
-            Assert.Contains("locale", warning.ToString(), StringComparison.Ordinal);
-        }
-        finally
-        {
-            Directory.Delete(folder, recursive: true);
-        }
     }
 
     private static readonly string Mark = Stega.Encode("00000000-0000-0000-0000-000000000001:en:body");

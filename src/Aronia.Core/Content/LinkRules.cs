@@ -19,30 +19,18 @@ internal static class LinkRules
     public static readonly string[] RichTextInternalKeys = [.. RichTextInternalWriteKeys, "url"];
     public static readonly string[] RichTextExternalKeys = ["kind", "href", "title", "newTab"];
 
-    /// <summary>The keys a link of this kind may hold, the host's computed ones included.</summary>
-    public static IReadOnlyList<string> Keys(bool richText, string? kind) => (richText, kind) switch
+    /// <summary>
+    /// Whether a write leaves <paramref name="name"/> out of the link: what the host computes when it reads one, or a
+    /// rich-text link's false <c>newTab</c>.
+    /// </summary>
+    public static bool DroppedOnWrite(bool richText, string? kind, string name, JsonNode? value) => (richText, kind, name) switch
     {
-        (true, "external") => RichTextExternalKeys,
-        (true, "internal") => RichTextInternalKeys,
-        (false, "external") => FieldExternalKeys,
-        (false, "internal") => FieldInternalKeys,
-        _ => [],
-    };
-
-    /// <summary>Whether a link of this kind may hold <paramref name="name"/> when it is written or read.</summary>
-    public static bool Allows(bool richText, string? kind, string name) => Keys(richText, kind).Contains(name, StringComparer.Ordinal);
-
-    /// <summary>Keys the host computes when it reads a link and drops when it writes one.</summary>
-    public static bool Computed(bool richText, string? kind, string name) => (richText, kind, name) switch
-    {
-        (false, "external", "url") => true,
-        (false, "internal", "url" or "locale") => true,
-        (true, "internal", "url") => true,
+        (false, "external", "url") or (false, "internal", "url" or "locale") or (true, "internal", "url") => true,
+        (true, _, "newTab") => value is JsonValue flag && flag.GetValueKind() == JsonValueKind.False,
         _ => false,
     };
 
-    /// <summary>Whether a link property is left out by a write: a computed key, or a rich-text link's false <c>newTab</c>.</summary>
-    public static bool DroppedOnWrite(bool richText, string? kind, string name, JsonNode? value) =>
-        Computed(richText, kind, name)
-        || (richText && name == "newTab" && value is JsonValue flag && flag.GetValueKind() == JsonValueKind.False);
+    /// <summary>Whether a write refuses null for <paramref name="name"/>: only a link field's anchor and query may be null.</summary>
+    public static bool RefusesNull(bool richText, string? kind, string name) =>
+        richText || kind != "internal" || name is not ("anchor" or "query");
 }

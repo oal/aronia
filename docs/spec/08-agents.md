@@ -815,8 +815,8 @@ publish: true
   `$markdown` value, or by a step this export doesn't map names (a top-level value included), is never written: a mapped
   value that still says what the file says keeps the reference, and one that says something different is written inline
   with a warning. A refused text file in an unmapped step stays, warning once per file: links weren't counted. Values
-  are written as a write takes them: a link without the `url` the host computes or a field's internal `locale`,
-  warning when a refused key or href is replaced; a shared component as its `sys.ref` without its fields. A `json` field is written as stored, at every depth. A field at its default is left out of a step unless that entry and locale's
+  are written as a write takes them: a link without the `url` the host computes, a shared component as its `sys.ref`
+  (a `$key`) without the fields read with it. A `json` field is written as it is stored, at every depth. A field at its default is left out of a step unless that entry and locale's
   own steps set it; a new field of a non-localized kind goes on the create step, and a new localized field of a locale on that locale's step. Empty values inside a field are left out
   unless the plan set them (null, false, `""`, `[]`, a component's `sys: { ref: null }`); an object's keys keep the
   plan's order. A step that

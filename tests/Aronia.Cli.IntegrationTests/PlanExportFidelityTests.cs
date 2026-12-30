@@ -2885,7 +2885,7 @@ public sealed class PlanExportFidelityTests
     }
 
     [Fact]
-    public async Task A_link_apply_refuses_is_replaced_with_the_hosts_and_reported()
+    public async Task A_link_apply_refuses_is_replaced_with_the_hosts()
     {
         await using var host = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
         var (cli, folder) = await SessionAsync(host);
@@ -2904,16 +2904,13 @@ public sealed class PlanExportFidelityTests
             + "      slug: front\n      heading: Front\n      publishedOn: 2026-01-01\n"
             + "      links:\n        - fields: { label: One, target: { kind: external, href: \"https://example.com/a\", locale: nb } }\n"
             + "      content: { type: doc, attrs: { schemaVersion: 1 }, content: [ { type: component, attrs: { key: c1, componentType: hero, fields: { headline: Headline, callToAction: { kind: external, href: \"https://example.com/a\", locale: nb } } } } ] }\n"
-            + "      teaser: { type: doc, attrs: { schemaVersion: 1 }, content: [ { type: paragraph, content: [ { type: text, text: Link, marks: [ { type: link, attrs: { kind: external, href: \"https://example.com/a\", url: \"https://example.com/a\" } } ] } ] } ] }\n"));
+            + "      teaser: { type: doc, attrs: { schemaVersion: 1 }, content: [ { type: paragraph, content: [ { type: text, text: Link, marks: [ { type: link, attrs: { kind: external, href: \"https://example.com/a\", url: \"https://example.com/a\", title: null } } ] } ] } ] }\n"));
         var applied = await cli.RunAsync("apply", plan, "--dry-run");
         Assert.NotEqual(0, applied.Exit);
         Assert.Equal("fieldInvalid", (string?)applied.Problem["reason"]);
 
-        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+        (await cli.RunAsync("export", "--into", plan)).Ok();
 
-        var warnings = export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!).ToList() ?? [];
-        Assert.Contains(warnings, w => w.Contains("link", StringComparison.Ordinal) && w.Contains("locale", StringComparison.Ordinal));
-        Assert.Contains(warnings, w => w.Contains("link", StringComparison.Ordinal) && w.Contains("url", StringComparison.Ordinal));
         var yaml = await File.ReadAllTextAsync(plan, Ct);
         Assert.DoesNotContain("locale", yaml, StringComparison.Ordinal);
         Assert.DoesNotContain("url", yaml, StringComparison.Ordinal);

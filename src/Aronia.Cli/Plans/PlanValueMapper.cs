@@ -48,8 +48,6 @@ internal sealed class PlanValueMapper
         public HashSet<JsonNode> Defaults { get; } = new(ReferenceEqualityComparer.Instance);
         public HashSet<JsonNode> FieldObjects { get; } = new(ReferenceEqualityComparer.Instance);
         public HashSet<JsonNode> Json { get; } = new(ReferenceEqualityComparer.Instance);
-        public HashSet<JsonNode> RefusedLinks { get; } = new(ReferenceEqualityComparer.Instance);
-        public List<string> RefusedLinkParts { get; } = [];
 
         // Merging compares with the files as they are; the check after it needs them as they will be.
         public bool ReadPendingWrites { get; private set; }
@@ -63,8 +61,6 @@ internal sealed class PlanValueMapper
             Defaults.Clear();
             FieldObjects.Clear();
             Json.Clear();
-            RefusedLinks.Clear();
-            RefusedLinkParts.Clear();
             Locale = locale;
             ReadPendingWrites = readPendingWrites;
         }
@@ -164,7 +160,6 @@ internal sealed class PlanValueMapper
         var normalizedStored = Expand(state, stored, field, fromPlan: false, record: false);
         var richText = field?.Kind == "richText" && normalizedStored is JsonObject storedDoc && Text(storedDoc["type"]) == "doc";
         if (beforePresent && !richText && Equal(state, normalizedStored, expanded)) return before?.DeepClone();
-        WarnRefusedLinks(state, where);
         var mapped = richText ? MapRichTextField(state, (JsonObject)normalizedStored!, expanded, before, field!, where)
             : !beforePresent ? WriteMain(state, normalizedStored)
             : MapValue(state, normalizedStored, expanded);
@@ -422,20 +417,19 @@ internal sealed class PlanValueMapper
     {
         var kind = Text(link["kind"]);
         var result = new JsonObject();
-        var refused = false;
         foreach (var (name, value) in link)
         {
             if (LinkRules.DroppedOnWrite(richText, kind, name, value))
             {
                 continue;
             }
-            if (fromPlan && !LinkRules.Allows(richText, kind, name))
-            {
-                state.RefusedLinkParts.Add($"the property '{name}'");
-                refused = true;
-            }
             if (value is null)
             {
+                // Comparing ignores a null, so one the host refuses becomes a number, which no stored link has.
+                if (fromPlan && LinkRules.RefusesNull(richText, kind, name))
+                {
+                    result[name] = 0;
+                }
                 continue;
             }
             var expanded = name == "ref" && fromPlan && value is JsonObject referenceObject && Text(referenceObject["id"]) is not null
@@ -507,21 +501,7 @@ internal sealed class PlanValueMapper
                 result[name] = expanded;
             }
         }
-        if (fromPlan && kind == "external")
-        {
-            var href = link["href"] is JsonValue value && value.GetValueKind() == JsonValueKind.String ? Stega.Unmark(value.GetValue<string>()) : null;
-            if (href is null || string.IsNullOrWhiteSpace(href) || !Markdown.IsSafeHref(href) || (!richText && href.Contains('\0', StringComparison.Ordinal)))
-            {
-                state.RefusedLinkParts.Add(href is null ? "a missing href" : $"the href '{href}'");
-                refused = true;
-            }
-        }
-        var done = (JsonObject)Record(state, result, link, fromPlan, record);
-        if (refused)
-        {
-            state.RefusedLinks.Add(done);
-        }
-        return done;
+        return (JsonObject)Record(state, result, link, fromPlan, record);
     }
 
     private JsonObject NormalizeEnvelope(Call state, JsonObject item, List<ManifestField>? fields, bool fromPlan, bool record, bool component)
@@ -1032,8 +1012,6 @@ internal sealed class PlanValueMapper
 
     private bool Equal(Call state, JsonNode? stored, JsonNode? plan)
     {
-        if ((stored is not null && state.RefusedLinks.Contains(stored)) || (plan is not null && state.RefusedLinks.Contains(plan)))
-            return false;
         if ((stored is not null && state.Json.Contains(stored)) || (plan is not null && state.Json.Contains(plan)))
             return JsonNode.DeepEquals(stored, plan);
         if (stored is null || plan is null)
@@ -1177,16 +1155,6 @@ internal sealed class PlanValueMapper
                 value.Remove(name);
             }
         }
-    }
-
-    private void WarnRefusedLinks(Call state, string where)
-    {
-        if (_connection is null || state.RefusedLinkParts.Count == 0)
-        {
-            return;
-        }
-        var what = string.Join(" and ", state.RefusedLinkParts.Distinct(StringComparer.Ordinal));
-        _connection.Output.Warnings.Add($"The link at {where} has {what}, which apply refuses, so the export wrote the host's value.");
     }
 
     private JsonNode? MapRichTextField(Call state, JsonObject storedDoc, JsonNode? expanded, JsonNode? before, ManifestField field, string where)
