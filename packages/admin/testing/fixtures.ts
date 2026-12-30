@@ -1502,6 +1502,8 @@ export interface PeopleOptions {
   needsStepUp?: boolean;
   /** The host has no email sender: invitations and recovery links by email fail with emailUnavailable. */
   noEmail?: boolean;
+  /** The person may see everyone's connected apps too (tokens.manage). */
+  connections?: boolean;
 }
 
 const peopleOperations = [...operations, "users.list", "users.get", "users.invite", "users.recover", "users.setRoles", "users.disable", "users.enable", "users.delete", "users.revokeInvitation", "roles.list"];
@@ -1520,7 +1522,8 @@ export function peopleHost(options: PeopleOptions = {}): Handler {
     const url = new URL(call.path, "https://cms.example.com");
     const path = url.pathname;
     const dry = url.searchParams.get("dryRun") === "true";
-    if (path === `${BASE}/access`) return ok(accessOf({ operations: peopleOperations, permissions: ["content.read", "content.write", "users.manage", "roles.manage", "changesets.approve"] }));
+    if (path === `${BASE}/access`) return ok(accessOf({ operations: peopleOperations, permissions: ["content.read", "content.write", "users.manage", "roles.manage", "changesets.approve", ...(options.connections ? ["tokens.manage"] : [])] }));
+    if (path === `${BASE}/connections`) return ok(everyonesConnections());
     if (path === `${BASE}/roles`) return ok(roleList);
     if (path === `${BASE}/users` && call.method === "GET") {
       if (options.empty) return ok({ items: [], next: null });
@@ -1531,7 +1534,7 @@ export function peopleHost(options: PeopleOptions = {}): Handler {
     if (path.startsWith(`${BASE}/users/`) && call.method === "GET") {
       const id = decodeURIComponent(path.slice(`${BASE}/users/`.length));
       const found = peopleRows().find((p) => (p as { id: string }).id === id);
-      if (found) return ok(found);
+      return found ? ok(found) : problemOf(404, "not_found", "userNotFound", `There is no user '${id}'.`, "List the users.");
     }
     if (options.needsStepUp && path.startsWith(`${BASE}/users`) && call.method !== "GET" && !/\/(disable|invitation\/revoke)$/.test(path))
       return problemOf(403, "refused", "stepUpRequired", "Changing someone's access from a session needs a step-up.", "Confirm it's you, then try again.", { stepUp: "/auth/step-up?return=%2Fadmin%2Fpeople" });
@@ -1592,6 +1595,12 @@ export function connectionList(): Json {
     ],
     next: null,
   };
+}
+
+/** Everyone's: Ola's, and Claude for Kari. */
+function everyonesConnections(): Json {
+  const { items } = connectionList() as { items: { [key: string]: Json }[] };
+  return { items: [...items, { ...items[0], id: "c4", user: people.kari.id }], next: null };
 }
 
 export interface SettingsOptions {

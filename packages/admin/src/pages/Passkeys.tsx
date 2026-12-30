@@ -1,13 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp } from "../app.js";
 import { describeProblem, type ProblemView } from "../api.js";
+import { BarAction, DocumentPage, EmptyDocument, Read } from "../components/DocumentPage.js";
 import { Icon } from "../components/icons.js";
-import { Loading, ProblemNotice } from "../components/Problem.js";
-import { Badge, Button, ConfirmDialog, EmptyState, Notice, TextInputField } from "../components/ui.js";
-import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
+import { ProblemNotice } from "../components/Problem.js";
+import { Badge, Button, ConfirmDialog, Notice, TextInputField } from "../components/ui.js";
+import { useI18n } from "../i18n/i18n.js";
 import { signInUrl } from "../session.js";
 import { ceremonyMessage, createPasskey, passkeysSupported } from "../webauthn.js";
 
@@ -25,9 +27,10 @@ export function Passkeys() {
   const { t } = i18n;
   const { api, navigate: go } = useApp();
   const client = useQueryClient();
-  useDocumentTitle(t("settings.tab.passkeys"));
   const list = useQuery({ queryKey: ["passkeys"], queryFn: () => api.call("passkeys.list") });
   const [name, setName] = useState("");
+  const [adding, setAdding] = useState(false);
+  // In the dialog while a passkey is added, else on the page.
   const [problem, setProblem] = useState<ProblemView | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [confirmingLast, setConfirmingLast] = useState<string | null>(null);
@@ -54,6 +57,7 @@ export function Passkeys() {
       return api.call("passkeys.register", { credential, ...(name.trim() ? { name: name.trim() } : {}) });
     },
     onSuccess: async (added) => {
+      setAdding(false);
       setProblem(null);
       setName("");
       setStatus(added.name ? t("passkeys.added", { name: added.name }) : t("passkeys.addedUnnamed"));
@@ -79,33 +83,46 @@ export function Passkeys() {
   });
 
   const supported = passkeysSupported();
+  const closeAdding = () => {
+    setAdding(false);
+    setProblem(null);
+    setStatus(null);
+  };
   return (
-    <section className="settings-section-stack" aria-labelledby="passkeys-heading">
-      <div className="section-head">
-        <h2 id="passkeys-heading" className="section-title">
-          {t("settings.tab.passkeys")}
-        </h2>
-        <p className="section-text">{t("passkeys.intro")}</p>
-      </div>
-      {status ? (
-        <Notice tone="success" role="status">
-          <p>{status}</p>
+    <DocumentPage
+      title={t("settings.tab.passkeys")}
+      trail={[{ label: t("nav.settings"), to: "/settings" }]}
+      lede={t("passkeys.intro")}
+      action={
+        supported ? (
+          <BarAction
+            icon="plus"
+            label={t("passkeys.add.button")}
+            short={t("passkeys.add.short")}
+            onPress={() => {
+              setProblem(null);
+              setStatus(null);
+              setAdding(true);
+            }}
+            testId="passkey-add"
+          />
+        ) : null
+      }
+      said={adding ? null : status}
+    >
+      {problem && !adding ? <ProblemNotice problem={problem} /> : null}
+      {supported ? null : (
+        <Notice tone="warning">
+          <p>{t("passkeys.unsupported")}</p>
         </Notice>
-      ) : null}
-      {problem ? <ProblemNotice problem={problem} /> : null}
-      {list.isPending ? (
-        <Loading label={t("common.loading")} />
-      ) : list.isError ? (
-        <ProblemNotice error={list.error} />
-      ) : (
-        <>
-          {list.data.items.length === 0 ? (
-            <div className="card">
-              <EmptyState icon="key" title={t("passkeys.none")} />
-            </div>
+      )}
+      <Read query={list}>
+        {(data) =>
+          data.items.length === 0 ? (
+            <EmptyDocument icon="key" title={t("passkeys.none")} />
           ) : (
             <ul className="cards">
-              {list.data.items.map((p) => {
+              {data.items.map((p) => {
                 const label = p.name ?? t("passkeys.unnamed");
                 return (
                   <li key={p.id} className="card passkey">
@@ -125,7 +142,7 @@ export function Passkeys() {
                           size="sm"
                           isDisabled={remove.isPending}
                           onPress={() => {
-                            if (isLastSignInMethod(list.data)) setConfirmingLast(p.id);
+                            if (isLastSignInMethod(data)) setConfirmingLast(p.id);
                             else setConfirming(p);
                           }}
                         >
@@ -150,30 +167,42 @@ export function Passkeys() {
                 );
               })}
             </ul>
-          )}
-          <form
-            className="card add-passkey"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setProblem(null);
-              add.mutate();
-            }}
-          >
-            <h3 className="section-subtitle">{t("passkeys.add.title")}</h3>
-            {supported ? null : (
-              <Notice tone="warning">
-                <p>{t("passkeys.unsupported")}</p>
-              </Notice>
-            )}
-            <div className="add-passkey-row">
-              <TextInputField label={t("passkeys.add.name")} value={name} onChange={setName} maxLength={100} placeholder={t("passkeys.add.placeholder")} />
-              <Button type="submit" variant="primary" isDisabled={add.isPending || !supported}>
-                {add.isPending ? t("passkeys.adding") : t("passkeys.add.button")}
-              </Button>
-            </div>
-          </form>
-        </>
-      )}
+          )
+        }
+      </Read>
+      <ModalOverlay className="modal-overlay" isOpen={adding} onOpenChange={(open) => (open ? undefined : closeAdding())} isDismissable={!add.isPending}>
+        <Modal className="modal">
+          <Dialog className="dialog" data-testid="passkey-dialog">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setProblem(null);
+                add.mutate();
+              }}
+            >
+              <Heading slot="title" className="dialog-title">
+                {t("passkeys.add.title")}
+              </Heading>
+              <div className="dialog-body">
+                <p>{t("passkeys.add.text")}</p>
+                <TextInputField label={t("passkeys.add.name")} value={name} onChange={setName} maxLength={100} placeholder={t("passkeys.add.placeholder")} />
+                <p role="status" className="muted">
+                  {status ?? ""}
+                </p>
+                {problem ? <ProblemNotice problem={problem} /> : null}
+              </div>
+              <div className="dialog-actions">
+                <Button onPress={closeAdding} isDisabled={add.isPending}>
+                  {t("common.cancel")}
+                </Button>
+                <Button type="submit" variant="primary" isDisabled={add.isPending} data-testid="passkey-add-confirm">
+                  {add.isPending ? t("passkeys.adding") : t("passkeys.add.button")}
+                </Button>
+              </div>
+            </form>
+          </Dialog>
+        </Modal>
+      </ModalOverlay>
       <ConfirmDialog
         isOpen={confirming !== null}
         onOpenChange={(open) => (open ? null : setConfirming(null))}
@@ -186,6 +215,6 @@ export function Passkeys() {
         <p>{t("passkeys.confirm.text")}</p>
         <p>{t(confirming?.current === true ? "passkeys.confirm.here" : "passkeys.confirm.elsewhere")}</p>
       </ConfirmDialog>
-    </section>
+    </DocumentPage>
   );
 }

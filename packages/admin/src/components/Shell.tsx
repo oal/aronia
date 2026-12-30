@@ -79,7 +79,7 @@ export function Frame({ children }: { children: ReactNode }) {
   const section = sectionOf(pathname);
   const trail: readonly Crumb[] = crumbs ?? (section ? [{ label: t(section.label) }] : []);
   // A page outside the sections' paths (an entry's editor) belongs to the section its first breadcrumb names.
-  const owner = section ? null : (crumbs?.[0]?.to ?? null);
+  const owner = section ? null : (SECTIONS.find((s) => s.to === crumbs?.[0]?.to)?.to ?? null);
   // Where edits go is the frame's colour: neutral for the shared draft, the changeset's teal, and attention once that
   // changeset no longer takes edits (its alert over the bar says so).
   const layer = changeset === null ? "shared" : writable ? "changeset" : "closed";

@@ -1,11 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { expect, userEvent, within } from "storybook/test";
 import { useAccess } from "../app.js";
 import { peopleHost, peopleRows } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
-import { AccessDialog, HandedLink, InviteDialog, LinkDialog, PeoplePage, RolesDialog, type Action } from "./People.js";
+import { Frame } from "../components/Shell.js";
+import { Connections } from "./Connections.js";
+import { PeopleList, PeopleSection, PersonPage } from "./People.js";
+import { AccessDialog, HandedLink, InviteDialog, LinkDialog, RolesDialog, type Action } from "./PeopleDialogs.js";
 
 type User = AuthoringResult<"users.list">["items"][number];
 type Role = AuthoringResult<"roles.list">["items"][number];
@@ -18,24 +21,26 @@ const roles: Role[] = [
   { name: "author", permissions: ["content.read", "content.write"], source: "builtIn" },
 ] as unknown as Role[];
 
-function Page() {
+function Page({ path = "/people", children = <PeopleList search={{}} /> }: { path?: string; children?: ReactNode }) {
   return (
-    <StoryRouter path="/people">
-      <PeoplePage />
+    <StoryRouter path={path} outlet={children}>
+      <Frame>
+        <PeopleSection />
+      </Frame>
     </StoryRouter>
   );
 }
 
 /**
  * People (for those with users.manage): each person with their state, roles and where each comes from, how they sign
- * in, and their last sign-in (or until when an invitation is open); Invite… (by email or as a link to share); and a row's
- * menu with Set roles…, Recovery link…, Send the invitation again…, Revoke the invitation…, Disable…, Enable… and
- * Delete…. Every rule stays the core's.
+ * in, and their last sign-in (or until when an invitation is open), with the search and the state in the panel and Invite…
+ * in the bar (by email or as a link to share). A name opens that person's page, with Set roles… in the bar and what else may
+ * be done about them. Every rule stays the core's.
  */
 const meta = {
   title: "People/People",
   component: Page,
-  parameters: { fakeHost: peopleHost() },
+  parameters: { layout: "fullscreen", fakeHost: peopleHost() },
 } satisfies Meta<typeof Page>;
 
 export default meta;
@@ -49,6 +54,24 @@ export const Empty: Story = { parameters: { fakeHost: peopleHost({ empty: true }
 
 /** On a phone: each person as a card. */
 export const Phone: Story = { globals: { viewport: { value: "mobile2", isRotated: false } } };
+
+/** One person: the roles, how they sign in, and what may be done about their access. */
+export const Person: Story = { render: () => <Page path="/people/nora@example.com"><PersonPage id="nora@example.com" /></Page> };
+
+/** Someone invited: until when the invitation is open, and sending or revoking it. */
+export const PersonInvited: Story = { render: () => <Page path="/people/ingrid.berg@example.com"><PersonPage id="ingrid.berg@example.com" /></Page> };
+
+/** Someone disabled: Enable… is what the bar offers. */
+export const PersonDisabled: Story = { render: () => <Page path="/people/per.hansen@example.com"><PersonPage id="per.hansen@example.com" /></Page> };
+
+/** Nobody here has that id. */
+export const PersonMissing: Story = { render: () => <Page path="/people/nobody@example.com"><PersonPage id="nobody@example.com" /></Page> };
+
+/** The apps that act for everyone, for those with tokens.manage. */
+export const ConnectedApps: Story = {
+  parameters: { fakeHost: peopleHost({ connections: true }) },
+  render: () => <Page path="/people/connections"><Connections everyone /></Page>,
+};
 
 type Which = "invite" | "roles" | "disable" | "delete" | "enable" | "recover" | "resend";
 

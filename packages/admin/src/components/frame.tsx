@@ -6,10 +6,13 @@ import { createPortal } from "react-dom";
 import type { PanelTab } from "../model/panel.js";
 import type { SectionPath } from "./sections.js";
 
-/** A step of the bar's address: a section to go back to, or (the last) the page itself. */
+/** The pages a step or a tab leads to: a section, or a section's own page. */
+export type PagePath = SectionPath | "/people/connections" | "/settings/passkeys" | "/settings/connections" | "/settings/sites";
+
+/** A step of the bar's address: a page to go back to, or (the last) the page itself. */
 export interface Crumb {
   label: string;
-  to?: SectionPath | undefined;
+  to?: PagePath | undefined;
 }
 
 /** The bar's places for a page: its modes after the address, its save state beside where edits go, and its main action at the end. */

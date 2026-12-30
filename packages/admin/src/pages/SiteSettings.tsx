@@ -2,8 +2,9 @@
 // in this environment and where the admin previews it (sites.list's `preview`, per locale with a host per locale). Read only: origins, aliases and indexing come from the host's configuration per environment, never
 // from the database (docs/adr/0029-site-host-names-in-configuration.md), so the page says where to change them.
 import { useSite } from "../app.js";
+import { DocumentPage, DocumentPart } from "../components/DocumentPage.js";
 import { Badge, Notice } from "../components/ui.js";
-import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
+import { useI18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
 import { previewTemplateOf, siteLabel } from "../model/site.js";
 
@@ -19,12 +20,8 @@ export function SiteSettings() {
   const i18n = useI18n();
   const { t, lang } = i18n;
   const { sites } = useSite();
-  useDocumentTitle(t("settings.tab.sites"));
   return (
-    <>
-      <Notice tone="info">
-        <p>{t("settings.sites.fromConfiguration")}</p>
-      </Notice>
+    <DocumentPage title={t("settings.tab.sites")} trail={[{ label: t("nav.settings"), to: "/settings" }]} lede={t("settings.sites.fromConfiguration")}>
       {sites.map((site) => {
         const strategy = STRATEGIES[site.urlStrategy];
         // Each locale on its own host: its origin and aliases are its own (Aronia:Sites:{site}:Locales:{locale}).
@@ -32,12 +29,8 @@ export function SiteSettings() {
         const missing = perLocale ? site.locales.filter((locale) => site.origins?.[locale] === undefined) : [];
         // Where the admin can't preview it (a locale of it, with a host per locale).
         const noPreview = (perLocale ? site.locales : [null]).filter((locale) => previewTemplateOf(site, locale) === null);
-        const headingId = `site-${site.id}-heading`;
         return (
-          <section key={site.id} className="card settings-section" aria-labelledby={headingId}>
-            <h2 id={headingId} className="section-title">
-              {siteLabel(site, lang)}
-            </h2>
+          <DocumentPart key={site.id} id={`site-${site.id}-heading`} title={siteLabel(site, lang)}>
             <dl className="facts">
               <div>
                 <dt>{t("settings.sites.id")}</dt>
@@ -145,10 +138,10 @@ export function SiteSettings() {
               </Notice>
             ) : null}
             <p className="section-text muted">{t("settings.sites.keys", { prefix: `Aronia:Sites:${site.id}` })}</p>
-          </section>
+          </DocumentPart>
         );
       })}
-    </>
+    </DocumentPage>
   );
 }
 

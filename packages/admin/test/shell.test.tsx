@@ -158,13 +158,13 @@ describe("the UI language", () => {
     const group = await screen.findByRole("radiogroup", { name: "Language" });
     await waitFor(() => expect((within(group).getByRole("radio", { name: /Browser default/ }) as HTMLInputElement).checked).toBe(true));
     fireEvent.click(within(group).getByRole("radio", { name: /Norsk bokmål/ }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Innstillinger" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "Generelt" })).toBeTruthy();
     expect(fake.calls.find((c) => pathOf(c) === `${BASE}/users/me/preferences`)).toMatchObject({ method: "PUT", body: { language: "nb" } });
     expect(await screen.findByText("Lagret")).toBeTruthy();
     expect(document.documentElement.lang).toBe("nb");
 
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Språk" })).getByRole("radio", { name: /Nettleserens språk/ }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "General" })).toBeTruthy();
     expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/users/me/preferences`).at(-1)?.body).toEqual({ language: null });
   });
 

@@ -94,7 +94,7 @@ const shots = {
   people: {
     scene: "people",
     alt: "People: everyone who can sign in, with their state, roles, how they sign in and when they last did.",
-    pins: { invite: "button:has-text('Invite')", roles: "main table th:has-text('Roles')", actions: '[aria-label="Actions for Nora Berg"]' },
+    pins: { invite: "button:has-text('Invite')", roles: "main table th:has-text('Roles')", actions: '[data-testid="people-list"] a:has-text("Nora Berg")' },
   },
   statistics: {
     scene: "statistics",

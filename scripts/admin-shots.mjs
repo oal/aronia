@@ -451,7 +451,7 @@ export async function tour({ browser, host, storageState, out, review, open }) {
     changesets: { en: "Autumn newsletter", nb: "Autumn newsletter" },
     filters: { en: "Team page update", nb: "Team page update" },
     settings: { en: "Browser default", nb: "Nettleserens språk" },
-    passkeys: { en: "Add a passkey", nb: "Legg til en passnøkkel" },
+    passkeys: { en: "Add a passkey", nb: "Legg til passnøkkel" },
     tree: { en: "Page tree", nb: "Sidetre" },
     treecs: { en: "Holiday opening hours", nb: "Holiday opening hours" },
     typelist: { en: "Planning a spring garden", nb: "Planning a spring garden" },
@@ -499,7 +499,7 @@ export async function tour({ browser, host, storageState, out, review, open }) {
         // Pick Norwegian explicitly: the page switches at once and saves it (users.setPreferences).
         await page.getByText("Norsk bokmål", { exact: true }).click();
         lang = "nb";
-        await page.getByRole("heading", { level: 1, name: "Innstillinger" }).waitFor({ timeout: 15_000 });
+        await page.getByRole("heading", { level: 1, name: "Generelt" }).waitFor({ timeout: 15_000 });
         await page.getByText("Lagret").waitFor({ timeout: 15_000 });
         if ((await page.evaluate(() => document.documentElement.lang)) !== "nb") fail("<html lang> isn't nb after choosing Norwegian");
         ok("choosing Norsk bokmål in Settings switched the page at once and saved it");
@@ -625,7 +625,7 @@ export async function sectionsTour({ browser, host, storageState, out, dev, open
     { name: "picker", path: `/admin/entries/${article}?locale=en&mode=edit`, picker: { en: "Choose from the library…", nb: "Velg fra biblioteket …" } },
     { name: "people", path: "/admin/people", ready: { en: "People", nb: "Personer" } },
     { name: "people-invite", path: "/admin/people", button: { en: "Invite…", nb: "Inviter …" }, dialog: true },
-    { name: "connections", path: "/admin/settings/connections", ready: { en: "Connections", nb: "Tilkoblinger" }, level: 2 },
+    { name: "connections", path: "/admin/settings/connections", ready: { en: "Connections", nb: "Tilkoblinger" } },
   ];
   const variants = [
     { lang: "en", theme: "light", device: "desktop", names: shots.map((s) => s.name) },
@@ -5159,6 +5159,14 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   const user = (id) => asDev("GET", `users/${encodeURIComponent(id)}`);
   const homeId = (await asDev("GET", "entries?type=landingPage&site=main&limit=50")).items.find((i) => i.url === "/")?.id ?? fail("no front page");
 
+  // Someone's page, from the list (or back to it first).
+  const openPerson = async (page, id) => {
+    const row = page.getByTestId("people-list").locator(`tr[data-user="${id}"]`);
+    if ((await row.count()) === 0) await page.getByTestId("breadcrumbs").getByRole("link").first().click();
+    await row.getByRole("link").click();
+    await page.getByTestId("person-facts").waitFor({ timeout: 15_000 });
+  };
+
   // 1. People in English (light, desktop): Kari (an editor in configuration, signed in through the identity provider
   // as Claude's user) is listed with her configured role.
   const a = await open({ storageState, passkeys });
@@ -5204,7 +5212,8 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
       await shoot(a.page, "invite-resumed-en-light-desktop");
     },
   });
-  await a.page.getByTestId("people-done").filter({ hasText: "nora@example.com" }).waitFor({ timeout: 15_000 });
+  await a.page.getByTestId("document-said").filter({ hasText: "nora@example.com" }).waitFor({ timeout: 15_000 });
+  await shoot(a.page, "invited-en-light-desktop", { fullPage: true });
   const nora = await user("nora@example.com");
   if (nora.state !== "invited" || !nora.roles.some((r) => r.role === "editor" && r.source === "assigned") || nora.preferences?.language !== "nb") fail(`Nora isn't an invited editor with Norwegian: ${JSON.stringify(nora)}`);
   const noraMail = await mailTo(mailDir, "nora@example.com");
@@ -5212,9 +5221,10 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   ok("Nora is invited as an editor in Norwegian, after Ola confirmed it's her and finished the form she came back to: her email is in Norwegian");
 
   // 3. Kari's roles: configuration's editor read-only beside the roles stored here; Author added.
-  const kariActions = kariRow.getByRole("button", { name: /^Actions for (Kari Nordmann|kari@example\.com)$/ });
-  await kariActions.click();
-  await a.page.getByRole("menuitem", { name: "Set roles…" }).click();
+  await openPerson(a.page, "kari@example.com");
+  await check(a.page, a.errors, "A person's page (en, light, desktop)", { strict: true });
+  await shoot(a.page, "person-en-light-desktop", { fullPage: true });
+  await a.page.getByTestId("person-roles").click();
   const roles = a.page.getByTestId("roles-dialog");
   await roles.getByTestId("roles-fixed").filter({ hasText: "Editor (from configuration)" }).waitFor({ timeout: 10_000 });
   await roles.locator('.role-choice[data-role="editor"] [data-testid="role-held"]').waitFor({ timeout: 10_000 });
@@ -5229,14 +5239,14 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
       if (!(await dialog.locator('.role-choice[data-role="author"] input[type="checkbox"]').isChecked())) fail("Kari's roles didn't come back as they were chosen");
     },
   });
-  await a.page.getByTestId("people-done").filter({ hasText: /Roles saved for/ }).waitFor({ timeout: 15_000 });
+  await a.page.getByTestId("document-said").filter({ hasText: /Roles saved for/ }).waitFor({ timeout: 15_000 });
   const kari = await user("kari@example.com");
   if (!kari.roles.some((r) => r.role === "author" && r.source === "assigned") || !kari.roles.some((r) => r.role === "editor" && r.source === "configuration")) fail(`Kari's roles: ${JSON.stringify(kari.roles)}`);
   ok("Kari's roles: Author stored here, her editor role from configuration kept and shown read-only");
 
   // 4. Ola can't take roles.manage away from herself: the core refuses, the dialog shows it.
-  await list.locator('tr[data-user="ola@example.com"]').getByRole("button", { name: "Actions for Ola Nordmann" }).click();
-  await a.page.getByRole("menuitem", { name: "Set roles…" }).click();
+  await openPerson(a.page, "ola@example.com");
+  await a.page.getByTestId("person-roles").click();
   await roles.locator('.role-choice[data-role="admin"] .checkbox').click();
   await roles.getByTestId("roles-save").click();
   await roles.getByText("You can't do that to yourself").waitFor({ timeout: 15_000 }).catch(async () => fail(`removing Ola's own administrator role wasn't refused: ${await roles.innerText()}`));
@@ -5249,16 +5259,15 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   ok("taking her own role management away is refused by the core, and the dialog says so");
 
   // 5. Disable Kari after the dry run's count of what it revokes; enable her again.
-  await kariActions.click();
-  await a.page.getByRole("menuitem", { name: "Disable…" }).click();
+  await openPerson(a.page, "kari@example.com");
+  await a.page.getByTestId("person-disable").click();
   const disable = a.page.getByTestId("disable-dialog");
   await disable.getByTestId("disable-revokes").waitFor({ timeout: 15_000 });
   await check(a.page, a.errors, "Disable confirmation", { strict: true });
   await shoot(a.page, "disable-confirm-en-light-desktop");
   await disable.getByTestId("disable-confirm").click();
   await until("Kari isn't disabled", async () => (await user("kari@example.com")).state === "disabled");
-  await kariActions.click();
-  await a.page.getByRole("menuitem", { name: "Enable…" }).click();
+  await a.page.getByTestId("person-enable").click();
   await stepUpLapses();
   await finishInPeople(a.page, "enable-dialog", "enable-confirm", {
     asked: true,
@@ -5271,8 +5280,10 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
     },
   });
   await until("Kari is still disabled", async () => (await user("kari@example.com")).state !== "disabled");
+  await a.page.getByTestId("breadcrumbs").getByRole("link", { name: "People" }).click();
   await a.page.getByTestId("people-search").fill("nora");
   await until("searching for nora doesn't narrow the list", async () => (await list.locator("tbody tr").count()) === 1);
+  if (!a.page.url().endsWith("/admin/people?q=nora")) fail(`the search isn't in the address: ${a.page.url()}`);
   ok("Kari disabled at once after the dry run said what it revokes, then enabled after a step-up; the search narrows the list");
   await a.context.close();
 
@@ -5285,8 +5296,10 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   await shoot(nbDark.page, "people-nb-dark-desktop", { fullPage: true });
   // Nora's roles changed in Norwegian, through the step-up page and back, and then cancelled: nothing was saved.
   await stepUpLapses();
-  await nbDark.page.locator('tr[data-user="nora@example.com"]').getByTestId("user-actions").click();
-  await nbDark.page.getByRole("menuitem", { name: "Velg roller …" }).click();
+  await openPerson(nbDark.page, "nora@example.com");
+  await check(nbDark.page, nbDark.errors, "A person's page (nb, dark)", { strict: true });
+  await shoot(nbDark.page, "person-nb-dark-desktop", { fullPage: true });
+  await nbDark.page.getByRole("button", { name: "Velg roller …" }).click();
   const nbRoles = nbDark.page.getByTestId("roles-dialog");
   await nbRoles.locator('.role-choice[data-role="author"] .checkbox').click();
   await nbRoles.getByTestId("roles-save").click();
@@ -5440,7 +5453,8 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   await k.page.waitForURL(/\/admin\/people/, { timeout: 15_000 });
   await k.page.getByTestId("people-list").waitFor({ timeout: 15_000 });
   await until("focus didn't go to People's heading", async () => (await k.page.evaluate(() => document.activeElement?.tagName)) === "H1");
-  for (let i = 0; i < 10 && !(await k.page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "people-invite")); i++) await k.page.keyboard.press("Tab");
+  // Past the list, to the bar at the page's end.
+  for (let i = 0; i < 40 && !(await k.page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "people-invite")); i++) await k.page.keyboard.press("Tab");
   if (!(await k.page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "people-invite"))) fail("Tab from People's heading doesn't reach Invite…");
   await shoot(k.page, "keyboard-focus-people-en-light-desktop");
   await k.page.keyboard.press("Enter");
@@ -5503,6 +5517,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
     await visit(`/admin/entries/${article}?locale=en&mode=edit`, formReady, "editor");
     await visit("/admin/content", (p) => stageTree(p).locator('[role="row"]').first().waitFor({ timeout: 15_000 }), "tree");
     await visit("/admin/people", (p) => p.getByTestId("people-list").waitFor({ timeout: 15_000 }), "people");
+    await visit("/admin/people/kari%40example.com", (p) => p.getByTestId("person-facts").waitFor({ timeout: 15_000 }), "person");
     await visit(`/admin/changesets/${talk}`, (p) => p.getByTestId("review-open-panel").waitFor({ timeout: 15_000 }), "changeset");
     await r.context.close();
     ok(`the editor, the tree, People and a changeset page reflow at ${label} px without sideways scrolling`);
@@ -6042,7 +6057,7 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir,
       await dialog.getByTestId("grant-item").filter({ hasText: `under ${section.title}` }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the limited grant didn't come back: ${await dialog.innerText()}`));
     },
   });
-  await a.page.getByTestId("people-done").filter({ hasText: email }).waitFor({ timeout: 15_000 });
+  await a.page.getByTestId("document-said").filter({ hasText: email }).waitFor({ timeout: 15_000 });
   const liv = await asDev("GET", `users/${encodeURIComponent(email)}`);
   const held = liv.roles.find((r) => r.role === "author");
   if (!held || held.limits?.subtree !== section.id || held.limits?.site !== site || liv.roles.length !== 1) fail(`Liv's roles: ${JSON.stringify(liv.roles)}`);

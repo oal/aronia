@@ -1,12 +1,15 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { settingsHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
-import { GeneralSettings, SettingsLayout } from "./Settings.js";
+import { Frame } from "../components/Shell.js";
+import { GeneralSettings, SettingsSection } from "./Settings.js";
 
 function General() {
   return (
     <StoryRouter path="/settings" outlet={<GeneralSettings />}>
-      <SettingsLayout />
+      <Frame>
+        <SettingsSection />
+      </Frame>
     </StoryRouter>
   );
 }
@@ -18,7 +21,7 @@ function General() {
 const meta = {
   title: "Settings/General",
   component: General,
-  parameters: { fakeHost: settingsHost() },
+  parameters: { layout: "fullscreen", fakeHost: settingsHost() },
 } satisfies Meta<typeof General>;
 
 export default meta;
