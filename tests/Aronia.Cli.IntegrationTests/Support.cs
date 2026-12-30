@@ -124,6 +124,9 @@ internal sealed class CliSession : IDisposable
     /// <summary>Whether the CLI runs as if a person were at a terminal: text output, and questions read from <see cref="Input"/>.</summary>
     public bool Interactive { get; set; }
 
+    /// <summary>How long a stdio MCP confirmation question waits in a run of this session.</summary>
+    public TimeSpan ConfirmationTimeout { get; set; } = TimeSpan.FromMinutes(10);
+
     /// <summary>Every request the CLI sent, as method and path with its query, marked when it is a dry run.</summary>
     public System.Collections.Concurrent.ConcurrentQueue<string> Requests { get; } = new();
 
@@ -167,14 +170,15 @@ internal sealed class CliSession : IDisposable
     }
 
     /// <summary>A context like a run's, for tests that call a command's parts directly.</summary>
-    public CliContext CreateContext(TextWriter stdout, TextWriter stderr) => new()
+    public CliContext CreateContext(TextWriter stdout, TextWriter stderr, TextReader? input = null, TimeSpan? confirmationTimeout = null) => new()
     {
         Out = stdout,
         Error = stderr,
         IsTerminal = Interactive,
         IsInteractive = Interactive,
-        In = new StringReader(Input),
+        In = input ?? new StringReader(Input),
         WorkingDirectory = WorkingDirectory,
+        ConfirmationTimeout = confirmationTimeout ?? ConfirmationTimeout,
         CreateHttpHandler = () => new RecordingHandler(WrapHandler is { } wrap ? wrap(_host.CreateHandler()) : _host.CreateHandler(), Requests),
         GetEnvironmentVariable = name => Variables.GetValueOrDefault(name),
         ProcessPath = ProcessPath,
