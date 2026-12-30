@@ -1,4 +1,5 @@
 name: CI
+run-name: ${{ github.event_name == 'schedule' && 'Nightly' || format('By hand, {0}', inputs.jobs || 'all jobs') }}
 
 # Nightly on main: every step of scripts/gate.sh --nightly, in jobs side by side (NIGHTLY_JOBS in scripts/gate-lib.mjs), but
 # those that hold something to a time (NOT_ON_ACTIONS). By hand on any branch: gh workflow run CI --ref <branch>
@@ -16,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -68,6 +69,7 @@ jobs:
           cache: pnpm
 
       - name: Gate
+        timeout-minutes: 160 # under the job's, so that a step that hangs fails and its logs are kept
         env:
           STEPS: ${{ matrix.steps }}
           # The runner has 4 CPUs and 16 GB.
@@ -88,5 +90,11 @@ jobs:
             artifacts/gate/
             !artifacts/gate/tools/
             artifacts/e2e-*/**/*.log
-            artifacts/e2e-admin/**/shots/
+            artifacts/e2e-*/**/shots/
+            artifacts/e2e-template*/**/*.json
+            !artifacts/**/node_modules/
+            !artifacts/**/nuget-packages/
+            artifacts/stress/**/*.log
+            artifacts/upgrade/*/*.log
+            artifacts/upgrade/*/summary.md
           if-no-files-found: ignore

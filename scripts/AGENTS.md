@@ -13,9 +13,9 @@
     choice, after the review. An implementer never renames a branch to `gate/…` to run a gate on it.
   - **When the batch fails:** find the branch it comes from. Fix it in the batch if it's small, else take that branch out. Then run the steps that
     failed (`--only a,b`), with those the fix can have changed; not everything again. A batch is ready to merge when each step of its gate has passed.
-  - **Nightly's steps** (`NIGHTLY_STEPS` in `scripts/gate-lib.mjs`: the starters, EF Core, AOT, packaging, the property suite on Postgres, the timing tests, the demonstration's
-    screenshots) run in a batch only when a path row names them, for a change to what they test. A failed nightly is fixed before the next batch merges.
-  - Nothing goes to `main` before its batch's gate. The last line names what a gate left out (`PASSED (left to nightly: …)`): say so in the pull request. A new E2E script,
+  - **Nightly's steps** (`NIGHTLY_STEPS` in `scripts/gate-lib.mjs`: the starters, EF Core, AOT, packaging, the property suite on Postgres, the demonstration's
+    screenshots, and the timing tests, which wait for a release) run in a batch only when a path row names them, for a change to what they test. A failed nightly is fixed before the next batch merges.
+  - Nothing goes to `main` before its batch's gate. The last line names what a gate left out, and what runs it (`PASSED (left to nightly: …; left to a release: …)`): say so in the pull request. A new E2E script,
     `src/` or `packages/` folder gets a row in `scripts/gate-lib.mjs`; a path no row knows runs everything but nightly's steps.
   - `scripts/gate.sh --nightly` runs every step, with longer property runs and the load, upgrade and crash scripts (not `large.sh`, `security.sh`,
     `sqlite.sh` or `rehearsal.sh`). A release needs `--all` and benchy.
@@ -26,13 +26,13 @@
     only, so a release's `--all` goes without it on purpose; `scripts/e2e-aot.sh` by hand runs it too.
   - **Never write a gate script or a lock of your own.** If someone stopped your gate, ask whoever coordinates before you start another. The queue is what keeps the worktrees of this clone from
     overloading the machine.
-  - **A test with a tight time bound is a timing test**: `[Trait("Timing", "true")]`, or `[timing]` first in a Vitest name. Nightly and `--all` run those one at a time, outside the suites, since a
+  - **A test with a tight time bound is a timing test**: `[Trait("Timing", "true")]`, or `[timing]` first in a Vitest name. A release's `--all` runs those one at a time, outside the suites, since a
     busy machine fails them for nothing. Prefer counting (statements, steps, allocations) to measuring time, and give a time that only stops a hang 15 seconds or more.
   - A test the gate calls flaky (it failed, then passed three times alone) gets an issue.
 - **Nightly runs on GitHub** (`.github/workflows/ci.yml`, 01:30 UTC on `main`), in jobs side by side: `scripts/gate.sh --nightly --only <steps>` for each of `NIGHTLY_JOBS` in
   `scripts/gate-lib.mjs`, where a new step gets its job. The timing tests and `stress-load` need a quiet machine of a known speed, so they stay out (`NOT_ON_ACTIONS`): a release's
-  `--all` runs the first, `--nightly` by hand both. Before a batch merges, look at the last run: `gh run list --workflow ci.yml --branch main --limit 1`. By hand:
-  `gh workflow run CI --ref <branch> -f jobs=admin-1,blog`.
+  `--all` runs the first, `--nightly` by hand both. Before a batch merges, look at the last one: `gh run list --workflow ci.yml --event schedule --limit 1`. By hand, say after a
+  fix: `gh workflow run CI --ref <branch> -f jobs=admin-1,blog` (the run's name has the jobs).
 - `scripts/e2e-m1.sh` is the M1 end-to-end proof (extended with M2-A's references, components and a second locale,
   M2-D's redirects, M3's tokens, confirm tokens and runs, M4-A's listings, M4-B's preview, batch and search, and M6-A's
   hero image uploaded through the seed's `$asset`, a WebP preset and a signed revalidation webhook, and G-A's

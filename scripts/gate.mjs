@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   effectiveStep, selectSteps, stepDefinition, resultKey, environmentForStep, verifyTrx,
   looksSeededSource, looksSeededMessage, displayNameFilter, missingRequiredTests, summarize, formatSummaryTable,
-  testArguments, mayRunGate, runsAlone, e2eSlotsFor,
+  testArguments, mayRunGate, runsAlone, e2eSlotsFor, leftTo,
 } from "./gate-lib.mjs";
 const LOCK_FD = 9, DEFAULT_SLOTS = 3, DEFAULT_MIN_MEMORY = 16 * 1024 ** 3, DEFAULT_MIN_GROUP_MEMORY = 8 * 1024 ** 3, DEFAULT_STOP_GRACE_MS = 60_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -848,10 +848,10 @@ async function runGate(options) {
     if (worktreeChanged) ordered.push(emptyRow("worktree-check", "failed", { reason: "worktree or HEAD changed during the run; no result was recorded" }));
     const mode = options.mode || "changed";
     const leftOut = [...excluded.map((e) => e.name), ...partsLeft(states)];
-    const nightlyLeft = mode === "changed" || mode === "all" ? leftOut : partsLeft(states);
+    const left = Object.groupBy(mode === "changed" || mode === "all" ? leftOut : partsLeft(states), leftTo);
     const scopeSuffix = [
-      mode === "only" ? `only: ${selected.map((i) => i.step.name).join(", ")}` : "",
-      nightlyLeft.length ? `left to nightly: ${nightlyLeft.join(", ")}` : "",
+      mode === "only" ? `${options.nightly ? "nightly, " : ""}only: ${selected.map((i) => i.step.name).join(", ")}` : "",
+      ...["nightly", "a release", "a run by hand"].map((where) => (left[where] ? `left to ${where}: ${left[where].join(", ")}` : "")),
     ].filter(Boolean).join("; ");
     const overall = summarize(ordered, scopeSuffix);
     let exitCode = overall.exitCode, lastLine = overall.lastLine;
@@ -945,7 +945,7 @@ async function runCli(argv, options = {}) {
           plan: true, fresh: args.fresh, callerEnv: env, stdout: out, stderr: err, versions: options.versions, sharedDir: options.sharedDir,
         });
       }
-      if (args.full || args.all || args.nightly) {
+      if (!args.only) {
         const onSig = () => stop.stop();
         for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(s, onSig);
         try { fullLock = await fullGateLock(sharedDir, root, branch, stop, write); }

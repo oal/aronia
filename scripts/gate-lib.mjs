@@ -162,6 +162,8 @@ export const NIGHTLY_STEPS = new Set([
 ]);
 /** What nightly leaves out on GitHub's runners (.github/workflows/ci.yml), whose speed varies: these hold something to a time. */
 export const NOT_ON_ACTIONS = new Set([...STEPS.filter((s) => s.timing).map((s) => s.name), "stress-load"]);
+/** Where a step a gate leaves out runs next. */
+export const leftTo = (name) => (!NOT_ON_ACTIONS.has(name) ? "nightly" : name === "stress-load" ? "a run by hand" : "a release");
 /** Nightly's jobs there, each on a machine of its own. A step is in exactly one of them, or in NOT_ON_ACTIONS. */
 export const NIGHTLY_JOBS = {
   postgres: ["dotnet-test-Aronia.IntegrationTests"],
@@ -360,7 +362,7 @@ export function selectSteps({ changedFiles = [], all = false, nightly = false, o
   const kept = new Set(selected.map((i) => i.step.name));
   const mode = only ? "only" : nightly ? "nightly" : all ? "all" : "changed";
   const excluded = STEPS.filter((s) => !kept.has(s.name)).map((s) => ({
-    name: s.name, reason: mode === "only" ? "not selected by --only" : "left to nightly: not selected by the path rows",
+    name: s.name, reason: mode === "only" ? "not selected by --only" : `left to ${leftTo(s.name)}: not selected by the path rows`,
   }));
   return { selected, excluded, mode };
 }

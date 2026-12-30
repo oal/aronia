@@ -312,7 +312,7 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   for (const n of ["build", "pnpm-install", "pnpm-build", "dotnet-test-Aronia.Cli.IntegrationTests",
     "dotnet-test-Aronia.Razor.Tests", "dotnet-test-Aronia.Cli.IntegrationTests-sqlite", "dotnet-test-Aronia.Razor.Tests-sqlite"]) assert.ok(docNames.includes(n), `docs keeps ${n}`);
   assert.ok(!docNames.includes("e2e-admin-story") && !docNames.includes("pnpm-test") && !docNames.includes("storybook"));
-  assert.ok(docs.excluded.length > 10 && docs.excluded.every((e) => e.reason.includes("left to nightly")));
+  assert.ok(docs.excluded.length > 10 && docs.excluded.every((e) => /^left to (nightly|a release|a run by hand):/.test(e.reason)));
   const mixed = selectSteps({ changedFiles: ["README.md", "src/Aronia.Core/Content/X.cs"] }).selected.map((i) => i.step.name);
   assert.ok(mixed.includes("e2e-sqlite") && mixed.includes("e2e-mcp") && !mixed.includes("e2e-admin-story"));
 });
@@ -675,7 +675,7 @@ test("the batch's gate is the default, and leaves nightly's steps out unless the
   for (const file of ["src/Aronia.Core/X.cs", "src/Aronia.Sqlite/X.cs", "packages/client/src/x.ts", "Directory.Packages.props", "pnpm-lock.yaml", "samples/x"]) {
     const { selected, excluded } = selectSteps({ changedFiles: [file] });
     assert.deepEqual(selected.filter((i) => NIGHTLY_STEPS.has(i.step.name)).map((i) => i.step.name), [], file);
-    for (const name of NIGHTLY_STEPS) assert.ok(excluded.some((e) => e.name === name && /left to nightly/.test(e.reason)), `${file}: ${name}`);
+    for (const name of NIGHTLY_STEPS) assert.ok(excluded.some((e) => e.name === name && e.reason.startsWith(NOT_ON_ACTIONS.has(name) ? "left to a release" : "left to nightly")), `${file}: ${name}`);
   }
   // A root or unknown path, before or after it, hides no other file's rows.
   const names = (changedFiles, readFile) => selectSteps({ changedFiles, readFile }).selected.map((i) => i.step.name);
@@ -720,9 +720,9 @@ test("a gate is refused on a branch of its own, and one waits for another whatev
   for (const b of ["main", "gate/security-batch", "release/preview.21"]) assert.ok(mayRunGate(b), b);
   for (const b of ["", undefined, "feat/x", "gate/", "mainly", "fix/gate/x"]) assert.ok(!mayRunGate(b), String(b));
   const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
-  const run = async (args) => {
+  const run = async (args, env = {}) => {
     const out = capture(), err = capture();
-    const result = await runCli(args, { root: repo, env: {}, stdout: out.stream, stderr: err.stream, versions, sharedDir: shared });
+    const result = await runCli(args, { root: repo, env, stdout: out.stream, stderr: err.stream, versions, sharedDir: shared });
     return { result, out: out.text, err: err.text };
   };
   execFileSync("git", ["checkout", "-q", "-b", "feat/x"], { cwd: repo });
@@ -732,6 +732,7 @@ test("a gate is refused on a branch of its own, and one waits for another whatev
     assert.match(refused.err, /Refusing to run the gate on 'feat\/x'/);
   }
   assert.equal((await run(["--plan", "--base", "HEAD"])).result.exitCode, 0);
+  assert.equal((await run(["--base", "HEAD"], { GITHUB_ACTIONS: "true" })).result.exitCode, 0, "a runner of GitHub's takes any branch");
   execFileSync("git", ["checkout", "-q", "-b", "gate/batch"], { cwd: repo });
   assert.equal((await run(["--full", "--base", "HEAD"])).result.exitCode, 0);
 
@@ -910,13 +911,23 @@ test("memory is awaited before a slot and rechecked after winning it (releasing 
   assert.match(r.out, /Waiting for memory for memory:/);
   // A second, always-high check runs once and has no delay.
   calls = 0;
-  const quickStart = Date.now();
   const r2 = await runFake(repo, [step("memory-2", "true")], {
     t, aux, shared, minMemoryBytes: 100, memoryPollMs: 500, availableMemoryBytes: () => { calls++; return high; },
   });
   assert.equal(r2.result.exitCode, 0);
-  assert.ok(Date.now() - quickStart < 400);
+  assert.doesNotMatch(r2.out, /Waiting for memory/);
   assert.ok(calls >= 2, "memory is also checked before taking the slot");
+});
+
+test("ARONIA_GATE_MIN_MEMORY_GB sets the memory a step waits for", async (t) => {
+  process.env.ARONIA_GATE_MIN_MEMORY_GB = "4";
+  t.after(() => { delete process.env.ARONIA_GATE_MIN_MEMORY_GB; });
+  const repo = makeRepo(t), aux = tempDir(t), gb = 1024 ** 3;
+  let available = 3 * gb;
+  setTimeout(() => { available = 5 * gb; }, 200);
+  const r = await runFake(repo, [step("s", "true")], { t, aux, minMemoryBytes: undefined, availableMemoryBytes: () => available, memoryPollMs: 20 });
+  assert.equal(r.result.exitCode, 0);
+  assert.match(r.out, /3\.0 GB available, need 4\.0 GB/);
 });
 
 test("a step waits for a limit on the session's memory too, however much the computer has free", async (t) => {
@@ -1658,16 +1669,18 @@ test("partial runs name their scope and --only cannot be combined with --all", a
   const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
   const s = step("only-step", "true");
   const changed = await runFake(repo, [s], {
-    t, aux, shared, mode: "changed", excluded: [{ name: "e2e-aot", reason: "left to nightly" }, { name: "e2e-template", reason: "left to nightly" }],
+    t, aux, shared, mode: "changed", excluded: ["e2e-aot", "e2e-template", "timing-npm", "stress-load"].map((name) => ({ name, reason: "left" })),
   });
   assert.equal(changed.result.exitCode, 0);
-  assert.match(changed.out, /PASSED \(left to nightly: e2e-aot, e2e-template\)\s*$/);
-  assert.match(changed.out, /Left out: e2e-aot, e2e-template/);
+  assert.match(changed.out, /PASSED \(left to nightly: e2e-aot, e2e-template; left to a release: timing-npm; left to a run by hand: stress-load\)\s*$/);
+  assert.match(changed.out, /Left out: e2e-aot, e2e-template, timing-npm, stress-load/);
   const summary = JSON.parse(fs.readFileSync(changed.result.summaryJsonPath, "utf8"));
-  assert.deepEqual(summary.leftOut, ["e2e-aot", "e2e-template"]);
+  assert.deepEqual(summary.leftOut, ["e2e-aot", "e2e-template", "timing-npm", "stress-load"]);
   assert.match(fs.readFileSync(changed.result.summaryMdPath, "utf8"), /left out: e2e-aot, e2e-template/);
   const only = await runFake(repo, [s], { t, aux, shared, mode: "only", excluded: [{ name: "other-step", reason: "not selected by --only" }] });
   assert.match(only.out, /PASSED \(only: only-step\)\s*$/);
+  const part = await runFake(repo, [s], { t, aux, shared, mode: "only", nightly: true });
+  assert.match(part.out, /PASSED \(nightly, only: only-step\)\s*$/);
   const full = await runFake(repo, [s], { t, aux, shared, mode: "all", excluded: [] });
   assert.match(full.out, /^PASSED\s*$/m);
   for (const args of [["--all", "--only", "gate-tests"], ["--all", "--nightly"]]) {
