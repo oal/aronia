@@ -73,7 +73,7 @@ internal static class Checkpoints
             Note = note,
             // A draft rewritten since at the same revision (a rebase, a schema change) isn't what the other part stood beside.
             DraftRevision = snapshot is null && part.Draft is { Beside: not null } held ? held.Revision : null,
-            Beside = snapshot is not null ? null : now is not null ? Beside(now, part) : (JsonObject?)part.Draft?.Beside?.DeepClone(),
+            Beside = now is not null ? Beside(now, part) : snapshot is not null ? null : (JsonObject?)part.Draft?.Beside?.DeepClone(),
         };
         await ctx.Content.InsertVersionAsync(version, ct).ConfigureAwait(false);
         return version;
@@ -97,7 +97,8 @@ internal static class Checkpoints
     /// <summary>
     /// The autosave history, called before a draft write replaces <paramref name="part"/>'s draft: when the draft was last
     /// written in an earlier bucket of <see cref="HistoryOptions.AutosaveInterval"/>, its state (with its author and time)
-    /// becomes a checkpoint, unless a checkpoint since then already holds it or it changes nothing.
+    /// becomes a checkpoint, unless a checkpoint since then already holds it or it changes nothing. Someone else's draft
+    /// does whatever the interval, so what they wrote is found in the history, in their name, when it is written over.
     /// </summary>
     /// <remarks>
     /// The checkpoint records <paramref name="parentId"/>, the page's parent as the write sees it (the invariant part's),
@@ -107,20 +108,37 @@ internal static class Checkpoints
     public static async ValueTask AutosaveAsync(OperationContext ctx, PartState part, Guid? parentId, CancellationToken ct)
     {
         var interval = ctx.History.AutosaveInterval;
-        if (part.Draft is not { } draft || interval <= TimeSpan.Zero || !part.HasPending)
+        if (part.Draft is not { } draft || !part.HasPending)
         {
             return;
         }
-        if (draft.UpdatedAt.UtcTicks / interval.Ticks == ctx.Now.UtcTicks / interval.Ticks)
+        var own = draft.UpdatedBy == ctx.Actor.ToRef();
+        if (own && (interval <= TimeSpan.Zero || draft.UpdatedAt.UtcTicks / interval.Ticks == ctx.Now.UtcTicks / interval.Ticks))
         {
             return;
         }
-        var latest = await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
-        if (latest is not null && latest.CreatedAt >= draft.UpdatedAt && StoredJson.Same(Stored(ctx, part, latest), Snapshot(part)))
+        await KeepAsWrittenAsync(ctx, part, draft, parentId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The checkpoint that holds the draft in the name and at the time of its last write: the newest where it does, else one
+    /// made now. A version another person saved of the same words doesn't count.
+    /// </summary>
+    private static async ValueTask<VersionRow> KeepAsWrittenAsync(OperationContext ctx, PartState part, DraftRow draft, Guid? parentId, CancellationToken ct) =>
+        await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false) is { } latest
+            && latest.CreatedAt >= draft.UpdatedAt && latest.Actor == draft.UpdatedBy && StoredJson.Same(Stored(ctx, part, latest), Snapshot(part))
+            ? latest
+            : await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : draft.ParentId, draft.UpdatedBy, draft.UpdatedAt, ct).ConfigureAwait(false);
+
+    /// <summary>The parts' drafts kept as written (<c>drafts.checkpoint</c>'s <c>asWritten</c>).</summary>
+    public static async ValueTask<IReadOnlyList<VersionRow>> KeepAsWrittenAsync(OperationContext ctx, IEnumerable<PartState> parts, Guid? parentId, CancellationToken ct)
+    {
+        var kept = new List<VersionRow>();
+        foreach (var part in parts)
         {
-            return;
+            kept.Add(await KeepAsWrittenAsync(ctx, part, part.Draft!, parentId, ct).ConfigureAwait(false));
         }
-        await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : draft.ParentId, draft.UpdatedBy, draft.UpdatedAt, ct).ConfigureAwait(false);
+        return kept;
     }
 
     /// <summary>The checkpoint that holds the part's draft as it is: the layer's newest where it does, else one made now.</summary>
@@ -202,12 +220,13 @@ internal static class Checkpoints
     }
 }
 
-[Operation("drafts.checkpoint", Effect = Effect.Write, Scope = Scopes.ContentWrite,
-    Summary = "Save a checkpoint of an entry's draft (the shared draft, or a changeset's): an immutable copy in its history, with an optional note, that entries.restoreVersion can bring back. Checkpoints are kept for the retention period (90 days by default).")]
+[Operation("drafts.checkpoint", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
+    Summary = "Save a checkpoint of an entry's draft (the shared draft, or a changeset's): an immutable copy in its history, with an optional note, that entries.restoreVersion can bring back. With set, the copy has these values in place of the draft's, and the draft itself stays as it is: a text that gave way to someone else's is kept this way. Checkpoints are kept for the retention period (90 days by default).")]
 [HttpEndpoint("POST", "entries/{entry}/checkpoints", SuccessStatus = 201)]
 [OperationExample("Save the shared draft before a rewrite", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "target": "shared", "note": "Before the rewrite" }""")]
 [OperationExample("Save a changeset's draft", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
-[OperationReasons(NotFoundReason.Entry, NotFoundReason.Draft, NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen, UsageReason.BadInput)]
+[OperationExample("Keep a text that wasn't chosen", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "target": "shared", "set": { "summary": "My version of the summary." }, "note": "Not chosen" }""")]
+[OperationReasons(NotFoundReason.Entry, NotFoundReason.Draft, NotFoundReason.Component, NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen, UsageReason.BadInput, UsageReason.UnknownField, UsageReason.BadPath, UsageReason.ReadOnlyField, UsageReason.BadRef, ValidationReason.FieldInvalid, RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CheckpointDraft : IOperation<CheckpointResult>, IValidatableOperation
 {
@@ -224,11 +243,28 @@ public sealed record CheckpointDraft : IOperation<CheckpointResult>, IValidatabl
     /// <summary><c>"shared"</c> saves the shared draft even for an agent client, whose writes otherwise go to its per-client changeset.</summary>
     public string? Target { get; init; }
 
+    /// <summary>
+    /// Values the checkpoint has in place of the draft's, by path as in <c>entries.update</c>. Nothing is written to the draft,
+    /// and only the parts they change are saved.
+    /// </summary>
+    [MaxItems(UpdateEntry.MaxPaths)]
+    public JsonObject? Set { get; init; }
+
+    /// <summary>
+    /// Keeps the draft in the name and at the time of its last write, as the autosave history does before it is written over,
+    /// unless the history has it already. Can't be used with <c>set</c> or <c>note</c>.
+    /// </summary>
+    public bool? AsWritten { get; init; }
+
     /// <summary>A note for the history ("Before the rewrite"), up to 500 characters.</summary>
     public string? Note { get; init; }
 
     public IEnumerable<ProblemError> Validate()
     {
+        if (AsWritten == true && (Set is not null || Note is not null))
+        {
+            yield return new ProblemError("/asWritten", "badInput", "can't be used with set or note");
+        }
         foreach (var error in WriteTargets.Validate(Target))
         {
             yield return error;
@@ -236,6 +272,10 @@ public sealed record CheckpointDraft : IOperation<CheckpointResult>, IValidatabl
         if (Note is { Length: > MaxNote })
         {
             yield return new ProblemError("/note", "badInput", $"at most {MaxNote} characters");
+        }
+        if (Set?.Count is > UpdateEntry.MaxPaths and var paths)
+        {
+            yield return new ProblemError("/set", "badInput", $"set and unset name {paths} paths, and at most {UpdateEntry.MaxPaths} are allowed");
         }
         if (Entry.Version is not null)
         {
@@ -313,7 +353,21 @@ internal sealed class CheckpointDraftHandler : IOperationHandler<CheckpointDraft
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id, writes: false).ConfigureAwait(false);
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
         var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, op.Locale ?? op.Entry.Locale);
-        var parts = loaded.PartsFor(locale).Where(p => p.Draft is not null).ToList();
+        JsonObject? instead = null;
+        var parts = loaded.PartsFor(locale).Where(p => p.Draft is not null && (op.AsWritten != true || p.HasPending)).ToList();
+        if (op.Set is { Count: > 0 } set)
+        {
+            // Checked as a write of these values would be; when they change nothing, the draft itself is saved.
+            var current = loaded.CurrentFields(locale);
+            var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
+            var outcome = await EntryWrites.PatchAsync(ctx, loaded, current, FieldOps.Apply(loaded.Type, current, set, null, null), null, rights, ct).ConfigureAwait(false);
+            await UpdateEntryHandler.CheckValuesAsync(ctx, loaded, locale, outcome, ct).ConfigureAwait(false);
+            if (outcome.Changes.Count > 0)
+            {
+                instead = outcome.Snapshot;
+                parts = [.. loaded.PartsFor(locale).Where(p => outcome.ChangedFields.Any(f => p.Schema.FindField(f) is not null))];
+            }
+        }
         if (parts.Count == 0)
         {
             throw Fail.NotFound(NotFoundReason.Draft,
@@ -321,12 +375,24 @@ internal sealed class CheckpointDraftHandler : IOperationHandler<CheckpointDraft
                 "Change the entry first, or name the changeset (or target \"shared\") that holds its draft.");
         }
         // Grant limits: a version of the parts it keeps, where the entry is in that layer (ADR 0033).
-        await EntryLimits.RequireAsync(ctx, loaded, [.. parts.SelectMany(EntryLimits.Of)], ct).ConfigureAwait(false);
+        IReadOnlyList<string?> locales = [.. parts.SelectMany(EntryLimits.Of)];
+        await EntryLimits.RequireAsync(ctx, loaded, locales, ct, EntryLimits.Take(ctx)).ConfigureAwait(false);
+        if (instead is not null)
+        {
+            await EntryLimits.RequireAnchorAsync(ctx, loaded, loaded.CurrentFields(locale), instead, locales, ct).ConfigureAwait(false);
+        }
+        if (op.AsWritten == true)
+        {
+            var kept = await Checkpoints.KeepAsWrittenAsync(ctx, parts, loaded.CurrentParent, ct).ConfigureAwait(false);
+            var writers = await ActorNames.LoadAsync(ctx, kept.Select(v => v.Actor.Id), ct).ConfigureAwait(false);
+            return new CheckpointResult(loaded.Entry.Id, target.ToResult(), [.. kept.Select(v => Checkpoints.Summary(v, [], writers))]);
+        }
         var versions = new List<VersionSummary>();
         var names = await ActorNames.LoadAsync(ctx, [ctx.Actor.Id], ct).ConfigureAwait(false);
         foreach (var part in parts)
         {
-            var version = await Checkpoints.WriteAsync(ctx, part, CheckpointReasons.Save, op.Note, loaded.CurrentParent, ctx.Actor.ToRef(), ctx.Now, ct, now: loaded).ConfigureAwait(false);
+            var version = await Checkpoints.WriteAsync(ctx, part, CheckpointReasons.Save, op.Note, loaded.CurrentParent, ctx.Actor.ToRef(), ctx.Now, ct,
+                instead is null ? null : part.Schema.Carry(part.Schema.Upgrade(instead), part.RawCurrent), loaded).ConfigureAwait(false);
             versions.Add(Checkpoints.Summary(version, [], names));
             ctx.Emit(EventTypes.EntryCheckpointSaved, loaded.Entry.Id, target.Layer,
                 new CheckpointSavedPayload(part.IsInvariant ? null : part.Locale, version.Id, version.Number, version.Reason!, version.Note), AroniaJson.Context.CheckpointSavedPayload);

@@ -27,6 +27,7 @@ import { getAt, isWithin, pathOf, same } from "../model/patch.js";
 import { titleOf } from "../model/title.js";
 import { hasRichText, placeToWrite } from "../model/writing.js";
 import { useEntryCheck, type FoundProblem } from "./check.js";
+import { readAgain, useCarryOn } from "./carryOn.js";
 import { CheckpointDialog } from "./CheckpointDialog.js";
 import { FormContext, type ChangedFields, type TranslationView } from "./context.js";
 import { useCaretWish, writeAt } from "./caret.js";
@@ -46,6 +47,7 @@ import { EarlierVersion } from "./versions/EarlierVersion.js";
 import { useEarlier } from "./versions/useEarlier.js";
 import { holderName, othersLeases, useLease, type LeaseState } from "./lease.js";
 import { AddLocaleDialog, LocaleItems, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
+import type { CaretPlace } from "./caretPlace.js";
 import { REVEAL_EVENT } from "./lists.js";
 import { previewOrigin, type FocusRequest, type RegionUpdate } from "./preview/link.js";
 import { usePageEdits, useSettledAddress } from "./preview/pageEdits.js";
@@ -60,7 +62,7 @@ import { ToolsInField } from "./richtext/toolsSlot.js";
 import { revealPath } from "./reveal.js";
 import type { EditorMode, EditorSearch } from "./search.js";
 import { FormSaving } from "./saving.js";
-import { EditorSession, isTransient, REFRESH_MS, type Entry, type EditorTarget, type PlacedProblem } from "./session.js";
+import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type PlacedProblem } from "./session.js";
 import { fieldWords, placeField } from "./surface/fieldPlace.js";
 import { FieldSurface, useFieldDrawer, type OpenField, type SurfaceControl } from "./surface/FieldSurface.js";
 import { useSecondPress } from "./surface/secondPress.js";
@@ -101,6 +103,8 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     (mode: EditorMode) => void navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), ...(changeset ? { changeset } : {}), mode } }),
     [navigate, id, search.locale, changeset],
   );
+  // The open form went on in the shared draft as its changeset closed: the same form, while the address follows it there.
+  const [carried, setCarried] = useState<{ id: string; locale: string | null; from: string; key: string; generation: number; now: Entry } | null>(null);
   // The address and the working-in switch agree: opening an entry while the tab works in a changeset opens it there; a
   // link into a changeset (a review's) makes the tab work in it; switching in the header moves the form.
   const seen = useRef<{ url: string | null; working: string | null } | null>(null);
@@ -108,7 +112,8 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     const before = seen.current;
     seen.current = { url: changeset, working: working.changeset };
     const go = (to: string | null, field?: string) =>
-      void navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), ...(to ? { changeset: to } : {}), ...(field ? { field } : {}) }, replace: true });
+      // (A form that went on in the shared draft by itself stays as it is, in its mode.)
+      void navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), ...(to ? { changeset: to } : {}), ...(field ? { field } : {}), ...(carried !== null && search.mode ? { mode: search.mode } : {}) }, replace: true });
     // The address leading: the open form already let it go (navigating asks it first), so the tab follows unasked. The
     // switch leading: it asked the open form before it switched (`useWorkingIn().guard`), so the form follows.
     if (before === null) {
@@ -116,7 +121,7 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
       else if (changeset === null && working.changeset !== null) go(working.changeset, search.field);
     } else if (before.working !== working.changeset && working.changeset !== changeset) go(working.changeset);
     else if (before.url !== changeset && changeset !== working.changeset) working.follow(changeset);
-  }, [changeset, working, navigate, id, search.locale, search.field]);
+  }, [changeset, working, navigate, id, search.locale, search.field, search.mode, carried]);
   // A changeset the tab came to without choosing it here (restored, or this address) is read before the form opens in
   // it: a finished one sends the tab back to the shared draft (`useWorkingIn().checking`).
   const settled = changeset === working.changeset && !working.checking;
@@ -186,6 +191,14 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     // Asked for approval, there is nothing more to do here: the page as it will be.
     else await navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), changeset: released.changeset.id, ...(released.kind === "asked" ? { mode: "browse" as const } : {}) } });
   };
+  const { goShared } = working;
+  const onCarried = useLatest((now: Entry) => {
+    const locale = search.locale ?? null;
+    if (last.current === null || changeset === null) return;
+    queries.setQueryData(["editor", id, locale, null], now);
+    setCarried({ id, locale, from: changeset, key: last.current.key, generation, now });
+    goShared();
+  });
   const { sites } = useSite();
   const onChangesetPublished = useLatest((result: AuthoringResult<"changesets.publish">) => {
     // The tab went back to the shared draft before this, which may still be on its way: the form shown last says which.
@@ -204,7 +217,14 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   }, [opened, search.locale, changeset, userId]);
   // The form last opened: kept on screen (its frame and preview with it) while the next entry is read.
   const last = useRef<ShownEntry | null>(null);
-  const loaded = settled && !schema.isPending && !entry.isPending && !entry.isFetching;
+  const goesOn =
+    carried !== null &&
+    carried.id === id &&
+    carried.locale === (search.locale ?? null) &&
+    carried.generation === generation &&
+    carried.key === last.current?.key &&
+    (changeset === null || (working.changeset === null && changeset === carried.from));
+  const loaded = goesOn || (settled && !schema.isPending && !entry.isPending && !entry.isFetching);
   if (schema.isError) return <ProblemNotice error={schema.error} />;
   if (entry.isError) {
     return (
@@ -217,40 +237,24 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     );
   }
   let shown = last.current;
-  if (loaded) {
-    const type = model.types.get(entry.data.type);
-    if (!type) return <ProblemNotice error={new Error(t("editor.unknownType", { type: entry.data.type }))} />;
-    const locale = type.localized ? (entry.data.locale ?? search.locale ?? null) : null;
-    const target: EditorTarget = { entry: entry.data.id, locale, changeset };
-    shown = { key: `${target.entry}|${locale ?? ""}|${changeset ?? ""}|${generation}`, initial: entry.data, type, target, focusField: search.field ?? null, locale: search.locale ?? null };
+  const read = goesOn ? carried.now : entry.data;
+  if (loaded && read) {
+    const type = model.types.get(read.type);
+    if (!type) return <ProblemNotice error={new Error(t("editor.unknownType", { type: read.type }))} />;
+    const locale = type.localized ? (read.locale ?? search.locale ?? null) : null;
+    const target: EditorTarget = { entry: read.id, locale, changeset: goesOn ? null : changeset };
+    shown = { key: goesOn ? carried.key : `${target.entry}|${locale ?? ""}|${changeset ?? ""}|${generation}`, initial: read, type, target, focusField: search.field ?? null, locale: search.locale ?? null };
     last.current = shown;
   }
   if (shown === null) return <Loading label={t("common.loading")} />;
   return (
     <>
       <EditorLayout pending={!loaded || handed.busy} editorKey={shown.key} onMode={setMode}>
-        <EditorForEntry key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} asked={search.mode ?? null} openedIn={shown.locale} handing={handed.form === shown.key && (handed.busy || !loaded)} onReload={reload} onReleased={onReleased} onChangesetPublished={onChangesetPublished} />
+        <EditorForEntry key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} asked={search.mode ?? null} openedIn={shown.locale} handing={handed.form === shown.key && (handed.busy || !loaded)} onReload={reload} onReleased={onReleased} onChangesetPublished={onChangesetPublished} onCarried={onCarried} />
       </EditorLayout>
       <Toast message={toast.message} onClose={toast.close} />
     </>
   );
-}
-
-/** How long to wait before each new try at a read that didn't arrive. */
-const TRY_AGAIN_MS = [500, 1000, 2000, 4000, 8000];
-
-/** Reads what a form can't go on without: again where it didn't arrive, while it is `wanted`. Null: it can't be read. */
-async function readAgain(read: () => Promise<Entry>, wanted: () => boolean): Promise<Entry | null> {
-  for (const wait of [...TRY_AGAIN_MS, null]) {
-    try {
-      return await read();
-    } catch (error) {
-      if (wait === null || !isTransient(error)) return null;
-      await new Promise((resolve) => setTimeout(resolve, wait));
-      if (!wanted()) return null;
-    }
-  }
-  return null;
 }
 
 /** The entry the editor shows (the last one read, while the next is). */
@@ -310,6 +314,7 @@ function Editor({
   onReload,
   onReleased,
   onChangesetPublished,
+  onCarried,
 }: {
   initial: Entry;
   type: TypeDef;
@@ -326,6 +331,8 @@ function Editor({
   /** Told what the publish dialog did. */
   onReleased: (released: Released, pictures: boolean) => Promise<void>;
   onChangesetPublished: (result: AuthoringResult<"changesets.publish">) => void;
+  /** The changeset closed with something unsaved here, and this form went on in the shared draft (as read then). */
+  onCarried: (now: Entry) => void;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -338,7 +345,7 @@ function Editor({
   const working = useWorkingIn();
   const frame = useEditorFrame();
   const { channel, announce, setChrome, drawer, away } = frame;
-  const [session] = useState(() => new EditorSession(api, target, initial, sessionOptions(model, type)));
+  const [session] = useState(() => new EditorSession(api, target, initial, { ...sessionOptions(model, type), me: auth.info?.user.id ?? null, lostNote: t("conflict.lostNote") }));
   const [saving] = useState(() => new FormSaving(api, { session, model, type }));
   useSyncExternalStore(saving.subscribe, saving.getVersion, saving.getVersion);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
@@ -436,16 +443,13 @@ function Editor({
   useEffect(() => {
     if (tookOver && own.status === "mine") void reread();
   }, [tookOver, own.status, reread]);
-
-  // A write refused because the changeset no longer takes edits: the banner says so, with the way back.
-  const { noteClosed } = working;
-  const closedRefusal = target.changeset !== null && saving.forms.flatMap((f) => f.session.heldAt()).some((h) => h.refusal.reason === "changesetNotOpen");
+  // What was refused because someone else had the lease goes again once it is the person's.
   useEffect(() => {
-    if (closedRefusal && target.changeset) {
-      noteClosed(target.changeset);
-      void queries.invalidateQueries({ queryKey: ["changeset", target.changeset] });
-    }
-  }, [closedRefusal, target.changeset, noteClosed, queries]);
+    if (own.status === "mine" && session.heldAt().some((h) => h.refusal.reason === "draftLeased")) void reread().then(() => session.retryHeld());
+  }, [own.status, session, reread]);
+
+  // A write refused because the changeset no longer takes edits: the form goes on in the shared draft with what isn't saved.
+  const { carried, carrying, dismiss: dismissCarried } = useCarryOn(saving, session, target, initial, onCarried);
 
   // An earlier version of the entry has the stage, over its page or its form, until the person goes back to the draft.
   const earlier = useEarlier({ session, target, type, model, title: session.sys.title ?? t("entry.untitled"), mayBringBack: !readOnly && mayRun(access.data, "entries.restoreVersion") });
@@ -724,19 +728,19 @@ function Editor({
   });
   useEffect(() => onDecided(), [decisionKey, onDecided]);
   /** Goes to a field after a press, unless the one open over the page asks: the drawer is drawn first, so the focus lands in the same turn. */
-  const goToField = (path: string) => {
+  const goToField = (path: string, caret?: CaretPlace) => {
     if (!mayLeaveField()) return;
     flushSync(() => {
       setOpenField(null);
       closeEarlier();
       if (!formOnStage) drawer.show("fields");
     });
-    revealPath(path);
+    revealPath(path, caret);
   };
   /** Whether a path has rows of its own here (not a hidden field's, or a shared component's). */
   const nameable = (path: string) => placeField(model, type, (at) => session.valueAt(at), path, fieldWords(model, t)) !== null;
   /** Opens a field over the page beside its region, in place of the one open. */
-  const openOver = (focus: FocusRequest) => setOpenField((before) => ({ path: focus.path, region: { path: focus.path, locale: focus.locale, rect: focus.rect ?? null }, switched: before !== null }));
+  const openOver = (focus: FocusRequest) => setOpenField((before) => ({ path: focus.path, region: { path: focus.path, locale: focus.locale, rect: focus.rect ?? null }, switched: before !== null, press: { caret: focus.caret } }));
   /** The person goes on elsewhere (the drawer, a dialog): the open field closes first, unless it asks. */
   const leaveField = (go: () => void) => {
     if (!mayLeaveField()) return;
@@ -780,17 +784,22 @@ function Editor({
     if (mode === "browse") return;
     const own = focus.entry === target.entry;
     const here = own && (!type.localized || target.locale === null || focus.locale === target.locale);
-    // The one open: a press on its own region changes nothing.
-    if (field !== null && here && focus.path === field.region.path) return;
+    // The one open: a press on its own region puts the keyboard back in it, which the page took with the press.
+    if (field !== null && here && focus.path === field.region.path) {
+      setOpenField((open) => (open?.region.path === focus.path ? { ...open, press: { caret: focus.caret } } : open));
+      return;
+    }
     if (!mayLeaveField()) return;
     led.current = null;
     setElsewhere(own ? null : focus);
-    awaitSecondPress(channel.element, focus.rect ?? null);
+    awaitSecondPress(channel.element, focus.rect ?? null, () =>
+      setOpenField((open) => (open?.press?.caret && open.region.path === focus.path ? { ...open, press: { caret: { ...open.press.caret, select: true } } } : open)),
+    );
     if (!here) {
       setOpenField(null);
       if (own) editThere(focus);
     } else if (channel.has("open") && !fieldsBeside && nameable(focus.path)) openOver(focus);
-    else goToField(focus.path);
+    else goToField(focus.path, focus.caret);
   });
   /** The entry a region belongs to, in Edit, with the region's field open over the page. */
   const editThere = (focus: FocusRequest) => {
@@ -850,8 +859,24 @@ function Editor({
     const marked = chose && session.markers.some((m) => m.field === path);
     const wasLed = led.current === path && chose;
     led.current = null;
-    for (const c of typed) session.keepTyped(c.path);
-    for (const p of pictures) if (isWithin(p.path, path)) for (const c of p.session.conflictList()) if (c.typed && !c.gone) p.session.keepTyped(c.path);
+    const third = [
+      ...typed.map((c) => ({ session, path: c.path })),
+      ...pictures.filter((p) => isWithin(p.path, path)).flatMap((p) => p.session.conflictList().flatMap((c) => (c.typed && !c.gone ? [{ session: p.session, path: c.path }] : []))),
+    ];
+    if (third.length > 0) {
+      finishing.current = true;
+      setDoneProblem(null);
+      try {
+        const chosen = await Promise.all(third.map((c) => c.session.choose(c.path, "typed")));
+        // Changed again in the meantime: the field stays open with the texts as they are now.
+        if (chosen.includes(false)) return;
+      } catch (err) {
+        setDoneProblem(err);
+        return;
+      } finally {
+        finishing.current = false;
+      }
+    }
     if (marked) {
       finishing.current = true;
       setDoneProblem(null);
@@ -1198,7 +1223,7 @@ function Editor({
           {createPortal(
             <>
               {elsewhere !== null ? <OtherEntryNote region={elsewhere} changeset={target.changeset} onEdit={() => editThere(elsewhere)} onClose={() => setElsewhere(null)} /> : null}
-              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} />
+              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried} carrying={carrying} mayWrite={canWrite} onDismissFrom={dismissCarried} />
               {target.changeset === null ? null : <ApprovalNote changeset={target.changeset} canWrite={canWrite} link={main?.kind !== "request"} />}
             </>,
             frame.strip,
@@ -1379,7 +1404,8 @@ const EditorForEntry = memo(Editor, function sameEditor(a, b) {
     a.handing === b.handing &&
     a.onReload === b.onReload &&
     a.onReleased === b.onReleased &&
-    a.onChangesetPublished === b.onChangesetPublished
+    a.onChangesetPublished === b.onChangesetPublished &&
+    a.onCarried === b.onCarried
   );
 });
 

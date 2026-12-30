@@ -407,26 +407,27 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
   an idempotency key, so a retry writes once. A save that didn't arrive is tried again every 30 seconds while the tab is visible, and when the
   connection comes back. The bar says Saving, Saved or Not saved, and a note says when there is no connection. Leaving with something unsaved asks first.
 - **Concurrent changes.** Every unsent change remembers the value it was based on. Whenever the form takes a newer draft, the change is kept
-  if its place still holds that value, dropped if it already holds the new one, and is otherwise a conflict. So nobody's save is overwritten unseen, and
-  the form never shows an older state than it showed.
+  if its place still holds that value, dropped if it already holds the new one, and is otherwise a conflict. In rich text, changes to different blocks join.
+  So nobody's save is overwritten unseen.
 - **A value is compared by what it refers to**, never by a title a read filled in, so publishing a referenced entry is no conflict.
 - **A refused change is held.** When a write is refused, the draft is read again first, and if it has moved the change is rebased as after a conflict. Otherwise the changes the refusal names
-  are held in their fields with the core's reason, and the rest is sent. A refusal that names none (a closed changeset, a blocking lease, a missing permission) holds them all. The person tries a held
+  are held in their fields with the core's reason, and the rest is sent. A refusal that names none (a blocking lease, a missing permission) holds them all. The person tries a held
   change again, changes it or discards it.
+- **A changeset that closes under a writer** (published, scheduled, discarded, or the entry taken out): what isn't saved goes on in the shared draft, in the same form.
+  A notice says so, and what to do if it can't. The browser keeps it till it is.
 - **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note.
-- **Undo** is the field's own while it has the focus. There is no undo across the form. Anything larger is History.
-- **Discard** removes the draft in the current layer (`drafts.discard`), for one language or every part, after a dry run that says what is lost.
-  The history keeps it.
+- **Undo** is the field's own while it has the focus. Anything larger is History.
+- **Discard** removes the draft in the current layer (`drafts.discard`), for one language or every part, after a dry run. The history keeps it.
 - **A write of another kind** (a restore, a resolved marker) waits for what was typed to be written, and takes what is typed meanwhile
   with it. When the draft moves (scheduled, say), the form takes no text until the next one is there.
 
-**Deciding between two texts.** Two texts wait for a choice when someone else saved over what the person typed, or when a publish changed a
+**Deciding between two texts.** Two texts wait for a choice when someone else saved over what the person typed, or a publish changed a
 field under the draft in a changeset (a conflict marker).
 
-- **The bar's 2 to decide leads there**, in Edit. The field opens over the page with both texts, or in the drawer where the page doesn't
-  show it.
-- **Keep mine, Take theirs, or a third text and Done.** The next one opens then, and after the last the field stays open.
-- **Typing never decides**, since a person may type without having seen the other text.
+- **The bar's 2 to decide leads there**, in Edit: over the page, or in the drawer where the page doesn't show the field.
+- **Keep mine, Take theirs, Keep both (theirs, then yours) in a text, or a third text and Done.** In rich text only for blocks both changed. The next one opens then.
+- **What isn't chosen is in the history first**, in its writer's name.
+- **Typing never decides.**
 - Markers are resolved for each field (`drafts.resolveConflicts`).
 
 **History** (`entries.versions` with `together`, `entries.events`) has one row for each save or publish of the entry: who made it, when, and which fields it changed. A writer sees one article with one
@@ -512,15 +513,14 @@ An **edit lease** on the parts a person edits tells others who is editing
   `draft_leases` ([05](05-storage.md)).
 - **Holding:** `drafts.lease` takes it when editing starts ([Modes](#modes)) and renews it every 30 seconds while the tab is visible. It
   lapses 2 minutes after the last renewal, and `drafts.releaseLease` gives it up. Closing one of several tabs with the same form doesn't release it.
-- **Seeing:** `entries.get`, `entries.find` and the tree carry an entry's live leases, so the lists, the tree and the bar show who is editing.
+- **Seeing:** `entries.get`, `entries.find` and the tree carry an entry's live leases, so all of them show who is editing.
 - **An editor doesn't type under someone else's lease without saying so.** The form is read-only, with **Take over**. A takeover is an event
   (`draft.leaseTakenOver`), and the previous holder's form says so and turns read-only until they take it back. After either, the form reads
   the draft again.
 - **Writing under someone else's lease** gives other writers, agents and the CLI included, a `leasedBy` warning naming the holder. With
   `Aronia:Leases:Blocking` it is `refused`/`draftLeased` instead, dry runs included.
 
-Leases are advisory protection on top of patches and conflict markers, not the only one. Real-time co-editing comes later
-([Later](#later)).
+Leases are advisory. Real-time co-editing comes later ([Later](#later)).
 
 - **The holder** is the actor and, for an agent, its client. A person's tabs, sessions and CLI share one lease, and an agent acting for them is a
   holder of its own, so the person's open form warns it.
@@ -528,7 +528,7 @@ Leases are advisory protection on top of patches and conflict markers, not the o
 - **Writes that meet leases** are draft saves, discards and forks into a changeset. A write to a variant meets the leases on that
   variant. A write to the invariant part meets every lease on the entry in the layer. Plans and content migrations count, since they are an actor's edits.
 - **Not counted:** publishing, unpublishing, deleting, restoring and moving, checkpoints, schema actions, an entry made in the same
-  operation, Aronia itself, and environment sync, which a person's open form must not make fail.
+  operation, Aronia itself, and environment sync.
 - **An agent's lease** defaults to the layer its writes go to ([06](06-api.md#concurrency-and-idempotency)). `drafts.releaseLease` never makes that changeset.
 - Taking, renewing and releasing write no events.
 
@@ -565,15 +565,14 @@ editor session, so autosave, leases, conflicts, history and permissions are the 
   or Enter keeps the text, and Escape takes it back.
 - **One edit on the page at a time**, begun by the person's own press. A value typed in the form since then wins over the page's. When someone else changes the
   field after the edit began, what is typed on the page is a conflict, never a write over a change the person hasn't seen.
-- **The accepted risk:** a script on the site can type into the field a person is editing there, while they edit it. It writes drafts only,
-  visibly, and the history can undo it.
-- **A single press on any other region opens its field over the page.** On plain text it waits for a second press, which edits in place.
+- **The accepted risk:** a script on the site can type into the field a person is editing there. It writes drafts only, visibly, and History can undo it.
+- **A single press on any other region opens its field over the page**, with the caret where it was pressed. On plain text it waits for a second press, which edits in place. A double press selects the word.
 - **A link's region**: a plain click follows the link, and Alt-click or Alt+Enter opens its field.
 - **Another entry's region** (an author's card, a menu) first says whose it is and that it shows on every page that uses it. **Edit** opens that entry at
   the field.
 - **While All fields stands open beside the page**, or the site's overlay is older, a press goes to the field there instead.
 
-The form stays the complete way to edit, and editing on the page is a convenience on top of it. The start and the end of an edit are announced.
+The start and the end of an edit are announced.
 
 ### Fields over the page
 

@@ -14,6 +14,7 @@
 // children are put back as they were, the same nodes, with the text node holding the template's whitespace, the new
 // value and its mark again, and the attributes as they were: the framework finds the nodes it rendered.
 
+import { caretAt, wordAt } from "./caret.js";
 import { parseEditableRef } from "./editable.js";
 import { cleanSelectedText, type MarkRegion } from "./marks.js";
 import { hideHint } from "./patch.js";
@@ -201,8 +202,8 @@ export interface InPlaceEditOptions {
   /** Announces a short status in the overlay's live region. */
   announce: (text: string) => void;
   messages: EditMessages;
-  /** The point the edit started at (a double-click), for the caret. */
-  point?: { x: number; y: number };
+  /** The point the edit started at, for the caret; `select` (a double-click) selects the word there. */
+  point?: { x: number; y: number; select: boolean };
   /** Called once the edit ended and the page's DOM is back as it was (with the new value). */
   onEnd: (result: { phase: "commit" | "cancel"; value: string; node: Text; lead: string; trail: string }) => void;
 }
@@ -305,16 +306,18 @@ export class InPlaceEdit {
     this.listeners.push([type, listener]);
   }
 
-  /** The caret where the double-click was (else at the end). */
+  /** The caret where the person clicked, or the word there selected (else the caret at the end). */
   private placeCaret(doc: Document): void {
     const selection = doc.getSelection?.();
     if (!selection) return;
     const range = doc.createRange();
     const point = this.options.point;
     const at = point ? caretAt(doc, point.x, point.y) : null;
-    if (at && at.node === this.node) range.setStart(this.node, Math.min(at.offset, this.node.data.length));
-    else range.setStart(this.node, this.node.data.length);
-    range.collapse(true);
+    const { length } = this.node.data;
+    const start = at && at.node === this.node ? Math.min(at.offset, length) : length;
+    const { from, to } = point?.select && start < length ? wordAt(this.node.data, start) : { from: start, to: start };
+    range.setStart(this.node, from);
+    range.setEnd(this.node, to);
     selection.removeAllRanges();
     selection.addRange(range);
   }
@@ -407,25 +410,4 @@ export class InPlaceEdit {
     this.options.announce(fill((phase === "commit" ? messages.commit : messages.cancel) ?? (phase === "commit" ? "{label} changed." : "Edit cancelled."), target.field.label));
     this.options.onEnd({ phase, value, node, lead: this.lead, trail: this.trail });
   }
-}
-
-/** The text node and offset under a point (the caret a click would place), where the browser can tell. */
-function caretAt(doc: Document, x: number, y: number): { node: Node; offset: number } | null {
-  const d = doc as Document & {
-    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
-    caretRangeFromPoint?: (x: number, y: number) => Range | null;
-  };
-  try {
-    if (typeof d.caretPositionFromPoint === "function") {
-      const position = d.caretPositionFromPoint(x, y);
-      return position ? { node: position.offsetNode, offset: position.offset } : null;
-    }
-    if (typeof d.caretRangeFromPoint === "function") {
-      const range = d.caretRangeFromPoint(x, y);
-      return range ? { node: range.startContainer, offset: range.startOffset } : null;
-    }
-  } catch {
-    // A browser that can't tell: the caret goes to the end.
-  }
-  return null;
 }

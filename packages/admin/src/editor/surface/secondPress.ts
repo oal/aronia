@@ -12,11 +12,11 @@ export const SECOND_PRESS_MS = 500;
 const SLOP = 12;
 const PRESS = ["pointerdown", "touchstart", "mousedown", "pointerup", "touchend", "mouseup", "click", "dblclick"] as const;
 
-/** Returns what is called as a press on a region opens something. */
-export function useSecondPress(): (frame: HTMLIFrameElement | null, region: RegionRect | null) => void {
+/** Returns what is called as a press on a region opens something; `onSecond` hears of a second press that was kept from the admin. */
+export function useSecondPress(): (frame: HTMLIFrameElement | null, region: RegionRect | null, onSecond?: () => void) => void {
   const stop = useRef<(() => void) | null>(null);
   useEffect(() => () => stop.current?.(), []);
-  return useCallback((frame, region) => {
+  return useCallback((frame, region, onSecond) => {
     stop.current?.();
     // Where the region is now, before what opens moves the page. Not said (an older overlay): anywhere on the page.
     const box = region !== null || frame === null ? inWindow(frame, region) : frame.getBoundingClientRect();
@@ -32,6 +32,7 @@ export function useSecondPress(): (frame: HTMLIFrameElement | null, region: Regi
       if (!swallowing) return;
       if (event.cancelable) event.preventDefault();
       event.stopImmediatePropagation();
+      if (event.type === "click") onSecond?.();
     };
     for (const type of PRESS) window.addEventListener(type, onPress, { capture: true, passive: false });
     stop.current = () => {

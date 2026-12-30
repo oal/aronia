@@ -16,6 +16,7 @@ import { Button } from "../../components/ui.js";
 import { FormContext, RowIds, useForm, type FormContextValue } from "../context.js";
 import { FieldProblems } from "../FieldProblems.js";
 import { whyReadOnly } from "../Form.js";
+import { putCaret, typeInto, type CaretPlace } from "../caretPlace.js";
 import { focusTarget } from "../focusTarget.js";
 import { useMediaQuery } from "../preview/layout.js";
 import { ToolsInField } from "../richtext/toolsSlot.js";
@@ -45,6 +46,8 @@ export interface OpenField {
   switched?: boolean;
   /** Opened to decide between two texts, from the bar: a page without its region leaves it to the form. */
   decide?: boolean;
+  /** The press on the page it was opened by, or pressed again: a new one puts the keyboard in the field, at `caret`. */
+  press?: { caret: CaretPlace | undefined };
 }
 
 /** What the page around a surface asks of it. */
@@ -100,24 +103,45 @@ export interface SurfaceParts {
 
 const WIDE: ReadonlySet<string> = new Set(["richText", "components", "objects", "component", "object", "json"]);
 
-/** Focuses the field once its editor is drawn (its code may still be loading), unless the person is in it already. */
-function focusField(root: HTMLElement, tries = 0): (() => void) | undefined {
-  const row = root.querySelector<HTMLElement>("[data-surface-rows] .form-field");
-  const loading = row?.dataset["kind"] === "richText" && row.querySelector(".ProseMirror") === null && tries < 40;
-  if (row && !loading) {
-    if (!row.contains(document.activeElement)) focusTarget(row).focus({ preventScroll: true });
-    return;
-  }
-  if (tries >= 40) return;
-  let next: (() => void) | undefined;
-  const timer = setTimeout(() => {
-    const at = document.activeElement;
-    if (at === null || at === document.body || at === root || !root.contains(at)) next = focusField(root, tries + 1);
-  }, 50);
-  return () => {
-    clearTimeout(timer);
-    next?.();
+/**
+ * Focuses the field once its editor is drawn (its code may still be loading), unless the person is in it already: at the
+ * place they clicked on the page, or where the browser puts the caret. What is typed before then goes in with it.
+ */
+function focusField(root: HTMLElement, caret?: CaretPlace): (() => void) | undefined {
+  let typed = "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const onKey = (event: globalThis.KeyboardEvent) => {
+    if (event.target !== root || event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    event.preventDefault();
+    typed += event.key;
   };
+  const stop = () => {
+    clearTimeout(timer);
+    root.removeEventListener("keydown", onKey, true);
+  };
+  const look = (tries: number) => {
+    const row = root.querySelector<HTMLElement>("[data-surface-rows] .form-field");
+    const loading = row?.dataset["kind"] === "richText" && row.querySelector(".ProseMirror") === null && tries < 40;
+    if (row && !loading) {
+      stop();
+      const target = focusTarget(row);
+      if (caret || !row.contains(document.activeElement)) target.focus({ preventScroll: true });
+      if (caret) putCaret(target, caret);
+      typeInto(target, typed);
+      return;
+    }
+    if (tries >= 40) return stop();
+    timer = setTimeout(() => {
+      const at = document.activeElement;
+      if (at === null || at === document.body || at === root || !root.contains(at)) look(tries + 1);
+      else stop();
+    }, 50);
+  };
+  root.addEventListener("keydown", onKey, true);
+  look(0);
+  // The keyboard is the page's until something here takes it.
+  if (timer !== undefined && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
+  return stop;
 }
 
 export function FieldSurface({ open, type, target, channel, why, control, onWiden, onFields, onClose, onDone, problem }: FieldSurfaceProps) {
@@ -222,6 +246,7 @@ export function FieldSurface({ open, type, target, channel, why, control, onWide
 
   // The region stays outlined on the page, which says where it is as it moves.
   const { path: regionPath, locale: regionLocale } = open.region;
+  const { press } = open;
   useEffect(() => {
     // Opened first: the page doesn't scroll to a region that shows, which would move it under its field.
     channel.opened({ entry, locale: regionLocale, path: regionPath });
@@ -263,8 +288,8 @@ export function FieldSurface({ open, type, target, channel, why, control, onWide
       el.focus({ preventScroll: true });
       return;
     }
-    return focusField(el);
-  }, [surface, first, path, regionPath]);
+    return focusField(el, press?.caret);
+  }, [surface, first, path, regionPath, press]);
 
   if (placed === null) return null;
   const titleId = "field-surface-title";

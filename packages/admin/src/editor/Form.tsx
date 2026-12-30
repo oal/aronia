@@ -9,12 +9,17 @@ import { useI18n, type I18n } from "../i18n/i18n.js";
 import { canonical, isObject, isRichText } from "../model/diff.js";
 import { emptyValue, fieldDescription, fieldLabel, fieldPlaceholder, groupLabel, sections, type FieldDef, type FieldOwner } from "../model/form.js";
 import { fieldVisibilityLabel } from "../model/visibility.js";
-import type { Held } from "../model/patch.js";
+import { bothOf, same as alike, sidesOf, type Held } from "../model/patch.js";
 import { FormContext, RowIds, sameFieldOwner, sameFormShared, useForm, useFormValueAt, type FormContextValue } from "./context.js";
 import { ConflictReferences, JsonReadOnly, ValuePreview } from "./fields.js";
+import { rightsFor, writes } from "../model/rights.js";
+import { mayRun, useAccess } from "../app.js";
 import { actorName } from "../model/review.js";
 import { FieldProblems } from "./FieldProblems.js";
 import { MarkerBox } from "./markers.js";
+import { ProblemNotice } from "../components/Problem.js";
+import { useChoice } from "./useChoice.js";
+import type { Choice } from "./session.js";
 import { errorText } from "../api.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import type { FieldName } from "../model/problems.js";
@@ -386,29 +391,37 @@ export function RefusedBox({ id, path, held, label = null }: { id: string | unde
 
 /**
  * "Kari changed this while you were editing": an attention box with the two values side by side (stacked where the
- * column is narrow), each with its action, Keep yours and Take theirs.
+ * column is narrow), each with its button and what that does, and for a text both, one after the other. Of a formatted text only
+ * the part both changed is shown.
  */
 export function ConflictBox({ path, field }: { path: string; field: FieldDef }) {
   const { t } = useI18n();
   const ctx = useForm();
   const conflict = ctx.conflictAt(path);
+  const { busy, error, choose } = useChoice(ctx.session);
+  const access = useAccess();
+  const sides = useMemo(() => (conflict ? sidesOf(conflict) : null), [conflict]);
   if (!conflict) return null;
   const same = canonical(conflict.mine) === canonical(conflict.theirs ?? null);
-  const keep = conflict.gone ? null : (
-    <Button size="sm" onPress={() => ctx.session.keepMine(path)}>
-      {t("conflict.keepMine")}
+  const { mine, theirs } = sides?.contested ?? { mine: conflict.mine, theirs: conflict.theirs ?? null };
+  const part = sides !== null && (!alike(mine, conflict.mine) || !alike(theirs, conflict.theirs));
+  const empty = (value: JsonValue) => isObject(value) && Array.isArray(value["content"]) && value["content"].length === 0;
+  const twice = sides ? !empty(mine) && !empty(theirs) : field.multiLine && bothOf(conflict) !== null;
+  const button = (choice: Choice, label: string) => (
+    <Button size="sm" isDisabled={busy} onPress={() => choose(path, choice)}>
+      {label}
     </Button>
   );
-  const take = (
-    <Button size="sm" onPress={() => ctx.session.takeTheirs(path)}>
-      {conflict.gone ? t("conflict.dismiss") : t("conflict.takeTheirs")}
-    </Button>
-  );
+  // Without the right to write nothing can be chosen, as what isn't chosen couldn't be kept in the history.
+  const mayWrite = mayRun(access.data, "entries.update") && writes(rightsFor(access.data, ctx.session.sys.site, ctx.entryType, ctx.session.sys.rights));
+  const readOnly = ctx.readOnly || !mayWrite;
+  const keep = conflict.gone || readOnly ? null : button("mine", t("conflict.keepMine"));
+  const take = !mayWrite && !conflict.gone ? null : button("theirs", conflict.gone ? t("conflict.dismiss") : t("conflict.takeTheirs"));
   return (
     <div className="conflict" role="alert" data-testid="field-conflict">
       <p className="conflict-q">
-        <strong className="conflict-title">{conflict.by ? t("conflict.changedBy", { name: actorName(conflict.by, { t }) }) : t("conflict.changed")}</strong>{" "}
-        {same ? null : t("conflict.pick")}
+        <strong className="conflict-title">{conflict.elsewhere ? t("conflict.elsewhere") : conflict.by ? t("conflict.changedBy", { name: actorName(conflict.by, { t }) }) : t("conflict.changed")}</strong>{" "}
+        {same || conflict.gone || readOnly ? null : t(part ? "conflict.pickPart" : "conflict.pick")}
       </p>
       {same ? (
         <div className="conflict-actions buttons">
@@ -420,31 +433,46 @@ export function ConflictBox({ path, field }: { path: string; field: FieldDef }) 
           <div className="conflict-sides">
             <div className="conflict-side">
               <span className={`conflict-label${ctx.changeset ? " conflict-label-cs" : ""}`}>{t("conflict.yours")}</span>
-              <div className="conflict-value">
-                <ValuePreview field={field} value={conflict.mine} />
-              </div>
+              <div className="conflict-value">{sides && empty(mine) ? <TakenOut /> : <ValuePreview field={field} value={mine} />}</div>
               {keep}
+              {keep ? <span className="conflict-does">{t("conflict.mineDoes")}</span> : null}
             </div>
             <div className="conflict-side">
               <span className="conflict-label">{t("conflict.theirs")}</span>
-              <div className="conflict-value">
-                <ValuePreview field={field} value={conflict.theirs ?? null} />
-              </div>
+              <div className="conflict-value">{sides && empty(theirs) ? <TakenOut /> : <ValuePreview field={field} value={theirs} />}</div>
               {take}
+              {conflict.gone || !take ? null : <span className="conflict-does">{t("conflict.theirsDoes")}</span>}
             </div>
           </div>
+          {twice && !readOnly ? (
+            <div className="conflict-more">
+              {button("both", t("conflict.keepBoth"))}
+              <span className="conflict-does">{t("conflict.bothDoes")}</span>
+            </div>
+          ) : null}
         </ConflictReferences>
       )}
-      {conflict.typed && !conflict.gone ? (
-        <div className="conflict-typed" data-testid="conflict-typed">
+      {readOnly && !conflict.gone ? <p className="conflict-more">{t(mayWrite ? "conflict.leased" : "conflict.mayNotWrite")}</p> : null}
+      {conflict.typed && !conflict.gone && !readOnly ? (
+        <div className="conflict-more" data-testid="conflict-typed">
           <p>{t("conflict.typed")}</p>
-          <Button size="sm" onPress={() => ctx.session.keepTyped(path)}>
-            {t("conflict.keepTyped")}
-          </Button>
+          {button("typed", t("conflict.keepTyped"))}
+        </div>
+      ) : null}
+      {error ? (
+        <div className="conflict-more">
+          <p>{t("conflict.unkept")}</p>
+          <ProblemNotice error={error} />
         </div>
       ) : null}
     </div>
   );
+}
+
+/** A side that took the text out. */
+function TakenOut() {
+  const { t } = useI18n();
+  return <span className="muted">{t("conflict.takenOut")}</span>;
 }
 
 /** A type's form: its sections in order, each group with its heading. */

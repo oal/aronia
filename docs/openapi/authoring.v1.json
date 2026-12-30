@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:d3fdd557b0ca3e57c7a7fdff0c9573c362bd3c2ab979f9461a704261ea82e2f8"
+    "x-aronia-catalog-hash": "sha256:5369caf659565b59f0f8355d2a7c98c291509cfd746ffe649b3918d660ff273c"
   },
   "servers": [
     {
@@ -3365,7 +3365,7 @@
     "/entries/{entry}/checkpoints": {
       "post": {
         "operationId": "drafts.checkpoint",
-        "summary": "Save a checkpoint of an entry's draft (the shared draft, or a changeset's): an immutable copy in its history, with an optional note, that entries.restoreVersion can bring back. Checkpoints are kept for the retention period (90 days by default).",
+        "summary": "Save a checkpoint of an entry's draft (the shared draft, or a changeset's): an immutable copy in its history, with an optional note, that entries.restoreVersion can bring back. With set, the copy has these values in place of the draft's, and the draft itself stays as it is: a text that gave way to someone else's is kept this way. Checkpoints are kept for the retention period (90 days by default).",
         "tags": [
           "drafts"
         ],
@@ -3435,6 +3435,17 @@
                   "value": {
                     "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
                   }
+                },
+                "example3": {
+                  "summary": "Keep a text that wasn't chosen",
+                  "value": {
+                    "locale": "en",
+                    "target": "shared",
+                    "set": {
+                      "summary": "My version of the summary."
+                    },
+                    "note": "Not chosen"
+                  }
                 }
               }
             }
@@ -3472,12 +3483,20 @@
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
         "x-aronia-no-agents": false,
+        "x-aronia-max-input-bytes": 16777216,
         "x-aronia-reasons": [
           "not_found/entry",
           "not_found/draft",
+          "not_found/component",
           "not_found/changeset",
           "conflict/changesetNotOpen",
-          "usage/badInput"
+          "usage/badInput",
+          "usage/unknownField",
+          "usage/badPath",
+          "usage/readOnlyField",
+          "usage/badRef",
+          "validation/fieldInvalid",
+          "refused/missingPermission"
         ]
       }
     },
@@ -26271,6 +26290,19 @@
               "null"
             ]
           },
+          "set": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "maxProperties": 2000
+          },
+          "asWritten": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "note": {
             "type": [
               "string",
@@ -26544,6 +26576,19 @@
           "target": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "set": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "maxProperties": 2000
+          },
+          "asWritten": {
+            "type": [
+              "boolean",
               "null"
             ]
           },

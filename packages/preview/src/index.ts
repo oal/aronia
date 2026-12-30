@@ -51,6 +51,7 @@ export { claimPreviewSlot, installSlotTransport, readSlotState, reloadPreview, w
 export type { SlotState } from "./slot.js";
 export { PREVIEW_FEATURES, PREVIEW_PROTOCOL_VERSION, STATIC_FEATURES, describeStack, holdRefreshes, mountPreviewOverlay, pathWithin, readBrowse, readHighlight, readOpened, readPatch, readPoint, startPreviewBridge } from "./bridge.js";
 export type { BridgeOptions, BrowseMessage, EditMessage, EditMessages, EditableField, FieldsMessage, FocusMessage, HighlightMessage, OpenMode, OpenedMessage, OverlayOptions, PatchMessage, PointMessage, ReadyMessage, RegionMessage, RegionRect } from "./bridge.js";
+export type { CaretPlace } from "./caret.js";
 export { hasStega, previewWantsStega, stegaClean, stegaDecode, stegaEncode, stegaEncodeBefore, stegaSplit } from "./stega.js";
 export type { StegaSegment } from "./stega.js";
 export { anchorsAt, fingerprint, lineTarget, readOutline, readScrollTo } from "./compare.js";
