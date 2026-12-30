@@ -356,6 +356,27 @@ function controlledApi() {
 }
 
 /** Pages cached with a client that reads through the controlled API. `publish` does what an adapter's revalidate does. */
+const siteAnswer = (origin: string) => ({
+  id: "main",
+  locales: ["en"],
+  defaultLocale: "en",
+  urlStrategy: "singleLocale",
+  origin,
+  origins: { en: origin },
+  indexable: true,
+  meta: { cacheTags: [] },
+});
+
+const unavailable = { title: "Unavailable", status: 503, code: "internal", reason: "unavailable", detail: null, hint: null, fix: null, errors: [] };
+
+const answerJson = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": status === 200 ? "application/json" : "application/problem+json" } });
+
+const originOf = (value: unknown): string | undefined => {
+  const result = value as { origin?: string; items?: { origin: string }[] };
+  return result.items?.[0]?.origin ?? result.origin;
+};
+
 function cachedPages(api: ReturnType<typeof controlledApi>, cache: TagCache) {
   const cms = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: api.fetch });
   return {
@@ -610,5 +631,137 @@ describe("a publish while a read is under way", () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it("works without WeakRef or FinalizationRegistry, with the client's own forgetReads", async () => {
+    vi.stubGlobal("WeakRef", undefined);
+    vi.stubGlobal("FinalizationRegistry", undefined);
+    try {
+      const api = controlledApi();
+      const cms = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: api.fetch });
+      const first = cms.entries("article");
+      await api.firstStarted;
+      expect(() => forgetReads()).not.toThrow();
+      const second = cms.entries("article");
+      await settle();
+      expect(api.requests).toBe(1);
+      api.content = "new";
+      cms.forgetReads();
+      const third = cms.entries("article");
+      await settle();
+      expect(api.requests).toBe(2);
+      api.release();
+      expect((await first).items[0]!.fields.title).toBe("old");
+      expect((await second).items[0]!.fields.title).toBe("old");
+      expect((await third).items[0]!.fields.title).toBe("new");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("calls another copy's forget() and keeps going when one throws", async () => {
+    const api = controlledApi();
+    const cms = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: api.fetch });
+    const registry = (globalThis as unknown as Record<symbol, { clients: Set<WeakRef<{ forget(): void }>> }>)[Symbol.for("@aronia-cms/client/reads")]!;
+    const called: string[] = [];
+    const throwing = { forget: () => { called.push("throwing"); throw new Error("another version"); } };
+    const working = { forget: () => { called.push("working"); } };
+    const throwingRef = new WeakRef(throwing);
+    const workingRef = new WeakRef(working);
+    registry.clients.add(throwingRef);
+    registry.clients.add(workingRef);
+    try {
+      const first = cms.entries("article");
+      await api.firstStarted;
+      expect(() => forgetReads()).not.toThrow();
+      expect(called).toEqual(["throwing", "working"]);
+      api.content = "new";
+      const second = cms.entries("article");
+      await settle();
+      expect(api.requests).toBe(2);
+      api.release();
+      expect((await first).items[0]!.fields.title).toBe("old");
+      expect((await second).items[0]!.fields.title).toBe("new");
+    } finally {
+      registry.clients.delete(throwingRef);
+      registry.clients.delete(workingRef);
+    }
+  });
+
+  it.each(["site", "sites"] as const)("keeps a forgotten %s entry stale when its waiting caller gives up", async (kind) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(1_000_000);
+    const answer = (origin: string) => (kind === "site" ? siteAnswer(origin) : { items: [siteAnswer(origin)], meta: { cacheTags: [] } });
+    let requests = 0;
+    let release!: () => void;
+    let started!: () => void;
+    const refreshStarted = new Promise<void>((resolve) => (started = resolve));
+    const refreshGate = new Promise<void>((resolve) => (release = resolve));
+    const fetchImpl = (async () => {
+      const n = ++requests;
+      if (n === 2) {
+        started();
+        await refreshGate;
+      }
+      const origin = n === 1 ? "https://v1.example.com" : n === 2 ? "https://v2.example.com" : "https://v3.example.com";
+      return answerJson(answer(origin));
+    }) as typeof fetch;
+    const cms = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: fetchImpl });
+    const read = () => (kind === "site" ? cms.site() : cms.sites());
+    expect(originOf(await read())).toBe("https://v1.example.com");
+    await vi.advanceTimersByTimeAsync(SITE_CACHE_MS + 1);
+    const waiting = cms.withDeadline(Date.now() + 100);
+    const refresh = kind === "site" ? waiting.site() : waiting.sites();
+    await refreshStarted;
+    cms.forgetReads();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(originOf(await refresh)).toBe("https://v1.example.com");
+    expect(originOf(await read())).toBe("https://v3.example.com");
+    expect(requests).toBe(3);
+    release();
+    await settle();
+    expect(originOf(await read())).toBe("https://v3.example.com");
+  });
+
+  it("uses an expired kept sites() answer as site()'s last good answer", async () => {
+    let requests = 0;
+    const fetchImpl = (async () => {
+      const n = ++requests;
+      if (n === 1) return answerJson({ items: [siteAnswer("https://old.example.com")], meta: { cacheTags: [] } });
+      return answerJson(unavailable, 503);
+    }) as typeof fetch;
+    const cms = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: fetchImpl, retries: 0 });
+    expect((await cms.sites()).items[0]!.origin).toBe("https://old.example.com");
+    expect((await cms.site()).origin).toBe("https://old.example.com");
+    cms.forgetReads();
+    expect((await cms.site()).origin).toBe("https://old.example.com");
+    expect(requests).toBe(2);
+  });
+
+  it.each(["site", "sites"] as const)("keeps an in-progress %s() read from before forgetReads as an expired good answer", async (kind) => {
+    const answer = (origin: string) => (kind === "site" ? siteAnswer(origin) : { items: [siteAnswer(origin)], meta: { cacheTags: [] } });
+    let requests = 0;
+    let release!: () => void;
+    let started!: () => void;
+    const firstStarted = new Promise<void>((resolve) => (started = resolve));
+    const firstGate = new Promise<void>((resolve) => (release = resolve));
+    const fetchImpl = (async () => {
+      const n = ++requests;
+      if (n === 1) {
+        started();
+        await firstGate;
+      }
+      if (n === 2) return answerJson(unavailable, 503);
+      return answerJson(answer("https://v1.example.com"));
+    }) as typeof fetch;
+    const cms = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: fetchImpl, retries: 0 });
+    const read = () => (kind === "site" ? cms.site() : cms.sites());
+    const first = read();
+    await firstStarted;
+    cms.forgetReads();
+    release();
+    expect(originOf(await first)).toBe("https://v1.example.com");
+    expect(originOf(await read())).toBe("https://v1.example.com");
+    expect(requests).toBe(2);
   });
 });

@@ -808,8 +808,8 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
 export function createClient<S extends SchemaShape, const TSite extends SiteOf<S> = SiteOf<S>>(
   options: ClientOptions<S, TSite>,
 ): AroniaClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>> {
-  const reads: ClientReads = { inFlight: new Map(), sitesKept: new Map() };
-  registerReads(reads);
+  const reads = createReads();
+  registerReads(reads.forget);
   return makeClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>>(normalize(options), reads, { collector: null, token: options.token ?? null, stega: false, hints: false, visitor: visitorScope(options.visitor), deadline: null });
 }
 
@@ -863,67 +863,88 @@ interface KeptSite {
 /** Numbers the reads of kept answers in the order they start, so a late answer never replaces a newer one. */
 let siteReads = 0;
 
+/** What the registry calls on a client from any copy of this package. */
+interface Forgettable {
+  forget(): void;
+}
+
 /** A root client's maps of reads in flight and kept site answers, shared by every client made from it. */
 interface ClientReads {
   inFlight: Map<string, Promise<Fetched>>;
   sitesKept: Map<string, KeptSite>;
+  /** Held here so the registered object stays alive as long as the client does. */
+  readonly forget: Forgettable;
 }
 
 interface ReadsRegistry {
-  clients: Set<WeakRef<ClientReads>>;
-  collected: FinalizationRegistry<WeakRef<ClientReads>>;
+  clients: Set<WeakRef<Forgettable>>;
+  collected: FinalizationRegistry<WeakRef<Forgettable>>;
 }
 
 /** The registry is on globalThis so two copies of this package in one process forget the same clients. */
 const READS_KEY = Symbol.for("@aronia-cms/client/reads");
 
-function readsRegistry(): ReadsRegistry {
+function readsRegistry(): ReadsRegistry | null {
   const scope = globalThis as unknown as Record<symbol, unknown>;
   let registry = scope[READS_KEY] as ReadsRegistry | undefined;
-  if (registry === undefined) {
-    const clients = new Set<WeakRef<ClientReads>>();
-    registry = {
-      clients,
-      collected: new FinalizationRegistry<WeakRef<ClientReads>>((ref) => {
-        clients.delete(ref);
-      }),
-    };
-    scope[READS_KEY] = registry;
-  }
+  if (registry !== undefined) return registry;
+  if (typeof WeakRef !== "function" || typeof FinalizationRegistry !== "function") return null;
+  const clients = new Set<WeakRef<Forgettable>>();
+  registry = {
+    clients,
+    collected: new FinalizationRegistry<WeakRef<Forgettable>>((ref) => {
+      clients.delete(ref);
+    }),
+  };
+  scope[READS_KEY] = registry;
   return registry;
 }
 
-function registerReads(reads: ClientReads): void {
-  const { clients, collected } = readsRegistry();
-  const ref = new WeakRef(reads);
-  clients.add(ref);
-  collected.register(reads, ref);
-}
-
 /** Makes a client's reads under way stale without losing its last good site answers. */
-function forgetClient(reads: ClientReads): void {
-  reads.inFlight.clear();
-  for (const kept of reads.sitesKept.values()) {
+function forgetMaps(inFlight: Map<string, Promise<Fetched>>, sitesKept: Map<string, KeptSite>): void {
+  inFlight.clear();
+  for (const kept of sitesKept.values()) {
     kept.forgotten = true;
     kept.expires = -1;
   }
+}
+
+function createReads(): ClientReads {
+  const inFlight = new Map<string, Promise<Fetched>>();
+  const sitesKept = new Map<string, KeptSite>();
+  return { inFlight, sitesKept, forget: { forget: () => forgetMaps(inFlight, sitesKept) } };
+}
+
+function registerReads(forget: Forgettable): void {
+  if (typeof WeakRef !== "function" || typeof FinalizationRegistry !== "function") return;
+  const registry = readsRegistry();
+  if (registry === null) return;
+  const ref = new WeakRef(forget);
+  registry.clients.add(ref);
+  registry.collected.register(forget, ref);
 }
 
 /**
  * Forgets every GET in flight and makes every kept `site()`/`sites()` answer stale for every client made by
  * `createClient`, including clients made separately or with `withTags`, `withVisitor`, `forSite` and the rest. Callers
  * already waiting still get their answers; callers after this start new reads. The last good site answers stay as the
- * fallback for a refresh that fails or runs out of time. Call it before purging the page cache on a publish.
+ * fallback for a refresh that fails or runs out of time. Call it before purging the page cache on a publish. A runtime
+ * without `WeakRef` or `FinalizationRegistry` registers no clients, so each client's own `forgetReads()` is the way there.
  */
 export function forgetReads(): void {
-  const { clients } = readsRegistry();
-  for (const ref of clients) {
-    const reads = ref.deref();
-    if (reads === undefined) {
-      clients.delete(ref);
+  const registry = readsRegistry();
+  if (registry === null) return;
+  for (const ref of registry.clients) {
+    const forgettable = ref.deref();
+    if (forgettable === undefined) {
+      registry.clients.delete(ref);
       continue;
     }
-    forgetClient(reads);
+    try {
+      forgettable.forget();
+    } catch {
+      // A throwing client (for example another copy of this package) must not stop the rest or the page purge.
+    }
   }
 }
 
@@ -1157,13 +1178,14 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
 
   /**
    * What a caller does when its deadline runs out while it waits for a kept site or sites answer. With a good answer
-   * within its day, that answer is returned and stands for a minute (then the host is asked again); the in-flight
-   * refresh is no longer joined by new callers, but a late answer still fills the entry unless a newer read has answered. With
-   * no good answer, the entry is dropped and new callers start a fresh read.
+   * within its day, that answer is returned and, unless the entry was forgotten by a purge, made fresh for a minute
+   * (then the host is asked again); the in-flight refresh is no longer joined by new callers, but a late answer still
+   * fills the entry unless a newer read has answered. With no good answer, the entry is dropped and new callers start a
+   * fresh read.
    */
   const giveUpOn = <V>(key: string, entry: KeptSite): (() => { value: V } | null) => () => {
     const good = goodOf<V>(entry);
-    if (sitesKept.get(key) === entry) {
+    if (sitesKept.get(key) === entry && !entry.forgotten) {
       if (good !== null) {
         entry.expires = Date.now() + SITE_CACHE_MS;
         entry.value = Promise.resolve(good.value);
@@ -1213,6 +1235,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       const token = options?.token ?? scope.token ?? "";
       const now = Date.now();
       const late = () => deadlineError("GET", url);
+      let listedGood: { value: T; at: number; read: number } | null = null;
       if (query.kind === "site") {
         // A kept sites() answer already holds this site: answer from it rather than asking for the same item again.
         // While the list refreshes, wait for that answer; a failed refresh falls through to the site endpoint.
@@ -1228,6 +1251,11 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
           }
           const site = listed?.items.find((item) => item.id === query.args.site);
           if (site !== undefined) return site as T;
+        } else {
+          // An expired list is still the site's last good answer while it is within the stale limit.
+          const goodList = goodOf<SiteList>(keptSites);
+          const site = goodList?.value.items.find((item) => item.id === query.args.site);
+          if (goodList !== null && site !== undefined) listedGood = { value: site as T, at: goodList.at, read: goodList.read };
         }
       }
       const key = `${url}\n${token}`;
@@ -1236,7 +1264,8 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
         touchSite(key, kept);
         return await beforeDeadline(kept.value as Promise<T>, deadline, late, giveUpOn<T>(key, kept));
       }
-      const good = goodOf<T>(kept);
+      const ownGood = goodOf<T>(kept);
+      const good = ownGood === null ? listedGood : listedGood === null || ownGood.read >= listedGood.read ? ownGood : listedGood;
       if (deadline !== null && Date.now() >= deadline) {
         // The wait for the list took the whole limit: the site's own last good answer still stands.
         if (good !== null) return good.value;
@@ -1250,10 +1279,14 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
         entry.leave = leave;
       }).then(
         (answer) => {
-          // A forgotten read still answers its own callers, but never puts its answer back.
-          if (entry.forgotten) return answer;
-          // A late answer fills the entry unless a newer read has answered: one that is still waiting is no answer.
           const current = sitesKept.get(key) ?? entry;
+          if (entry.forgotten) {
+            // A read from before a purge answers its own callers and stays an expired fallback: it never counts as
+            // fresh, and never replaces a newer good answer.
+            if (current.good === null || current.good.read <= read) current.good = { value: answer, at: Date.now(), read };
+            return answer;
+          }
+          // A late answer fills the entry unless a newer read has answered: one that is still waiting is no answer.
           if (current.good === null || current.good.read <= read) {
             current.good = { value: answer, at: Date.now(), read };
             current.expires = Date.now() + SITE_CACHE_MS;
@@ -1569,7 +1602,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       return makeClient<S, SiteLocaleOf<S, K>>({ ...config, site }, reads, scope);
     },
     forgetReads() {
-      forgetClient(reads);
+      reads.forget.forget();
     },
   };
   return client;

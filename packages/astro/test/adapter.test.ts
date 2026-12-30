@@ -606,18 +606,27 @@ describe("aroniaMiddleware and resolvePage", () => {
     expect(requests).toBe(2);
   });
 
-  it("revalidates when the middleware's client has no forgetReads method", async () => {
-    const legacy = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms });
-    delete (legacy as { forgetReads?: () => void }).forgetReads;
-    const middleware = aroniaMiddleware(legacy, { ...options, revalidateSecret: secret, cache: createTagCache() });
-    const body = JSON.stringify({ type: "aronia.revalidate", timestamp: "", data: { tags: ["e:0195-home"], event: { id: "e", type: "changeset.published", at: "" }, part: 1, parts: 1 } });
-    const now = Math.floor(Date.now() / 1000);
-    const request = new Request("https://www.example.com/__aronia/revalidate", {
-      method: "POST",
-      body,
-      headers: { "webhook-id": "msg_1", "webhook-timestamp": String(now), "webhook-signature": await signWebhook(secret, "msg_1", now, body) },
-    });
-    expect(((await middleware(contextFor(request), async () => new Response("app"))) as Response).status).toBe(204);
+  it("revalidates when the middleware's client has no forgetReads method or it throws", async () => {
+    for (const breakClient of [
+      (legacy: AroniaClient<Schema>) => delete (legacy as { forgetReads?: () => void }).forgetReads,
+      (legacy: AroniaClient<Schema>) => {
+        legacy.forgetReads = () => {
+          throw new Error("another version");
+        };
+      },
+    ]) {
+      const legacy = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms });
+      breakClient(legacy);
+      const middleware = aroniaMiddleware(legacy, { ...options, revalidateSecret: secret, cache: createTagCache() });
+      const body = JSON.stringify({ type: "aronia.revalidate", timestamp: "", data: { tags: ["e:0195-home"], event: { id: "e", type: "changeset.published", at: "" }, part: 1, parts: 1 } });
+      const now = Math.floor(Date.now() / 1000);
+      const request = new Request("https://www.example.com/__aronia/revalidate", {
+        method: "POST",
+        body,
+        headers: { "webhook-id": "msg_1", "webhook-timestamp": String(now), "webhook-signature": await signWebhook(secret, "msg_1", now, body) },
+      });
+      expect(((await middleware(contextFor(request), async () => new Response("app"))) as Response).status).toBe(204);
+    }
   });
 
   it("asks for the path as the visitor wrote it, and redirects to the location as it is", async () => {

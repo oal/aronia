@@ -486,9 +486,9 @@ An asset that isn't published has no public URL, and an `<img>` carries no token
 
 **The adapters' page cache** (`createTagCache`) is on by default when a revalidate secret is set, outside development. Without a secret nothing would say what changed, so there is none, and the adapter logs that once.
 
-- It keeps tagged, public GET answers with status 200 and no cookie for an hour at most, bounded by entries, bytes and eight variants a path.
-- **The key is the path without the host**, so made-up `Host` headers share one page, unless the page says `Vary: Host`. A kept page is served on its own origin and to a probe host, so an alias still redirects; a host seen to render it shares it too.
-- **A page being rendered when one of its tags is purged is sent but not kept.** A purge also forgets the client's GETs in flight, so later renders read again (adapters do it; apps call `forgetReads()`). A cache an app writes in a shared store needs the same: take a ticket before reading, check it in the write's atomic step, and keep purges in the store, since the webhook reaches one process.
+- It keeps tagged, public GET answers with status 200 that set no cookie, for an hour at most. It is bounded by entries, bytes and eight variants a path.
+- **The key is the path without the host**, so made-up `Host` headers share one page, unless the page says `Vary: Host`. A kept page is served on its own origin and to a probe host, so an alias still reaches its redirect. A host seen to render the page itself, such as one a proxy rewrote, shares it too.
+- **A page being rendered when one of its tags is purged is sent but not kept.** A purge forgets the client's reads in flight (`forgetReads()`). A cache an app writes in a shared store needs the same: take a ticket before reading, check it atomically in the write, and keep purges there, since the webhook reaches one process.
 - **One render at a time per page**, with the rules of [Razor's cache](#the-page-cache).
 - It never answers 304: the kept page's policy names that render's scripts, and the browser may hold another body.
 

@@ -36,8 +36,10 @@ default.
 `client.forgetReads()` forgets this client's GETs in flight and makes its kept `site()`/`sites()` answers stale, so
 callers after it start new reads instead of joining old ones. The last good site answer stays as the fallback for a
 refresh that fails or runs out of time. The exported `forgetReads()` does that for every client made by `createClient`.
-Call it before `cache.purge(tags)` when you wire `createTagCache` and `handleRevalidate` yourself; the framework
-adapters do it in their revalidate endpoint. Callers already waiting on a forgotten read still get their answer.
+In a runtime without `WeakRef` or `FinalizationRegistry`, clients aren't registered, so the exported function doesn't
+reach them: call the client's own `forgetReads()` instead. Call `forgetReads()` before `cache.purge(tags)` when you wire
+`createTagCache` and `handleRevalidate` yourself; the framework adapters do it in their revalidate endpoint. Callers
+already waiting on a forgotten read still get their answer.
 
 Aronia is pre-release: APIs may change without notice before 1.0. Documentation, the specification and the source
 are at [github.com/oal/aronia](https://github.com/oal/aronia). Licensed under MPL-2.0.
