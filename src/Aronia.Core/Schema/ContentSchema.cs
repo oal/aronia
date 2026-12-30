@@ -803,6 +803,24 @@ public sealed class PartSchema : IFieldSet
     /// <summary>The fields whose values differ between two snapshots of this part, in schema order.</summary>
     public List<string> ChangedFields(JsonObject draft, JsonObject baseFields) =>
         [.. Fields.Where(f => !JsonNode.DeepEquals(draft[f.Key], baseFields[f.Key])).Select(f => f.Key)];
+
+    /// <summary>
+    /// The fields whose values differ between <paramref name="draft"/> and stored values, read field by field:
+    /// <see cref="ChangedFields(JsonObject, JsonObject)"/> without building the whole upgraded base.
+    /// </summary>
+    public List<string> ChangedFrom(JsonObject draft, JsonObject? stored)
+    {
+        var changed = new List<string>();
+        foreach (var field in Fields)
+        {
+            var value = field.TryRead(stored, out var storedValue) ? field.UpgradeValue(storedValue) : field.CreateDefault();
+            if (!JsonNode.DeepEquals(draft[field.Key], value))
+            {
+                changed.Add(field.Key);
+            }
+        }
+        return changed;
+    }
 }
 
 /// <summary>A content type (or a component type) as the domain core uses it, parsed from the manifest.</summary>

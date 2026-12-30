@@ -473,7 +473,7 @@ internal static class EntryWrites
         }
         var schema = part.Schema;
         var fields = schema.Upgrade(view);
-        var changed = schema.ChangedFields(fields, part.BaseFields);
+        var changed = schema.ChangedFrom(fields, part.BaseStored);
         schema.CarryInto(fields, part.RawCurrent);
         var snapshot = fields;
         changed.AddRange(part.UnknownChangedFields.Where(f => !changed.Contains(f)));
@@ -506,7 +506,7 @@ internal static class EntryWrites
             FieldRevisions = fieldRevisions,
         };
         await ctx.Content.SaveDraftAsync(draft, ct).ConfigureAwait(false);
-        await ctx.Content.ReplaceDraftReferencesAsync(entryId, part.Locale, layer, DraftReferences(ctx.Schema, part.Schema, entryId, part.Locale, layer, fields, changed), ct).ConfigureAwait(false);
+        await ctx.Content.ReplaceDraftReferencesAsync(entryId, part.Locale, layer, DraftReferences(ctx.Schema, part.Schema, entryId, part.Locale, layer, fields, changed, upgraded: true), ct).ConfigureAwait(false);
         return draft;
     }
 
@@ -550,8 +550,9 @@ internal static class EntryWrites
     }
 
     /// <summary>A draft's rows in the reference index: the references in the fields it changes (its other fields are the published version's).</summary>
-    public static IReadOnlyList<ReferenceRow> DraftReferences(ContentSchema schema, PartSchema part, Guid entryId, string locale, Guid? changesetId, JsonObject fields, IReadOnlyCollection<string> changed) =>
-        [.. ValueWalker.References(schema, part, part.Upgrade(fields))
+    public static IReadOnlyList<ReferenceRow> DraftReferences(ContentSchema schema, PartSchema part, Guid entryId, string locale, Guid? changesetId, JsonObject fields, IReadOnlyCollection<string> changed,
+        bool upgraded = false) =>
+        [.. ValueWalker.References(schema, part, upgraded ? fields : part.Upgrade(fields))
             .Where(r => changed.Contains(TopField(r.Path)))
             .Select(r => Row(entryId, locale, null, changesetId, true, r))];
 
