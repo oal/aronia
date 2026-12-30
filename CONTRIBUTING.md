@@ -48,9 +48,9 @@ clone share its queue and the passes it keeps.
 
 - **For a branch:** build the solution and run the tests of what you changed. A branch needs no gate before its review, and reviewers run only their own
   probing tests.
-- **Before merging:** approved branches are merged together into a `gate/<name>` branch, which gets the full gate once (`scripts/gate.sh --full`): every suite on
-  both storages, the timing tests and the end-to-end scripts of the changed paths. It runs on `main`, `gate/*` and `release/*` branches only, one at a time. After a fix in
-  that branch, `scripts/gate.sh` is a quicker check: build, unit tests, the suites on SQLite and `pnpm test`, by the changed files.
+- **Before merging:** approved branches are merged together into a `gate/<name>` branch, which gets the gate once (`scripts/gate.sh`): the suites on
+  both storages, `pnpm test` and the end-to-end scripts of the changed paths. It runs on `main`, `gate/*` and `release/*` branches only, one at a time. After a fix in
+  that branch, run the failed steps again (`--only`).
 - **Nightly on `main`:** `scripts/gate.sh --nightly`. **For a release:** `scripts/gate.sh --all` and benchy.
 
 Say in the pull request what you ran.

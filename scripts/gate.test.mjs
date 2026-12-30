@@ -9,8 +9,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   STEPS, selectSteps, stepDefinition, resultKey, environmentForStep, parseTrx, verifyTrx, missingRequiredTests,
   looksSeededSource, looksSeededMessage, displayNameFilter, summarize, formatSummaryTable,
-  SELECTION_ROWS, isEverythingPath, isAllowedEnv, isKeyedEnv, scrubEnvironment, NATIVE_CLI,
-  testArguments, mayRunFullGate, TIMING_PACKAGES, PLAIN_SECONDS, effectiveStep, runsAlone, e2eRow, e2eSlotsFor, TEMPLATE_PARTS, ADMIN_PARTS, PLAYWRIGHT_VERSION,
+  SELECTION_ROWS, NIGHTLY_STEPS, isEverythingPath, isAllowedEnv, isKeyedEnv, scrubEnvironment, NATIVE_CLI,
+  testArguments, mayRunGate, TIMING_PACKAGES, PLAIN_SECONDS, effectiveStep, runsAlone, e2eRow, e2eSlotsFor, TEMPLATE_PARTS, ADMIN_PARTS, PLAYWRIGHT_VERSION,
 } from "./gate-lib.mjs";
 import {
   runGate, runCli, reservePorts, acquireSlot, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep, parseArgs, fullGateLock,
@@ -52,7 +52,7 @@ function makeRepo(t, name = "repo") {
   const dir = path.join(base, name);
   fs.mkdirSync(dir);
   const run = (args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
-  run(["init", "-q"]);
+  run(["init", "-q", "-b", "main"]);
   run(["config", "user.email", "gate@example.com"]);
   run(["config", "user.name", "Gate Test"]);
   fs.writeFileSync(path.join(dir, "tracked.txt"), "original\n");
@@ -231,10 +231,10 @@ test("table covers projects, src/packages folders and E2E scripts; native output
     "ARONIA_E2E_AOT_CMS_PORT", "ARONIA_E2E_TPL_DASHBOARD_PORT", "ARONIA_E2E_RAZOR_SITE_PORT"]) assert.ok(portNames.has(env), `missing port ${env}`);
 });
 
-test("selection: branch base plus matching rows; docs prose stays its own rule; unknown/root paths run everything", () => {
-  const BASE = new Set(["build", "pnpm-install", "pnpm-build", ...STEPS.filter((s) => s.kind === "dotnet-test").map((s) => s.name),
-    "openapi-current", "cli-reference-current", "codegen-check", "pnpm-test", "timing-npm", "e2e-m1", "gate-tests", "playwright"]);
-  const allNames = STEPS.filter((s) => !s.nightlyOnly).map((s) => s.name).sort();
+test("selection: branch base plus matching rows; docs prose stays its own rule; unknown/root paths run everything but nightly's", () => {
+  const BASE = new Set(["build", "pnpm-install", "pnpm-build", ...STEPS.filter((s) => s.kind === "dotnet-test" && !NIGHTLY_STEPS.has(s.name)).map((s) => s.name),
+    "openapi-current", "cli-reference-current", "codegen-check", "pnpm-test", "e2e-m1", "gate-tests", "playwright"]);
+  const allNames = STEPS.filter((s) => !s.nightlyOnly && !NIGHTLY_STEPS.has(s.name)).map((s) => s.name).sort();
   const ADMIN = Object.keys(ADMIN_PARTS).map((part) => `e2e-admin-${part}`);
   const TEMPLATE = Object.keys(TEMPLATE_PARTS).map((part) => `e2e-template-${part}`);
   const expect = (file, steps = []) => {
@@ -242,39 +242,41 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
     const got = selectSteps({ changedFiles: [file] }).selected.map((i) => i.step.name).sort();
     assert.deepEqual(got, [...new Set([...BASE, ...extras])].sort(), `selection for ${file}`);
   };
-  expect("packages/admin/src/App.tsx", [...ADMIN, "storybook", "admin-demo-shots"]);
-  expect("packages/preview/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
-  expect("packages/client/src/y.ts", [...ADMIN, "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
-  expect("packages/react/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
-  expect("packages/richtext/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
-  expect("packages/tanstack-start/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", ...TEMPLATE]);
+  expect("packages/admin/src/App.tsx", [...ADMIN, "storybook"]);
+  expect("packages/preview/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", "storybook"]);
+  expect("packages/client/src/y.ts", [...ADMIN, "e2e-razor", "e2e-testing", "storybook"]);
+  expect("packages/react/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", "storybook"]);
+  expect("packages/richtext/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", "storybook"]);
+  expect("packages/tanstack-start/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing"]);
+  expect("packages/admin/demo/scenes.ts", [...ADMIN, "storybook", "admin-demo-shots"]);
+  expect("src/Aronia.Admin.Demo/X.cs", [...ADMIN, "admin-demo-shots"]);
   expect("src/Aronia.Core/Content/X.cs", ["e2e-sqlite", "e2e-mcp"]);
   expect("src/Aronia.Core/Sync/SyncFiles.cs", ["e2e-sqlite", "e2e-mcp", "e2e-sync"]);
   expect("src/Aronia.Core/Hosting/EnvironmentState.cs", ["e2e-sqlite", "e2e-mcp", "e2e-sync"]);
   expect("src/Aronia.Core/Media/BlobStore.cs", ["e2e-sqlite", "e2e-mcp", "e2e-sync"]);
   expect("src/Aronia.AspNetCore/X.cs", ["e2e-sqlite", "e2e-mcp"]);
-  expect("src/Aronia.Postgres/X.cs", ["e2e-sync", "e2e-efcore"]);
-  expect("src/Aronia.Sqlite/X.cs", ["e2e-sqlite", "e2e-template-sqlite", "e2e-efcore-sqlite"]);
+  expect("src/Aronia.Postgres/X.cs", ["e2e-sync", "dotnet-test-Aronia.PropertyTests"]);
+  expect("src/Aronia.Sqlite/X.cs", ["e2e-sqlite"]);
   expect("src/Aronia.Identity/X.cs", ["e2e-mcp", ...ADMIN]);
   expect("src/Aronia.Mcp/X.cs", ["e2e-mcp", ...ADMIN]);
   expect("src/Aronia.Admin/X.cs", [...ADMIN]);
   expect("src/Aronia.Assistant/X.cs", [...ADMIN]);
-  expect("packages/astro/src/x.ts", [...TEMPLATE, "e2e-template-sqlite"]);
+  expect("packages/astro/src/x.ts", ["e2e-template-astro", "e2e-template-blog-astro"]);
   expect("templates/Aronia.Templates/content/x", [...TEMPLATE, "e2e-template-sqlite"]);
   expect("src/Aronia.Aspire.Hosting/X.cs", [...TEMPLATE, "e2e-template-sqlite"]);
   expect("packages/testing/src/x.ts", ["e2e-testing"]);
-  expect("src/Aronia.Razor/SitePages.cs", ["e2e-razor", "e2e-template-sqlite"]);
-  expect("src/Aronia.Razor.Analyzers/X.cs", ["e2e-razor", "e2e-template-sqlite"]);
-  expect("packages/razor/src/x.ts", ["e2e-razor", "e2e-template-sqlite"]);
+  expect("src/Aronia.Razor/SitePages.cs", ["e2e-razor"]);
+  expect("src/Aronia.Razor.Analyzers/X.cs", ["e2e-razor"]);
+  expect("packages/razor/src/x.ts", ["e2e-razor"]);
   expect("src/Aronia.EntityFrameworkCore/X.cs", ["e2e-efcore", "e2e-efcore-sqlite"]);
   expect("src/Aronia.EntityFrameworkCore.Postgres/X.cs", ["e2e-efcore"]);
   expect("src/Aronia.EntityFrameworkCore.Sqlite/X.cs", ["e2e-efcore-sqlite"]);
-  expect("src/Aronia.Cli/CliContext.cs", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", ...TEMPLATE, "cli-aot-publish"]);
-  expect("packages/aronia-cms/package.json", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", ...TEMPLATE]);
-  expect("packaging/homebrew/x", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", ...TEMPLATE]);
+  expect("src/Aronia.Cli/CliContext.cs", ["cli-aot-publish", "e2e-mcp", "e2e-sync"]);
+  expect("packages/aronia-cms/package.json", ["e2e-cli-dist"]);
+  expect("packaging/homebrew/x", ["e2e-cli-dist"]);
   expect("samples/web/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", "e2e-sqlite"]);
-  expect("src/Aronia.Statistics/Aronia.Statistics.csproj", ["e2e-aot", ...TEMPLATE, "e2e-efcore", "e2e-efcore-sqlite"]);
-  expect("src/Aronia.Core/packages.lock.json", ["e2e-sqlite", "e2e-mcp", "e2e-aot", ...TEMPLATE, "e2e-efcore", "e2e-efcore-sqlite"]);
+  expect("src/Aronia.Statistics/Aronia.Statistics.csproj");
+  expect("src/Aronia.Core/packages.lock.json", ["e2e-sqlite", "e2e-mcp"]);
   expect("src/Aronia.Statistics/X.cs");
   expect("src/Aronia.Search.Vector/X.cs");
   expect("src/Aronia.Blobs.S3/X.cs");
@@ -282,6 +284,7 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("src/Aronia.Testing/X.cs");
   expect("src/Aronia/X.cs");
   expect("tests/Aronia.Core.Tests/X.cs");
+  expect("tests/Aronia.PropertyTests/X.cs", ["dotnet-test-Aronia.PropertyTests"]);
   for (const file of ["docs/openapi/authoring.v1.json", "docs/reference/cli.md", "docs/perf/actions.json", ".claude/skills/benchy/SKILL.md",
     ".github/workflows/ci.yml", "deploy/kitchensink/cms.Dockerfile", "scripts/perf/perf.sh", "scripts/stress/crash.sh"]) expect(file);
   expect("scripts/e2e-m1.sh", ["e2e-m1"]);
@@ -300,7 +303,7 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("scripts/admin-demo-shots.sh", ["admin-demo-shots"]);
   for (const file of ["Directory.Build.props", "global.json", "nuget.config", "Aronia.slnx", "pnpm-lock.yaml", "pnpm-workspace.yaml",
     "package.json", "tsconfig.base.json", "src/EmbeddedUi.targets", "scripts/build-embedded-ui.mjs", "scripts/gate.mjs", "unclassified/new.xyz"]) {
-    assert.deepEqual(selectSteps({ changedFiles: [file] }).selected.map((i) => i.step.name).sort(), allNames, `${file} runs everything`);
+    assert.deepEqual(selectSteps({ changedFiles: [file] }).selected.map((i) => i.step.name).sort(), allNames, `${file} runs everything but nightly's`);
   }
   const docs = selectSteps({ changedFiles: ["README.md", "docs/spec/07-frontend.md"] });
   const docNames = docs.selected.map((i) => i.step.name);
@@ -651,47 +654,20 @@ test("a tree or HEAD change during the run fails and records nothing", async (t)
   }
 });
 
-test("quick is the default, runs by what changed, and never picks a timing test, an E2E script or a stress run", () => {
-  assert.equal(parseArgs([]).quick, true);
-  for (const mode of ["--full", "--all", "--nightly"]) assert.equal(parseArgs([mode]).quick, false);
-  assert.throws(() => parseArgs(["--quick", "--full"]), /cannot be combined/);
-  const quick = (...changedFiles) => selectSteps({ changedFiles, quick: true }).selected.map((i) => i.step.name);
-  const has = (names, yes, no) => {
-    for (const n of yes) assert.ok(names.includes(n), `${n} in ${names}`);
-    for (const n of no) assert.ok(!names.includes(n), `${n} not in ${names}`);
-  };
-  const sqlite = "dotnet-test-Aronia.IntegrationTests-sqlite", postgres = "dotnet-test-Aronia.IntegrationTests", properties = "dotnet-test-Aronia.PropertyTests-sqlite";
-  has(quick("src/Aronia.Core/X.cs"), ["build", sqlite, properties, "dotnet-test-Aronia.Core.Tests"], [postgres, "pnpm-test"]);
-  has(quick("src/Aronia.Postgres/X.cs"), [sqlite, postgres, properties], ["pnpm-test"]);
-  has(quick("src/Aronia.Mcp/X.cs"), [sqlite], [postgres, properties, "pnpm-test"]);
-  has(quick("packages/admin/src/App.tsx"), ["build", "pnpm-test", "storybook"], [sqlite, "dotnet-test-Aronia.Core.Tests"]);
-  has(quick("samples/web/src/x.ts"), ["pnpm-test", "codegen-check"], [sqlite]);
-  has(quick("tests/fixtures/slugs/cases.json"), [sqlite, "pnpm-test"], []);
-  has(quick("Directory.Build.props"), [sqlite, "pnpm-test"], []);
-  has(quick("unclassified/new.xyz"), [sqlite], []);
-  has(quick("README.md"), ["dotnet-test-Aronia.Cli.IntegrationTests-sqlite"], [sqlite, "dotnet-test-Aronia.Cli.IntegrationTests"]);
-  has(quick("docs/openapi/authoring.v1.json"), [sqlite, "openapi-current", "pnpm-test"], []);
-  assert.deepEqual(quick("scripts/gate.mjs"), ["gate-tests"]);
-  const docs = ["dotnet-test-Aronia.Cli.IntegrationTests-sqlite", "dotnet-test-Aronia.Razor.Tests-sqlite"];
-  has(quick("scripts/gate.mjs", "AGENTS.md"), ["gate-tests", ...docs], [sqlite]);
-  has(quick("src/Aronia.Core/AGENTS.md", "packages/admin/AGENTS.md"), docs, [sqlite, "pnpm-test", "gate-tests"]);
-  has(quick("packages/client/src/x.ts", "docs/spec/07-frontend.md"), ["pnpm-test", ...docs], [sqlite]);
-  has(quick("packages/admin/DESIGN.md"), ["pnpm-test", docs[0]], [sqlite]);
-  has(quick("src/Aronia.Identity/Assets/pages.css"), ["pnpm-test"], []);
-  has(quick("scripts/e2e-new.sh"), ["gate-tests"], ["build"]);
-  has(quick("scripts/build-embedded-ui.mjs"), ["build"], [sqlite]);
-  has(quick("src/Aronia.GraphQL/X.cs"), [properties], [postgres]);
-  has(quick("packages/admin/src/x.ts"), ["admin-demo-shots"], []);
-  has(quick("src/Aronia.Testing/AroniaPostgres.cs"), [sqlite, postgres], []);
-  has(quick("tests/Aronia.TestStorage/X.cs"), [postgres, properties], []);
-  const real = (file) => selectSteps({ changedFiles: [file], quick: true, readFile: (f) => fs.readFileSync(path.join(repoRoot, f), "utf8") }).selected.map((i) => i.step.name);
-  has(real("tests/Aronia.IntegrationTests/KeptPlansTests.cs"), [sqlite, postgres], []);
-  has(real("tests/Aronia.IntegrationTests/HostileImageTests.cs"), [sqlite], [postgres]);
-  for (const file of ["src/Aronia.Core/X.cs", "src/Aronia.Postgres/X.cs", "packages/client/src/x.ts", "Directory.Build.props", "samples/x"]) {
-    for (const { step: s } of selectSteps({ changedFiles: [file], quick: true }).selected) assert.ok(!s.timing && s.kind !== "e2e" && !s.nightlyOnly, `${file}: ${s.name}`);
+test("the batch's gate is the default, and leaves nightly's steps out unless the change is to what they test", () => {
+  assert.equal(parseArgs([]).full, true);
+  for (const mode of ["--all", "--nightly", "--only=build"]) assert.equal(parseArgs([mode]).full, false);
+  assert.throws(() => parseArgs(["--quick"]), /unknown option/);
+  assert.throws(() => parseArgs(["--full", "--all"]), /cannot be combined/);
+  for (const name of NIGHTLY_STEPS) assert.ok(STEPS.some((s) => s.name === name && !s.nightlyOnly), name);
+  for (const file of ["src/Aronia.Core/X.cs", "src/Aronia.Sqlite/X.cs", "packages/client/src/x.ts", "Directory.Packages.props", "pnpm-lock.yaml", "samples/x"]) {
+    const { selected, excluded } = selectSteps({ changedFiles: [file] });
+    assert.deepEqual(selected.filter((i) => NIGHTLY_STEPS.has(i.step.name)).map((i) => i.step.name), [], file);
+    for (const name of NIGHTLY_STEPS) assert.ok(excluded.some((e) => e.name === name && /left to nightly/.test(e.reason)), `${file}: ${name}`);
   }
-  assert.ok(selectSteps({ changedFiles: ["src/Aronia.Core/X.cs"], quick: true }).excluded.every((e) => /full gate/.test(e.reason)));
-  assert.throws(() => selectSteps({ quick: true, all: true }), /cannot be combined/);
+  // Every one but the timing tests, which have no path of their own, has a row that brings it in.
+  const named = new Set(SELECTION_ROWS.flatMap(([, steps]) => steps));
+  for (const name of NIGHTLY_STEPS) assert.ok(named.has(name) || name === "e2e-pack" || STEPS.find((s) => s.name === name).timing, name);
 });
 
 test("timing tests: every marked project has a step, and its suites leave them out", () => {
@@ -714,9 +690,9 @@ test("timing tests: every marked project has a step, and its suites leave them o
   assert.deepEqual([...names].sort(), [...TIMING_PACKAGES].sort());
 });
 
-test("a full gate is refused on a branch of its own, and one waits for another whatever its worktree", async (t) => {
-  for (const b of ["main", "gate/security-batch", "release/preview.21"]) assert.ok(mayRunFullGate(b), b);
-  for (const b of ["", undefined, "feat/x", "gate/", "mainly", "fix/gate/x"]) assert.ok(!mayRunFullGate(b), String(b));
+test("a gate is refused on a branch of its own, and one waits for another whatever its worktree", async (t) => {
+  for (const b of ["main", "gate/security-batch", "release/preview.21"]) assert.ok(mayRunGate(b), b);
+  for (const b of ["", undefined, "feat/x", "gate/", "mainly", "fix/gate/x"]) assert.ok(!mayRunGate(b), String(b));
   const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
   const run = async (args) => {
     const out = capture(), err = capture();
@@ -724,12 +700,12 @@ test("a full gate is refused on a branch of its own, and one waits for another w
     return { result, out: out.text, err: err.text };
   };
   execFileSync("git", ["checkout", "-q", "-b", "feat/x"], { cwd: repo });
-  for (const mode of ["--full", "--all", "--nightly"]) {
-    const refused = await run([mode, "--base", "HEAD"]);
+  for (const mode of [[], ["--full"], ["--all"], ["--nightly"], ["--only", "gate-tests"]]) {
+    const refused = await run([...mode, "--base", "HEAD"]);
     assert.equal(refused.result.exitCode, 2);
-    assert.match(refused.err, /Refusing to run the full gate on 'feat\/x'/);
+    assert.match(refused.err, /Refusing to run the gate on 'feat\/x'/);
   }
-  assert.equal((await run(["--base", "HEAD"])).result.exitCode, 0);
+  assert.equal((await run(["--plan", "--base", "HEAD"])).result.exitCode, 0);
   execFileSync("git", ["checkout", "-q", "-b", "gate/batch"], { cwd: repo });
   assert.equal((await run(["--full", "--base", "HEAD"])).result.exitCode, 0);
 
@@ -1664,8 +1640,6 @@ test("partial runs name their scope and --only cannot be combined with --all/--n
   const summary = JSON.parse(fs.readFileSync(changed.result.summaryJsonPath, "utf8"));
   assert.deepEqual(summary.leftOut, ["e2e-aot", "e2e-template"]);
   assert.match(fs.readFileSync(changed.result.summaryMdPath, "utf8"), /left out: e2e-aot, e2e-template/);
-  const quick = await runFake(repo, [s], { t, aux, shared, mode: "quick", excluded: [{ name: "e2e-aot", reason: "left" }] });
-  assert.match(quick.out, /PASSED \(quick check only; the full gate runs on the batch\)\s*$/);
   const only = await runFake(repo, [s], { t, aux, shared, mode: "only", excluded: [{ name: "other-step", reason: "not selected by --only" }] });
   assert.match(only.out, /PASSED \(only: only-step\)\s*$/);
   const full = await runFake(repo, [s], { t, aux, shared, mode: "all", excluded: [] });
@@ -1899,6 +1873,6 @@ test("e2e-aot's admin run is nightly's: named when left out, and a pass without 
   assert.ok(!night.out.includes("REUSED"), night.out);
   assert.equal(night.result.summary.lastLine, "PASSED");
   assert.match(fs.readFileSync(path.join(night.logsDir, "e2e-aot.log"), "utf8"), /admin=1/);
-  // And the other way round: a nightly pass is not what a full gate runs, so it runs its own.
+  // And the other way round: a nightly pass is not what `--all` runs, so it runs its own.
   assert.match((await runFake(repo, [fake], { t, aux, sharedDir: shared, mode: "all" })).out, /^PASS   step=e2e-aot/m);
 });

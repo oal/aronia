@@ -23,6 +23,11 @@
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
+  <!-- How many threads a test run takes (tests/xunit.runner.json): several agents run tests on one machine at once. -->
+  <ItemGroup Condition="'$(IsTestProject)' == 'true'">
+    <None Include="$(RepoRoot)tests/xunit.runner.json" Link="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
   <!-- Package metadata shared by every packable project (IsPackable is set in the project, after the props). -->
   <PropertyGroup Condition="'$(IsPackable)' == 'true'">
     <PackageProjectUrl>https://github.com/oal/aronia</PackageProjectUrl>

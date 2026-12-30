@@ -409,19 +409,21 @@ its route still works, and editing it to leave those characters out and publishi
 
 ### The local gate
 
-Only approved work gets a gate: one before the review has to run again after it. There are two, because a full one takes long and many at once take longer than all of them in turn:
+Only approved work gets a gate: one before the review has to run again after it. A branch runs the tests of what it changed. Approved branches are merged into `gate/<name>` and get
+one gate together, and what rarely breaks or takes long runs nightly on `main`, so a break there can stand on `main` for a day:
 
-| | Quick check (`scripts/gate.sh`) | Full gate (`--full`, `--all`, `--nightly`) |
-|---|---|---|
-| For | a batch of approved branches, after a fix in it | approved branches merged into `gate/<name>`, a `release/*` branch, or `main` |
-| Runs | build, unit tests, the suites on SQLite, `pnpm test`, by the changed paths | every suite on both storages, the timing tests, the E2E scripts (side by side) |
-| At once | as the slots allow | one in the clone; the next waits and is told who has it |
+| | A batch (`scripts/gate.sh`) | A release (`--all`) | Nightly on `main` (`--nightly`) |
+|---|---|---|---|
+| Suites | both storages; the property suite on SQLite | and the property suite on Postgres, and the timing tests | as a release, with longer property runs |
+| E2E scripts | `e2e-m1`, and those of the changed paths | all | all, and the load, upgrade and crash scripts |
 
-The quick check runs a suite on Postgres only for what only Postgres has (`src/Aronia.Postgres`, the EF Core bridge's shared and Postgres packages, vector search), the property suite for changes to
-content or storage, and no .NET suite for a change to the npm projects alone (`QUICK_ROWS`). A full gate is refused on any other branch.
-When a batch fails, the branch at fault is fixed or taken out, and the quick check, the failed steps and those the fix can have changed run again (`--only`).
+A gate is refused on any other branch than `main`, `gate/*` and `release/*`, and one runs at a time in the clone; the next waits and is told who has it.
+`NIGHTLY_STEPS` names what a batch leaves to nightly. A batch runs one of those only for a change to what it tests: the templates bring in the starters' runs.
+When a batch fails, the branch at fault is fixed or taken out, and the failed steps and those the fix can have changed run again (`--only`). A failed nightly is fixed before the next batch merges.
 
-Tests with a tight time bound (`[Trait("Timing", "true")]`, `[timing]` in a Vitest name) fail on a busy machine for nothing. The suites leave them out, and the full gate runs them in steps
+A test run takes eight threads (`tests/xunit.runner.json`), in a gate or by hand, since runs in several worktrees share one machine.
+
+Tests with a tight time bound (`[Trait("Timing", "true")]`, `[timing]` in a Vitest name) fail on a busy machine for nothing. The suites leave them out, and a release's gate and nightly run them in steps
 of their own (`timing-*`), which run one test at a time, beside no other step of the same gate. A step never holds a slot while it waits for another.
 
 The E2E steps run side by side, beside the suites, longest first (a step's own time and that of the steps that wait for it). They have a queue of
@@ -440,19 +442,16 @@ template's by its passes (`e2e-template-<part>`, `PARTS` in `scripts/e2e-templat
 gate's tests fail when a part has no step. `e2e-pack` packs the NuGet and npm packages once for the template's parts and both EF Core runs; a
 folder packed from another tree is refused.
 
-`e2e-aot`'s admin browser run is nightly: `--full` and `--all` publish the native host, check its APIs and images and run `e2e-mcp.sh` on it, and
-the last line names `e2e-aot's admin browser run` among what was left to nightly. The two have different result keys, so a full gate's pass is never
+`e2e-aot`'s admin browser run is nightly: `--all` publishes the native host, checks its APIs and images and runs `e2e-mcp.sh` on it, and
+the last line names `e2e-aot's admin browser run` among what was left to nightly. The two have different result keys, so a pass without it is never
 reused as the nightly one. By hand the script runs everything.
 
 Local verification goes through `scripts/gate.sh` (a thin wrapper over `scripts/gate.mjs`, plain Node; its pure logic
 and tests are `scripts/gate-lib.mjs` and `scripts/gate.test.mjs`). It mirrors the checks in `.github/workflows/ci.yml`
 as one table: build with zero warnings, npm install/build/test, each .NET test project on Postgres, the storage suites
 on SQLite (`ARONIA_TEST_STORAGE=sqlite`), the snapshot/OpenAPI/CLI-reference checks, Storybook, the admin demo's
-screenshots, codegen, and every `scripts/e2e-*.sh`. A full gate runs the base steps (build, pnpm install/build/test,
-all .NET suites on both storages, generated-file checks, `e2e-m1`, gate-tests) plus the union of matching path rows:
-admin storybook/demo when `packages/admin` or its workspace dependencies (`client`, `react`, `richtext`, `preview`) change,
-`cli-aot-publish` for `src/Aronia.Cli`, E2E scripts by path and the helpers they use, and so on; root config and unknown paths run everything but the stress scripts, and docs prose
-keeps its own rule. `--plan`, the summary and the last line name what is left out (for example
+screenshots, codegen, and every `scripts/e2e-*.sh`. A batch's gate runs the base steps (`BASE_STEPS`) plus the union of matching path rows (`SELECTION_ROWS`);
+root config and unknown paths run everything but nightly's steps, and docs prose keeps its own rule. `--plan`, the summary and the last line name what is left out (for example
 `PASSED (left to nightly: stress-load, stress-upgrade)`). `--all` runs everything but the stress scripts, and `--nightly` the load,
 upgrade and crash ones too, with `ARONIA_PROPERTY_ITERATIONS=300` on both storages; `--only <step,…>` cannot combine with them and names its scope in
 the last line. `--base <ref>` overrides the base; a missing base is an error. A gate refuses a dirty worktree (before

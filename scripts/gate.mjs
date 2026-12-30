@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   effectiveStep, selectSteps, stepDefinition, resultKey, environmentForStep, verifyTrx,
   looksSeededSource, looksSeededMessage, displayNameFilter, missingRequiredTests, summarize, formatSummaryTable,
-  testArguments, mayRunFullGate, runsAlone, e2eSlotsFor,
+  testArguments, mayRunGate, runsAlone, e2eSlotsFor,
 } from "./gate-lib.mjs";
 const LOCK_FD = 9, DEFAULT_SLOTS = 3, DEFAULT_MIN_MEMORY = 16 * 1024 ** 3, DEFAULT_MIN_GROUP_MEMORY = 8 * 1024 ** 3, DEFAULT_STOP_GRACE_MS = 60_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -26,12 +26,11 @@ const requireFlock = () => {
   if (r.error || r.status !== 0) throw new Error("scripts/gate.sh needs util-linux's flock command");
 };
 function parseArgs(argv) {
-  const o = { base: "origin/main", quick: false, full: false, all: false, nightly: false, plan: false, fresh: false, only: null, help: false };
+  const o = { base: "origin/main", full: false, all: false, nightly: false, plan: false, fresh: false, only: null, help: false };
   const next = (arg, i) => { if (i + 1 >= argv.length) throw new Error(`${arg} needs a value`); return argv[i + 1]; };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--quick") o.quick = true;
-    else if (arg === "--full") o.full = true;
+    if (arg === "--full") o.full = true;
     else if (arg === "--all") o.all = true;
     else if (arg === "--nightly") o.nightly = true;
     else if (arg === "--plan") o.plan = true;
@@ -43,20 +42,18 @@ function parseArgs(argv) {
     else if (arg.startsWith("--only=")) o.only = arg.slice(7);
     else throw new Error(`unknown option '${arg}'`);
   }
-  const modes = ["quick", "full", "all", "nightly", "only"].filter((m) => o[m]);
+  const modes = ["full", "all", "nightly", "only"].filter((m) => o[m]);
   if (modes.length > 1) throw new Error(`--${modes[0]} cannot be combined with --${modes[1]}`);
-  if (!modes.length) o.quick = true;
+  if (!modes.length) o.full = true;
   return o;
 }
 const usage = `Usage: scripts/gate.sh [options]
-Without an option it is the quick check, for a batch of approved branches after a fix. A branch before its review needs no gate.
-  --quick           the quick check: build, unit tests, the suites on SQLite and pnpm test, by the files changed against
-                    origin/main (the merge base); no E2E scripts and no timing tests
-  --full            the full gate, once for approved branches merged together in a gate/<name> branch: every suite on both
-                    storages, the timing tests one at a time, and the E2E scripts of the changed paths
-  --all             the full gate with every step but the stress scripts (a release)
+The gate is for approved branches merged together in a gate/<name> branch. A branch of its own runs the tests of what it changed.
+  --full            the batch's gate, and what runs without an option: the suites on both storages and pnpm test, and the
+                    other steps by the files changed against origin/main (the merge base)
+  --all             every step but the stress scripts (a release)
   --nightly         every step and the load, upgrade and crash scripts, with longer property runs
---full, --all and --nightly run on main, gate/* and release/* branches only, one at a time over all worktrees.
+A gate runs on main, gate/* and release/* branches only; --full, --all and --nightly one at a time over all worktrees.
   --only a,b        run the named steps (and what they need); cannot combine with the modes above
   --plan            print selected and left-out steps, reasons, and each step's last result; run nothing
   --base <ref>      compare against <ref> instead of origin/main
@@ -851,7 +848,7 @@ async function runGate(options) {
     const mode = options.mode || "changed";
     const leftOut = [...excluded.map((e) => e.name), ...partsLeft(states)];
     const nightlyLeft = mode === "changed" || mode === "all" ? leftOut : partsLeft(states);
-    const scopeSuffix = mode === "quick" ? "quick check only; the full gate runs on the batch" : [
+    const scopeSuffix = [
       mode === "only" ? `only: ${selected.map((i) => i.step.name).join(", ")}` : "",
       nightlyLeft.length ? `left to nightly: ${nightlyLeft.join(", ")}` : "",
     ].filter(Boolean).join("; ");
@@ -900,9 +897,9 @@ async function runCli(argv, options = {}) {
   try {
     requireFlock();
     const branch = git(root, ["branch", "--show-current"]).trim();
-    if ((args.full || args.all || args.nightly) && !args.plan && !mayRunFullGate(branch)) {
-      writeErr(`Refusing to run the full gate on ${branch ? `'${branch}'` : "a detached HEAD"}: it is for approved branches together, not for one branch.\n` +
-        "Run scripts/gate.sh (the quick check) here. Once approved, whoever coordinates merges the branches into gate/<name> and runs scripts/gate.sh --full there.\n");
+    if (!args.plan && !mayRunGate(branch)) {
+      writeErr(`Refusing to run the gate on ${branch ? `'${branch}'` : "a detached HEAD"}: it is for approved branches together, not for one branch.\n` +
+        "Build the solution and run the tests of what you changed. Once approved, whoever coordinates merges the branches into gate/<name> and runs scripts/gate.sh there.\n");
       return { exitCode: 2, refused: true };
     }
     const { sharedDir } = paths(root, options);
@@ -938,7 +935,7 @@ async function runCli(argv, options = {}) {
           return { exitCode: 0, lastLine: line };
         }
       }
-      const selection = selectSteps({ changedFiles, quick: args.quick, readFile: (f) => { try { return fs.readFileSync(path.join(root, f), "utf8"); } catch { return ""; } }, all: args.all, nightly: args.nightly, only: args.only });
+      const selection = selectSteps({ changedFiles, all: args.all, nightly: args.nightly, only: args.only });
       if (!selection.selected.length) { write("No steps selected; nothing to run.\n"); return { exitCode: 0 }; }
       if (args.plan) {
         return await runGate({

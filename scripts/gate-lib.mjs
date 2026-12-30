@@ -155,33 +155,42 @@ export const STEPS = [
 export { NATIVE_CLI };
 
 const ALL_STEP_NAMES = STEPS.map((s) => s.name);
+/** Nightly's steps: a batch runs one only when a path row names it, for a change to what the step tests. A release's --all runs them. */
+export const NIGHTLY_STEPS = new Set([
+  "dotnet-test-Aronia.PropertyTests", ...STEPS.filter((s) => s.timing).map((s) => s.name), "admin-demo-shots", "cli-aot-publish", "e2e-cli-dist",
+  "e2e-pack", "e2e-efcore", "e2e-efcore-sqlite", ...TEMPLATE_STEPS, "e2e-template-sqlite", "e2e-aot",
+]);
 const BASE_STEPS = [
   "build", "pnpm-install", "pnpm-build",
-  ...STEPS.filter((s) => s.kind === "dotnet-test").map((s) => s.name),
-  "openapi-current", "cli-reference-current", "codegen-check", "pnpm-test", "timing-npm", "e2e-m1", "gate-tests",
+  ...STEPS.filter((s) => s.kind === "dotnet-test" && !NIGHTLY_STEPS.has(s.name)).map((s) => s.name),
+  "openapi-current", "cli-reference-current", "codegen-check", "pnpm-test", "e2e-m1", "gate-tests",
 ];
 // Path rows are data: each row is [path regex, extra steps, label]. The union of all matching rows is added to the base.
+// A row names one of NIGHTLY_STEPS only when the path is what that step tests, not merely something it uses.
 export const SELECTION_ROWS = [
   [/^src\/Aronia\.(Core|AspNetCore|Abstractions|Generators|GraphQL)\//, ["e2e-sqlite", "e2e-mcp"], "core/server changes"],
   [/^src\/Aronia\.Core\/Sync\//, ["e2e-sync"], "sync"],
   [/^src\/Aronia\.Core\/(Hosting\/EnvironmentState\.cs|Media\/BlobStore\.cs)$/, ["e2e-sync"], "environment state and blobs"],
-  [/^src\/Aronia\.Postgres\//, ["e2e-sync", "e2e-efcore"], "Postgres"],
-  [/^src\/Aronia\.Sqlite\//, ["e2e-sqlite", "e2e-template-sqlite", "e2e-efcore-sqlite"], "SQLite"],
+  [/^src\/Aronia\.Postgres\//, ["e2e-sync", "dotnet-test-Aronia.PropertyTests"], "Postgres"],
+  [/^src\/Aronia\.Sqlite\//, ["e2e-sqlite"], "SQLite"],
   [/^src\/Aronia\.(Identity|Mcp)\//, ["e2e-mcp", ...ADMIN_STEPS], "identity/MCP"],
   [/^src\/Aronia\.(Admin(?:\.Demo)?|Assistant)\//, [...ADMIN_STEPS], "admin/assistant"],
   [/^packages\/admin\//, [...ADMIN_STEPS], "admin package"],
-  [/^packages\/(preview|client|react|richtext|tanstack-start)\//, [...ADMIN_STEPS, "e2e-razor", "e2e-testing", ...TEMPLATE_STEPS], "shared front-end packages"],
-  [/^(packages\/astro\/|templates\/|src\/Aronia\.Aspire\.Hosting\/)/, [...TEMPLATE_STEPS, "e2e-template-sqlite"], "astro/template/Aspire"],
+  [/^(packages\/admin\/demo|src\/Aronia\.Admin\.Demo)\//, ["admin-demo-shots"], "admin demonstration"],
+  [/^packages\/(preview|client|react|richtext|tanstack-start)\//, [...ADMIN_STEPS, "e2e-razor", "e2e-testing"], "shared front-end packages"],
+  [/^packages\/astro\//, ["e2e-template-astro", "e2e-template-blog-astro"], "Astro, which only the starters run"],
+  [/^(templates\/|src\/Aronia\.Aspire\.Hosting\/)/, [...TEMPLATE_STEPS, "e2e-template-sqlite"], "template/Aspire"],
   [/^packages\/testing\//, ["e2e-testing"], "testing package"],
-  [/^(src\/Aronia\.Razor[^/]*\/|packages\/razor\/)/, ["e2e-razor", "e2e-template-sqlite"], "Razor"],
+  [/^(src\/Aronia\.Razor[^/]*\/|packages\/razor\/)/, ["e2e-razor"], "Razor"],
   [/^src\/Aronia\.EntityFrameworkCore\//, ["e2e-efcore", "e2e-efcore-sqlite"], "EF Core"],
   [/^src\/Aronia\.EntityFrameworkCore\.Postgres\//, ["e2e-efcore"], "EF Core on Postgres"],
   [/^src\/Aronia\.EntityFrameworkCore\.Sqlite\//, ["e2e-efcore-sqlite"], "EF Core on SQLite"],
-  [/^(src\/Aronia\.Cli\/|packages\/aronia-cms\/|packaging\/)/, ["e2e-cli-dist", "e2e-mcp", "e2e-sync", ...TEMPLATE_STEPS], "CLI/packaging"],
+  [/^src\/Aronia\.Cli\//, ["cli-aot-publish", "e2e-mcp", "e2e-sync"], "CLI"],
+  [/^(packages\/aronia-cms|packaging)\//, ["e2e-cli-dist"], "CLI packaging"],
   [/^samples\//, [...ADMIN_STEPS, "e2e-razor", "e2e-testing", "e2e-sqlite"], "samples"],
-  [/^src\/.+\.csproj$|^src\/.+\/packages(?:\.aot)?\.lock\.json$/, ["e2e-aot", ...TEMPLATE_STEPS, "e2e-efcore", "e2e-efcore-sqlite"], "project/lock files"],
   [/^src\/Aronia\.(Statistics|Search\.Vector|Blobs\.[^/]+|Media\.[^/]+|Testing)\//, [], "no extra E2E"],
   [/^src\/Aronia\//, [], "metapackage"],
+  [/^tests\/Aronia\.PropertyTests\//, ["dotnet-test-Aronia.PropertyTests"], "property suite"],
   [/^tests\//, [], "tests"],
   [/^(docs|\.claude|\.github|deploy)\//, [], "docs, skills, workflows and deployment"],
   [/^scripts\/(perf|stress)\//, [], "measuring and stress scripts"],
@@ -268,40 +277,8 @@ export function environmentForStep(step, callerEnv, dynamic = {}) {
   return env;
 }
 
-// The quick check: what a batch runs after a fix, before the steps that failed. SQLite needs no container and takes half the time, so it stands for both
-// storages unless the change is to what only Postgres has. No E2E scripts and no timing tests: those are the full gate's.
-const NPM_PATH = /^(packages|samples\/web)\//;
-const NO_SUITE_PATH = /^(scripts|\.github|\.claude|deploy|packaging)\//;
-const SKIPS_ON_SQLITE = /Skip(?:When|Unless)\(\s*!?SqliteTestStorage\.Selected/;
-const QUICK_DOTNET = ["dotnet-test-Aronia.Core.Tests", "dotnet-test-Aronia.Generators.Tests", "dotnet-test-Aronia.Cli.Tests", "dotnet-test-Aronia.Sqlite.Tests",
-  "dotnet-test-Aronia.IntegrationTests-sqlite", "dotnet-test-Aronia.Razor.Tests-sqlite", "dotnet-test-Aronia.Cli.IntegrationTests-sqlite",
-  "openapi-current", "cli-reference-current", "codegen-check"];
-const QUICK_ROWS = [
-  [/^(src\/Aronia\.(Core|GraphQL|Postgres|Sqlite)|tests\/Aronia\.(PropertyTests|TestModel|TestStorage))\//, ["dotnet-test-Aronia.PropertyTests-sqlite"], "content and storage"],
-  [/^(src\/Aronia\.(Postgres|EntityFrameworkCore(\.Postgres)?|Search\.Vector|Testing)|tests\/Aronia\.TestStorage)\//, ["dotnet-test-Aronia.IntegrationTests"], "only Postgres has it"],
-  [/^(packages|samples|tests\/fixtures|docs\/openapi)\//, ["pnpm-test"], "read by the npm projects"],
-  [/^samples\/web\//, ["codegen-check"], "generated front-end files"],
-  [ADMIN_USES, ["storybook", "admin-demo-shots"], "admin dependency"],
-  [/^src\/Aronia\.Identity\/Assets\/pages\.css$/, ["pnpm-test"], "the admin's tests hold its tokens"],
-  [/^packages\/admin\/DESIGN\.md$/, ["dotnet-test-Aronia.Cli.IntegrationTests-sqlite"], "held to a size"],
-  [/^scripts\/build-embedded-ui\.mjs$/, ["build"], "run by the build"],
-];
-function selectQuick(files, add, readFile) {
-  const code = files.filter((f) => !DOCS_PROSE.test(f) || NOT_PROSE.test(f));
-  if (code.length < files.length) {
-    for (const name of DOC_STEPS) if (!STORAGE_SUITES.some((p) => name === `dotnet-test-${p}`)) add(name, "docs prose changed; reads docs or is its prerequisite");
-  }
-  if (code.length) add("gate-tests", "holds the step table to the folders, the E2E scripts and the timing tests");
-  for (const file of code) {
-    if (!NPM_PATH.test(file) && !NO_SUITE_PATH.test(file)) for (const name of QUICK_DOTNET) add(name, `.NET or shared: ${file}`);
-    if (isEverythingPath(file) && !NO_SUITE_PATH.test(file)) add("pnpm-test", `root or config: ${file}`);
-    if (/^tests\/Aronia\.IntegrationTests\/.+\.cs$/.test(file) && SKIPS_ON_SQLITE.test(readFile(file))) add("dotnet-test-Aronia.IntegrationTests", `has tests SQLite skips: ${file}`);
-    for (const [re, names, label] of QUICK_ROWS) if (re.test(file)) for (const name of names) add(name, `${label}: ${file}`);
-  }
-}
-
-/** Full gate: base steps plus the union of matching path rows; docs prose keeps its own rule; unknown paths run everything but the stress scripts. */
-export function selectSteps({ changedFiles = [], quick = false, all = false, nightly = false, only = null, readFile = () => "" } = {}) {
+/** A batch's gate: base steps plus the union of matching path rows; docs prose keeps its own rule; root and unknown paths run everything but nightly's. */
+export function selectSteps({ changedFiles = [], all = false, nightly = false, only = null } = {}) {
   const byName = new Map(STEPS.map((s) => [s.name, s])), reasons = new Map();
   const add = (name, reason) => {
     if (!byName.has(name)) throw new Error(`unknown step '${name}'`);
@@ -310,7 +287,6 @@ export function selectSteps({ changedFiles = [], quick = false, all = false, nig
   };
   const addAll = (reason) => { for (const s of STEPS) if (nightly || !s.nightlyOnly) add(s.name, reason); };
   if (only && (all || nightly)) throw new Error("--only cannot be combined with --all or --nightly");
-  if (quick && (all || nightly || only)) throw new Error("--quick cannot be combined with --all, --nightly or --only");
   if (only) {
     for (const name of only.split(",").map((s) => s.trim()).filter(Boolean)) add(name, "--only");
     if (!reasons.size) throw new Error("--only needs at least one step name");
@@ -321,12 +297,10 @@ export function selectSteps({ changedFiles = [], quick = false, all = false, nig
   } else {
     const files = changedFiles.map((f) => f.replaceAll("\\", "/"));
     const docsOnly = files.every((f) => DOCS_PROSE.test(f) && !NOT_PROSE.test(f));
-    if (quick) {
-      selectQuick(files, add, readFile);
-    } else if (docsOnly) {
+    if (docsOnly) {
       for (const name of DOC_STEPS) add(name, "docs prose changed; reads docs or is its prerequisite");
     } else {
-      for (const name of BASE_STEPS) add(name, "full gate base");
+      for (const name of BASE_STEPS) add(name, "base");
       let everything = false;
       for (const file of files) {
         if (DOCS_PROSE.test(file) && !NOT_PROSE.test(file)) continue;
@@ -338,10 +312,9 @@ export function selectSteps({ changedFiles = [], quick = false, all = false, nig
           for (const name of extra) add(name, `${label}: ${file}`);
         }
         if (!known) { everything = true; break; }
-        if (/^src\/Aronia\.Cli\//.test(file)) add("cli-aot-publish", `CLI source: ${file}`);
-        if (ADMIN_USES.test(file)) for (const name of ["storybook", "admin-demo-shots"]) add(name, `admin dependency: ${file}`);
+        if (ADMIN_USES.test(file)) add("storybook", `admin dependency: ${file}`);
       }
-      if (everything) addAll("everything (root/config/unknown path)");
+      if (everything) for (const s of STEPS) if (!s.nightlyOnly && !NIGHTLY_STEPS.has(s.name)) add(s.name, "everything (root/config/unknown path)");
     }
   }
   let grew = true;
@@ -355,15 +328,15 @@ export function selectSteps({ changedFiles = [], quick = false, all = false, nig
   const selected = [...reasons.keys()].sort((a, b) => order.get(a) - order.get(b))
     .map((name) => ({ step: effectiveStep(byName.get(name), { nightly }), reason: reasons.get(name).join("; ") }));
   const kept = new Set(selected.map((i) => i.step.name));
-  const mode = only ? "only" : nightly ? "nightly" : all ? "all" : quick ? "quick" : "changed";
+  const mode = only ? "only" : nightly ? "nightly" : all ? "all" : "changed";
   const excluded = STEPS.filter((s) => !kept.has(s.name)).map((s) => ({
-    name: s.name, reason: mode === "only" ? "not selected by --only" : mode === "quick" ? "left to the batch's full gate" : "left to nightly: not selected by the branch rows",
+    name: s.name, reason: mode === "only" ? "not selected by --only" : "left to nightly: not selected by the path rows",
   }));
   return { selected, excluded, mode };
 }
 
-/** A full gate is for branches gated together, a release or main, so one branch can't queue an hour of work for itself. */
-export const mayRunFullGate = (branch) => /^(main$|(gate|release)\/.)/.test(branch || "");
+/** A gate is for approved branches merged together, a release or main: one branch runs the tests of what it changed. */
+export const mayRunGate = (branch) => /^(main$|(gate|release)\/.)/.test(branch || "");
 
 const decode = (t) => t.replaceAll("&quot;", '"').replaceAll("&apos;", "'").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 const stripTags = (t) => decode(t.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
