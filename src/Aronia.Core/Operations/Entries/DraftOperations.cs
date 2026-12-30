@@ -255,12 +255,22 @@ internal sealed class DiscardDraftHandler : IOperationHandler<DiscardDraft, Draf
 /// </summary>
 internal static class DraftDiscards
 {
-    /// <summary>Discards a part's shared draft: its authoring view goes back to the published version.</summary>
-    public static async ValueTask DiscardSharedAsync(OperationContext ctx, PartState part, DraftRow shared, long revision, CancellationToken ct)
+    /// <summary>
+    /// Discards a part's shared draft: its authoring view goes back to the published version. With
+    /// <paramref name="alignMatched"/>, a matched list keeps the items the layer's other languages have, as
+    /// <c>drafts.discard</c> does for one language, instead of leaving the shared drafts out of step.
+    /// </summary>
+    public static async ValueTask DiscardSharedAsync(OperationContext ctx, PartState part, DraftRow shared, long revision, CancellationToken ct,
+        bool alignMatched = false)
     {
         ChangesetRules.EnsureWithin(ctx.Actor, null);
         await EntryLimits.RequireAsync(ctx, part.Part.EntryId, null, EntryLimits.Of(part), ct).ConfigureAwait(false);
         await EditLeases.CheckWriteAsync(ctx, part.Part.EntryId, part.Locale, null, ct).ConfigureAwait(false);
+        if (alignMatched && !part.IsInvariant && part.Schema.Type.HasMatchedList && part.Schema.Type.HasVariants
+            && await AlignMatchedSharedAsync(ctx, part, shared, revision, ct).ConfigureAwait(false))
+        {
+            return;
+        }
         var sharedView = part.Schema.Upgrade(Drafts.Overlay((JsonObject?)part.Base?.Data.DeepClone() ?? part.Schema.CreateDefaults(), shared.Data, shared.ChangedFields));
         var viewChanged = part.Schema.ChangedFields(part.BaseFields, sharedView);
         if (part.Published is null)
@@ -280,6 +290,74 @@ internal static class DraftDiscards
         await ctx.Content.UpdatePartAsync(ViewRevisions.Bump(part.Part, viewChanged, revision, ctx.Now), ct).ConfigureAwait(false);
         ctx.Emit(EventTypes.EntryDraftSaved, part.Part.EntryId,
             new DraftSavedPayload(part.IsInvariant ? null : part.Locale, revision, [], viewChanged), AroniaJson.Context.DraftSavedPayload);
+    }
+
+    /// <summary>
+    /// Aligns a shared draft being discarded with the items the shared layer's other languages have, restoring its
+    /// published texts. Returns true when an aligned draft was saved.
+    /// </summary>
+    private static async ValueTask<bool> AlignMatchedSharedAsync(OperationContext ctx, PartState part, DraftRow shared, long revision, CancellationToken ct)
+    {
+        var entry = await EntryLoader.LoadAsync(ctx, new EntryRef(part.Part.EntryId), lockEntry: false, ct).ConfigureAwait(false);
+        var target = entry.Variant(part.Locale);
+        var sourceLocale = new MatchedWrites.Context(ctx.Schema, entry, ResolvedTarget.Shared, null, ctx).SourceLocale(part.Locale);
+        if (target is null || sourceLocale is null || entry.Variant(sourceLocale) is not { } source)
+        {
+            return false;
+        }
+        var type = entry.Type;
+        var baseFields = target.BaseFields;
+        var sourceFields = source.CurrentFields;
+        var result = (JsonObject)baseFields.DeepClone();
+        var publishedTexts = MatchedLists.KeyedNodes(ctx.Schema, target.Schema, baseFields).Select(n => (JsonNode)n.DeepClone()).ToList();
+        foreach (var field in type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)))
+        {
+            var published = baseFields[field.Key] as JsonArray;
+            var other = new JsonArray();
+            foreach (var node in published ?? [])
+            {
+                other.Add(node?.DeepClone());
+            }
+            foreach (var node in publishedTexts)
+            {
+                other.Add(node.DeepClone());
+            }
+            result[field.Key] = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, other, sourceFields[field.Key] as JsonArray, other).List;
+        }
+        var matchedKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)))
+        {
+            if (result[field.Key] is JsonArray list)
+            {
+                matchedKeys.UnionWith(MatchedLists.IndexItems(ctx.Schema, field, MatchedContext.Entry, list).Keys);
+            }
+        }
+        foreach (var field in target.Schema.Fields)
+        {
+            if (field.IsMatchedList(MatchedContext.Entry))
+            {
+                continue;
+            }
+            if (result.TryGetPropertyValue(field.Key, out var value))
+            {
+                result[field.Key] = MatchedLists.PruneKeys(ctx.Schema, field, MatchedContext.Entry, value, matchedKeys.Contains);
+            }
+        }
+        ComponentKeys.CheckUnique(ctx.Schema, target.Schema, result);
+        var resultChanged = target.Schema.ChangedFields(result, baseFields);
+        if (resultChanged.Count == 0)
+        {
+            return false;
+        }
+        // The old shared draft is thrown away, not merged; the aligned one keeps only the matched items.
+        var cleared = target with { Draft = null };
+        await DraftCompletion.SavePartAsync(ctx, ResolvedTarget.Shared, entry.CurrentParent, revision, new DraftCompletion.PartWrite(
+            cleared, result, resultChanged, resultChanged)
+        {
+            RowFields = resultChanged,
+            CarriedOnly = shared.CarriedOnly,
+        }, ct).ConfigureAwait(false);
+        return true;
     }
 
     /// <summary>Removes a part's draft from a changeset.</summary>

@@ -963,7 +963,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   values follow the writer. A plain object missing in another language stays missing unless set or cleared; setting it
   gives writer shape and invariants. Unknown fields stay in each existing language, and go to a new item only when
   invariant. A write changing no key, item or invariant carries nothing; it warns `textsLost` and
-  `matchedListKeys` below. Loss is compared afterwards by key: a text gone from the node with the same key and type is
+  `matchedListKeys`. Loss is compared afterwards by key: a text gone from the node with the same key and type is
   lost, as are a cleared plain object's texts and a replaced shared reference's, but not a removed whole item holding
   one. It copies no text except by reuse and leaves other fields, texts and ordinary references per language alone.
   A shared component is one entry in every language; its fields stay per language. Every write path carries:
@@ -984,8 +984,9 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     without warning. Stored keys are unique.
   - **Layers and revisions.** Shared drafts carry into other languages' shared drafts. In a changeset, a live other
     language forks from its published version; one unpublished or deleted by it, or only in shared drafts, is skipped
-    until it publishes. A language entering a changeset alone aligns with its other languages, keeping its texts
-    by key. A carry counts as one edit: one revision, dropping approval once; shared carries drop none.
+    until it publishes. A draft entering a changeset is an edit: its difference from its base carries into
+    the changeset's other drafts, and it aligns only with what those drafts changed. A carry is one edit: one
+    revision, one approval drop; shared carries drop none.
   - **Parts and results.** Each changed part is a draft edit emitting its own `entry.draftSaved` in that layer, named
     in `otherLocales` with revision and changed fields. A carry leaves conflict markers; a stale edit gets
     `conflict`/`fieldConflict` naming the field.
@@ -1002,21 +1003,20 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     covered texts; changing another language refuses whole with `missingPermission` before any save, naming every
     language left out; dry run agrees.
   - **Publishing.** Each language publishes by itself. A new item's required text is empty elsewhere, so they
-    can't publish until written; what they have live stays. After publishing some languages, the old-to-new published
+    can't publish until written; live content stays. After publishing some languages, the old-to-new published
     item change applies by key to shared drafts of languages left out, by the same carry on every publish path;
     drafts in other changesets stay untouched. It asks no grant of the aligned language: the change was allowed when
     made and the due worker must run. An edit lease on a language it carries to never refuses it; it warns
-    `leasedBy` naming the language, and its holder saving an older base gets the ordinary `conflict`/`fieldConflict`.
+    `leasedBy` naming it, and its holder saving an older base gets the ordinary `conflict`/`fieldConflict`.
     A language taken down by the same publish gets the carry as a carried-only draft, so it stays down; a skipped
     carried-only draft applies only its own base-to-draft difference to an existing shared draft, keeping its other
-    items. It checkpoints and warns `textsLost` on other lost texts, and writes no empty draft.
+    items. It checkpoints and warns `textsLost` on lost texts, and writes no empty draft.
     `changesets.updateScheduled` keeps a merged draft carried only when both drafts are. Sync writes every language as
     the source has it and does not carry. A changeset with an untranslated language stops with `requiredMissing`; the
     fix offered is `changesets.removeEntry` with `parts` naming that language. A carried-only draft publishes its
-    language only while it is live at the publish moment (a scheduled changeset's scheduled time); else it is kept,
-    the language left out, and `languageNotLive` warned only for the target, never another scheduled changeset checked
-    alongside. A draft someone wrote publishes as today; a never-live language may come in
-    on the first publish.
+    language only while it is live at the publish moment (a scheduled one's time); else it is kept,
+    the language left out, and `languageNotLive` warned only for the target, never another scheduled changeset checked. A draft someone wrote publishes as today; a never-live language may come in
+    on first publish.
   - **Restore and discard.** Restoring a version returns its tree, then every node added since (key absent anywhere in
     the part) with current values, keys matched over the whole field, singles and plain objects too, so moved
     nodes return once. An added node goes into its current container by its key; if gone or a single

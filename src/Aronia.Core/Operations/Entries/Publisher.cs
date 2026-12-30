@@ -1475,8 +1475,18 @@ internal static class Publisher
         }
 
         // Rule 13: the difference between the old and new published versions of the languages this publish wrote is
-        // applied to the shared drafts of the languages it left out.
-        after = await MatchedWrites.CarryAfterPublishAsync(ctx, outcome, after, Revision, after.CurrentParent, ct).ConfigureAwait(false);
+        // applied to the shared drafts of the languages it left out. The carry takes a revision of its own after the
+        // publish's, since a publish's revision has no draftSaved event of its own.
+        long? carryRevision = null;
+        async ValueTask<long> CarryRevision()
+        {
+            if (carryRevision is not { } value)
+            {
+                carryRevision = value = await writes.NextRevisionAsync(ctx, entry.Id, ct).ConfigureAwait(false);
+            }
+            return value;
+        }
+        after = await MatchedWrites.CarryAfterPublishAsync(ctx, outcome, after, CarryRevision, after.CurrentParent, ct).ConfigureAwait(false);
 
         var live = entry.Lifecycle == "active" && entry.CreatedIn is null ? Publishing.LiveKeys(ctx.Schema, after) : [];
         var placementTags = new List<string>();

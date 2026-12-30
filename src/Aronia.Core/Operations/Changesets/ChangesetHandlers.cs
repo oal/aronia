@@ -276,18 +276,18 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
                     await Checkpoints.WriteAsync(ctx, part with { Layer = null, Draft = shared, SharedInChangeset = null }, CheckpointReasons.Discard,
                         $"Moved into the changeset {changeset.Id}", loaded.SharedParent, ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false);
                 }
-                await DraftDiscards.DiscardSharedAsync(ctx, part, shared, discarded!.Value, ct).ConfigureAwait(false);
+                await DraftDiscards.DiscardSharedAsync(ctx, part, shared, discarded!.Value, ct, alignMatched: true).ConfigureAwait(false);
             }
         }
 
         if (forked.Any(l => l is not null))
         {
-            // A language forked into the changeset (from published, shared or alone) is aligned with the items the
-            // changeset's other languages have.
+            // A draft entering the changeset is an edit: carry its difference from its base into the changeset's
+            // other drafted languages, and align it only with what those drafts changed.
             var entering = forked.Where(l => l is not null).Select(l => l!).Distinct(StringComparer.Ordinal).ToList();
             var alignedRevision = revision ?? await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
-            loaded = await MatchedWrites.AlignChangesetLocalesAsync(ctx, new ResolvedTarget(changeset), loaded, entering, alignedRevision,
-                loaded.CurrentParent, ct).ConfigureAwait(false);
+            loaded = (await MatchedWrites.ReconcileChangesetAsync(ctx, new ResolvedTarget(changeset), loaded, entering, alignedRevision,
+                loaded.CurrentParent, ct).ConfigureAwait(false)).Loaded;
         }
 
         if (forked.Count > 0)

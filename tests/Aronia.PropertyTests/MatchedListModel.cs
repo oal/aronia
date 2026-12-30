@@ -685,7 +685,7 @@ internal sealed class MatchedModel
         }
         if (forkFromSharedDe)
         {
-            AlignEnteringDe(outcome);
+            AlignEnteringDe(outcome, command.Actor, blockingLeases);
         }
         outcome.OtherLocales.Sort(StringComparer.Ordinal);
         return outcome;
@@ -695,18 +695,46 @@ internal sealed class MatchedModel
     /// A changeset write that forks de from the shared drafts aligns it with the changeset's en: en's items and
     /// invariants, with de's own texts by key.
     /// </summary>
-    private void AlignEnteringDe(MatchedOutcome outcome)
+    private void AlignEnteringDe(MatchedOutcome outcome, int actor, bool blockingLeases)
     {
-        if (Changeset[De] is not { } target || View(true, En) is not { } source)
+        if (Changeset[De] is not { } target || Changeset[En] is not { } source)
         {
             return;
         }
-        var aligned = CarryInputs(target.Inputs, source.Inputs, target.Inputs);
-        if (!SameInputs(target.Inputs, aligned))
+        var deBase = new FieldsModel();
+        var enBase = Published[En];
+        var enChanged = HasCarriage(enBase.Inputs, source.Inputs);
+        var deChanged = HasCarriage(deBase.Inputs, target.Inputs);
+        if (enChanged)
         {
-            var updated = target.Clone();
-            updated.Inputs = aligned;
-            Store(true, De, updated);
+            var deUpdated = target.Clone();
+            deUpdated.Inputs = CarryInputs(enBase.Inputs, source.Inputs, target.Inputs);
+            Store(true, De, deUpdated);
+        }
+        if (deChanged)
+        {
+            var aligned = CarryInputs(deBase.Inputs, target.Inputs, source.Inputs);
+            if (!SameInputs(source.Inputs, aligned))
+            {
+                var leased = _leases.TryGetValue((true, En), out var owner) && owner != actor;
+                if (leased && blockingLeases)
+                {
+                    outcome.Reason = "draftLeased";
+                    return;
+                }
+                if (leased)
+                {
+                    outcome.LeasedBy++;
+                }
+                var enUpdated = source.Clone();
+                enUpdated.Inputs = aligned;
+                Store(true, En, enUpdated);
+                UpdateDraft(true, En, enUpdated);
+                if (!outcome.OtherLocales.Contains(LocaleCodes[En]))
+                {
+                    outcome.OtherLocales.Add(LocaleCodes[En]);
+                }
+            }
         }
     }
 

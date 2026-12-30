@@ -15,7 +15,7 @@ internal sealed class ValidateEntryHandler : IOperationHandler<ValidateEntry, En
     {
         EntryLoader.RefuseVersion(op.Entry);
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct).ConfigureAwait(false);
-        List<PartState> parts = [.. loaded.AllParts.Where(p => p.HasPending)];
+        var (parts, _) = MatchedWrites.SplitForPublish(loaded, loaded.AllParts.Where(p => p.HasPending), ctx.Now);
         if (parts.Count == 0)
         {
             return new EntryValidation(true, null);

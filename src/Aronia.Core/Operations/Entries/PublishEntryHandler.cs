@@ -82,20 +82,21 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
             }
             var own = id == op.Entry.Id;
             List<PartState> parts;
+            List<PartState> skippedParts;
             if (own)
             {
-                parts = ChooseParts(op, ctx, entry, out var ownSkipped);
-                skippedWarnings.AddRange(ownSkipped.Select(MatchedWrites.SkippedLanguageWarning));
+                parts = ChooseParts(op, ctx, entry, out skippedParts);
             }
             else
             {
-                parts = [.. entry.AllParts.Where(p => p.HasPending)];
+                (parts, skippedParts) = MatchedWrites.SplitForPublish(entry, entry.AllParts.Where(p => p.HasPending), ctx.Now);
             }
+            skippedWarnings.AddRange(skippedParts.Select(MatchedWrites.SkippedLanguageWarning));
             // The end time is the entry's alone, as its languages are.
             var untilChanges = own ? UntilChanges(until, op, entry) : [];
             if (parts.Count > 0 || untilChanges.Count > 0)
             {
-                plans.Add(new EntryPlan(entry) { Publish = parts, PublishUntilChanges = untilChanges });
+                plans.Add(new EntryPlan(entry) { Publish = parts, PublishUntilChanges = untilChanges, SkippedCarried = skippedParts });
             }
             else
             {
@@ -204,11 +205,10 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
     /// </summary>
     private static List<PartState> ChooseParts(PublishEntry op, OperationContext ctx, LoadedEntry loaded, out List<PartState> skipped)
     {
-        var parts = new List<PartState>();
-        skipped = [];
+        var pending = new List<PartState>();
         if (op.Invariant != false && loaded.Invariant.HasPending)
         {
-            parts.Add(loaded.Invariant);
+            pending.Add(loaded.Invariant);
         }
         if (!loaded.Type.HasVariants)
         {
@@ -216,7 +216,8 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
             {
                 EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, locale);
             }
-            return parts;
+            skipped = [];
+            return pending;
         }
 
         var locales = op.Locales ?? [.. loaded.Variants.Values.Where(v => v.HasPending).Select(v => v.Locale)];
@@ -228,14 +229,11 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
                     "Add it with entries.addLocale (or write to it with entries.update), then publish.");
             if (variant.HasPending)
             {
-                if (variant.Draft is { CarriedOnly: true } && !MatchedWrites.LiveForPublish(loaded, variant, ctx.Now))
-                {
-                    skipped.Add(variant);
-                    continue;
-                }
-                parts.Add(variant);
+                pending.Add(variant);
             }
         }
+        var (parts, skippedParts) = MatchedWrites.SplitForPublish(loaded, pending, ctx.Now);
+        skipped = skippedParts;
         return parts;
     }
 
