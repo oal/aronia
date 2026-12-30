@@ -142,6 +142,11 @@ internal static class FieldDefaults
                     }
                     return Lookup.Found(fromAttribute);
                 }
+                if (baseLookup.Problem is not null && IsEmptyListKind(request.Kind))
+                {
+                    // The base's own message speaks of the base's getter and attribute, not of this one.
+                    return Lookup.Unread(null, "it returns base.X, whose default can't be read: write it as an auto-property with '= []'");
+                }
                 // With what went wrong, if anything: a declaration between this one and the first must not be skipped.
                 return baseLookup.Value is null && baseLookup.Problem is null && !cannotTakeDefault
                     ? baseLookup with { AdvisesDefaultAttribute = true }

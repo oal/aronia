@@ -309,4 +309,23 @@ public sealed class ListDefaultMatrixTests
 
         AssertRecordsEmptyList(Run(Source($"public override {type} X {{ get; init; }} = [];")));
     }
+
+    /// <summary>The message on a getter that returns base.X speaks of the base's default, and its advice builds.</summary>
+    [Theory]
+    [MemberData(nameof(ListKinds))]
+    public void A_getter_that_returns_a_base_with_a_custom_getter_is_told_to_write_an_auto_property(string kind, string type, string nonEmpty)
+    {
+        _ = kind;
+        var bases = $$"""
+            public abstract record Root { public virtual {{type}} X { get; init; } = []; }
+            public abstract record BaseThing : Root { public override {{type}} X { get => field.Count == 0 ? {{nonEmpty}} : field; init; } = []; }
+            """;
+
+        var run = Run(Source(bases, Declaration(type, "override ", "base", nonEmpty, ownDefault: false)));
+
+        var message = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045").GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("it returns base.X, whose default can't be read: write it as an auto-property with '= []'", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("or return base.X", message, StringComparison.Ordinal);
+        AssertRecordsEmptyList(Run(Source(bases, AutoProperty(type, "override "))));
+    }
 }
