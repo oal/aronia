@@ -72,7 +72,7 @@ What needs the person now, and what they were doing. The sections come in this o
 
 1. **Sent back to you**: their own work with the editor's comment, until they ask again. It opens in Edit.
 2. **Waiting for you**: reviews this person can give, as the core says (`awaitingMyReview`), without those they asked for themselves.
-3. **With an editor**: their own work that waits for someone or is approved. It follows the editor without a reload.
+3. **With an editor**: their own work that waits, by the names of who can approve it, or is approved. It follows the editor without a reload.
 4. **Carry on writing**: their own unpublished edits in the shared draft and their own open changesets, newest first. A file nobody described isn't writing.
 5. **In progress**, **Scheduled** (soonest first) and **Published lately**.
 6. The first findings of [Statistics](#statistics), and a link to all changesets.
@@ -263,7 +263,7 @@ Where the bar has no room for another button, a failed save makes it **Try again
 ### Notes
 
 A strip over the bar says what the person must know now, whatever has the stage: who else is editing, with **Take over**, and
-changes that aren't saved. In a changeset that waits for approval, or has it, it says who asked or approved and when, with their message, who decides, and what
+changes that aren't saved. In a changeset that waits for approval, or has it, it says who asked or approved and when, with their message, who [can approve it](09-security.md#who-can-approve), and what
 editing does: the request goes on waiting, but an approval has to be given again. It leads to the review, and to taking one's own request back. What is always so of the entry stands at the top of the form: that it can only be read and why, or that its
 site has no preview.
 
@@ -481,7 +481,7 @@ problems show on their fields as they come back.
 - **Right before anything goes out**, what is typed is saved, or it stops. If an entry was edited, moved or
   deleted since the dry run, nothing goes out, and the dialog shows it as it is now.
 - **Schedule…** and **Ask for approval…** are in the same dialog. They move what is ticked into a changeset of its own, named after the entry, then
-  schedule it or ask for its review. Others' edit leases are shown first, and so is what would stop it (`entries.validate`), also to those who may not publish.
+  schedule it or ask for its review, with the names of who can approve it. Others' edit leases are shown first, and so is what would stop it (`entries.validate`), also to those who may not publish.
 - **A step that fails keeps what was made.** The dialog says where it stopped and what is in the changeset, and **Try again** goes on. A changeset that nothing moved into is abandoned.
 - **Where the policy needs approval** for direct publishes, asking for it is the dialog's main action and the bar's button says so.
 - **Afterwards** a message says what went live, or which changeset it waits in. What went live has a link to its page on the site, as the entry's "…" menu has
@@ -1132,11 +1132,11 @@ The first cut keeps room for these; none of them is in it.
 
 - **Admin extensions**, starting with plugin field editors. A model names an editor with `[Editor("key")]`; a module or
   the host registers its script, which the host serves under the admin's CSP (`/admin/static/ext/{name}/`, `'self'`)
-  and loads into the editor registry. Built-in editors use the same registry, so a plugin is one more entry in it.
+  and loads into the editor registry.
   The same mechanism can later give modules pages and navigation entries, panels in the editor and actions in Find.
   It needs a public, versioned API (`@aronia-cms/admin-extensions`: the registration, the session's typed client,
   i18n, the tokens and a few components) and one React shared through an import map, whose hash the host adds to the
-  CSP; that is an ADR of its own when it is built. The assistant (M22) doesn't wait for it: its UI is the admin's own.
+  CSP; that is an ADR of its own when it is built.
   Extensions are code deployed with the host, never written in the admin.
 - More UI languages, cropping per preset, asset folders, and real-time co-editing on top of
   patches (a CRDT per rich-text field while a session is open; TipTap's Yjs binding is the likely path; open question 1

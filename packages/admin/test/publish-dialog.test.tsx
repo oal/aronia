@@ -33,7 +33,7 @@ const manifest: Json = {
     { key: "author", name: "Author", label: "Author", kind: "entry", localized: false, titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
   ],
 };
-const operations = ["access.mine", "entries.find", "entries.get", "entries.update", "entries.publish", "drafts.list", "schema.get", "changesets.get", "changesets.list", "changesets.create", "changesets.addEntry", "changesets.requestReview", "changesets.schedule", "changesets.abandon"];
+const operations = ["access.mine", "entries.find", "entries.get", "entries.update", "entries.publish", "drafts.list", "schema.get", "changesets.get", "changesets.list", "changesets.create", "changesets.addEntry", "changesets.requestReview", "entries.approvers", "changesets.schedule", "changesets.abandon"];
 const without = (...left: string[]) => operations.filter((o) => !left.includes(o));
 
 const ola = { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" };
@@ -82,16 +82,18 @@ interface Options {
   until?: { [entry: string]: { [key: string]: Json } };
   /** Drafts beside the shared one, as drafts.list lists them. */
   drafts?: { [entry: string]: Json[] };
+  /** Who can approve the entries asked about; left out, the host doesn't say. */
+  approvers?: (entries: string[]) => Json;
 }
 
 /** An editor on one article, among its site's unpublished edits, that keeps the changeset the dialog makes. */
-function host({ rows: listed = rows, access = {}, first, held, refused = {}, same = [], absent = {}, leased = [], revision = () => 3, address = () => undefined, until = {}, drafts = {} }: Options = {}) {
+function host({ rows: listed = rows, access = {}, first, held, refused = {}, same = [], absent = {}, leased = [], revision = () => 3, address = () => undefined, until = {}, drafts = {}, approvers }: Options = {}) {
   const changeset = { made: false, title: "", state: "open", entries: [] as string[], publishAt: null as string | null, comment: null as string | null };
   const view = (): Json => ({
     id: CS, title: changeset.title, description: null, kind: "named", state: changeset.state, owner: ola, publishAt: changeset.publishAt, version: 1 + changeset.entries.length, contentHash: `sha256:${changeset.entries.length}`,
     createdAt: "2026-11-29T09:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, reviewRequestedAt: null, failure: null, conflicts: 0, authors: [], warnings: [],
     entries: changeset.entries.map((e) => ({ id: e, type: "article", title: listed.find((r) => r.id === e)?.title ?? null, created: false, parts: [{ locale: "en", revision: revision(e), changedFields: ["summary"], conflicts: [] }], changes: [] })),
-    review: { requested: changeset.state === "in_review" ? { by: { ...ola, client: ADMIN_CLIENT }, at: "2026-11-29T09:05:00Z", contentHash: "sha256:1", comment: changeset.comment } : null, approvals: [], rejected: null, approved: false, approvalStale: false, approvalPath: "", history: [], authors: [] },
+    review: { requested: changeset.state === "in_review" ? { by: { ...ola, client: ADMIN_CLIENT }, at: "2026-11-29T09:05:00Z", contentHash: "sha256:1", comment: changeset.comment } : null, approvals: [], rejected: null, approved: false, approvalStale: false, approvalPath: "", history: [], authors: [], ...(approvers ? { approvers: approvers(changeset.entries) } : {}) },
   });
   const entryBody = (entry: string): Json => {
     const row = listed.find((r) => r.id === entry)!;
@@ -107,6 +109,7 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
     if (own) return own;
     const path = pathOf(call);
     if (path === "/access") return { status: 200, body: accessOf({ operations, ...access }) };
+    if (path === "/entries/approvers") return approvers ? { status: 200, body: { approvers: approvers((call.body as { entries: string[] }).entries) } } : problem(403, "forbidden", "missingPermission", "No.", "Ask.");
     if (path === "/schema") return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
     if (path === "/entries" && call.method === "GET") {
       const q = urlOf(call).searchParams;
@@ -560,6 +563,54 @@ describe("a step that fails", () => {
 
 describe("asking for approval", () => {
   const needs = problem(403, "refused", "approvalRequired", "Publishing this needs an approval.", "Ask for one.");
+
+  it("names who can approve what is ticked, before it is asked and while it waits", async () => {
+    const fake = host({
+      access: { approve: false },
+      refused: { [HERE]: needs, [MINE]: needs },
+      approvers: (entries) => ({ names: entries.length > 1 ? ["Kari Nord"] : ["Kari Nord", "Ola Berg"], count: entries.length > 1 ? 1 : 2, you: false }),
+    });
+    const dialog = await open(fake);
+    const line = () => within(dialog).getByTestId("approvers").textContent;
+    await waitFor(() => expect(line()).toBe("Kari Nord or Ola Berg can approve this."));
+    fireEvent.click(await box(dialog, "Pruning roses"));
+    await waitFor(() => expect(line()).toBe("Kari Nord can approve this."));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Spring gardening" } });
+    await press(dialog, "Ask for approval");
+    const note = await askedNote();
+    expect(note.textContent).toContain("Kari Nord can approve this.");
+    expect(note.textContent).not.toContain("An editor decides");
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("shows no names of another selection while the new one is asked about, and none where there is nothing to approve", async () => {
+    let release = () => {};
+    const waits = new Promise<void>((r) => (release = r));
+    const fake = host({
+      access: { approve: false },
+      refused: { [HERE]: needs, [MINE]: needs },
+      approvers: (entries) => (entries.length > 1 ? null : { names: ["Kari Nord"], count: 1, you: false }),
+      held: (call) => (pathOf(call) === "/entries/approvers" && (call.body as { entries: string[] }).entries.length > 1 ? waits : undefined),
+    });
+    const dialog = await open(fake);
+    const line = () => within(dialog).getByTestId("approvers").textContent;
+    await waitFor(() => expect(line()).toBe("Kari Nord can approve this."));
+    fireEvent.click(await box(dialog, "Pruning roses"));
+    await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === "/entries/approvers")).toHaveLength(2));
+    expect(line()).toBe("");
+    release();
+    await waitFor(() => expect(row(dialog, MINE).dataset["state"]).toBe("approval"));
+    expect(line()).toBe("");
+    expect(within(dialog).queryByTestId("approvers-none")).toBeNull();
+  });
+
+  it("says before one asks that nobody can approve it", async () => {
+    const dialog = await open(host({ access: { approve: false }, refused: { [HERE]: needs }, approvers: () => ({ names: [], count: 0, you: false }) }));
+    expect((await within(dialog).findByTestId("approvers-none")).textContent).toContain("Nobody can approve this yet.");
+    // It can still be sent: the right may come later.
+    expect(within(dialog).getByRole("button", { name: /^Ask for approval/ })).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
 
   it("is the main action where one is needed, with a title and a message, and leaves the person on the article, which says that it waits", async () => {
     const fake = host({ access: { approve: false }, refused: { [HERE]: needs, [MINE]: needs } });

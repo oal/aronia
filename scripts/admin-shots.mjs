@@ -5559,7 +5559,23 @@ export async function fourEyesFlow({ browser, host, storageState, out, dev, pass
   const summer = (await asOla("POST", "changesets", { title: "Summer opening hours" })).id;
   const hours = (await asOla("POST", "entries", { type: "landingPage", site: "main", parent: homeId, locale: "en", target: "shared", fields: { slug: "summer-hours", heading: "Summer opening hours", summary: "Open until 21 in June and July." } })).entry.id;
   await asOla("POST", `changesets/${summer}/entries`, { entry: hours, move: true });
-  await asOla("POST", `changesets/${summer}/request-review`, {});
+  // Before she asks and while it waits she is told who can approve it: Nora, by name, and not herself, who wrote it.
+  const names = async (at, what) => {
+    const said = await at.filter({ hasText: "Nora Berg" }).waitFor({ timeout: 15_000 }).then(() => at.innerText(), async () => fail(`${what} doesn't name Nora: ${await at.innerText().catch(() => "it isn't there")}`));
+    if (/@|\byou can approve|or you\b/.test(said)) fail(`${what} says more than who else can approve: ${said}`);
+  };
+  await o.page.goto(`${host}/admin/changesets/${summer}`);
+  await reviewAct(o.page, "manage-request-review");
+  await names(o.page.getByRole("dialog").getByTestId("approvers"), "the dialog for asking");
+  await check(o.page, o.errors, "four-eyes: asking, with who can approve", { strict: true });
+  await shoot(o.page, "four-eyes-who-can-approve-en-light-desktop");
+  await o.page.getByTestId("request-review-confirm").click();
+  await until("Ola's changeset isn't in review", async () => (await changesetOf(summer)).state === "in_review");
+  await o.page.goto(`${host}/admin/entries/${hours}?locale=en&changeset=${summer}&mode=edit`);
+  await names(o.page.getByTestId("approval-note"), "the note on the page");
+  await check(o.page, o.errors, "four-eyes: waiting, with who can approve", { strict: true });
+  await shoot(o.page, "four-eyes-waiting-for-nora-en-light-desktop");
+  ok("four-eyes: asking for approval and the page that waits name Nora, who can approve it, and not Ola, who wrote it");
   if (!(await changesetOf(summer)).review.authors?.some((x) => x.id === "ola@example.com")) fail("Ola isn't an author of her changeset");
   await o.page.goto(`${host}/admin/changesets/${summer}`);
   await pressApprove(o.page);

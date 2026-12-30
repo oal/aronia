@@ -6,13 +6,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
 import { mayRun, useAccess, useAdminClient, useAnyPreview, useIsMe, useSessionInfo, useSite, useWorkingIn } from "../../app.js";
+import { nobodyCan, whoCan } from "../../components/Approvers.js";
 import { ChangesetSites } from "../../components/ChangesetSites.js";
 import { useStaged } from "../../components/frame.js";
 import { Icon, type IconName } from "../../components/icons.js";
 import { initials } from "../../components/PersonMenu.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { RelativeTime, StateBadge } from "../../components/ui.js";
-import { useI18n } from "../../i18n/i18n.js";
+import { useI18n, type I18n } from "../../i18n/i18n.js";
 import { actorName, actorWithClient, authorsText, changesetTitle, type ActorLike } from "../../model/review.js";
 import { siteLabelOf } from "../../model/site.js";
 import { askedBy, editedIn, isWriting, mergeNewest, type Changeset, type EditorRow, type Entry, type Sorted, type Stream } from "../../model/today.js";
@@ -324,8 +325,15 @@ function ReturnedRow({ row: { item, detail } }: { row: Sorted["returned"][number
   );
 }
 
+/** Who the person's request waits for, by name where the core gives one. */
+function waitsFor({ approvers }: NonNullable<EditorRow["detail"]>, i18n: I18n): string {
+  const who = approvers && whoCan({ ...approvers, you: false }, i18n);
+  return who ? i18n.t("approvers.waitsFor", { who }) : i18n.t(approvers && nobodyCan(approvers) ? "approvers.waitsForNobody" : "today.youAsked");
+}
+
 function EditorRowView({ row: { item, as, detail } }: { row: EditorRow }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const isMe = useIsMe();
   const adminClient = useAdminClient();
   if (as === "approved") return <ChangesetRow item={item} icon="check" says={t("today.approved")} at={item.updatedAt} />;
@@ -334,7 +342,7 @@ function EditorRowView({ row: { item, as, detail } }: { row: EditorRow }) {
     <ChangesetRow
       item={item}
       icon="review"
-      says={!detail || !by ? t("state.in_review") : askedBy(detail, isMe) ? t("today.youAsked") : t("today.askedBy", { who: actorWithClient(by, { t }, adminClient) })}
+      says={!detail || !by ? t("state.in_review") : askedBy(detail, isMe) ? waitsFor(detail, i18n) : t("today.askedBy", { who: actorWithClient(by, { t }, adminClient) })}
       at={item.reviewRequestedAt ?? item.updatedAt}
     />
   );
