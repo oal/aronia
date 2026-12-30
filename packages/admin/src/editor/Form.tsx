@@ -15,7 +15,9 @@ import { ConflictReferences, JsonReadOnly, ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
 import { FieldProblems } from "./FieldProblems.js";
 import { MarkerBox } from "./markers.js";
+import { errorText } from "../api.js";
 import { builtInLabel } from "../components/fieldLabels.js";
+import type { FieldName } from "../model/problems.js";
 import type { Appearance } from "./registry.js";
 
 /** Kinds whose fields show on their own rows (translation mode shows the other locale beside those, not the whole). */
@@ -262,7 +264,7 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
         </p>
       ) : null}
       <FieldProblems id={warnId ?? undefined} problems={warnings} />
-      {held.length > 0 ? <RefusedBox id={heldId ?? undefined} path={path} held={held} /> : null}
+      {held.length > 0 ? <RefusedBox id={heldId ?? undefined} path={path} held={held} label={{ key: field.key, label }} /> : null}
       {conflict ? <ConflictBox path={path} field={field} /> : null}
       {marker ? <MarkerBox marker={marker} field={field} label={label} /> : null}
     </div>
@@ -355,10 +357,11 @@ function TranslationAside({ field, path, label, value, readOnly }: { field: Fiel
 }
 
 /** "Not saved: {what the core said}" under a field whose change was refused; the typed value stays in the field. */
-export function RefusedBox({ id, path, held }: { id: string | undefined; path: string; held: readonly Held[] }) {
-  const { t } = useI18n();
+export function RefusedBox({ id, path, held, label = null }: { id: string | undefined; path: string; held: readonly Held[]; label?: FieldName | null }) {
+  const i18n = useI18n();
+  const { t } = i18n;
   const ctx = useForm();
-  const messages = [...new Set(held.map((h) => h.refusal.message))];
+  const messages = [...new Set(held.map((h) => errorText(h.refusal, i18n, label)))];
   return (
     <div className="refused" id={id} data-testid="field-refused" data-reason={held[0]?.refusal.reason ?? held[0]?.refusal.code}>
       <p className="refused-title">{t("refused.title")}</p>

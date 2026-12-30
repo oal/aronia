@@ -439,6 +439,7 @@ Every write refuses a version ref (`badRef`).
 
 `sys.address` is the entry's path in the layer read, published or not: where a preview of that layer alone has the page, by the same draft routes.
 It is null when the page has none there, and an entry summary's `address` is the same; `sys.url` stays the published path.
+While it is null, `sys.addressNeeds` names the entry's own fields the address is built from that have no value.
 
 For an actor with a limited grant ([09](09-security.md#grant-limits-m21), M21-B), `entries.get` adds `sys.rights`
 (`{ variant, invariant }`: which of `content.write`, `content.publish`, `content.delete` and `changesets.approve` the

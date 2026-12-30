@@ -387,10 +387,11 @@ describe("write mode", () => {
   });
 
   it("shows a problem with a block itself on the block, and marks the chip of a field with one inside it", async () => {
-    const says = "'sections' doesn't allow the component type 'banner'";
+    const said = "'sections' doesn't allow the component type 'banner'";
+    const says = "“Sections” doesn't allow the component type 'banner'";
     const fake = host({
       warnings: [
-        { code: "fieldInvalid", path: "/fields/sections/0/type", message: says },
+        { code: "fieldInvalid", path: "/fields/sections/0/type", message: said },
         { code: "fieldInvalid", path: "/fields/note/content/0/content/1/type", message: "'note' doesn't allow the node 'heading'" },
       ],
     });

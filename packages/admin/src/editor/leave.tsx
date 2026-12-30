@@ -9,11 +9,13 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import type { JsonValue } from "@aronia-cms/client";
 import { toMarkdown, toPlainText, type RichText } from "@aronia-cms/richtext";
+import { errorText } from "../api.js";
 import { useWorkingIn } from "../app.js";
 import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { isObject, type JsonObject } from "../model/diff.js";
 import { fieldLabel, typeLabel, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../model/form.js";
+import type { FieldName } from "../model/problems.js";
 import { childPath, getAt, parsePath, pathOf, type Shape } from "../model/patch.js";
 import { ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
@@ -211,6 +213,11 @@ function unsentLabel(session: EditorSession, model: FormModel, type: TypeDef, pa
   return pathLabel(model, type, session.values, shape, path) || pathLabel(model, type, session.buffer.server, shape, path);
 }
 
+/** A path's last field, with its label from the path's words. */
+function fieldNamed(path: string, words: string): FieldName {
+  return { key: /([^.[\]]+)(?:\[[^\]]*\])*$/.exec(path)?.[1] ?? path, label: words.split(" › ").at(-1) ?? words };
+}
+
 /** What isn't saved, as text to paste elsewhere: each place in words and the value typed there (rich text as Markdown). */
 export function unsavedText(session: EditorSession, model: FormModel, type: TypeDef, warnings?: string[]): string {
   const values = session.values;
@@ -329,7 +336,8 @@ export function LeaveDialog({
 
 /** What a form holds that isn't saved: each place in words, with why. */
 function UnsavedList({ form: { session, model, type } }: { form: OpenForm }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const held = session.heldAt();
   const conflicts = session.conflictList();
   const unsent = unsentPaths(session);
@@ -340,7 +348,7 @@ function UnsavedList({ form: { session, model, type } }: { form: OpenForm }) {
     <ul className="unsaved-list" aria-label={t("editor.leave.what")} data-testid="leave-unsaved">
       {held.map((h, i) => (
         <li key={`h${i}`}>
-          <strong>{pathLabel(model, type, values, shape, pathOf(h.change))}</strong>: {h.refusal.message}
+          <strong>{pathLabel(model, type, values, shape, pathOf(h.change))}</strong>: {errorText(h.refusal, i18n, fieldNamed(pathOf(h.change), pathLabel(model, type, values, shape, pathOf(h.change))))}
         </li>
       ))}
       {unsent.map((path) => (
@@ -409,7 +417,8 @@ function looseConflict(c: ConflictView): boolean {
  * what the core said), and conflicts that have no field to show on. Nothing typed is dropped without a choice.
  */
 export function UnsavedNotice({ session, model, type }: { session: EditorSession; model: FormModel; type: TypeDef }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const held = session.heldAt();
   const loose = session.conflictList().filter(looseConflict);
   if (held.length === 0 && loose.length === 0) return null;
@@ -423,7 +432,7 @@ export function UnsavedNotice({ session, model, type }: { session: EditorSession
           <ul className="unsaved-list">
             {held.map((h, i) => (
               <li key={i} data-reason={h.refusal.reason ?? h.refusal.code}>
-                <strong>{pathLabel(model, type, values, shape, pathOf(h.change))}</strong>: {h.refusal.message}
+                <strong>{pathLabel(model, type, values, shape, pathOf(h.change))}</strong>: {errorText(h.refusal, i18n, fieldNamed(pathOf(h.change), pathLabel(model, type, values, shape, pathOf(h.change))))}
               </li>
             ))}
           </ul>

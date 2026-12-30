@@ -4,7 +4,7 @@
 // entries; combobox and listbox semantics with the keyboard; English and Norwegian.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { isPaletteKey } from "../src/components/CommandPalette.js";
+import { anyOfTheWords, isPaletteKey } from "../src/components/CommandPalette.js";
 import { readRecent, rememberRecent } from "../src/model/recent.js";
 import { libraryHost } from "../testing/fixtures.js";
 import { accessOf, axeViolations, fakeHost, problem, renderAt, sizeWindow, type Call, type Handler, type Json } from "./harness.js";
@@ -725,23 +725,50 @@ describe("global search", () => {
     const slow = hold();
     const base = libraryHost();
     const fake = fakeHost(async (call) => {
+      if (pathOf(call) === `${BASE}/entries/search`) {
+        await slow.held;
+        return { status: 200, body: { items: [{ entry: summary(ABOUT, "Zebra page", "page", "published", null), matchedLocale: "en", score: 1 }], next: null } };
+      }
       if (pathOf(call) !== `${BASE}/changesets` || url(call).searchParams.get("limit") !== "200") return base(call);
-      await slow.held;
       return { status: 200, body: { items: [{ id: CS, title: "Zebra week", kind: "named", state: "open", owner: { kind: "user", id: "ola@example.com", client: null }, version: 1, publishAt: null, createdAt: "2026-11-29T09:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, sites: ["main"] }], next: null } };
     });
     renderAt("/admin/changesets", fake);
     await screen.findByRole("heading", { level: 1, name: "Changesets" });
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "Zebra" } });
-    const option = await within(palette).findByRole("option", { name: "New page “Zebra”" });
-    await waitFor(() => expect(option.getAttribute("aria-selected")).toBe("true"));
+    await within(palette).findByRole("option", { name: /Zebra week/ });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
     await slow.release();
-    expect(options(palette)[0]!.textContent).toContain("Zebra week");
+    await within(palette).findByRole("option", { name: /Zebra page/ });
+    expect(options(palette)[0]!.textContent).toContain("Zebra page");
     const active = document.getElementById(input.getAttribute("aria-activedescendant")!);
-    expect(active?.textContent).toBe("New page “Zebra”");
+    expect(active?.textContent).toContain("Zebra week");
     expect(active?.getAttribute("aria-selected")).toBe("true");
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(await screen.findByTestId("new-entry-dialog")).toBeTruthy();
+  });
+
+  it("offers what has some of the words when nothing has all, and a new page after everything found", async () => {
+    const hit = (id: string, title: string) => ({ entry: summary(id, title, "page", "published", null), matchedLocale: "en", score: 1 });
+    const h = host((call) => (pathOf(call) === `${BASE}/entries/search` ? { status: 200, body: { items: url(call).searchParams.get("q") === "opening or hours" ? [hit(ABOUT, "About us")] : [], next: null } } : undefined));
+    renderAt("/admin/changesets", h);
+    await screen.findByRole("heading", { level: 1, name: "Changesets" });
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "opening hours" } });
+    const close = await within(palette).findByRole("option", { name: /About us/ });
+    const offer = await within(palette).findByRole("option", { name: "New page “opening hours”" });
+    expect(options(palette)[0]).toBe(close);
+    expect(options(palette).at(-1)).toBe(offer);
+    expect(within(palette).getByText("With some of the words")).toBeTruthy();
+    expect(screen.getByTestId("palette-status").textContent).not.toContain("No page or entry");
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("asks for any of the words only for plain words", () => {
+    expect(anyOfTheWords("opening hours")).toBe("opening or hours");
+    expect(anyOfTheWords("åpningstider i påsken")).toBe("åpningstider or påsken");
+    expect(anyOfTheWords("hours")).toBeNull();
+    expect(anyOfTheWords('"opening hours" library')).toBeNull();
+    expect(anyOfTheWords("hours -summer")).toBeNull();
+    expect(anyOfTheWords("tea or coffee")).toBeNull();
   });
 
   it("opens the first hit of the words typed, never of the older ones, however soon Enter comes", async () => {

@@ -39,6 +39,17 @@ export function ProblemsPanel({ check, model, type, changeset = null, onGo, onCh
       <div className="panel-body">
         {check.state === "idle" ? <p className="muted">{t("problems.idle")}</p> : null}
         {check.state === "running" ? <Loading label={t("problems.running")} /> : null}
+        {check.state === "done" && check.recheck === "running" ? <Loading label={t("problems.running")} /> : null}
+        {check.state === "done" && check.recheck === "failed" ? (
+          <Notice tone="warning" role="alert" testId="problems-recheck-failed">
+            <p>{t("problems.recheckFailed")}</p>
+            {onCheck ? (
+              <Button size="sm" onPress={onCheck}>
+                {t("preview.tryAgain")}
+              </Button>
+            ) : null}
+          </Notice>
+        ) : null}
         {check.state === "done" && check.other ? <ProblemNotice error={check.other} /> : null}
         {check.state === "done" && check.elsewhere ? (
           <Notice tone="warning" role="alert" testId="problems-elsewhere">
@@ -49,7 +60,7 @@ export function ProblemsPanel({ check, model, type, changeset = null, onGo, onCh
           </Notice>
         ) : null}
         {notLive.length > 0 ? <NotLiveNotice items={notLive} named={(id) => ({ title: titles.get(id)?.title ?? t("entry.untitled"), type: titles.get(id)?.type ?? null })} model={model} changeset={changeset} /> : null}
-        {check.state === "done" && check.problems.length === 0 && notLive.length === 0 && !check.other && !check.elsewhere ? (
+        {check.state === "done" && check.problems.length === 0 && notLive.length === 0 && !check.other && !check.elsewhere && check.recheck === undefined ? (
           <p className="problems-none">
             <Icon name="check" /> {t("problems.none")}
           </p>
@@ -61,7 +72,7 @@ export function ProblemsPanel({ check, model, type, changeset = null, onGo, onCh
               return (
                 <li key={i} className="problem-item" data-code={p.error ? p.error.code : p.notice.code}>
                   {p.error ? (
-                    <p className="problem-message">{errorText(p.error, i18n)}</p>
+                    <p className="problem-message">{errorText(p.error, i18n, p.label)}</p>
                   ) : (
                     <>
                       {p.notice.title !== p.notice.message ? <p className="problem-message">{p.notice.title}</p> : null}

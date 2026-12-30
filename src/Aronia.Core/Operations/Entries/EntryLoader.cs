@@ -644,6 +644,9 @@ internal static partial class EntryLoader
             }
         }
 
+        // Read before the references are expanded and personal values withheld.
+        var addressNeeds = type.IsPage && site is not null && address is null && (locale is not null || !type.HasVariants) ? Routing.MissingFields(type, loaded.CurrentParent, fields) : [];
+
         var computed = new JsonObject();
         if (type.Computed.Count > 0)
         {
@@ -714,6 +717,7 @@ internal static partial class EntryLoader
                 Title = title,
                 Url = url,
                 Address = AddressFor(ctx.Actor, type, url, address),
+                AddressNeeds = addressNeeds.Count > 0 ? addressNeeds : null,
                 Alternates = alternates,
                 Locales = [.. loaded.Variants.Values.Where(v => v.Exists).Select(v => v.Locale).Order(StringComparer.Ordinal)],
                 CreatedAt = entry.CreatedAt,

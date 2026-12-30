@@ -1,5 +1,5 @@
 // The panel's Site tab (docs/spec/13-admin.md#content), where a person picks what to have on the stage: the site, when
-// there are several, and New page; the site's page tree; and what else the site has. It keeps which pages are open for
+// there are several, and New content; the site's page tree; and what else the site has. It keeps which pages are open for
 // each site, whatever layer the tab works in. Under All sites there is no tree: pages belong to one site.
 import { Link } from "@tanstack/react-router";
 import { memo, useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
@@ -33,7 +33,7 @@ export const SiteTab = memo(function SiteTab({ shown, onPick }: { shown: boolean
       {/* The switcher stays one element whatever is chosen or loading, so choosing a site keeps the focus on it. */}
       <div className="site-tab-head">
         <SiteSwitcher />
-        {loaded && !allSites && mayPick ? <NewPage model={model} site={site} onPick={onPick} /> : null}
+        {loaded ? <NewPage model={model} site={allSites ? null : site} onPick={onPick} /> : null}
       </div>
       {!loaded ? (
         error ? (

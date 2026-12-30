@@ -156,7 +156,7 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
     return [...out.values()];
   }, [changes, model, type.key, t, others, isShared]);
   const textRef = useRef<HTMLElement>(null);
-  const steps = useSteps({ entry: version?.id ?? "", changes, start: null, neighbour: () => null, onEntry: () => undefined, container: () => textRef.current, shown: "text" });
+  const steps = useSteps({ entry: version?.id ?? "", asked: version?.id ?? null, changes, start: null, neighbour: () => null, onEntry: () => undefined, container: () => textRef.current, shown: "text" });
 
   const close = () => {
     setChosen(null);

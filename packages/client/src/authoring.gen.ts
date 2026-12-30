@@ -2069,6 +2069,7 @@ export interface ComponentsExtractResult {
         title: string | null;
         url: string | null;
         address?: string | null;
+        addressNeeds?: string[] | null;
         alternates?: { [key: string]: string };
         locales?: string[];
         createdAt: string;
@@ -2267,6 +2268,7 @@ export interface ComponentsInlineResult {
         title: string | null;
         url: string | null;
         address?: string | null;
+        addressNeeds?: string[] | null;
         alternates?: { [key: string]: string };
         locales?: string[];
         createdAt: string;
@@ -2724,6 +2726,7 @@ export interface DraftsResolveConflictsResult {
       title: string | null;
       url: string | null;
       address?: string | null;
+      addressNeeds?: string[] | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -2919,6 +2922,7 @@ export interface EntriesAddLocaleResult {
       title: string | null;
       url: string | null;
       address?: string | null;
+      addressNeeds?: string[] | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -3125,6 +3129,7 @@ export interface EntriesCreateResult {
       title: string | null;
       url: string | null;
       address?: string | null;
+      addressNeeds?: string[] | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -3317,6 +3322,7 @@ export interface EntriesDeleteResult {
       title: string | null;
       url: string | null;
       address?: string | null;
+      addressNeeds?: string[] | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -3538,6 +3544,7 @@ export interface EntriesDuplicateResult {
       title: string | null;
       url: string | null;
       address?: string | null;
+      addressNeeds?: string[] | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -3835,6 +3842,7 @@ export interface EntriesGetResult {
     title: string | null;
     url: string | null;
     address?: string | null;
+    addressNeeds?: string[] | null;
     alternates?: { [key: string]: string };
     locales?: string[];
     createdAt: string;
@@ -3942,6 +3950,7 @@ export interface EntriesMoveResult {
       title: string | null;
       url: string | null;
       address?: string | null;
+      addressNeeds?: string[] | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -4136,6 +4145,7 @@ export interface EntriesPublishResult {
       title: string | null;
       url: string | null;
       address?: string | null;
+      addressNeeds?: string[] | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -4332,6 +4342,7 @@ export interface EntriesReplacePartResult {
       title: string | null;
       url: string | null;
       address?: string | null;
+      addressNeeds?: string[] | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -4524,6 +4535,7 @@ export interface EntriesRestoreResult {
       title: string | null;
       url: string | null;
       address?: string | null;
+      addressNeeds?: string[] | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -4721,6 +4733,7 @@ export interface EntriesRestoreVersionResult {
       title: string | null;
       url: string | null;
       address?: string | null;
+      addressNeeds?: string[] | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -5003,6 +5016,7 @@ export interface EntriesSetPublishUntilResult {
       title: string | null;
       url: string | null;
       address?: string | null;
+      addressNeeds?: string[] | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -5197,6 +5211,7 @@ export interface EntriesSetVisibilityResult {
       title: string | null;
       url: string | null;
       address?: string | null;
+      addressNeeds?: string[] | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -5389,6 +5404,7 @@ export interface EntriesSingletonResult {
     title: string | null;
     url: string | null;
     address?: string | null;
+    addressNeeds?: string[] | null;
     alternates?: { [key: string]: string };
     locales?: string[];
     createdAt: string;
@@ -5448,6 +5464,7 @@ export interface EntriesUnpublishResult {
       title: string | null;
       url: string | null;
       address?: string | null;
+      addressNeeds?: string[] | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -5661,6 +5678,7 @@ export interface EntriesUpdateResult {
       title: string | null;
       url: string | null;
       address?: string | null;
+      addressNeeds?: string[] | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;

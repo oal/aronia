@@ -105,6 +105,13 @@ public sealed record EntrySys
     /// </summary>
     public string? Address { get; init; }
 
+    /// <summary>
+    /// The entry's own fields its address is built from and that have no value yet, in the address's order, while
+    /// <see cref="Address"/> is null. Left out when it has an address, or when it lacks one for another reason (its parent or its mount has none).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? AddressNeeds { get; init; }
+
     public Dictionary<string, string> Alternates { get; init; } = [];
 
     /// <summary>The locales the entry has variants in (empty for a type without localized fields).</summary>

@@ -27,7 +27,7 @@ public sealed partial record Article : IPage<Article>
     [Title, MaxLength(120), Display("Heading", Description = "Shown at the top of the article and in listings.", Placeholder = "Give it a heading")]
     public required string Heading { get; init; }
 
-    [MaxLength(300), MultiLine, Display("Summary", Description = "A sentence or two for listings and link previews.", Placeholder = "Say what it's about in a sentence or two")]
+    [MaxLength(300), MultiLine, Searchable(SearchWeight.C), Display("Summary", Description = "A sentence or two for listings and link previews.", Placeholder = "Say what it's about in a sentence or two")]
     public string? Summary { get; init; }
 
     /// <summary>The article's lead image (an image asset: its alt text and caption are per locale), under the summary.</summary>
@@ -72,10 +72,10 @@ public sealed partial record LandingPage : IPage<LandingPage>
     [Title, MaxLength(120), Display("Heading")]
     public required string Heading { get; init; }
 
-    [MaxLength(300)]
+    [MaxLength(300), Searchable(SearchWeight.C)]
     public string? Summary { get; init; }
 
-    [Display("Text")]
+    [Searchable(SearchWeight.D), Display("Text")]
     public RichText Body { get; init; } = RichText.Empty;
 }
 
@@ -89,10 +89,10 @@ public sealed partial record DocPage : IPage<DocPage>
     [Title, MaxLength(120), Display("Heading", Placeholder = "What does this guide help with?")]
     public required string Heading { get; init; }
 
-    [MaxLength(300), MultiLine, Display("Summary", Description = "A sentence or two for the section's list and link previews.", Placeholder = "Say what it's about in a sentence or two")]
+    [MaxLength(300), MultiLine, Searchable(SearchWeight.C), Display("Summary", Description = "A sentence or two for the section's list and link previews.", Placeholder = "Say what it's about in a sentence or two")]
     public string? Summary { get; init; }
 
-    [Display("Text", Placeholder = "Start writing, or type / for headings, lists and more")]
+    [Searchable(SearchWeight.D), Display("Text", Placeholder = "Start writing, or type / for headings, lists and more")]
     public RichText Body { get; init; } = RichText.Empty;
 
     [Invariant, Display("Author", Group = "Details")]
@@ -109,7 +109,7 @@ public sealed partial record NewsPage : IPage<NewsPage>
     [Title, MaxLength(120), Display("Heading")]
     public required string Heading { get; init; }
 
-    [MaxLength(300), MultiLine, Display("Introduction")]
+    [MaxLength(300), MultiLine, Searchable(SearchWeight.C), Display("Introduction")]
     public string? Intro { get; init; }
 }
 

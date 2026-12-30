@@ -6,12 +6,14 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { isAroniaError, type ProblemError } from "@aronia-cms/client";
-import { cyclePages, errorText } from "../../api.js";
+import { aboutFields, cyclePages, describeProblem, errorText } from "../../api.js";
 import { useApp } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { useI18n } from "../../i18n/i18n.js";
+import { humanizeKey } from "../../model/diff.js";
 import { fieldLabel, readForm, type FormModel } from "../../model/form.js";
+import type { FieldName } from "../../model/problems.js";
 
 /** Titles and types of entries by id, as a layer has them (read once each). One never published and not in the changeset has a title only in the shared draft. */
 export function useEntryTitles(ids: readonly string[], changeset: string | null): Map<string, { title: string | null; type: string }> {
@@ -48,20 +50,26 @@ export function useFormModel(): FormModel {
   return useMemo(() => readForm(schema.data?.manifest, i18n.lang), [schema.data, i18n.lang]);
 }
 
-/** A field's label from a problem's pointer (`/fields/heading/…`), else null. */
-function fieldOf(model: FormModel, type: string | undefined, pointer: string, t: ReturnType<typeof useI18n>["t"]): { key: string; label: string } | null {
+/** The top field a problem's pointer is in (`/fields/heading/…`) by its label, with the field it names (`own`), else null. */
+export function fieldOf(model: FormModel, type: string | undefined, pointer: string, t: ReturnType<typeof useI18n>["t"]): (FieldName & { own: FieldName }) | null {
   if (!pointer.startsWith("/fields/")) return null;
   const key = pointer.split("/")[2];
   if (!key) return null;
   const def = type ? model.types.get(type)?.fields.find((f) => f.key === key) : undefined;
-  return { key, label: def && type ? fieldLabel(model, { type }, def, builtInLabel(t)) : key };
+  const label = def && type ? fieldLabel(model, { type }, def, builtInLabel(t)) : humanizeKey(key);
+  // Inside a list or a component: which type an item has isn't known here, so its field is its key made readable.
+  const inner = pointer.split("/").at(-1)!;
+  return { key, label, own: pointer.split("/").length === 3 || /^\d+$/.test(inner) ? { key, label } : { key: inner, label: humanizeKey(inner) } };
 }
 
 export function PublishProblems({ error, changeset, entry }: { error: unknown; changeset: string | null; entry?: string | undefined }) {
   // The notice lists a loop's pages itself; its one error says no more.
   const errors: readonly ProblemError[] = isAroniaError(error) && cyclePages(error.reason, error.extensions).length === 0 ? error.fieldErrors : [];
+  const i18n = useI18n();
+  // The fields listed say what the core's own sentence says with their keys.
+  const problem = isAroniaError(error) && errors.length > 0 && aboutFields(error.reason) ? { ...describeProblem(error, i18n), message: i18n.t("problem.fields.text"), hint: null } : undefined;
   return (
-    <ProblemNotice error={error} changeset={changeset}>
+    <ProblemNotice {...(problem ? { problem } : { error })} changeset={changeset}>
       <ProblemList errors={errors} changeset={changeset} entry={entry} />
     </ProblemNotice>
   );
@@ -107,7 +115,7 @@ export function ProblemList({ errors, changeset, entry, inRow = false }: { error
                 })}
               </span>
             ) : (
-              <span>{errorText(e, i18n)}</span>
+              <span>{errorText(e, i18n, field?.own ?? null)}</span>
             )}
           </li>
         );

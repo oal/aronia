@@ -717,7 +717,7 @@ describe("the picker's Create new, made safe", () => {
     fireEvent.change(within(form).getByRole("textbox", { name: /^Name/ }), { target: { value: "A name far too long" } });
     await act(async () => fireEvent.click(within(form).getByRole("button", { name: "Done" })));
     const notice = await within(form).findByTestId("unsaved-changes");
-    expect(notice.textContent).toContain("'name' is too long");
+    expect(notice.textContent).toContain("“Name” is too long");
     expect(screen.getByTestId("entry-picker")).toBeTruthy();
     expect(within(form).getByRole("textbox", { name: /^Name/ })).toHaveProperty("value", "A name far too long");
     expect(await axeViolations()).toEqual([]);
@@ -1171,7 +1171,7 @@ describe("working in a changeset", () => {
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
     const panel = await screen.findByTestId("problems-panel");
-    expect(await within(panel).findByText("'heading' is wrong")).toBeTruthy();
+    expect(await within(panel).findByText("“Heading” is wrong")).toBeTruthy();
     expect(within(panel).queryByText("Another entry is missing its name.")).toBeNull();
     expect(within(panel).queryByText("No problems found.")).toBeNull();
   });
