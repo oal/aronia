@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useApp, useSite, useWorkingIn } from "../../app.js";
 import { BarSlot, useBreadcrumbs } from "../../components/frame.js";
-import { ListFiltersButton, ListPanel, PanelChoice, PanelSearch } from "../../components/ListPanel.js";
+import { ListFiltersButton, ListPanel, NothingMatches, PanelChoice, PanelSearch } from "../../components/ListPanel.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { AddToChangesetButton, SharedOnlyChip, sharedOnly } from "../../components/sharedDraft.js";
 import { Badge, Button, CheckboxField, EmptyState, EntryStatusBadge, Notice, PageHeader, SelectField } from "../../components/ui.js";
@@ -27,7 +27,7 @@ import { AddressTrace, useVerdict } from "./AddressTrace.js";
 import { EntryActionDialog, type EntryAction } from "./EntryActions.js";
 import { LeaseAvatars, NewInBar } from "./parts.js";
 import { RedirectForm } from "./RedirectForm.js";
-import { activeFilters, useListCount, type ListSearch } from "./EntryList.js";
+import { activeFilters, useCameFrom, useListCount, type ListSearch } from "./EntryList.js";
 
 const PAGE = 50;
 
@@ -70,6 +70,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
   const { sites } = useSite();
   const { changeset, checking } = useWorkingIn();
   const count = useListCount();
+  const cameFrom = useCameFrom();
   const label = t("redirects.title");
   useDocumentTitle(label);
   useBreadcrumbs([{ label: t("nav.content"), to: "/content" }, { label }]);
@@ -133,7 +134,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
     ) : null;
   };
   const open = (id: string, from: string, children: ReactNode, className: string) => (
-    <Link to="/entries/$id" params={{ id }} search={changeset ? { changeset } : {}} className={className} {...(className === "cell-title" ? {} : { "aria-label": t("redirects.openNamed", { title: from }) })}>
+    <Link to="/entries/$id" params={{ id }} search={changeset ? { changeset } : {}} className={className} {...(className === "cell-title" ? {} : { "aria-label": t("redirects.openNamed", { title: from }) })} data-came-from={className === "cell-title" && id === cameFrom.id ? "" : undefined} onClick={() => cameFrom.onOpen(id)}>
       {children}
     </Link>
   );
@@ -146,6 +147,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
     if (next === "moved") delete rest.mine;
     set({ ...rest, ...(next === "all" ? {} : next === "manual" || next === "moved" ? { origin: next } : next === "deleted" ? { deleted: true } : { status: next }) });
   };
+  const clear = () => set(search.locale ? { locale: search.locale } : {});
 
   return (
     <div className="type-list redirects">
@@ -154,7 +156,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
       <ListPanel
         name={label}
         active={activeFilters({ ...search, locale: undefined })}
-        onClear={() => set(search.locale ? { locale: search.locale } : {})}
+        onClear={clear}
         count={query.isSuccess && !query.isPlaceholderData ? count(items.length, query.hasNextPage) : null}
       >
         <PanelSearch label={t("redirects.search")} value={search.q ?? ""} onChange={(q) => set({ ...search, q: q || undefined })} testId="redirect-search">
@@ -226,8 +228,10 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
           <Loading label={t("common.loading")} />
         ) : query.isError ? (
           <ProblemNotice error={query.error} />
+        ) : items.length === 0 && filtered ? (
+          <NothingMatches icon="swap" title={t("redirects.emptyFiltered")} onClear={clear} />
         ) : items.length === 0 ? (
-          <EmptyState icon="swap" title={t(filtered ? "redirects.emptyFiltered" : "redirects.empty")} />
+          <EmptyState icon="swap" title={t("redirects.empty")} />
         ) : (
           <table className="list redirect-table" data-testid="redirect-list">
             <caption className="visually-hidden">{label}</caption>

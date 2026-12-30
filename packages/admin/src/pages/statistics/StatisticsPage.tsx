@@ -34,7 +34,7 @@ export function StatisticsPage({ title, lede, filters, problem, children }: { ti
   const active = filters ? (filters.active ?? 0) + (filters.days === DEFAULT_DAYS ? 0 : 1) : 0;
   return (
     // To do is the section's own first page: the section's step leads there from the others.
-    <DocumentPage title={title} trail={[{ label: t("nav.statistics"), to: filters ? "/statistics" : undefined }]} lede={lede} tools={filters ? <ListFiltersButton active={active} /> : null} problem={problem}>
+    <DocumentPage title={title} trail={[{ label: t("nav.statistics"), to: filters ? "/statistics" : undefined }]} lede={lede} tools={filters ? <ListFiltersButton active={active} search={false} /> : null} problem={problem}>
       {filters ? (
         <ListPanel name={title} active={active} onClear={filters.onClear} count={filters.count ?? null}>
           {filters.children}

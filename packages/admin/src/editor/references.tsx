@@ -4,12 +4,13 @@
 // type's own blob. Thumbnails of unpublished files come through the Authoring API (uploads.file) as data URLs, which
 // the page's CSP allows.
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { describeProblem } from "../api.js";
 import { AssetThumb, createAssetEntry, useThumbnail } from "../components/assets.js";
 import { uploadTarget } from "../model/create.js";
 import { SiteQuestion } from "../pages/assets/uploads.js";
-import { kindOf, sizeText, type FocalPoint } from "../model/assets.js";
+import { fileFormat, kindOf, sizeText, type FocalPoint } from "../model/assets.js";
 import { FocalPointPicker } from "./FocalPoint.js";
 import type { JsonValue } from "@aronia-cms/client";
 import { isSafeHref } from "@aronia-cms/richtext";
@@ -20,7 +21,8 @@ import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { isObject, isReference, type JsonObject } from "../model/diff.js";
 import { typeLabel } from "../model/form.js";
-import { useForm, useFormValueAt, type EntryTitle } from "./context.js";
+import { FileStageContext, useForm, useFormValueAt, type EntryTitle } from "./context.js";
+import { AssetPicker } from "./AssetPicker.js";
 import { EntryPicker, type Picked } from "./Picker.js";
 import { PictureText } from "./PictureText.js";
 import type { FieldEditorProps } from "./registry.js";
@@ -443,6 +445,7 @@ export function AssetEditor(p: FieldEditorProps) {
   const assetTypes = (p.field.targets.length > 0 ? p.field.targets : [...ctx.model.types.values()].filter((ty) => ty.assetKind !== null).map((ty) => ty.key)).filter(
     (key) => ctx.model.types.get(key)?.assetKind !== null,
   );
+  const onlyImages = assetTypes.every((key) => ctx.model.types.get(key)?.assetKind === "image");
   const { sites, ready } = useSite();
   // An uploaded file that waits for the person to say which site its asset belongs to. It waits for the value the field
   // had when the question was asked (`was`): any other value, whoever set it, drops it, so an answer never replaces
@@ -518,7 +521,7 @@ export function AssetEditor(p: FieldEditorProps) {
             <span className="ref-title">{name || t("entry.untitled")}</span>
             {file.data?.blob ? (
               <span className="muted">
-                {[file.data.blob.mediaType, file.data.blob.width && file.data.blob.height ? `${file.data.blob.width}×${file.data.blob.height}` : null].filter(Boolean).join(" · ")}
+                {[fileFormat(file.data.blob.mediaType, file.data.blob.name), file.data.blob.width && file.data.blob.height ? `${file.data.blob.width}×${file.data.blob.height}` : null].filter(Boolean).join(" · ")}
               </span>
             ) : null}
           </div>
@@ -548,7 +551,7 @@ export function AssetEditor(p: FieldEditorProps) {
           <Button size="sm" onPress={() => setOpen(true)} isDisabled={busy !== null}>
             {t("editor.asset.library")}
           </Button>
-          <FileButton label={t("editor.asset.upload")} disabled={busy !== null} onFile={(f) => void upload(f)} {...(assetTypes.every((k) => ctx.model.types.get(k)?.assetKind === "image") ? { accept: "image/*" } : {})} />
+          <FileButton label={t("editor.asset.upload")} disabled={busy !== null} onFile={(f) => void upload(f)} {...(onlyImages ? { accept: "image/*" } : {})} />
           {id ? (
             <Button
               size="sm"
@@ -579,15 +582,16 @@ export function AssetEditor(p: FieldEditorProps) {
           }}
         />
       ) : null}
-      <EntryPicker
+      <AssetPicker
         isOpen={open}
         onOpenChange={setOpen}
-        targets={assetTypes}
+        types={assetTypes}
         model={ctx.model}
         changeset={ctx.changeset}
-        reference={{ site: ctx.site, required: p.field.required }}
-        title={t("editor.asset.pickTitle", { label: p.label })}
-        assets={{ site: ctx.site, locale: ctx.locale }}
+        place={{ from: "reference", site: ctx.site, locale: ctx.locale, required: p.field.required }}
+        title={t(onlyImages ? "editor.asset.pickPicture" : "editor.asset.pickFile", { label: p.label })}
+        readOnly={p.readOnly}
+        takenBy={ctx.takenBy ?? null}
         onPick={(entry) => {
           setAsking(null);
           ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
@@ -599,7 +603,7 @@ export function AssetEditor(p: FieldEditorProps) {
   );
 }
 
-/** An asset type's file: a large preview with the focal point picker for an image, its details, and Replace. */
+/** An asset type's file: large, with the focal point picker for an image (on the stage where the asset is open there), its details, and Replace. */
 export function BlobEditor(p: FieldEditorProps) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -636,15 +640,18 @@ export function BlobEditor(p: FieldEditorProps) {
     if (!blob) return;
     p.onChange({ sha256: blob.sha256, ...(blob.name ? { name: blob.name } : {}), ...(point ? { focalPoint: { x: point.x, y: point.y } } : {}) });
   };
+  const stage = useContext(FileStageContext);
+  const onStage = stage !== null && stage.path === p.path && stage.entry === ctx.session.target.entry ? stage.place : null;
+  const shown = !blob ? null : image && large.data ? (
+    <FocalPointPicker src={large.data} alt={alt} value={blob.focalPoint} readOnly={p.readOnly} onChange={setFocal} onCommit={p.onBlur} describedBy={p.describedBy} />
+  ) : (
+    <AssetThumb file={blob} alt={alt} width={1080} className="blob-preview" />
+  );
   return (
     <div className="asset-editor blob-editor" id={p.id} aria-describedby={p.describedBy} aria-busy={busy !== null} data-testid="blob-editor">
+      {onStage ? createPortal(shown ?? <p className="muted">{t("editor.blob.none")}</p>, onStage) : shown}
       {blob ? (
         <>
-          {image && large.data ? (
-            <FocalPointPicker src={large.data} alt={alt} value={blob.focalPoint} readOnly={p.readOnly} onChange={setFocal} onCommit={p.onBlur} describedBy={p.describedBy} />
-          ) : (
-            <AssetThumb file={blob} alt={alt} width={1080} className="blob-preview" />
-          )}
           <div className="asset-meta blob-meta">
             <span className="ref-title">{blob.name ?? blob.sha256.slice(0, 12)}</span>
             <span className="muted" data-testid="blob-facts">

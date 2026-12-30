@@ -861,8 +861,43 @@ describe("a type's list", () => {
     const button = screen.getByTestId("list-filters");
     expect(button.textContent).toContain("2 active");
     fireEvent.click(button);
-    await waitFor(() => expect(document.activeElement?.textContent).toBe("Author"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search titles in this list" })));
     expect(screen.queryByTestId("list-filters")).toBeNull();
+  });
+
+  it("says at the top of the panel how many filters are set, and clears them there and where nothing matches", async () => {
+    const { router } = renderAt("/admin/content/types/author?mine=1&q=kari+n", host((call) => (pathOf(call) === `${BASE}/entries` && url(call).searchParams.has("q") ? { status: 200, body: { items: [], next: null } } : undefined)));
+    const filters = await screen.findByTestId("list-panel");
+    // Right under the list's name, before every filter.
+    const set = within(filters).getByText("2 filters set");
+    expect(set.compareDocumentPosition(within(filters).getByRole("searchbox")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(filters).getByRole("button", { name: "Clear filters" })).toBeTruthy();
+    const main = screen.getByRole("main");
+    await within(main).findByText("Nothing matches these filters.");
+    expect(await axeViolations()).toEqual([]);
+
+    // The same words, everywhere.
+    fireEvent.click(within(main).getByRole("button", { name: "Find “kari n” everywhere" }));
+    const find = screen.getByTestId<HTMLInputElement>("palette-input");
+    await waitFor(() => expect(document.activeElement).toBe(find));
+    expect(find.value).toBe("kari n");
+    expect(find.getAttribute("aria-expanded")).not.toBeNull();
+
+    fireEvent.click(within(main).getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    expect(document.activeElement?.textContent).toBe("Author");
+    await waitFor(() => expect(within(main).queryByText("Nothing matches these filters.")).toBeNull());
+    expect(within(filters).queryByText(/filters? set/)).toBeNull();
+  });
+
+  it("begins with the search in a panel over the page", async () => {
+    sizeWindow(390, 830);
+    renderAt("/admin/content/types/author", host(() => undefined));
+    fireEvent.click(await screen.findByRole("button", { name: "Search and filter" }));
+    const filters = await screen.findByTestId("list-panel");
+    await waitFor(() => expect(document.activeElement).toBe(within(filters).getByRole("searchbox")));
+    expect(filters.querySelector("button, input")).toBe(document.activeElement);
+    expect(within(filters).getByRole("button", { name: "The site's pages" })).toBeTruthy();
   });
 
   it("creates a new one with New and opens it", async () => {

@@ -1,16 +1,13 @@
 // The entry picker (docs/spec/13-admin.md#field-editors): a dialog that searches entries of the field's allowed types in
 // the form's layer (entries.search with a query, else the latest edited through entries.find) and shows each one's
 // title, type, status and locales. Create new makes an entry of an allowed type where the form's edits go
-// (CreateEntry.tsx), fills it in with the editor's form (CreatedForm.tsx), and picks it when that form is done. Over
-// asset types (M14-B) the results are a grid of thumbnails, and Upload makes an asset of each file chosen where the
-// form's edits go (the first one made is picked; refusals show per file).
+// (CreateEntry.tsx), fills it in with the editor's form (CreatedForm.tsx), and picks it when that form is done. An asset
+// field has the media library instead (AssetPicker.tsx).
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { mayRun, useAccess, useApp, useSite } from "../app.js";
-import { AssetThumb } from "../components/assets.js";
-import { UploadList, useUploadQueue } from "../pages/assets/uploads.js";
+import { useAccess, useApp, useSite } from "../app.js";
 import { SharedOnlyChip, sharedOnly, useAddToChangeset } from "../components/sharedDraft.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, EntryStatusBadge } from "../components/ui.js";
@@ -41,7 +38,6 @@ export function EntryPicker({
   title,
   onPick,
   exclude = [],
-  assets,
   site,
   reference,
   mayCreate = true,
@@ -57,8 +53,6 @@ export function EntryPicker({
   onPick: (entry: Picked) => void;
   /** Entries already chosen (a reference list's), marked and not offered again. */
   exclude?: readonly string[];
-  /** An asset field's picker: thumbnails, and uploads made where the form writes (its site and locale). */
-  assets?: { site: string | null; locale: string | null } | undefined;
   /** Only this site's entries. */
   site?: string | undefined;
   /** Where the reference sits, so Create new offers only types it may point at: the open entry's site (null for a shared entry) and whether the reference is required. */
@@ -84,7 +78,6 @@ export function EntryPicker({
               changeset={changeset}
               title={title}
               exclude={exclude}
-              assets={assets}
               site={site}
               reference={reference}
               mayCreate={mayCreate}
@@ -118,7 +111,6 @@ function PickerBody({
   changeset,
   title,
   exclude,
-  assets,
   site,
   reference,
   mayCreate,
@@ -132,7 +124,6 @@ function PickerBody({
   changeset: string | null;
   title: string;
   exclude: readonly string[];
-  assets: { site: string | null; locale: string | null } | undefined;
   site: string | undefined;
   reference: ReferenceScope | undefined;
   mayCreate: boolean;
@@ -182,12 +173,10 @@ function PickerBody({
       model={model}
       changeset={changeset}
       exclude={exclude}
-      assets={assets}
       site={site}
-      required={reference?.required ?? false}
       onClose={onClose}
       onPick={onPick}
-      {...(creatable.length > 0 && !assets ? { onCreate: () => setStep({ kind: "create" }) } : {})}
+      {...(creatable.length > 0 ? { onCreate: () => setStep({ kind: "create" }) } : {})}
     />
   );
 }
@@ -198,9 +187,7 @@ function SearchStep({
   model,
   changeset,
   exclude,
-  assets,
   site,
-  required,
   onClose,
   onPick,
   onCreate,
@@ -210,10 +197,7 @@ function SearchStep({
   model: FormModel;
   changeset: string | null;
   exclude: readonly string[];
-  assets: { site: string | null; locale: string | null } | undefined;
   site: string | undefined;
-  /** Whether the reference it picks for is required: an upload on a shared entry then stays shared. */
-  required: boolean;
   onClose: () => void;
   onPick: (entry: Picked) => void;
   onCreate?: () => void;
@@ -240,7 +224,6 @@ function SearchStep({
     },
   });
   const items = results.data ?? [];
-  const access = useAccess();
   // An entry that exists only as a shared draft is added to the changeset first (from its shared draft), then chosen: a
   // reference to it publishes with the changeset only when the changeset holds it.
   const adding = useAddToChangeset(changeset);
@@ -253,21 +236,6 @@ function SearchStep({
       if (ok) onPick(picked);
     });
   };
-  const fileInput = useRef<HTMLInputElement>(null);
-  // One file uploaded alone is picked once its asset is made (the picker closes); several stay listed with Choose, so a
-  // refusal among them stays in view.
-  const added = useRef(0);
-  const queue = useUploadQueue({
-    model,
-    candidates: targets,
-    place: { from: "reference", site: assets?.site ?? null, locale: assets?.locale ?? null, required },
-    changeset,
-    onCreated: (entry) => {
-      void results.refetch();
-      if (added.current === 1) onPick({ id: entry.id, type: entry.type, title: entry.title, status: "unpublished", url: null });
-    },
-  });
-  const canUpload = assets !== undefined && mayRun(access.data, "uploads.create") && mayRun(access.data, "entries.create");
   return (
     <>
       {heading}
@@ -290,33 +258,7 @@ function SearchStep({
         {results.isError ? <ProblemNotice error={results.error} /> : null}
         {adding.error ? <ProblemNotice error={adding.error.error} /> : null}
         {results.isSuccess && items.length === 0 ? <p className="muted">{q ? t("picker.noMatches") : t("picker.none")}</p> : null}
-        {items.length > 0 && assets ? (
-          <ul className="picker-grid" aria-label={t("picker.results")} data-testid="picker-grid">
-            {items.map((entry) => {
-              const chosen = exclude.includes(entry.id);
-              const name = entry.title ?? entry.asset?.name ?? t("entry.untitled");
-              return (
-                <li key={entry.id} className="picker-tile">
-                  <Button
-                    variant="quiet"
-                    className="picker-tile-choice"
-                    isDisabled={chosen || adding.pending !== null}
-                    onPress={() => choose(entry, { id: entry.id, type: entry.type, title: entry.title ?? entry.asset?.name ?? null, status: entry.status, url: entry.address ?? null })}
-                  >
-                    <AssetThumb file={entry.asset ?? null} alt="" width={256} />
-                    <span className="picker-tile-title">{name}</span>
-                    <span className="picker-tile-meta">
-                      <EntryStatusBadge status={entry.status} />
-                      {sharedOnly(entry, changeset) ? <SharedOnlyChip /> : null}
-                      {sharedOnly(entry, changeset) ? <span className="muted picker-adds">{adding.pending === entry.id ? t("shared.adding") : t("shared.addThenChoose")}</span> : null}
-                      {chosen ? <span className="muted">{t("picker.chosen")}</span> : null}
-                    </span>
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
-        ) : items.length > 0 ? (
+        {items.length > 0 ? (
           <ul className="picker-list" aria-label={t("picker.results")}>
             {items.map((entry) => {
               const chosen = exclude.includes(entry.id);
@@ -344,49 +286,7 @@ function SearchStep({
           </ul>
         ) : null}
       </div>
-      {canUpload ? (
-        <UploadList
-          items={queue.items}
-          busy={queue.busy}
-          onClear={queue.clear}
-          onCancel={queue.cancel}
-          onAnswer={queue.answer}
-          renderDone={(item) =>
-            item.entry ? (
-              <Button size="sm" onPress={() => onPick({ id: item.entry!.id, type: item.entry!.type, title: item.entry!.title ?? item.name, status: "unpublished", url: null })}>
-                {t("picker.choose")}
-              </Button>
-            ) : null
-          }
-        />
-      ) : null}
-      <div className="visually-hidden" role="status" aria-live="polite">
-        {queue.announcement}
-      </div>
       <div className="dialog-actions">
-        {canUpload ? (
-          <>
-            <Button icon="upload" onPress={() => fileInput.current?.click()} isDisabled={queue.busy} className="picker-upload" data-testid="picker-upload">
-              {t("picker.upload")}
-            </Button>
-            <input
-              ref={fileInput}
-              type="file"
-              multiple
-              hidden
-              tabIndex={-1}
-              aria-hidden="true"
-              data-testid="picker-file-input"
-              {...(targets.every((k) => model.types.get(k)?.assetKind === "image") ? { accept: "image/*" } : {})}
-              onChange={(e) => {
-                const files = Array.from(e.target.files ?? []);
-                e.target.value = "";
-                added.current += files.length;
-                queue.add(files);
-              }}
-            />
-          </>
-        ) : null}
         {onCreate ? (
           <Button icon="plus" onPress={onCreate} className="picker-create" data-testid="picker-create">
             {t("picker.create.open")}
