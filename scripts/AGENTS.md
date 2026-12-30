@@ -108,7 +108,7 @@
 - The template E2E's parts: `ARONIA_E2E_TPL_ONLY` is `tanstack` (with the dotted name and the skills), `astro`, `razor`,
   `package`, `blog-razor`, `blog-tanstack`, `blog-astro`, `blog-none` or `blog` (the four). Parts run at the same time as each other and as
   the EF Core runs, each with its own work folder (`artifacts/e2e-template-parts/<part>`), ports (blocks of 10 from 6180 and
-  15180, 100 higher on SQLite), volumes and containers; two runs of the same part on one machine wait for each other on a per-part `flock`
+  15180, 100 higher on SQLite), volumes and containers; two runs of the same part on the same database wait for each other on a per-part `flock`
   (`ARONIA_E2E_TPL_LOCK_DIR`). `PARTS` in the script is the table: a `pass_*` function, or a front end
   of the template's, that is in no part fails the script.
 - `scripts/e2e-efcore.sh` is the EF Core bridge's proof, on Postgres and, with `ARONIA_E2E_STORAGE=sqlite`, on SQLite

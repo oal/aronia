@@ -1221,7 +1221,7 @@ exit 1`);
   assert.ok(!/volume rm|rm -f/.test(calls), `touched resources before the port check: ${calls}`);
 });
 
-test("e2e-template holds a machine lock per part: the same part waits, another part runs, and a killed holder releases it", async (t) => {
+test("e2e-template holds a machine lock per part: the same part waits, another part and the same one on SQLite run, and a killed holder releases it", async (t) => {
   const aux = tempDir(t), prefix = templatePrefix(aux), lockDir = path.join(aux, "locks");
   const env = (only) => ({ ...process.env, PREFIX: prefix.file, ARONIA_E2E_TPL_LOCK_DIR: lockDir, ARONIA_E2E_TPL_ONLY: only, HOME: prefix.home });
   const waitFor = async (check, what) => {
@@ -1249,6 +1249,11 @@ test("e2e-template holds a machine lock per part: the same part waits, another p
   });
   assert.equal(other.status, 0, other.stderr);
   assert.match(other.stdout, /other-ok/);
+  const sqlite = spawnSync("bash", ["-c", 'source "$PREFIX"; echo sqlite-ok'], {
+    env: { ...env("razor"), ARONIA_E2E_STORAGE: "sqlite" }, encoding: "utf8", timeout: 10000,
+  });
+  assert.equal(sqlite.status, 0, sqlite.stderr);
+  assert.match(sqlite.stdout, /sqlite-ok/);
   holder.kill("SIGKILL");
   await waitFor(() => fs.existsSync(waiterAcquired), "the waiting run to take the lock after the holder was killed");
 });
