@@ -240,6 +240,32 @@ public sealed record FactSource
     public Link? Link { get; init; }
 }
 
+/// <summary>A form whose inputs are the same in every language, each with its own label.</summary>
+[Entry("form"), Localized, AllowedIn<MainSite>, Display("Form")]
+public sealed partial record Form : IEntry
+{
+    [Title, MaxLength(120), Display("Title")]
+    public required string Title { get; init; }
+
+    /// <summary>The questions the form asks: the same inputs in every language, each with its own text.</summary>
+    [Matched, Display("Inputs", Description = "The inputs are the same in every language. Each language has its own text.")]
+    public Components<IFormInput> Inputs { get; init; } = [];
+}
+
+/// <summary>The kinds of input a form may have.</summary>
+public interface IFormInput : IComponent;
+
+/// <summary>One input of a form: its label in each language, and a shared name for your system.</summary>
+[Component("formInput"), Display("Input")]
+public sealed partial record FormInput : IFormInput
+{
+    [MaxLength(200), Display("Label")]
+    public required string Label { get; init; }
+
+    [Invariant, MaxLength(60), Display("Name", Description = "The input's name in the answers.")]
+    public string? Name { get; init; }
+}
+
 /// <summary>Search engine metadata: a plain object, embedded in the article.</summary>
 public sealed record SeoMeta
 {

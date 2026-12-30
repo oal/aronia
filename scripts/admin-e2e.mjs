@@ -21,7 +21,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { caller, crossSiteFlow, editorFlow, firstClickFlow, fourEyesFlow, hintsFlow, identityShots, keptFlow, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, m24Flow, multisiteFlow, pageEditFlow, pageFollowsFlow, phoneFlow, redirectsFlow, reviewAgainFlow, seed, sessionToken, statisticsFlow, stageFlow, stegaFlow, tour, editorTour, sectionsTour, weekFlow, writemodeFlow, checkParts, E2E_FLOWS, E2E_PARTS, newsroom, selected } from "./admin-shots.mjs";
+import { caller, crossSiteFlow, editorFlow, firstClickFlow, fourEyesFlow, hintsFlow, identityShots, keptFlow, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, m24Flow, matchedFlow, multisiteFlow, pageEditFlow, pageFollowsFlow, phoneFlow, redirectsFlow, reviewAgainFlow, seed, sessionToken, statisticsFlow, stageFlow, stegaFlow, tour, editorTour, sectionsTour, weekFlow, writemodeFlow, checkParts, E2E_FLOWS, E2E_PARTS, newsroom, selected } from "./admin-shots.mjs";
 
 const [pwDir, work] = process.argv.slice(2);
 const env = (name) => process.env[name] ?? fail(`${name} isn't set`);
@@ -58,6 +58,7 @@ const writemodeOut = join(repo, "artifacts/admin-shots/writemode");
 const reviewAgainOut = join(repo, "artifacts/admin-shots/review-again");
 const stageOut = join(repo, "artifacts/admin-shots/stage");
 const keptOut = join(repo, "artifacts/admin-shots/kept");
+const matchedOut = join(repo, "artifacts/827");
 const weekOut = join(repo, "artifacts/admin-shots/week");
 const redirectsOut = join(repo, "artifacts/admin-shots/redirects");
 const statisticsOut = join(repo, "artifacts/admin-shots/statistics");
@@ -465,6 +466,8 @@ try {
   if (runs("stage")) files.push(...(await stageFlow({ browser, host, storageState: state, out: stageOut, dev: devToken })));
   // No work left behind (keptFlow): a new picture goes live with its article.
   if (runs("kept")) files.push(...(await keptFlow({ browser, host, storageState: state, out: keptOut, dev: devToken })));
+  // Matched lists (#827): add, move and remove an item with two languages, publish one, see the hint and the marks.
+  if (runs("matched")) files.push(...(await matchedFlow({ browser, host, storageState: state, out: matchedOut, dev: devToken })));
   // A writer's and her editor's first week, from their invitations to a scheduled page (weekFlow).
   if (runs("week")) files.push(...(await weekFlow({ browser, host, out: weekOut, dev: devToken, mailDir: join(work, "mail") })));
   // 9w. Statistics on counts posted through the collect endpoint: how to begin, To do with Dismiss and Undo, a page and a

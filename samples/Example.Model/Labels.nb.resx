@@ -344,4 +344,28 @@
   <data name="redirect.fromLocale:description" xml:space="preserve">
     <value>Språket adressen hører til, på et nettsted med eget vertsnavn per språk.</value>
   </data>
+  <data name="form" xml:space="preserve">
+    <value>Skjema</value>
+  </data>
+  <data name="form.title" xml:space="preserve">
+    <value>Tittel</value>
+  </data>
+  <data name="form.inputs" xml:space="preserve">
+    <value>Felt</value>
+  </data>
+  <data name="form.inputs:description" xml:space="preserve">
+    <value>Feltene er de samme på alle språk. Hvert språk har sin egen tekst.</value>
+  </data>
+  <data name="formInput" xml:space="preserve">
+    <value>Felt</value>
+  </data>
+  <data name="formInput.label" xml:space="preserve">
+    <value>Etikett</value>
+  </data>
+  <data name="formInput.name" xml:space="preserve">
+    <value>Navn</value>
+  </data>
+  <data name="formInput.name:description" xml:space="preserve">
+    <value>Feltets navn i svarene.</value>
+  </data>
 </root>

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:029d881ca0bf81ea97defec122d3c6f0c4276f013ab52d1df070eee9966ea64f",
+  "hash": "sha256:01d7513605c49c0b5e8dde9fd4121001773e4259f993a9271e073bd6c00825f5",
   "sites": [
     {
       "id": "docs",
@@ -485,6 +485,90 @@
           "searchable": "C",
           "label": "Note",
           "description": "A line under the facts."
+        }
+      ]
+    },
+    {
+      "key": "form",
+      "name": "Form",
+      "kind": "entry",
+      "localized": true,
+      "titleField": "title",
+      "route": null,
+      "allowedSites": ["main"],
+      "label": "Form",
+      "fields": [
+        {
+          "key": "title",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 120
+          },
+          "builtIn": false,
+          "label": "Title"
+        },
+        {
+          "key": "inputs",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "matched": true,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["formInput"],
+          "interface": "IFormInput",
+          "label": "Inputs",
+          "description": "The inputs are the same in every language. Each language has its own text."
+        }
+      ]
+    },
+    {
+      "key": "formInput",
+      "name": "FormInput",
+      "kind": "component",
+      "localized": false,
+      "titleField": null,
+      "route": null,
+      "standalone": false,
+      "label": "Input",
+      "fields": [
+        {
+          "key": "label",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 200
+          },
+          "builtIn": false,
+          "label": "Label"
+        },
+        {
+          "key": "name",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "matchedInvariant": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 60
+          },
+          "builtIn": false,
+          "label": "Name",
+          "description": "The input's name in the answers."
         }
       ]
     },
@@ -1130,6 +1214,12 @@
   ],
   "interfaces": [
     {
+      "name": "IFormInput",
+      "kind": "component",
+      "types": ["formInput"],
+      "fields": ["label", "name"]
+    },
+    {
       "name": "ISection",
       "kind": "component",
       "types": ["hero", "quote"],
@@ -1202,6 +1292,14 @@
       "factBox.note:description": "En linje under faktaene.",
       "factBox.source": "Kilde",
       "factBox.title": "Tittel",
+      "form": "Skjema",
+      "form.inputs": "Felt",
+      "form.inputs:description": "Feltene er de samme p\u00e5 alle spr\u00e5k. Hvert spr\u00e5k har sin egen tekst.",
+      "form.title": "Tittel",
+      "formInput": "Felt",
+      "formInput.label": "Etikett",
+      "formInput.name": "Navn",
+      "formInput.name:description": "Feltets navn i svarene.",
       "group:Details": "Detaljer",
       "group:SEO": "S\u00f8k",
       "hero": "Banner",
