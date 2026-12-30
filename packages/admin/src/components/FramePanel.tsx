@@ -148,9 +148,11 @@ export interface FramePanelProps {
   find: FindKey;
   /** Given the elements a page's own content is drawn into, at the top of a tab. */
   slotRef: (place: PanelPlace) => Ref<HTMLDivElement>;
+  /** The page's own content has the Site tab: the site's pages wait behind it. */
+  taken: boolean;
 }
 
-export function FramePanel({ ref, panel, waiting, owner, onClose, onPick, find, slotRef }: FramePanelProps) {
+export function FramePanel({ ref, panel, waiting, owner, onClose, onPick, find, slotRef, taken }: FramePanelProps) {
   const { t } = useI18n();
   const { open, tab } = panel;
   const waits = useAssistantIfAny()?.waits ?? null;
@@ -166,8 +168,8 @@ export function FramePanel({ ref, panel, waiting, owner, onClose, onPick, find, 
   const drawn = useRef(new Set<PanelTab>());
   if (open) drawn.current.add(tab);
   // Where each tab was scrolled to, and Find's results, which take the Site tab's place. In a low window the panel scrolls instead of the tab (styles.css), so both are kept.
-  const scrolled = useRef(new Map<PanelTab | "find", { panel: number; body: number }>());
-  const showing = tab === "site" && finding ? "find" : tab;
+  const scrolled = useRef(new Map<PanelTab | "find" | "list", { panel: number; body: number }>());
+  const showing = tab === "site" && finding ? "find" : tab === "site" && taken ? "list" : tab;
   const bodyOf = (id: PanelTab) => document.getElementById(tabIds("panel", id).panel);
   const onScroll = (event: UIEvent<HTMLElement>) => {
     const body = bodyOf(tab);
@@ -207,14 +209,12 @@ export function FramePanel({ ref, panel, waiting, owner, onClose, onPick, find, 
         const ids = tabIds("panel", id);
         return (
           <div key={id} id={ids.panel} className="side-panel-body" data-tab={id} role="tabpanel" aria-labelledby={ids.tab} hidden={id !== tab}>
-            {id === "assistant" ? null : <div className="panel-slot" ref={slotRef(id)} />}
+            {id === "site" && drawn.current.has(id) ? <Find find={find} finding={finding} onFinding={setFinding} onPick={onPick} onToday={() => panel.select("today")} /> : null}
+            {id === "assistant" ? null : <div className="panel-slot" ref={slotRef(id)} hidden={id === "site" && finding} />}
             {!drawn.current.has(id) ? null : id === "site" ? (
-              <>
-                <Find find={find} finding={finding} onFinding={setFinding} onPick={onPick} onToday={() => panel.select("today")} />
-                <div className="site-tab" hidden={finding}>
-                  <SiteTab shown={open && id === tab && !finding} onPick={onPick} />
-                </div>
-              </>
+              <div className="site-tab" hidden={finding || taken}>
+                <SiteTab shown={open && id === tab && !finding && !taken} onPick={onPick} />
+              </div>
             ) : id === "today" ? (
               <Today shown={open && id === tab} waiting={waiting} onPick={onPick} />
             ) : (

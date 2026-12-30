@@ -1,6 +1,7 @@
 // A library's site grown large, for the page tree's stories and tests: a few hundred pages in four levels, a section of
 // 63 pages and one of 2 140, with edits, pages that aren't on the site, a members' page and long titles among them.
-// sites.tree is answered as the core answers it: a level a page at a time with a cursor, and a page on its own.
+// sites.tree is answered as the core answers it: a level a page at a time with a cursor, and a page on its own; and so is
+// entries.find under a page, with a text, a status and a sort.
 import type { Answer, Call, Handler, Json } from "./fakeHost.js";
 import { changesets, libraryHost, node, notInTree, type LibraryOptions } from "./fixtures.js";
 
@@ -95,8 +96,30 @@ export function bigTree(call: Call): Answer {
   return answer([...(itself && from === 0 ? [{ ...itself, depth: 0 }] : []), ...page], from + limit < all.length ? String(from + limit) : null);
 }
 
+/** entries.find with a parent, over the large site. */
+export function bigFind(call: Call): Answer {
+  const q = new URL(call.path, "https://cms.example.com").searchParams;
+  const text = (q.get("q") ?? "").toLowerCase();
+  const status = q.get("status") === "draft" ? "unpublished" : q.get("status");
+  const types = q.getAll("type");
+  const found = bigSite
+    .level(q.get("parent"), q.get("changeset"))
+    .filter((p) => String(p["title"]).toLowerCase().includes(text) && (status === null || p["status"] === status) && (types.length === 0 || types.includes(String(p["type"]))));
+  const sort = q.get("sort") ?? "";
+  if (sort.endsWith("title")) found.sort((a, b) => String(a["title"]).localeCompare(String(b["title"]), "en", { numeric: true }));
+  if (sort === "-title") found.reverse();
+  const from = Number(q.get("cursor") ?? "0");
+  const limit = Number(q.get("limit") ?? "20");
+  const items = found.slice(from, from + limit).map((p) => ({ ...p, locale: "en", locales: ["en", "nb"], updatedAt: "2026-11-28T10:00:00Z" }));
+  return { status: 200, body: { items, next: from + limit < found.length ? String(from + limit) : null } };
+}
+
 /** The library with the large tree. */
 export function bigSiteHost(options: LibraryOptions = {}): Handler {
   const library = libraryHost(options);
-  return (call) => (new URL(call.path, "https://cms.example.com").pathname === "/api/authoring/v1/sites/main/tree" ? bigTree(call) : library(call));
+  return (call) => {
+    const url = new URL(call.path, "https://cms.example.com");
+    if (url.pathname === "/api/authoring/v1/sites/main/tree") return bigTree(call);
+    return call.method === "GET" && url.pathname === "/api/authoring/v1/entries" && url.searchParams.has("parent") ? bigFind(call) : library(call);
+  };
 }
