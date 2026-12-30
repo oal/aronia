@@ -186,6 +186,9 @@ importers:
       '@aronia-cms/client':
         specifier: workspace:*
         version: link:../client
+      '@aronia-cms/preview':
+        specifier: workspace:*
+        version: link:../preview
       '@aronia-cms/react':
         specifier: workspace:*
         version: link:../react

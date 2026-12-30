@@ -8,12 +8,12 @@ namespace Aronia.Core.Tests;
 /// <summary>v1 readiness #16: the background loops logged an error per loop per tick while Postgres was down.</summary>
 public sealed class LoopLogTests
 {
-    private sealed class Outage : Exception
+    internal sealed class Outage : Exception
     {
         public Outage() : base("connection refused") { }
     }
 
-    private sealed class FakeStorage : IStorage
+    internal sealed class FakeStorage : IStorage
     {
         public ValueTask MigrateAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -32,7 +32,7 @@ public sealed class LoopLogTests
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
-    private sealed class Captured : ILogger
+    internal sealed class Captured : ILogger
     {
         public List<(LogLevel Level, string Message)> Lines { get; } = [];
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;

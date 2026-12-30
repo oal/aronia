@@ -756,10 +756,12 @@ the first one's id and number at the top for single-part entries, the locales th
 - `draft.changedFields` lists the top-level fields the draft changes relative to its base, which is the unit of
   merging in v1. `otherLocales` lists each other language whose draft this write changed by carrying a matched list's
   change to it ([03](03-content-model.md#components)): its locale, the part's new revision (the operation takes one
-  revision for every part it changes), and the fields its draft changes. It is empty unless a carry changed another
-  language, and every entry write result carries it; `entries.create`, `entries.duplicate` and `entries.addLocale`
-  with `from` report it empty, and a dry run gives the same as the real call. A matched-list carry warns
-  `matchedListKeys` as [03](03-content-model.md#components) says.
+  revision for every part it changes), and the fields its draft changes, empty when the carry returns the language to
+  its published version and deletes the draft. It is empty unless a carry changed another language, and every entry
+  write result carries it; `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` report it empty,
+  and a dry run gives the same as the real call. A matched-list carry warns `matchedListKeys`, and `textsLost` naming
+  each language whose texts it removed or replaced and whether a checkpoint or the published version holds them, as
+  [03](03-content-model.md#components) says.
 - `changes` lists exactly what this write changed, per component by key, from the same differ as
   `changesets.diff`: list ops and a list set whole show up as the items inserted (`before` null), removed (`after`
   null) and changed inside, and the list's order (`sections#order`) unless the list is the old one with removed items
@@ -1023,7 +1025,10 @@ describes.
 `components.extract` turns an embedded component (found by key anywhere in the entry's component fields) into a
 shared component entry of its type (which must be standalone), and puts a reference to it in its place under the same
 key; `components.inline` replaces a shared component reference with an embedded copy of its fields. Both write like
-`entries.update` (shared draft, changeset, or an agent's changeset) and return `{ entry, component, path }`.
+`entries.update` (shared draft, changeset, or an agent's changeset) and return `{ entry, component, path }`. On a
+matched list both are done in every language the layer has, each language keeping its own texts, and `otherLocales`
+names the other languages changed; extracting is refused when an invariant field of the shared type differs between
+languages, as [03](03-content-model.md#components) says.
 Rich text accepts the AST, or Markdown or HTML for agents and imports (`{ "$markdown": "## Intro\n…" }`, `{ "$html": "<h2>Intro</h2>" }`). Markdown is
 converted losslessly for its subset, and the result reports what it couldn't express. As built (M5-A): the domain core
 converts it (`Aronia.Content.Markdown`, the same parser as `fromMarkdown` in `@aronia-cms/richtext`, checked against the

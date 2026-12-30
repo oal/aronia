@@ -23,8 +23,8 @@
 
 import { getCommand, parseEditableRef } from "./editable.js";
 import { MARKED_ATTRIBUTES, MarkIndex, cleanSelectedText, needsCleaning, type MarkRegion } from "./marks.js";
-import { InPlaceEdit, findEditTarget, offers, readFields, type EditMessage, type EditTarget, type FieldsMessage } from "./edit.js";
-import { PatchMemory, applyPatch, patchAddress, type PatchMessage } from "./patch.js";
+import { InPlaceEdit, findEditTarget, offers, type EditTarget } from "./edit.js";
+import { PatchMemory, applyPatch, patchAddress } from "./patch.js";
 import type { PreviewSession } from "./server.js";
 import { claimPreviewSlot, installSlotTransport, keepRefreshedCursor, readSlotState, refreshedCursor, reloadPreview, withoutSlotParam } from "./slot.js";
 import {
@@ -35,15 +35,33 @@ import {
   anchorsAt,
   fingerprint,
   lineTarget,
+  type PlacedRegion,
+} from "./compare.js";
+import {
+  PREVIEW_FEATURES,
+  PREVIEW_PROTOCOL_VERSION,
+  STATIC_FEATURES,
+  readFields,
+  readHighlight,
+  readOpened,
   readOutline,
+  readPatch,
+  readPoint,
   readScrollTo,
+  type EditMessage,
+  type FieldsMessage,
+  type FocusMessage,
+  type HighlightMessage,
   type OutlineBlock,
   type OutlineMessage,
-  type PlacedRegion,
+  type PointMessage,
+  type ReadyMessage,
+  type RegionMessage,
+  type RegionRect,
   type ScrollAnchor,
   type ScrollMessage,
   type ScrollToMessage,
-} from "./compare.js";
+} from "./protocol.js";
 
 export interface BridgeOptions {
   /** The adapter's proxied stream. Default `/__aronia/preview/stream`. */
@@ -297,152 +315,15 @@ export interface OverlayOptions {
   document?: Document;
 }
 
-/**
- * The preview protocol's version, on every message between the overlay and the admin (docs/spec/07-frontend.md#visual-editing):
- * 2 since M17 (docs/spec/07-frontend.md#editing-on-the-page). A message with another version is ignored.
- */
-export const PREVIEW_PROTOCOL_VERSION = 2;
-
 /** What a press and a release send before a click: swallowed while pointing (M22-A). */
 const PRESSES = ["pointerdown", "mousedown", "pointerup", "mouseup"] as const;
-
-/**
- * What this overlay does beyond focus and highlight, said in `aronia:ready`: reads stega marks, applies `aronia:patch`,
- * edits plain text in place (`aronia:fields`, `aronia:edit`), points (`aronia:point`, M22-A), asks for fields to be
- * opened over the page (`open` in `aronia:fields`, `aronia:opened`, `aronia:region`, M23), compares two frames
- * (`aronia:outline`, `aronia:scroll`, `aronia:scrollTo`, M24).
- */
-export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch", "edit", "point", "open", "compare", "blocks"];
-
-/**
- * What a static frame (a picture of the page, M24) says in its one `aronia:ready`: that it is static, and that it keeps its
- * slot state apart from the tab's other frames (`compare`), so the admin may load more pictures of the site at once.
- */
-export const STATIC_FEATURES: readonly string[] = ["compare", "static"];
 
 /** The person's own gestures in a frame, after which its scrolling is theirs for a moment (M24). */
 const GESTURES = ["wheel", "touchstart", "touchmove", "keydown", "pointerdown"] as const;
 
-/** Where a region is, in the pixels of the page's own viewport. */
-export interface RegionRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-/** Preview to admin: a region was clicked; the admin focuses the field. */
-export interface FocusMessage {
-  type: "aronia:focus";
-  version: number;
-  entry: string;
-  locale: string;
-  path: string;
-  /** With `open` in `aronia:fields` (M23): where the region is. */
-  rect?: RegionRect | null;
-  /** With `open` in `aronia:fields` (M23): the person asked for the field (a double-click, Enter, Alt-click). */
-  open?: true;
-}
-
-/** Admin to preview (M23): the region whose field is open over the page (its place is sent as it moves), or null for none. */
-export interface OpenedMessage {
-  type: "aronia:opened";
-  version: number;
-  ref: { entry: string; locale: string; path: string } | null;
-}
-
-/**
- * Preview to admin (M23): where the region of the open field is now (`rect`, null while the page doesn't show it), or,
- * with `ended`, that the person clicked the page outside every region (`away`) or pressed Escape there (`escape`).
- */
-export interface RegionMessage {
-  type: "aronia:region";
-  version: number;
-  entry: string;
-  locale: string;
-  path: string;
-  rect: RegionRect | null;
-  ended?: "away" | "escape";
-}
-
-/** Preview to admin: the overlay is listening (after each load), on this page, and does these things (`features`). */
-export interface ReadyMessage {
-  type: "aronia:ready";
-  version: number;
-  path: string;
-  features: string[];
-}
-
-export type { PatchMessage } from "./patch.js";
-export type { OutlineEntry, OutlineMessage, OutlineStyle, ScrollAnchor, ScrollMessage, ScrollToMessage } from "./compare.js";
-export type { EditMessage, EditMessages, EditableField, FieldsMessage, OpenMode } from "./edit.js";
-
-/**
- * Admin to preview: outline the regions of a field (`path`), or of the whole entry (no `path`); `entry: null` clears
- * the outline.
- */
-export interface HighlightMessage {
-  type: "aronia:highlight";
-  version: number;
-  entry: string | null;
-  path?: string;
-}
-
 /** Whether a region's path is the field's or inside it (`sections[k:a].headline` is inside `sections` and `sections[k:a]`). */
 export function pathWithin(regionPath: string, fieldPath: string): boolean {
   return regionPath === fieldPath || regionPath.startsWith(`${fieldPath}.`) || regionPath.startsWith(`${fieldPath}[`);
-}
-
-/** Reads a highlight message: null for anything else, or another major version of the protocol. */
-export function readHighlight(data: unknown): HighlightMessage | null {
-  if (typeof data !== "object" || data === null) return null;
-  const m = data as { type?: unknown; version?: unknown; entry?: unknown; path?: unknown };
-  if (m.type !== "aronia:highlight" || m.version !== PREVIEW_PROTOCOL_VERSION) return null;
-  if (m.entry !== null && typeof m.entry !== "string") return null;
-  if (m.path !== undefined && typeof m.path !== "string") return null;
-  return { type: "aronia:highlight", version: PREVIEW_PROTOCOL_VERSION, entry: m.entry, ...(typeof m.path === "string" ? { path: m.path } : {}) };
-}
-
-/**
- * Admin to preview (M22-A): outline regions under the pointer and send the next one clicked (or chosen with Enter) as
- * `aronia:focus`, without following a link or starting an edit (`on: true`), or stop (`on: false`). Preview to admin
- * with `on: false` when Escape ended it there.
- */
-export interface PointMessage {
-  type: "aronia:point";
-  version: number;
-  on: boolean;
-}
-
-/** Reads a point message: null for anything else, or another version of the protocol. */
-export function readPoint(data: unknown): PointMessage | null {
-  if (typeof data !== "object" || data === null) return null;
-  const m = data as { type?: unknown; version?: unknown; on?: unknown };
-  if (m.type !== "aronia:point" || m.version !== PREVIEW_PROTOCOL_VERSION || typeof m.on !== "boolean") return null;
-  return { type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: m.on };
-}
-
-/** Reads an opened message: null for anything else, or another version of the protocol. */
-export function readOpened(data: unknown): OpenedMessage | null {
-  if (typeof data !== "object" || data === null) return null;
-  const m = data as { type?: unknown; version?: unknown; ref?: unknown };
-  if (m.type !== "aronia:opened" || m.version !== PREVIEW_PROTOCOL_VERSION) return null;
-  if (m.ref === null) return { type: "aronia:opened", version: PREVIEW_PROTOCOL_VERSION, ref: null };
-  if (typeof m.ref !== "object") return null;
-  const { entry, locale, path } = m.ref as { entry?: unknown; locale?: unknown; path?: unknown };
-  if (typeof entry !== "string" || typeof locale !== "string" || typeof path !== "string" || entry.length === 0 || path.length === 0) return null;
-  return { type: "aronia:opened", version: PREVIEW_PROTOCOL_VERSION, ref: { entry, locale, path } };
-}
-
-/** Reads a patch message: null for anything else, or another version of the protocol. */
-export function readPatch(data: unknown): PatchMessage | null {
-  if (typeof data !== "object" || data === null) return null;
-  const m = data as Partial<Record<keyof PatchMessage, unknown>>;
-  if (m.type !== "aronia:patch" || m.version !== PREVIEW_PROTOCOL_VERSION) return null;
-  const { entry, locale, path, value, previous } = m;
-  if (typeof entry !== "string" || (locale !== null && typeof locale !== "string") || typeof path !== "string" || typeof value !== "string" || typeof previous !== "string") return null;
-  if (entry.length === 0 || path.length === 0) return null;
-  return { type: "aronia:patch", version: PREVIEW_PROTOCOL_VERSION, entry, locale, path, value, previous };
 }
 
 // In a cascade layer, so any rule of the site's wins; the regions' look comes from custom properties a site sets

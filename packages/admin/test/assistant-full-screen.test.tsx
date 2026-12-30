@@ -6,6 +6,7 @@
 // following the conversation's changeset as the assistant writes (with its notice), and offering it instead when the
 // person chose another layer meanwhile; working in an open changeset the person chose; the window's side and fold; the
 // editor's hidden sheet offering no pointer; and the pointing helpers.
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -168,7 +169,7 @@ function fromSite(iframe: HTMLIFrameElement, data: Json, inFrame = true) {
   });
 }
 
-const ready = (features = ["stega", "patch", "edit", "point"]): Json => ({ type: "aronia:ready", version: 2, path: "/news/hello", features });
+const ready = (features = ["stega", "patch", "edit", "point"]): Json => ({ type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/hello", features });
 const at = (layer: string) => `/admin/preview?site=main&layer=${layer}&path=%2Fnews%2Fhello&locale=en`;
 const turns = (fake: { calls: Call[] }) => fake.calls.filter((c) => pathOf(c) === `${BASE}/assistant/turns`);
 
@@ -187,8 +188,8 @@ async function openWindow(layer = "shared", features?: string[], options: Option
 
 async function point(iframe: HTMLIFrameElement, path = "heading", entry = ID, locale = "en") {
   fireEvent.click(await screen.findByTestId("assistant-point"));
-  await waitFor(() => expect(siteOf(iframe).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: 2, on: true }, SITE_ORIGIN));
-  fromSite(iframe, { type: "aronia:focus", version: 2, entry, locale, path }, false);
+  await waitFor(() => expect(siteOf(iframe).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: true }, SITE_ORIGIN));
+  fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry, locale, path }, false);
   return screen.findByTestId("assistant-pointed");
 }
 
@@ -237,12 +238,12 @@ describe("the assistant in full screen", () => {
     expect(pointButton.textContent).toBe("Point");
     fireEvent.click(pointButton);
     // Pointing is on: the overlay was asked, and the panel says what to do.
-    expect(siteOf(iframe).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: 2, on: true }, SITE_ORIGIN);
+    expect(siteOf(iframe).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: true }, SITE_ORIGIN);
     expect((await within(panel).findByTestId("assistant-pointing")).textContent).toContain("Click something on the page");
     expect(panel.getAttribute("data-pointing")).toBe("true");
     // Stop pointing takes the focus from the Point button it replaced.
     expect(document.activeElement).toBe(within(panel).getByTestId("assistant-point-stop"));
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading" });
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading" });
     const chip = await within(panel).findByTestId("assistant-pointed");
     expect(chip.textContent).toContain("Heading on Hello");
     expect(panel.getAttribute("data-pointing")).toBeNull();
@@ -281,9 +282,9 @@ describe("the assistant in full screen", () => {
     const { iframe, panel } = await openWindow();
     fireEvent.click(within(panel).getByTestId("assistant-point"));
     await within(panel).findByTestId("assistant-pointing");
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: "not-an-id", locale: "en", path: "heading" }, false);
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: "not-an-id", locale: "en", path: "heading" }, false);
     fireEvent.click(within(panel).getByTestId("assistant-point"));
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading[0]" }, false);
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading[0]" }, false);
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(within(panel).queryByTestId("assistant-pointed")).toBeNull();
   });
@@ -294,7 +295,7 @@ describe("the assistant in full screen", () => {
     await within(panel).findByTestId("assistant-pointing");
     fireEvent.keyDown(screen.getByTestId("assistant-box"), { key: "Escape" });
     await waitFor(() => expect(within(panel).queryByTestId("assistant-pointing")).toBeNull());
-    expect(siteOf(iframe).postMessage).toHaveBeenLastCalledWith({ type: "aronia:point", version: 2, on: false }, SITE_ORIGIN);
+    expect(siteOf(iframe).postMessage).toHaveBeenLastCalledWith({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: false }, SITE_ORIGIN);
     expect(screen.getByTestId("assistant-panel")).toBe(panel);
     fireEvent.click(within(panel).getByTestId("assistant-point"));
     fireEvent.click(await within(panel).findByTestId("assistant-point-stop"));
@@ -303,7 +304,7 @@ describe("the assistant in full screen", () => {
     // Escape on the page: the overlay says so.
     fireEvent.click(within(panel).getByTestId("assistant-point"));
     await within(panel).findByTestId("assistant-pointing");
-    fromSite(iframe, { type: "aronia:point", version: 2, on: false });
+    fromSite(iframe, { type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: false });
     await waitFor(() => expect(within(panel).queryByTestId("assistant-pointing")).toBeNull());
     // Nothing pointed at: no chip.
     expect(within(panel).queryByTestId("assistant-pointed")).toBeNull();
@@ -463,7 +464,7 @@ describe("the assistant in full screen", () => {
       turn: () => turnAnswer(scriptTurn([], { person: "Hi", parts: [{ say: "Hello." }] })),
     });
     fireEvent.click(within(panel).getByTestId("assistant-point"));
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: AUTHOR, locale: "", path: "name" }, false);
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: AUTHOR, locale: "", path: "name" }, false);
     fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Hi" } });
     fireEvent.click(screen.getByTestId("assistant-send"));
     await within(panel).findByText("Hello.");
@@ -480,7 +481,7 @@ describe("the assistant in full screen", () => {
       parts: [{ call: { id: "c1", tool: "update_entry", input: { entry: ID, locale: "en", set: { summary: "Short." } }, result: { entry: { id: ID, sys: { title: "Hello" } } }, wrote: { entry: ID, locale: "en" } } }, { say: "Done." }],
     });
     const { router, iframe, panel } = await openWindow("shared", undefined, { turn: () => turnAnswer(script) });
-    const edit = (phase: string, value: string): Json => ({ type: "aronia:edit", version: 2, entry: ID, locale: "en", path: "heading", value, phase });
+    const edit = (phase: string, value: string): Json => ({ type: "aronia:edit", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading", value, phase });
     act(() => iframe.focus());
     fromSite(iframe, edit("start", "Hello"));
     expect(await screen.findByTestId("fs-editing")).toBeTruthy();
@@ -534,7 +535,7 @@ describe("the assistant in full screen", () => {
 describe("a focus from the page while not pointing", () => {
   it("still needs the frame to have the focus (only the pointed region does without it)", async () => {
     const { iframe, panel } = await openWindow();
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: AUTHOR, locale: "en", path: "name" }, false);
+    fromSite(iframe, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: AUTHOR, locale: "en", path: "name" }, false);
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(within(panel).queryByTestId("assistant-pointed")).toBeNull();
     expect(screen.queryByTestId("fs-edit-other")).toBeNull();
@@ -643,7 +644,7 @@ describe("pointing's helpers", () => {
   });
 });
 
-const edit = (phase: string, value: string): Json => ({ type: "aronia:edit", version: 2, entry: ID, locale: "en", path: "heading", value, phase });
+const edit = (phase: string, value: string): Json => ({ type: "aronia:edit", version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", path: "heading", value, phase });
 const ok = () => turnAnswer(scriptTurn([], { person: "Shorter", parts: [{ say: "Ok." }] }));
 const made = (hold?: { after: number; until: Promise<unknown> }) => scriptTurn([], {
   person: "Shorter", changeset: { id: CS, title: "Assistant: Shorter", made: true },
@@ -692,7 +693,7 @@ describe("the window while something waits", () => {
     fireEvent.click(screen.getByTestId("assistant-button"));
     await tick();
     expect(screen.queryByTestId("assistant-panel")).toBeNull();
-    expect(siteOf(iframe).postMessage).toHaveBeenLastCalledWith({ type: "aronia:point", version: 2, on: false }, SITE_ORIGIN);
+    expect(siteOf(iframe).postMessage).toHaveBeenLastCalledWith({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: false }, SITE_ORIGIN);
   });
   it("abandoning the followed changeset leaves its layer", async () => {
     const { router, panel } = await openWindow("shared", undefined, { turn: () => turnAnswer(made()) });

@@ -3,6 +3,7 @@
 // a dialog where it would cover its region; a drawer on a phone, offered by the bar; changes autosave on the page's own
 // session; Escape asks when something changed; Undo takes back the person's own changes; held entries show why; a site
 // with an older overlay keeps what it had. With the units beside it: what a path opens, undoing, placing.
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RouterProvider } from "@tanstack/react-router";
 import type { Editor } from "@tiptap/core";
@@ -191,7 +192,7 @@ async function open(site = cms(), features: string[] = FEATURES) {
   const say = (data: { type: string; [key: string]: unknown }) => {
     act(() => {
       if (data.type === "aronia:focus" || data.type === "aronia:edit") iframe.focus();
-      window.dispatchEvent(new MessageEvent("message", { data: { version: 2, entry: ID, locale: "en", ...data }, origin: ORIGIN, source: win as unknown as Window }));
+      window.dispatchEvent(new MessageEvent("message", { data: { version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", ...data }, origin: ORIGIN, source: win as unknown as Window }));
     });
   };
   const sent = (type: string) => post.mock.calls.map(([m]) => m).filter((m) => m.type === type);
@@ -205,7 +206,7 @@ async function open(site = cms(), features: string[] = FEATURES) {
   const sayAll = (...all: { type: string; [key: string]: unknown }[]) =>
     act(() => {
       if (all.some((m) => m.type === "aronia:focus")) iframe.focus();
-      for (const data of all) window.dispatchEvent(new MessageEvent("message", { data: { version: 2, entry: ID, locale: "en", ...data }, origin: ORIGIN, source: win as unknown as Window }));
+      for (const data of all) window.dispatchEvent(new MessageEvent("message", { data: { version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", ...data }, origin: ORIGIN, source: win as unknown as Window }));
     });
   /** The draft is read again, as it is when the page loads. */
   const reread = () => say({ type: "aronia:ready", path: "/news/hello", features });

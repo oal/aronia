@@ -4,6 +4,7 @@
 // together is off), an older overlay shown one side at a time with the selected entry highlighted, After loaded only once
 // Before's overlay said it compares, flip mode below 1100 px with F, the rail's
 // Reviewed ticks bound to each entry's fingerprint, the entry's pages, Approve from the bar, and the ways in.
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -74,9 +75,9 @@ const display = async (testId: string) => {
 function fromSite(iframe: HTMLIFrameElement, data: Json, origin = SITE_ORIGIN) {
   act(() => void window.dispatchEvent(new MessageEvent("message", { data, origin, source: siteOf(iframe) as unknown as Window })));
 }
-const ready = (path: string, features: string[] = ["stega", "patch", "edit", "point", "open", "compare"]): Json => ({ type: "aronia:ready", version: 2, path, features });
+const ready = (path: string, features: string[] = ["stega", "patch", "edit", "point", "open", "compare"]): Json => ({ type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path, features });
 const anchor = { entry: ids.gardenTalk, path: "body", occurrence: 1, text: "Bring your", offset: 40, height: 100 };
-const scroll: Json = { type: "aronia:scroll", version: 2, anchors: [anchor], ratio: 0.35 };
+const scroll: Json = { type: "aronia:scroll", version: PREVIEW_PROTOCOL_VERSION, anchors: [anchor], ratio: 0.35 };
 
 describe("the compare route", () => {
   it("shows Before on a published-only token and After on the changeset's, each on a slot of its own, at the entry's page", async () => {
@@ -131,7 +132,7 @@ describe("the compare route", () => {
     // Bringing the entry into view (below) is a scrollTo with an entry: these are the relayed ones.
     const relayed = (iframe: HTMLIFrameElement) => sent(iframe, "aronia:scrollTo").filter((m) => !("entry" in m));
     fromSite(after, scroll);
-    expect(relayed(before)).toEqual([{ type: "aronia:scrollTo", version: 2, anchors: [anchor], ratio: 0.35 }]);
+    expect(relayed(before)).toEqual([{ type: "aronia:scrollTo", version: PREVIEW_PROTOCOL_VERSION, anchors: [anchor], ratio: 0.35 }]);
     expect(relayed(after)).toEqual([]);
     fromSite(before, scroll);
     expect(relayed(after)).toHaveLength(1);
@@ -150,7 +151,7 @@ describe("the compare route", () => {
     expect(reveals(after)).toEqual([]);
     fromSite(before, ready("/garden-talk-in-april"));
     fromSite(after, ready("/garden-talk-in-april"));
-    await waitFor(() => expect(reveals(after)).toEqual([{ type: "aronia:scrollTo", version: 2, anchors: [], ratio: 0, entry: ids.gardenTalk }]));
+    await waitFor(() => expect(reveals(after)).toEqual([{ type: "aronia:scrollTo", version: PREVIEW_PROTOCOL_VERSION, anchors: [], ratio: 0, entry: ids.gardenTalk }]));
     expect(reveals(before)).toHaveLength(1);
     // The outlines went first: the overlay finds the entry's changed region.
     const order = siteOf(after).postMessage.mock.calls.map((c) => (c[0] as { type: string }).type);
@@ -429,7 +430,7 @@ describe("picking an entry whose pages aren't known yet (#458)", () => {
     const { router, after } = await openHeld();
     await pick("Board members");
     after.focus();
-    fromSite(after, { type: "aronia:focus", version: 2, entry: ids.springHours, locale: "en", path: "title" });
+    fromSite(after, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: ids.springHours, locale: "en", path: "title" });
     await waitFor(() => expect(search(router)).toMatchObject({ entry: ids.springHours, path: GARDEN }));
     expect(frameNow("after")).toBe(after);
   });
@@ -459,7 +460,7 @@ describe("picking an entry whose pages aren't known yet (#458)", () => {
     const after = await frameOf("after");
     fromSite(after, ready("/agenda"), "https://events.example.org");
     after.focus();
-    fromSite(after, { type: "aronia:focus", version: 2, entry: ids.springHours, locale: "en", path: "title" }, "https://events.example.org");
+    fromSite(after, { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, entry: ids.springHours, locale: "en", path: "title" }, "https://events.example.org");
     await waitFor(() => expect(search(router)).toMatchObject({ entry: ids.springHours, path: "/agenda", site: "events" }));
     await answer(ids.springHours);
     await waitFor(() => expect(loading()).toBeNull());
@@ -496,7 +497,7 @@ describe("the site's preview package", () => {
     const after = await frameOf("after");
     await waitFor(() => expect(loaded("before")).toBeNull());
     fromSite(after, ready("/garden-talk-in-april", ["stega", "patch", "edit"]));
-    await waitFor(() => expect(sent(after, "aronia:highlight").at(-1)).toEqual({ type: "aronia:highlight", version: 2, entry: ids.gardenTalk }));
+    await waitFor(() => expect(sent(after, "aronia:highlight").at(-1)).toEqual({ type: "aronia:highlight", version: PREVIEW_PROTOCOL_VERSION, entry: ids.gardenTalk }));
     // Flipping to Before loads it, and After goes.
     fireEvent.keyDown(window, { key: "f" });
     expect(await frameOf("before")).toBeTruthy();

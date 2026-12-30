@@ -45,7 +45,7 @@ jobs:
           cache: pnpm
 
       - name: Gate script tests
-        run: node --test scripts/gate.test.mjs
+        run: node --test scripts/gate.test.mjs scripts/coverage.test.mjs
 
       - name: Restore (locked)
         run: dotnet restore Aronia.slnx --locked-mode

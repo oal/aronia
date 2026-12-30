@@ -5,6 +5,7 @@ using Aronia.Events;
 using Aronia.Json;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
@@ -140,6 +141,20 @@ internal sealed class DiscardDraftHandler : IOperationHandler<DiscardDraft, Draf
         long? revision = null;
         var discarded = new List<DiscardedPart>();
         var actorNames = await ActorNames.LoadAsync(ctx, [ctx.Actor.Id], ct).ConfigureAwait(false);
+        // Discarding one language of a matched list keeps its items as the other languages have them (rule 9); discarding
+        // all parts, or one with no other language to match, discards everything.
+        IReadOnlyList<ChangeRow>? entryChanges = null;
+        string? sourceLocale = null;
+        if (op.Locale is { } requestedLocale && requestedLocale != "invariant" && loaded.Type.HasMatchedList && loaded.Type.HasVariants)
+        {
+            if (target.Changeset is not null)
+            {
+                entryChanges = ctx.PlanEntries is { } planned
+                    ? await planned.ChangesAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false)
+                    : await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+            }
+            sourceLocale = new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx).SourceLocale(requestedLocale);
+        }
         foreach (var part in parts)
         {
             var draft = part.Draft!;
@@ -148,7 +163,11 @@ internal sealed class DiscardDraftHandler : IOperationHandler<DiscardDraft, Draf
             {
                 checkpoint = await Checkpoints.WriteAsync(ctx, part, CheckpointReasons.Discard, null, loaded.CurrentParent, ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false);
             }
-            if (target.Changeset is { } changeset)
+            if (!part.IsInvariant && sourceLocale is not null && part.Locale == op.Locale)
+            {
+                await DiscardMatchedPartAsync(ctx, loaded, part, sourceLocale, target, ct).ConfigureAwait(false);
+            }
+            else if (target.Changeset is { } changeset)
             {
                 await DraftDiscards.DiscardInChangesetAsync(ctx, loaded.Entry.Id, part.Locale, changeset.Id, ct).ConfigureAwait(false);
             }
@@ -165,6 +184,68 @@ internal sealed class DiscardDraftHandler : IOperationHandler<DiscardDraft, Draf
         await DraftProjection.RefreshAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false);
         return new DraftDiscardResult(loaded.Entry.Id, target.ToResult(), discarded);
     }
+
+    /// <summary>
+    /// Discards one language's draft of a matched list: its published texts come back, while its items stay as the
+    /// other languages in the layer have them, with the published texts for items published before and defaults for
+    /// items added since. The aligned part is saved through <see cref="DraftCompletion.CompleteAsync"/> and is deleted
+    /// when nothing remains changed.
+    /// </summary>
+    private static async ValueTask DiscardMatchedPartAsync(OperationContext ctx, LoadedEntry loaded, PartState part, string sourceLocale,
+        ResolvedTarget target, CancellationToken ct)
+    {
+        var type = loaded.Type;
+        var baseFields = part.BaseFields;
+        var sourceFields = loaded.Variant(sourceLocale)!.CurrentFields;
+        var result = (JsonObject)baseFields.DeepClone();
+        var publishedTexts = MatchedLists.KeyedNodes(ctx.Schema, part.Schema, baseFields).Select(n => (JsonNode)n.DeepClone()).ToList();
+        foreach (var field in type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)))
+        {
+            var published = baseFields[field.Key] as JsonArray;
+            var other = new JsonArray();
+            foreach (var node in published ?? []) other.Add(node?.DeepClone());
+            foreach (var node in publishedTexts) other.Add(node.DeepClone());
+            result[field.Key] = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, other, sourceFields[field.Key] as JsonArray, other).List;
+        }
+        // The matched list decides a key: a node that moved into it leaves any ordinary list, even with its published texts.
+        var matchedKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)))
+        {
+            if (result[field.Key] is JsonArray list)
+            {
+                matchedKeys.UnionWith(MatchedLists.IndexItems(ctx.Schema, field, MatchedContext.Entry, list).Keys);
+            }
+        }
+        foreach (var field in part.Schema.Fields)
+        {
+            if (!field.IsMatchedList(MatchedContext.Entry) && result.TryGetPropertyValue(field.Key, out var value))
+            {
+                result[field.Key] = MatchedLists.PruneKeys(ctx.Schema, field, MatchedContext.Entry, value, matchedKeys.Contains);
+            }
+        }
+        ComponentKeys.CheckUnique(ctx.Schema, part.Schema, result);
+        var resultChanged = part.Schema.ChangedFields(result, baseFields);
+        var oldChanged = part.Schema.ChangedFields(part.CurrentFields, baseFields);
+        if (resultChanged.Count == 0 && target.Layer is not null)
+        {
+            await DraftDiscards.DiscardInChangesetAsync(ctx, loaded.Entry.Id, part.Locale, target.Changeset!.Id, ct).ConfigureAwait(false);
+            return;
+        }
+        // The old draft is thrown away, not saved again: no conflict markers or bases carry into the aligned draft.
+        var cleared = part with { Draft = null };
+        var changed = target.Layer is null
+            ? resultChanged.Count == 0 ? oldChanged : [.. oldChanged.Union(resultChanged, StringComparer.Ordinal)]
+            : resultChanged;
+        await DraftCompletion.CompleteAsync(ctx, target, loaded.Entry.Id, _ =>
+        {
+            var write = new DraftCompletion.PartWrite(cleared, result, resultChanged, target.Layer is null ? changed : resultChanged)
+            {
+                RowFields = changed,
+            };
+            return new ValueTask<DraftCompletion.Plan>(new DraftCompletion.Plan(loaded, loaded.CurrentParent, [write], DraftLocale: part.Locale));
+        }, ct).ConfigureAwait(false);
+    }
+
 }
 
 /// <summary>

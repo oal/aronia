@@ -6,7 +6,7 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   on happy-dom against a fake host (`packages/admin/test/harness.tsx`); keep it free of `any`, and of rules (it calls
   the Authoring API only). The page's CSP allows no inline script or style: host settings go in the
   `aronia-config` meta tag `Aronia.Admin` fills in. Storybook (M16-A, local only): `pnpm --filter @aronia-cms/admin
-  storybook` (port 6006) or `build-storybook` (CI builds it); every component in `src` (since M16-D every page and dialog)
+  storybook` (port 6006) or `build-storybook` (CI builds it); every component in `src` (every page and dialog too)
   gets stories in a `*.stories.tsx` in its own folder (`tags: ["autodocs"]`, no `any`), on the
   fake host in `packages/admin/testing/fakeHost.tsx` that `test/harness.tsx` re-exports and the fixtures in
   `packages/admin/testing/fixtures.ts` (a page's host: `changesetHost`, `assetHost`, `peopleHost`, `settingsHost`,
@@ -60,7 +60,7 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   The app never imports `demo/`;
   `pnpm test` typechecks it. A change to an operation the editor or review page calls may need its answer there too.
 - **The full-screen preview and the admin assistant (M22, [08](../../docs/spec/08-agents.md#the-admin-assistant-m22),
-  [13](../../docs/spec/13-admin.md#the-assistant-m22), ADRs 0034 and 0035, done).** The full screen is `/admin/preview`
+  [13](../../docs/spec/13-admin.md#the-assistant-m22), ADRs 0034 and 0035).** The full screen is `/admin/preview`
   (`pages/preview`), with the frame shared with the pane (`editor/preview/frame.ts`), editing on the page through
   `usePageEdits` (`pageEdits.ts`), its sessions in `PageSessions.tsx` (one per entry, locale and layer, kept past their page
   while something isn't saved, handed to the editor through `editor/handOver.ts`; no conflict UI of its own), and
@@ -75,7 +75,7 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   port 3293 (`ARONIA_E2E_ADMIN_MODEL_PORT`); `ARONIA_E2E_ADMIN_ASSISTANT_{ENDPOINT,MODEL,KEY}` point it at a real model
   instead (keep those in the environment, never in a file).
 - **Any field in full screen (M23, [13](../../docs/spec/13-admin.md#editing-fields-in-full-screen),
-  [07](../../docs/spec/07-frontend.md#fields-opened-over-the-page), done).** `pages/preview/FieldSurface.tsx` opens a field of the page
+  [07](../../docs/spec/07-frontend.md#fields-opened-over-the-page)).** `pages/preview/FieldSurface.tsx` opens a field of the page
   over it with the form's own rows, on the page's session (`PageSessions`' `field`/`setField`/`changeField`), as a popover
   (`FieldPopover`, placed by `fieldPlacement.ts`), a dialog without room, or a phone's drawer (`FieldDrawer`; `useDrawer` is
   the rule). `placeField` finds what a path opens. Undo is the session's (`EditorSession.trackUndo`/`canUndo`/`undo`): one three-way
@@ -88,7 +88,7 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   `aronia:region` and `open`/`rect` on `aronia:focus`, sent only when the other side named it, so older packages on sites keep
   today's behaviour; `test/open.test.ts` and `test/field-surface.test.tsx` hold both ways. `E2E_ONLY=m23` runs its flow.
 - **Comparing a changeset on its pages (M24, [13](../../docs/spec/13-admin.md#comparing-on-the-pages-m24),
-  [07](../../docs/spec/07-frontend.md#comparing-two-frames-m24), ADR 0037, done).** The route is `/admin/changesets/$id/compare`
+  [07](../../docs/spec/07-frontend.md#comparing-two-frames-m24), ADR 0037).** The route is `/admin/changesets/$id/compare`
   (`pages/compare`): three views in the address (`view=`: Text, Text and page, Pages; an entry of only text and rich text opens on
   text where there is room, anything else on pages), the selected entry's changed fields and blocks outlined (a rich-text block
   or table row by its text inside the field's region, the current change stronger), the rail collapsed to titles, standout
@@ -116,7 +116,7 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   `compare.test.ts`. `E2E_ONLY=m24` runs its flow (screenshots in `artifacts/admin-shots/m24/`); the admin demonstration's
   `compare` scene shows it.
 - **Write mode, placeholders and the `/` menu ([13](../../docs/spec/13-admin.md#write-mode),
-  [04](../../docs/spec/04-schema.md#editor-and-query-metadata), ADR 0038, done).** `[WriteMode]` on an entry or page type opens
+  [04](../../docs/spec/04-schema.md#editor-and-query-metadata), ADR 0038).** `[WriteMode]` on an entry or page type opens
   its entries in the admin as one document instead of a form beside the preview, laid out from the model alone
   (`model/writeMode.ts`: `writeLayout`, `opensInWriteMode`). Every field without a `Group` is a place in the flow
   (`[Display(Order)]`, then declaration order; hidden fields left out), the first being the title when it is text and the
@@ -142,7 +142,7 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   `writemodeFlow` (`E2E_ONLY=writemode`), the demonstration's `write` scene, and the sample's `Article` and `DocPage` use
   it. The website's docs are [How-to: Turn on write mode](https://github.com/oal/aronia-website/blob/main/seed/docs/how-to/write-mode.md)
   and [The entry editor](https://github.com/oal/aronia-website/blob/main/seed/docs/topics/admin/editor.md).
-- **The Redirects view ([13](../../docs/spec/13-admin.md#redirects), [06](../../docs/spec/06-api.md#redirects), issue 525, done).** `redirects.list` and `redirects.check`
+- **The Redirects view ([13](../../docs/spec/13-admin.md#redirects), [06](../../docs/spec/06-api.md#redirects), issue 525).** `redirects.list` and `redirects.check`
   (`Operations/Entries/Redirects.cs`) read redirect entries and route history together, and follow an address by the query engine's own answer
   (`QueryEngine.AnswerAsync`, which `ResolveAsync` shares): never work out a redirect a second time, here or in the admin. `pages/content/Redirects.tsx` takes the type list's place where the type has `redirects`,
   with `AddressTrace.tsx` and `RedirectForm.tsx`. Tests: `RedirectReadTests`, `test/redirects.test.tsx` on `testing/redirectFixtures.ts` (the stories', the demonstration's
