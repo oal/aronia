@@ -701,26 +701,71 @@ internal static class SyncItems
         return "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Query.QueryCursor.CanonicalWhere(shape)!)));
     }
 
-    /// <summary>
-    /// The base of an entry as loaded: the hash, and the published versions and non-value state the hash's model-independent
-    /// parts record. A visibility and end times given here replace the entry's own state, for a reviewed changeset that
-    /// changed them itself.
-    /// </summary>
-    public static SyncBaseRow Base(LoadedEntry loaded, string? visibility = null, IReadOnlyDictionary<string, DateTimeOffset?>? publishUntil = null)
+    /// <summary>The base of an entry as loaded: the hash, and the published versions and non-value state the hash's model-independent parts record.</summary>
+    public static SyncBaseRow Base(LoadedEntry loaded)
     {
         var item = From(loaded);
-        var knownUntil = publishUntil ?? loaded.AllParts.ToDictionary(p => p.Locale, p => p.Part.PublishUntil, StringComparer.Ordinal);
-        var variantUntil = knownUntil.Where(v => v.Key != PartRow.Invariant && v.Value is not null)
-            .ToDictionary(v => v.Key, v => v.Value!.Value, StringComparer.Ordinal);
         var stateItem = item with
         {
             Parent = loaded.Placement?.ParentId ?? loaded.CurrentParent,
-            Visibility = VisibilityRule.Parse(visibility ?? loaded.Visibility) is { IsPublic: false } own ? own.Requirements : null,
-            PublishUntil = knownUntil.GetValueOrDefault(PartRow.Invariant),
-            VariantPublishUntil = variantUntil.Count > 0 ? variantUntil : null,
+            Visibility = VisibilityRule.Parse(loaded.Visibility) is { IsPublic: false } own ? own.Requirements : null,
+            PublishUntil = loaded.Invariant.Part.PublishUntil,
+            VariantPublishUntil = loaded.Variants.Select(v => (v.Key, Time: v.Value.Part.PublishUntil)).Where(v => v.Time is not null)
+                .ToDictionary(v => v.Key, v => v.Time!.Value, StringComparer.Ordinal) is { Count: > 0 } times ? times : null,
         };
         var state = State(stateItem, loaded.AllParts.Select(p => (p.Locale, p.Published?.Id)));
         return new SyncBaseRow(Hash(item), state);
+    }
+
+    /// <summary>The hash of an entry that isn't live and isn't deleted, the same for every such entry.</summary>
+    public static string UnpublishedHash { get; } = Hash(new SyncItem(Guid.Empty, "", null, Live: false, Deleted: false));
+
+    /// <summary>The hash of a deleted entry, the same for every such entry.</summary>
+    public static string DeletedHash { get; } = Hash(new SyncItem(Guid.Empty, "", null, Live: false, Deleted: true));
+
+    /// <summary>
+    /// The base to record for a pending hash of an entry that isn't live, derived from the base before it without reading
+    /// the entry: an incoming entry that isn't live carries no parent, visibility or end times, so the parent and visibility
+    /// stay as their base had them and the end times of the parts the publish took down are gone.
+    /// </summary>
+    public static SyncBaseRow NonLive(string hash, bool deleted, SyncBaseRow? existing)
+    {
+        if (existing is not { State: { } state } || StoredJson.Parse(state) is not JsonObject old)
+        {
+            return new SyncBaseRow(hash);
+        }
+        var published = (bool?)old["live"] == true && old["versions"] is JsonObject versions
+            ? versions.Where(v => v.Value is not null).Select(v => v.Key).ToHashSet(StringComparer.Ordinal)
+            : [];
+        var parent = old["parent"] is JsonValue text && text.TryGetValue<string>(out var parentText) && Guid.TryParse(parentText, out var parentId)
+            ? parentId : (Guid?)null;
+        var keepInvariantEnd = !published.Contains(PartRow.Invariant);
+        Dictionary<string, DateTimeOffset>? variantEnds = null;
+        if (old["variantPublishUntil"] is JsonObject variants)
+        {
+            foreach (var (locale, value) in variants)
+            {
+                if (!published.Contains(locale) && Time(value) is { } time)
+                {
+                    variantEnds ??= new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+                    variantEnds[locale] = time;
+                }
+            }
+        }
+        var rule = VisibilityRule.Parse(old["visibility"] is JsonValue valueNode && valueNode.TryGetValue<string>(out var visibility) ? visibility : null);
+        var item = new SyncItem(Guid.Empty, "", null, Live: false, Deleted: deleted)
+        {
+            Parent = parent,
+            Visibility = rule.IsPublic ? null : rule.Requirements,
+            PublishUntil = keepInvariantEnd ? Time(old["publishUntil"]) : null,
+            VariantPublishUntil = variantEnds,
+        };
+        return new SyncBaseRow(hash, State(item, []));
+
+        static DateTimeOffset? Time(JsonNode? node) =>
+            node is JsonValue value && value.TryGetValue<string>(out var text)
+            && DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var time)
+                ? time : null;
     }
 
     /// <summary>The base of an entry that is gone.</summary>
@@ -1235,10 +1280,9 @@ internal static class SyncApplier
     private static SyncBaseRow UnchangedBase(SyncItem here, string hash, SyncBaseRow hereBase, IReadOnlyDictionary<Guid, SyncBaseRow> bases) =>
         here.Live
             ? hereBase
-            : KeepUnpublished(hash, bases.TryGetValue(here.Entry, out var last) ? last : null);
-
-    private static SyncBaseRow KeepUnpublished(string hash, SyncBaseRow? recorded) =>
-        recorded is { } last && last.Hash == hash ? last : new SyncBaseRow(hash);
+            : bases.TryGetValue(here.Entry, out var last) && last.Hash == hash
+                ? last
+                : new SyncBaseRow(hash);
 
     private sealed record SyncTimeChange(Guid Entry, string? Locale, DateTimeOffset? Time);
 
@@ -1389,11 +1433,12 @@ internal static class SyncApplier
 
     /// <summary>
     /// The bases a sync changeset a person published leaves: the hash each entry was going to have once it published,
-    /// recorded when it went to review (<see cref="RecordPendingBasesAsync"/>). An entry without one (the changeset was
-    /// published before it went to review, or it was pending before hashes were recorded) gets the hash of what
-    /// the changeset published (<see cref="PublishedStateHashAsync"/>), never its state now, so a change made here since is
-    /// never mistaken for the base: the next sync's three-way check reports it. An entry the changeset only took down (no
-    /// version of it) gets no new base.
+    /// recorded when it went to review (<see cref="RecordPendingBasesAsync"/>). An entry whose pending hash is that of an
+    /// entry that isn't live derives its new base from the base before it, without reading the entry. An entry without a
+    /// pending hash (the changeset was published before it went to review, or it was pending before hashes were recorded)
+    /// gets the hash of what the changeset published (<see cref="PublishedStateHashAsync"/>), never its state now, so a
+    /// change made here since is never mistaken for the base: the next sync's three-way check reports it. An entry the
+    /// changeset only took down (no version of it) gets no new base.
     /// </summary>
     private static async ValueTask<(IReadOnlyList<(Guid Entry, SyncBaseRow Base)> Bases, int Entries)> PublishedBasesAsync(OperationContext ctx, string source, ChangesetRow changeset,
         CancellationToken ct)
@@ -1411,10 +1456,7 @@ internal static class SyncApplier
         {
             if (pending.TryGetValue(entry, out var hash))
             {
-                var current = await CurrentBaseAsync(ctx, entry, ct).ConfigureAwait(false);
-                bases.Add((entry, current.Live
-                    ? current.Base.Hash == hash ? current.Base : new SyncBaseRow(hash)
-                    : KeepUnpublished(hash, existing.GetValueOrDefault(entry))));
+                bases.Add((entry, await PendingBaseAsync(ctx, entry, hash, existing.GetValueOrDefault(entry), ct).ConfigureAwait(false)));
             }
             else if (versions[entry].ToList() is { Count: > 0 } published
                 && await PublishedStateHashAsync(ctx, entry, published, changeset.PublishedAt, ct).ConfigureAwait(false) is { } computed)
@@ -1426,50 +1468,17 @@ internal static class SyncApplier
     }
 
     /// <summary>
-    /// In the transaction that publishes a sync changeset, records the base of each pending entry still at its pending
-    /// hash that is not live after the publish, without the changeset's own move, visibility or end-time changes.
+    /// The base a pending hash leaves: for an entry that isn't live, derived from the base before it without reading the
+    /// entry; for a live entry, the loaded base when it still has the pending hash and the pending hash alone otherwise.
     /// </summary>
-    public static async ValueTask RecordPublishedAsync(OperationContext ctx, ChangesetRow changeset, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    private static async ValueTask<SyncBaseRow> PendingBaseAsync(OperationContext ctx, Guid entry, string hash, SyncBaseRow? existing, CancellationToken ct)
     {
-        if (changeset.Kind != ChangesetKinds.Sync)
+        if (hash == SyncItems.UnpublishedHash || hash == SyncItems.DeletedHash)
         {
-            return;
+            return SyncItems.NonLive(hash, hash == SyncItems.DeletedHash, existing);
         }
-        var source = (await ctx.Platform.ListSyncSourcesAsync(ct).ConfigureAwait(false)).FirstOrDefault(s => s.PendingChangeset == changeset.Id);
-        if (source is null)
-        {
-            return;
-        }
-        var pending = await ctx.Platform.GetSyncPendingBasesAsync(source.Name, changeset.Id, ct).ConfigureAwait(false);
-        if (pending.Count == 0)
-        {
-            return;
-        }
-        using var everySite = ctx.ReadEverySite();
-        var byEntry = outcomes.ToDictionary(o => o.Before.Entry.Id);
-        var bases = new List<(Guid Entry, SyncBaseRow Base)>();
-        foreach (var (entry, hash) in pending)
-        {
-            if (!byEntry.TryGetValue(entry, out var outcome) || outcome.Before.Moved)
-            {
-                continue;
-            }
-            var loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(entry), lockEntry: false, ct, includeDeleted: true).ConfigureAwait(false);
-            var current = SyncItems.From(loaded);
-            if (current.Live || SyncItems.Hash(current) != hash)
-            {
-                continue;
-            }
-            var visibility = outcome.Before.VisibilityChange is not null ? outcome.Before.Entry.Visibility : null;
-            Dictionary<string, DateTimeOffset?>? until = null;
-            foreach (var part in outcome.Before.AllParts.Where(p => p.PublishUntilChanged))
-            {
-                until ??= loaded.AllParts.ToDictionary(p => p.Locale, p => p.Part.PublishUntil, StringComparer.Ordinal);
-                until[part.Locale] = part.Part.PublishUntil;
-            }
-            bases.Add((entry, SyncItems.Base(loaded, visibility, until)));
-        }
-        await ctx.Platform.UpsertSyncEntriesAsync(source.Name, bases, ctx.Now, ct).ConfigureAwait(false);
+        var current = await CurrentBaseAsync(ctx, entry, ct).ConfigureAwait(false);
+        return current.Live && current.Base.Hash == hash ? current.Base : new SyncBaseRow(hash);
     }
 
     /// <summary>The base of an entry as it is here now, with the state and whether it is live; a gone entry's base.</summary>
@@ -1641,12 +1650,22 @@ internal static class SyncApplier
             default:
                 return await WaitingAsync(ctx, row, id, ct).ConfigureAwait(false);
         }
-        // The entries' published state now is what the next sync compares with.
-        var recorded = new List<(Guid Entry, SyncBaseRow Base)>();
-        using var everySite = ctx.ReadEverySite();
-        foreach (var entry in entries)
+        // A changeset that waited has the hashes recorded for review: its bases come from those, as a person's publish
+        // does. One that didn't wait records the entries' published state now, since nobody could edit it in between.
+        IReadOnlyList<(Guid Entry, SyncBaseRow Base)> recorded;
+        if (await ctx.Platform.GetSyncPendingBasesAsync(row.Name, id, ct).ConfigureAwait(false) is { Count: > 0 })
         {
-            recorded.Add((entry, (await CurrentBaseAsync(ctx, entry, ct).ConfigureAwait(false)).Base));
+            (recorded, _) = await PublishedBasesAsync(ctx, row.Name, changeset, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            var current = new List<(Guid Entry, SyncBaseRow Base)>();
+            using var everySite = ctx.ReadEverySite();
+            foreach (var entry in entries)
+            {
+                current.Add((entry, (await CurrentBaseAsync(ctx, entry, ct).ConfigureAwait(false)).Base));
+            }
+            recorded = current;
         }
         await ctx.Platform.UpsertSyncEntriesAsync(row.Name, recorded, ctx.Now, ct).ConfigureAwait(false);
         await ctx.Platform.UpsertSyncSourceAsync(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = ctx.Now, UpdatedAt = ctx.Now }, ct).ConfigureAwait(false);
