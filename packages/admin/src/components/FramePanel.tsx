@@ -18,13 +18,10 @@ import { SiteTab } from "../pages/content/SiteTab.js";
 import type { Waiting } from "../pages/today/reads.js";
 import { Today } from "../pages/today/Today.js";
 import { Find, type FindKey } from "./CommandPalette.js";
-import type { PanelPlace } from "./frame.js";
+import { PANEL_BESIDE, type PanelPlace } from "./frame.js";
 import { Icon } from "./icons.js";
 import { PersonMenu } from "./PersonMenu.js";
 import { SECTIONS, type Section, type SectionPath, type SectionPlace } from "./sections.js";
-
-/** From this width the panel stands beside the page; below it, it lies over the page. */
-export const PANEL_BESIDE = "(min-width: 1180px)";
 
 export interface PanelState {
   open: boolean;

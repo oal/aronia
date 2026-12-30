@@ -176,6 +176,9 @@ public interface IOperationStore
     /// <summary>An actor's runs of the plan with a hash (<c>input.planHash</c>) that haven't succeeded, newest first.</summary>
     ValueTask<IReadOnlyList<RunRow>> FindRunsOfPlanAsync(string actorId, string planHash, CancellationToken cancellationToken);
 
+    /// <summary>The runs whose changeset (<c>input.changeset</c>) is this one, newest first.</summary>
+    ValueTask<IReadOnlyList<RunRow>> FindRunsWithChangesetAsync(Guid changesetId, CancellationToken cancellationToken);
+
     ValueTask<RunRow?> GetRunAsync(Guid id, CancellationToken cancellationToken);
 
     /// <summary>Locks a run for an update (FOR UPDATE).</summary>

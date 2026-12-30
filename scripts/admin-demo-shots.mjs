@@ -72,8 +72,8 @@ const shots = {
   },
   media: {
     scene: "media",
-    alt: "The asset library as a grid of images and files, with filters by type, media and status.",
-    pins: { upload: "button:has-text('Upload files')", filters: 'main >> text="Asset type"', view: 'button[aria-label="List"]', status: "ul[aria-label='Assets'] > li:first-child >> text=Published" },
+    alt: "The asset library as a grid of images and files, with the search and the filters in the panel and Upload in the bar.",
+    pins: { upload: '[data-testid="asset-upload"]', filters: '[data-testid="list-panel"]', view: 'button[aria-label="List"]', status: "ul[aria-label='Media'] > li:first-child >> text=Published" },
   },
   "media-list": {
     scene: "media-list",
@@ -82,7 +82,7 @@ const shots = {
   },
   asset: {
     scene: "asset",
-    alt: "An image in the asset editor: its alt text, and its focal point set on the picture.",
+    alt: "An image large on the stage with its focal point set on it, and its alt text in the drawer.",
     pins: { altText: "main input[type=text]", focal: '[aria-label="Part to keep in view"]', publish: '[data-testid="editor-nothing"]' },
   },
   redirects: {

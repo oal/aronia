@@ -49,9 +49,11 @@ export function Section({ model, site, locale, under, search }: { model: FormMod
         lede={changeset ? t("content.list.ledeChangeset") : t("content.list.lede")}
         actions={
           <>
-            <Link to="/content" search={{ under, order: true }} className="text-link">
-              {t("section.order")}
-            </Link>
+            {page ? (
+              <Link to="/content" search={{ ...search, under, order: true }} className="text-link">
+                {t("section.order")}
+              </Link>
+            ) : null}
             <ListFiltersButton active={activeFilters(search)} />
           </>
         }

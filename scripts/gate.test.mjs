@@ -378,7 +378,7 @@ test("environment is an allow-list; sensitive variables are dropped and only key
     TMPDIR: aux, XDG_RUNTIME_DIR: aux, DBUS_SESSION_BUS_ADDRESS: "unix:path=/tmp/dbus", DOCKER_HOST: "unix:///tmp/docker.sock",
     CONTAINER_HOST: "unix:///tmp/podman.sock", TESTCONTAINERS_RYUK_DISABLED: "true", HTTP_PROXY: "http://proxy:1", http_proxy: "http://proxy:1",
     DOTNET_ROOT: "/dotnet", NUGET_PACKAGES: "/nuget", ARONIA_E2E_ADMIN_PLAYWRIGHT: "/pw-cache", ARONIA_E2E_CONTAINER: "my-container",
-    ARONIA_TEST_POSTGRES_IMAGE: "postgres:18",
+    ARONIA_TEST_POSTGRES_IMAGE: "postgres:18", ARONIA_TEST_START_TIMEOUT: "600",
   };
   const dropped = {
     Aronia__Sites__main__Origin: "https://evil.example", ConnectionStrings__aronia: "Host=evil", ASPNETCORE_ENVIRONMENT: "Production",
@@ -395,7 +395,7 @@ test("environment is an allow-list; sensitive variables are dropped and only key
   assert.equal(env.OUT, outFile);
   for (const k of ["Aronia__X", "ConnectionStrings__x", "NoWarn", "Configuration", "BuildEmbeddedUi", "ASPNETCORE_ENVIRONMENT"]) assert.equal(isAllowedEnv(k), false, k);
   for (const k of ["PATH", "LANG", "LC_ALL", "XDG_CACHE_HOME", "DBUS_SESSION_BUS_ADDRESS", "DOCKER_HOST", "CONTAINER_HOST", "TESTCONTAINERS_RYUK_DISABLED",
-    "HTTP_PROXY", "http_proxy", "DOTNET_ROOT", "NUGET_PACKAGES", "ARONIA_E2E_ADMIN_PLAYWRIGHT", "ARONIA_E2E_CONTAINER", "ARONIA_TEST_POSTGRES_IMAGE"]) {
+    "HTTP_PROXY", "http_proxy", "DOTNET_ROOT", "NUGET_PACKAGES", "ARONIA_E2E_ADMIN_PLAYWRIGHT", "ARONIA_E2E_CONTAINER", "ARONIA_TEST_POSTGRES_IMAGE", "ARONIA_TEST_START_TIMEOUT"]) {
     assert.equal(isAllowedEnv(k), true, k);
   }
   assert.equal(isKeyedEnv("PATH"), false);
@@ -403,6 +403,7 @@ test("environment is an allow-list; sensitive variables are dropped and only key
   assert.equal(isKeyedEnv("DOTNET_ROOT"), true);
   assert.equal(isKeyedEnv("LANG"), true);
   assert.equal(isKeyedEnv("ARONIA_TEST_POSTGRES_IMAGE"), true);
+  assert.equal(isKeyedEnv("ARONIA_TEST_START_TIMEOUT"), true);
   assert.equal(environmentForStep(s, callerEnv).Aronia__Sites__main__Origin, undefined);
   assert.deepEqual(stepDefinition(s, { PATH: "/a", ARONIA_PROPERTY_SEED: "1" }), stepDefinition(s, { PATH: "/b" }));
   assert.notDeepEqual(stepDefinition(s, { ARONIA_E2E_ADMIN_PLAYWRIGHT: "/pw-one" }), stepDefinition(s, { ARONIA_E2E_ADMIN_PLAYWRIGHT: "/pw-two" }));

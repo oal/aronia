@@ -1452,6 +1452,78 @@ public sealed class PlanCommandTests
     }
 
     [Fact]
+    public async Task Seed_replaces_the_failed_runs_untouched_changeset_after_the_plan_is_corrected()
+    {
+        await using var host = await SampleHost.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Plans:DryRunStepLimit"] = "1",
+            ["Aronia:Plans:ChunkSize"] = "1",
+            ["Aronia:Roles"] = "web,worker",
+        });
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var seedFolder = Directory.CreateDirectory(Path.Combine(cli.Home, "seed")).FullName;
+        File.WriteAllText(Path.Combine(cli.Home, "aronia.json"),
+            """{ "environments": { "local": { "url": "http://localhost" } }, "seed": "seed/plan.yaml" }""");
+        var seed = Path.Combine(seedFolder, "plan.yaml");
+        string Plan(bool corrected) => $$"""
+            version: 1
+            namespace: 6f1c2a52-5d0e-4c55-9a43-1f0e7a2b9c11
+            publish: true
+            steps:
+              - create: author
+                key: a0
+                fields: { name: Author 0 }
+              - create: author
+                key: a1
+                fields: { name: Author 1{{(corrected ? string.Empty : ", noSuchField: 1")}} }
+            """;
+        File.WriteAllText(seed, Plan(false));
+
+        using var stopping = new CancellationTokenSource();
+        var processor = host.Services.GetRequiredService<Aronia.Plans.RunProcessor>();
+        var working = Task.Run(async () =>
+        {
+            while (!stopping.IsCancellationRequested)
+            {
+                await processor.RunPendingAsync(TestContext.Current.CancellationToken);
+                try
+                {
+                    await Task.Delay(5, stopping.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+        }, TestContext.Current.CancellationToken);
+        try
+        {
+            var broken = await cli.RunAsync("seed", "--json");
+            Assert.NotEqual(0, broken.Exit);
+            Assert.Equal("unknownField", (string?)broken.Problem["reason"]);
+            Assert.Contains("Step 1 (create 'a1')", (string?)broken.Problem["message"], StringComparison.Ordinal);
+            var failedChangeset = Assert.Single((await host.ExecuteAsync(new Operations.Changesets.ListChangesets { Limit = 100 })).Items);
+            Assert.Equal("open", failedChangeset.State);
+            Assert.Equal("Plan", failedChangeset.Title);
+            Assert.Single((await host.ExecuteAsync(new Operations.Changesets.GetChangeset { Changeset = failedChangeset.Id })).Entries);
+
+            File.WriteAllText(seed, Plan(true));
+            var fixedRun = (await cli.RunAsync("seed", "--json")).Ok();
+            Assert.True((bool)fixedRun.Data!["published"]!);
+            Assert.Equal("abandoned", (await host.ExecuteAsync(new Operations.Changesets.GetChangeset { Changeset = failedChangeset.Id })).State);
+            var finished = await host.ExecuteAsync(new Operations.Changesets.ListChangesets { Finished = true, Limit = 100 });
+            var published = Assert.Single(finished.Items, c => c.State == "published");
+            Assert.Equal("Plan", published.Title);
+            Assert.Equal(2, (await host.ExecuteAsync(new Operations.Changesets.GetChangeset { Changeset = published.Id })).Entries.Count);
+        }
+        finally
+        {
+            await stopping.CancelAsync();
+            await working;
+        }
+    }
+
+    [Fact]
     public async Task Reset_on_a_test_host_confirms_with_the_dry_runs_token_and_reseeds()
     {
         await using var host = await SampleHost.StartAsync(new Dictionary<string, string?>

@@ -3,14 +3,14 @@
 // filters and sort are in the panel and in the address (`?status=draft&mine=1`). Each row has the title, each locale's
 // status, which of the site's locales it has, who edited it last and when, and who has it open.
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button as AriaButton } from "react-aria-components";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useApp, useSite, useWorkingIn } from "../../app.js";
 import { AddToChangesetButton, SharedOnlyChip, sharedOnly } from "../../components/sharedDraft.js";
 import { Icon } from "../../components/icons.js";
-import { ListPanel, PanelChoice, PanelSearch } from "../../components/ListPanel.js";
+import { ListPanel, NothingMatches, PanelChoice, PanelSearch } from "../../components/ListPanel.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Button, CheckboxField, EmptyState, RelativeTime, SelectField, type Option } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
@@ -79,6 +79,16 @@ export function activeFilters(search: ListSearch): number {
 
 const PAGE = 50;
 
+/** The row last opened from a list, and the place in the browser's history it was opened at. */
+let opened: { at: string; id: string } | null = null;
+
+/** The row the person opened, once they come Back to its list: the frame's focus on a new page goes to it (Shell.tsx). */
+export function useCameFrom(): { id: string | null; onOpen: (id: string) => void } {
+  const at = useRouterState({ select: (s) => s.location.state.__TSR_key ?? null });
+  const [id] = useState(() => (at !== null && opened?.at === at ? opened.id : null));
+  return { id, onOpen: (next) => (opened = at === null ? null : { at, id: next }) };
+}
+
 /** A list's count, as the panel says it. */
 export function useListCount(): (shown: number, more: boolean) => string {
   const { t } = useI18n();
@@ -121,6 +131,7 @@ export function EntryList({
   const { site, sites, allSites } = useSite();
   const { changeset, checking } = useWorkingIn();
   const count = useListCount();
+  const cameFrom = useCameFrom();
   const query = useInfiniteQuery({
     queryKey: ["content", "list", input],
     enabled: !checking,
@@ -137,6 +148,7 @@ export function EntryList({
   const sort = search.sort ?? "-updatedAt";
   const active = activeFilters(search);
   const set = onSearch;
+  const clear = () => set(search.sort ? { sort: search.sort } : {});
 
   const shows: Option<ListStatus | "all" | "deleted">[] = [
     { id: "all", label: t("list.show.all") },
@@ -164,7 +176,7 @@ export function EntryList({
 
   return (
     <>
-      <ListPanel name={name} active={active} onClear={() => set(search.sort ? { sort: search.sort } : {})} count={query.isSuccess && !query.isPlaceholderData ? count(items.length, query.hasNextPage) : null}>
+      <ListPanel name={name} active={active} onClear={clear} count={query.isSuccess && !query.isPlaceholderData ? count(items.length, query.hasNextPage) : null}>
         <PanelSearch label={t("list.search")} value={search.q ?? ""} onChange={(q) => set({ ...search, q: q || undefined })} testId="list-search" />
         <PanelChoice
           label={t("list.show")}
@@ -204,7 +216,7 @@ export function EntryList({
         <ProblemNotice error={query.error} />
       ) : items.length === 0 ? (
         <div className="card">
-          <EmptyState icon="content" title={active > 0 ? t("content.list.emptyFiltered") : empty} />
+          {active > 0 ? <NothingMatches icon="content" title={t("content.list.emptyFiltered")} onClear={clear} text={search.q} /> : <EmptyState icon="content" title={empty} />}
         </div>
       ) : (
         <div className="table-card" aria-busy={query.isPlaceholderData}>
@@ -232,6 +244,8 @@ export function EntryList({
                         params={{ id: item.id }}
                         search={{ ...(search.locale ? { locale: search.locale } : item.locale ? { locale: item.locale } : {}), ...(changeset ? { changeset } : {}) }}
                         className="cell-title"
+                        data-came-from={item.id === cameFrom.id ? "" : undefined}
+                        onClick={() => cameFrom.onOpen(item.id)}
                       >
                         {item.title ?? t("entry.untitled")}
                       </Link>

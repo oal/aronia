@@ -314,8 +314,8 @@ async function openDrawer(page, tab = "fields") {
   await page.locator('[data-testid="entry-editor"][data-stage]').waitFor({ timeout: 15_000 });
   // Who is signed in, and so whether they left the drawer open, is known a moment later.
   await page.locator('[data-testid="bar"] [data-testid="working-in"]').waitFor({ timeout: 15_000 }).catch(() => {});
-  // Translating, or without a page, the form itself has the stage.
-  if (tab === "fields" && (await page.getByTestId("entry-editor").getAttribute("data-stage")) !== "page") return;
+  // Translating, or without a page or a file, the form itself has the stage.
+  if (tab === "fields" && !["page", "file"].includes(await page.getByTestId("entry-editor").getAttribute("data-stage"))) return;
   if (!(await page.getByTestId("editor-drawer").isVisible())) await pressInBar(page, "editor-drawer-toggle");
   const chosen = page.getByTestId(`editor-inspector-tab-${tab}`);
   if ((await chosen.getAttribute("aria-selected")) !== "true") await chosen.click();
@@ -619,10 +619,10 @@ export async function sectionsTour({ browser, host, storageState, out, dev, open
     { name: "cs-schedule", path: `/admin/changesets/${open}`, act: "manage-schedule", dialog: true },
     { name: "cs-publish", path: `/admin/changesets/${open}`, act: "manage-publish", dialog: true },
     { name: "schema-plan", path: `/admin/schema/plans/${plan}`, ready: { en: "Schema plan", nb: "Skjemaplan" } },
-    { name: "assets", path: "/admin/assets", ready: { en: "Assets", nb: "Filer" } },
-    { name: "uploads", path: "/admin/assets", ready: { en: "Assets", nb: "Filer" }, upload: true },
+    { name: "assets", path: "/admin/assets", ready: { en: "Media", nb: "Filer" } },
+    { name: "uploads", path: "/admin/assets", ready: { en: "Media", nb: "Filer" }, upload: true },
     { name: "asset", path: `/admin/entries/${image}`, slider: true },
-    { name: "picker", path: `/admin/entries/${article}?locale=en&mode=edit`, picker: { en: "Choose from the library…", nb: "Velg fra biblioteket …" } },
+    { name: "picker", path: `/admin/entries/${article}?locale=en&mode=edit`, picker: { en: "Choose from Media…", nb: "Velg fra Filer …" } },
     { name: "people", path: "/admin/people", ready: { en: "People", nb: "Personer" } },
     { name: "people-invite", path: "/admin/people", button: { en: "Invite…", nb: "Inviter …" }, dialog: true },
     { name: "connections", path: "/admin/settings/connections", ready: { en: "Connections", nb: "Tilkoblinger" } },
@@ -667,7 +667,7 @@ export async function sectionsTour({ browser, host, storageState, out, dev, open
       if (shot.picker) {
         await formReady(page);
         await page.locator('[data-path="hero"]').getByRole("button", { name: shot.picker[v.lang] }).click();
-        await page.getByTestId("entry-picker").getByTestId("picker-grid").waitFor({ timeout: 15_000 }).catch(() => fail(`${label}: the asset picker's grid didn't show`));
+        await page.getByTestId("entry-picker").getByTestId("asset-grid").waitFor({ timeout: 15_000 }).catch(() => fail(`${label}: the asset picker's grid didn't show`));
       }
       await page.waitForLoadState("networkidle").catch(() => {});
       await page.waitForTimeout(300);
@@ -1012,7 +1012,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   ok("an image uploaded in place became an asset entry and the lead image");
 
   // 5. The asset picker: the library of the field's asset types.
-  await a.page.locator('[data-path="hero"]').getByRole("button", { name: "Choose from the library…" }).click();
+  await a.page.locator('[data-path="hero"]').getByRole("button", { name: "Choose from Media…" }).click();
   const picker = a.page.getByTestId("entry-picker");
   await picker.getByText("An orchard at dusk").waitFor({ timeout: 15_000 });
   await check(a.page, a.errors, "asset picker (en, light, desktop)");
@@ -1387,7 +1387,7 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
     // between their rows (their tops move together with the inspector's scroll, so the difference is the layout).
     const rowGap = () => page.evaluate(() => document.querySelector('[data-path="body"]').getBoundingClientRect().top - document.querySelector('[data-path="hero"]').getBoundingClientRect().top);
     const rowGapBefore = await rowGap();
-    await clickShared(page, page.locator('[data-path="hero"]'), "Choose from the library…", "desktop hero");
+    await clickShared(page, page.locator('[data-path="hero"]'), "Choose from Media…", "desktop hero");
     const rowGapAfter = await rowGap();
     if (Math.abs(rowGapBefore - rowGapAfter) > 1) {
       fail(`desktop: the rich-text field below the shared field moved when it took focus (${rowGapBefore} -> ${rowGapAfter})`);
@@ -1419,7 +1419,7 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
     await page.waitForTimeout(500);
     const hero = page.locator('[data-path="hero"]');
     for (const where of ["center", "bottom"]) {
-      await clickShared(page, hero, "Choose from the library…", at, where, id !== entry);
+      await clickShared(page, hero, "Choose from Media…", at, where, id !== entry);
     }
     await shoot(page, `first-click-write-${name.split(" ")[0]}${device === "phone" ? "-phone" : ""}`);
     await page.getByTestId("write-chip-author").click();
@@ -3963,8 +3963,8 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   const olaToken = await sessionToken(freshPage);
   const asOla = caller(host, olaToken);
   await fresh.close();
-  const open = async ({ lang = "en", theme = "light", device = "desktop", working = null } = {}) => {
-    const context = await browser.newContext({ ...VIEWPORTS[device], colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
+  const open = async ({ lang = "en", theme = "light", device = "desktop", working = null, viewport = null } = {}) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], ...(viewport ? { viewport } : {}), colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
     await watch(context);
     if (working) await context.addInitScript((id) => sessionStorage.setItem("aronia:working-in", id), working);
     const page = await context.newPage();
@@ -4013,7 +4013,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
       await page.screenshot({ path: join(work, "library-failure.png"), fullPage: true });
       fail(`the library didn't list the assets: ${(await page.locator("main").innerText().catch(() => "")).slice(0, 600)}`);
     });
-    await page.getByRole("heading", { level: 1, name: lang === "nb" ? "Filer" : "Assets" }).waitFor({ timeout: 10_000 });
+    await page.getByRole("heading", { level: 1, name: lang === "nb" ? "Filer" : "Media" }).waitFor({ timeout: 10_000 });
     // Thumbnails come through the Authoring API as data URLs (the CSP allows data: images only).
     await until("the library's thumbnails didn't load", async () => (await page.locator(".asset-card img").count()) >= thumbs).catch(async (error) => {
       await page.screenshot({ path: join(work, "library-thumbs-failure.png"), fullPage: true });
@@ -4025,8 +4025,11 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   // 1. The library, English, light: the unpublished image among the published ones, a thumbnail cropped at its focal point.
   const a = await open();
   await library(a.page);
+  // The library's filters have the place of the site's pages, where Media is marked.
+  await a.page.getByRole("button", { name: "The site's pages" }).click();
   const also = a.page.getByTestId("also-on-site");
   if ((await also.getByRole("link", { name: "Media" }).getAttribute("aria-current")) !== "page") fail("Media isn't marked in the panel in the library");
+  await a.page.getByTestId("list-filters-back").click();
   const draftCard = a.page.getByTestId("asset-card").filter({ hasText: "The new greenhouse (not published yet)" });
   await draftCard.getByText("Not published", { exact: true }).waitFor({ timeout: 10_000 }).catch(() => fail("the unpublished image doesn't say it isn't published"));
   if (!(await draftCard.locator("img").getAttribute("src"))?.startsWith("data:image/")) fail("the unpublished image's thumbnail isn't a data URL");
@@ -4178,18 +4181,45 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
 
   // 5. The asset picker: thumbnails, an upload button, no Create new.
   await formReady(f.page);
-  await f.page.locator('[data-path="hero"]').getByRole("button", { name: "Choose from the library…" }).click();
+  await f.page.locator('[data-path="hero"]').getByRole("button", { name: "Choose from Media…" }).click();
   const picker = f.page.getByTestId("entry-picker");
-  await picker.getByTestId("picker-grid").waitFor({ timeout: 15_000 });
-  await until("the picker's thumbnails didn't load", async () => (await picker.locator(".picker-tile img").count()) >= 4);
-  await picker.locator(".picker-tile img").first().evaluate((img) => img.decode().catch(() => {}));
-  if (!(await picker.getByTestId("picker-upload").isVisible())) fail("the asset picker has no Upload");
+  await picker.getByTestId("asset-grid").waitFor({ timeout: 15_000 });
+  await until("the picker's thumbnails didn't load", async () => (await picker.locator(".asset-card img").count()) >= 4);
+  await picker.locator(".asset-card img").first().evaluate((img) => img.decode().catch(() => {}));
+  if (!(await picker.getByTestId("asset-upload").isVisible())) fail("the asset picker has no Upload");
   if (await picker.getByTestId("picker-create").count()) fail("the asset picker offers Create new");
   await check(f.page, f.errors, "asset picker (en, light, desktop)");
+  // Use picture waits for a choice, and the bar says what is chosen. The form behind keeps what it has.
+  const usePicture = picker.getByRole("button", { name: "Use picture" });
+  if (await usePicture.isEnabled()) fail("Use picture can be pressed with nothing chosen");
+  await picker.getByTestId("asset-search").fill("blossom");
+  await until("searching in the picker didn't narrow it to the apple blossom", async () => (await picker.getByTestId("asset-card").count()) === 1);
+  await picker.getByTestId("asset-card").first().click();
+  await picker.getByTestId("picker-chosen").filter({ hasText: "Apple blossom" }).waitFor({ timeout: 5_000 }).catch(() => fail("the bar doesn't say which picture is chosen"));
+  await check(f.page, f.errors, "asset picker with a choice (en, light, desktop)");
   await shoot(f.page, "picker-en-light-desktop");
-  await picker.getByRole("button", { name: "Cancel" }).click();
+  await usePicture.click();
+  await picker.waitFor({ state: "detached", timeout: 5_000 });
+  await f.page.locator('[data-path="hero"] .ref-title', { hasText: "Apple blossom" }).waitFor({ timeout: 10_000 }).catch(() => fail("Use picture didn't put the picture in the field"));
+  await f.page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 }).catch(() => fail("the chosen picture wasn't saved"));
+  // A phone in Norwegian and dark: the pictures first, the filters over them, and the bar's buttons within the window.
+  const small = await open({ lang: "nb", theme: "dark", viewport: { width: 320, height: 640 } });
+  await small.page.goto(`${host}/admin/entries/${article}?locale=en&mode=edit`);
+  await formReady(small.page);
+  await small.page.locator('[data-path="hero"]').getByRole("button", { name: "Velg fra Filer …" }).click();
+  await small.page.getByTestId("entry-picker").getByTestId("asset-card").first().waitFor({ timeout: 15_000 });
+  await noSidewaysScroll(small.page, "the asset picker at 320 px");
+  const rows = new Set(await small.page.locator(".asset-picker-bar button").evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().top))));
+  if (rows.size !== 1) fail(`the picker's buttons take ${rows.size} rows at 320 px`);
+  await check(small.page, small.errors, "asset picker (nb, dark, 320 px)");
+  await shoot(small.page, "picker-nb-dark-320");
+  await small.page.getByTestId("list-filters").click();
+  await small.page.getByTestId("asset-search").waitFor({ timeout: 5_000 });
+  await check(small.page, small.errors, "asset picker's filters (nb, dark, 320 px)");
+  await shoot(small.page, "picker-filters-nb-dark-320");
+  await small.context.close();
   await f.context.close();
-  ok("the asset picker shows the assets as thumbnails with Upload");
+  ok("the asset picker is the library with Upload, searches, and Use picture puts the chosen one in the field");
 
   // 6. Global search: Ctrl-K, a search in the shared draft, then a pasted path that opens the page published there.
   const top = (await asDev("GET", "sites/main/tree?depth=0&limit=20")).items;
@@ -8753,6 +8783,9 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
     await check(b.page, b.errors, label);
     // The same field in the drawer, and the asset's own page.
     await b.page.goto(`${host}/admin/entries/${image}?locale=en&mode=edit`);
+    await b.page.getByRole("slider").first().waitFor({ timeout: 15_000 });
+    await noSidewaysScroll(b.page, `the image on the stage at ${width} px (${lang})`);
+    await openDrawer(b.page);
     await b.page.getByTestId("blob-editor").locator(".blob-facts, [data-testid=blob-facts]").first().waitFor({ timeout: 15_000 });
     await noSidewaysScroll(b.page, `the image's own page at ${width} px (${lang})`);
     await inside(b.page, `the image's own page at ${width} px (${lang})`);
@@ -9109,6 +9142,7 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
     { lang: "en", theme: "light", device: "phone" },
     { lang: "nb", theme: "dark", device: "phone" },
     { lang: "nb", theme: "light", viewport: { width: 320, height: 720 }, label: "nb-light-320" },
+    { lang: "en", theme: "light", viewport: { width: 1024, height: 768 }, label: "en-light-1024" },
   ]) {
     const label = v.label ?? `${v.lang}-${v.theme}-${v.device}`;
     const b = await open(v);
@@ -9132,6 +9166,7 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
       await noSidewaysScroll(b.page, `Redirects, the filters (${label})`);
       await check(b.page, b.errors, `Redirects, the filters (${label})`, { strict: true });
       await shoot(b.page, `filters-${label}`);
+      await tabsInSight(b.page, `Redirects, the filters (${label})`);
       await b.page.getByTestId("redirect-search").press("Enter");
       await b.page.getByTestId("list-panel").waitFor({ state: "hidden", timeout: 5_000 });
       await b.page.getByTestId("address-trace").waitFor({ timeout: 5_000 });
@@ -9140,6 +9175,28 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
   }
   ok(`Redirects is axe and CSP clean in English and Norwegian, light and dark, from 320 px up; ${written.length} screenshots in ${out}`);
   return written;
+}
+
+/** Tab, from a list's search to Show the list and back: what has the focus is never behind that button, which stays at the panel's foot (WCAG 2.4.11). */
+async function tabsInSight(page, what) {
+  await page.locator(".panel-search input").focus();
+  for (const key of ["Tab", "Shift+Tab"]) {
+    let steps = 0;
+    for (; steps < 40; steps++) {
+      const at = await page.evaluate(() => {
+        const el = document.activeElement;
+        const foot = document.querySelector(".list-panel-done");
+        if (foot.contains(el)) return { foot: true };
+        if (el.matches(".panel-search input")) return { search: true };
+        const box = (el.closest("label") ?? el).getBoundingClientRect();
+        return { name: (el.closest("label") ?? el).textContent.trim(), over: Math.round(box.bottom - foot.getBoundingClientRect().top) };
+      });
+      if (at.over > 0) fail(`${what}: ${key} put the focus on ${at.name}, ${at.over} px of it behind Show the list`);
+      if (key === "Tab" ? at.foot : at.search && steps > 0) break;
+      await page.keyboard.press(key);
+    }
+    if (steps < 2 || steps === 40) fail(`${what}: ${key} took ${steps} steps between the search and Show the list`);
+  }
 }
 
 /**
@@ -10965,16 +11022,27 @@ export async function phoneFlow({ browser, host, storageState, out, dev, passkey
   await openField(site.locator("figure.lead-image"), "Lead image");
   await surface.getByRole("button", { name: /^(Change|Choose|Replace)/ }).first().tap();
   const picker = page.getByTestId("entry-picker");
-  await picker.getByTestId("picker-grid").waitFor({ timeout: 15_000 });
-  await picker.locator('input[type="search"], [role="searchbox"]').first().tap();
+  await picker.getByTestId("asset-grid").waitFor({ timeout: 15_000 });
+  // Back closes the picker, and the field, the page and its address stay.
+  const address = page.url();
+  await page.evaluate(() => history.back());
+  await picker.waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail("Back didn't close the picker"));
+  await until("Back in the picker left the page", () => page.url() === address, 20);
+  await surface.getByRole("button", { name: /^(Change|Choose|Replace)/ }).first().tap();
+  await picker.getByTestId("asset-grid").waitFor({ timeout: 15_000 });
+  await picker.getByTestId("list-filters").tap();
+  await picker.getByTestId("asset-search").tap();
   await keyboard(page, KEYS);
-  await picker.locator('input[type="search"], [role="searchbox"]').first().fill(`evening ${tag}`);
-  const choice = picker.getByTestId("picker-grid").getByRole("button", { name: new RegExp(`evening ${tag}`) }).first();
+  await picker.getByTestId("asset-search").fill(`evening ${tag}`);
+  await picker.getByTestId("asset-search").press("Enter");
+  const choice = picker.getByTestId("asset-grid").getByRole("button", { name: new RegExp(`evening ${tag}`) }).first();
   await choice.waitFor({ timeout: 15_000 }).catch(() => fail("the picker on a phone didn't find the picture"));
   await until("the picker isn't over the keyboard", () => picker.evaluate((el) => el.getBoundingClientRect().bottom <= visualViewport.height + 1), 20);
   await thumbs(page, "the picture's picker");
   await shoot(page, "picture-keyboard-en-light");
   await choice.tap();
+  await seen(page, picker.getByTestId("picker-use"), "Use picture over the keyboard");
+  await picker.getByTestId("picker-use").tap();
   await keyboard(page, 0);
   await until("the picture chosen on the phone was never saved", async () => (await read()).fields.hero?.id === evening);
   await page.getByTestId("field-surface-done").tap();
@@ -11159,10 +11227,13 @@ export async function phoneFlow({ browser, host, storageState, out, dev, passkey
   await page.getByTestId("panel").getByRole("link", { name: "Media" }).tap();
   await page.waitForURL(/\/admin\/assets/, { timeout: 15_000 });
   await panelGone(page, "Media was picked");
-  const search = page.getByTestId("asset-search").or(page.locator('.asset-library input[type="search"]')).first();
+  await page.getByTestId("list-filters").tap();
+  const search = page.getByTestId("asset-search");
   await search.tap();
   await keyboard(page, KEYS);
   await search.fill(`morning ${tag}`);
+  await search.press("Enter");
+  await panelGone(page, "Enter in the library's search");
   const card = page.getByTestId("asset-card").filter({ hasText: `morning ${tag}` }).first();
   await card.waitFor({ timeout: 15_000 });
   await keyboard(page, 0);

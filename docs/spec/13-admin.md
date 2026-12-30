@@ -662,21 +662,20 @@ deleted one the tree would hide.
 
 ### Lists
 
-A type's entries and one long level of the tree (`/admin/content?under=<page>`) are the same list on the stage (`entries.find`): the title, the status in each language, who
-edited last and when, and who has the entry open.
+A type's entries and one long level of the tree (`/admin/content?under=<page>`) are the same list on the stage (`entries.find`).
 
 - **The filters are in the panel**, under Find in the place of the site's pages, which are one press away. They are a search in titles, status, language, who edited and the sort,
-  with deleted for a type and the type for a level. They are in the address, so Back, a reload and a link keep them.
-- **The main action**, New, is in the bar.
-- **Below 1180 px the list comes first**, with **Filters** over it and the number that are set. The panel then has **Show the list**.
-- **A level's order** is the tree's. **Change the order** shows it as a tree to move pages in.
+  with deleted for a type and the type for a level. They are in the address, so Back, a reload and a link keep them. How many are set is said right under the list's name, with **Clear filters**.
+- **Where nothing matches**, the filters can be cleared, and the words searched for with Find.
+- **Below 1180 px the list comes first**, with **Search and filter** over it and the number that are set. The panel then has **Show the list**.
+- **A level's order** is the tree's. **Change the order** shows it as a tree to move pages in, and the way back keeps the filters.
 - **The title order follows the language's alphabet**, as `entries.find` does ([06](06-api.md#finding-entries)).
 - **Singletons and menus** open their entry directly (`entries.singleton`). A singleton not made yet is made when it is opened, by a person who may.
 
 ### Redirects
 
 The list of a type with `redirects` shows a site's redirects from `redirects.list` ([06](06-api.md#redirects)): those people made and, read-only, those that moved pages
-left. What an address does, what may be made and what may be published are the core's answers. The view has no rule about redirects.
+left. What an address does, what may be made and what may be published are the core's answers.
 
 - **The search and filters are in the panel**, as in every [list](#lists). The search filters by address and target. What reads as an address is also looked up with `redirects.check`: how it ends, under the box, and each step on the way over the list. Two redirects
   or more on the way to a page get a hint that the first could lead straight there. Where nothing answers, **Create redirect** opens the form with the address filled in,
@@ -688,19 +687,18 @@ left. What an address does, what may be made and what may be published are the c
 
 ## Assets
 
-The library is **Media** under Also on the site (`/admin/assets`).
+The library is **Media** (Filer) wherever a person reads its name, at `/admin/assets`.
 
-- **The library** is a grid or a list of asset entries, newest edit first. It is filtered by type, kind of file, status, who edited and deleted, and searched by title, which is an
-  image's alt text. The filters are in the address. Thumbnails come through the Authoring API (`uploads.file`), for published and unpublished files alike.
+- **The library** is a grid or a list of asset entries on the stage, newest edit first. Its search and filters are in the panel and the address, as in every [list](#lists). Unpublished files have thumbnails too (`uploads.file`).
 - **Upload** by choosing files or dropping them in, several at once (`uploads.create`, then an asset entry for each file where the tab's edits go). The type is the first whose
-  `assetKind` matches the file. The admin decides nothing about what is allowed: a refusal shows on its file with the core's reason, and the rest go on. An upload can be
-  cancelled, and then no asset is made. Leaving while files upload asks first.
+  `assetKind` matches the file. A refusal shows on its file with the core's reason; the rest go on. An upload can be
+  cancelled, and then no asset is made. Leaving meanwhile asks first.
 - **An asset type with `[AllowedIn]` needs a site**, by the rule for [new entries](#the-admin-follows-the-chosen-site). The library asks once for all the files that could go to the same sites.
-  In a field, the question belongs to the value the field had when it asked. If the value changes meanwhile, whoever changed it, the waiting file is dropped, so an answer never replaces what the
-  person didn't see.
-- **An asset is edited** in its entry form, with the file shown large and a **focal point picker** for an image, by pointer or keys.
+  In a field, the waiting file is dropped if the field's value changes meanwhile, so an answer never replaces what the person didn't see.
+- **An asset opens** with its file large on the stage, an image with its **focal point picker**, by pointer or keys. Its fields are in the drawer, open beside the file; on a phone the file comes first.
 - **Where used** lists the entries that use it (`entries.whereUsed`), in the form's layer.
-- **The picker** in a field shows thumbnails, and takes an upload. The picture's `alt` is written beside it there, with how many places it goes to,
+- **The picker** in a field is the library over the editor, which stays as it was. A press chooses an asset, and **Use picture** in its bar, a double press or Enter puts it in the field. A single file uploaded there is
+  used at once, unless another is chosen. Nothing is written after Cancel, Escape or Back, which close it. The picture's `alt` is written beside it there, with how many places it goes to,
   and is part of the form's saving. A use's own text field comes first.
 - **An asset without a title goes by its file's name** everywhere.
 
@@ -836,17 +834,15 @@ login.example.com"; built-in roles by their names in the UI language), how they 
   identity provider shows checked and read-only (a disabled checkbox), with where it comes from as its accessible
   description. Saving sends only the roles stored here; an assigned role that is also held otherwise stays as it is.
 - **Recovery link…** (active users): `users.recover`, by email or as a link to share (below).
-- **Send the invitation again…**: `users.invite` with the email, with an idempotency key; or a link to share instead.
+- **Send the invitation again…**: `users.invite` with the email, or a link to share instead.
 - **Revoke the invitation…**: `users.revokeInvitation`.
 - **Disable…**: its dry run counts the sessions, tokens and app connections it would end (only the counts that aren't
   zero are named), and the real call carries the dry run's token.
-- **Enable…**.
 - **Delete…**: its dry run, then a danger confirmation that says what goes and that the history keeps an anonymous id.
   It carries the dry run's token.
 
 **Invite…** asks for an email, an optional name, how the invitation reaches them (by email, the default, or a link to
-share), the language (the shipped UI languages; it becomes the person's preference) and roles. Roles are offered only with `roles.manage`; the core checks each one. It sends an
-idempotency key. Every refusal comes from the core and shows as it comes,
+share), the language (the shipped UI languages; it becomes the person's preference) and roles. Roles are offered only with `roles.manage`; the core checks each one. Every refusal comes from the core and shows as it comes,
 for example `ownUser` ("You can't do that to yourself") when an administrator removes their own roles.manage. The
 admin says what `ownUser` and `lastRoleManager` mean in its own words (en and nb, keyed by the reason), and
 the core's English stays the API's. How someone signs in and where a provider's role comes from name the provider by
@@ -879,7 +875,7 @@ assigned one with Remove, those held through configuration or a provider without
 then a site or every site, a page whose subtree it covers, content types, languages and own entries; every limit
 optional, at least one set). **Invite…** has the same form. Saving sends `roles` and `grants`; the core decides what may
 be given, and a grant wider than the caller's own comes back as its refusal in the dialog. The page to limit
-to is chosen from the first three levels of the site's tree (200 pages), not a search over the whole tree; a deeper
+to is chosen from the first three levels of the site's tree, and a deeper
 page is limited through the API or the CLI.
 
 ## Settings

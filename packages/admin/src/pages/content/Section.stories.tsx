@@ -40,6 +40,9 @@ export const Searched: Story = { args: { search: { q: "120", sort: "title" } } }
 /** Its pages with edits, wherever in the section they are. */
 export const Edited: Story = { args: { search: { status: "changed" } } };
 
+/** Nothing has the words: cleared or found everywhere from here. */
+export const NothingMatches: Story = { args: { search: { q: "greenhouse", mine: true } } };
+
 export const InAChangeset: Story = { args: { under: "News" }, parameters: { workingIn: changesets.april } };
 
 export const Empty: Story = { args: { under: "Music" } };
