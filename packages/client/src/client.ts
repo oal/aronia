@@ -856,8 +856,8 @@ interface KeptSite {
   good: { value: unknown; at: number; read: number } | null;
   /** Stops new callers joining the in-flight read this kept answer came from, once a caller gives up on it. */
   leave?: () => void;
-  /** Forgot by `forgetReads`: a late answer is returned to its own callers but never kept again. */
-  forgotten: boolean;
+  /** The number of the read this entry was made for. */
+  read: number;
 }
 
 /** Numbers the reads of kept answers in the order they start, so a late answer never replaces a newer one. */
@@ -872,6 +872,11 @@ interface Forgettable {
 interface ClientReads {
   inFlight: Map<string, Promise<Fetched>>;
   sitesKept: Map<string, KeptSite>;
+  /**
+   * The last read of a kept answer that had started at the latest `forgetReads`: it and those before it never count as
+   * fresh. Kept here rather than on the entries, since a read goes on after its entry has left `sitesKept`.
+   */
+  forgottenAt: number;
   /** Held here so the registered object stays alive as long as the client does. */
   readonly forget: Forgettable;
 }
@@ -901,18 +906,15 @@ function readsRegistry(): ReadsRegistry | null {
 }
 
 /** Makes a client's reads under way stale without losing its last good site answers. */
-function forgetMaps(inFlight: Map<string, Promise<Fetched>>, sitesKept: Map<string, KeptSite>): void {
-  inFlight.clear();
-  for (const kept of sitesKept.values()) {
-    kept.forgotten = true;
-    kept.expires = -1;
-  }
+function forgetClient(reads: ClientReads): void {
+  reads.inFlight.clear();
+  reads.forgottenAt = siteReads;
+  for (const kept of reads.sitesKept.values()) kept.expires = -1;
 }
 
 function createReads(): ClientReads {
-  const inFlight = new Map<string, Promise<Fetched>>();
-  const sitesKept = new Map<string, KeptSite>();
-  return { inFlight, sitesKept, forget: { forget: () => forgetMaps(inFlight, sitesKept) } };
+  const reads: ClientReads = { inFlight: new Map(), sitesKept: new Map(), forgottenAt: 0, forget: { forget: () => forgetClient(reads) } };
+  return reads;
 }
 
 function registerReads(forget: Forgettable): void {
@@ -1185,7 +1187,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
    */
   const giveUpOn = <V>(key: string, entry: KeptSite): (() => { value: V } | null) => () => {
     const good = goodOf<V>(entry);
-    if (sitesKept.get(key) === entry && !entry.forgotten) {
+    if (sitesKept.get(key) === entry && entry.read > reads.forgottenAt) {
       if (good !== null) {
         entry.expires = Date.now() + SITE_CACHE_MS;
         entry.value = Promise.resolve(good.value);
@@ -1272,18 +1274,23 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
         throw late();
       }
       const read = ++siteReads;
-      const entry: KeptSite = { expires: now + SITE_CACHE_MS, value: Promise.resolve(), good, forgotten: false };
+      const entry: KeptSite = { expires: now + SITE_CACHE_MS, value: Promise.resolve(), good, read };
       // The answer is kept for every visitor: its own request is not limited by this caller's deadline.
       const sharedDeadline = config.deadlineMs === null ? null : Date.now() + config.deadlineMs;
       const value = send_(query, options, sharedDeadline, url, (leave) => {
         entry.leave = leave;
       }).then(
         (answer) => {
-          const current = sitesKept.get(key) ?? entry;
-          if (entry.forgotten) {
+          const kept = sitesKept.get(key);
+          const current = kept ?? entry;
+          if (read <= reads.forgottenAt) {
             // A read from before a purge answers its own callers and stays an expired fallback: it never counts as
             // fresh, and never replaces a newer good answer.
             if (current.good === null || current.good.read <= read) current.good = { value: answer, at: Date.now(), read };
+            if (kept === undefined) {
+              entry.expires = -1;
+              keepSite(key, entry);
+            }
             return answer;
           }
           // A late answer fills the entry unless a newer read has answered: one that is still waiting is no answer.
@@ -1299,7 +1306,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
           // A blip: the last answer stands (the entry stays, so the host is asked again a minute later, not per request).
           const last = goodOf<T>(entry);
           if (last !== null && passing(error)) return last.value;
-          if (!entry.forgotten && sitesKept.get(key) === entry) sitesKept.delete(key);
+          if (read > reads.forgottenAt && sitesKept.get(key) === entry) sitesKept.delete(key);
           throw error;
         },
       );

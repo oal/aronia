@@ -355,7 +355,6 @@ function controlledApi() {
   };
 }
 
-/** Pages cached with a client that reads through the controlled API. `publish` does what an adapter's revalidate does. */
 const siteAnswer = (origin: string) => ({
   id: "main",
   locales: ["en"],
@@ -377,6 +376,7 @@ const originOf = (value: unknown): string | undefined => {
   return result.items?.[0]?.origin ?? result.origin;
 };
 
+/** Pages cached with a client that reads through the controlled API. `publish` does what an adapter's revalidate does. */
 function cachedPages(api: ReturnType<typeof controlledApi>, cache: TagCache) {
   const cms = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: api.fetch });
   return {
@@ -721,6 +721,45 @@ describe("a publish while a read is under way", () => {
     release();
     await settle();
     expect(originOf(await read())).toBe("https://v3.example.com");
+  });
+
+  it.each([
+    ["site", false],
+    ["sites", false],
+    ["site", true],
+    ["sites", true],
+  ] as const)("doesn't count a %s() read from before forgetReads as fresh after its only caller gave up (a newer read fails first: %s)", async (kind, newerFails) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const answer = (origin: string) => (kind === "site" ? siteAnswer(origin) : { items: [siteAnswer(origin)], meta: { cacheTags: [] } });
+    let requests = 0;
+    let release!: () => void;
+    let started!: () => void;
+    const firstStarted = new Promise<void>((resolve) => (started = resolve));
+    const firstGate = new Promise<void>((resolve) => (release = resolve));
+    const fetchImpl = (async () => {
+      const n = ++requests;
+      if (n === 1) {
+        started();
+        await firstGate;
+        return answerJson(answer("https://v1.example.com"));
+      }
+      return newerFails ? answerJson(unavailable, 503) : answerJson(answer("https://v2.example.com"));
+    }) as typeof fetch;
+    const cms = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: fetchImpl, retries: 0 });
+    const read = (client = cms) => (kind === "site" ? client.site() : client.sites());
+    const first = read(cms.withDeadline(Date.now() + 50) as typeof cms);
+    const gaveUp = expect(first).rejects.toThrow();
+    await firstStarted;
+    await vi.advanceTimersByTimeAsync(50);
+    await gaveUp;
+    cms.forgetReads();
+    if (newerFails) await expect(read()).rejects.toThrow();
+    const before = requests;
+    release();
+    await settle();
+    // The next caller asks the host. Only when that fails does the old answer stand in.
+    expect(originOf(await read())).toBe(newerFails ? "https://v1.example.com" : "https://v2.example.com");
+    expect(requests).toBe(before + 1);
   });
 
   it("uses an expired kept sites() answer as site()'s last good answer", async () => {
