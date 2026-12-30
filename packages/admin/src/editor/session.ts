@@ -181,8 +181,8 @@ export interface SessionOptions {
   opened?: boolean;
   /** Item keys and idempotency keys (tests make them predictable). */
   newKey?: () => string;
-  /** A write also changed these other languages (a matched list's items); the page reads them again. */
-  onOtherLocales?: (locales: readonly string[]) => void;
+  /** A write finished, after the session has its new revision; the keys are the other languages it changed. */
+  onWritten?: (otherLocales: readonly string[]) => void;
 }
 
 function fieldsOf(value: JsonValue | undefined): JsonObject {
@@ -219,6 +219,14 @@ interface Words {
 }
 
 const wordsKey = ({ path, value }: Pick<Words, "path" | "value">) => JSON.stringify([path, value]);
+
+/** The other languages a write's result changed, from `otherLocales`. */
+function otherLocalesOf(result: unknown): string[] {
+  if (typeof result !== "object" || result === null) return [];
+  const list = (result as { otherLocales?: unknown }).otherLocales;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((item) => (typeof item === "object" && item !== null && typeof (item as { locale?: unknown }).locale === "string" ? [(item as { locale: string }).locale] : []));
+}
 
 export class EditorSession {
   readonly buffer: EditBuffer;
@@ -290,7 +298,7 @@ export class EditorSession {
   readonly me: string | null;
   readonly lostNote: string | undefined;
   readonly takenNote: string | undefined;
-  private readonly onOtherLocales: SessionOptions["onOtherLocales"];
+  private readonly onWritten: SessionOptions["onWritten"];
   /** Texts a matched-list item held in other languages when it was removed, by the item's path: what Undo must tell about. */
   private readonly removedTexts = new Map<string, readonly string[]>();
   /** Languages whose texts Undo puts back empty in the draft, said once its write is saved. */
@@ -327,7 +335,7 @@ export class EditorSession {
     this.me = options.me ?? null;
     this.lostNote = options.lostNote;
     this.takenNote = options.takenNote;
-    this.onOtherLocales = options.onOtherLocales;
+    this.onWritten = options.onWritten;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -1036,6 +1044,8 @@ export class EditorSession {
   private async run(byItself = false): Promise<void> {
     let theirs = false;
     let last = false;
+    let wrote = false;
+    const carried = new Set<string>();
     for (let rounds = 0; rounds < 8; rounds++) {
       // (Only autosave waits for whoever took over: leaving a field or the page always sends.)
       if (byItself && !this.takenOver && !this.leaving && Date.now() < this.yieldsUntil) break;
@@ -1118,7 +1128,8 @@ export class EditorSession {
       try {
         const result = await this.write(batch);
         this.taken = changeset;
-        if ((result.otherLocales ?? []).length > 0) this.onOtherLocales?.((result.otherLocales ?? []).map((o) => o.locale));
+        wrote = true;
+        for (const other of otherLocalesOf(result)) carried.add(other);
         if (this.undoLostPending !== null) {
           this.undoLostIn = this.undoLostPending;
           this.undoLostPending = null;
@@ -1185,6 +1196,7 @@ export class EditorSession {
     if (this.buffer.pending.length > 0 && !this.disposed) this.schedule();
     if (this.takenOver) this.keepSoon();
     this.changed();
+    if (wrote) this.onWritten?.([...carried]);
   }
 
   /**
@@ -1495,8 +1507,11 @@ export class EditorSession {
       release = resolve;
     });
     this.running = gate;
+    let written = false;
+    let result: T | undefined;
     try {
-      const result = await write(this.buffer.revision);
+      result = await write(this.buffer.revision);
+      written = true;
       try {
         const now = await this.readHere();
         if (now !== null) this.refreshed(now);
@@ -1509,6 +1524,7 @@ export class EditorSession {
       release();
       if (this.buffer.pending.length > 0 && !this.disposed) this.schedule();
       this.changed();
+      if (written) this.onWritten?.(otherLocalesOf(result));
     }
   }
 

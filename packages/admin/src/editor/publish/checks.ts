@@ -215,13 +215,15 @@ class Asker {
   }
 
   /** A language's own dry run: ready unless the core refuses it for its content or rights. Approval is the publish flow's to ask. */
-  #checkLanguage(entry: string, locale: string): Promise<LanguageCheck> {
-    const key = `${entry}|${locale}`;
+  #checkLanguage(entry: string, locale: string, withEntries: readonly string[]): Promise<LanguageCheck> {
+    const key = `${entry}|${withEntries.join(",")}|${locale}`;
     const known = this.#languageChecks.get(key);
     if (known !== undefined) return known;
     const check = (async (): Promise<LanguageCheck> => {
       try {
-        await captureDryRun((options) => this.#api.call("entries.publish", { entry, locales: [locale] }, options));
+        await captureDryRun((options) =>
+          this.#api.call("entries.publish", { entry, locales: [locale], ...(withEntries.length > 0 ? { with: [...withEntries] } : {}) }, options),
+        );
         return { ready: true, error: null };
       } catch (error) {
         if (mayPass(error) || !isAroniaError(error)) throw error;
@@ -242,10 +244,11 @@ class Asker {
       let languages: Map<string, LanguageCheck> | undefined;
       if (asked.languages !== undefined && asked.languages.length > 1) {
         const first = entries[0]!;
-        const checked = await fewAtATime(asked.languages, async (locale) => [locale, await this.#checkLanguage(first, locale)] as const);
+        const withEntries = entries.slice(1);
+        const checked = await fewAtATime(asked.languages, async (locale) => [locale, await this.#checkLanguage(first, locale, withEntries)] as const);
         languages = new Map(checked);
         const ready = asked.languages.filter((locale) => languages!.get(locale)?.ready === true);
-        const chosen = (asked.locales === undefined ? ready : asked.locales.filter((locale) => languages!.get(locale)?.ready === true));
+        const chosen = asked.locales === undefined ? ready : asked.locales.filter((locale) => languages!.get(locale)?.ready === true);
         input = { ...input, locales: [...chosen] };
       }
       const kept = languages === undefined ? {} : { languages };

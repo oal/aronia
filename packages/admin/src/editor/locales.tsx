@@ -2,9 +2,9 @@
 // status of each variant the entry has in the form's layer; a missing one offers Add locale (entries.addLocale, empty
 // or copied from another locale's values), after which the form opens in it. Which locales a site has, and whether a
 // variant may be added, are the host's answers; this only shows them.
-import { useQuery } from "@tanstack/react-query";
+import { useQueries } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button as AriaButton, Dialog, Heading, Label, Menu, MenuItem, MenuSection, MenuTrigger, Modal, ModalOverlay, Popover, Radio, RadioGroup, Separator, Text, Header } from "react-aria-components";
 import { useApp, useSite } from "../app.js";
 import { useLayerFor } from "../components/WorkingIn.js";
@@ -12,12 +12,22 @@ import { Icon } from "../components/icons.js";
 import { ProblemNotice } from "../components/Problem.js";
 import { Badge, Button, EntryStatusBadge } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
+import { isObject, type JsonObject } from "../model/diff.js";
+import { EMPTY_OTHER_VALUES } from "../model/matched.js";
 import type { EditorSession, EditorTarget, Sys } from "./session.js";
 
 export interface LocaleStatus {
   locale: string;
   /** The variant's status in the form's layer; null when the entry has no variant there, `unknown` when it can't be read. */
   status: string | null;
+}
+
+/** The languages the entry has besides the one open, what they hold, and each locale's status for the switcher. */
+export interface LocaleState {
+  statuses: LocaleStatus[];
+  values: ReadonlyMap<string, JsonObject>;
+  /** The existing languages other than the open one, in the site's order. */
+  others: readonly string[];
 }
 
 /** The locales the entry's site has (the entry's own first when it has no site), in the site's order. */
@@ -31,30 +41,47 @@ export function useSiteLocales(sys: Sys): { locales: string[]; defaultLocale: st
   return { locales: all, defaultLocale: sites[0]?.defaultLocale ?? null };
 }
 
-/** Each variant's status in the form's layer (one read per locale, again after every write). */
-export function useLocaleStatuses(target: EditorTarget, sys: Sys, locales: readonly string[]): LocaleStatus[] {
+/**
+ * Each variant's status in the form's layer, and the full entries of the other languages in the site's order: one
+ * read per other language, shared by the statuses, the matched-list hints and the question before a removal. The
+ * session's write tells the page to read them again once, after it has the new revision.
+ */
+export function useLocaleStatuses(target: EditorTarget, sys: Sys, locales: readonly string[]): LocaleState {
   const { api } = useApp();
   const existing = sys.locales ?? [];
-  const statuses = useQuery({
-    queryKey: ["editor-statuses", target.entry, target.changeset, existing.join(","), sys.revision],
-    enabled: existing.length > 1,
-    queryFn: () =>
-      Promise.all(
-        existing.map((locale) =>
-          locale === target.locale
-            ? Promise.resolve({ locale, status: sys.status as string | null })
-            : api
-                .call("entries.get", { entry: target.entry, locale, changeset: target.changeset })
-                .then((e) => ({ locale, status: e.sys.status as string | null }))
-                .catch(() => ({ locale, status: "unknown" })),
-        ),
-      ),
+  const localesKey = locales.join(",");
+  const existingKey = existing.join(",");
+  const others = useMemo(
+    () => locales.filter((locale) => locale !== target.locale && existing.includes(locale)),
+    [localesKey, existingKey, target.locale],
+  );
+  const reads = useQueries({
+    queries:
+      existing.length > 1
+        ? others.map((locale) => ({
+            queryKey: ["editor-locale", target.entry, locale, target.changeset],
+            queryFn: () => api.call("entries.get", { entry: target.entry, locale, changeset: target.changeset }),
+          }))
+        : [],
   });
-  return locales.map((locale) => {
+  const updated = reads.map((read) => read.dataUpdatedAt).join(",");
+  const values = useMemo((): ReadonlyMap<string, JsonObject> => {
+    if (others.length === 0) return EMPTY_OTHER_VALUES;
+    const out = new Map<string, JsonObject>();
+    others.forEach((locale, i) => {
+      const fields = reads[i]?.data?.fields;
+      if (isObject(fields)) out.set(locale, fields);
+    });
+    return out;
+    // The reads' values change with these languages and their update times.
+  }, [others.join(","), updated]); // eslint-disable-line react-hooks/exhaustive-deps
+  const statuses = locales.map((locale): LocaleStatus => {
     if (!existing.includes(locale)) return { locale, status: null };
     if (locale === target.locale) return { locale, status: sys.status };
-    return { locale, status: statuses.data?.find((s) => s.locale === locale)?.status ?? "unknown" };
+    const at = others.indexOf(locale);
+    return { locale, status: at < 0 ? "unknown" : (reads[at]?.data?.sys.status ?? "unknown") };
   });
+  return { statuses, values, others };
 }
 
 export interface LocaleSwitcherProps {

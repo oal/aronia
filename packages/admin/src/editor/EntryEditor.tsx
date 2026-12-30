@@ -4,7 +4,7 @@
 // action in the bar (EditorBar.tsx). The page reads the model and the entry; the editor holds the session (autosave as
 // patches, leases, conflicts), decides what has the stage in each mode, and wires the page's regions, the problems and the
 // links to fields. This page holds no rule.
-import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -22,7 +22,7 @@ import { isObject, topField, type JsonObject } from "../model/diff.js";
 import type { DrawerTab } from "../model/drawer.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { fieldLabel, readForm, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
-import { hasMatchedList, missingLocalesOf } from "../model/matched.js";
+import { EMPTY_OTHER_VALUES, hasMatchedList, missingLocalesOf } from "../model/matched.js";
 import { describeProblem, errorText, releaseLeaseOnExit, type PreviewPlace } from "../api.js";
 import { getAt, isWithin, pathOf, same } from "../model/patch.js";
 import { titleOf } from "../model/title.js";
@@ -439,7 +439,6 @@ interface ShownEntry {
 }
 
 const NO_FIELDS: readonly string[] = [];
-const EMPTY_OTHER_VALUES: ReadonlyMap<string, JsonObject> = new Map();
 const EMPTY_MISSING_LOCALES: ReadonlyMap<string, number> = new Map();
 
 /** How long a field to decide waits for the page to say whether it can show it. */
@@ -526,6 +525,7 @@ function Editor({
   const readChangeset = useReadChangeset();
   const frame = useEditorFrame();
   const { channel, announce, setChrome, drawer, away } = frame;
+  const sessionRef = useRef<EditorSession | null>(null);
   const [session] = useState(
     () =>
       new EditorSession(api, target, initial, {
@@ -535,15 +535,14 @@ function Editor({
         me: auth.info?.user.id ?? null,
         lostNote: t("conflict.lostNote"),
         takenNote: t("lease.words.note"),
-        onOtherLocales: (locales) => {
-          for (const locale of locales) {
-            void queries.invalidateQueries({ queryKey: ["editor-locale", target.entry, locale, target.changeset] });
-          }
-          void queries.invalidateQueries({ queryKey: ["editor-missing", target.entry] });
-          announceLanguagesChanged({ entry: target.entry, changeset: target.changeset, locales });
+        onWritten: (locales) => {
+          const at = sessionRef.current?.target ?? target;
+          void queries.invalidateQueries({ queryKey: ["editor-locale", at.entry] });
+          if (locales.length > 0) announceLanguagesChanged({ entry: at.entry, changeset: at.changeset, locales });
         },
       }),
   );
+  sessionRef.current = session;
   const [saving] = useState(() => new FormSaving(api, { session, model, type }));
   useSyncExternalStore(saving.subscribe, saving.getVersion, saving.getVersion);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
@@ -720,29 +719,9 @@ function Editor({
 
   // Locales: the site's, each variant's status in this layer; the one the person came from (translation mode's default).
   const { locales: siteLocales, defaultLocale } = useSiteLocales(sys);
-  const statuses = useLocaleStatuses(target, sys, type.localized ? siteLocales : []);
+  const { statuses, values: otherValues, others: otherLocaleCodes } = useLocaleStatuses(target, sys, type.localized ? siteLocales : []);
   const existing = type.localized ? (sys.locales ?? []) : [];
   const matched = hasMatchedList(type);
-  const otherLocaleKey = matched && type.localized && target.locale !== null ? siteLocales.filter((l) => l !== target.locale && existing.includes(l)).join(",") : "";
-  const otherLocaleCodes = useMemo(() => (otherLocaleKey.length === 0 ? [] : otherLocaleKey.split(",")), [otherLocaleKey]);
-  const otherQueries = useQueries({
-    queries: otherLocaleCodes.map((locale) => ({
-      queryKey: ["editor-locale", target.entry, locale, target.changeset],
-      queryFn: () => api.call("entries.get", { entry: target.entry, locale, changeset: target.changeset }),
-      staleTime: 0,
-    })),
-  });
-  const otherUpdated = otherQueries.map((q) => q.dataUpdatedAt).join(",");
-  const otherValues = useMemo((): ReadonlyMap<string, JsonObject> => {
-    if (otherLocaleCodes.length === 0) return EMPTY_OTHER_VALUES;
-    const out = new Map<string, JsonObject>();
-    otherLocaleCodes.forEach((locale, i) => {
-      const fields = otherQueries[i]?.data?.fields;
-      if (isObject(fields)) out.set(locale, fields);
-    });
-    return out;
-    // The queries' values change only with these languages and their update times.
-  }, [otherLocaleKey, otherUpdated]); // eslint-disable-line react-hooks/exhaustive-deps
   const readOtherValues = useCallback(async (): Promise<ReadonlyMap<string, JsonObject>> => {
     if (otherLocaleCodes.length === 0) return EMPTY_OTHER_VALUES;
     const answers = await Promise.all(
@@ -758,10 +737,18 @@ function Editor({
       }),
     );
     return new Map(answers.filter((a): a is readonly [string, JsonObject] => a !== null));
-  }, [api, queries, target.entry, target.changeset, otherLocaleKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [api, queries, target.entry, target.changeset, otherLocaleCodes.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const validates = matched && type.localized && existing.length > 1;
+  const [validationRevision, setValidationRevision] = useState<number | null>(null);
+  // Wait until typing has paused and the save settled before asking the core to validate the entry.
+  useEffect(() => {
+    if (!validates || session.state !== "saved" || session.dirty) return;
+    const timer = setTimeout(() => setValidationRevision(sys.revision), 800);
+    return () => clearTimeout(timer);
+  }, [validates, session, session.state, session.dirty, sys.revision]);
   const missingQuery = useQuery({
-    queryKey: ["editor-missing", target.entry, target.changeset, sys.revision],
-    enabled: matched && type.localized && existing.length > 1,
+    queryKey: ["editor-missing", target.entry, target.changeset, validationRevision],
+    enabled: validates && validationRevision !== null,
     queryFn: async (): Promise<ReadonlyMap<string, number>> => {
       const errorsOf = (
         items: readonly { entry: string | null; problem: { errors?: readonly { code: string; locale?: string | null; entry?: string | null }[] | null } }[],
@@ -786,13 +773,12 @@ function Editor({
     () =>
       onLanguagesChanged((change) => {
         if (change.entry !== target.entry || (change.changeset ?? null) !== (target.changeset ?? null)) return;
-        for (const locale of change.locales) {
-          void queries.invalidateQueries({ queryKey: ["editor-locale", target.entry, locale, target.changeset] });
-        }
-        void queries.invalidateQueries({ queryKey: ["editor-missing", target.entry] });
+        void queries.invalidateQueries({ queryKey: ["editor-locale", target.entry] });
         if (target.locale !== null && change.locales.includes(target.locale)) {
           void session.reread();
           setPreviewReload((n) => n + 1);
+        } else {
+          void queries.invalidateQueries({ queryKey: ["editor-missing", target.entry] });
         }
       }),
     [queries, session, target.entry, target.locale, target.changeset],
@@ -1691,9 +1677,7 @@ function Editor({
             // At once: the dialog is gone before this form is drawn again.
             const pictures = saving.usedPictures.some((p) => released.entries.includes(p));
             if (pictures || released.entries.includes(target.entry)) saving.handOver();
-            for (const locale of existing) {
-              void queries.invalidateQueries({ queryKey: ["editor-locale", target.entry, locale, target.changeset] });
-            }
+            void queries.invalidateQueries({ queryKey: ["editor-locale", target.entry] });
             announceLanguagesChanged({ entry: target.entry, changeset: target.changeset, locales: existing });
             return onReleased(released, pictures);
           }}

@@ -102,29 +102,29 @@ export const OneObject = story({
   objects,
 });
 
-const input = (key: string, label: string, name: string) => ({ key, type: "input", sys: { ref: null }, fields: { label, name } });
+const input = (key: string, text: string, shortName: string) => ({ key, type: "checklistItem", sys: { ref: null }, fields: { text, shortName } });
 
 function matchedScratch(options: { missing?: boolean; limited?: boolean }): Scratch {
   return {
     localized: true,
-    fields: [{ key: "inputs", kind: "components", label: "Inputs", localized: true, matched: true, components: ["input"], default: [] }],
+    fields: [{ key: "items", kind: "components", label: "Items", localized: true, matched: true, components: ["checklistItem"], default: [] }],
     types: [
       {
-        key: "input",
+        key: "checklistItem",
         kind: "component",
-        name: "Input",
-        label: "Input",
+        name: "Item",
+        label: "Item",
         fields: [
-          { key: "label", kind: "text", label: "Label", required: true },
-          { key: "name", kind: "text", label: "Name", matchedInvariant: true, nullable: true },
+          { key: "text", kind: "text", label: "Text", required: true },
+          { key: "shortName", kind: "text", label: "Short name", matchedInvariant: true, nullable: true },
         ],
       },
     ],
     values: {
-      inputs: [input("a1", options.missing ? "" : "Your name", "name"), input("a2", "Your email", "email")],
+      items: [input("a1", options.missing ? "" : "Passport", "first"), input("a2", "Tickets", "second")],
     },
     otherLanguages: ["nb"],
-    otherValues: { nb: { inputs: [input("a1", "Ditt navn", "name"), input("a2", "Din e-post", "email")] } },
+    otherValues: { nb: { items: [input("a1", "Pass", "first"), input("a2", "Billetter", "second")] } },
     ...(options.limited ? { sys: { rights: { variant: ["content.write", "content.publish"], invariant: [] } } } : {}),
   };
 }
@@ -161,7 +161,7 @@ export const MatchedRemoveQuestion: Story = {
   parameters: { fakeHost: formHost(matchedScratch({})) },
   play: async () => {
     const body = within(document.body);
-    await userEvent.click(await body.findByRole("button", { name: /Remove Input: Your email/ }));
+    await userEvent.click(await body.findByRole("button", { name: /Remove Item: Tickets/ }));
     await expect(await body.findByRole("alertdialog")).toBeTruthy();
   },
 };

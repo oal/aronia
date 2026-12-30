@@ -236,15 +236,15 @@ function MatchedPublishPage() {
   const { lang } = useI18n();
   const model = useMemo(() => readForm(matchedManifest as Parameters<typeof readForm>[0], lang), [lang]);
   return (
-    <StoryRouter path={`/entries/${matchedIds.form}`}>
+    <StoryRouter path={`/entries/${matchedIds.checklist}`}>
       <PublishEntryDialog
         isOpen
         onOpenChange={() => undefined}
-        target={{ entry: matchedIds.form }}
+        target={{ entry: matchedIds.checklist }}
         site="main"
         model={model}
-        type={model.types.get("form")!}
-        title="Contact form"
+        type={model.types.get("checklist")!}
+        title="Packing list"
         locales={["en", "nb"]}
         onReleased={() => undefined}
       />

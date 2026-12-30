@@ -11,6 +11,10 @@ import { FieldSurface, type SurfaceControl } from "../src/editor/surface/FieldSu
 import { PreviewChannel } from "../src/editor/preview/link.js";
 import { formHost, ScratchForm, type Scratch } from "../testing/editorStory.js";
 import { fakeHost, servicesFor, testQueryClient } from "../testing/fakeHost.js";
+import { EditorSession } from "../src/editor/session.js";
+import { sessionOptions } from "../src/editor/useFormValue.js";
+import { readForm } from "../src/model/form.js";
+import { matchedHost, matchedIds, matchedManifest, matchedWorld } from "../testing/matchedFixtures.js";
 
 beforeEach(() => {
   (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width: 1200, height: 900 });
@@ -21,30 +25,30 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const input = (key: string, label: string, name: string) => ({ key, type: "input", sys: { ref: null }, fields: { label, name } });
+const input = (key: string, label: string, name: string) => ({ key, type: "checklistItem", sys: { ref: null }, fields: { text: label, shortName: name } });
 
 const scratch: Scratch = {
   localized: true,
-  fields: [{ key: "inputs", kind: "components", label: "Inputs", localized: true, matched: true, components: ["input"], default: [] }],
+  fields: [{ key: "items", kind: "components", label: "Items", localized: true, matched: true, components: ["checklistItem"], default: [] }],
   types: [
     {
-      key: "input",
+      key: "checklistItem",
       kind: "component",
-      name: "Input",
-      label: "Input",
+      name: "Item",
+      label: "Item",
       fields: [
-        { key: "label", kind: "text", label: "Label", required: true },
-        { key: "name", kind: "text", label: "Name", matchedInvariant: true, nullable: true },
+        { key: "text", kind: "text", label: "Text", required: true },
+        { key: "shortName", kind: "text", label: "Short name", matchedInvariant: true, nullable: true },
       ],
     },
   ],
-  values: { inputs: [input("a1", "Your name", "name"), input("a2", "Your email", "email")] },
+  values: { items: [input("a1", "Your name", "name"), input("a2", "Tickets", "email")] },
   otherLanguages: ["nb"],
-  otherValues: { nb: { inputs: [input("a1", "Ditt navn", "name"), input("a2", "Din e-post", "email")] } },
+  otherValues: { nb: { items: [input("a1", "Ditt navn", "name"), input("a2", "Din e-post", "email")] } },
 };
 
 function Page() {
-  const [path] = useState("inputs");
+  const [path] = useState("items");
   const [channel] = useState(() => new PreviewChannel("https://www.example.com"));
   const control = useRef<SurfaceControl>(null);
   return (
@@ -86,12 +90,12 @@ function open() {
 describe("Undo of a removed matched-list item", () => {
   it("asks before the removal, puts the item back, and says which language's text is now empty and in History, without a refused write", async () => {
     const fake = open();
-    const remove = await screen.findByRole("button", { name: /Remove Input: Your email/ });
+    const remove = await screen.findByRole("button", { name: /Remove Item: Tickets/ });
     fireEvent.click(remove);
     const question = await screen.findByRole("alertdialog");
     expect(question.textContent).toContain("Norwegian Bokmål");
     fireEvent.click(screen.getByRole("button", { name: "Remove from every language" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: /Remove Input: Your email/ })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Remove Item: Tickets/ })).toBeNull());
     await waitFor(() => expect(fake.calls.some((c) => c.method === "PATCH")).toBe(true));
     // Nothing is refused or waiting.
     expect(screen.queryByTestId("field-refused")).toBeNull();
@@ -99,12 +103,35 @@ describe("Undo of a removed matched-list item", () => {
     const undo = await screen.findByTestId<HTMLButtonElement>("field-surface-undo");
     await waitFor(() => expect(undo.disabled).toBe(false));
     fireEvent.click(undo);
-    await waitFor(() => expect(screen.getByDisplayValue("Your email")).toBeTruthy());
+    await waitFor(() => expect(screen.getByDisplayValue("Tickets")).toBeTruthy());
     const message = await screen.findByTestId("matched-undo-texts");
     expect(message.textContent).toBe("The item is back with empty text in Norwegian Bokmål. The text is in History and can be brought back.");
     expect(screen.queryByTestId("field-refused")).toBeNull();
     // The undo write inserted the item back, as an ordinary update.
     const patches = fake.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { ops?: { op: string; path: string }[] });
-    expect(patches.at(-1)?.ops).toContainEqual(expect.objectContaining({ op: "insert", path: "inputs" }));
+    expect(patches.at(-1)?.ops).toContainEqual(expect.objectContaining({ op: "insert", path: "items" }));
+  });
+});
+
+
+describe("a write outside the buffer", () => {
+  it("reports otherLocales after the session has its new revision, at the session's current target", async () => {
+    const world = matchedWorld();
+    const services = servicesFor(fakeHost(matchedHost(world)));
+    const model = readForm(matchedManifest as Parameters<typeof readForm>[0], "en");
+    const type = model.types.get("checklist")!;
+    const entry = await services.api.call("entries.get", { entry: matchedIds.checklist, locale: "en" });
+    const seen: { locales: readonly string[]; target: string | null; revision: number }[] = [];
+    let session: EditorSession;
+    session = new EditorSession(services.api, { entry: matchedIds.checklist, locale: "en", changeset: null }, entry, {
+      ...sessionOptions(model, type),
+      delay: 1e9,
+      onWritten: (locales) => seen.push({ locales, target: session.target.changeset, revision: session.sys.revision }),
+    });
+    await session.moveTo("cs1", entry);
+    world.revision = 9;
+    await session.serverWrite(async () => ({ otherLocales: [{ locale: "nb", revision: 9, changedFields: ["items"] }] }));
+    expect(seen).toEqual([{ locales: ["nb"], target: "cs1", revision: 9 }]);
+    session.dispose();
   });
 });

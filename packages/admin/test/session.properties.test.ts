@@ -1921,13 +1921,13 @@ describe("a matched list and Undo (#827)", () => {
     const world = matchedWorld();
     const services = servicesFor(fakeHost(matchedHost(world)));
     const model = readForm(matchedManifest as Parameters<typeof readForm>[0], "en");
-    const type = model.types.get("form")!;
-    const entry = await services.api.call("entries.get", { entry: matchedIds.form, locale: "en" });
-    const session = new EditorSession(services.api, { entry: matchedIds.form, locale: "en", changeset: null }, entry, { ...sessionOptions(model, type), delay: 1e9 });
-    const keys = (locale: string) => ((world.fields[locale]!["inputs"] as JsonObject[]) ?? []).map((item) => item["key"]);
-    session.trackUndo(["inputs"]);
-    session.noteRemovedTexts("inputs[k:a2]", ["nb"]);
-    session.op({ op: "remove", path: "inputs", key: "a2" });
+    const type = model.types.get("checklist")!;
+    const entry = await services.api.call("entries.get", { entry: matchedIds.checklist, locale: "en" });
+    const session = new EditorSession(services.api, { entry: matchedIds.checklist, locale: "en", changeset: null }, entry, { ...sessionOptions(model, type), delay: 1e9 });
+    const keys = (locale: string) => ((world.fields[locale]!["items"] as JsonObject[]) ?? []).map((item) => item["key"]);
+    session.trackUndo(["items"]);
+    session.noteRemovedTexts("items[k:a2]", ["nb"]);
+    session.op({ op: "remove", path: "items", key: "a2" });
     await session.flush();
     expect([session.unsaved, session.heldAt().length]).toEqual([false, 0]);
     expect([keys("en"), keys("nb")]).toEqual([["a1"], ["a1"]]);
@@ -1937,8 +1937,8 @@ describe("a matched list and Undo (#827)", () => {
     expect(session.undoLostIn).toEqual(["nb"]);
     expect([keys("en"), keys("nb")]).toEqual([["a1", "a2"], ["a1", "a2"]]);
     // The item comes back in Norwegian with empty text, its text kept in the history.
-    const nb = (world.fields["nb"]!["inputs"] as JsonObject[]).find((item) => item["key"] === "a2")!;
-    expect((nb["fields"] as JsonObject)["label"]).toBeNull();
+    const nb = (world.fields["nb"]!["items"] as JsonObject[]).find((item) => item["key"] === "a2")!;
+    expect((nb["fields"] as JsonObject)["text"]).toBeNull();
     session.dispose();
   });
 });

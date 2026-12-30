@@ -14,6 +14,7 @@ import { pointerLabel, pointerToPath } from "../model/problems.js";
 import { readOnlyFieldsOf, rightsFor, writesEveryLanguage } from "../model/rights.js";
 import { slugify } from "../model/slug.js";
 import type { JsonObject } from "../model/diff.js";
+import { EMPTY_OTHER_VALUES } from "../model/matched.js";
 import { builtInEditors } from "./builtins.js";
 import type { ChangedFields, EntryTitle, FormContextValue, TranslationView, UploadedBlob } from "./context.js";
 import { FieldRow } from "./Form.js";
@@ -28,7 +29,6 @@ function problemsKey(byPath: ReadonlyMap<string, readonly Warning[]>): string {
 }
 
 const EMPTY_LANGUAGES: readonly string[] = [];
-const EMPTY_OTHER_VALUES: ReadonlyMap<string, JsonObject> = new Map();
 
 let registry: EditorRegistry | null = null;
 
@@ -187,7 +187,7 @@ export function useFormValue({
   const resolveMarker = useCallback(
     async (field: string, take: "mine" | "theirs") => {
       await session.serverWrite(async (baseRevision) => {
-        await api.call("drafts.resolveConflicts", {
+        const result = await api.call("drafts.resolveConflicts", {
           entry: target.entry,
           locale: target.locale,
           ...(target.changeset ? { changeset: target.changeset } : {}),
@@ -195,6 +195,7 @@ export function useFormValue({
           baseRevision,
         });
         session.decided.add(field);
+        return result;
       });
     },
     [api, session, target.entry, target.locale, target.changeset],

@@ -12,7 +12,7 @@ const pathOf = (call: Call) => new URL(call.path, "https://cms.example.com").pat
 const isDry = (call: Call) => new URL(call.path, "https://cms.example.com").searchParams.get("dryRun") === "true";
 
 const manifest: Json = {
-  types: [{ key: "form", name: "Form", label: "Form", kind: "entry", localized: true, titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", localized: true }, { key: "inputs", kind: "components", label: "Inputs", localized: true, matched: true, components: ["input"] }] }],
+  types: [{ key: "checklist", name: "Checklist", label: "Checklist", kind: "entry", localized: true, titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", localized: true }, { key: "items", kind: "components", label: "Items", localized: true, matched: true, components: ["checklistItem"] }] }],
   objects: [],
   enums: [],
   labels: {},
@@ -35,7 +35,7 @@ function view(entryInIt: boolean): { [key: string]: Json } {
     updatedAt: "2026-11-29T09:00:00Z",
     publishedAt: null,
     failure: null,
-    entries: entryInIt ? [{ id: ENTRY, type: "form", title: "Contact form", created: false, parts: [{ locale: "nb", revision: 4, changedFields: ["inputs"], conflicts: [] }], changes: [] }] : [],
+    entries: entryInIt ? [{ id: ENTRY, type: "checklist", title: "Packing list", created: false, parts: [{ locale: "nb", revision: 4, changedFields: ["items"], conflicts: [] }], changes: [] }] : [],
     conflicts: 0,
     sites: ["main"],
     review,
@@ -52,10 +52,10 @@ function host(withFix = true) {
       status: 422,
       code: "validation",
       reason: "requiredMissing",
-      detail: "Label is required to publish in 'nb'.",
+      detail: "Text is required to publish in 'nb'.",
       hint: "Set the fields listed in 'errors' on the draft, then publish again.",
       fix: withFix ? { operation: "changesets.removeEntry", input: { changeset: CS, entry: ENTRY, parts: ["nb"] } } : null,
-      errors: [{ pointer: "/fields/inputs/0/fields/label", code: "requiredMissing", message: "Label is required to publish in 'nb'.", entry: ENTRY, locale: "nb" }],
+      errors: [{ pointer: "/fields/items/0/fields/text", code: "requiredMissing", message: "Text is required to publish in 'nb'.", entry: ENTRY, locale: "nb" }],
     };
     return { valid: false, contentHash: "sha256:one", problem, problems: [{ entry: ENTRY, problem }], problemCount: 1, warnings: [] };
   };
@@ -74,7 +74,7 @@ function host(withFix = true) {
           review: view(true)["review"]!,
           total: takenOut ? 0 : 1,
           next: null,
-          entries: takenOut ? [] : [{ entry: ENTRY, type: "form", title: "Contact form", created: false, parts: [{ locale: "nb", changes: [{ path: "inputs", before: [], after: [{ key: "a1" }] }], conflicts: [] }], changes: [] }],
+          entries: takenOut ? [] : [{ entry: ENTRY, type: "checklist", title: "Packing list", created: false, parts: [{ locale: "nb", changes: [{ path: "items", before: [], after: [{ key: "a1" }] }], conflicts: [] }], changes: [] }],
         },
       };
     }
@@ -85,7 +85,7 @@ function host(withFix = true) {
       takenOut = true;
       return { status: 200, body: view(false) };
     }
-    if (path === `${BASE}/entries/${ENTRY}`) return { status: 200, body: { id: ENTRY, type: "form", locale: "nb", sys: { title: "Contact form", url: null, parent: null }, fields: {} } };
+    if (path === `${BASE}/entries/${ENTRY}`) return { status: 200, body: { id: ENTRY, type: "checklist", locale: "nb", sys: { title: "Packing list", url: null, parent: null }, fields: {} } };
     return undefined;
   });
   return { fake, removeCalls };

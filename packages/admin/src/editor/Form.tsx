@@ -6,11 +6,11 @@ import type { JsonValue } from "@aronia-cms/client";
 import { Button } from "../components/ui.js";
 import { Icon } from "../components/icons.js";
 import { useI18n, type I18n } from "../i18n/i18n.js";
-import { canonical, isObject, isRichText } from "../model/diff.js";
+import { canonical, isObject } from "../model/diff.js";
 import { emptyValue, fieldDescription, fieldLabel, fieldPlaceholder, groupLabel, sections, type FieldDef, type FieldOwner } from "../model/form.js";
 import { fieldVisibilityLabel } from "../model/visibility.js";
 import { bothOf, getAt, isWithin, same as alike, sidesOf, topOf, type Held } from "../model/patch.js";
-import { otherValueFor } from "../model/matched.js";
+import { isEmptyValue, isInvariantPath, otherValueFor } from "../model/matched.js";
 import { FormContext, RowIds, sameFieldOwner, sameFormShared, useForm, useFormValueAt, type FormContextValue } from "./context.js";
 import { ConflictReferences, JsonReadOnly, ValuePreview } from "./fields.js";
 import { rightsFor, writes } from "../model/rights.js";
@@ -124,11 +124,17 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   const labelHidden = unlabelled || appearance === "chip";
   const value = raw ?? emptyValue(field);
   const isTop = depth === 0 && path === field.key;
-  const why = whyReadOnly(field, isTop, ctx.readOnlyFields, t) ?? (registered === undefined ? t("form.noEditor") : null);
+  const inMatched = ctx.isMatchedList(path) && path !== topOf(path);
+  const invariant = inMatched && isInvariantPath(ctx.model, ctx.model.types.get(ctx.entryType), ctx.session.values, path);
+  const limitedInvariant = inMatched && invariant && ctx.localized && !ctx.mayChangeItems;
+  const why =
+    whyReadOnly(field, isTop, ctx.readOnlyFields, t) ??
+    (limitedInvariant ? t("matched.invariantLimited") : null) ??
+    (registered === undefined ? t("form.noEditor") : null);
   const readOnly = (ctx.readOnly && !(ctx.goesOn !== null && isWithin(path, ctx.goesOn))) || why !== null;
   // A new item of a matched list is empty in this language: what another language wrote stands beside it as a hint.
-  const matched = ctx.isMatchedList(path) && path !== topOf(path) && !field.matchedInvariant && !CONTAINERS.has(field.kind);
-  const other = matched && ctx.translation === null && isBlank(value) ? otherValueFor(ctx.otherValues, ctx.otherLanguages, path, (fields, at) => getAt(fields, at, ctx.session.buffer.shape)) : null;
+  const matched = inMatched && !invariant && !CONTAINERS.has(field.kind);
+  const other = matched && ctx.translation === null && isEmptyValue(value) ? otherValueFor(ctx.otherValues, ctx.otherLanguages, path, (fields, at) => getAt(fields, at, ctx.session.buffer.shape)) : null;
   const warnings = ctx.warningsAt(path);
   const conflict = ctx.conflictAt(path);
   const held = ctx.heldAt(path);
@@ -238,7 +244,7 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
             {visibility}
           </span>
         ) : null}
-        {why && !ctx.readOnly ? <span className="field-readonly">{why}</span> : null}
+        {why && (!ctx.readOnly || limitedInvariant) ? <span className="field-readonly">{why}</span> : null}
         {ctx.onPage === path ? (
           <span className="field-on-page" data-testid="field-on-page">
             <Icon name="preview" />
@@ -270,12 +276,12 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
         editor
       )}
       {other !== null && otherId ? (
-        <p className="field-hint matched-hint" id={otherId} data-testid="matched-hint" data-from={other.locale}>
+        <div className="field-hint matched-hint" id={otherId} data-testid="matched-hint" data-from={other.locale}>
           <span className="matched-hint-label">{t("matched.from", { language: i18n.languageName(other.locale) })}</span>{" "}
           <span className="matched-hint-value" lang={other.locale}>
             <ValuePreview field={field} value={other.value} />
           </span>
-        </p>
+        </div>
       ) : null}
       {hints.length > 0 ? (
         <p className={`field-hint${unlabelled ? " visually-hidden" : ""}`} id={hintId ?? undefined}>
@@ -322,12 +328,6 @@ function FormLegend({ fields }: { fields: readonly FieldDef[] }): ReactNode {
   );
 }
 
-function isBlank(value: JsonValue): boolean {
-  if (value === null || value === "" || (Array.isArray(value) && value.length === 0)) return true;
-  if (isRichText(value)) return value.content.every((block) => isObject(block) && block["type"] === "paragraph" && !(Array.isArray(block["content"]) && block["content"].length > 0));
-  return false;
-}
-
 /**
  * Translation mode's other locale beside a field: its value read-only (its draft in the layer, else published; an item
  * matched by its key) and Copy, which sets this locale's field to it as any edit does.
@@ -339,7 +339,7 @@ function TranslationAside({ field, path, label, value, readOnly }: { field: Fiel
   const other = tr.valueAt(path);
   const same = other !== undefined && canonical(other) === canonical(value);
   // Nothing there to copy (an empty value would only clear this one).
-  const blank = other === undefined || isBlank(other);
+  const blank = other === undefined || isEmptyValue(other);
   return (
     <div className="translation-aside" role="group" aria-label={`${tr.language}: ${label}`} data-testid="translation-aside" data-path={path} lang={tr.locale}>
       <span className="translation-locale">{tr.language}</span>

@@ -4278,7 +4278,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
 }
 
 /**
- * Matched lists in the admin (#827): a form whose inputs are the same in every language. Adds an item in English
+ * Matched lists in the admin (#827): a checklist whose items are the same in every language. Adds an item in English
  * (carried to Norwegian with an empty text), moves it, asks before removing an item Norwegian has a text in and
  * removes it, publishes only English from the publish dialog (Norwegian is named as left out), and opens Norwegian to
  * see the hint from English and the switcher's missing-text mark. English desktop, Norwegian, dark and phone shots.
@@ -4287,24 +4287,24 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   mkdirSync(out, { recursive: true });
   const written = [];
   const asDev = caller(host, dev);
-  const input = (key, label, name) => ({ key, type: "formInput", fields: { label, name } });
+  const item = (key, text, shortName) => ({ key, type: "checklistItem", fields: { text, shortName } });
   const created = await asDev("POST", "entries", {
-    type: "form",
+    type: "checklist",
     site: "main",
     locale: "en",
-    fields: { title: "Contact form", inputs: [input("i1", "Your name", "name"), input("i2", "Your email", "email")] },
+    fields: { title: "Packing list", items: [item("i1", "Passport", "first"), item("i2", "Tickets", "second")] },
   });
   const id = created.entry.id;
   await asDev("POST", `entries/${id}/publish`, {});
   await asDev("POST", `entries/${id}/locales`, {
     locale: "nb",
     from: "en",
-    fields: { title: "Kontaktskjema", inputs: [input("i1", "Ditt navn", "name"), input("i2", "Din e-post", "email")] },
+    fields: { title: "Pakkeliste", items: [item("i1", "Pass", "first"), item("i2", "Billetter", "second")] },
   });
   await asDev("POST", `entries/${id}/publish`, {});
   const read = async (locale) => asDev("GET", `entries/${id}?locale=${locale}`);
-  const inputsOf = async (locale) => (await read(locale)).fields.inputs ?? [];
-  const keysOf = async (locale) => (await inputsOf(locale)).map((item) => item.key);
+  const itemsOf = async (locale) => (await read(locale)).fields.items ?? [];
+  const keysOf = async (locale) => (await itemsOf(locale)).map((item) => item.key);
   const until = async (what, test, tries = 80) => {
     for (let i = 0; i < tries; i++) {
       if (await test()) return;
@@ -4328,35 +4328,35 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   };
   const waitSaved = (page) => page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 });
   const hintIn = (page, text) => page.getByTestId("matched-hint").filter({ hasText: text }).first();
-  ok(`made a form with a matched list in English and Norwegian: ${id}`);
+  ok(`made a checklist with a matched list in English and Norwegian: ${id}`);
 
   // 1. English, light, desktop: add an item, give it English text, move it and remove one with a question.
   const a = await open();
   await a.page.goto(`${host}/admin/entries/${id}?locale=en&mode=edit`);
-  const list = a.page.locator('[data-path="inputs"]');
+  const list = a.page.locator('[data-path="items"]');
   await list.waitFor({ timeout: 15_000 });
-  await list.getByRole("button", { name: "Add Input" }).click();
+  await list.getByRole("button", { name: "Add Item" }).click();
   const cards = list.locator(".item-card");
   await cards.nth(2).waitFor({ timeout: 10_000 });
-  const newLabel = cards.nth(2).locator('[data-path$=".label"] input');
-  await newLabel.fill("Your phone");
-  await newLabel.press("Tab");
+  const newText = cards.nth(2).locator('[data-path$=".text"] input');
+  await newText.fill("Insurance");
+  await newText.press("Tab");
   let newKey = null;
   await until("the new item wasn't saved in English and carried to Norwegian with an empty text", async () => {
-    const [en, nb] = [await inputsOf("en"), await inputsOf("nb")];
-    const made = en.find((item) => item.fields.label === "Your phone");
+    const [en, nb] = [await itemsOf("en"), await itemsOf("nb")];
+    const made = en.find((item) => item.fields.text === "Insurance");
     if (!made) return false;
     newKey = made.key;
-    return en.length === 3 && nb.length === 3 && nb.some((item) => item.key === newKey && item.fields.label === null);
+    return en.length === 3 && nb.length === 3 && nb.some((item) => item.key === newKey && item.fields.text === null);
   });
   ok("adding an item saved it in English and carried it to Norwegian with an empty text, without asking");
   await waitSaved(a.page);
-  const newCard = () => list.locator(".item-card").filter({ hasText: "Your phone" });
+  const newCard = () => list.locator(".item-card").filter({ hasText: "Insurance" });
   await newCard().locator('button[data-move="up"]').click();
   await until("the moved item isn't in place in both languages", async () => (await keysOf("en")).join() === `i1,${newKey},i2` && (await keysOf("nb")).join() === `i1,${newKey},i2`);
   ok("moving an item carried its place to Norwegian, without asking");
   await waitSaved(a.page);
-  const second = list.locator(".item-card").filter({ hasText: "Your email" });
+  const second = list.locator(".item-card").filter({ hasText: "Tickets" });
   await second.getByRole("button", { name: /^Remove / }).click();
   const question = a.page.getByRole("alertdialog");
   await question.waitFor({ timeout: 10_000 });
@@ -4375,19 +4375,28 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   const dialog = a.page.getByTestId("publish-entry");
   await dialog.getByTestId("publish-languages").waitFor({ timeout: 15_000 });
   await until("the English language isn't ticked", async () => dialog.getByTestId("publish-language-en").locator("input").isChecked());
-  if (await dialog.getByTestId("publish-language-nb").locator("input").isChecked()) fail("Norwegian was ticked to publish though its new input has no text");
+  if (await dialog.getByTestId("publish-language-nb").locator("input").isChecked()) fail("Norwegian was ticked to publish though its new item has no text");
   if (!(await dialog.getByTestId("publish-language-nb").locator("input").isDisabled())) fail("Norwegian is not disabled in the publish dialog");
   const leftOut = (await dialog.getByTestId("publish-language-left-out-nb").textContent()) ?? "";
-  if (!leftOut.includes("Norwegian Bokmål")) fail(`the publish dialog doesn't name Norwegian as left out: ${leftOut}`);
+  if (!leftOut.includes("1 text is missing")) fail(`the publish dialog doesn't say why Norwegian is left out: ${leftOut}`);
   await axeCheck(a.page, "matched publish dialog (en, light, desktop)");
   await cspCheck(a.page, "matched publish dialog (en, light, desktop)", a.errors);
   await shoot(dialog, "publish-languages-en-light-desktop");
+  // Asking for approval takes every language: its view shows no ticks and says so.
+  await until("Ask for approval isn't offered", async () => !(await dialog.getByTestId("publish-ask").isDisabled()));
+  await dialog.getByTestId("publish-ask").click();
+  await dialog.getByTestId("publish-languages-all").waitFor({ timeout: 10_000 });
+  await axeCheck(a.page, "matched publish ask view (en, light, desktop)");
+  await cspCheck(a.page, "matched publish ask view (en, light, desktop)", a.errors);
+  await shoot(dialog, "publish-ask-en-light-desktop");
+  await dialog.getByTestId("publish-back").click();
+  await dialog.getByTestId("publish-languages").waitFor({ timeout: 10_000 });
   await dialog.getByTestId("publish-confirm").click();
   await a.page.getByTestId("toast").waitFor({ timeout: 15_000 });
   await until("publishing English didn't publish it alone or changed Norwegian's published state", async () => {
     const [en, nb] = [await read("en"), await read("nb")];
-    const items = en.fields.inputs ?? [];
-    return en.sys.status === "published" && items.some((item) => item.fields.label === "Your phone") && nb.sys.status === "changed" && (nb.fields.inputs ?? []).some((item) => item.key === newKey && item.fields.label === null);
+    const items = en.fields.items ?? [];
+    return en.sys.status === "published" && items.some((item) => item.fields.text === "Insurance") && nb.sys.status === "changed" && (nb.fields.items ?? []).some((item) => item.key === newKey && item.fields.text === null);
   });
   ok("the publish dialog ticked English, named Norwegian as left out, and published only English");
   await a.context.close();
@@ -4395,7 +4404,7 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   // 3. Norwegian in English UI, desktop light: the hint from English, and the switcher's mark.
   const b = await open();
   await b.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
-  const hint = hintIn(b.page, "In English: Your phone");
+  const hint = hintIn(b.page, "In English: Insurance");
   await hint.waitFor({ timeout: 15_000 });
   await axeCheck(b.page, "matched list with hint (en, light, desktop)");
   await cspCheck(b.page, "matched list with hint (en, light, desktop)", b.errors);
@@ -4416,7 +4425,7 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   // 4. Dark, Norwegian UI and phone width.
   const dark = await open({ theme: "dark" });
   await dark.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
-  const darkHint = hintIn(dark.page, "In English: Your phone");
+  const darkHint = hintIn(dark.page, "In English: Insurance");
   await darkHint.waitFor({ timeout: 15_000 });
   await axeCheck(dark.page, "matched list with hint (en, dark, desktop)");
   await darkHint.scrollIntoViewIfNeeded();
@@ -4426,7 +4435,7 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
 
   const no = await open({ lang: "nb" });
   await no.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
-  const noHint = hintIn(no.page, "Your phone");
+  const noHint = hintIn(no.page, "Insurance");
   await noHint.waitFor({ timeout: 15_000 });
   await axeCheck(no.page, "matched list with hint (nb, light, desktop)");
   await noHint.scrollIntoViewIfNeeded();
@@ -4436,7 +4445,7 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
 
   const phone = await open({ device: "phone" });
   await phone.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
-  const phoneHint = hintIn(phone.page, "In English: Your phone");
+  const phoneHint = hintIn(phone.page, "In English: Insurance");
   await phoneHint.waitFor({ timeout: 15_000 });
   const wide = await phone.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
   if (wide) fail("the matched list scrolls sideways at a phone's width");

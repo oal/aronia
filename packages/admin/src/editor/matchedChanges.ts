@@ -19,7 +19,7 @@ function readChange(value: unknown): LanguagesChanged | null {
   return { entry: raw.entry, changeset: raw.changeset, locales: raw.locales as string[] };
 }
 
-/** Tells the other tabs (and this page's listeners) which languages of an entry a write changed. */
+/** Tells the other tabs which languages of an entry a write changed; this page already has its answer. */
 export function announceLanguagesChanged(change: LanguagesChanged): void {
   if (change.locales.length === 0) return;
   try {
@@ -29,11 +29,11 @@ export function announceLanguagesChanged(change: LanguagesChanged): void {
   } catch {
     // Without BroadcastChannel the other tabs still read again when their draft is next read.
   }
-  try {
-    window.dispatchEvent(new CustomEvent<LanguagesChanged>(EVENT, { detail: change }));
-  } catch {
-    // No DOM event: the caller's own page has the answer already.
-  }
+}
+
+/** Delivers a change to this page's listeners, as a message from another tab does (for tests). */
+export function receiveLanguagesChanged(change: LanguagesChanged): void {
+  window.dispatchEvent(new CustomEvent<LanguagesChanged>(EVENT, { detail: change }));
 }
 
 /** Listens for another tab's or this page's announcement. Returns the way to stop. */

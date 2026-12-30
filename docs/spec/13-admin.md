@@ -189,7 +189,7 @@ read can only go back to the shared draft.
 - **A never published entry opens, and is written, only in the layer that has it.** When it moves to another, the open form follows with
   what is typed, and says so.
 - **In the shared draft, an entry says that changes of its wait or go live later**, or when it is taken down.
-- The admin reads a changeset before it starts in one or follows an address into it. From a finished one the tab goes to the shared draft, saying so once.
+- The admin reads a changeset before it starts in one or follows an address into it. From a finished one the tab goes to the shared draft, and a line says so once.
 
 **An entry that exists only as a shared draft** is marked **Shared draft only** in a changeset's view, with **Add to changeset**. A picker adds
 it first, so that the reference publishes too.
@@ -397,43 +397,56 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 ### Locales and translation mode
 
 - **The language menu** lists the site's locales, each with its variant's status in the form's layer. A missing one offers **Add {language}…**
-  (`entries.addLocale`), empty or copied from another locale. The locale is in the address; a language with missing texts is marked, for screen readers too.
-- **A matched list is one list in every language**, each with its own texts: adding or moving changes all; removing asks first only when another language has text in it, naming those languages and History; an empty field hints another language's text. A language-limited grant edits texts only; its item controls are off.
-- **A type has languages when any field is localized**; the manifest's `types[].localized` is only a default.
-- **Translate** shows another locale's value read-only beside each localized field, matched by item key inside lists. **Copy** takes it over.
-  Invariant fields aren't repeated. The other locale is the site's default unless the person picks another. The page follows the form's locale.
+  (`entries.addLocale`), empty or copied from another locale. The locale is in the address.
+- **A matched list** ([03](03-content-model.md#components)) is one list in every language, each with its own texts. An empty field hints another language's text; removal asks first only when another language has text in it, naming it and History; the menu marks missing texts; a language-limited grant edits texts only.
+- **A type has languages when any of its fields is localized**, as the core decides which types have variants. The manifest's
+  `types[].localized` is only the default for the type's fields, so the admin doesn't go by it.
+- **Translate** shows another locale's value, read-only, beside each localized field, matched by item key inside lists. **Copy** takes one over.
+  Invariant fields aren't repeated. The other locale is the site's default when the form is in another one, until the person picks.
+- The page on the stage follows the form's locale.
 
 ### Saving
 
-- **Autosave.** A change is written a second after typing stops, and at once on blur, leaving the field, going elsewhere or hiding the tab. While typing, the first words go after half a second and then every five. Each write has the changed paths, the last revision seen and an idempotency key. One that didn't arrive is retried every 30 seconds in a visible tab, and when the connection returns. Leaving with something unsaved asks.
-- **Concurrent changes.** Every unsent change remembers its base value. On a newer draft it is kept if the place still holds that value, dropped if it holds the new one, else it is a conflict. Rich-text changes to different blocks join. Nobody's save is overwritten unseen.
+- **Autosave.** A change is written a second after typing stops, at once on leaving the field, going elsewhere or hiding the tab,
+  and while typing after half a second then every five. Each write has the changed paths, the revision last seen and an idempotency
+  key. One that didn't arrive retries every 30 seconds in a visible tab and when back online. Leaving with unsaved changes asks.
+- **Concurrent changes.** Every unsent change remembers its base and value. On a newer draft it is kept if the place still holds its
+  base, dropped if it holds its value already, else it is a conflict. Rich-text changes in different blocks join. Nobody's save is overwritten unseen.
 - **A value is compared by what it refers to**, so publishing a referenced entry is no conflict.
-- **A refused change is held.** The draft is read again first; if it moved, the change is rebased as after a conflict. Else the changes the refusal names are held in their fields with the core's reason, and the rest is sent. One that names none (a blocking lease, say) holds them all. Each can be retried, changed or discarded.
-- **A changeset that closes under a writer** (published, scheduled, discarded, sent, or the entry taken out): what isn't saved goes on in the shared draft, in the same form, and a notice says so. Once published, the form goes there itself and says the entry is live, with a link.
+- **A refused change is held.** The draft is read again first; if it moved, the change is rebased as after a conflict. Else the changes
+  the refusal names are held in their fields with the core's reason, and the rest sent. One that names none (a blocking lease, say) holds all.
+  Each can be tried again, changed or discarded.
+- **A changeset that closes under a writer** (published, scheduled, discarded, sent, or the entry taken out): what isn't saved goes on in the shared draft, in the same form,
+  and a notice says so. The browser keeps it till then. Once published, the form goes there by itself and says the entry is live, with a link.
 - **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note.
-- **Undo** is the field's own while focused; larger things are History. Undoing a matched-list removal brings the item back empty in the other languages; the message names them and points to History.
+- **Undo** is the field's own while it has the focus. Anything larger is History.
 - **Discard** removes the current layer's draft (`drafts.discard`), for one language or all, after a dry run. The history keeps it.
-- **A write of another kind** (a restore, say) waits for what was typed and takes with it what is typed meanwhile. When the draft moves (scheduled, say), the form takes no text until the next one is there.
+- **A write of another kind** (a restore, say) waits for what was typed, and takes what is typed meanwhile
+  with it. When the draft moves (scheduled, say), the form takes no text until the next one is there.
 
 **Deciding between two texts.** Two texts wait for a choice when someone else saved over what the person typed, or a publish changed a
 field under the draft in a changeset (a conflict marker).
 
-- **The bar's 2 to decide leads there**, in Edit, over the page or in the drawer.
-- **Keep mine, Take theirs, Keep both (theirs, then yours) in a text, or a third text and Done.** Rich text only for blocks both changed; the next one opens then.
+- **The bar's 2 to decide leads there**, in Edit: over the page, or in the drawer where the page doesn't show the field.
+- **Keep mine, Take theirs, Keep both (theirs, then yours) in a text, or a third text and Done.** In rich text only for blocks both changed. The next one opens then.
 - **What isn't chosen is in the history first**, in its writer's name.
-- **Typing never decides**, and a text being typed stays, with the choice beside it.
+- **Typing never decides**, and where someone is writing their text stays, with the choice beside it.
 - Markers are resolved for each field (`drafts.resolveConflicts`).
 
-**History** (`entries.versions` with `together`, `entries.events`) has one row per save or publish: who, when and which fields changed. A writer sees one article with one history, so a language's text and the shared fields are never two rows.
+**History** (`entries.versions` with `together`, `entries.events`) has one row for each save or publish of the entry: who made it, when, and which fields it changed. A writer sees one article with one
+history, so a language's text and the shared fields are never two rows.
 
-- **A version picked shows on the stage**, with what differs from the draft marked. Only what is published now and both sides of a published changeset have a page; others show the differences as text, and say why.
-- **Bring back** takes all of it or one field into the current layer (`entries.restoreVersion`), the language's text and the shared fields in one write. Where one isn't known as it was then, the stage says so and brings back the other alone. It asks which when both differ, or when shared fields change other languages too, which it says. **Undo** takes that back while keeping what anyone changed in those fields since.
-- **What the marks show is the restore's own dry run**; if someone saved meanwhile, nothing is written and the new differences show.
+- **A version picked shows on the stage**, with what differs from the draft marked. Only what is published now and both sides
+  of a published changeset have a page. The others show the differences as text, and say why.
+- **Bring back** takes all of it or one field into the current layer (`entries.restoreVersion`), the language's text and shared fields in one
+  write. Where one isn't known as it was then, the stage says so and brings back the other alone. It asks which when both differ, or when shared fields
+  change other languages too, which it says. **Undo** takes that back while keeping what anyone changed in those fields since.
+- **What the marks show is the restore's own dry run.** If someone saved meanwhile, nothing is written and the new differences show.
 - **In a changeset** the history is asked for the entry alone, and with the changeset only when the entry exists nowhere else, since
   its filter hides the shared versions.
 - **A changeset is named by its title**, linked for those who may read it.
 
-People who act through the admin are named as themselves. Any other client is "through an agent".
+People acting through the admin are named as themselves; any other client is "through an agent".
 
 ### Validation
 
@@ -441,8 +454,9 @@ Draft writes accept incomplete content and return problems as warnings. Publishi
 problems show on their fields as they come back.
 
 - **Check for problems** runs `changesets.validate` or `entries.validate`, reads that a writer who may not publish can run, and lists every problem of
-  this entry with a link to its field, in its language's form. A problem goes when its field changes; the core is asked again after the save.
-- **When only other entries have problems it says so** and links to the changeset. It never says none while the changeset can't publish.
+  this entry with a link to its field, in its language's form. A problem goes when its field changes, and the core is asked again after the save.
+- **When only other entries have problems it says so** and links to the changeset. It never says there are none while the changeset can't
+  publish.
 - A changeset's page lists problems by entry and says when it stops at 100.
 - **Pages that would be under each other** (`treeCycle`) are listed by title, with what to do: another parent for a move, a page moved out of the
   loop for a changeset.
@@ -451,20 +465,26 @@ problems show on their fields as they come back.
 
 ### Publishing
 
-- **From the shared draft**, Publish… opens a dialog about the entry it was opened from, ticked. The person's other unpublished edits and then others', with their names, are listed under it, unticked. It has the site's own edits and unsited entries, not entries whose shared draft moved into a changeset. One dry run of `entries.publish` for everything ticked says what each would publish or its problems, each linked to its field.
-- **A ticked entry with a problem stops the publish** until it is unticked; the other rows say nothing meanwhile, since a refused dry run doesn't tell.
-- **A matched list publishes the ready languages**: each is dry run alone, ready ones ticked, others named as left out, and only ticked ones sent as `locales`. A carry rereads other tabs.
+- **From the shared draft**, Publish… opens a dialog about the entry it was opened from, ticked. The person's other unpublished edits and then
+  others', with their names, are listed under it, unticked. It has the site's edits and unsited entries, but none whose shared draft moved into a
+  changeset. One dry run of `entries.publish` for everything ticked says what each would publish or its problems, each linked to its field.
+- **A ticked entry with a problem stops the publish** until unticked; other rows stay quiet, since a refused dry run doesn't tell.
+- **A matched list publishes the ready languages**: each is dry run alone, ready ones ticked, others named as left out with the core's reason, ticked ones sent as `locales`. An incomplete language in a request is taken out with the core's fix; a carry rereads other tabs.
 - **What is ticked goes live together or not at all** ([06](06-api.md#publishing-entries-together)).
 - **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says it solves this, else the row says why not.
-- **A picture or file a ticked entry needs that isn't live is ticked with it** and stands under it, following when the entry is unticked, as does a published picture described anew in the open form even with no edits. Any other entry it refers to is named, to tick or with what to do.
+- **A picture or file a ticked entry needs that isn't live is ticked with it** and stands under it, following when the entry is unticked,
+  as does a published picture described anew in the open form even with no edits. Any other entry it refers to is named, to tick or with what to do.
 - **What will be missing on the site is said above the buttons**: each reference that won't be live, also in a changeset's review, publish dialog and Check for problems.
-- **Right before anything goes out**, what is typed is saved, or it stops. If an entry was edited, moved or deleted since the dry run, nothing goes out, and the dialog shows it as it is now.
-- **Schedule…** and **Ask for approval…** are in the same dialog: they move what is ticked into a changeset of its own, named after the entry, then schedule it or ask for its review. Others' edit leases and what would stop it (`entries.validate`) are shown first, also to those who may not publish.
+- **Right before anything goes out**, what is typed is saved, or it stops. If an entry was edited, moved or deleted since the dry run, nothing goes out and the dialog shows it now.
+- **Schedule…** and **Ask for approval…** are in the same dialog: they move what is ticked into a changeset of its own, named after the entry, then
+  schedule it or ask for its review. Others' edit leases and what would stop it (`entries.validate`) show first, also to those who may not publish.
 - **A step that fails keeps what was made.** The dialog says where it stopped and what is in the changeset, and **Try again** goes on. A changeset that nothing moved into is abandoned.
 - **Where direct publishing needs approval**, asking for it is the dialog's main action and the bar's button says so.
-- **Afterwards** a message says what went live, or which changeset it waits in; what went live links to its page on the site, as the entry's "…" menu does while it is live.
+- **Afterwards** a message says what went live, or which changeset it waits in; what went live links to its page, as the entry's "…" menu does while live.
 - **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
-- **Publish until** is beside Publish: the end time of the entry or chosen languages, set or cancelled now or in a changeset ([03](03-content-model.md#publish-until)). When refused then, Details shows why; publish dialogs, Details and reviews show end times, and `entries.find` lists refused ones with `publishUntilFailed`.
+- **Publish until** is beside Publish: the end time of the entry or chosen languages, set or cancelled now or in a changeset
+  ([03](03-content-model.md#publish-until)). When refused at the time, Details shows why; the publish dialog, Details and reviews show end times, and
+  `entries.find` lists refused ones with `publishUntilFailed`.
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for confirmation
   (`confirmationRequired`) shows what its dry run showed and confirms with its token.
 
@@ -700,11 +720,14 @@ a schema plan.
 | Failed to publish | Unschedule | |
 | Is published or abandoned | none: it says so | |
 
-- **Approve sends the content hash the person opened.** If it has changed since, the review and the dialog say so, and approving waits until they say in either that they have looked at what is new. The dialog names the entries
-  they haven't ticked, those unchanged since their own earlier review apart. **Send back** needs a comment, which stays over the bar while the work is written again. Approving may ask for a step-up, and comes back to the same place ([09](09-security.md#approvals)).
-- **Publishing** lists each entry's changes from a dry run and publishes that and nothing newer. An incomplete language stops it; the core's fix (`changesets.removeEntry` with `parts`) is offered on the page.
-- **Scheduling** asks for a date, time and time zone, shows the instant in the browser's zone too, and its dry run says what would refuse it. A time a clock change skips moves forward by the gap, one that happens twice is the first. A time past what identity-provider roles last give is a notice, not a stop.
-- **Adding an entry** asks how it comes in: a copy of the shared draft, the shared draft moved in, or what is published. **Removing one** keeps its edits in the shared draft; throwing them away is its own choice. The dialog says what isn't kept as it is, and names entries that must go first.
+- **Approve sends the content hash the person opened.** If it changed since, the review and dialog say so, and approving waits until they say they looked at what is new.
+  The dialog names unticked entries, apart from those unchanged since that person's earlier review. **Send back** needs a comment, which stays over the bar
+  while the work is written again. Approving may ask for a step-up, and comes back to the same place ([09](09-security.md#approvals)).
+- **Publishing** lists what each entry publishes, from a dry run, and publishes that and nothing newer.
+- **Scheduling** asks for a date, time and time zone, shows the instant in the browser's zone too, and its dry run says what would refuse it. A time
+  a clock change skips moves forward by the gap, one that happens twice is the first. A time past what identity-provider roles last give is a notice, not a stop.
+- **Adding an entry** asks how it comes in: a copy of the shared draft, the shared draft moved in, or what is published. **Removing one** keeps its
+  edits in the shared draft; throwing them away is its own choice. The dialog says what isn't kept as it is, and names entries that must go first.
 - **Abandon** shows its dry run first.
 - **The page reads the changeset again** every 30 seconds and when the tab comes back; a changed hash rereads changes and problems too.
 
