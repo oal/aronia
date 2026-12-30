@@ -2748,6 +2748,10 @@ public sealed class PlanExportFaultTests
             jsonTemplate["key"] = "raw";
             imageFields.Add(jsonTemplate);
             Fields("article").Add(jsonTemplate.DeepClone());
+            var data = jsonTemplate.DeepClone().AsObject();
+            data["key"] = "data";
+            imageFields.Add(data);
+            Fields("file").Add(RichText("data"));
             var seoFields = manifest["objects"]!.AsArray().Single(o => (string?)o!["name"] == "SeoMeta")!["fields"]!.AsArray();
             seoFields.Add(RichText("note"));
             manifest["hash"] = Hash;
@@ -3199,5 +3203,150 @@ public sealed class PlanExportFaultTests
         using var toSession = to;
         await CopyPlanAsync(folder, "plan.yaml", toFolder);
         await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+    }
+
+    private const string BodyArticle = "  - create: article\n    key: two\n    site: docs\n    parent: {{ $key: front }}\n    fields: {{ slug: two, heading: Two, publishedOn: 2026-01-03, author: {{ $key: kari }}, body: {0} }}\n";
+
+    [Fact]
+    public async Task A_partial_export_leaves_a_step_whose_text_file_is_outside_the_plan_folder_alone()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var head = DocsPage("front") + KariCreate + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""");
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(head + string.Format(System.Globalization.CultureInfo.InvariantCulture, BodyArticle, "{ $markdown: \"Hello.\" }")));
+        await ApplyAndPublishAsync(cli, plan);
+        await WriteAsync(folder, "plan.yaml", Plan(head + string.Format(System.Globalization.CultureInfo.InvariantCulture, BodyArticle, "{ $markdown: \"@../outside.md\" }")));
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["heading"] = "Changed" });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        var export = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        var warning = Assert.Single(Warnings(export));
+        Assert.Contains("@../outside.md", warning, StringComparison.Ordinal);
+        Assert.Contains("/steps/3", warning, StringComparison.Ordinal);
+        Assert.Contains("links", warning, StringComparison.OrdinalIgnoreCase);
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        Assert.Equal("@../outside.md", (string?)steps.Single(s => (string?)s["key"] == "two")["fields"]!["body"]!["$markdown"]);
+        Assert.Equal("Changed", (string?)steps.Single(s => (string?)s["key"] == "one")["fields"]!["heading"]);
+    }
+
+    [Fact]
+    public async Task An_export_of_a_step_whose_text_file_is_outside_the_plan_folder_still_fails()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var head = DocsPage("front") + KariCreate + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""");
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(head + string.Format(System.Globalization.CultureInfo.InvariantCulture, BodyArticle, "{ $markdown: \"Hello.\" }")));
+        await ApplyAndPublishAsync(cli, plan);
+        await WriteAsync(folder, "plan.yaml", Plan(head + string.Format(System.Globalization.CultureInfo.InvariantCulture, BodyArticle, "{ $markdown: \"@../outside.md\" }")));
+        var before = await File.ReadAllTextAsync(plan, Ct);
+
+        var export = await cli.RunAsync("export", Id("two"), "--into", plan);
+
+        Assert.Equal(("usage", "badInput"), ((string?)export.Problem["code"], (string?)export.Problem["reason"]));
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+    }
+
+    [Fact]
+    public async Task An_export_into_with_an_uncovered_unreadable_text_file_writes_the_same_plan_twice()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "body.md"), "Hello.\n", Ct);
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + string.Format(System.Globalization.CultureInfo.InvariantCulture, BodyArticle, "{ $markdown: \"@texts/body.md\" }")));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["heading"] = "Changed" });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+        File.Delete(Path.Combine(folder, "texts", "body.md"));
+
+        var first = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+        var afterFirst = await File.ReadAllTextAsync(plan, Ct);
+        var second = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+        var afterSecond = await File.ReadAllTextAsync(plan, Ct);
+
+        Assert.Equal(afterFirst, afterSecond);
+        var warning = Assert.Single(Warnings(first));
+        Assert.Contains("@texts/body.md", warning, StringComparison.Ordinal);
+        Assert.Contains("/steps/3", warning, StringComparison.Ordinal);
+        Assert.Equal(["The text file '@texts/body.md' named by /steps/3 can't be read, so its links weren't counted."], Warnings(second));
+    }
+
+    [Fact]
+    public async Task A_plan_exported_with_an_uncovered_unreadable_text_file_applies_once_the_file_is_back()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        var body = Path.Combine(folder, "texts", "body.md");
+        await File.WriteAllTextAsync(body, "Hello.\n", Ct);
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + string.Format(System.Globalization.CultureInfo.InvariantCulture, BodyArticle, "{ $markdown: \"@texts/body.md\" }")));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["heading"] = "Changed" });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+        File.Delete(body);
+
+        (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+        await File.WriteAllTextAsync(body, "Hello.\n", Ct);
+
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(FieldsText(await GetAsync(cli, Id("one"))), FieldsText(await GetAsync(to, Id("one"))));
+        Assert.Equal(FieldsText(await GetAsync(cli, Id("two"))), FieldsText(await GetAsync(to, Id("two"))));
+    }
+
+    [Theory]
+    [InlineData("value")]
+    [InlineData("set-step")]
+    public async Task A_partial_export_reads_a_markdown_link_in_an_untyped_assets_field_that_is_json_on_image(string shape)
+    {
+        await using var source = await SampleHost.StartAsync<RichTextFieldsModel>();
+        await using var target = await SampleHost.StartAsync<RichTextFieldsModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var dot = Convert.FromBase64String(Png);
+        var (sha, asset) = (Sha(dot), AssetId(dot));
+        var link = $"[it](aronia:$asset:{sha})";
+        await WriteAsync(folder, "files/a.txt", "A text file.");
+        var fileAsset = AssetId(await File.ReadAllBytesAsync(Path.Combine(folder, "files", "a.txt"), Ct));
+        var two = shape == "value"
+            ? $"  - create: article\n    key: two\n    site: docs\n    parent: {{ $key: front }}\n    fields: {{ slug: two, heading: Two, publishedOn: 2026-01-03, author: {{ $key: kari }}, docFile: {{ $asset: \"@files/a.txt\", data: {MarkdownValue(link)} }} }}\n"
+            : "  - create: article\n    key: two\n    site: docs\n    parent: { $key: front }\n    fields: { slug: two, heading: Two, publishedOn: 2026-01-03, author: { $key: kari }, docFile: { $asset: \"@files/a.txt\" } }\n"
+                + $"  - set: {fileAsset}\n    fields: {{ data: {MarkdownValue(link)} }}\n";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + two));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+        var expectedTwo = FieldsText(await GetAsync(cli, Id("two")));
+        var expectedFile = FieldsText(await GetAsync(cli, fileAsset));
+
+        var export = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.Empty(Warnings(export));
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        await NothingChangesAsync(cli, plan);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(expectedTwo, FieldsText(await GetAsync(to, Id("two"))));
+        Assert.Equal(expectedFile, FieldsText(await GetAsync(to, fileAsset)));
+        Assert.Equal(FieldsText(await GetAsync(cli, asset)), FieldsText(await GetAsync(to, asset)));
     }
 }

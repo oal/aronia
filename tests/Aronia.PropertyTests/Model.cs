@@ -833,8 +833,8 @@ public sealed class NoteModel
     /// <summary>
     /// changesets.removeEntry with move: each part's draft in the changeset goes into the shared draft. A field only one of them changed is
     /// that one's (with its conflict); one both changed to different values keeps the shared draft's, in conflict with the changeset's, which
-    /// is refused where the shared draft has a conflict on it already, or the changeset's draft has another changeset's value for it. A recorded
-    /// delete or restore is dropped.
+    /// is refused where the shared draft has a conflict on it already, or the changeset's draft has another changeset's value for it. What the changeset
+    /// records of the entry (a delete, restore, unpublish or end time) is dropped.
     /// </summary>
     public string? MoveOut(int slot, int entry)
     {
@@ -898,6 +898,11 @@ public sealed class NoteModel
         }
         e.DeletedIn.Remove(slot);
         e.RestoredIn.Remove(slot);
+        e.UnpublishedIn.Remove(slot);
+        foreach (var p in e.Parts)
+        {
+            p.PublishUntilIn.Remove(slot);
+        }
         return null;
     }
 

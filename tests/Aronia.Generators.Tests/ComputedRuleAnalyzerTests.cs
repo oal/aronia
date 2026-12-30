@@ -80,6 +80,36 @@ public sealed class ComputedRuleAnalyzerTests
         Assert.Contains("'Email'", diagnostic.GetMessage(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task An_overridden_field_inherits_the_rules_its_getter_is_checked_against()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using System;
+            using Aronia;
+            namespace Shop;
+            public sealed partial class ShopModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            public abstract record BasePerson
+            {
+                [Title] public string? Name { get; init; }
+                [PersonalData] public virtual string? Email { get; init; }
+                [Visibility(Visibility.SignedIn)] public virtual string? Phone { get; init; }
+            }
+            [Entry("person")] public sealed partial record Person : BasePerson, IEntry
+            {
+                public override string? Email { get; init; }
+                public override string? Phone { get; init; }
+                [Computed] public string? Line => Email;
+                [Computed] public int PhoneLength => Phone?.Length ?? 0;
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var found = await run.Output.WithAnalyzers([new ComputedRuleAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+        var messages = found.Select(d => $"{d.Id} {d.Severity} {d.GetMessage(null).Split('\'')[3]} {d.GetMessage(null).Split('[', ']')[1]}").Order(StringComparer.Ordinal);
+        Assert.Equal(["ARN0041 Warning Email PersonalData", "ARN0041 Warning Phone Visibility"], messages);
+    }
+
     [Theory]
     [InlineData("[Computed, PersonalData] public string? Line => Email;")]
     [InlineData("[Computed, Visibility(Visibility.Nobody), PersonalData] public partial string? Line { get; } private string? ComputeLine() => Email + Phone;")]

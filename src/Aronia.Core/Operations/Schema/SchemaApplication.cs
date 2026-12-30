@@ -1459,6 +1459,7 @@ internal static class SchemaApplication
             if (renamed != value)
             {
                 await ctx.Content.ReplaceVisibilityValueAsync(value, renamed, ct).ConfigureAwait(false);
+                await ctx.Platform.ReplaceSyncStateTextAsync(Sync.SyncItems.StateVisibilityText(value), Sync.SyncItems.StateVisibilityText(renamed), ct).ConfigureAwait(false);
             }
         }
         await ctx.Content.RenameTokenGroupAsync(from, to, ct).ConfigureAwait(false);

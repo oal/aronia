@@ -267,7 +267,7 @@ internal sealed class SqliteDb : IDisposable
         }
         for (var i = 0; i < parameters.Length; i++)
         {
-            parameters[i].ParameterName = "$" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            parameters[i].ParameterName = Sql.ParameterName(i + 1);
             command.Parameters.Add(parameters[i]);
         }
         return command;

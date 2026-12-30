@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useAccess, useApp } from "../../app.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
+import { confirmed, dryRun } from "../../confirmation.js";
 import { Badge, Button, EmptyState, Notice, RelativeTime } from "../../components/ui.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { NoTabAccess } from "./System.js";
@@ -295,14 +296,12 @@ export function HandlerActionDialog({ action, onClose, onDone }: { action: Actio
     let live = true;
     setDry(null);
     setError(null);
-    let token: string | null = null;
-    const onConfirmToken = (tk: string) => (token = tk);
-    const run =
+    const run: Promise<{ skipped: HandlerFailure | null; token: string | null }> =
       action.kind === "skip"
-        ? api.call("handlers.skip", { handler: action.handler.name }, { dryRun: true, onConfirmToken }).then((r) => r.skipped)
-        : api.call("handlers.forget", { handler: action.handler.name }, { dryRun: true }).then(() => null);
+        ? dryRun(api, "handlers.skip", { handler: action.handler.name }).then(({ result, token }) => ({ skipped: result.skipped, token }))
+        : api.call("handlers.forget", { handler: action.handler.name }, { dryRun: true }).then(() => ({ skipped: null, token: null }));
     run
-      .then((skipped) => live && setDry({ token, skipped }))
+      .then(({ skipped, token }) => live && setDry({ token, skipped }))
       .catch((err: unknown) => live && setError(err));
     return () => {
       live = false;
@@ -315,7 +314,7 @@ export function HandlerActionDialog({ action, onClose, onDone }: { action: Actio
     setError(null);
     const call: Promise<string> =
       action.kind === "skip"
-        ? api.call("handlers.skip", { handler: name }, dry?.token ? { confirmToken: dry.token } : {}).then((r) => t("handlers.skipped", { handler: name, type: r.skipped.eventType }))
+        ? api.call("handlers.skip", { handler: name }, confirmed(dry?.token)).then((r) => t("handlers.skipped", { handler: name, type: r.skipped.eventType }))
         : api.call("handlers.forget", { handler: name }).then(() => t("handlers.forgotten", { handler: name }));
     call
       .then(onDone)

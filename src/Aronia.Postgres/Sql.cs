@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Npgsql;
@@ -14,6 +15,21 @@ namespace Aronia.Postgres;
 /// <summary>Parameter and column helpers for explicit SQL.</summary>
 internal static class Sql
 {
+    private static readonly string[] ParameterNames = CreateParameterNames();
+
+    private static string[] CreateParameterNames()
+    {
+        var names = new string[64];
+        for (var i = 0; i < names.Length; i++)
+        {
+            names[i] = "$" + (i + 1).ToString(CultureInfo.InvariantCulture);
+        }
+        return names;
+    }
+
+    public static string ParameterName(int number) =>
+        number >= 1 && number <= ParameterNames.Length ? ParameterNames[number - 1] : "$" + number.ToString(CultureInfo.InvariantCulture);
+
     public static NpgsqlParameter Uuid(Guid? value) => new() { Value = value is { } v ? v : DBNull.Value, NpgsqlDbType = NpgsqlDbType.Uuid };
 
     public static NpgsqlParameter Text(string? value) => new() { Value = (object?)value ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text };
@@ -45,15 +61,19 @@ internal static class Sql
 
     public static NpgsqlParameter NullUuidArray() => new() { Value = DBNull.Value, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Uuid };
 
-    public static NpgsqlParameter TextArray(IEnumerable<string> values) =>
-        new() { Value = values.ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text };
+    public static NpgsqlParameter TextArray(string[] values) =>
+        new() { Value = values, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text };
 
     public static NpgsqlParameter NullableLong(long? value) => new() { Value = value is { } v ? v : DBNull.Value, NpgsqlDbType = NpgsqlDbType.Bigint };
 
     public static NpgsqlParameter LongArray(IEnumerable<long> values) => new() { Value = values.ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bigint };
 
-    public static NpgsqlParameter UuidArray(IEnumerable<Guid> values) =>
-        new() { Value = values.ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Uuid };
+    public static NpgsqlParameter TextArray(IEnumerable<string> values) => TextArray(values.ToArray());
+
+    public static NpgsqlParameter UuidArray(Guid[] values) =>
+        new() { Value = values, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Uuid };
+
+    public static NpgsqlParameter UuidArray(IEnumerable<Guid> values) => UuidArray(values.ToArray());
 
     public static NpgsqlParameter NullableUuidArray(IEnumerable<Guid?> values) =>
         new() { Value = values.ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Uuid };
@@ -87,10 +107,10 @@ internal static class Sql
     public static JsonArray GetArray(this NpgsqlDataReader reader, int ordinal) => StoredJson.Parse(reader.GetFieldValue<byte[]>(ordinal))!.AsArray();
 
     public static ActorRef GetActor(this NpgsqlDataReader reader, int ordinal) =>
-        JsonSerializer.Deserialize(reader.GetString(ordinal), AroniaJson.Context.ActorRef)!;
+        JsonSerializer.Deserialize(reader.GetFieldValue<byte[]>(ordinal).AsSpan(), AroniaJson.Context.ActorRef)!;
 
     public static Operations.Actor GetFullActor(this NpgsqlDataReader reader, int ordinal) =>
-        JsonSerializer.Deserialize(reader.GetString(ordinal), AroniaJson.Context.Actor)!;
+        JsonSerializer.Deserialize(reader.GetFieldValue<byte[]>(ordinal).AsSpan(), AroniaJson.Context.Actor)!;
 }
 
 /// <summary>The read behind reference stubs and shared components, shared by authoring reads and the Query API.</summary>

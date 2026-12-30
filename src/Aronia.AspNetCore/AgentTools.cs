@@ -68,6 +68,13 @@ internal static class AgentTools
         return value;
     }
 
+    /// <summary>Binds a call's input and runs it through the executor as <paramref name="actor"/>.</summary>
+    public static async Task<OperationOutcome> RunAsync(OperationExecutor executor, Actor actor, OperationDescriptor operation, JsonObject input, bool dryRun, string? confirmToken, CancellationToken ct)
+    {
+        var value = await executor.BindInputAsync(operation, input, actor, ct).ConfigureAwait(false);
+        return await executor.RunAsync(operation, value, new ExecutionOptions(actor, dryRun) { ConfirmToken = confirmToken }, ct).ConfigureAwait(false);
+    }
+
     /// <summary>A result as a JSON object (anything else goes under <c>result</c>).</summary>
     public static JsonObject Serialize(OperationExecutor executor, OperationDescriptor operation, object? result)
     {

@@ -6,10 +6,10 @@
 // idempotency key, the same one when the same call is tried again. It holds no rule: each step is the core's to refuse.
 import type { AuthoringCallOptions, AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { isAroniaError } from "@aronia-cms/client";
-import { dryRunOutdated } from "../../api.js";
+import { captureDryRun, confirmed, dryRunOutdated } from "../../confirmation.js";
 import { notAsItIs, sameReaders, widerReaders, type EditsGo, type NotAsItIs, type WiderReaders } from "./EditsGo.js";
 import { readMarkers } from "../../editor/session.js";
-import { CallKeys, dryRun, fewAtATime, lapseOf, mayPass, type Lapse } from "../../editor/publish/sharedMove.js";
+import { CallKeys, fewAtATime, lapseOf, mayPass, type Lapse } from "../../editor/publish/sharedMove.js";
 
 type View = AuthoringResult<"changesets.get">;
 type Held = View["entries"][number];
@@ -240,7 +240,7 @@ export class TakeOut {
       const read = view.entries.find((e) => e.id === this.#entry)?.parts.map((p) => p.revision) ?? [];
       const input = { changeset: this.#changeset, entry: this.#entry, ...(this.#edits === "keep" ? { move: true, ...(read.length > 0 ? { baseRevision: Math.max(...read) } : {}) } : {}) };
       const send = (options: AuthoringCallOptions) => this.#api.call("changesets.removeEntry", input, options);
-      const { result, token } = await dryRun(send);
+      const { result, token } = await captureDryRun(send);
       const leased = (result.warnings ?? []).filter((w) => w.code === "leasedBy");
       if (leased.length > 0 && !despiteLease) return { why: "leased", messages: leased.map((w) => w.message) };
       const readers = widerReaders(result.warnings);
@@ -251,7 +251,7 @@ export class TakeOut {
     }
     const input = { changeset: this.#changeset, publishAt: this.#at, version: view.version, contentHash: view.contentHash };
     const send = (options: AuthoringCallOptions) => this.#api.call("changesets.schedule", input, options);
-    const { result, token } = await dryRun(send);
+    const { result, token } = await captureDryRun(send);
     const lapse = lapseOf(result.warnings ?? []);
     if (lapse !== null && !despiteLapse) return { why: "lapse", lapse };
     const { changeset } = await this.#write("changesets.schedule", input, token, send);
@@ -337,7 +337,7 @@ export class TakeOut {
   async #write<R>(operation: string, input: unknown, token: string | null, send: (options: AuthoringCallOptions) => Promise<R>): Promise<R> {
     this.#sent = true;
     try {
-      return await send({ idempotencyKey: this.#keys.of(operation, input), ...(token !== null ? { confirmToken: token } : {}) });
+      return await send(confirmed(token, { idempotencyKey: this.#keys.of(operation, input) }));
     } catch (error) {
       if (dryRunOutdated(error)) this.#keys.forget(operation, input);
       throw error;

@@ -234,7 +234,7 @@ public sealed class SiteAnalyzer : DiagnosticAnalyzer
                     }
                     return last ? null : Inside(Having(argument).ToList(), references + 1, $"{argument.Name} has no property '{path[at + 1]}'");
                 case "Aronia.Component<T>" or "Aronia.Components<T>" or "Aronia.RichText<T>" or "Aronia.RichText":
-                    var allowed = ModelAttributes.Effective(property).Where(a => a.AttributeClass is { IsGenericType: true, Name: "AllowComponentsAttribute" }).SelectMany(a => a.AttributeClass!.TypeArguments).ToList();
+                    var allowed = FieldDeclarations.EffectiveAttributes(property).Where(a => a.AttributeClass is { IsGenericType: true, Name: "AllowComponentsAttribute" }).SelectMany(a => a.AttributeClass!.TypeArguments).ToList();
                     if (allowed.Count == 0 && argument is not null)
                     {
                         allowed.Add(argument);

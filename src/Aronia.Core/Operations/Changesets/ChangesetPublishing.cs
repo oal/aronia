@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Aronia.Content;
-using Aronia.Events;
 using Aronia.Json;
 using Aronia.Operations.Entries;
 using Aronia.Problems;
@@ -648,43 +647,18 @@ internal static class ChangesetPublishing
     /// </summary>
     public static async ValueTask<ChangesetPublishResult> PublishAsync(OperationContext ctx, ChangesetRow changeset, string? expectedHash, CancellationToken ct)
     {
-        var hash = await ChangesetRules.CheckContentHashAsync(ctx, changeset, expectedHash, ct).ConfigureAwait(false);
         // The environment policy's approval, checked before any entry is locked or anything written (every surface,
         // scheduled publishes and plans included).
-        await ChangesetReviews.EnsureApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
+        var approved = await PublishFinalization.CheckApprovalAsync(ctx, changeset, expectedHash, ct).ConfigureAwait(false);
         var outcomes = await ValidateNowAsync(ctx, changeset, lockEntries: true, ct, publishing: true, at: changeset.PublishAt).ConfigureAwait(false);
         // Grant limits: the publisher may publish every entry where the publish leaves it (ADR 0033).
         await EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
-        var drafted = await Publisher.LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
-
-        var published = ChangesetRules.Touch(ctx, changeset) with
-        {
-            State = ChangesetStates.Published,
-            PublishedAt = ctx.Now,
-            ContentHash = hash,
-            Failure = null,
-        };
-        // Recorded first, so the changeset's own changes no longer count as pending when draft documents are reprojected.
-        await ctx.Content.UpdateChangesetAsync(published, ct).ConfigureAwait(false);
-        // Who sees it afterwards goes by the sites it had: read before the drafts that name them go.
-        await ctx.Content.RecordClosedSitesAsync(changeset.Id, ct).ConfigureAwait(false);
-        var publications = await Publisher.WriteAsync(ctx, outcomes, changeset.Id, drafted, ct).ConfigureAwait(false);
-        // Its derived routes go with the layer, under the lock whoever derives them holds (ADR 0022, #195).
-        await ctx.Content.LockDraftRoutesAsync(changeset.Id, ct).ConfigureAwait(false);
-        await ctx.Content.DeleteChangesetContentAsync(changeset.Id, ct).ConfigureAwait(false);
-
-        var entries = publications
-            .OrderBy(p => p.EntryId)
-            .Select(p => new ChangesetPublishedEntry(p.EntryId, p.After.Entry.Type, p.Published, p.Unpublished, p.After.Entry.Lifecycle,
-                [.. Publishing.LiveKeys(ctx.Schema, p.After).Select(k => k.Locale)]))
-            .ToList();
-        var tags = publications.SelectMany(p => p.CacheTags).Distinct().ToList();
-        ctx.Emit(EventTypes.ChangesetPublished, null, changeset.Id, new ChangesetPublishedPayload(changeset.Title, hash, entries) { Kind = changeset.Kind, Owner = changeset.Owner },
-            AroniaJson.Context.ChangesetPublishedPayload, tags);
+        var finalized = await PublishFinalization.FinalizeChangesetAsync(ctx, outcomes, ct, approved).ConfigureAwait(false);
+        var publications = finalized.Publications;
 
         return new ChangesetPublishResult
         {
-            Changeset = await ChangesetViews.BuildAsync(ctx, published, ct).ConfigureAwait(false),
+            Changeset = await ChangesetViews.BuildAsync(ctx, finalized.Published, ct).ConfigureAwait(false),
             Entries = [.. publications.OrderBy(p => p.EntryId).Select(p => new ChangesetPublishedEntryInfo(
                 p.EntryId, p.After.Entry.Type,
                 [.. p.Published.Select(v => new PublishedPartInfo(v.Locale, v.Version, v.Number))],

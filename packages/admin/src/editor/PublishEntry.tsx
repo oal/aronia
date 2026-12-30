@@ -11,8 +11,9 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
-import { dryRunOutdated, errorText } from "../api.js";
+import { errorText } from "../api.js";
 import { mayRun, useAccess, useAdminClient, useApp, useSite, type Access } from "../app.js";
+import { confirmed, dryRunOutdated } from "../confirmation.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { NotLiveNotice } from "../components/NotLiveList.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
@@ -293,7 +294,7 @@ export function PublishEntryDialog({
     const { input, token } = shown;
     try {
       // The same call has the same key, so one that got no answer can be sent again without publishing twice.
-      const result = await api.call("entries.publish", input, { idempotencyKey: keys.current.of("entries.publish", input), ...(token ? { confirmToken: token } : {}) });
+      const result = await api.call("entries.publish", input, confirmed(token, { idempotencyKey: keys.current.of("entries.publish", input) }));
       const live = wentLive(result, input.entry);
       const at = result.published?.routes ?? [];
       const own = at.find((r) => r.locale === result.entry.locale) ?? at[0];

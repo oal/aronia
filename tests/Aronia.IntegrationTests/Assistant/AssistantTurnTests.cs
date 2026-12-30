@@ -335,6 +335,26 @@ public sealed partial class AssistantTurnTests
     }
 
     [Fact]
+    public async Task A_declined_confirmation_answers_the_tool_without_running_the_write()
+    {
+        var model = new ScriptedChatClient();
+        await using var host = await StartAsync(model);
+        var article = await ArticleAsync(host);
+        var (kari, _) = await SignInAsync(host, Kari);
+        model.Enqueue(ScriptedReply.Call("d", "delete_entry", new { entry = article }));
+        var asked = await TurnAsync(kari, "Delete it");
+        Assert.Equal("confirm", asked.Stop);
+        Assert.Equal("delete_entry", (string?)asked.Of("confirm").Single()["tool"]);
+
+        model.Enqueue(ScriptedReply.Say("Kept it."));
+        var declined = await TurnAsync(kari, null, asked.Messages, asked.Changeset, new JsonObject { ["toolCall"] = "d", ["apply"] = false });
+        Assert.Equal("answered", declined.Stop);
+        Assert.Contains("declined", model.Requests[^1].Results["d"], StringComparison.Ordinal);
+        var changeset = await host.ExecuteAsync(new GetChangeset { Changeset = Guid.Parse(asked.Changeset!) });
+        Assert.DoesNotContain(changeset.Entries ?? [], e => e.Id.ToString() == article);
+    }
+
+    [Fact]
     public async Task Personal_data_stays_out_of_what_the_model_reads_unless_the_host_sends_it()
     {
         var model = new ScriptedChatClient();

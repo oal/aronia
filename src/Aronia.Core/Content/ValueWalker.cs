@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Problems;
@@ -164,8 +163,22 @@ public static class ValueWalker
     }
 
     /// <summary>Every reference in the tree: reference and asset fields, internal links, rich-text links and shared components.</summary>
-    public static IEnumerable<ReferenceOccurrence> References(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields") =>
-        Fields(schema, set, values, pointer).SelectMany(FieldReferences).Concat(Fields(schema, set, values, pointer).SelectMany(SharedComponents));
+    public static IEnumerable<ReferenceOccurrence> References(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields")
+    {
+        var shared = new List<ReferenceOccurrence>();
+        foreach (var site in Fields(schema, set, values, pointer))
+        {
+            foreach (var occurrence in FieldReferences(site))
+            {
+                yield return occurrence;
+            }
+            shared.AddRange(SharedComponents(site));
+        }
+        foreach (var occurrence in shared)
+        {
+            yield return occurrence;
+        }
+    }
 
     /// <summary>The references a field holds itself, as <see cref="References(ContentSchema, IFieldSet, JsonObject, string)"/> finds them: not those in the fields inside it.</summary>
     public static IEnumerable<ReferenceOccurrence> References(FieldSite site) => FieldReferences(site).Concat(SharedComponents(site));
@@ -467,8 +480,6 @@ public static class ValueWalker
 /// </summary>
 public static class ComponentKeys
 {
-    private const string Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-
     /// <summary>
     /// Visits every component or keyed list item in a part's values, outermost first, without building the walker's
     /// field sites or paths: the keys themselves are all most callers need, and a large list is walked on every patch.
@@ -693,18 +704,6 @@ public static class ComponentKeys
         return keys;
     }
 
-    /// <summary>Gives a new key that isn't in <paramref name="taken"/> (which it extends).</summary>
-    internal static string NewKey(HashSet<string> taken)
-    {
-        string key;
-        do
-        {
-            key = RandomNumberGenerator.GetString(Alphabet, 4);
-        }
-        while (!taken.Add(key));
-        return key;
-    }
-
     /// <summary>Gives every component without a key a new one that isn't in <paramref name="taken"/> (which it extends).</summary>
     public static void Assign(ContentSchema schema, IFieldSet set, JsonObject values, HashSet<string> taken)
     {
@@ -712,7 +711,7 @@ public static class ComponentKeys
         {
             if (component.Key is null)
             {
-                component.Item["key"] = NewKey(taken);
+                component.Item["key"] = MatchedLists.NewKey(taken);
             }
         }
     }

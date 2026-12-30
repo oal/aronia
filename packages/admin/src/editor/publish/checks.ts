@@ -12,7 +12,8 @@ import { mayRun, type Access } from "../../app.js";
 import { notLiveIn, type NotLive } from "../../model/notLive.js";
 import { endTimes, type EndTimed } from "../../model/publishUntil.js";
 import { mayChangeSomewhere, rightsFor, writes } from "../../model/rights.js";
-import { dryRun, fewAtATime, mayPass } from "./sharedMove.js";
+import { captureDryRun } from "../../confirmation.js";
+import { fewAtATime, mayPass } from "./sharedMove.js";
 
 export type PublishResult = AuthoringResult<"entries.publish">;
 export interface PublishInput {
@@ -254,7 +255,7 @@ class Asker {
 
   async #try(input: PublishInput): Promise<Tried> {
     try {
-      return { ...(await dryRun((options) => this.#api.call("entries.publish", input, options))), error: null };
+      return { ...(await captureDryRun((options) => this.#api.call("entries.publish", input, options))), error: null };
     } catch (error) {
       if (mayPass(error) || !isAroniaError(error)) throw error;
       return { result: null, token: null, error };

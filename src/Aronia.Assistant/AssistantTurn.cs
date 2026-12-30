@@ -205,8 +205,7 @@ internal sealed partial class AssistantTurn(
         }
         try
         {
-            // Without the access lock: nothing is written here, and the executor takes it for each write.
-            run.Actor = await StoredActors.RecheckAsync(read, access, run.Actor, clock.GetUtcNow(), ct, lockAccess: false).ConfigureAwait(false);
+            run.Actor = await AgentConfirmation.RecheckActorAsync(read, access, clock, run.Actor, ct).ConfigureAwait(false);
         }
         catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.Unauthenticated)
         {
@@ -597,7 +596,7 @@ internal sealed partial class AssistantTurn(
         }
         else if (!run.Request.Apply)
         {
-            outcome = new ToolOutcome.Refused("{\"declined\":true,\"message\":\"The person declined, so nothing changed. Don't try it again unless they ask.\"}", "declined");
+            outcome = new ToolOutcome.Refused(ToolOutcome.DeclinedContent, "declined");
         }
         else if (kept is null)
         {

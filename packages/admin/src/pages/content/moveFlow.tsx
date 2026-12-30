@@ -11,6 +11,7 @@ import type { AuthoringInput, AuthoringResult } from "@aronia-cms/client/authori
 import { useApp } from "../../app.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { useLayerFor } from "../../components/WorkingIn.js";
+import { captureDryRun, confirmed } from "../../confirmation.js";
 import { Button } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 
@@ -76,7 +77,9 @@ export function useMoveConfirmation(): MoveConfirmation {
     let token: string | null = null;
     let dry: MoveResult;
     try {
-      dry = await api.call("entries.move", { entry: id, ...input }, { dryRun: true, onConfirmToken: (tk) => (token = tk) });
+      const captured = await captureDryRun((options) => api.call("entries.move", { entry: id, ...input }, options));
+      dry = captured.result;
+      token = captured.token;
     } catch (error) {
       if (isAroniaError(error) && error.reason === "approvalRequired") {
         return wait({ id, title, input, state: "approval", moved: null, token: null, refusal: error, error: null, busy: false });
@@ -95,7 +98,7 @@ export function useMoveConfirmation(): MoveConfirmation {
     const move = pending;
     setPending({ ...move, busy: true, error: null });
     api
-      .call("entries.move", { entry: move.id, ...move.input }, { confirmToken: move.token! })
+      .call("entries.move", { entry: move.id, ...move.input }, confirmed(move.token))
       .then(() => finish({ kind: "moved" }))
       .catch((error: unknown) => setPending({ ...move, busy: false, error }));
   };

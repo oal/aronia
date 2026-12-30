@@ -1,7 +1,5 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
-using Aronia.Json;
 using Aronia.Problems;
 using Aronia.Schema;
 using Aronia.Storage;
@@ -578,24 +576,6 @@ internal static class Publishing
     }
 
     /// <summary>
-    /// Values for a derived document in the shape they are stored in: the host's model's, or on a host on an older model,
-    /// the applied model's keys (<see cref="ContentSchema.Upgrade"/>, with computed values taken from the older shape).
-    /// </summary>
-    internal static (ContentSchema Schema, ContentTypeSchema Type, JsonObject Fields) StoredShape(OperationContext ctx, ContentTypeSchema type, JsonObject fields)
-    {
-        if (!ctx.View.IsOlder || ctx.View.StoredSchema.FindType(type.Key) is not { } stored)
-        {
-            return (ctx.Schema, type, fields);
-        }
-        var result = stored.Upgrade(fields);
-        foreach (var computed in stored.Computed)
-        {
-            result[computed.Key] = computed.TryRead(fields, out var value) ? value?.DeepClone() : null;
-        }
-        return (ctx.View.StoredSchema, stored, result);
-    }
-
-    /// <summary>
     /// An entry's published documents as <paramref name="after"/> has them, in <paramref name="live"/>'s keys, without writing them:
     /// what <see cref="ProjectAsync"/> writes, and what a version overlay (ADR 0037) stores of a stored version. A document's
     /// <c>sys.updatedAt</c> is the time of the projection, or with <paramref name="updatedAtPublish"/> its parts' publish time
@@ -609,61 +589,33 @@ internal static class Publishing
         var result = new List<(PublishedDocumentRow, DocumentStub)>();
         foreach (var key in live)
         {
-            var raw = PublishedValues(after, key.Locale);
-            var merged = type.Upgrade(raw);
-            // A document carrying fields this schema doesn't know is stamped with the applied manifest that describes
-            // them; replicas on that manifest serve it as is, and this one hides those fields when reading.
-            var carriesUnknown = raw.Any(p => type.IsUnknownKey(p.Key));
-            var fields = carriesUnknown ? type.Invariant.Carry(merged, raw) : merged;
-            if (type.Computed.Count > 0)
-            {
-                ComputedValues.Set(type, fields, computed is not null && computed.TryGetValue(key, out var values)
-                    ? values
-                    : ctx.Uncomputed is { } uncomputed
-                        ? uncomputed.Project(ctx, type, fields, entry.Id)
-                        : ComputedValues.Projected(ctx.Registry, type, fields, entry.Id, key.Locale));
-            }
-            var (schema, model, storedFields) = StoredShape(ctx, type, fields);
-            fields = storedFields;
+            var values = DocumentAssembly.Merge(after, key.Locale, draft: false);
             var main = type.HasVariants ? after.Variant(key.Locale)! : after.Invariant;
             var url = routes.FirstOrDefault(r => r.SiteId == key.SiteId && r.Locale == key.Locale)?.Path;
             var alternates = routes.Where(r => r.SiteId == key.SiteId && r.Locale != key.Locale).ToDictionary(r => r.Locale, r => r.Path, StringComparer.Ordinal);
             var publishedAt = after.PartsFor(key.Locale).Max(p => p.Part.PublishedAt ?? ctx.Now);
-
-            var document = new PublishedEntry
-            {
-                Id = entry.Id,
-                Type = entry.Type,
-                Locale = key.Locale,
-                Sys = new PublishedSys
-                {
-                    Site = entry.SiteId,
-                    Version = main.Published!.Id,
-                    Title = EntryLoader.Title(model, fields),
-                    Url = url,
-                    Alternates = alternates,
-                    CreatedAt = entry.CreatedAt,
-                    UpdatedAt = updatedAtPublish ? publishedAt : ctx.Now,
-                    PublishedAt = publishedAt,
-                    FirstPublishedAt = main.Part.FirstPublishedAt ?? publishedAt,
-                    Parent = type.IsPage ? after.CurrentParent : null,
-                    RequestedLocale = key.Locale,
-                },
-                Fields = fields,
-            };
-            var refIds = ValueWalker.References(schema, model, fields).Select(r => r.Target).Distinct().ToList();
+            var body = DocumentAssembly.Publish(ctx, after, key, values, new DocumentAssembly.Sys(
+                main.Published!.Id,
+                EntryStatus.Published,
+                url,
+                alternates,
+                updatedAtPublish ? publishedAt : ctx.Now,
+                publishedAt,
+                main.Part.FirstPublishedAt ?? publishedAt), computed);
             // The row's publish time (what listings sort and filter on as publishedAt) is the document's sys.publishedAt,
             // not the projection's time: a document projected again without its parts publishing (another locale's
             // publish, a schema action) keeps its place.
+            // A document carrying fields this schema doesn't know is stamped with the applied manifest that describes
+            // them; replicas on that manifest serve it as is, and this one hides those fields when reading.
             result.Add((new PublishedDocumentRow(
                 key.SiteId, entry.Id, key.Locale, entry.Type,
-                JsonSerializer.Serialize(document, AroniaJson.Context.PublishedEntry),
-                [$"e:{entry.Id}"], ctx.View.IsOlder ? ctx.View.AppliedHash : carriesUnknown ? ctx.View.AppliedHash : ctx.Schema.Hash, publishedAt)
+                body.DocumentJson,
+                [$"e:{entry.Id}"], ctx.View.IsOlder ? ctx.View.AppliedHash : body.CarriesUnknown ? ctx.View.AppliedHash : ctx.Schema.Hash, publishedAt)
             {
-                RefIds = refIds,
-                SortKeysJson = DocumentSortKeys.ToJson(ctx.View.IsOlder ? ctx.View.StoredSchema : ctx.Schema, ctx.View.StoredSchema, model.Key, fields, document.Sys.Title, key.Locale),
+                RefIds = body.RefIds,
+                SortKeysJson = body.SortKeysJson,
             },
-                new DocumentStub(key.SiteId, key.Locale, document.Sys.Title, url)));
+                new DocumentStub(key.SiteId, key.Locale, body.Title, url)));
         }
         return result;
     }
