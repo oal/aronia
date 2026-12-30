@@ -56,7 +56,17 @@ public sealed class Selection
         {
             return this;
         }
-        var shared = new Selection(IncludesAll, Sys, Fields, new Dictionary<string, Selection>(StringComparer.Ordinal));
+        var cache = LazyInitializer.EnsureInitialized(ref _byEntryType, static () => new(StringComparer.Ordinal));
+        return cache.GetOrAdd(type, static (key, self) => self.EntryTypeSelection(key), this);
+    }
+
+    private ConcurrentDictionary<string, Selection>? _byEntryType;
+
+    private static readonly IReadOnlyDictionary<string, Selection> NoFragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
+
+    private Selection EntryTypeSelection(string type)
+    {
+        var shared = new Selection(IncludesAll, Sys, Fields, NoFragments);
         return Fragments.TryGetValue(type, out var fragment) ? Merge(shared, fragment) : shared;
     }
 

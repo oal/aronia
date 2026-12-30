@@ -19,7 +19,7 @@ public sealed class EntryRead<T> where T : class
         Title = (string?)sys["title"];
         Url = (string?)sys["url"];
         UrlLocale = Url is null ? null : (string?)sys["locale"] ?? Locale;
-        Alternates = (sys["alternates"] as JsonObject ?? []).Where(p => p.Value is not null).ToDictionary(p => p.Key, p => (string)p.Value!, StringComparer.Ordinal);
+        Alternates = ReadValues.Alternates(sys["alternates"]);
         PublishedAt = Instant(sys["publishedAt"]);
         FirstPublishedAt = Instant(sys["firstPublishedAt"]);
         UpdatedAt = Instant(sys["updatedAt"]);
@@ -89,7 +89,7 @@ public sealed class EntryValue<TResult>
         Title = (string?)sys["title"];
         Url = (string?)sys["url"];
         UrlLocale = Url is null ? null : (string?)sys["locale"] ?? Locale;
-        Alternates = (sys["alternates"] as JsonObject ?? []).Where(p => p.Value is not null).ToDictionary(p => p.Key, p => (string)p.Value!, StringComparer.Ordinal);
+        Alternates = ReadValues.Alternates(sys["alternates"]);
         PublishedAt = Instant(sys["publishedAt"]);
         FirstPublishedAt = Instant(sys["firstPublishedAt"]);
         UpdatedAt = Instant(sys["updatedAt"]);
@@ -234,3 +234,14 @@ public sealed record TreeItem
 /// <summary>A page above a resolved page.</summary>
 /// <param name="UrlLocale">The locale <paramref name="Url"/> is in.</param>
 public sealed record Breadcrumb(Guid Id, string Type, string? Title, string? Url, string? UrlLocale);
+
+internal static class ReadValues
+{
+    private static readonly IReadOnlyDictionary<string, string> NoAlternates = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>The sys alternates as a dictionary, sharing one empty answer for entries without any.</summary>
+    public static IReadOnlyDictionary<string, string> Alternates(JsonNode? node) =>
+        node is JsonObject alternates && alternates.Count > 0
+            ? alternates.Where(p => p.Value is not null).ToDictionary(p => p.Key, p => (string)p.Value!, StringComparer.Ordinal)
+            : NoAlternates;
+}

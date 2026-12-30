@@ -25,6 +25,16 @@ public sealed class SelectionTests
         inner is null ? new Dictionary<string, FieldSelection>() : new Dictionary<string, FieldSelection> { ["items"] = new(inner, inner, []) }, new Dictionary<string, Selection>());
 
     [Fact]
+    public void The_selection_for_a_type_is_computed_once()
+    {
+        var article = new Selection(true, false, new Dictionary<string, FieldSelection>(), new Dictionary<string, Selection>());
+        var selection = new Selection(false, false, new Dictionary<string, FieldSelection>(), new Dictionary<string, Selection>(StringComparer.Ordinal) { ["article"] = article });
+        Assert.Same(selection.ForEntryType("article"), selection.ForEntryType("article"));
+        Assert.Same(selection.ForEntryType("page"), selection.ForEntryType("page"));
+        Assert.NotSame(selection.ForEntryType("article"), selection.ForEntryType("page"));
+    }
+
+    [Fact]
     public void A_part_a_selection_repeats_is_checked_once()
     {
         // Forty types nested four deep are two and a half million places, and one hundred and sixty parts.

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -549,7 +550,7 @@ internal static class QueryEndpoints
         {
             MarkHints(context);
         }
-        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using var buffer = new PooledBufferWriter(4096);
         using (var writer = new Utf8JsonWriter(buffer, AroniaJson.WriterOptions))
         {
             body.WriteTo(writer);
@@ -570,17 +571,104 @@ internal static class QueryEndpoints
         await response.Body.WriteAsync(bytes, context.RequestAborted).ConfigureAwait(false);
     }
 
-    internal static string ETagOf(ReadOnlySpan<byte> body) => "\"" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(body))[..32] + "\"";
+    /// <summary>An <see cref="IBufferWriter{T}"/> over a rented array: it grows by renting a larger one and returns each one when done.</summary>
+    private sealed class PooledBufferWriter(int initialCapacity) : IBufferWriter<byte>, IDisposable
+    {
+        private byte[] _buffer = ArrayPool<byte>.Shared.Rent(initialCapacity);
+        private int _written;
+
+        public ReadOnlyMemory<byte> WrittenMemory => _buffer.AsMemory(0, _written);
+
+        public void Advance(int count) => _written += count;
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            Ensure(sizeHint);
+            return _buffer.AsMemory(_written);
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0)
+        {
+            Ensure(sizeHint);
+            return _buffer.AsSpan(_written);
+        }
+
+        private void Ensure(int sizeHint)
+        {
+            if (sizeHint < 1)
+            {
+                sizeHint = 1;
+            }
+            if (_buffer.Length - _written >= sizeHint)
+            {
+                return;
+            }
+            var next = ArrayPool<byte>.Shared.Rent(Math.Max(_buffer.Length * 2, _written + sizeHint));
+            _buffer.AsSpan(0, _written).CopyTo(next);
+            ArrayPool<byte>.Shared.Return(_buffer);
+            _buffer = next;
+        }
+
+        public void Dispose()
+        {
+            if (_buffer.Length > 0)
+            {
+                ArrayPool<byte>.Shared.Return(_buffer);
+                _buffer = [];
+            }
+        }
+    }
+
+    internal static string ETagOf(ReadOnlySpan<byte> body)
+    {
+        Span<byte> hash = stackalloc byte[32];
+        System.Security.Cryptography.SHA256.HashData(body, hash);
+        Span<char> text = stackalloc char[34];
+        text[0] = '"';
+        text[33] = '"';
+        for (var i = 0; i < 16; i++)
+        {
+            var b = hash[i];
+            text[1 + i * 2] = Hex(b >> 4);
+            text[2 + i * 2] = Hex(b & 0xF);
+        }
+        return new string(text);
+    }
+
+    private static char Hex(int value) => (char)(value < 10 ? '0' + value : 'a' + value - 10);
 
     /// <summary>Whether <c>If-None-Match</c> names <paramref name="etag"/> (a strong one), weak or strong, alone, in a list or with <c>*</c>.</summary>
     internal static bool IfNoneMatch(HttpRequest request, string etag)
     {
-        var header = request.Headers.IfNoneMatch.ToString();
-        if (header.Length == 0)
+        var header = request.Headers.IfNoneMatch.ToString().AsSpan().Trim();
+        if (header.IsEmpty)
         {
             return false;
         }
-        return header.Trim() == "*" || header.Split(',').Select(t => t.Trim()).Select(t => t.StartsWith("W/", StringComparison.Ordinal) ? t[2..] : t).Contains(etag);
+        if (header is "*")
+        {
+            return true;
+        }
+        var expected = etag.AsSpan();
+        while (!header.IsEmpty)
+        {
+            var comma = header.IndexOf(',');
+            var token = (comma < 0 ? header : header[..comma]).Trim();
+            if (token.StartsWith("W/", StringComparison.Ordinal))
+            {
+                token = token[2..];
+            }
+            if (token.Equals(expected, StringComparison.Ordinal))
+            {
+                return true;
+            }
+            if (comma < 0)
+            {
+                break;
+            }
+            header = header[(comma + 1)..];
+        }
+        return false;
     }
 
     private static readonly ConditionalWeakTable<ContentSchema, Lazy<byte[]>> SchemaJson = [];

@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Json;
 using Aronia.Schema;
+using Aronia.Serialization;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
@@ -131,16 +132,76 @@ internal static class DocumentAssembly
         {
             return JsonSerializer.Serialize(document, AroniaJson.Context.PublishedEntry);
         }
-        var node = JsonSerializer.SerializeToNode(document, AroniaJson.Context.PublishedEntry)!.AsObject();
+        // As the JsonNode tree's ToJsonString() wrote it: PublishedEntry's names and order, with the default encoder.
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>(document.Fields.Count * 64 + 256);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("id", document.Id);
+            writer.WriteString("type", document.Type);
+            writer.WriteString("locale", document.Locale);
+            writer.WritePropertyName("sys");
+            WriteSys(writer, document.Sys, unpublished);
+            writer.WritePropertyName("fields");
+            document.Fields.WriteTo(writer);
+            writer.WriteEndObject();
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    private static void WriteSys(Utf8JsonWriter writer, PublishedSys sys, bool unpublished)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("site", sys.Site);
+        if (unpublished)
+        {
+            writer.WriteNull("version");
+        }
+        else
+        {
+            writer.WriteString("version", sys.Version);
+        }
+        writer.WriteString("status", StatusText(sys.Status));
+        writer.WriteString("title", sys.Title);
+        writer.WriteString("url", sys.Url);
+        writer.WriteStartObject("alternates");
+        foreach (var (locale, url) in sys.Alternates)
+        {
+            writer.WriteString(locale, url);
+        }
+        writer.WriteEndObject();
+        writer.WriteString("createdAt", FieldJson.FormatInstant(sys.CreatedAt));
+        writer.WriteString("updatedAt", FieldJson.FormatInstant(sys.UpdatedAt));
         if (unpublished)
         {
             // A draft document of a part that was never published has no version and no publish times.
-            node["sys"]!["version"] = null;
-            node["sys"]!["publishedAt"] = null;
-            node["sys"]!["firstPublishedAt"] = null;
+            writer.WriteNull("publishedAt");
+            writer.WriteNull("firstPublishedAt");
         }
-        return node.ToJsonString();
+        else
+        {
+            writer.WriteString("publishedAt", FieldJson.FormatInstant(sys.PublishedAt));
+            writer.WriteString("firstPublishedAt", FieldJson.FormatInstant(sys.FirstPublishedAt));
+        }
+        if (sys.Parent is { } parent)
+        {
+            writer.WriteString("parent", parent);
+        }
+        else
+        {
+            writer.WriteNull("parent");
+        }
+        writer.WriteString("requestedLocale", sys.RequestedLocale);
+        writer.WriteEndObject();
     }
+
+    private static string StatusText(EntryStatus status) => status switch
+    {
+        EntryStatus.Unpublished => "unpublished",
+        EntryStatus.Published => "published",
+        EntryStatus.Changed => "changed",
+        _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
+    };
 
     /// <summary>
     /// Values for a derived document in the shape they are stored in: the host's model's, or on a host on an older model,
