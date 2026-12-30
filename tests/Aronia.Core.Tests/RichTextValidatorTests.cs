@@ -38,6 +38,9 @@ public sealed class RichTextValidatorTests
 
     [Theory]
     [InlineData("""{ "type": "paragraph" }""", "/fields/body/type")]
+    [InlineData("""{ "type": 5, "attrs": { "schemaVersion": 1 }, "content": [] }""", "/fields/body/type")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": 5 } ] }""", "/fields/body/content/0")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": {}, "text": "x" } ] } ] }""", "/fields/body/content/0/content/0")]
     [InlineData("""{ "type": "doc", "content": [] }""", "/fields/body/attrs")]
     [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 2 }, "content": [] }""", "/fields/body/attrs")]
     [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "html", "text": "<script>" } ] }""", "/fields/body/content/0")]
