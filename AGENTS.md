@@ -113,9 +113,9 @@ Each of these has several implementations on purpose, held together by shared ca
 **The local gate is `scripts/gate.sh`** ([scripts](scripts/AGENTS.md) has the rest):
 
 - **While working**, run the tests you touch (`dotnet test tests/X --filter …`, one Vitest file).
-- **One branch:** commit, then run `scripts/gate.sh` once. That is all it needs before its review. Never run a full gate, a whole suite by hand or every E2E
-  script for one. A change to one flow runs that flow (`E2E_ONLY=… scripts/e2e-admin.sh`).
-- **A review** starts on the quick check's result (`scripts/gate.sh --plan`) and runs only its own probing tests.
+- **Before its review, a branch runs no gate:** the solution builds, the tests of what it changed pass, and the pull request says which ran. Never run
+  `scripts/gate.sh`, a whole suite by hand or every E2E script for it. A change to one flow runs that flow (`E2E_ONLY=… scripts/e2e-admin.sh`).
+- **A review** relies on those tests and runs only its own probing tests.
 - **Approved branches** get one full gate together, in `gate/<name>`, run by whoever coordinates, never by an implementer or a reviewer. Nothing goes to
   `main` before it.
 - **Never write a gate script or a lock of your own**, and never rename a branch to `gate/…` to get a full gate on it.
