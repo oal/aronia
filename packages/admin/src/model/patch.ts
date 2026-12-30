@@ -7,6 +7,7 @@
 // held, until they are sent again or discarded. Pure state, no React, no calls.
 import type { JsonValue } from "@aronia-cms/client";
 import { canonical, isObject, type JsonObject } from "./diff.js";
+import { joinTexts, type JoinedText } from "./joinText.js";
 import { writesTo, type Write } from "./undo.js";
 
 /** One step of a path: a field (of an entry, an object, a component or an item) or a list item by its key. */
@@ -290,6 +291,8 @@ export function toPatch(changes: readonly Change[]): Patch {
  */
 export interface FieldConflict {
   path: string;
+  /** What a rich text of yours was made from: what each changed is told by it (`joinTexts`). */
+  base?: JsonValue | undefined;
   mine: JsonValue;
   theirs: JsonValue | undefined;
   gone?: boolean;
@@ -297,6 +300,19 @@ export interface FieldConflict {
   op?: ListOp;
   /** What the person typed in the field since: shown there, and sent only once they say so (`keepTyped`). */
   typed?: { value: JsonValue; unset?: boolean };
+}
+
+/** The two rich texts of a conflict put together, with a side's words where both changed the same; null for another value. */
+export function sidesOf(c: FieldConflict, newKey?: () => string): JoinedText | null {
+  return c.gone || c.op || c.unset || c.theirs === undefined ? null : joinTexts(c.base, c.mine, c.theirs, newKey);
+}
+
+/** What keeping both writes: their text and yours after it. Null where two values can't stand one after the other. */
+export function bothOf(c: FieldConflict, newKey?: () => string): JsonValue | null {
+  const sides = sidesOf(c, newKey);
+  if (sides) return sides.pick("both");
+  if (c.gone || c.op || c.unset || typeof c.mine !== "string" || typeof c.theirs !== "string" || c.mine.trim() === "" || c.theirs.trim() === "") return null;
+  return `${c.theirs.trimEnd()}\n\n${c.mine.trimStart()}`;
 }
 
 /** What `rebase` decided. */
@@ -338,7 +354,8 @@ export function same(a: JsonValue | undefined, b: JsonValue | undefined): boolea
 
 /**
  * One change against a newer state of the draft. A value goes on (based on the value there now) when the path still
- * holds what it was based on, and is dropped when it already holds the value; otherwise it is a conflict. With `adopt`
+ * holds what it was based on, and is dropped when it already holds the value; two changes of a rich text in different blocks
+ * are joined (`joinTexts`); otherwise it is a conflict. With `adopt`
  * (the path is inside what the form's own batch just wrote), the value there is the form's own, as the core
  * normalised it, and becomes the base. A list operation goes on while its keys are there (an insert whose anchor went
  * goes to the end, a move whose anchor went stays where it is); a removal of an item someone else changed is a conflict.
@@ -376,7 +393,9 @@ function rebaseOne(change: Change, now: JsonObject, shape: Shape | undefined, ad
   if (change.back && same(current, change.value)) return {};
   if (adopt || same(current, change.base)) return { keep: { ...change, base: current } };
   if (same(current, change.value)) return {};
-  return { conflict: { path: change.path, mine: change.value, theirs: current, ...unset } };
+  const joined = change.kind === "set" ? joinTexts(change.base, change.value, current) : null;
+  if (joined?.certain) return { keep: { ...change, value: joined.pick("mine"), base: current } };
+  return { conflict: { path: change.path, ...(joined ? { base: change.base } : {}), mine: change.value, theirs: current, ...unset } };
 }
 
 /** Whether a change only moves an item: it holds nothing of what is in it. */
@@ -878,6 +897,11 @@ export class EditBuffer {
     this.server = now;
     this.revision = Math.max(this.revision, revision);
     const first = rebase(sent, now, this.shape);
+    // Typed on after a change that collides: based on what that was made from, so its words aren't taken for the draft's.
+    this.pending = this.pending.map((p) => {
+      const c = p.kind === "op" ? undefined : first.conflicts.find((f) => f.path === p.path && "base" in f);
+      return c ? { ...p, base: c.base } : p;
+    });
     // Written over whole (or removed) since: the collision is with that, which is what the form shows.
     // Typed over since with what the draft holds: that is what the person wants there, and there is nothing to ask.
     const settled = (c: FieldConflict, p: Change) => !c.gone && p.kind !== "op" && !p.back && p.path === c.path && same(p.value, c.theirs);
@@ -1007,7 +1031,16 @@ export class EditBuffer {
     if (!conflict || conflict.gone) return;
     this.conflicts.delete(path);
     if (conflict.op) this.op(conflict.op);
-    else this.set(path, conflict.mine, conflict.unset === true);
+    else this.set(path, sidesOf(conflict)?.pick("mine") ?? conflict.mine, conflict.unset === true);
+  }
+
+  /** Keeps both after a conflict in a text: what is saved, and yours after it. */
+  keepBoth(path: string): void {
+    const conflict = this.conflicts.get(path);
+    const both = conflict ? bothOf(conflict, this.newKey) : null;
+    if (both === null) return;
+    this.conflicts.delete(path);
+    this.set(path, both);
   }
 
   /** Keeps what was typed in the field since the conflict came: a third value, sent now. */
@@ -1018,9 +1051,12 @@ export class EditBuffer {
     this.set(path, conflict.typed.value, conflict.typed.unset === true);
   }
 
-  /** Takes theirs after a conflict: yours goes, the form shows what is saved. */
+  /** Takes theirs after a conflict: yours goes, but for what you changed in a rich text where they didn't. */
   takeTheirs(path: string): void {
+    const conflict = this.conflicts.get(path);
     this.conflicts.delete(path);
+    const text = conflict ? sidesOf(conflict)?.pick("theirs") : undefined;
+    if (text !== undefined && !same(text, getAt(this.server, path, this.shape))) this.set(path, text);
   }
 
   /**
@@ -1041,6 +1077,33 @@ export class EditBuffer {
     const move = (c: Change): Change => (c.kind !== "op" && c.path === path && same(c.base, from) ? { ...c, base: to } : c);
     this.pending = this.pending.map(move);
     if (this.inflight) this.inflight = { ...this.inflight, changes: this.inflight.changes.map(move) };
+  }
+
+  /**
+   * What isn't saved as changes that stand alone, each with what it was made from, to be made on another draft (`takeUp`).
+   * A value that waits for a choice goes as the person's: met by another value there, it waits for one again.
+   */
+  unsavedChanges(): Change[] {
+    const waiting = [...this.conflicts.values()].flatMap((c): Change[] => {
+      if (c.op) return [];
+      const { value, unset } = c.typed ?? { value: c.mine, unset: c.unset };
+      return [{ kind: unset ? "unset" : "set", path: c.path, value, base: "base" in c ? c.base : c.mine }];
+    });
+    const sent = this.inflight?.changes ?? [];
+    return [...normalise([...sent, ...this.pending], this.server, this.shape), ...this.held.map((h) => h.change), ...waiting];
+  }
+
+  /** Goes on over another draft, whatever its revision, with these changes made on it as after a conflict. */
+  takeUp(changes: readonly Change[], fields: JsonObject, revision: number): FieldConflict[] {
+    this.clear();
+    this.undone = null;
+    this.server = fields;
+    this.revision = revision;
+    // An item there already was saved after all.
+    const left = changes.filter((c) => c.kind !== "op" || c.op.op !== "insert" || getAt(fields, pathOf(c), this.shape) === undefined);
+    const { resend, conflicts } = rebase(left, fields, this.shape);
+    this.pending = normalise(resend, fields, this.shape);
+    return this.note(conflicts);
   }
 
   /** Drops everything that isn't saved: the form shows the draft as it was last read. */

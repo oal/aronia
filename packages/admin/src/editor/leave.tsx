@@ -10,6 +10,7 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import type { JsonValue } from "@aronia-cms/client";
 import { toMarkdown, toPlainText, type RichText } from "@aronia-cms/richtext";
 import { useWorkingIn } from "../app.js";
+import { ProblemNotice } from "../components/Problem.js";
 import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { isObject, type JsonObject } from "../model/diff.js";
@@ -19,6 +20,7 @@ import { ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
 import type { EditorMode, EditorSearch } from "./search.js";
 import type { FormSaving } from "./saving.js";
+import { useChoice } from "./useChoice.js";
 import type { ConflictView, EditorSession, EditorTarget } from "./session.js";
 
 /** An open form, as the leave check names what isn't saved in it. */
@@ -105,6 +107,8 @@ export function useLeaveCheck(saving: FormSaving, target: EditorTarget, passed =
   // Leaving with unsent changes: written first; asked only when they still can't be.
   const blocks = async (to: Parameters<typeof samePart>[0]) => {
     const { mode, changeset } = to.next.search as EditorSearch;
+    // The form went on in another layer by itself, and the address follows it there.
+    if ((changeset ?? null) === target.changeset && !samePart(to) && samePart({ ...to, current: { ...to.current, search: { ...(to.current.search as EditorSearch), changeset: target.changeset ?? undefined } } })) return false;
     if (samePart(to)) return fields.redrawn(mode ?? null) && !(await askUnfinished());
     if (saving.unsaved && !(await leaving.ask(saving.forms))) return true;
     if (switched.current === (changeset ?? null)) return false;
@@ -351,7 +355,7 @@ function UnsavedList({ form: { session, model, type } }: { form: OpenForm }) {
       {conflicts.map((c) => (
         <li key={`c${c.path}`}>
           <strong>{pathLabel(model, type, values, shape, c.path) || pathLabel(model, type, session.buffer.server, shape, c.path)}</strong>:{" "}
-          {c.by ? t("conflict.changedBy", { name: actorName(c.by, { t }) }) : t("conflict.changed")}
+          {c.elsewhere ? t("conflict.elsewhere") : c.by ? t("conflict.changedBy", { name: actorName(c.by, { t }) }) : t("conflict.changed")}
         </li>
       ))}
     </ul>
@@ -410,6 +414,7 @@ function looseConflict(c: ConflictView): boolean {
  */
 export function UnsavedNotice({ session, model, type }: { session: EditorSession; model: FormModel; type: TypeDef }) {
   const { t } = useI18n();
+  const { busy, error, choose } = useChoice(session);
   const held = session.heldAt();
   const loose = session.conflictList().filter(looseConflict);
   if (held.length === 0 && loose.length === 0) return null;
@@ -462,17 +467,18 @@ export function UnsavedNotice({ session, model, type }: { session: EditorSession
           {session.readOnly ? null : (
             <div className="buttons">
               {c.op ? (
-                <Button size="sm" variant="primary" onPress={() => session.keepMine(c.path)}>
+                <Button size="sm" variant="primary" isDisabled={busy} onPress={() => choose(c.path, "mine")}>
                   {t("conflict.removeAnyway")}
                 </Button>
               ) : null}
-              <Button size="sm" onPress={() => session.takeTheirs(c.path)}>
+              <Button size="sm" isDisabled={busy} onPress={() => choose(c.path, "theirs")}>
                 {c.op ? t("conflict.keepIt") : t("conflict.dismiss")}
               </Button>
             </div>
           )}
         </div>
       ))}
+      {error ? <ProblemNotice error={error} /> : null}
     </Notice>
   );
 }

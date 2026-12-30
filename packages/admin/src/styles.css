@@ -6193,7 +6193,11 @@ img.ProseMirror-separator {
 .conflict-actions {
   padding: var(--space-3) 14px;
 }
-.conflict-typed {
+.conflict-does {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+.conflict-more {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -6201,7 +6205,7 @@ img.ProseMirror-separator {
   padding: var(--space-3) 14px;
   border-top: 1px solid var(--border);
 }
-.conflict-typed p {
+.conflict-more p {
   flex: 1 1 14rem;
   margin: 0;
 }

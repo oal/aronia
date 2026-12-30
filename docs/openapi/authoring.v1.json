@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:50185abb734d5173760a96d313b70eaa7886dce41088d3c73ebc7b74a8e027e8"
+    "x-aronia-catalog-hash": "sha256:42c3339e69c866a24a18d1c71e9e0a7eebb67c8233b594e7571aac9429fc28d7"
   },
   "servers": [
     {
@@ -3365,7 +3365,7 @@
     "/entries/{entry}/checkpoints": {
       "post": {
         "operationId": "drafts.checkpoint",
-        "summary": "Save a checkpoint of an entry's draft (the shared draft, or a changeset's): an immutable copy in its history, with an optional note, that entries.restoreVersion can bring back. Checkpoints are kept for the retention period (90 days by default).",
+        "summary": "Save a checkpoint of an entry's draft (the shared draft, or a changeset's): an immutable copy in its history, with an optional note, that entries.restoreVersion can bring back. With set, the copy has these values in place of the draft's, and the draft itself stays as it is: a text that gave way to someone else's is kept this way. Checkpoints are kept for the retention period (90 days by default).",
         "tags": [
           "drafts"
         ],
@@ -3434,6 +3434,17 @@
                   "summary": "Save a changeset's draft",
                   "value": {
                     "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+                  }
+                },
+                "example3": {
+                  "summary": "Keep a text that wasn't chosen",
+                  "value": {
+                    "locale": "en",
+                    "target": "shared",
+                    "set": {
+                      "summary": "My version of the summary."
+                    },
+                    "note": "Not chosen"
                   }
                 }
               }
@@ -26253,6 +26264,12 @@
               "null"
             ]
           },
+          "set": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "note": {
             "type": [
               "string",
@@ -26526,6 +26543,12 @@
           "target": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "set": {
+            "type": [
+              "object",
               "null"
             ]
           },

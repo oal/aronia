@@ -5,6 +5,7 @@
 // session keeps the tracking (`EditorSession.trackUndo`). Pure, as patch.ts.
 import type { JsonValue } from "@aronia-cms/client";
 import { isObject, type JsonObject } from "./diff.js";
+import { joinTexts } from "./joinText.js";
 import { childPath, intoField, intoItem, itemPath, keyOf, rootOf, same, type ListOp, type Position, type Shape } from "./patch.js";
 
 type Value = JsonValue | undefined;
@@ -42,7 +43,12 @@ function mergeAt(shape: Shape | undefined, at: Position, base: Value, ours: Valu
   const [b, o, t] = [listOf(at, base), listOf(at, ours), listOf(at, theirs)];
   if (b && o && t) return mergeList(shape, at, b, o, t, win, whole, listOf(at, saved) ?? []);
   const [bf, of, tf] = [fieldsIn(at, base), fieldsIn(at, ours), fieldsIn(at, theirs)];
-  if (!bf || !of || !tf || !sameHolder(at, base, ours) || (at.wrapped && !sameType(base, theirs)) || (whole && !sameHolder(at, base, theirs))) return win === "ours" ? ours : (saved ?? theirs);
+  if (!bf || !of || !tf || !sameHolder(at, base, ours) || (at.wrapped && !sameType(base, theirs)) || (whole && !sameHolder(at, base, theirs))) {
+    // Changes of a rich text in different blocks: both.
+    const joined = joinTexts(base, ours, theirs);
+    if (joined?.certain) return joined.pick("mine");
+    return win === "ours" ? ours : (saved ?? theirs);
+  }
   const sf = sameHolder(at, theirs, saved) ? fieldsIn(at, saved) : null;
   const fields: JsonObject = {};
   for (const key of new Set([...Object.keys(tf), ...Object.keys(of)])) {

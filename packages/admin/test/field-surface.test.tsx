@@ -1062,6 +1062,52 @@ describe("a value set over the page, in the form's own editor of it", () => {
   });
 });
 
+describe("the caret where the page was clicked", () => {
+  const TEXT = "Body text.";
+  const caret = { text: TEXT, nth: 0, at: 7, from: 5, to: 9 };
+  const prose = () => screen.findByTestId("field-surface").then((s) => waitFor(() => s.querySelector<HTMLElement & { editor: Editor }>(".ProseMirror") ?? Promise.reject(new Error("no editor"))));
+  const chosen = (e: Editor) => [e.state.selection.from, e.state.selection.to];
+
+  it("is there in formatted text, and a double-click selects the word, the field already open or not", async () => {
+    const { tap, iframe } = await open();
+    tap("body", { caret });
+    const { editor } = await prose();
+    await waitFor(() => expect(chosen(editor)).toEqual([8, 8]));
+    // The second press gave the page the keyboard.
+    tap("body", { open: true, caret: { ...caret, select: true } });
+    await waitFor(() => expect(chosen(editor)).toEqual([6, 10]));
+    expect(document.activeElement).not.toBe(iframe);
+    expect(editor.view.hasFocus()).toBe(true);
+  });
+
+  it("is there in a plain field, or at its end when the page shows another text", async () => {
+    const { tap } = await open();
+    const box = () => within(surface()).getByRole<HTMLInputElement>("textbox");
+    tap("heading", { open: true, caret: { text: "Hello", nth: 0, at: 2, from: 0, to: 5 } });
+    expect(document.activeElement).toBe(box());
+    expect([box().selectionStart, box().selectionEnd]).toEqual([2, 2]);
+    tap("heading", { open: true, caret: { text: "Other", nth: 0, at: 2, from: 0, to: 5, select: true } });
+    expect([box().selectionStart, box().selectionEnd]).toEqual([5, 5]);
+  });
+
+  it("types what was pressed before the editor was drawn, where the click was", async () => {
+    // The editor's code still loading: it isn't found yet.
+    let drawn = false;
+    const real = Element.prototype.querySelector;
+    vi.spyOn(Element.prototype, "querySelector").mockImplementation(function (this: Element, selector: string) {
+      return selector === ".ProseMirror" && !drawn ? null : real.call(this, selector);
+    });
+    const { tap } = await open();
+    tap("body", { caret });
+    const root = surface();
+    expect(document.activeElement).toBe(root);
+    for (const key of "ab") fireEvent.keyDown(root, { key });
+    drawn = true;
+    const { editor } = await prose();
+    await waitFor(() => expect(editor.getText()).toBe("Body teabxt."));
+  });
+});
+
 describe("the second press of a double press", () => {
   /** What a mouse or a finger sends, where the region was. */
   const press = (el: Element, at = { clientX: 150, clientY: 120 }) => {

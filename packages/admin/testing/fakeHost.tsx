@@ -64,9 +64,11 @@ export function accessOf(overrides: { [key: string]: Json } = {}): { [key: strin
   };
 }
 
-/** What the fake host answers when the test's handler doesn't: access.mine, sites.list and empty lists. */
+/** What the fake host answers when the test's handler doesn't: access.mine, sites.list, checkpoints and empty lists. */
 function defaults(call: Call): Answer {
   const url = new URL(call.path, "https://cms.example.com");
+  // A checkpoint, which a conflict's choice makes of the text that isn't chosen.
+  if (call.method === "POST" && /\/entries\/[^/]+\/checkpoints$/.test(url.pathname)) return { status: 201, body: { versions: [], dryRun: false } };
   switch (url.pathname) {
     case `${BASE}/access`:
       return { status: 200, body: accessOf() };

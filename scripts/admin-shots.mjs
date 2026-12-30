@@ -1136,11 +1136,13 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   await shoot(a.page, "single-component-en-light-desktop", a.page.locator('[data-path="factBox"]'));
   ok("a single component's title, list item and source were written as sets and list operations at their paths");
 
-  // 8c. A refused change: Ola edits in a changeset that is abandoned while the form is open. What he types next is
-  // refused for good: it stays in the form with what the core said, and nothing is lost or retried on its own.
+  // 8c. A refused change: Ola edits an article made in a changeset that is abandoned while the form is open. It is nowhere
+  // else, so what he types next is refused for good: it stays in the form with what the core said, and nothing is lost or
+  // retried on its own. (Where the entry is elsewhere too, the words go on there: m12b2Flow.)
   const changeset = (await asOla("POST", "changesets", { title: "Pruning tweaks" })).id;
+  const tweak = (await asOla("POST", "entries", { type: "article", site: "main", locale: "en", changeset, fields: { slug: "pruning-tweaks", heading: "Pruning tweaks", publishedOn: "2026-12-14", kind: "guide", summary: "Small changes." } })).entry.id;
   const d = await open();
-  await d.page.goto(`${editorUrl(article)}&changeset=${changeset}`);
+  await d.page.goto(`${editorUrl(tweak)}&changeset=${changeset}`);
   await ready(d.page);
   await d.page.locator('[data-path="summary"] textarea').fill("A summary in the changeset.");
   await d.page.locator('[data-path="heading"] input').focus();
@@ -1852,6 +1854,13 @@ export async function m12b2Flow({ browser, host, storageState, out, ola, kari, d
     await axeCheck(page, label);
     await cspCheck(page, label, errors);
   };
+  const until = async (what, test) => {
+    for (let n = 0; n < 60; n++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(what);
+  };
   const shoot = async (target, name) => {
     const file = join(out, `${name}.png`);
     await target.screenshot({ path: file });
@@ -1937,8 +1946,8 @@ export async function m12b2Flow({ browser, host, storageState, out, ola, kari, d
   await asKari("POST", `changesets/${course}/abandon`, {});
   ok("the review page showed the banner's change by its type, summary and field labels");
 
-  // 4. A value refused in a changeset that closed while the form was open, then switching back to the shared draft:
-  // the frame says the changeset is closed, and the switch asks first, listing what isn't saved.
+  // 4. A changeset that closes while someone writes in it: what they typed goes on in the shared draft, in the same field.
+  const original = await read(article);
   const doomed = (await asOla("POST", "changesets", { title: "Short-lived copy" })).id;
   await asOla("PATCH", `entries/${article}`, { changeset: doomed, locale: "en", set: { summary: "A summary in a short-lived changeset." } });
   const d = await open();
@@ -1946,32 +1955,47 @@ export async function m12b2Flow({ browser, host, storageState, out, ola, kari, d
   await ready(d.page);
   await framed(d.page, doomed).getByText("Short-lived copy").waitFor({ timeout: 10_000 });
   await asOla("POST", `changesets/${doomed}/abandon`, {});
+  const heading = d.page.locator('[data-path="heading"] input');
+  await heading.click();
+  await heading.fill("Typed after");
+  // Typed on while the first words are refused and the form goes over: no key is lost.
+  await heading.press("End");
+  await heading.pressSequentially(" the changeset closed", { delay: 90 });
   const typed = "Typed after the changeset closed";
-  await d.page.locator('[data-path="heading"] input').fill(typed);
-  await d.page.locator('[data-path="summary"] textarea').focus();
-  await d.page.locator('[data-testid="save-state"][data-state="attention"]').waitFor({ timeout: 15_000 }).catch(() => fail("the refused heading isn't held"));
-  await d.page.locator('[data-testid="working-in"][data-closed="true"]').waitFor({ timeout: 15_000 }).catch(() => fail("the frame doesn't say the changeset is closed"));
-  await d.page.getByTestId("working-closed").getByRole("button", { name: "Back to the shared draft" }).click();
-  const leave = d.page.locator('[data-testid="leave-dialog"][data-kind="switch"]');
-  await leave.waitFor({ timeout: 10_000 }).catch(() => fail("switching layers didn't ask about the held value"));
-  await leave.getByTestId("leave-unsaved").getByText("Heading", { exact: false }).first().waitFor({ timeout: 5_000 });
-  await check(d.page, d.errors, "layer switch dialog (en, light, desktop)");
-  await shoot(d.page, "switch-leave-dialog-en-light-desktop");
-  // Keep editing: nothing changes, the value is still there, the address still names the changeset.
-  await leave.getByRole("button", { name: "Keep editing" }).click();
-  await leave.waitFor({ state: "detached", timeout: 5_000 });
-  if ((await d.page.locator('[data-path="heading"] input').inputValue()) !== typed) fail("Keep editing lost the held value");
-  if (!d.page.url().includes(`changeset=${doomed}`)) fail("Keep editing switched anyway");
-  // Then discard and switch, from the switch's menu this time: the shared draft opens and never got the value.
-  await backToShared(d.page);
-  await leave.waitFor({ timeout: 10_000 });
-  await leave.getByRole("button", { name: "Discard and switch" }).click();
+  const carried = d.page.getByTestId("editor-carried");
+  await d.page.locator('[data-testid="editor-carried"][data-saved="true"]').waitFor({ timeout: 15_000 }).catch(() => fail("nothing says that the changeset closed and the words were saved elsewhere"));
+  if (!(await carried.innerText()).includes("“Short-lived copy” was discarded before your last words were saved")) fail(`the notice reads ${JSON.stringify(await carried.innerText())}`);
   await d.page.waitForURL((u) => !u.searchParams.has("changeset"), { timeout: 10_000 });
-  await ready(d.page);
   await framed(d.page, null).waitFor({ timeout: 10_000 });
-  if ((await read(article)).heading === typed) fail("the value refused in the closed changeset reached the shared draft");
+  if (!(await heading.evaluate((el) => el === document.activeElement))) fail("the field being typed in lost the focus");
+  await until("the words typed as the changeset closed aren't in the shared draft", async () => (await read(article)).heading === typed);
+  if ((await d.page.getByTestId("leave-dialog").count()) !== 0) fail("going on in the shared draft asked something");
+  await check(d.page, d.errors, "gone on in the shared draft (en, light, desktop)");
+  await shoot(d.page, "changeset-closed-en-light-desktop");
   await d.context.close();
-  ok("a value refused in a closed changeset was held; the frame said so; switching asked first (Keep editing kept it, Discard and switch dropped it)");
+  ok("a changeset discarded under a writer: the words went on in the shared draft, in the same field, and a notice said so");
+
+  // The same where the shared draft has another text: the ordinary choice, which a reload doesn't lose.
+  const second = (await asOla("POST", "changesets", { title: "Another short-lived copy" })).id;
+  await asOla("PATCH", `entries/${article}`, { changeset: second, locale: "en", set: { summary: "A summary in the changeset." } });
+  const g = await open();
+  await g.page.goto(editorUrl(article, "en", second));
+  await ready(g.page);
+  await asOla("POST", `changesets/${second}/entries/${article}/remove`, {});
+  await g.page.locator('[data-path="summary"] textarea').fill("Typed as the page was taken out.");
+  const choice = g.page.locator('[data-path="summary"] [data-testid="field-conflict"]');
+  await choice.waitFor({ timeout: 15_000 }).catch(() => fail("the shared draft's other summary didn't ask for a choice"));
+  if ((await read(article)).summary !== original.summary) fail("the summary was written over without a choice");
+  g.page.on("dialog", (dialog) => void dialog.accept());
+  await g.page.reload();
+  await ready(g.page);
+  await choice.getByText("Typed as the page was taken out.").waitFor({ timeout: 15_000 }).catch(() => fail("a reload lost the words that weren't saved"));
+  await choice.getByRole("button", { name: "Keep mine" }).click();
+  await until("Keep mine didn't write the words", async () => (await read(article)).summary === "Typed as the page was taken out.");
+  if (((await asOla("GET", `changesets/${second}`)).entries ?? []).some((e) => (e.entry ?? e.id) === article)) fail("the page is in the changeset it was taken out of");
+  await g.context.close();
+  await asOla("PATCH", `entries/${article}`, { locale: "en", set: { heading: original.heading, summary: original.summary } });
+  ok("a page taken out of a changeset under a writer: the choice against the shared draft's text, also after a reload");
 
   // 5. Create new's parent search: from the banner's link, a new landing page, its parent found by searching.
   const c = await open();
@@ -2270,8 +2294,52 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
     const shown = await cBody.innerText();
     return shown.includes("Kari's opening") && !shown.includes("Mine:");
   });
+  // What wasn't chosen is in the history, in the name of who wrote it.
+  const inHistory = async (words) => {
+    const { items } = await asKari("GET", `entries/${article}/versions?locale=en&kind=checkpoint`);
+    for (const v of items.slice(0, 5)) if (textOf((await asKari("GET", `entries/${article}/versions/${v.id}`)).fields.body ?? {}).includes(words)) return v;
+    return null;
+  };
+  const lost = await inHistory("Mine: ");
+  if (lost?.actor?.id !== "ola@example.com") fail(`the text that wasn't chosen isn't in the history in Ola's name: ${JSON.stringify(lost)}`);
+  ok("Kari's save showed as a conflict with both texts rendered; Take theirs put hers in the editor, and Ola's is in the history");
+
+  // Two people in different paragraphs: both are kept, and nobody is asked.
+  const paragraphs = (body) => body.content.flatMap((n) => (n.type === "paragraph" ? [textOf(n)] : []));
+  const kariWrites = async (change) => {
+    const now = (await read(article)).body;
+    const at = now.content.map((n) => n.type).lastIndexOf("paragraph");
+    await asKari("PATCH", `entries/${article}`, { locale: "en", set: { body: { ...now, content: change(now.content, at) } } });
+  };
+  await c.page.reload();
+  await ready(c.page);
+  await kariWrites((content, at) => content.map((n, i) => (i === at ? { type: "paragraph", content: [{ type: "text", text: "Kari's ending." }] } : n)));
+  await cBody.locator(":scope > p").first().click();
+  await c.page.keyboard.press("Home");
+  await c.page.keyboard.type("Ola first. ");
+  await until("two people's paragraphs didn't join", async () => {
+    const now = paragraphs((await read(article)).body);
+    return now[0].startsWith("Ola first. Kari's opening") && now.at(-1) === "Kari's ending.";
+  });
+  if ((await box.count()) !== 0) fail("changes in different paragraphs asked for a choice");
+  ok("Kari and Ola wrote in different paragraphs of the same text: both are in the draft, and nobody was asked");
+
+  // The same paragraph: both texts, one after the other.
+  await c.page.reload();
+  await ready(c.page);
+  await kariWrites((content, at) => content.map((n, i) => (i === at ? { type: "paragraph", content: [{ type: "text", text: "Kari's ending, with her last words." }] } : n)));
+  await cBody.locator(":scope > p").last().click();
+  await c.page.keyboard.press("End");
+  await c.page.keyboard.type(" Ola ends it too.");
+  await box.waitFor({ timeout: 15_000 }).catch(() => fail("both wrote in the last paragraph, and nobody was asked"));
+  if ((await box.innerText()).includes("Kari's opening")) fail("the choice shows more of the text than what both changed");
+  await box.scrollIntoViewIfNeeded();
+  await check(c.page, c.errors, "one paragraph two people changed (en, light, desktop)");
+  await shoot(c.page.locator('[data-path="body"]').first(), "rich-text-keep-both-en-light-desktop");
+  await box.getByRole("button", { name: "Keep both" }).click();
+  await until("Keep both didn't keep both", async () => paragraphs((await read(article)).body).slice(-2).join("|") === "Kari's ending, with her last words.|Kari's ending. Ola ends it too.");
   await c.context.close();
-  ok("Kari's save showed as a conflict with both texts rendered; Take theirs put hers in the editor");
+  ok("both wrote in the same paragraph: the choice showed that paragraph, and Keep both kept them one after the other");
 
   // 5. Translation mode: the Norwegian text (begun) with English's beside it, read-only, with Copy.
   await caller(host, ola)("PATCH", `entries/${article}`, {
@@ -3003,6 +3071,31 @@ export async function pageFollowsFlow({ browser, host, storageState, out, dev, a
  * refreshed page agree with the form; the summary (multi-line) is edited and committed with Ctrl+Enter; Escape cancels
  * an edit and puts the heading back on the page and in the form; again in Norwegian and dark. Screenshots in `out`.
  */
+/**
+ * A word in the middle of a paragraph shown in the preview: where to press on it in the window, and the letters around it
+ * (nothing a regular expression reads as more than itself).
+ */
+async function wordIn(page, region) {
+  const at = await region.evaluate((el) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const found = /(\w{2,} )(\w{4,})( \w{2,})/.exec(walker.currentNode.data.slice(3));
+      if (!found) continue;
+      const from = found.index + 3 + found[1].length;
+      const range = document.createRange();
+      range.setStart(walker.currentNode, from);
+      range.setEnd(walker.currentNode, from + found[2].length);
+      const box = range.getBoundingClientRect();
+      return { x: box.left + box.width * 0.45, y: box.top + box.height / 2, width: innerWidth, before: found[1], word: found[2], after: found[3] };
+    }
+    return null;
+  });
+  if (at === null) fail("the page has no words to press on");
+  const frame = await page.getByTestId("preview-frame").boundingBox();
+  const scale = frame.width / at.width;
+  return { ...at, x: frame.x + at.x * scale, y: frame.y + at.y * scale };
+}
+
 export async function pageEditFlow({ browser, host, storageState, out, dev, article }) {
   mkdirSync(out, { recursive: true });
   const written = [];
@@ -3107,6 +3200,48 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   if (clean(await summary.textContent()) !== wantedSummary) fail(`after the refresh the page's summary reads ${JSON.stringify(await summary.textContent())}`);
   ok("the summary was edited on the page and committed with Ctrl+Enter; the draft and the page agree");
 
+  // A click puts the caret where it was made and a double-click selects the word, also when the typing starts at once.
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { body: md("Winter is a good time to prune.\n\nPrune the apple trees while they rest, and leave the cherries until summer.") } });
+  await a.page.reload();
+  await formReady(a.page);
+  await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
+  await a.page.getByTestId("editor-drawer-close").click();
+  for (const [what, path, clicks, gap, wait] of [
+    ["one click in the text", "body", 1, 0, 1200],
+    ["one click in the text, typed at once", "body", 1, 0, 120],
+    ["a slow double-click in the text", "body", 2, 250, 1200],
+    ["a fast double-click in the text", "body", 2, 60, 80],
+    ["one click in the summary", "summary", 1, 0, 1200],
+    ["a double-click in the summary", "summary", 2, 60, 80],
+  ]) {
+    const flat = (value) => (typeof value === "string" ? value : JSON.stringify(value));
+    const was = flat((await draft())[path]);
+    const region = path === "body" ? a.site.locator("p", { hasText: "leave the cherries until summer" }).first() : summary;
+    await region.scrollIntoViewIfNeeded();
+    const spot = await wordIn(a.page, region);
+    await a.page.mouse.move(spot.x, spot.y);
+    for (let i = 1; i <= clicks; i++) {
+      await a.page.mouse.down({ clickCount: i });
+      await a.page.mouse.up({ clickCount: i });
+      if (i < clicks) await a.page.waitForTimeout(gap);
+    }
+    await a.page.waitForTimeout(wait);
+    await a.page.keyboard.type("Zq", { delay: 40 });
+    // One click puts it into the word that was clicked; a double-click puts it in the word's place.
+    const wanted = clicks === 2 ? new RegExp(`${spot.before}Zq${spot.after}`) : new RegExp(`${spot.before}(?=\\w*Zq)[\\w]{${spot.word.length + 2}}${spot.after}`);
+    await until(async () => `${what} on ${JSON.stringify(spot)}: the draft reads ${flat((await draft())[path]).slice(0, 600)}`, async () => wanted.test(flat((await draft())[path])), 40);
+    await a.page.keyboard.press("Escape");
+    await a.page.waitForTimeout(400);
+    await asDev("PATCH", `entries/${article}`, { locale: "en", set: { [path]: path === "body" ? JSON.parse(was) : was } });
+    await a.page.reload();
+    await formReady(a.page);
+    await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
+    await a.page.waitForTimeout(800);
+  }
+  ok("a click on the page put the caret where it was made and a double-click selected the word, slow and fast, in plain and rich text");
+  if (!(await headingInput(a.page).isVisible())) await a.page.getByTestId("editor-drawer-toggle").click();
+  await headingInput(a.page).waitFor({ timeout: 10_000 });
+
   // 3. Escape cancels: the page and the form go back to the heading as it was.
   await startEditing(a.page, a.site, h1, "the heading again");
   await a.page.keyboard.press("Control+End");
@@ -3177,7 +3312,7 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   await cspCheck(b.page, "editing on the page (nb, dark)", b.errors);
   await b.context.close();
 
-  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { heading: originals.heading, summary: originals.summary ?? null } });
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { heading: originals.heading, summary: originals.summary ?? null, body: originals.body ?? null } });
   const back = await draft();
   if (back.heading !== originals.heading) fail("the heading couldn't be put back");
   ok(`editing on the page works; ${written.length} screenshots in ${out}`);
@@ -9710,13 +9845,16 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
       await over.waitFor({ timeout: 10_000 });
       const text = over.locator(".ProseMirror").first();
       await text.click();
+      // Within 200 ms of its focus ProseMirror takes a caret at the start of the text for the browser's own reset, and puts it back.
+      await page.waitForTimeout(250);
       await page.keyboard.press("Control+Home");
       await page.keyboard.type("Before. ");
       await stays("a pause in a field over the page", next);
       await shoot(page, "field-over-changed-address");
       await page.keyboard.type("After. ");
       await page.getByTestId("field-surface-done").click();
-      await until("words typed over the page are gone", async () => JSON.stringify((await read()).body).includes("Before. After. Ladle 1"));
+      let body;
+      await until(() => `words typed over the page are gone: ${body}`, async () => (body = JSON.stringify((await read()).body)).includes("Before. After. Ladle 1"));
       await follows(`ladles-${tag}-one-two-three`, "done in a field over the page");
       await check(page, errors, "a heading typed on a page whose address follows it", { strict: true });
       await asDev("POST", `entries/${id}/delete`, {});

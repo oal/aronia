@@ -4,7 +4,7 @@ import { ScratchForm, formHost, type Scratch } from "../../testing/editorStory.j
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { sharedAuthorHost, sharedAuthorId } from "../../testing/fixtures.js";
 import type { LeaseState } from "./lease.js";
-import { FormNotices, OtherEntryNote, StripNotices } from "./EditorNotices.js";
+import { CarriedNotice, FormNotices, OtherEntryNote, StripNotices } from "./EditorNotices.js";
 
 const scratch: Scratch = { fields: [{ key: "title", kind: "text", label: "Title", required: true }], values: { title: "Garden talk in April" } };
 
@@ -13,7 +13,7 @@ const held: LeaseState = {
   holder: { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari Nilsen", locale: "en", layer: null, since: "2026-11-30T08:00:00Z", expiresAt: "2026-11-30T08:02:00Z" },
 };
 
-function Notices({ which }: { which: "held" | "shared" | "outside" | "none" | "noPreview" | "other" | "offline" }) {
+function Notices({ which }: { which: "held" | "shared" | "outside" | "none" | "noPreview" | "other" | "offline" | "carried" | "carriedUnsaved" }) {
   return (
     <StoryRouter path="/entries/sample">
       <ScratchForm scratch={scratch}>
@@ -21,9 +21,11 @@ function Notices({ which }: { which: "held" | "shared" | "outside" | "none" | "n
           which === "other" ? (
             <OtherEntryNote region={{ entry: sharedAuthorId, locale: "en", path: "name" }} changeset={null} onEdit={() => undefined} onClose={() => undefined} />
           ) : which === "offline" ? (
-            <StripNotices lease={{ status: "mine", holder: null }} onTakeOver={() => undefined} session={session} saving={{ offline: true }} model={model} type={type} />
+            <StripNotices lease={{ status: "mine", holder: null }} onTakeOver={() => undefined} session={session} saving={{ offline: true, unsaved: true }} model={model} type={type} from={null} onDismissFrom={() => undefined} />
+          ) : which === "carried" || which === "carriedUnsaved" ? (
+            <CarriedNotice from={{ id: "c1", title: "Spring campaign", by: "published" }} fresh saved={which === "carried"} onClose={() => undefined} />
           ) : which === "held" ? (
-            <StripNotices lease={held} onTakeOver={() => undefined} session={session} saving={{ offline: false }} model={model} type={type} />
+            <StripNotices lease={held} onTakeOver={() => undefined} session={session} saving={{ offline: false, unsaved: false }} model={model} type={type} from={null} onDismissFrom={() => undefined} />
           ) : (
             <FormNotices reads={which === "noPreview" ? null : which} noPreviewOn={which === "noPreview" ? "main" : null} />
           )
@@ -46,6 +48,10 @@ export const AnotherEntry: Story = { args: { which: "other" }, parameters: { fak
 export const AnotherEntryClosed: Story = { args: { which: "other" }, parameters: { fakeHost: formHost(scratch, () => problem(404, "not_found", "entry", "There is no such entry.", "Check the id.")) } };
 /** There is no connection: why it isn't saved, and that it is tried again. */
 export const NoConnection: Story = { args: { which: "offline" } };
+/** The changeset was published while the person typed: their last words are in a new draft. */
+export const PublishedMeanwhile: Story = { args: { which: "carried" } };
+/** The same before they are saved: they wait for a choice, or for the connection. */
+export const PublishedMeanwhileUnsaved: Story = { args: { which: "carriedUnsaved" } };
 export const SharedAcrossSites: Story = { args: { which: "shared" } };
 export const OutsideLimits: Story = { args: { which: "outside" } };
 export const ReadOnly: Story = { args: { which: "none" } };

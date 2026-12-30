@@ -389,6 +389,8 @@ async function preview() {
   await until(async () => 'the pane doesn\'t show the shared banner', async () => (await lentRegion.count()) === 1);
   expect((await lentRegion.getAttribute('data-aronia')) === `${lentId}:en:headline`, `the shared banner is addressed ${await lentRegion.getAttribute('data-aronia')}`);
   await lentRegion.click();
+  // It says first whose it is.
+  await page.getByTestId('editor-edit-other').click({ timeout: 10_000 });
   await until(async () => `a click on the shared banner went to ${page.url()}, focusing ${await focused()}`,
     async () => page.url().includes(`/admin/entries/${lentId}`) && (await focused()) === 'headline', 15);
   ok('a click on a shared component opens its own entry at the field');
@@ -413,6 +415,50 @@ async function preview() {
   await inPlace(h1, ' (on the page)', 'Enter', async () => (await draft()).heading);
   await inPlace(site.locator('section.hero h2').first(), ' now', 'Enter', async () => (await draft()).sections.find((s) => s.type === 'hero').fields.headline);
   ok('editing in place, the heading and a listed component\'s headline');
+  // A click puts the caret where it was made, and a double-click selects the word, also when the typing starts at once.
+  await page.getByTestId('editor-drawer-close').click();
+  const paragraph = site.locator('.body p').first();
+  for (const [what, clicks, gap, wait] of [['one click', 1, 0, 1200], ['one click, typed at once', 1, 0, 120], ['a slow double-click', 2, 250, 1200], ['a fast double-click', 2, 60, 80]]) {
+    const { body } = await draft();
+    await paragraph.scrollIntoViewIfNeeded();
+    const word = await paragraph.evaluate((el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const found = /(\w{2,} )(\w{4,})( \w{2,})/.exec(walker.currentNode.data.slice(3));
+        if (!found) continue;
+        const from = found.index + 3 + found[1].length;
+        const range = document.createRange();
+        range.setStart(walker.currentNode, from);
+        range.setEnd(walker.currentNode, from + found[2].length);
+        const box = range.getBoundingClientRect();
+        return { x: box.left + box.width * 0.45, y: box.top + box.height / 2, width: innerWidth, before: found[1], length: found[2].length, after: found[3] };
+      }
+      return null;
+    });
+    expect(word !== null, 'the text has no words to press on');
+    const frame = await page.getByTestId('preview-frame').boundingBox();
+    const scale = frame.width / word.width;
+    await page.mouse.move(frame.x + word.x * scale, frame.y + word.y * scale);
+    for (let i = 1; i <= clicks; i++) {
+      await page.mouse.down({ clickCount: i });
+      await page.mouse.up({ clickCount: i });
+      if (i < clicks) await page.waitForTimeout(gap);
+    }
+    await page.waitForTimeout(wait);
+    await page.keyboard.type('Zq', { delay: 40 });
+    const wanted = clicks === 2 ? new RegExp(`${word.before}Zq${word.after}`) : new RegExp(`${word.before}(?=\\w*Zq)\\w{${word.length + 2}}${word.after}`);
+    await until(async () => `${what} on ${JSON.stringify(word)}: the draft reads ${JSON.stringify((await draft()).body).slice(0, 600)}`, async () => wanted.test(JSON.stringify((await draft()).body)));
+    await saved();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    await author('PATCH', `entries/${entry}`, { locale: 'en', set: { body } });
+    await page.reload();
+    await ready();
+    await page.waitForTimeout(800);
+  }
+  ok('a click on the page put the caret where it was made and a double-click selected the word, slow and fast');
+  await page.getByTestId('editor-drawer-toggle').click();
+  await heading.waitFor({ timeout: 15_000 });
   // Inside the rich text the quote is edited in the form; the page follows.
   await site.locator('.body .quote footer').click();
   await until(async () => `a click on the quote's attribution focused ${await focused()}`, async () => /^body.*attribution$/.test((await focused()) ?? ''), 10);

@@ -8,6 +8,7 @@
 // `aronia:focus`, for the assistant; the overlay says `aronia:point` with `on: false` when Escape ends it), and since M24
 // (`compare`) `aronia:outline` and `aronia:scrollTo` to it and `aronia:scroll` from it, for two frames compared side by side
 // (docs/spec/07-frontend.md#comparing-two-frames-m24). Paths are the form's own (`sections[k:7Hq2].headline`), the addresses `editable()` emits. Holds no rule.
+import { readCaretPlace, type CaretPlace } from "../caretPlace.js";
 
 /** The preview protocol's version, on every message (2 since M17; a message with another version is ignored). */
 export const PROTOCOL_VERSION = 2;
@@ -270,6 +271,8 @@ export interface FocusRequest {
   rect?: RegionRect | null;
   /** The person asked for the field itself: a double-click, Enter or Alt-click (M23). */
   open?: boolean;
+  /** Where in the text they clicked; none from the keyboard and from an older overlay. */
+  caret?: CaretPlace;
 }
 
 /** A region's place in the frame's own pixels (M23). */
@@ -413,6 +416,7 @@ export function readPreviewMessage(data: unknown): PreviewMessage | null {
     phase?: unknown;
     on?: unknown;
     rect?: unknown;
+    caret?: unknown;
     open?: unknown;
     ended?: unknown;
     anchors?: unknown;
@@ -430,7 +434,8 @@ export function readPreviewMessage(data: unknown): PreviewMessage | null {
     return { kind: "ready", path: typeof m.path === "string" && m.path.startsWith("/") ? m.path : "/", features };
   }
   if (m.type === "aronia:focus" && typeof m.entry === "string" && typeof m.locale === "string" && typeof m.path === "string" && m.entry.length > 0 && m.path.length > 0) {
-    return { kind: "focus", focus: { entry: m.entry, locale: m.locale, path: m.path, ...(m.rect !== undefined ? { rect: readRect(m.rect) } : {}), ...(m.open === true ? { open: true } : {}) } };
+    const caret = readCaretPlace(m.caret);
+    return { kind: "focus", focus: { entry: m.entry, locale: m.locale, path: m.path, ...(m.rect !== undefined ? { rect: readRect(m.rect) } : {}), ...(m.open === true ? { open: true } : {}), ...(caret ? { caret } : {}) } };
   }
   if (m.type === "aronia:region" && typeof m.entry === "string" && typeof m.path === "string") {
     return { kind: "region", region: { entry: m.entry, path: m.path, rect: readRect(m.rect), ended: m.ended === "away" || m.ended === "escape" ? m.ended : null } };

@@ -281,6 +281,8 @@ export interface WorkingIn {
   leave: (finished: ChangesetRecord) => Promise<void>;
   /** The same without asking a form, where the tab works in it or not: the person came to an entry that was sent without, or their work went into it just now. */
   stepOut: (sent: ChangesetRecord) => void;
+  /** The open form went on in the shared draft by itself, as its changeset closed: the tab follows, and nobody is asked. */
+  goShared: () => void;
   /** The changeset the tab left either way, for the notice that says so once (until dismissed or a switch). */
   left: ChangesetRecord | null;
   dismissLeft: () => void;
@@ -296,6 +298,7 @@ const WorkingInContext = createContext<WorkingIn>({
   checking: false,
   leave: () => Promise.resolve(),
   stepOut: () => {},
+  goShared: () => {},
   left: null,
   dismissLeft: () => {},
 });
@@ -304,8 +307,10 @@ const WorkingInContext = createContext<WorkingIn>({
  * The working-in switch's choice, remembered per tab (sessionStorage; without storage, until the page reloads). A
  * changeset the tab didn't choose while the admin was open (restored when it starts, or named by an address it
  * follows) is read first: a finished one isn't taken up again; the tab goes back to the shared draft and says so once.
- * One the person schedules, publishes or asks for approval of here is left too (`leave`), and so is one that was sent when they come to an entry it doesn't change (`stepOut`). While they work in a changeset, nothing else switches
- * by itself: one that closes under them gets the alert (`WorkingInClosed`).
+ * One the person schedules, publishes or asks for approval of here is left too (`leave`), and so is one that was sent when
+ * they come to an entry it doesn't change (`stepOut`). While they work in a changeset, nothing else switches by itself: one
+ * that closes under them gets the alert (`WorkingInClosed`), but for a form with something unsaved, which goes on in the
+ * shared draft with it (`goShared`).
  */
 function WorkingInProvider({ children }: { children: ReactNode }) {
   const { api } = useApp();
@@ -361,6 +366,11 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
     },
     [follow],
   );
+  const goShared = useCallback(() => {
+    apply(null);
+    setUnchecked(null);
+    setLeft(null);
+  }, [apply]);
   const noteClosed = useCallback((id: string) => setClosed(id), []);
   const dismissLeft = useCallback(() => setLeft(null), []);
   const checking = unchecked !== null && unchecked === changeset;
@@ -391,8 +401,8 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
     }
   }, [checking, check.isFetching, check.data, check.isError, apply]);
   const value = useMemo(
-    () => ({ changeset, setChangeset, follow, guard, closed, noteClosed, checking, leave, stepOut, left, dismissLeft }),
-    [changeset, setChangeset, follow, guard, closed, noteClosed, checking, leave, stepOut, left, dismissLeft],
+    () => ({ changeset, setChangeset, follow, guard, closed, noteClosed, checking, leave, stepOut, goShared, left, dismissLeft }),
+    [changeset, setChangeset, follow, guard, closed, noteClosed, checking, leave, stepOut, goShared, left, dismissLeft],
   );
   return <WorkingInContext.Provider value={value}>{children}</WorkingInContext.Provider>;
 }

@@ -326,7 +326,7 @@ sent before, so packages and admins of different versions work together.
 | Message | From | Says |
 |---|---|---|
 | `aronia:ready` | page | the page shown and the overlay's `features`, again after navigation without a load |
-| `aronia:focus` | page | a region was chosen: `entry`, `locale`, `path`, and for [opening](#fields-opened-over-the-page) `rect` and `open` |
+| `aronia:focus` | page | a region was chosen: `entry`, `locale`, `path`, and for [opening](#fields-opened-over-the-page) `rect`, `open` and `caret` (the text clicked) |
 | `aronia:edit` | page | an edit in place: `phase` is `start`, `input`, `commit` or `cancel` |
 | `aronia:region` | page | where the open field's region is now |
 | `aronia:scroll` | page | where the person scrolled to, when comparing |

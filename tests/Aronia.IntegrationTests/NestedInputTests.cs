@@ -23,6 +23,7 @@ public sealed class NestedInputTests
     private static readonly Dictionary<string, string> Open = new(StringComparer.Ordinal)
     {
         ["drafts.resolveConflicts /resolutions/*/value"] = Content,
+        ["drafts.checkpoint /set"] = Content,
         ["entries.addLocale /fields"] = Content,
         ["entries.create /fields"] = Content,
         ["entries.replacePart /fields"] = Content,
