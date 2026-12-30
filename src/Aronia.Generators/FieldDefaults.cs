@@ -88,7 +88,7 @@ internal static class FieldDefaults
             {
                 return Lookup.Found(ResolveMetadataDefault(property, request.Accessor, request.ObjectModel, request.EnumModel));
             }
-            if (syntax is null && request.Accessor is "refs" or "components" or "list")
+            if (syntax is null && (IsEmptyListKind(request.Accessor) || request.Accessor == "list"))
             {
                 // A built-in type read from metadata has no initializer to read; its lists start empty.
                 return Lookup.Unread(FieldDefault.EmptyList);
@@ -108,7 +108,7 @@ internal static class FieldDefaults
                     {
                         return Lookup.Unread(null, attributeProblem);
                     }
-                    CompareDefaultWithField(request, initializer, positional, fromAttribute);
+                    CompareDefaultWithField(request, initializer, fromAttribute);
                     return Lookup.Found(fromAttribute);
                 }
                 if (UsesPackageMetadata(property, request.Package, syntax))
@@ -126,6 +126,10 @@ internal static class FieldDefaults
                 var baseLookup = Resolve(BaseRequest(request, baseField!));
                 if (ownDefaultAttribute is not null)
                 {
+                    if (IsEmptyListKind(request.Kind))
+                    {
+                        return Lookup.Unread(null, "remove the attribute and write it as an auto-property with '= []'");
+                    }
                     var fromAttribute = ResolveDefaultAttribute(request, ownDefaultAttribute, out var attributeProblem);
                     if (fromAttribute is null)
                     {
@@ -138,12 +142,27 @@ internal static class FieldDefaults
                     }
                     return Lookup.Found(fromAttribute);
                 }
+                if (baseLookup.Problem is not null && IsEmptyListKind(request.Kind))
+                {
+                    // The base's own message speaks of the base's getter and attribute, not of this one.
+                    return Lookup.Unread(null, "it returns base.X, whose default can't be read: write it as an auto-property with '= []'");
+                }
                 // With what went wrong, if anything: a declaration between this one and the first must not be skipped.
                 return baseLookup.Value is null && baseLookup.Problem is null && !cannotTakeDefault
                     ? baseLookup with { AdvisesDefaultAttribute = true }
                     : baseLookup;
 
             default:
+                if (IsEmptyListKind(request.Kind))
+                {
+                    var advice = ownDefaultAttribute is not null || effectiveDefaultAttribute is not null
+                        ? "remove the attribute and write it as an auto-property with '= []'"
+                        : CanReturnBase(request, baseField)
+                            ? "write it as an auto-property with '= []', or return base.X"
+                            : "write it as an auto-property with '= []'";
+                    return Lookup.Unread(null,
+                        $"its getter doesn't only return its own backing field or the base field, so the default can't be read here: {advice}");
+                }
                 // For a kind that can't take [Default], asking for one is no help: keep the base's default.
                 if (cannotTakeDefault)
                 {
@@ -176,8 +195,103 @@ internal static class FieldDefaults
         }
     }
 
+    /// <summary>A list whose only recorded default is the empty list: plain objects, references or components.</summary>
+    private static bool IsEmptyListKind(string kindOrAccessor) => kindOrAccessor is "objects" or "refs" or "components";
+
     private static Request BaseRequest(Request request, IPropertySymbol baseField) =>
         request with { Property = baseField, Source = FieldDeclarations.SourceOf(baseField, request.Compilation) };
+
+    /// <summary>Whether <c>return base.X</c> builds and reads a recordable default without a diagnostic.</summary>
+    private static bool CanReturnBase(Request request, IPropertySymbol? baseField)
+    {
+        if (baseField is null || baseField.IsAbstract || !SymbolEqualityComparer.Default.Equals(baseField.Type, request.Property.Type))
+        {
+            return false;
+        }
+        var check = request with { Diagnostics = new List<DiagnosticInfo>() };
+        var lookup = Resolve(BaseRequest(check, baseField));
+        return lookup.Value is not null && lookup.Problem is null && check.Diagnostics.Count == 0;
+    }
+
+    /// <summary>Resolves a field's default, or adds the diagnostic that it has none and returns null.</summary>
+    public static FieldDefault? ResolveField(Request request, bool required, bool clrNullable, Location? location)
+    {
+        var property = request.Property;
+        var defaultAttribute = FieldDeclarations.EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
+        if (defaultAttribute is not null && (required || clrNullable))
+        {
+            request.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, location, property.Name,
+                required ? "a required field has no default" : "a nullable field's default is null"));
+        }
+        if (required || clrNullable)
+        {
+            return FieldDefault.None;
+        }
+        var lookup = Resolve(request);
+        var resolved = lookup.Value;
+        var defaultProblem = lookup.Problem;
+        if (resolved is not null)
+        {
+            return resolved;
+        }
+        if (defaultProblem is not null)
+        {
+            request.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, location, property.Name, defaultProblem));
+        }
+        else if (request.Package is not null)
+        {
+            var owner = $"{property.ContainingType.Name}.{property.Name}";
+            if (request.Package is { Metadata: false } failedPackage &&
+                ModelParser.SyntaxIn<PropertyDeclarationSyntax>(request.Compilation, property.DeclaringSyntaxReferences)?.Initializer?.Value is not null)
+            {
+                var reason = IsEmptyListKind(request.Kind)
+                    ? "a list of references, components or plain objects starts empty: write '= []'"
+                    : request.Kind == "list"
+                        ? "a list's initializer must be a collection expression of constants: write '= []', or the values [Default] names"
+                        : request.Kind == "object"
+                            ? "a plain object starts with '= new()' or '= new X()' of its own type, with no arguments or object or collection initializer"
+                            : request.Kind == "richText"
+                                ? "rich text has no constant initializer: make the field required or nullable"
+                                : "its initializer must be a constant of the field's own type, or you can choose the value with [Default(…)] instead of an expression the compiler doesn't fold; if the value is null, make the field nullable or required";
+                request.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ContentPackageError, location, owner, failedPackage.AssemblyName, reason));
+            }
+            else if (request.Package is { } enumPackage && request.Kind == "enum")
+            {
+                request.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ContentPackageError, location, owner, enumPackage.AssemblyName,
+                    "the enum has no member with value 0 and the field has no [Default]: make it required or nullable, or mark it [Default(…)]"));
+            }
+            else
+            {
+                request.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ContentPackageError, location, owner, request.Package.AssemblyName,
+                    IsEmptyListKind(request.Kind) || request.Kind == "list"
+                        ? "a list field needs an initializer: a new C# instance has null, while the site records [] (write '= []')"
+                        : "its default is missing: a new C# instance has no value the site can record here; write an initializer matching what the site records, or make it nullable or required"));
+            }
+        }
+        else
+        {
+            var listAdvice = HasGetterBody(request)
+                ? "mark it 'required', or make it an auto-property with '= []'"
+                : "mark it 'required', or give it '= []'";
+            request.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NoDefault, location, property.Name,
+                IsEmptyListKind(request.Kind)
+                    ? listAdvice
+                    : lookup.AdvisesDefaultAttribute
+                        ? "mark it 'required', make it nullable, or add [Default(…)] on this property"
+                        : "mark it 'required', make it nullable, or give it a constant initializer"));
+        }
+        return null;
+    }
+
+    /// <summary>Whether the property has a getter body, which C# doesn't allow beside an initializer.</summary>
+    private static bool HasGetterBody(Request request)
+    {
+        if (request.Source.Syntax is not { } syntax)
+        {
+            return false;
+        }
+        return syntax.AccessorList?.Accessors.FirstOrDefault(a => a.Keyword.IsKind(SyntaxKind.GetKeyword)) is { Body: not null } or { ExpressionBody: not null };
+    }
 
     /// <summary>A property's initializer. A partial property can have it on either part.</summary>
     private static ExpressionSyntax? InitializerOf(IPropertySymbol property, Compilation compilation)
@@ -193,18 +307,12 @@ internal static class FieldDefaults
         return null;
     }
 
-    private static void CompareDefaultWithField(Request request, ExpressionSyntax? initializer, bool positional, FieldDefault fromAttribute)
+    private static void CompareDefaultWithField(Request request, ExpressionSyntax? initializer, FieldDefault fromAttribute)
     {
         var property = request.Property;
         if (request.Package is not null || property.ContainingAssembly is not { } ownAssembly ||
             !SymbolEqualityComparer.Default.Equals(ownAssembly, request.Compilation.Assembly))
         {
-            return;
-        }
-        if (positional && request.Accessor == "list")
-        {
-            request.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name,
-                "a positional list has no place for an initializer: write the list as an ordinary property with an initializer matching [Default(…)]"));
             return;
         }
         if (initializer is not null)
@@ -221,9 +329,11 @@ internal static class FieldDefaults
             var csharpDefault = CSharpDefaultValue(property.Type, request.Accessor, clrNullable: false, request.EnumModel, out var csharpProblem);
             if (csharpDefault is null || !csharpDefault.Equals(fromAttribute))
             {
-                var reason = csharpProblem is null
-                    ? "its [Default(…)] doesn't match what a new C# instance has without an initializer: add an initializer or change [Default]"
-                    : $"{csharpProblem}; its [Default(…)] doesn't match what a new C# instance has without an initializer, so add an initializer or change [Default]";
+                var reason = request.Source.Positional
+                    ? "a positional parameter has no place for an initializer: write the field as an ordinary property with an initializer matching [Default(…)]"
+                    : csharpProblem is null
+                        ? "its [Default(…)] doesn't match what a new C# instance has without an initializer: add an initializer or change [Default]"
+                        : $"{csharpProblem}; its [Default(…)] doesn't match what a new C# instance has without an initializer, so add an initializer or change [Default]";
                 request.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name, reason));
             }
         }
@@ -265,7 +375,7 @@ internal static class FieldDefaults
     private static FieldDefault? FixedDefault(ITypeSymbol propertyType, string accessor, EnumModel? enumModel) =>
         accessor switch
         {
-            "refs" or "components" or "list" or "objects" => FieldDefault.EmptyList,
+            _ when IsEmptyListKind(accessor) || accessor == "list" => FieldDefault.EmptyList,
             "string" => new FieldDefault("string", ""),
             "richText" => FieldDefault.EmptyRichText,
             _ => ScalarDefault(propertyType, accessor, enumModel),
@@ -286,7 +396,7 @@ internal static class FieldDefaults
 
     /// <summary>The default of a field without an initializer. A positional list has no place for one, so it starts empty.</summary>
     private static FieldDefault? DefaultWithoutInitializer(IPropertySymbol property, bool positional, string accessor, EnumModel? enumModel) =>
-        positional && accessor is ("refs" or "components" or "list")
+        positional && (IsEmptyListKind(accessor) || accessor == "list")
             ? FieldDefault.EmptyList
             : ScalarDefault(property.Type, accessor, enumModel);
 
@@ -296,11 +406,13 @@ internal static class FieldDefaults
         var property = request.Property;
         var accessor = request.Accessor;
         var enumModel = request.EnumModel;
-        if (accessor is "refs" or "components" or "list")
+        if (IsEmptyListKind(accessor) || accessor == "list")
         {
-            if (accessor != "list")
+            if (IsEmptyListKind(accessor))
             {
-                return initializer is CollectionExpressionSyntax { Elements.Count: 0 } ? FieldDefault.EmptyList : null;
+                return accessor == "objects"
+                    ? IsEmptyCollectionLiteral(initializer) ? FieldDefault.EmptyList : null
+                    : initializer is CollectionExpressionSyntax { Elements.Count: 0 } ? FieldDefault.EmptyList : null;
             }
             var modelForList = ModelParser.SemanticModelOf(request.Compilation, initializer);
             if (modelForList is null)
@@ -403,13 +515,29 @@ internal static class FieldDefaults
         (accessor == "list" ? itemAccessor : accessor) is "string" or "slug" or "bool" or "int32" or "int64" or "double" or "decimal" or "enum";
 
     private static bool HasNoConstantDefault(string accessor, string kind) =>
-        accessor == "object" || kind is "object" or "objects" ||
-        accessor is "refs" or "components" or "ref" or "component" or "richText";
+        accessor == "object" || kind == "object" || IsEmptyListKind(kind) || IsEmptyListKind(accessor) ||
+        accessor is "ref" or "component" or "richText";
 
     /// <summary>Reads a <c>[Default(…)]</c>: a scalar constant, or several values or an array for a list field.</summary>
     private static FieldDefault? ResolveDefaultAttribute(Request request, AttributeData attribute, out string? problem)
     {
         problem = null;
+        if (request.Source.Positional && IsEmptyListKind(request.Kind))
+        {
+            problem = "a positional parameter has no place for an initializer: remove the attribute and write the field as an ordinary property with '= []'";
+            return null;
+        }
+        return ResolveDefaultAttributeValue(request, attribute, out problem);
+    }
+
+    private static FieldDefault? ResolveDefaultAttributeValue(Request request, AttributeData attribute, out string? problem)
+    {
+        problem = null;
+        if (IsEmptyListKind(request.Kind))
+        {
+            problem = "remove the attribute and write '= []'";
+            return null;
+        }
         if (HasNoConstantDefault(request.Accessor, request.Kind))
         {
             problem = "this field has no constant default to give; plain objects start from their own fields' defaults, and rich text from RichText.Empty";
@@ -654,11 +782,13 @@ internal static class FieldDefaults
     {
         problem = null;
         var enumModel = field.EnumName is not null && enums is { } knownEnums && knownEnums.TryGetValue(field.EnumName, out var foundEnum) ? foundEnum : null;
-        if (field.Kind is "list" or "refs" or "components" or "objects")
+        if (field.Kind == "list" || IsEmptyListKind(field.Kind))
         {
             if (initializer is not CollectionExpressionSyntax collection)
             {
-                problem = "a list's initializer must be a collection expression: write '= []', or the constants [Default] names";
+                problem = field.Kind == "list"
+                    ? "a list's initializer must be a collection expression: write '= []', or the constants [Default] names"
+                    : "a list of references, components or plain objects starts empty: write '= []'";
                 return null;
             }
             if (field.Kind != "list" && collection.Elements.Count > 0)
@@ -958,12 +1088,15 @@ internal static class FieldDefaults
         string.Equals(left.WithoutTrivia().NormalizeWhitespace().ToFullString(),
             right.WithoutTrivia().NormalizeWhitespace().ToFullString(), StringComparison.Ordinal);
 
-    private static bool IsEmptyCollection(ExpressionSyntax expression) => expression switch
+    private static bool IsEmptyCollection(ExpressionSyntax expression) =>
+        IsEmptyCollectionLiteral(expression) ||
+        expression is InvocationExpressionSyntax invocation && (IsEmptyEnumerable(invocation) || IsMaterializedEmptyEnumerable(invocation));
+
+    private static bool IsEmptyCollectionLiteral(ExpressionSyntax expression) => expression switch
     {
         CollectionExpressionSyntax { Elements.Count: 0 } => true,
         ArrayCreationExpressionSyntax { Initializer: { } initializer } => initializer.Expressions.Count == 0,
         ImplicitArrayCreationExpressionSyntax { Initializer: { } initializer } => initializer.Expressions.Count == 0,
-        InvocationExpressionSyntax invocation => IsEmptyEnumerable(invocation) || IsMaterializedEmptyEnumerable(invocation),
         _ => false,
     };
 
