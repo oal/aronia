@@ -456,7 +456,7 @@ on SQLite (`ARONIA_TEST_STORAGE=sqlite`), the snapshot/OpenAPI/CLI-reference che
 screenshots, codegen, and every `scripts/e2e-*.sh`. A batch's gate runs the base steps (`BASE_STEPS`) plus the union of matching path rows (`SELECTION_ROWS`);
 root config and unknown paths run everything but nightly's steps, and docs prose keeps its own rule. `--plan`, the summary and the last line name what is left out (for example
 `PASSED (left to nightly: stress-load, stress-upgrade)`). `--all` runs everything but the stress scripts, and `--nightly` the load,
-upgrade and crash ones too, with `ARONIA_PROPERTY_ITERATIONS=300` on both storages; `--only <step,…>` takes the named steps, with `--nightly` as nightly runs them,  and names its scope in
+upgrade and crash ones too, with `ARONIA_PROPERTY_ITERATIONS=300` on both storages; `--only <step,…>` takes the named steps, with `--nightly` as nightly runs them, and names its scope in
 the last line. `--base <ref>` overrides the base; a missing base is an error. A gate refuses a dirty worktree (before
 looking for changes), takes a per-worktree lock and waits for any steps of a previous gate in that worktree, and
 rechecks HEAD, tree and clean status. Its queue and last results live under the git common directory, shared by all
