@@ -364,6 +364,55 @@ public sealed class OverriddenFieldsTests
     }
 
     [Fact]
+    public void Inherited_attributes_follow_every_override_level_and_a_new_declaration_starts_its_own_chain()
+    {
+        var declarations = """
+            public abstract record BaseThing
+            {
+                [Title] public string? Name { get; init; }
+                [Visibility("members"), MaxLength(80), Filterable, RenamedFrom("old1")]
+                public virtual string? Label { get; init; }
+            }
+            public abstract record MiddleThing : BaseThing
+            {
+                [MaxLength(40), RenamedFrom("old2")] public override string? Label { get; init; }
+            }
+            [Entry("overridden")]
+            public sealed record Overridden : MiddleThing, IEntry
+            {
+                public override string? Label { get; init; }
+            }
+            [Entry("redeclared")]
+            public sealed record Redeclared : MiddleThing, IEntry
+            {
+                public new string? Label { get; init; }
+            }
+            """;
+        var run = Run(declarations);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        var warnings = run.GeneratorDiagnostics.Where(d => d.Id == "ARN0050" && d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Warning).ToList();
+        var warning = Assert.Single(warnings);
+        Assert.Contains("Redeclared.Label", warning.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("MiddleThing.Label", warning.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("Visibility", warning.GetMessage(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Overridden.Label", warning.GetMessage(), StringComparison.Ordinal);
+        var source = Source(declarations);
+        Assert.Equal(source[..source.IndexOf("public new string? Label", StringComparison.Ordinal)].Count(c => c == '\n'),
+            warning.Location.GetLineSpan().StartLinePosition.Line);
+        var schema = Schema(run);
+        var overridden = schema.FindType("overridden")!.FindField("label")!.Manifest;
+        Assert.Equal(["members"], overridden.Visibility);
+        Assert.Equal(40, overridden.Constraints!.MaxLength);
+        Assert.True(overridden.Filterable);
+        Assert.Equal(["old1", "old2"], overridden.RenamedFrom);
+        var redeclared = schema.FindType("redeclared")!.FindField("label")!.Manifest;
+        Assert.Null(redeclared.Visibility);
+        Assert.Null(redeclared.Constraints?.MaxLength);
+        Assert.False(redeclared.Filterable);
+        Assert.Null(redeclared.RenamedFrom);
+    }
+
+    [Fact]
     public void AllowComponents_replace_as_one_family_across_arities_and_RequiresPermission_replaces_by_family()
     {
         var run = Run("""
@@ -2352,6 +2401,36 @@ public sealed class OverriddenFieldsTests
         var diagnostic = Assert.Single(missing.GeneratorDiagnostics, d => d.Id == "ARN0012");
         Assert.Contains("= []", diagnostic.GetMessage(), StringComparison.Ordinal);
         Assert.DoesNotContain("[Default", diagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_required_list_of_plain_objects_round_trips_through_the_generated_serializer()
+    {
+        var run = Run("""
+            public sealed record Setting
+            {
+                public bool On { get; init; }
+            }
+            [Entry("thing")]
+            public sealed record Thing : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public required IReadOnlyList<Setting> Settings { get; init; }
+            }
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    var info = SampleModel.Model.Find<Thing>()!;
+                    var fields = info.ToFields(new Thing { Name = "x", Settings = [new Setting { On = true }] });
+                    var read = info.FromFields(fields);
+                    return fields["settings"]!.ToJsonString() + "|" + read.Settings.Count + "|" + read.Settings[0].On;
+                }
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal("[{\"fields\":{\"on\":true}}]|1|True", RunProbe(run, "Sample.Model.Probe", "Run"));
     }
 
     [Fact]

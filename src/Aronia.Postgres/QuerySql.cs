@@ -26,7 +26,7 @@ internal sealed class QuerySql
     private string Param(NpgsqlParameter parameter)
     {
         _parameters.Add(parameter);
-        return "$" + _parameters.Count.ToString(CultureInfo.InvariantCulture);
+        return Sql.ParameterName(_parameters.Count);
     }
 
     /// <summary>

@@ -262,10 +262,11 @@ public static class FieldValues
         }
     }
 
-    private static void Check(FieldSchema field, JsonObject fields, ContentSchema? schema, string pointer, Action<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
+    private static void Check(FieldSchema field, JsonObject fields, ContentSchema? schema, string pointer, Action<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns) =>
+        CheckValue(field, fields[field.Key], schema, pointer + "/" + field.Key, issues, allowed, patterns);
+
+    private static void CheckValue(FieldSchema field, JsonNode? value, ContentSchema? schema, string path, Action<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
     {
-        var value = fields[field.Key];
-        var path = pointer + "/" + field.Key;
         if (field.Retired)
         {
             return;
@@ -291,17 +292,18 @@ public static class FieldValues
         if (field.Kind is FieldKind.Text or FieldKind.Slug && value is not null)
         {
             var text = value.GetValue<string>();
-            var length = new StringInfo(text).LengthInTextElements;
-            if (constraints.MaxLength is { } max && length > max)
+            int? graphemes = null;
+            int Length() => graphemes ??= new StringInfo(text).LengthInTextElements;
+            if (constraints.MaxLength is { } max && Length() > max)
             {
-                issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {length} characters; the maximum is {max}"));
+                issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {Length()} characters; the maximum is {max}"));
             }
-            if (constraints.MinLength is { } min && length < min)
+            if (constraints.MinLength is { } min && Length() < min)
             {
-                issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {length} characters; the minimum is {min}"));
+                issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {Length()} characters; the minimum is {min}"));
             }
             // Not a text that is too long as it is: what a pattern costs goes by the length, and the value is refused anyway.
-            if (patterns is not null && constraints.Pattern is { } pattern && !(length > constraints.MaxLength) && PatternProblem(patterns, pattern, text) is { } mismatch)
+            if (patterns is not null && constraints.Pattern is { } pattern && !(constraints.MaxLength is { } limit && Length() > limit) && PatternProblem(patterns, pattern, text) is { } mismatch)
             {
                 issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' {mismatch}"));
             }
@@ -350,12 +352,13 @@ public static class FieldValues
         if (field.Kind == FieldKind.List && value is JsonArray values && field.Item is { } itemSchema)
         {
             // Each item is checked like a field of the item kind (length, pattern, range, slug format, enum members).
-            var item = new ItemSet(itemSchema);
             for (var i = 0; i < values.Count; i++)
             {
-                var holder = new JsonObject { [itemSchema.Key] = values[i]?.DeepClone() };
                 var at = path + "/" + i;
-                Check(item, holder, null, patterns, issue => issues(issue with { Path = at }), at);
+                Action<FieldIssue> report = issue => issues(issue with { Path = at });
+                var allowedItem = new AllowedCheck(report, targetType: null);
+                CheckValue(itemSchema, values[i], null, at, report, allowedItem, patterns);
+                allowedItem.Finish(at);
             }
         }
 
@@ -533,14 +536,6 @@ public static class FieldValues
         return issues;
     }
 
-    /// <summary>A list's item schema as a one-field set, so items are checked with the field rules.</summary>
-    private sealed class ItemSet(FieldSchema item) : IFieldSet
-    {
-        public IReadOnlyList<FieldSchema> Fields { get; } = [item];
-
-        public FieldSchema? FindField(string key) => key == item.Key ? item : null;
-    }
-
     /// <summary>
     /// Compares a decimal with a <c>[Range]</c> bound (a double), which may lie beyond decimal's own range:
     /// negative when <paramref name="value"/> is below <paramref name="bound"/>, positive when above.
@@ -621,8 +616,14 @@ public static class FieldValues
     /// A JSON number as a double, whether the node was parsed from text or created from a CLR value (a
     /// <c>JsonValue&lt;int&gt;</c> can't be read as a double directly).
     /// </summary>
-    public static double AsDouble(JsonNode value) =>
-        double.Parse(value.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture);
+    public static double AsDouble(JsonNode value)
+    {
+        if (value is JsonValue json && json.TryGetValue<double>(out var number))
+        {
+            return number;
+        }
+        return double.Parse(value.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture);
+    }
 
     private static string String(FieldSchema field, string pointer, JsonNode value)
     {

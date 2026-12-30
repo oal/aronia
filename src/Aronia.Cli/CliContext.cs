@@ -85,6 +85,9 @@ internal sealed class CliContext
     /// <summary>How long a call to a host may take.</summary>
     public TimeSpan HttpTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>How long a stdio MCP confirmation question may wait; terminal prompts have no deadline.</summary>
+    public TimeSpan ConfirmationTimeout { get; init; } = TimeSpan.FromMinutes(10);
+
     /// <summary>How long a file's download may go without a byte. It has no limit in all: a large file takes the time it takes.</summary>
     public TimeSpan DownloadIdleTimeout { get; init; } = TimeSpan.FromMinutes(1);
 

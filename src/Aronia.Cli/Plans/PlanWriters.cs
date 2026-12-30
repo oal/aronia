@@ -1,7 +1,10 @@
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Cli.Manifest;
+using FieldValue = Aronia.Cli.Plans.PlanRules.FieldValue;
+using Key = Aronia.Cli.Plans.PlanRules.Key;
+using Write = Aronia.Cli.Plans.PlanRules.Write;
+using Writer = Aronia.Cli.Plans.PlanRules.Writer;
 
 namespace Aronia.Cli.Plans;
 
@@ -16,71 +19,30 @@ namespace Aronia.Cli.Plans;
 /// </summary>
 internal sealed class PlanWriters
 {
-    private readonly SchemaManifest _schema;
+    private readonly PlanRules _rules;
     private readonly ManifestType _type;
     private readonly string _defaultLocale;
-    private readonly bool _localized;
-    private readonly Dictionary<string, Key?> _keys = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, HashSet<string>> _computed = new(StringComparer.Ordinal);
     private bool _renamedInPath;
 
-    public PlanWriters(SchemaManifest schema, ManifestType type, string defaultLocale)
+    public PlanWriters(SchemaManifest schema, ManifestType type, string defaultLocale) : this(new PlanRules(schema), type, defaultLocale)
     {
-        _schema = schema;
+    }
+
+    public PlanWriters(PlanRules rules, ManifestType type, string defaultLocale)
+    {
+        _rules = rules;
         _type = type;
         _defaultLocale = defaultLocale;
-        _localized = type.Fields.Any(f => f.Localized);
     }
 
-    /// <summary>A place fields are written in: a step's <c>fields</c>, or a <c>$asset</c> value (which also carries directives).</summary>
-    internal sealed record Writer(JsonObject Target, string? StepLocale, string Name, bool Directives = false);
+    internal PlanRules Rules => _rules;
 
-    /// <summary>A key's field (an earlier name through <c>RenamedFrom</c>), the key as written, its head and its path inside the field (null when whole).</summary>
-    internal sealed record Key(ManifestField Field, string RawKey, string Head, string? Path)
-    {
-        public bool Whole => Path is null;
+    internal ManifestType Definition => _type;
 
-        public string WriteKey => Head + (Path ?? "");
-    }
-
-    /// <summary>A host field's value in its locale, or invariant (null).</summary>
-    internal sealed record FieldValue(ManifestField Field, string? Locale, JsonNode? Value);
-
-    private sealed record Write(Writer Writer, Key Key, JsonNode? Value, int Depth, int Order);
-
-    internal sealed record Segment(string? Field, string? Key);
-
-    public static string DefaultLocale(SchemaManifest schema, string? site)
-    {
-        var found = site is not null ? schema.Sites.FirstOrDefault(s => s.Id == site) : null;
-        return found?.DefaultLocale ?? schema.Sites.FirstOrDefault()?.DefaultLocale ?? "en";
-    }
+    internal string DefaultLocale => _defaultLocale;
 
     public static string? Text(JsonNode? node) =>
-        node is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String ? value.GetValue<string>() : null;
-
-    public Key? ReadKey(string key)
-    {
-        if (_keys.TryGetValue(key, out var known))
-        {
-            return known;
-        }
-        var end = key.IndexOfAny(['.', '[']);
-        var head = end < 0 ? key : key[..end];
-        var field = FieldOf(_type.Fields, head, end < 0 ? ComputedKeys(_type.Key) : null);
-        var path = end < 0 ? null : key[head.Length..];
-        var result = field is null ? null : new Key(field, key, head, path is null ? null : CanonicalPath(field, path));
-        _keys[key] = result;
-        return result;
-    }
-
-    public string? Locale(Key key, string? stepLocale) => Locale(key.Field, stepLocale);
-
-    public string? Locale(ManifestField field, string? stepLocale) =>
-        _localized && field.Localized ? LocaleOf(stepLocale) : null;
-
-    /// <summary>The step's locale, or the site's default when it names none.</summary>
-    public string LocaleOf(string? stepLocale) => stepLocale ?? _defaultLocale;
+        node is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;
 
     /// <summary>The hash of an explicit blob value <c>{ sha256 }</c> that names no file name, or null when it has one or another form.</summary>
     public static string? BlobShaWithoutName(JsonNode? blob)
@@ -121,45 +83,27 @@ internal sealed class PlanWriters
         var changed = RenameNested(writers);
         foreach (var (field, locale, hostValue) in host)
         {
-            var fieldLocale = Locale(field, locale);
+            var fieldLocale = _rules.Locale(_type, field, locale, _defaultLocale);
             var writes = new List<Write>();
             foreach (var writer in writers)
             {
-                var raw = new List<Write>();
-                var order = 0;
-                foreach (var (name, value) in writer.Target)
-                {
-                    if (writer.Directives && name is "$asset" or "type")
-                    {
-                        order++;
-                        continue;
-                    }
-                    if (ReadKey(name) is { } key && key.Field.Key == field.Key && Locale(key, writer.StepLocale) == fieldLocale)
-                    {
-                        raw.Add(new Write(writer, key, value, Depth(key.Path), order));
-                    }
-                    order++;
-                }
+                var raw = _rules.Writes(_type, _defaultLocale, writer, field, fieldLocale);
                 if (raw.Count == 0)
                 {
                     continue;
                 }
-                // As ApplyFieldsAsync groups by raw top-level key in first-appearance order and Drafts.Prepare orders a
-                // group's paths outer first, stable within a depth.
-                var groups = raw.Select(w => w.Key.Head).Distinct(StringComparer.Ordinal)
-                    .Select((head, i) => (head, i)).ToDictionary(p => p.head, p => p.i, StringComparer.Ordinal);
-                writes.AddRange(raw.OrderBy(w => groups[w.Key.Head]).ThenBy(w => w.Depth).ThenBy(w => w.Order));
+                writes.AddRange(raw);
             }
             if (writes.Count == 0)
             {
                 if (fallback(field, fieldLocale, hostValue) is { } target)
                 {
-                    target.Target[field.Key] = mapper.MapField(hostValue, null, false, field, $"{owner}.{target.Name}.{field.Key}", LocaleOf(target.StepLocale));
+                    target.Target[field.Key] = mapper.MapField(hostValue, null, false, field, $"{owner}.{target.Name}.{field.Key}", PlanRules.LocaleOf(target.StepLocale, _defaultLocale));
                     changed = true;
                 }
                 continue;
             }
-            var combined = PlanValues.Fill(field)?.DeepClone();
+            var combined = PlanRules.Fill(field)?.DeepClone();
             var valid = true;
             foreach (var write in writes)
             {
@@ -180,10 +124,10 @@ internal sealed class PlanWriters
             }
             var last = writes[^1];
             // A whole key that is a computed value's is no field: writing a field under it would be ignored by the host.
-            var wholeKey = ComputedKeys(_type.Key)?.Contains(last.Key.Head) == true ? field.Key : last.Key.Head;
+            var wholeKey = _rules.Computed(_type)?.Contains(last.Key.Head) == true ? field.Key : last.Key.Head;
             if (last.Key.Whole)
             {
-                var mapped = mapper.MapField(hostValue, last.Value, true, field, $"{owner}.{last.Writer.Name}.{last.Key.RawKey}", LocaleOf(last.Writer.StepLocale));
+                var mapped = mapper.MapField(hostValue, last.Value, true, field, $"{owner}.{last.Writer.Name}.{last.Key.RawKey}", PlanRules.LocaleOf(last.Writer.StepLocale, _defaultLocale));
                 // A path that can't be followed may be one the core refuses; the whole value after it says everything.
                 foreach (var writer in valid ? [last.Writer] : writers)
                 {
@@ -195,7 +139,7 @@ internal sealed class PlanWriters
             else
             {
                 var lastWhole = writes.LastOrDefault(w => w.Key.Whole);
-                var mapped = mapper.MapField(hostValue, lastWhole?.Value, lastWhole is not null, field, $"{owner}.{last.Writer.Name}.{wholeKey}", LocaleOf(last.Writer.StepLocale));
+                var mapped = mapper.MapField(hostValue, lastWhole?.Value, lastWhole is not null, field, $"{owner}.{last.Writer.Name}.{wholeKey}", PlanRules.LocaleOf(last.Writer.StepLocale, _defaultLocale));
                 foreach (var writer in writers)
                 {
                     RemovePaths(writer, field, fieldLocale);
@@ -215,30 +159,14 @@ internal sealed class PlanWriters
     /// </summary>
     public bool WritesNonDefault(Writer writer, ManifestField field, Func<JsonNode?, bool> isDefault, Func<Key, bool> applies)
     {
-        var fieldLocale = Locale(field, writer.StepLocale);
-        var raw = new List<Write>();
-        var order = 0;
-        foreach (var (name, value) in writer.Target)
-        {
-            if (writer.Directives && name is "$asset" or "type")
-            {
-                order++;
-                continue;
-            }
-            if (ReadKey(name) is { } key && key.Field.Key == field.Key && Locale(key, writer.StepLocale) == fieldLocale && applies(key))
-            {
-                raw.Add(new Write(writer, key, value, Depth(key.Path), order));
-            }
-            order++;
-        }
+        var fieldLocale = _rules.Locale(_type, field, writer.StepLocale, _defaultLocale);
+        var raw = _rules.Writes(_type, _defaultLocale, writer, field, fieldLocale, applies);
         if (raw.Count == 0)
         {
             return false;
         }
-        var groups = raw.Select(w => w.Key.Head).Distinct(StringComparer.Ordinal)
-            .Select((head, i) => (head, i)).ToDictionary(p => p.head, p => p.i, StringComparer.Ordinal);
-        var combined = PlanValues.Fill(field)?.DeepClone();
-        foreach (var write in raw.OrderBy(w => groups[w.Key.Head]).ThenBy(w => w.Depth).ThenBy(w => w.Order))
+        var combined = PlanRules.Fill(field)?.DeepClone();
+        foreach (var write in raw)
         {
             if (write.Key.Whole)
             {
@@ -247,7 +175,7 @@ internal sealed class PlanWriters
             }
             if (!ApplyPath(combined, field, write.Key.Path!, write.Value, out combined))
             {
-                return !PlanValues.IsEmpty(write.Value);
+                return !PlanRules.IsEmpty(write.Value);
             }
         }
         return !isDefault(combined);
@@ -261,16 +189,16 @@ internal sealed class PlanWriters
         {
             for (var i = 0; i < writer.Target.Count; i++)
             {
-                var (name, value) = writer.Target.GetAt(i);
-                if ((writer.Directives && name is "$asset" or "type") || ReadKey(name) is not { } key)
+                if (_rules.EntryAt(_type, writer, i) is not { } entry)
                 {
                     continue;
                 }
+                var (key, value) = entry;
                 if (key.Whole)
                 {
                     changed |= RenameIn(key.Field, value);
                 }
-                else if (key.WriteKey != name)
+                else if (key.WriteKey != key.RawKey)
                 {
                     i = RenameAt(writer.Target, i, key.WriteKey);
                     changed = true;
@@ -299,7 +227,7 @@ internal sealed class PlanWriters
         switch (field.Kind)
         {
             case "object":
-                return RenameFields(value as JsonObject, ObjectFields(field.Object), null);
+                return RenameFields(value as JsonObject, _rules.ObjectFields(field.Object), null);
             case "component":
                 return RenameItem(field, value);
             case "components" or "objects" when value is JsonArray items:
@@ -326,7 +254,7 @@ internal sealed class PlanWriters
         }
         var type = field.Kind == "objects" ? null : Text(envelope["type"]);
         return RenameFields(envelope["fields"] as JsonObject,
-            field.Kind == "objects" ? ObjectFields(field.Object) : TypeFields(type), type is null ? null : ComputedKeys(type));
+            field.Kind == "objects" ? _rules.ObjectFields(field.Object) : _rules.TypeFields(type), type is null ? null : _rules.Computed(_rules.Type(type)));
     }
 
     private bool RenameInRichText(JsonNode? node)
@@ -342,16 +270,16 @@ internal sealed class PlanWriters
         else if (node is JsonObject obj)
         {
             var type = Text(obj["componentType"]);
-            var fields = TypeFields(type);
+            var fields = _rules.TypeFields(type);
             foreach (var (name, value) in obj)
             {
-                changed |= name == "fields" && fields is not null ? RenameFields(value as JsonObject, fields, type is null ? null : ComputedKeys(type)) : RenameInRichText(value);
+                changed |= name == "fields" && fields is not null ? RenameFields(value as JsonObject, fields, type is null ? null : _rules.Computed(_rules.Type(type))) : RenameInRichText(value);
             }
         }
         return changed;
     }
 
-    private bool RenameFields(JsonObject? values, List<ManifestField>? fields, HashSet<string>? computed)
+    private bool RenameFields(JsonObject? values, List<ManifestField>? fields, IReadOnlySet<string>? computed)
     {
         if (values is null || fields is null)
         {
@@ -361,7 +289,7 @@ internal sealed class PlanWriters
         for (var i = 0; i < values.Count; i++)
         {
             var (name, value) = values.GetAt(i);
-            if (FieldOf(fields, name, computed) is not { } field)
+            if (PlanRules.Field(fields, name, computed) is not { } field)
             {
                 continue;
             }
@@ -375,103 +303,33 @@ internal sealed class PlanWriters
         return changed;
     }
 
-    private static ManifestField? FieldOf(List<ManifestField> fields, string name, HashSet<string>? computed = null)
-    {
-        if (fields.FirstOrDefault(f => f.Key == name) is { } field)
-        {
-            return field;
-        }
-        return computed?.Contains(name) == true ? null : fields.FirstOrDefault(f => f.RenamedFrom?.Contains(name) == true);
-    }
-
-    private HashSet<string>? ComputedKeys(string? type)
-    {
-        if (type is null || _schema.Types.FirstOrDefault(t => t.Key == type)?.Computed is not { Count: > 0 } computed)
-        {
-            return null;
-        }
-        if (_computed.TryGetValue(type, out var known))
-        {
-            return known;
-        }
-        return _computed[type] = new HashSet<string>(computed.Select(c => c.Key), StringComparer.Ordinal);
-    }
-
-    private string CanonicalPath(ManifestField field, string path)
-    {
-        if (ParsePath(path) is not { } segments)
-        {
-            return path;
-        }
-        var builder = new StringBuilder();
-        var current = field;
-        List<ManifestField>? itemFields = null;
-        foreach (var segment in segments)
-        {
-            if (segment.Key is { } itemKey)
-            {
-                builder.Append("[k:").Append(itemKey).Append(']');
-                if (current?.Kind == "objects")
-                {
-                    itemFields = ObjectFields(current.Object);
-                    current = null;
-                    continue;
-                }
-                return path;
-            }
-            if (segment.Field is not { } name)
-            {
-                return path;
-            }
-            var definitions = itemFields ?? (current?.Kind == "object" ? ObjectFields(current.Object) : null);
-            if (definitions is null)
-            {
-                return path;
-            }
-            if (FieldOf(definitions, name) is not { } child)
-            {
-                return path;
-            }
-            builder.Append('.').Append(child.Key);
-            current = child;
-            itemFields = null;
-        }
-        return builder.ToString();
-    }
-
-    private List<ManifestField>? ObjectFields(string? name) =>
-        name is null ? null : _schema.Objects?.FirstOrDefault(o => o.Name == name)?.Fields;
-
-    private List<ManifestField>? TypeFields(string? name) =>
-        name is null ? null : _schema.Types.FirstOrDefault(t => t.Key == name)?.Fields;
-
     private void RemovePaths(Writer writer, ManifestField field, string? locale)
     {
-        foreach (var name in writer.Target.Select(p => p.Key).ToList())
+        foreach (var (key, _) in _rules.Entries(_type, writer, skipDirectives: false).ToList())
         {
-            if (ReadKey(name) is { Path: not null } key && key.Field.Key == field.Key && Locale(key, writer.StepLocale) == locale)
+            if (key.Path is not null && key.Field.Key == field.Key
+                && _rules.Locale(_type, key.Field, writer.StepLocale, _defaultLocale) == locale)
             {
-                writer.Target.Remove(name);
+                writer.Target.Remove(key.RawKey);
             }
         }
     }
 
     private void RemoveWhole(Writer writer, ManifestField field, string? locale, string keep)
     {
-        foreach (var name in writer.Target.Select(p => p.Key).ToList())
+        foreach (var (key, _) in _rules.Entries(_type, writer, skipDirectives: false).ToList())
         {
-            if (name != keep && ReadKey(name) is { Whole: true } key && key.Field.Key == field.Key && Locale(key, writer.StepLocale) == locale)
+            if (key.RawKey != keep && key.Whole && key.Field.Key == field.Key
+                && _rules.Locale(_type, key.Field, writer.StepLocale, _defaultLocale) == locale)
             {
-                writer.Target.Remove(name);
+                writer.Target.Remove(key.RawKey);
             }
         }
     }
 
-    private static int Depth(string? path) => path?.Count(c => c is '.' or '[') ?? 0;
-
     private bool ApplyPath(JsonNode? current, ManifestField field, string path, JsonNode? value, out JsonNode? updated)
     {
-        if (ParsePath(path) is not { } segments)
+        if (PlanRules.ParsePath(path) is not { } segments)
         {
             updated = current;
             return false;
@@ -479,7 +337,7 @@ internal sealed class PlanWriters
         return SetAt(current, field, segments, 0, value, out updated);
     }
 
-    private bool SetAt(JsonNode? node, ManifestField field, IReadOnlyList<Segment> segments, int index, JsonNode? value, out JsonNode? updated)
+    private bool SetAt(JsonNode? node, ManifestField field, IReadOnlyList<PlanRules.Segment> segments, int index, JsonNode? value, out JsonNode? updated)
     {
         if (index == segments.Count)
         {
@@ -487,7 +345,7 @@ internal sealed class PlanWriters
             updated = value?.DeepClone();
             return true;
         }
-        if (node is null && field.Kind == "object" && PlanValues.Fill(field) is { } filled)
+        if (node is null && field.Kind == "object" && PlanRules.Fill(field) is { } filled)
         {
             node = filled.DeepClone();
         }
@@ -527,7 +385,7 @@ internal sealed class PlanWriters
                 updated = node;
                 return false;
             }
-            var itemField = ItemField(field, item, innerName);
+            var itemField = _rules.ItemField(field, item, innerName);
             if (itemField is null || !SetAt(itemFields[innerName], itemField, segments, index + 2, value, out var innerValue))
             {
                 updated = node;
@@ -546,7 +404,7 @@ internal sealed class PlanWriters
         {
             case "object":
             {
-                if (node is not JsonObject obj || ObjectField(field, name) is not { } child)
+                if (node is not JsonObject obj || _rules.ObjectField(field, name) is not { } child)
                 {
                     updated = node;
                     return false;
@@ -564,8 +422,8 @@ internal sealed class PlanWriters
             {
                 if (node is not JsonObject component || component["fields"] is not JsonObject fields
                     || component.ContainsKey("ref") || component["sys"]?["ref"] is not null
-                    || Text(component["type"]) is not { } typeName || _schema.Types.FirstOrDefault(t => t.Key == typeName) is not { } type
-                    || type.Fields.FirstOrDefault(f => f.Key == name) is not { } child)
+                    || Text(component["type"]) is not { } typeName || _rules.Type(typeName) is not { } type
+                    || PlanRules.Current(type.Fields, name) is not { } child)
                 {
                     updated = node;
                     return false;
@@ -585,51 +443,4 @@ internal sealed class PlanWriters
         }
     }
 
-    private ManifestField? ObjectField(ManifestField field, string name) =>
-        field.Object is null ? null : _schema.Objects?.FirstOrDefault(o => o.Name == field.Object)?.Fields.FirstOrDefault(f => f.Key == name);
-
-    private ManifestField? ItemField(ManifestField field, JsonObject item, string name) =>
-        field.Kind == "objects"
-            ? _schema.Objects?.FirstOrDefault(o => o.Name == field.Object)?.Fields.FirstOrDefault(f => f.Key == name)
-            : Text(item["type"]) is { } typeName ? _schema.Types.FirstOrDefault(t => t.Key == typeName)?.Fields.FirstOrDefault(f => f.Key == name) : null;
-
-    /// <summary>A patch path's segments, as <c>Drafts.Parse</c> reads one: <c>.name</c> or <c>[k:KEY]</c>; null for another form.</summary>
-    internal static List<Segment>? ParsePath(string path)
-    {
-        var segments = new List<Segment>();
-        var at = 0;
-        while (at < path.Length)
-        {
-            if (path[at] == '.')
-            {
-                at++;
-                var start = at;
-                while (at < path.Length && (char.IsAsciiLetterOrDigit(path[at]) || path[at] == '_'))
-                {
-                    at++;
-                }
-                if (at == start || !char.IsAsciiLetter(path[start]))
-                {
-                    return null;
-                }
-                segments.Add(new Segment(path[start..at], null));
-            }
-            else if (path.AsSpan(at).StartsWith("[k:", StringComparison.Ordinal))
-            {
-                var start = at + 3;
-                var end = path.IndexOf(']', start);
-                if (end <= start)
-                {
-                    return null;
-                }
-                segments.Add(new Segment(null, path[start..end]));
-                at = end + 1;
-            }
-            else
-            {
-                return null;
-            }
-        }
-        return segments.Count == 0 ? null : segments;
-    }
 }

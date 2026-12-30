@@ -8,6 +8,7 @@ import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } 
 import { useQuery } from "@tanstack/react-query";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useAccess, useApp, type Access } from "../app.js";
+import { confirmed, dryRun } from "../confirmation.js";
 import { Icon } from "../components/icons.js";
 import { ProblemNotice } from "../components/Problem.js";
 import { Badge, Button, CheckboxField, Notice } from "../components/ui.js";
@@ -234,15 +235,13 @@ export function VisibilityDialog({
   const save = () => {
     setBusy(true);
     setError(null);
-    let token: string | null = null;
-    api
-      .call("entries.setVisibility", input, { dryRun: true, onConfirmToken: (tk) => (token = tk) })
-      .then(async (dry) => {
+    dryRun(api, "entries.setVisibility", input)
+      .then(async ({ result: dry, token }) => {
         if (dry.visibility?.widens && token) {
           setWidening({ result: dry, token });
           return;
         }
-        onDone(await api.call("entries.setVisibility", input, token ? { confirmToken: token } : {}));
+        onDone(await api.call("entries.setVisibility", input, confirmed(token)));
       })
       .catch((err: unknown) => setError(err))
       .finally(() => setBusy(false));
@@ -252,7 +251,7 @@ export function VisibilityDialog({
     setBusy(true);
     setError(null);
     api
-      .call("entries.setVisibility", input, { confirmToken: widening.token })
+      .call("entries.setVisibility", input, confirmed(widening.token))
       .then(onDone)
       .catch((err: unknown) => setError(err))
       .finally(() => setBusy(false));

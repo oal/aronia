@@ -1,7 +1,9 @@
 # Changesets and approvals
 
-- Approvals (M8-B2): the gate is `ChangesetReviews.EnsureApprovedAsync`, called from `ChangesetPublishing.PublishAsync`
-  (every changeset publish: the operation, scheduled publishes, plans) and the schedule handler; direct publishes go
+- Approvals (M8-B2): the gate is `ChangesetReviews.EnsureApprovedAsync`, called through
+  `PublishFinalization.CheckApprovalAsync` (which checks the content hash first) from `ChangesetPublishing.PublishAsync`
+  (every changeset publish: the operation, scheduled publishes, plans), the schedule handler and
+  `DueWorkPublisher.TryJointMomentAsync` (a due changeset with takedowns together); direct publishes go
   through `ChangesetReviews.EnsureDirectAllowed` in `Publisher.RunAsync` (and restore). Don't add a publish path that
   skips them. Whether the approvals given are enough is `ApprovalCoverage`'s to say, wherever it is asked (the gate, what a view shows, unschedule). A write into a changeset goes through `ChangesetRules.ForWriteAsync` (via `WriteTargets.ResolveAsync`,
   `AgentChangesetAsync`, add/remove entry) before its entry locks: it records the author and, for an approved
