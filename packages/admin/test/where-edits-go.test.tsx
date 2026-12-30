@@ -29,13 +29,15 @@ interface Options {
   may?: string[];
   /** The page in the request was made there: the shared draft has nothing of it. */
   created?: boolean;
+  /** It was moved there as approval was asked for: not marked as made there, with an empty shared draft left behind. */
+  moved?: boolean;
   /** What the request records about the page without a draft of it. */
   change?: string;
   /** The languages the page has drafts in there. */
   drafts?: (string | null)[];
 }
 
-function host({ state = "in_review", returned = false, live = true, may = operations, created = false, change, drafts = change ? [] : [null] }: Options = {}) {
+function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, change, drafts = change ? [] : [null] }: Options = {}) {
   const now = { fails: false, state, returned, entries: [INSIDE], asked: state !== "open" || returned };
   const me: Json = { kind: "user", id: "ola@example.com", client: ADMIN_CLIENT, name: "Ola Nordmann" };
   const kari: Json = { kind: "user", id: "kari@example.com", client: ADMIN_CLIENT, name: "Kari Nordmann" };
@@ -48,7 +50,7 @@ function host({ state = "in_review", returned = false, live = true, may = operat
   const saved: { entry: string; layer: string | null }[] = [];
   const texts = new Map<string, string>();
   const entry = (id: string, layer: string | null): Json => {
-    const nothing = created && layer === null && id === INSIDE;
+    const nothing = (created || moved) && layer === null && id === INSIDE;
     return {
     id, type: "note", locale: null,
     sys: { site: "main", version: null, revision: 2, status: layer === null && live ? "published" : "changed", title: nothing ? null : (NAMES[id] ?? "New"), url: null, locales: [], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: live ? "2026-11-01T08:00:00Z" : null, firstPublishedAt: null, parent: null, leases: [] },
@@ -81,7 +83,7 @@ function host({ state = "in_review", returned = false, live = true, may = operat
     if (id === "" || NAMES[id] === undefined) return undefined;
     if (rest === "drafts") {
       const open = now.entries.includes(id) && now.state !== "published";
-      return { status: 200, body: { entry: id, items: open ? drafts.map((locale) => ({ changeset: { id: SENT, title: "Summer news", kind: "standard", state: now.state, owner: me }, locale, revision: 2, changedFields: ["heading"], conflicts: 0, updatedBy: me, updatedAt: "2026-12-01T09:00:00Z" })) : [] } };
+      return { status: 200, body: { entry: id, items: [...(moved ? [{ changeset: null, locale: null, revision: 3, changedFields: [], conflicts: 0, updatedBy: me, updatedAt: "2026-12-01T09:00:00Z" }] : []), ...(open ? drafts.map((locale) => ({ changeset: { id: SENT, title: "Summer news", kind: "standard", state: now.state, owner: me }, locale, revision: 2, changedFields: ["heading"], conflicts: 0, updatedBy: me, updatedAt: "2026-12-01T09:00:00Z" })) : [])] } };
     }
     if (rest === "leases") return { status: 200, body: { entry: id, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
     if (rest !== "") return undefined;
@@ -346,8 +348,8 @@ describe("a new page made while the tab works in a request that was sent", () =>
     await waitFor(() => expect(made.map((m) => m.changeset)).toEqual([null]));
   });
 
-  it("goes into the request under a page that is only there, which the person is told first", async () => {
-    const { made, create } = await newUnder(INSIDE, { created: true });
+  it.each([{ created: true }, { moved: true, live: false }])("goes into the request under a page that is only there, which the person is told first (%o)", async (options) => {
+    const { made, create } = await newUnder(INSIDE, options);
     expect((await screen.findByTestId("joins-sent")).textContent).toContain("“Summer news” has been sent for approval. What you create here will be part of it.");
     expect(await axeViolations()).toEqual([]);
     create();
@@ -373,16 +375,16 @@ describe("a new page made while the tab works in a request that was sent", () =>
     expect(made).toEqual([]);
   });
 
-  for (const [name, created, layer] of [["a live page goes to the shared draft", false, null], ["a page that is only there goes into it, which the dialog says", true, SENT]] as const) {
+  for (const [name, created, layer] of [["a live page goes to the shared draft", {}, null], ["a page made there goes into it, which the dialog says", { created: true }, SENT], ["a page moved there goes into it too", { moved: true, live: false }, SENT]] as const) {
     it(`as a copy of ${name}`, async () => {
-      const { fake, made } = host({ created });
+      const { fake, made } = host(created);
       const { router } = renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
       await heading();
       fireEvent.click(screen.getByTestId("editor-more"));
       fireEvent.click(await screen.findByTestId("editor-menu-duplicate"));
       const confirm = await screen.findByTestId("entry-action-confirm");
       await waitFor(() => expect(confirm.hasAttribute("disabled")).toBe(false));
-      expect(screen.queryByTestId("joins-sent") !== null).toBe(created);
+      expect(screen.queryByTestId("joins-sent") !== null).toBe(layer !== null);
       fireEvent.click(confirm);
       await waitFor(() => expect(made.map((m) => m.changeset)).toEqual([layer]));
       await waitFor(() => expect(router.state.location.pathname).toContain(COPY));
@@ -392,8 +394,8 @@ describe("a new page made while the tab works in a request that was sent", () =>
 });
 
 describe("a page that only the request has", () => {
-  it("opens there from an address without it, and after asking and going back, never as an empty one", async () => {
-    const { fake, saved } = host({ created: true, live: false });
+  it.each([{ created: true }, { moved: true }])("opens there from an address without it, never as an empty one (%o)", async (how) => {
+    const { fake, saved } = host({ ...how, live: false });
     const { router } = renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
     await screen.findByTestId("approval-note");
     expect(layerOf(router)).toBe(SENT);
@@ -404,7 +406,7 @@ describe("a page that only the request has", () => {
   });
 
   it("is there again by Back after asking for approval", async () => {
-    const { fake } = host({ created: true, live: false, state: "open" });
+    const { fake } = host({ moved: true, live: false, state: "open" });
     const { router } = renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
     await heading();
     fireEvent.click(await screen.findByRole("button", { name: /^Ask for approval/ }));

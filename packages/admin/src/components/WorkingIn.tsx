@@ -10,6 +10,7 @@ import { useCallback, useId, useState } from "react";
 import { Button as AriaButton, Dialog, Heading, Menu, MenuItem, MenuSection, MenuTrigger, Modal, ModalOverlay, Popover, Separator, type Selection } from "react-aria-components";
 import { mayRun, useAccess, useApp, useWorkingIn, type ChangesetRecord } from "../app.js";
 import { useI18n } from "../i18n/i18n.js";
+import { neverPublished, onlyIn } from "../model/onlyIn.js";
 import { actorName, changesetTitle, returnedOf, takesEntry, wasSent } from "../model/review.js";
 import { Icon } from "./icons.js";
 import { ProblemNotice } from "./Problem.js";
@@ -87,6 +88,7 @@ export interface NewLayer {
  * reference of it, and goes with.
  */
 export function useNewLayer(): (changeset: string | null, beside: string | null, within?: string | null) => Promise<NewLayer> {
+  const { api } = useApp();
   const read = useReadChangeset();
   const { chosen } = useWorkingIn();
   return useCallback(
@@ -94,10 +96,16 @@ export function useNewLayer(): (changeset: string | null, beside: string | null,
       if (changeset === null) return { changeset, joins: null };
       const now = await read(changeset);
       if (!wasSent(now)) return { changeset, joins: null };
-      const onlyThere = beside !== null && now.entries.some((e) => e.id === beside && e.created);
-      return onlyThere || (within !== null && takesEntry(now, within, chosen.current)) ? { changeset, joins: now } : { changeset: null, joins: null };
+      const onlyThere = async (entry: string) => {
+        const there = now.entries.find((e) => e.id === entry);
+        if (there === undefined || there.created) return there !== undefined;
+        // Moved there as approval was asked for, it isn't marked as made there.
+        const outside = await api.call("entries.get", { entry, changeset: null });
+        return neverPublished(outside) && onlyIn((await api.call("drafts.list", { entry })).items, outside.locale) !== null;
+      };
+      return (beside !== null && (await onlyThere(beside))) || (within !== null && takesEntry(now, within, chosen.current)) ? { changeset, joins: now } : { changeset: null, joins: null };
     },
-    [read, chosen],
+    [api, read, chosen],
   );
 }
 
