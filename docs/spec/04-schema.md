@@ -292,9 +292,9 @@ public sealed partial class SiteModel : IContentModel;
   by the same rules, ignores its initializer, and compares its own `[Default]` with that default when the base's was read;
   any other getter takes only its own `[Default]` unchecked, is `ARN0045` without one, and keeps the base's default for a
   kind that can't have `[Default]`, except a list of plain objects, `Refs` or `Components`: any `[Default]` on it is `ARN0045`
-  asking to remove the attribute and write `= []`, and any getter other than its own backing field or `base.X` is `ARN0045`
+  asking to remove it and write `= []`, and any getter other than its own backing field or `base.X` is `ARN0045`
   asking for an auto-property with `= []`, or return `base.X` only when the nearest base field is concrete, has the same type
-  and its default is readable. A positional scalar `[Default]` reports `ARN0045` only when it differs from the C# default,
+  and its default is readable. A `set`/`init` body that does more than assign the field is `ARN0045` too, and an assignment through it is `ARN0052`. A positional scalar `[Default]` reports `ARN0045` only when it differs from the C# default,
   asking for an ordinary property with an initializer. A field without source keeps its effective `[Default]`, else
   the C# default or an empty list. An enum
   with no member of value 0 must be required, nullable or marked `[Default]`. For each type that holds fields and each

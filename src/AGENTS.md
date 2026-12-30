@@ -31,3 +31,4 @@
 - After a change to the generator (or the SDL writer it links), run `dotnet build-server
   shutdown` before building the model projects: the compiler server keeps the old generator loaded and the committed
   `aronia.graphql` files would not change.
+- Field defaults in `Aronia.Generators` trust only an auto accessor or a body that assigns `value` unchanged to the field or `base.X`. Any other `get`, `set` or `init` body makes the default unreadable (`FieldDefaults.Resolve`), and a constructor assignment through a non-identity setter never matches (`FieldDefaults.Matches`). Don't evaluate accessor bodies.
