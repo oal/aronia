@@ -143,7 +143,11 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
         const write = await soon(lastWrite(session));
         if (over) return;
         if (write && write.by !== session.me && Date.parse(write.at) > Date.parse(from)) {
-          if (write.at !== seen) [seen, seenAt] = [write.at, Date.now()];
+          if (write.at !== seen) {
+            [seen, seenAt] = [write.at, Date.now()];
+            // Shown as they come: at the limit there may be no time for the read after this.
+            void session.reread();
+          }
           if ((await soon(wasLast(session, write))) || Date.now() - seenAt > QUIET_MS) break;
         } else {
           const { updatedAt } = session.sys;

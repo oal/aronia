@@ -250,7 +250,7 @@ export class EditorSession {
   private sentAt = Number.NEGATIVE_INFINITY;
   /** Until when nothing is written, as a write's answer said that someone else took over: the form is about to hear it. */
   private yieldsUntil = 0;
-  /** `yieldIfTaken` is asking, or sending the last words. */
+  /** `yieldIfTaken` is asking. */
   private yielding = false;
   /** The host refuses what is written under someone else's lease: nothing comes after a takeover. */
   refusesOthers = false;
@@ -1162,8 +1162,8 @@ export class EditorSession {
 
   /**
    * A write met someone's lease. That is also said of a field all languages share, when a colleague has another language open:
-   * only the draft as read says whether this form's own lease went. Then what is typed goes once more, and the form says that
-   * nothing more comes. The saving never waits for this question.
+   * only the draft as read says whether this form's own lease went. Then the form says that nothing more comes, once what is on its
+   * way has arrived. The saving never waits for this question.
    */
   private async yieldIfTaken(): Promise<void> {
     if (this.yielding) return;
@@ -1174,8 +1174,8 @@ export class EditorSession {
       if (this.disposed || target !== this.target) return;
       if (!this.takenOver) {
         if (turn !== this.turn || !this.othersHold?.(sys)) return;
-        // (They may be typing still: what comes after this waits.)
-        await this.flush(true);
+        // (What was typed since the first answer is on its way by now: `run`.)
+        while (this.running) await this.running;
         if (this.disposed || (this.state === "unsaved" && !this.takenOver)) return;
       }
       this.wroteLast();

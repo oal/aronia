@@ -4,6 +4,7 @@
 // the preview route's origin and the protocol's version; an entry without a page offers the pages that use it; a page the
 // person navigates to inside the frame is resolved in the token's stack and the editor follows it, the frame kept. The
 // site is drawn at a device's width and scaled to fit. The stage holds no rule: the token, the site and the core decide.
+import { setAt } from "../src/model/patch.js";
 import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ADDRESS_WAIT_MS } from "../src/editor/preview/pageEdits.js";
@@ -136,7 +137,7 @@ function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boo
       written = { ...written, ...((call.body as { set?: { [key: string]: Json } }).set ?? {}) };
       revision++;
       const page = article("en") as { [key: string]: Json };
-      return { status: 200, body: { entry: { ...page, sys: { ...(page["sys"] as object), revision }, fields: { ...(page["fields"] as object), ...written } }, warnings: [] } };
+      return { status: 200, body: { entry: { ...page, sys: { ...(page["sys"] as object), revision }, fields: Object.entries(written).reduce((fields, [at, value]) => setAt(fields, at, value), page["fields"] as { [key: string]: Json }) }, warnings: [] } };
     }
     // The Query API, resolving a path in the preview token's stack.
     if (path === "/api/query/v1/sites/main/resolve") {
