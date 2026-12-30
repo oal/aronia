@@ -211,7 +211,7 @@ public sealed class UpdateScheduledTests
         Assert.False((bool)result["approvalRequired"]!);
         var warning = result["warnings"]!.AsArray().Single()!;
         Assert.Equal("nothingToTake", (string?)warning["code"]);
-        Assert.Equal("No shared draft has changes to take in", (string?)warning["message"]);
+        Assert.Equal("No shared draft has changes to take in.", (string?)warning["message"]);
         Assert.Equal("scheduled", (string?)result["changeset"]!["state"]);
         Assert.Equal(version, (long)(await Cs.GetAsync(host, changeset))["version"]!);
         Assert.Equal(events, await EventsAsync(host));
@@ -223,7 +223,7 @@ public sealed class UpdateScheduledTests
         var unchanged = (await UpdateAsync(host, putBack)).Expect(HttpStatusCode.OK).Json;
         Assert.False((bool)unchanged["updated"]!);
         Assert.Contains(unchanged["warnings"]!.AsArray(), w => (string?)w!["code"] == "nothingToTake"
-            && (string?)w["message"] == "No shared draft has changes to take in");
+            && (string?)w["message"] == "No shared draft has changes to take in.");
         Assert.Equal("Withdrawn", (string?)(await Cs.EntryAsync(host, putBackPage, putBack))["fields"]!["heading"]);
     }
 
@@ -1197,7 +1197,8 @@ public sealed class UpdateScheduledTests
         Assert.Equal("published", (string?)(await Cs.GetAsync(host, onlyNb))["state"]);
         Assert.Equal("Shared nb", (string?)(await Cs.EntryAsync(host, article, null, "nb"))["fields"]!["heading"]);
 
-        // Changeset holding only nb while a shared en draft exists: still allowed, and no warning tells about en.
+        // Changeset holding only nb while a shared en draft exists: still allowed, and a warning names en: a
+        // language limit narrows what the editor may change, not what they read.
         var withUnseen = await Cs.CreateAsync(host, "Only nb with shared en");
         (await Cs.PatchAsync(host, article, withUnseen, new JsonObject { ["heading"] = "Second scheduled nb" }, "nb")).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"changesets/{withUnseen}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) })).Expect(HttpStatusCode.OK);
@@ -1206,7 +1207,11 @@ public sealed class UpdateScheduledTests
         var second = (await editor.PostJson($"changesets/{withUnseen}/update-scheduled")).Expect(HttpStatusCode.OK).Json;
         Assert.True((bool)second["updated"]!);
         Assert.Equal("Second shared nb", (string?)(await Cs.EntryAsync(host, article, withUnseen, "nb"))["fields"]!["heading"]);
-        Assert.DoesNotContain(second["warnings"]!.AsArray(), w => ((string?)w!["message"])!.Contains("'en'", StringComparison.Ordinal));
+        Assert.Single(second["warnings"]!.AsArray(), w => (string?)w!["code"] == "localeLeftOut" && ((string?)w["message"])!.Contains("'en'", StringComparison.Ordinal));
+        // With only en left to take in, the answer still names it instead of saying that nothing differs.
+        var onlyEn = (await editor.PostJson($"changesets/{withUnseen}/update-scheduled")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)onlyEn["updated"]!);
+        Assert.Equal("localeLeftOut", (string?)Assert.Single(onlyEn["warnings"]!.AsArray())!["code"]);
         Assert.Equal("Unseen shared en", (string?)(await Cs.EntryAsync(host, article, null, "en"))["fields"]!["heading"]);
         host.Clock.Advance(TimeSpan.FromHours(1));
         Assert.Equal(1, await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct));
@@ -1287,8 +1292,49 @@ public sealed class UpdateScheduledTests
         // A language no selected entry can have is refused.
         var none = (await UpdateLocalesAsync(host, changeset, ["de"])).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
         Assert.Contains("de", (string?)none["detail"], StringComparison.Ordinal);
+        Assert.Contains("invariant", none.ToJsonString(), StringComparison.Ordinal);
 
         // A named entry is checked strictly: the invariant-only page can't have nb.
         (await UpdateLocalesAsync(host, changeset, ["nb"], mainPage)).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+    }
+
+    [Fact]
+    public async Task The_note_about_shared_fields_is_only_on_the_entry_whose_shared_fields_were_taken_in()
+    {
+        await using var host = await Hosts.StartAsync();
+        var first = await PublishedArticleAsync(host);
+        var root = (string)(await Cs.EntryAsync(host, first))["sys"]!["parent"]!;
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Ola"));
+        var second = await Entries.CreateAndPublishAsync(host, Entries.Article("second", "Second", author, parent: root));
+        var third = await Entries.CreateAndPublishAsync(host, Entries.Article("third", "Third", author, parent: root));
+        foreach (var (article, slug) in new[] { (second, "andre"), (third, "tredje") })
+        {
+            (await host.Authoring.PostJson($"entries/{article}/locales", new JsonObject
+            {
+                ["locale"] = "nb", ["from"] = "en", ["fields"] = new JsonObject { ["heading"] = slug, ["slug"] = slug },
+            })).Expect(HttpStatusCode.Created);
+        }
+        (await host.Authoring.PostJson($"entries/{second}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        // Entries are planned in id order, so the one whose shared fields are taken in goes first.
+        if (Guid.Parse(first).CompareTo(Guid.Parse(second)) > 0)
+            (first, second) = (second, first);
+        var changeset = await Cs.CreateAsync(host, "Two articles");
+        foreach (var article in new[] { first, second, third })
+            (await Cs.PatchAsync(host, article, changeset, new JsonObject { ["heading"] = "Scheduled" }, "en")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) })).Expect(HttpStatusCode.OK);
+        (await SharedPatchAsync(host, first, new JsonObject { ["publishedOn"] = "2027-03-02" })).Expect(HttpStatusCode.OK);
+        foreach (var article in new[] { first, second })
+            (await Cs.PatchAsync(host, article, null, new JsonObject { ["heading"] = "Shared nb" }, "nb")).Expect(HttpStatusCode.OK);
+
+        var warnings = (await UpdateLocalesAsync(host, changeset, ["invariant"])).Expect(HttpStatusCode.OK).Json["warnings"]!.AsArray()
+            .Where(w => (string?)w!["code"] == "localeLeftOut").Select(w => (string)w!["message"]!).ToList();
+        Assert.Contains("old text", Assert.Single(warnings, w => w.Contains(first, StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.DoesNotContain("old text", Assert.Single(warnings, w => w.Contains(second, StringComparison.Ordinal)), StringComparison.Ordinal);
+
+        // nb of the third article was never published, so nothing of it publishes with its new shared fields.
+        (await SharedPatchAsync(host, third, new JsonObject { ["publishedOn"] = "2027-03-03" })).Expect(HttpStatusCode.OK);
+        var unpublished = (await UpdateLocalesAsync(host, changeset, ["invariant"], third)).Expect(HttpStatusCode.OK).Json["warnings"]!.AsArray()
+            .Where(w => (string?)w!["code"] == "localeLeftOut").Select(w => (string)w!["message"]!).ToList();
+        Assert.DoesNotContain("old text", Assert.Single(unpublished), StringComparison.Ordinal);
     }
 }

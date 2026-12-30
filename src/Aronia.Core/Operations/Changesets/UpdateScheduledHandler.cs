@@ -76,8 +76,10 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
         if (plan.Entries.Count == 0)
         {
             var warnings = new List<WriteWarning>(plan.Warnings);
-            if (warnings.Count == 0)
-                warnings.Add(new WriteWarning("nothingToTake", null, "No shared draft has changes to take in"));
+            if (plan.Withheld)
+                warnings.Add(new WriteWarning("nothingToTake", null, "Nothing was taken in. Shared drafts you may not read were left out."));
+            else if (warnings.Count == 0)
+                warnings.Add(new WriteWarning("nothingToTake", null, "No shared draft has changes to take in."));
             return new ChangesetUpdateScheduledResult
             {
                 Changeset = await ChangesetViews.BuildAsync(ctx, changeset, ct).ConfigureAwait(false),
@@ -211,16 +213,12 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
     private static bool IsAllowed(PartState part, IReadOnlySet<string>? requested) =>
         requested is not null ? requested.Contains(PartName(part)) : part.Draft is not null;
 
-    /// <summary>Whether a warning about a part may be shown: the actor may read that part.</summary>
-    private static async ValueTask<bool> MayShowPartAsync(OperationContext ctx, LoadedEntry entry, PartState part, CancellationToken ct)
-    {
-        if (EntryLimits.Unlimited(ctx))
-            return true;
-        if (!ctx.Actor.ReadsContent)
-            return false;
-        var place = await EntryLimits.PlaceAsync(ctx, entry, [EntryLimits.LocaleOf(part.Locale)], ct).ConfigureAwait(false);
-        return ctx.Policy.AuthorizeEntries(ctx.Actor, ctx.Operation, [Access.Permissions.ContentRead], [place]) is null;
-    }
+    /// <summary>
+    /// Whether a warning about an entry's shared drafts may be shown: the actor may read them. Only a site limit narrows
+    /// reading; a grant's other limits narrow what the actor may change.
+    /// </summary>
+    private static bool MayShow(OperationContext ctx, LoadedEntry entry) =>
+        ctx.Actor.ReadsContent && ctx.Actor.ReadsSite(entry.Entry.SiteId);
 
     private sealed record ConflictInfo(Guid Entry, string? Locale, string Field, string Detail);
 
@@ -229,7 +227,11 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
 
     private sealed record EntryTakes(Guid EntryId, LoadedEntry Loaded, IReadOnlyList<PartTake> Parts);
 
-    private sealed record TakePlan(List<EntryTakes> Entries, List<ConflictInfo> Conflicts, List<WriteWarning> Warnings);
+    private sealed record TakePlan(List<EntryTakes> Entries, List<ConflictInfo> Conflicts, List<WriteWarning> Warnings)
+    {
+        /// <summary>Whether a shared draft was left out that the actor may not read, so no warning names it.</summary>
+        public bool Withheld { get; init; }
+    }
 
     /// <summary>Overlays differing shared draft fields (shared wins), for the changeset's drafted parts or named locales; existing conflict markers refuse.</summary>
     private static async ValueTask<TakePlan> PlanTakesAsync(OperationContext ctx, IReadOnlyDictionary<Guid, LoadedEntry> loaded, IReadOnlyList<Guid> selected,
@@ -243,18 +245,19 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             {
                 if (locale != "invariant" && !selectedEntries.Any(e => e.Type.HasVariants && EntryLoader.EntryLocales(ctx.Schema, e.Entry).Contains(locale)))
                 {
-                    var all = selectedEntries.SelectMany(e => EntryLoader.EntryLocales(ctx.Schema, e.Entry)).Distinct(StringComparer.Ordinal).Order().ToList();
+                    var all = selectedEntries.Where(e => e.Type.HasVariants).SelectMany(e => EntryLoader.EntryLocales(ctx.Schema, e.Entry))
+                        .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Append("invariant");
                     throw Fail.Usage(UsageReason.BadInput, $"No selected entry can have the locale '{locale}'.", $"Use one of: {string.Join(", ", all)}.",
                         [new ProblemError("/locales", "badInput", $"no selected entry has '{locale}'")]);
                 }
             }
         }
-        var invariantTaken = false;
         foreach (var id in selected.Order())
         {
             var entry = loaded[id];
             var requested = RequestedLocales(ctx, entry, locales, strict: entriesNamed);
             var takes = new List<PartTake>();
+            var invariantTaken = false;
             foreach (var part in entry.AllParts.OrderBy(p => p.Locale, StringComparer.Ordinal))
             {
                 if (part.SharedInChangeset is not { } shared || (shared.ChangedFields.Count == 0 && shared.Conflicts.Count == 0))
@@ -283,10 +286,12 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                     {
                         throw Fail.Usage(UsageReason.BadInput,
                             $"The changeset takes the entry '{id}' down, so its shared draft for '{PartName(part)}' can't be taken in.",
-                            "Remove that change from the changeset (changesets.removeEntry), or use another changeset.",
+                            "Remove that change from the changeset (changesets.removeEntry), or name the other entries in 'entries'.",
                             [new ProblemError($"/entries/{id}", "badInput", "The changeset takes the entry down")]);
                     }
-                    if (await MayShowPartAsync(ctx, entry, part, ct).ConfigureAwait(false))
+                    if (!MayShow(ctx, entry))
+                        plan = plan with { Withheld = true };
+                    else
                         plan.Warnings.Add(new WriteWarning("takenDownLeftOut", null,
                             $"The changeset takes the entry '{id}' down, so its shared draft for '{PartName(part)}' was left out."));
                     continue;
@@ -294,10 +299,14 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
 
                 if (!allowed)
                 {
-                    if (await MayShowPartAsync(ctx, entry, part, ct).ConfigureAwait(false))
+                    if (!MayShow(ctx, entry))
+                    {
+                        plan = plan with { Withheld = true };
+                    }
+                    else
                     {
                         var message = $"The shared draft of entry '{id}' for '{PartName(part)}' differs from the changeset's, so it was left out.";
-                        if (invariantTaken && !part.IsInvariant)
+                        if (invariantTaken && !part.IsInvariant && part.Published is not null)
                             message += " The invariant part's shared fields were taken in, so this language publishes with them and its old text.";
                         plan.Warnings.Add(new WriteWarning("localeLeftOut", null, message + " Name it in 'locales' to take it in."));
                     }
