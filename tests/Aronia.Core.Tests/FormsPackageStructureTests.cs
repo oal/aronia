@@ -1,5 +1,6 @@
 using System.Reflection;
 using Aronia.Forms;
+using Aronia.Hosting;
 
 namespace Aronia.Core.Tests;
 
@@ -44,6 +45,18 @@ public sealed class FormsPackageStructureTests
         }
         Assert.Contains("Aronia.Forms -> Aronia.Core", references);
         Assert.DoesNotContain(references, reference => reference.Contains("Razor", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_answer_check_extension_point_is_one_method_on_the_input()
+    {
+        var check = typeof(IFormInput).GetMethod(nameof(IFormInput.Check))!;
+        Assert.Equal([typeof(FormAnswer), typeof(FormCheckContext)], check.GetParameters().Select(p => p.ParameterType));
+        Assert.Null(Type.GetType("Aronia.Forms.IFormInputCheck"));
+        Assert.Null(Type.GetType("Aronia.Forms.FormInputChecks"));
+        Assert.DoesNotContain(typeof(IFormInput).GetMethods(), method => method.Name == "CheckChoices");
+        Assert.DoesNotContain(typeof(FormsBuilderExtensions).GetMethods(), method => method.Name == "AddFormInputCheck");
+        Assert.NotNull(typeof(FormsBuilderExtensions).GetMethod(nameof(FormsBuilderExtensions.AddForms), [typeof(AroniaBuilder), typeof(Action<FormsOptions>)]));
     }
 
     [Fact]

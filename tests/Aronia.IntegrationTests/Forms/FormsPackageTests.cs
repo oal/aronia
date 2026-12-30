@@ -7,6 +7,7 @@ using Aronia.Reading;
 using Aronia.Schema;
 using Aronia.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Aronia.IntegrationTests.Forms;
 
@@ -17,20 +18,17 @@ public sealed class FormsPackageTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private sealed class SiteCodeInputCheck : IFormInputCheck
-    {
-        public LocalizedText? Check(IFormInput input, string? answer) =>
-            input is SiteCodeInput { Prefix: { Length: > 0 } prefix } && !string.IsNullOrEmpty(answer)
-                && !answer.StartsWith(prefix, StringComparison.Ordinal)
-                ? new LocalizedText($"The code must start with {prefix}.", $"Koden må starte med {prefix}.")
-                : null;
-    }
-
-    private static Task<AroniaTestHost> StartAsync(Action<AroniaBuilder>? more = null) =>
+    private static Task<AroniaTestHost> StartAsync(Action<AroniaBuilder>? more = null, Action<FormsOptions>? forms = null,
+        ILoggerProvider? logs = null) =>
         AroniaTestHost.StartAsync<FormsTestModel>(cms =>
         {
-            cms.AddSite<MainSite>().AddForms();
+            cms.AddSite<MainSite>();
             more?.Invoke(cms);
+            if (logs is not null)
+            {
+                cms.Services.AddSingleton<ILoggerProvider>(logs);
+            }
+            cms.AddForms(forms);
         });
 
     private static JsonObject Option(string key, string label) => new()
@@ -144,7 +142,7 @@ public sealed class FormsPackageTests
         return (string)created.Json["entry"]!["id"]!;
     }
 
-    private static async Task<string> CreatePageAsync(AroniaTestHost host, string slug, string heading, string? form = null)
+    private static async Task<string> CreatePageAsync(AroniaTestHost host, string slug, string heading, string? form = null, string site = "main")
     {
         var fields = new JsonObject { ["slug"] = slug, ["heading"] = heading };
         if (form is not null)
@@ -154,7 +152,7 @@ public sealed class FormsPackageTests
         var created = (await host.Authoring.PostJson("entries", new JsonObject
         {
             ["type"] = "formPage",
-            ["site"] = "main",
+            ["site"] = site,
             ["locale"] = "en",
             ["target"] = "shared",
             ["fields"] = fields,
@@ -509,7 +507,7 @@ public sealed class FormsPackageTests
     [Fact]
     public async Task A_site_adds_its_own_input_and_its_check_runs()
     {
-        await using var host = await StartAsync(cms => cms.AddFormInputCheck<SiteCodeInputCheck>());
+        await using var host = await StartAsync();
         var fields = new JsonObject
         {
             ["title"] = "Sign up", ["submitText"] = "Send", ["successMessage"] = "Thanks",
@@ -534,10 +532,169 @@ public sealed class FormsPackageTests
         using var scope = host.Services.CreateScope();
         var checker = scope.ServiceProvider.GetRequiredService<FormInputChecker>();
         var own = new SiteCodeInput { Label = "Your code", Required = true, Name = "code", Prefix = "AB" };
-        Assert.Equal("This field is required.", checker.Check(own, "   ")?.En);
-        Assert.Equal("The code must start with AB.", checker.Check(own, "CD-12")?.En);
-        Assert.Equal("Koden må starte med AB.", checker.Check(own, "CD-12")?.Nb);
-        Assert.Equal("Koden må starte med AB.", checker.CheckMessage(own, "CD-12", "nb"));
-        Assert.Null(checker.Check(own, "AB-12"));
+        Assert.Equal("This field is required.", checker.Check(own, FormAnswer.FromText("   "), "en"));
+        Assert.Equal("Dette feltet er obligatorisk.", checker.Check(own, FormAnswer.FromText("   "), "nb"));
+        Assert.Equal("The code must start with AB.", checker.Check(own, FormAnswer.FromText("CD-12"), "en"));
+        Assert.Equal("Koden må starte med AB.", checker.Check(own, FormAnswer.FromText("CD-12"), "nb"));
+        Assert.Null(checker.Check(own, FormAnswer.FromText("AB-12"), "en"));
+    }
+    [Fact]
+    public async Task Options_added_moved_and_removed_in_one_language_stay_the_same_in_the_other()
+    {
+        await using var host = await StartAsync();
+        static JsonObject Fields(string locale, JsonArray options) => new()
+        {
+            ["title"] = locale == "nb" ? "Skjema" : "Form",
+            ["submitText"] = "Send",
+            ["successMessage"] = locale == "nb" ? "Takk" : "Thanks",
+            ["inputs"] = new JsonArray(Input("topic", "formChoiceInput", new JsonObject
+            {
+                ["label"] = locale == "nb" ? "Tema" : "Topic",
+                ["required"] = true,
+                ["name"] = "topic",
+                ["options"] = options,
+            })),
+        };
+        static List<string?> Keys(JsonNode entry) =>
+            [.. InputAt(entry["fields"]!, "topic")["fields"]!["options"]!.AsArray().Select(option => (string?)option!["key"])];
+        static string? Label(JsonNode entry, string key) =>
+            (string?)InputAt(entry["fields"]!, "topic")["fields"]!["options"]!.AsArray().OfType<JsonObject>()
+                .Single(option => (string?)option["key"] == key)["fields"]!["label"];
+
+        var id = await CreateFormAsync(host, Fields("en", new JsonArray(Option("opt-a", "General"), Option("opt-b", "Help"))));
+        (await AddLocaleAsync(host, id, "nb", Fields("nb", new JsonArray(Option("opt-a", "Generelt"), Option("opt-b", "Hjelp")))))
+            .Expect(HttpStatusCode.Created);
+
+        // Add an option in English: the item appears in Norwegian with an empty label.
+        (await PatchFormAsync(host, id, "en", new JsonObject
+        {
+            ["inputs[k:topic].options"] = new JsonArray(Option("opt-a", "General"), Option("opt-b", "Help"), Option("opt-c", "Other")),
+        })).Expect(HttpStatusCode.OK);
+        var nbAdded = (await host.Authoring.GetJson($"entries/{id}?locale=nb")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["opt-a", "opt-b", "opt-c"], Keys(nbAdded));
+        Assert.Equal(("Generelt", "Hjelp", (string?)null), (Label(nbAdded, "opt-a"), Label(nbAdded, "opt-b"), Label(nbAdded, "opt-c")));
+        // The missing Norwegian label stops a Norwegian publish until it is written.
+        Assert.Equal(HttpStatusCode.UnprocessableEntity,
+            (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("nb") })).Status);
+
+        // Move the new option to the front in English: the order follows in Norwegian, and labels stay with their keys.
+        (await PatchFormAsync(host, id, "en", new JsonObject
+        {
+            ["inputs[k:topic].options"] = new JsonArray(Option("opt-c", "Other"), Option("opt-a", "General"), Option("opt-b", "Help")),
+        })).Expect(HttpStatusCode.OK);
+        var nbMoved = (await host.Authoring.GetJson($"entries/{id}?locale=nb")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["opt-c", "opt-a", "opt-b"], Keys(nbMoved));
+        Assert.Equal(("Generelt", "Hjelp", (string?)null), (Label(nbMoved, "opt-a"), Label(nbMoved, "opt-b"), Label(nbMoved, "opt-c")));
+
+        // Remove an option in English: it goes from Norwegian too, and the other label stays.
+        (await PatchFormAsync(host, id, "en", new JsonObject
+        {
+            ["inputs[k:topic].options"] = new JsonArray(Option("opt-c", "Other"), Option("opt-a", "General")),
+        })).Expect(HttpStatusCode.OK);
+        var nbRemoved = (await host.Authoring.GetJson($"entries/{id}?locale=nb")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["opt-c", "opt-a"], Keys(nbRemoved));
+        Assert.Equal(("Generelt", (string?)null), (Label(nbRemoved, "opt-a"), Label(nbRemoved, "opt-c")));
+
+        // Translate the added option in Norwegian and publish both languages.
+        (await PatchFormAsync(host, id, "nb", new JsonObject { ["inputs[k:topic].options[k:opt-c].label"] = "Annet" }))
+            .Expect(HttpStatusCode.OK);
+        await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("en", "nb") });
+        var en = (await host.Query.GetJson($"entries/{id}?site=main&locale=en")).Expect(HttpStatusCode.OK).Json;
+        var nb = (await host.Query.GetJson($"entries/{id}?site=main&locale=nb")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["opt-c", "opt-a"], Keys(en));
+        Assert.Equal(["opt-c", "opt-a"], Keys(nb));
+        Assert.Equal(("Annet", "Other"), (Label(nb, "opt-c"), Label(en, "opt-c")));
+    }
+
+    [Fact]
+    public async Task A_site_adds_messages_for_another_language_and_unknown_languages_fall_back_to_english()
+    {
+        var logs = new Logs();
+        await using var host = await StartAsync(
+            more: cms => cms.AddSite<SwedishSite>(),
+            forms: forms => forms.AddMessages("sv", new FormMessages
+            {
+                Required = "Fältet är obligatoriskt.",
+                Email = "Ange en giltig e-postadress.",
+            }),
+            logs: logs);
+        Assert.DoesNotContain(logs.Lines, line => line.Level == LogLevel.Warning && line.Message.Contains("site locale 'sv'", StringComparison.Ordinal));
+
+        using var scope = host.Services.CreateScope();
+        var checker = scope.ServiceProvider.GetRequiredService<FormInputChecker>();
+        var required = new ShortTextInput { Label = "Name", Required = true };
+        var email = new EmailInput { Label = "Email", Required = true };
+        Assert.Equal("Fältet är obligatoriskt.", checker.Check(required, FormAnswer.FromText(" "), "sv"));
+        Assert.Equal("Fältet är obligatoriskt.", checker.Check(required, FormAnswer.FromText(""), "sv-SE"));
+        Assert.Equal("Ange en giltig e-postadress.", checker.Check(email, FormAnswer.FromText("inte en adress"), "sv"));
+        Assert.Equal("Skriv inn en gyldig e-postadresse.", checker.Check(email, FormAnswer.FromText("not an email"), "nb-NO"));
+        Assert.Equal("Skriv inn en gyldig e-postadresse.", checker.Check(email, FormAnswer.FromText("not an email"), "no"));
+        Assert.Equal("Skriv inn en gyldig e-postadresse.", checker.Check(email, FormAnswer.FromText("not an email"), "nn"));
+        Assert.Equal("Enter a valid email address.", checker.Check(email, FormAnswer.FromText("not an email"), "de"));
+        Assert.Equal("Enter a valid email address.", checker.Check(email, FormAnswer.FromText("not an email"), "en-GB"));
+    }
+
+    [Fact]
+    public async Task The_host_warns_at_startup_for_site_locales_without_messages()
+    {
+        var logs = new Logs();
+        await using var host = await StartAsync(more: cms => cms.AddSite<SwedishSite>(), logs: logs);
+        var warning = Assert.Single(logs.Lines, line => line.Level == LogLevel.Warning && line.Message.Contains("site locale 'sv'", StringComparison.Ordinal));
+        Assert.Contains("English", warning.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(logs.Lines, line => line.Level == LogLevel.Warning
+            && (line.Message.Contains("site locale 'en'", StringComparison.Ordinal) || line.Message.Contains("site locale 'nb'", StringComparison.Ordinal)));
+
+        using var scope = host.Services.CreateScope();
+        var checker = scope.ServiceProvider.GetRequiredService<FormInputChecker>();
+        var required = new ShortTextInput { Label = "Name", Required = true };
+        Assert.Equal("This field is required.", checker.Check(required, FormAnswer.FromText(" "), "sv"));
+    }
+
+    [Fact]
+    public async Task The_page_after_sending_must_be_on_the_forms_site()
+    {
+        await using var host = await StartAsync(more: cms => cms.AddSite<OtherSite>());
+        var otherPage = await CreatePageAsync(host, "elsewhere", "Elsewhere", site: "other");
+        var sameSitePage = await CreatePageAsync(host, "thanks", "Thanks");
+
+        var sameSite = FormFields("en", all: false);
+        sameSite["successPage"] = sameSitePage;
+        var id = await CreateFormAsync(host, sameSite);
+        await PublishAsync(host, id);
+
+        var otherSite = FormFields("en", all: false);
+        otherSite["successPage"] = otherPage;
+        var refused = (await host.Authoring.PostJson("entries", CreateBody(otherSite)))
+            .Problem(HttpStatusCode.UnprocessableEntity, "validation", "crossSite");
+        var error = Assert.Single(refused["errors"]!.AsArray())!.AsObject();
+        Assert.Equal("/fields/successPage", (string?)error["pointer"]);
+        Assert.Equal("crossSite", (string?)error["code"]);
+        Assert.Contains("'other'", (string?)refused["detail"], StringComparison.Ordinal);
+        Assert.Contains("'main'", (string?)refused["detail"], StringComparison.Ordinal);
+    }
+
+    private sealed class Logs : ILoggerProvider, ILogger
+    {
+        private readonly object _lock = new();
+
+        public List<(LogLevel Level, string Message)> Lines { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public void Dispose()
+        {
+        }
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (_lock)
+            {
+                Lines.Add((logLevel, formatter(state, exception)));
+            }
+        }
     }
 }

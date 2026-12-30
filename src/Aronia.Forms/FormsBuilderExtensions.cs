@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Aronia.Hosting;
+using Aronia.Webhooks;
 
 namespace Aronia.Forms;
 
@@ -8,25 +9,20 @@ namespace Aronia.Forms;
 public static class FormsBuilderExtensions
 {
     /// <summary>
-    /// Adds the forms package: the publish checks of a form, and the input checker a site's own input can extend.
-    /// A site's model names the package with <c>[ContentModel(Include = typeof(IFormInput))]</c>.
+    /// Adds the forms package: the publish checks of a form and the input checker. A site's model names the package
+    /// with <c>[ContentModel(Include = typeof(IFormInput))]</c>. Pass <paramref name="configure"/> to add messages for
+    /// languages beyond English and Norwegian, for example <c>cms.AddForms(forms =&gt; forms.AddMessages("sv", new FormMessages { ... }))</c>.
     /// </summary>
-    public static AroniaBuilder AddForms(this AroniaBuilder builder)
+    public static AroniaBuilder AddForms(this AroniaBuilder builder, Action<FormsOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
+        var options = new FormsOptions();
+        configure?.Invoke(options);
         builder.AddValidator<FormEntry, FormEntryValidator>();
+        builder.Services.TryAddSingleton(options);
+        builder.Services.TryAddSingleton<FormMessagesRegistry>();
         builder.Services.TryAddScoped<FormInputChecker>();
-        return builder;
-    }
-
-    /// <summary>
-    /// Adds a check for a site's own form input, run by <see cref="FormInputChecker"/> after the input's own check.
-    /// </summary>
-    public static AroniaBuilder AddFormInputCheck<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] TCheck>(
-        this AroniaBuilder builder) where TCheck : class, IFormInputCheck
-    {
-        ArgumentNullException.ThrowIfNull(builder);
-        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IFormInputCheck, TCheck>());
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, FormMessagesStartup>());
         return builder;
     }
 }

@@ -11,6 +11,14 @@ public sealed partial class FormsTestModel : IContentModel;
 [Site("main", "en", "nb")]
 public sealed partial class MainSite : ISite;
 
+/// <summary>Another site, for the rule that a form's page after sending is on the form's own site.</summary>
+[Site("other", "en")]
+public sealed partial class OtherSite : ISite;
+
+/// <summary>A site whose locale has no messages until a site adds them.</summary>
+[Site("swedish", "sv")]
+public sealed partial class SwedishSite : ISite;
+
 /// <summary>A page that may show a form.</summary>
 [Page("formPage"), Localized]
 public sealed partial record FormPage : IPage<FormPage>
@@ -23,7 +31,7 @@ public sealed partial record FormPage : IPage<FormPage>
     public Ref<FormEntry>? Form { get; init; }
 }
 
-/// <summary>A site's own form input: a code with a prefix the site's check asks for.</summary>
+/// <summary>A site's own form input: a code with a prefix the check asks for.</summary>
 [Component("siteCodeInput")]
 public sealed record SiteCodeInput : IFormInput
 {
@@ -39,4 +47,19 @@ public sealed record SiteCodeInput : IFormInput
 
     [Invariant]
     public string? Prefix { get; init; }
+
+    public string? Check(FormAnswer answer, FormCheckContext context)
+    {
+        if (Required && answer.IsEmpty)
+        {
+            return context.Messages.Required;
+        }
+        if (Prefix is { Length: > 0 } prefix && answer.Text is { Length: > 0 } text && !text.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return context.Locale.StartsWith("nb", StringComparison.OrdinalIgnoreCase)
+                ? $"Koden må starte med {prefix}."
+                : $"The code must start with {prefix}.";
+        }
+        return null;
+    }
 }

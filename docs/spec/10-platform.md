@@ -1496,40 +1496,14 @@ things to do in the [admin](13-admin.md#statistics). The exact contract is the [
 
 ## Forms
 
-`Aronia.Forms`, an optional package (`cms.AddForms()`), brings a site's forms as content. It never references
-`Aronia.Razor`, so a site with another front end installs nothing of Razor's and its host can still be published with
-native AOT.
+`Aronia.Forms`, an optional package (`cms.AddForms()`), adds a form to a site's model as content: an entry type with a matched list of inputs. It never references `Aronia.Razor`, so a site with another front end installs nothing of Razor's and the host can still be published with native AOT.
 
-- **The form is an entry.** `FormEntry`, key `form`, has a title, a matched `inputs` list of `IFormInput`, the send
-  button's text, the message after sending, an optional page on the same site to go to after sending, and optional
-  days to keep submissions. Every text a visitor needs is required in every language, including a rich text input's
-  text, an option's label and the message: an untranslated language cannot publish an empty form. The page after
-  sending is on the same site because a site's content security policy may stop a form from leading elsewhere.
-- **Inputs are components.** `ShortTextInput`, `LongTextInput`, `EmailInput`, `PhoneInput`, `NumberInput`,
-  `DateInput`, `ChoiceInput`, `MultipleChoiceInput`, `CheckboxInput` and `RichTextInput` implement `IFormInput`. An
-  input's required flag, its limits and its name for integrations are invariant, shared by every language. Its label,
-  help text and choice labels are per language. A choice is known by its item key, never its label. An input's name for
-  integrations is optional and unique in the form.
-- **Limits.** `MinLength` and `MaxLength` are on the text inputs, `Min` and `Max` on number and date, and `MinChoices`
-  and `MaxChoices` on several choices. Without editor limits, a short text takes at most 500 characters, a long text
-  10 000, an email 254 and a phone 32.
-- **A site's own input** is a record implementing `IFormInput`, with a check in C# that gets the input and the answer
-  and returns a message in English and Norwegian or nothing. The check is the input's `Check` method, or an
-  `IFormInputCheck` registered with `cms.AddFormInputCheck<TCheck>()`. `FormInputChecker` runs the input's own check
-  first and then the site's checks. `FormMessages.InLanguage` chooses the message for the visitor's language.
-- **Checking an answer.** A required input refuses an empty or whitespace-only answer. Text is measured in text
-  elements; email uses the core's email format, refuses line breaks, and is trimmed of outer spaces; phone numbers
-  allow spaces, hyphens, dots, parentheses and a leading plus, with 5 to 15 digits; numbers and dates are read in the
-  invariant culture, dates only as `yyyy-MM-dd`; a choice must be an option's key, and several choices must all be
-  keys and fit the count. A checkbox is checked only when required. Messages are in English and Norwegian.
-- **Publishing a form** checks that it has at least one input, that every required visitor text has words, that
-  integration names are unique, that a smallest length or value is not above the largest, that every choice has
-  options, that several choices' counts fit its options, and that retention days are at least 1. Each problem points
-  at the field, with a title in English and Norwegian and an English detail and hint.
-- **A page refers to a form** with an optional `Ref<FormEntry>?` marked `[RequiresTargetLanguage]`. The page then needs
-  the form's language but not its live state: a required reference would stop the page while the form is not live,
-  and would stop the form from being unpublished or having an end time.
-- **Labels** ship in the package as `Labels.en.resx` and `Labels.nb.resx`; a site's own label wins key by key.
+- **The form is an entry.** It has a title, inputs and rich text in order, the text on the send button, a message shown after sending, an optional page on the same site to go to after sending, and optional days to keep submissions. Every text a visitor needs is required in every language, including rich text and option labels, so a language that isn't translated can't publish an empty form. The page after sending must be on the form's own site, since a site's content security policy may stop a form from leading to another origin; the core's reference check refuses another site's page.
+- **Inputs.** Short and long text, email, phone, number, date, one choice, several choices, a checkbox and rich text are built in; a site adds its own with a record that implements `IFormInput` and its check method. Whether it is required, its limits and its name for integrations are shared by every language; its label, help text and option labels are per language. A choice is known by its item key, never its label. Limits are shortest and longest length, smallest and largest value or date, and fewest and most choices.
+- **Messages.** Built-in answer messages are in English and Norwegian, with placeholders for limits. A site adds another language with `cms.AddForms(forms => forms.AddMessages("sv", ...))`; an unknown language falls back to English, and the host logs a warning at startup for each locale of its sites without messages. Norwegian follows the core's UI language rule: `no` and `nn` count as `nb`.
+- **Answer checks.** A required answer can't be empty or only white space. Without editor limits a short text takes 500 characters and a long text 10 000; email takes at most 254 characters and must be an email address with no line breaks; a phone allows common separators and needs 5 to 15 digits; a number and date are in the invariant culture, dates as `yyyy-MM-dd`; a choice takes one option's key, several choices take allowed keys within their count; a checkbox must be ticked when required. One choice that gets several values is refused.
+- **Publish checks.** A form needs at least one input, non-blank visitor texts, unique integration names, a smallest length, value or date not above the largest, options for every choice, multiple-choice counts within the options, and retention days of at least 1. Each problem points at the field and has a title in English and Norwegian.
+- **Pages and labels.** A page refers to a form through an optional `[RequiresTargetLanguage]` reference, so the page needs the form's language but not its live state. Package labels ship in English and Norwegian, and a site's own label wins key by key.
 
 ## Observability
 

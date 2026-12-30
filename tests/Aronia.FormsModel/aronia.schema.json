@@ -1,12 +1,24 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:0d055d635bd993089a5231f6db09db3e75294f6380e5f4f77189d75bbb0bd263",
+  "hash": "sha256:3313fe46c1430a9bce04b9834f67113fda4eec3975275d1c75de3ae7ef47ed59",
   "sites": [
     {
       "id": "main",
       "locales": ["en", "nb"],
       "defaultLocale": "en",
       "urlStrategy": "localePrefix"
+    },
+    {
+      "id": "other",
+      "locales": ["en"],
+      "defaultLocale": "en",
+      "urlStrategy": "singleLocale"
+    },
+    {
+      "id": "swedish",
+      "locales": ["sv"],
+      "defaultLocale": "sv",
+      "urlStrategy": "singleLocale"
     }
   ],
   "types": [

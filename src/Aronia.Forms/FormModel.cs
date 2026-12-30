@@ -6,7 +6,7 @@ namespace Aronia.Forms;
 
 /// <summary>
 /// A component in a form that asks for one thing, such as an email address or a choice. A site adds its own
-/// input with a record that implements this interface, and its check in C# (see <see cref="IFormInputCheck"/>).
+/// input with a record that implements this interface and overrides <see cref="Check"/>.
 /// </summary>
 public interface IFormInput : IComponent
 {
@@ -23,15 +23,10 @@ public interface IFormInput : IComponent
     string? Name => null;
 
     /// <summary>
-    /// Checks one answer and returns a message in English and Norwegian, or null when the answer is acceptable.
+    /// Checks the visitor's answer and gives a message in the visitor's language, or null when the answer is
+    /// acceptable. A site's own input implements this for its own rules.
     /// </summary>
-    LocalizedText? Check(string? answer) => null;
-
-    /// <summary>
-    /// Checks several chosen option keys and returns a message in English and Norwegian, or null when they are
-    /// acceptable.
-    /// </summary>
-    LocalizedText? CheckChoices(IReadOnlyList<string> answers) => null;
+    string? Check(FormAnswer answer, FormCheckContext context) => null;
 }
 
 /// <summary>
@@ -91,7 +86,7 @@ public sealed record ShortTextInput : IFormInput
     [Invariant]
     public int? MaxLength { get; init; }
 
-    public LocalizedText? Check(string? answer) => FormInputChecks.CheckShortText(this, answer);
+    public string? Check(FormAnswer answer, FormCheckContext context) => FormInputRules.CheckText(this, answer, context);
 }
 
 /// <summary>Several lines of text.</summary>
@@ -114,7 +109,7 @@ public sealed record LongTextInput : IFormInput
     [Invariant]
     public int? MaxLength { get; init; }
 
-    public LocalizedText? Check(string? answer) => FormInputChecks.CheckLongText(this, answer);
+    public string? Check(FormAnswer answer, FormCheckContext context) => FormInputRules.CheckText(this, answer, context);
 }
 
 /// <summary>An email address.</summary>
@@ -137,7 +132,7 @@ public sealed record EmailInput : IFormInput
     [Invariant]
     public int? MaxLength { get; init; }
 
-    public LocalizedText? Check(string? answer) => FormInputChecks.CheckEmail(this, answer);
+    public string? Check(FormAnswer answer, FormCheckContext context) => FormInputRules.CheckEmail(this, answer, context);
 }
 
 /// <summary>A phone number.</summary>
@@ -160,7 +155,7 @@ public sealed record PhoneInput : IFormInput
     [Invariant]
     public int? MaxLength { get; init; }
 
-    public LocalizedText? Check(string? answer) => FormInputChecks.CheckPhone(this, answer);
+    public string? Check(FormAnswer answer, FormCheckContext context) => FormInputRules.CheckPhone(this, answer, context);
 }
 
 /// <summary>A number.</summary>
@@ -183,7 +178,7 @@ public sealed record NumberInput : IFormInput
     [Invariant]
     public double? Max { get; init; }
 
-    public LocalizedText? Check(string? answer) => FormInputChecks.CheckNumber(this, answer);
+    public string? Check(FormAnswer answer, FormCheckContext context) => FormInputRules.CheckNumber(this, answer, context);
 }
 
 /// <summary>A date, written as YYYY-MM-DD.</summary>
@@ -206,7 +201,7 @@ public sealed record DateInput : IFormInput
     [Invariant]
     public DateOnly? Max { get; init; }
 
-    public LocalizedText? Check(string? answer) => FormInputChecks.CheckDate(this, answer);
+    public string? Check(FormAnswer answer, FormCheckContext context) => FormInputRules.CheckDate(this, answer, context);
 }
 
 /// <summary>One choice among the options.</summary>
@@ -225,7 +220,7 @@ public sealed record ChoiceInput : IFormInput
 
     public Components<FormOption> Options { get; init; } = [];
 
-    public LocalizedText? Check(string? answer) => FormInputChecks.CheckChoice(this, answer);
+    public string? Check(FormAnswer answer, FormCheckContext context) => FormInputRules.CheckChoice(this, answer, context);
 }
 
 /// <summary>Several choices among the options.</summary>
@@ -250,9 +245,7 @@ public sealed record MultipleChoiceInput : IFormInput
     [Invariant]
     public int? MaxChoices { get; init; }
 
-    public LocalizedText? Check(string? answer) => FormInputChecks.CheckMultipleChoice(this, answer);
-
-    public LocalizedText? CheckChoices(IReadOnlyList<string> answers) => FormInputChecks.CheckMultipleChoice(this, answers);
+    public string? Check(FormAnswer answer, FormCheckContext context) => FormInputRules.CheckMultipleChoice(this, answer, context);
 }
 
 /// <summary>A checkbox the visitor ticks, with its label as the text they agree to.</summary>
@@ -269,7 +262,7 @@ public sealed record CheckboxInput : IFormInput
     [Invariant]
     public string? Name { get; init; }
 
-    public LocalizedText? Check(string? answer) => FormInputChecks.CheckBox(this, answer);
+    public string? Check(FormAnswer answer, FormCheckContext context) => FormInputRules.CheckCheckbox(this, answer, context);
 }
 
 /// <summary>Rich text shown between the inputs. It asks for no answer.</summary>
@@ -280,8 +273,5 @@ public sealed record RichTextInput : IFormInput
     public required RichText Text { get; init; }
 
     /// <summary>Rich text asks for no answer.</summary>
-    public LocalizedText? Check(string? answer) => null;
-
-    /// <summary>Rich text asks for no answer.</summary>
-    public LocalizedText? CheckChoices(IReadOnlyList<string> answers) => null;
+    public string? Check(FormAnswer answer, FormCheckContext context) => null;
 }

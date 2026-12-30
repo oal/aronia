@@ -7,7 +7,7 @@ namespace Aronia.Forms;
 /// <summary>
 /// The publish checks of a form: each input's settings agree with each other, a choice has options and the inputs'
 /// names for integrations are unique in the form. The built-in inputs' own checks of an answer are in
-/// <see cref="FormInputChecks"/>.
+/// <see cref="FormInputChecker"/>.
 /// </summary>
 public sealed class FormEntryValidator : IValidator<FormEntry>
 {
