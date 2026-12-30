@@ -1,6 +1,7 @@
 // One render of a page for everyone who asks for it at once (docs/spec/07-frontend.md#the-page-cache).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createClient, createTagCache, createTagCollector, forgetReads, type Entry, type TagCache } from "../src/index.js";
+import { SITE_CACHE_MS } from "../src/client.js";
 
 type Article = Entry<"article", { title: string }, "en">;
 interface IssueSchema {
@@ -493,7 +494,7 @@ describe("a publish while a read is under way", () => {
     expect((await freshTwo).items[0]!.fields.title).toBe("new");
   });
 
-  it("forgets a kept site answer too, and a late old one doesn't put it back", async () => {
+  it("makes a kept site answer stale, and a late old read doesn't put it back", async () => {
     let requests = 0;
     let release!: () => void;
     let started!: () => void;
@@ -521,5 +522,93 @@ describe("a publish while a read is under way", () => {
     expect((await fresh).origin).toBe("https://new.example.com");
     expect((await cms.site()).origin).toBe("https://new.example.com");
     expect(requests).toBe(2);
+  });
+
+  it("keeps the last good site answer when the read after forgetReads fails", async () => {
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const site = (origin: string) => ({ id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin, origins: {}, indexable: true, meta: { cacheTags: [] } });
+      const failure = { title: "Unavailable", status: 503, code: "internal", reason: "unavailable", detail: null, hint: null, fix: null, errors: [] };
+      let requests = 0;
+      const fetchSites = (async () => {
+        const n = ++requests;
+        return new Response(
+          JSON.stringify(n === 1 ? site("https://old.example.com") : failure),
+          { status: n === 1 ? 200 : 503, headers: { "Content-Type": n === 1 ? "application/json" : "application/problem+json" } },
+        );
+      }) as typeof fetch;
+      const cms = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: fetchSites, retries: 0 });
+      expect((await cms.site()).origin).toBe("https://old.example.com");
+      cms.forgetReads();
+      now += 1_000;
+      expect((await cms.site()).origin).toBe("https://old.example.com");
+      expect(requests).toBe(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("keeps the last good site answer when the read after forgetReads is too slow", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const site = (origin: string) => ({ id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin, origins: {}, indexable: true, meta: { cacheTags: [] } });
+    let requests = 0;
+    let release!: () => void;
+    let started!: () => void;
+    const slowStarted = new Promise<void>((resolve) => (started = resolve));
+    const slowGate = new Promise<void>((resolve) => (release = resolve));
+    const fetchImpl = (async () => {
+      const n = ++requests;
+      if (n === 2) {
+        started();
+        await slowGate;
+      }
+      const origin = n === 1 ? "https://old.example.com" : "https://new.example.com";
+      return new Response(JSON.stringify(site(origin)), { headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    const cms = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: fetchImpl });
+    expect((await cms.site()).origin).toBe("https://old.example.com");
+    cms.forgetReads();
+    const slow = cms.withDeadline(Date.now() + 100).site();
+    await slowStarted;
+    await vi.advanceTimersByTimeAsync(100);
+    expect((await slow).origin).toBe("https://old.example.com");
+    release();
+    expect(requests).toBe(2);
+  });
+
+  it("lets a read from before forgetReads answer its callers without replacing a newer good answer", async () => {
+    const site = (origin: string) => ({ id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin, origins: {}, indexable: true, meta: { cacheTags: [] } });
+    let requests = 0;
+    let release!: () => void;
+    let started!: () => void;
+    const refreshStarted = new Promise<void>((resolve) => (started = resolve));
+    const refreshGate = new Promise<void>((resolve) => (release = resolve));
+    const fetchImpl = (async () => {
+      const n = ++requests;
+      if (n === 2) {
+        started();
+        await refreshGate;
+      }
+      const origin = n === 1 ? "https://v1.example.com" : n === 2 ? "https://v2.example.com" : "https://v3.example.com";
+      return new Response(JSON.stringify(site(origin)), { headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    const cms = createClient<IssueSchema>({ baseUrl: "http://cms.example.com", site: "main", fetch: fetchImpl });
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      expect((await cms.site()).origin).toBe("https://v1.example.com");
+      now += SITE_CACHE_MS + 1;
+      const refresh = cms.site();
+      await refreshStarted;
+      cms.forgetReads();
+      expect((await cms.site()).origin).toBe("https://v3.example.com");
+      release();
+      expect((await refresh).origin).toBe("https://v2.example.com");
+      expect((await cms.site()).origin).toBe("https://v3.example.com");
+      expect(requests).toBe(3);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

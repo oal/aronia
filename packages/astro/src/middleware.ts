@@ -448,7 +448,9 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
         revalidate = createRevalidateHandler({
           secret,
           purge: async (tags) => {
-            // Before the cache purge: a render after it must not join a read that began before it.
+            // Before the cache purge: a render after it must not join a read that began before it. The client given to
+            // the middleware may be from another copy of the package, so its own method is called too when it has one.
+            if (typeof cms.forgetReads === "function") cms.forgetReads();
             forgetReads();
             cache?.purge(tags);
             await options.purge?.(tags);
