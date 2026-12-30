@@ -130,7 +130,7 @@ function host(options: Options = {}) {
     }
     if (path === `${BASE}/entries/${ID}/leases/release`) return { status: 200, body: { released: true } };
     if (path === `${BASE}/entries/${ID}/events`) return { status: 200, body: { items: [], next: null } };
-    if (path === `${BASE}/entries/${ID}/drafts`) return { status: 200, body: { entry: ID, items: [] } };
+    if (path === `${BASE}/entries/${ID}/checkpoints`) return { status: 201, body: { entry: ID, versions: [] } };
     return undefined;
   });
 }

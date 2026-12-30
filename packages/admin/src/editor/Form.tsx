@@ -12,6 +12,8 @@ import { fieldVisibilityLabel } from "../model/visibility.js";
 import { bothOf, same as alike, sidesOf, type Held } from "../model/patch.js";
 import { FormContext, RowIds, sameFieldOwner, sameFormShared, useForm, useFormValueAt, type FormContextValue } from "./context.js";
 import { ConflictReferences, JsonReadOnly, ValuePreview } from "./fields.js";
+import { rightsFor, writes } from "../model/rights.js";
+import { mayRun, useAccess } from "../app.js";
 import { actorName } from "../model/review.js";
 import { FieldProblems } from "./FieldProblems.js";
 import { MarkerBox } from "./markers.js";
@@ -397,6 +399,7 @@ export function ConflictBox({ path, field }: { path: string; field: FieldDef }) 
   const ctx = useForm();
   const conflict = ctx.conflictAt(path);
   const { busy, error, choose } = useChoice(ctx.session);
+  const access = useAccess();
   const sides = useMemo(() => (conflict ? sidesOf(conflict) : null), [conflict]);
   if (!conflict) return null;
   const same = canonical(conflict.mine) === canonical(conflict.theirs ?? null);
@@ -409,13 +412,16 @@ export function ConflictBox({ path, field }: { path: string; field: FieldDef }) 
       {label}
     </Button>
   );
-  const keep = conflict.gone ? null : button("mine", t("conflict.keepMine"));
-  const take = button("theirs", conflict.gone ? t("conflict.dismiss") : t("conflict.takeTheirs"));
+  // Without the right to write nothing can be chosen, as what isn't chosen couldn't be kept in the history.
+  const mayWrite = mayRun(access.data, "entries.update") && writes(rightsFor(access.data, ctx.session.sys.site, ctx.entryType, ctx.session.sys.rights));
+  const readOnly = ctx.readOnly || !mayWrite;
+  const keep = conflict.gone || readOnly ? null : button("mine", t("conflict.keepMine"));
+  const take = !mayWrite && !conflict.gone ? null : button("theirs", conflict.gone ? t("conflict.dismiss") : t("conflict.takeTheirs"));
   return (
     <div className="conflict" role="alert" data-testid="field-conflict">
       <p className="conflict-q">
         <strong className="conflict-title">{conflict.elsewhere ? t("conflict.elsewhere") : conflict.by ? t("conflict.changedBy", { name: actorName(conflict.by, { t }) }) : t("conflict.changed")}</strong>{" "}
-        {same || conflict.gone ? null : t(part ? "conflict.pickPart" : "conflict.pick")}
+        {same || conflict.gone || readOnly ? null : t(part ? "conflict.pickPart" : "conflict.pick")}
       </p>
       {same ? (
         <div className="conflict-actions buttons">
@@ -435,10 +441,10 @@ export function ConflictBox({ path, field }: { path: string; field: FieldDef }) 
               <span className="conflict-label">{t("conflict.theirs")}</span>
               <div className="conflict-value">{sides && empty(theirs) ? <TakenOut /> : <ValuePreview field={field} value={theirs} />}</div>
               {take}
-              {conflict.gone ? null : <span className="conflict-does">{t("conflict.theirsDoes")}</span>}
+              {conflict.gone || !take ? null : <span className="conflict-does">{t("conflict.theirsDoes")}</span>}
             </div>
           </div>
-          {twice ? (
+          {twice && !readOnly ? (
             <div className="conflict-more">
               {button("both", t("conflict.keepBoth"))}
               <span className="conflict-does">{t("conflict.bothDoes")}</span>
@@ -446,7 +452,8 @@ export function ConflictBox({ path, field }: { path: string; field: FieldDef }) 
           ) : null}
         </ConflictReferences>
       )}
-      {conflict.typed && !conflict.gone ? (
+      {readOnly && !conflict.gone ? <p className="conflict-more">{t(mayWrite ? "conflict.leased" : "conflict.mayNotWrite")}</p> : null}
+      {conflict.typed && !conflict.gone && !readOnly ? (
         <div className="conflict-more" data-testid="conflict-typed">
           <p>{t("conflict.typed")}</p>
           {button("typed", t("conflict.keepTyped"))}

@@ -9,7 +9,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { useApp, useAccess, useAdminClient, useAnyPreview, useHasPreview, useIsMe, useSessionInfo, useWorkingIn, useSite, usePreviewTemplate, mayRun, throughAgent, type ChangesetRecord } from "../app.js";
+import { useApp, useAccess, useAdminClient, useAnyPreview, useHasPreview, useSessionInfo, useWorkingIn, useSite, usePreviewTemplate, mayRun, throughAgent, type ChangesetRecord } from "../app.js";
 import type { BarMenuItem, BarMenuPage } from "../components/BarMenu.js";
 import { BarSlot, useBreadcrumbs, useCompactBar, useOnStage } from "../components/frame.js";
 import { Icon } from "../components/icons.js";
@@ -402,8 +402,6 @@ function Editor({
   const { site: chosenSite, scope, sites } = useSite();
 
   useEffect(() => session.setReadOnly(readOnly), [session, readOnly]);
-  const isMe = useIsMe();
-  useEffect(() => void (session.isMe = isMe), [session, isMe]);
   useEffect(() => () => saving.close(), [saving]);
 
   // Written at once when the tab is hidden (switching away, closing): the timer may not get its second.

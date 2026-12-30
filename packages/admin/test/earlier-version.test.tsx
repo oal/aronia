@@ -111,7 +111,7 @@ class Cms {
     }
     if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
     if (path.endsWith("/leases/release")) return { status: 200, body: { released: true } };
-    if (path.endsWith("/drafts")) return { status: 200, body: { entry: ID, items: [] } };
+    if (path.endsWith("/checkpoints")) return { status: 201, body: { entry: ID, versions: [] } };
     if (path.endsWith("/events") || path.endsWith("/references")) return { status: 200, body: { items: [], next: null } };
     if (path === `${BASE}/preview-tokens`) return { status: 201, body: { token: { id: "t1", kind: "preview", name: "Preview", display: "arp_abc…", user: null, client: null, agent: false, scopes: [], roles: [], site: "main", createdAt: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:15:00Z", lastUsedAt: null, revokedAt: null }, secret: `arp_${JSON.stringify(call.body).length}` } };
     return undefined;

@@ -2,7 +2,7 @@
 // the same form the editor uses (lease, autosave, held refusals, the leave check), and picked when the dialog closes.
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { releaseLeaseOnExit } from "../api.js";
-import { useApp, useIsMe } from "../app.js";
+import { useApp } from "../app.js";
 import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { typeLabel, type TypeDef } from "../model/form.js";
@@ -36,8 +36,6 @@ export function CreatedForm({ entry, type, onDone }: { entry: Entry; type: TypeD
   const readOnly = lease.status === "other" || lease.status === "takenOver";
   const [busy, setBusy] = useState(false);
   useEffect(() => session.setReadOnly(readOnly), [session, readOnly]);
-  const isMe = useIsMe();
-  useEffect(() => void (session.isMe = isMe), [session, isMe]);
   // Closing writes what is left first (Done already has; anything else that closes the form waits for it).
   useEffect(() => () => saving.close(), [saving]);
   const leaving = useLeaveCheck(saving, target);

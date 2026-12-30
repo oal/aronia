@@ -416,7 +416,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
     if (editor.isDestroyed || p.value === lastOut.current) return;
     const incoming = identityKey(editor.schema, p.value, allowed);
     if (incoming === canonical(identityOf(fromEditorNode(editor.state.doc)))) return;
-    const tr = takeIn(editor.state, editor.schema.nodeFromJSON(toEditorJson(reduce(p.value, allowed))));
+    const tr = takeIn(editor.state, editor.schema.nodeFromJSON(toEditorJson(reduce(p.value, allowed))), editor.view.hasFocus());
     if (tr) editor.view.dispatch(tr.setMeta(TAKEN_IN, true));
   }, [editor, p.value, allowed]);
 

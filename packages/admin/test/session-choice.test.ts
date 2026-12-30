@@ -14,13 +14,12 @@ const problem = (status: number, code: "unavailable" | "conflict", reason: strin
 
 /** A host with one draft: `other` saves as someone else (or as oneself in another window). */
 function site(fields: JsonObject) {
-  const state = { fields, revision: 1, writer: OLA, checkpoints: [] as JsonObject[], fail: 0, before: null as null | (() => void), client: null as string | null, events: null as null | ((cursor: string | null) => { items: JsonObject[]; next: string | null }) };
+  const state = { fields, revision: 1, writer: OLA, checkpoints: [] as JsonObject[], fail: 0, before: null as null | (() => void), events: null as null | ((cursor: string | null) => { items: JsonObject[]; next: string | null }) };
   const read = (): Entry =>
     ({ id: "e1", type: "article", locale: "en", sys: { site: "main", revision: state.revision, status: "changed", title: null, updatedAt: "2026-12-01T10:00:00Z", leases: [] }, fields: structuredClone(state.fields) }) as unknown as Entry;
   const api = {
     call: async (operation: string, input: JsonObject) => {
       if (operation === "entries.get") return read();
-      if (operation === "drafts.list") return { entry: "e1", items: [{ changeset: null, locale: "en", revision: state.revision, changedFields: Object.keys(state.fields), conflicts: 0, updatedBy: { kind: "user", id: state.writer, name: null, client: state.client }, updatedAt: "2026-12-01T10:00:00Z" }] };
       if (operation === "entries.events" && state.events) return state.events((input["cursor"] as string | undefined) ?? null);
       if (operation === "entries.events") return { items: [{ id: "x", type: "entry.draftSaved", changeset: null, actor: { kind: "user", id: state.writer, name: null, client: null }, at: "2026-12-01T10:00:00Z", payload: { fields: Object.keys(state.fields) } }], next: null };
       if (operation === "drafts.checkpoint") {
@@ -59,8 +58,7 @@ const kept = (text: string) => ({ entry: "e1", locale: "en", target: "shared", s
 
 describe("choosing in a conflict", () => {
   it.each<[Choice, string, JsonObject[]]>([
-    // The core keeps someone else's draft as it is written over.
-    ["mine", "Mine", []],
+    ["mine", "Mine", [{ entry: "e1", locale: "en", target: "shared", asWritten: true }]],
     ["theirs", "Theirs", [kept("Mine")]],
     ["both", "Theirs\n\nMine", []],
   ])("%s leaves %j, with the other in the history", async (choice, text, checkpoints) => {
@@ -73,16 +71,9 @@ describe("choosing in a conflict", () => {
     session.dispose();
   });
 
-  it("keeps the draft first when it is one's own from another window, which the core counts as written on", async () => {
-    const { state, session } = await contested(OLA);
-    await session.choose("summary", "mine");
-    expect(state.checkpoints).toEqual([{ entry: "e1", locale: "en", target: "shared", note: "Not chosen" }]);
-    session.dispose();
-  });
-
   const event = (id: string, locale: string | null, field = "summary") => ({ id, type: "entry.draftSaved", changeset: null, actor: { kind: "user", id, name: null, client: null }, at: "2026-12-01T10:00:00Z", payload: { fields: [field], locale } });
 
-  it("puts nobody's words in the chooser's name, where the events don't show who wrote them", async () => {
+  it("has the core keep the draft in its writer's name, whoever that is, before it is written over", async () => {
     const { state, session, other } = site({ summary: "Start" });
     state.events = () => ({ items: [], next: null });
     session.set("summary", "Mine");
@@ -90,17 +81,51 @@ describe("choosing in a conflict", () => {
     await session.flush();
     expect(session.conflictList()).toMatchObject([{ path: "summary", by: null }]);
     expect(await session.choose("summary", "mine")).toBe(true);
-    // The core keeps the draft in its writer's name as it is written over.
-    expect(state.checkpoints).toEqual([]);
+    expect(state.checkpoints).toEqual([{ entry: "e1", locale: "en", target: "shared", asWritten: true }]);
     session.dispose();
   });
 
-  it("leaves what an agent wrote for the person to the core, which keeps it as the agent's", async () => {
-    const { state, session } = await contested(OLA);
-    session.isMe = (actor) => actor.id === OLA && !actor.client;
-    state.client = "https://claude.ai/oauth";
-    await session.choose("summary", "mine");
-    expect(state.checkpoints).toEqual([]);
+  it("never goes on without keeping the text, however often it is chosen, and keeps each once", async () => {
+    const { state, session } = await contested();
+    session.set("summary", "A third");
+    for (let i = 0; i < 2; i++) {
+      state.fail = 0;
+      state.before = () => void (state.checkpoints.length === 1 && (state.fail = 1));
+      await expect(session.choose("summary", "typed")).rejects.toBeInstanceOf(AroniaError);
+      expect(session.conflictList()).toHaveLength(1);
+      expect(state.fields["summary"]).toBe("Theirs");
+    }
+    state.before = null;
+    state.fail = 0;
+    expect(await session.choose("summary", "typed")).toBe(true);
+    expect(state.checkpoints).toEqual([kept("Mine"), { entry: "e1", locale: "en", target: "shared", asWritten: true }]);
+    session.dispose();
+  });
+
+  const published = (changeset: string | null) => ({ id: "p", type: "entry.published", changeset, actor: { kind: "user", id: "anna@example.com", name: null, client: null }, at: "2026-12-01T10:00:00Z", payload: { parts: [{ locale: "en", changedFields: ["summary"] }] } });
+  it.each<[string, JsonObject[], string | null]>([
+    ["nobody, where a published changeset brought the text", [published("cs"), event(KARI, "en")], null],
+    ["nobody, where the draft that had other words was discarded", [{ ...published(null), type: "entry.draftDiscarded", payload: { locale: "en", changedFields: ["summary"] } }, event(KARI, "en")], null],
+    ["the writer, where the shared draft itself was published", [published(null), event(KARI, "en")], KARI],
+    ["the writer of the text shown, not of one saved after it", [{ ...event("anna@example.com", "en"), payload: { fields: ["summary"], locale: "en", revision: 99 } }, event(KARI, "en")], KARI],
+  ])("names %s", async (_, items, by) => {
+    const { state, session, other } = site({ summary: "Start" });
+    state.events = () => ({ items, next: null });
+    session.set("summary", "Mine");
+    other({ summary: "Theirs" });
+    await session.flush();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(session.conflictList()[0]!.by?.id ?? null).toBe(by);
+    session.dispose();
+  });
+
+  it("doesn't keep a name over a text someone saved after it", async () => {
+    const { session, other } = await contested();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(session.conflictList()[0]!.by?.id).toBe(KARI);
+    other({ summary: "Anna's" }, "anna@example.com");
+    await session.reread();
+    expect(session.conflictList()).toMatchObject([{ theirs: "Anna's", by: null }]);
     session.dispose();
   });
 
@@ -125,13 +150,14 @@ describe("choosing in a conflict", () => {
     session.dispose();
   });
 
-  it("changes nothing when the text couldn't be kept, and goes on when the same is chosen again", async () => {
+  it("changes nothing when the text couldn't be kept, and keeps it when the same is chosen again", async () => {
     const { state, session } = await contested();
     state.fail = 1;
     await expect(session.choose("summary", "theirs")).rejects.toBeInstanceOf(AroniaError);
     expect(session.conflictList().map((c) => c.mine)).toEqual(["Mine"]);
     expect(await session.choose("summary", "theirs")).toBe(true);
     expect(session.valueAt("summary")).toBe("Theirs");
+    expect(state.checkpoints).toEqual([kept("Mine")]);
     session.dispose();
   });
 

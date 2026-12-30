@@ -176,6 +176,49 @@ public sealed class HistoryTests
         Assert.Equal([(Kari, "autosave"), (Ola, "save")], kept.Select(v => ((string)v!["actor"]!["id"]!, (string)v["reason"]!)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_draft_is_kept_as_written_in_its_writers_name_once(bool onlyInChangeset)
+    {
+        const string Kari = "kari@example.com";
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:editor:0"] = "content.read",
+            ["Aronia:Access:Roles:editor:1"] = "content.write",
+            [$"Aronia:Access:Grants:{Kari}:Roles:0"] = "editor",
+        });
+        using var kari = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Kari, "Kari", ["content:read", "content:write"], Ct));
+        string id;
+        string? changeset = null;
+        if (onlyInChangeset)
+        {
+            changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Spring" })).Expect(HttpStatusCode.Created).Json["id"]!;
+            var page = Entries.LandingPage("spring", "Spring", site: "main");
+            page["changeset"] = changeset;
+            id = (string)(await host.Authoring.PostJson("entries", page)).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        }
+        else
+        {
+            id = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        }
+        JsonObject InLayer(JsonObject body)
+        {
+            body[changeset is null ? "target" : "changeset"] = changeset ?? "shared";
+            return body;
+        }
+        (await kari.PatchJson($"entries/{id}", InLayer(new JsonObject { ["set"] = new JsonObject { ["summary"] = "Kari's" } }))).Expect(HttpStatusCode.OK);
+
+        var first = (await host.Authoring.PostJson($"entries/{id}/checkpoints", InLayer(new JsonObject { ["asWritten"] = true }))).Expect(HttpStatusCode.Created).Json["versions"]!.AsArray();
+        var again = (await host.Authoring.PostJson($"entries/{id}/checkpoints", InLayer(new JsonObject { ["asWritten"] = true }))).Expect(HttpStatusCode.Created).Json["versions"]!.AsArray();
+        Assert.Equal(first.Select(v => (string)v!["id"]!), again.Select(v => (string)v!["id"]!));
+        var version = Assert.Single(first);
+        Assert.Equal((Kari, "autosave"), ((string)version!["actor"]!["id"]!, (string)version["reason"]!));
+
+        var both = await host.Authoring.PostJson($"entries/{id}/checkpoints", InLayer(new JsonObject { ["asWritten"] = true, ["set"] = new JsonObject { ["summary"] = "Mine" } }));
+        Assert.Equal("badInput", (string?)both.Expect(HttpStatusCode.BadRequest).Json["reason"]);
+    }
+
     [Fact]
     public async Task A_checkpoints_own_values_are_checked_as_a_write_of_them_is()
     {

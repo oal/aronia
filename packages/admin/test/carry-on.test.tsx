@@ -58,10 +58,7 @@ function site({ created = false } = {}) {
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
     if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: { id: CS, kind: "manual", state: state.changeset, title: "Spring campaign", description: null, entries: [], approvals: [], owner: null, publishAt: null } };
     if (path === `${BASE}/entries/${ID}/events`) return { status: 200, body: { items: state.out ? [{ id: "x", type: "changeset.entryRemoved", changeset: CS, actor: null, at: "2026-11-29T09:01:00Z", payload: { entry: ID, parts: [null, "en"], from: null } }] : [], next: null } };
-    if (path === `${BASE}/entries/${ID}/drafts`) {
-      const anna = { kind: "user", id: "anna@example.com", name: "Anna", client: null };
-      return { status: 200, body: { entry: ID, items: state.shared.status === "changed" ? [{ changeset: null, locale: "en", revision: state.shared.revision, changedFields: ["summary"], conflicts: 0, updatedBy: anna, updatedAt: "2026-11-29T09:00:00Z" }] : [] } };
-    }
+    if (path === `${BASE}/entries/${ID}/checkpoints`) return { status: 201, body: { entry: ID, versions: [] } };
     if (path === `${BASE}/entries/${ID}/leases`) {
       const { changeset = null, takeOver = false } = call.body as { changeset?: string | null; takeOver?: boolean };
       if (takeOver) state.held = false;
@@ -179,6 +176,24 @@ describe("a changeset that closes while someone writes in it", () => {
     fireEvent.click(within(conflict).getByRole("button", { name: "Keep mine" }));
     await waitFor(() => expect(inSaved(s.state)).toEqual([{ summary: "My last words" }]), { timeout: 10_000 });
     await waitFor(() => expect(readText(ME, ID, "en")).toBeNull());
+  });
+
+  it.each([
+    ["may not write there", "mayNotWrite", "You may not write here, so your text can't replace the saved one."],
+    ["finds someone else editing there", "held", "Someone else is editing this, so your text can't replace the saved one. Take over first, then choose."],
+  ])("says why the person's text can't be kept when the person %s", async (_, why, words) => {
+    const s = site();
+    const summary = await open(s);
+    s.close("published");
+    s.state.shared = { fields: { heading: "Hello", summary: "Anna's words" }, revision: 11, status: "changed" };
+    if (why === "held") s.state.held = true;
+    else s.state.mayWriteShared = false;
+    fireEvent.change(summary, { target: { value: "My last words" } });
+    const conflict = await screen.findByTestId("field-conflict", {}, { timeout: 10_000 });
+    await waitFor(() => expect(conflict.textContent).toContain(words), { timeout: 10_000 });
+    expect(conflict.textContent).toContain("My last words");
+    expect(within(conflict).queryAllByRole("button").map((b) => b.textContent)).toEqual(why === "held" ? ["Take theirs"] : []);
+    dropText(ME, ID, "en");
   });
 
   it("has the text again after a reload, and saves it", async () => {

@@ -2485,6 +2485,7 @@ export interface DraftsCheckpointInput {
   changeset?: string | null;
   target?: string | null;
   set?: { [key: string]: JsonValue } | null;
+  asWritten?: boolean | null;
   note?: string | null;
 }
 

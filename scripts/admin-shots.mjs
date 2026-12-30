@@ -1998,6 +1998,26 @@ export async function m12b2Flow({ browser, host, storageState, out, ola, kari, d
   await asOla("PATCH", `entries/${article}`, { locale: "en", set: { heading: original.heading, summary: original.summary } });
   ok("a page taken out of a changeset under a writer: the choice against the shared draft's text, also after a reload");
 
+  // A page that is only in a changeset, which someone else writes in at the same time: Keep mine keeps their words in History.
+  const third = (await asOla("POST", "changesets", { title: "A page of its own" })).id;
+  const fresh = (await asOla("POST", "entries", { type: "article", site: "main", locale: "en", changeset: third, fields: { slug: "grafting-apples", heading: "Grafting apples", publishedOn: "2026-12-14", kind: "guide", summary: "How to graft." } })).entry.id;
+  const k = await open();
+  await k.page.goto(editorUrl(fresh, "en", third));
+  await ready(k.page);
+  await k.page.locator('[data-path="summary"] textarea').fill("Ola's summary of grafting.");
+  await asKari("PATCH", `entries/${fresh}`, { changeset: third, locale: "en", set: { summary: "Kari's summary of grafting." } });
+  const both = k.page.locator('[data-path="summary"] [data-testid="field-conflict"]');
+  await both.getByText("Kari's summary of grafting.").waitFor({ timeout: 15_000 }).catch(() => fail("two summaries in a changeset didn't ask for a choice"));
+  await both.getByRole("button", { name: "Keep mine" }).click();
+  await until("Keep mine didn't write the words in the changeset", async () => (await read(fresh, "en", third)).summary === "Ola's summary of grafting.");
+  const kept = (await asOla("GET", `entries/${fresh}/versions?changeset=${third}`)).items.filter((v) => v.actor.id === "kari@example.com");
+  if (kept.length !== 1) fail(`History has ${kept.length} versions by Kari of the page in the changeset`);
+  const hers = await asOla("GET", `entries/${fresh}/versions/${kept[0].id}`);
+  if (!JSON.stringify(hers).includes("Kari's summary of grafting.")) fail("Kari's version in History doesn't have her words");
+  await k.context.close();
+  await asOla("POST", `changesets/${third}/abandon`, {});
+  ok("a page that is only in a changeset: Keep mine wrote the words, and History kept the other writer's in their name");
+
   // 5. Create new's parent search: from the banner's link, a new landing page, its parent found by searching.
   const c = await open();
   await c.page.goto(editorUrl(article));

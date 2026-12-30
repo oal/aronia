@@ -7,7 +7,7 @@
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { isAroniaError, type JsonValue } from "@aronia-cms/client";
 import { isObject, type JsonObject } from "../model/diff.js";
-import type { ActorLike, ActorRef } from "../model/review.js";
+import type { ActorLike } from "../model/review.js";
 import {
   applyAsPatch,
   applyChanges,
@@ -209,14 +209,12 @@ export class EditorSession {
   private readonly locate: SessionOptions["locate"];
   private readonly addsLocale: boolean;
   readonly me: string | null;
-  /** Whether someone who wrote is this person in the admin: an agent acting for them isn't (`useIsMe`). */
-  isMe = (actor: ActorRef): boolean => actor.id === this.me;
   readonly lostNote: string | undefined;
-  /** Choices whose other text couldn't be kept in the history, by path: chosen again, they go on without it. */
-  private readonly unkept = new Map<string, { conflict: FieldConflict; choice: Choice }>();
+  /** Texts a choice has put in the history already, by path: where the next one couldn't be kept, choosing again keeps only that. */
+  private readonly kept = new Map<string, JsonValue[]>();
   private readonly choosing = new Set<string>();
   /** Who last changed a conflicting path's field, by path. */
-  private readonly changedBy = new Map<string, ActorLike>();
+  private readonly changedBy = new Map<string, { actor: ActorLike; theirs: JsonValue | undefined }>();
   private readonly elsewhere = new Set<string>();
   private place: PlaceEdit | null = null;
   /** The draft as it was before the last reads that changed it. */
@@ -314,12 +312,18 @@ export class EditorSession {
   /** A conflict at a path. */
   conflictAt(path: string): ConflictView | undefined {
     const c = this.buffer.conflicts.get(path);
-    return c ? { ...c, by: this.changedBy.get(path) ?? null, elsewhere: this.elsewhere.has(path) } : undefined;
+    return c ? { ...c, by: this.writerOf(c), elsewhere: this.elsewhere.has(path) } : undefined;
+  }
+
+  /** Who wrote theirs, where that is known of the text there now. */
+  private writerOf(c: FieldConflict): ActorLike | null {
+    const by = this.changedBy.get(c.path);
+    return by && same(by.theirs, c.theirs) ? by.actor : null;
   }
 
   /** Every conflict, in the order they came. */
   conflictList(): ConflictView[] {
-    return [...this.buffer.conflicts.values()].map((c) => ({ ...c, by: this.changedBy.get(c.path) ?? null, elsewhere: this.elsewhere.has(c.path) }));
+    return [...this.buffer.conflicts.values()].map((c) => ({ ...c, by: this.writerOf(c), elsewhere: this.elsewhere.has(c.path) }));
   }
 
   /** Changes the core refused, held: at a path (a value there, or a list operation on the list there), or all. */
@@ -485,26 +489,20 @@ export class EditorSession {
   /**
    * Decides a conflict. What isn't chosen is in the history first, in the name of who wrote it: theirs is, as the core writes
    * over someone else's draft; yours, and what you saved elsewhere, is put there here. False when the texts changed meanwhile,
-   * so the person sees them before they choose. Throws when a text couldn't be kept: choosing the same again goes on without it.
+   * so the person sees them before they choose. Throws when a text couldn't be kept: nothing has changed then, and
+   * choosing again tries again.
    */
   async choose(path: string, choice: Choice): Promise<boolean> {
     const c = this.buffer.conflicts.get(path);
     if (!c || this.choosing.has(path) || (this.readOnly && choice !== "theirs")) return false;
-    // (A text typed since is another one, which has still to be kept.)
-    const unkept = this.unkept.get(path);
-    if (unkept?.conflict !== c || unkept.choice !== choice) {
-      this.choosing.add(path);
-      try {
-        await this.keepLost(c, choice);
-      } catch (error) {
-        this.unkept.set(path, { conflict: c, choice });
-        throw error;
-      } finally {
-        this.choosing.delete(path);
-      }
-      if (this.disposed || this.buffer.conflicts.get(path) !== c) return false;
+    this.choosing.add(path);
+    try {
+      await this.keepLost(c, choice);
+    } finally {
+      this.choosing.delete(path);
     }
-    this.unkept.delete(path);
+    if (this.disposed || this.buffer.conflicts.get(path) !== c) return false;
+    this.kept.delete(path);
     if (choice === "mine") this.keepMine(path);
     else if (choice === "both") this.keepBoth(path);
     else if (choice === "typed") this.keepTyped(path);
@@ -516,20 +514,28 @@ export class EditorSession {
   private async keepLost(c: FieldConflict, choice: Choice): Promise<void> {
     const { entry, locale, changeset } = this.target;
     const layer = changeset ? { changeset } : { target: "shared" };
-    const keep = (more: { set?: JsonObject }) => this.api.call("drafts.checkpoint", { entry, ...(locale === null ? {} : { locale }), ...layer, ...more, ...(this.lostNote ? { note: this.lostNote } : {}) });
+    const keep = (more: { set: JsonObject; note?: string } | { asWritten: true }) => this.api.call("drafts.checkpoint", { entry, ...(locale === null ? {} : { locale }), ...layer, ...more });
     // An item taken out holds no text of yours, and what is gone from the draft has no place in a version of it.
     const lost: JsonValue[] = [];
     if (!c.op && !c.gone) {
       if ((choice === "theirs" || choice === "typed") && !c.unset) lost.push(sidesOf(c)?.pick("mine") ?? c.mine);
       if (choice !== "typed" && c.typed && !c.typed.unset) lost.push(c.typed.value);
     }
-    for (const value of lost) if (!isEmpty(value) && !same(value, c.theirs)) await keep({ set: { [c.path]: value } });
+    // (Not twice, where the one after it couldn't be kept.)
+    let kept = this.kept.get(c.path) ?? [];
+    for (const value of lost) if (!isEmpty(value) && !same(value, c.theirs) && !kept.some((k) => same(k, value))) {
+      await keep({ set: { [c.path]: value }, ...(this.lostNote ? { note: this.lostNote } : {}) });
+      this.kept.set(c.path, (kept = [...kept, value]));
+    }
     if (choice !== "mine" && choice !== "typed") return;
-    // Saved by the person in another window: to the core that is their own draft written on. Someone else's it keeps in
-    // their name. No draft of the field: theirs was published, and is in the history.
-    const { items } = await this.api.call("drafts.list", { entry });
-    const draft = items.find((d) => (d.changeset?.id ?? null) === changeset && (d.locale === null || d.locale === locale) && d.changedFields.includes(topOf(c.path)));
-    if (draft !== undefined && this.isMe(draft.updatedBy)) await keep({});
+    // Theirs, in its writer's name: the core knows who that is. It does so by itself too as a draft is written over, but not
+    // for the person's own from another window.
+    try {
+      await keep({ asWritten: true });
+    } catch (error) {
+      // No draft: theirs was published, and is in the history.
+      if (!(isAroniaError(error) && error.code === "not_found" && error.reason === "draft")) throw error;
+    }
   }
 
   /** Keeps both after a conflict in a text: what is saved, then yours. */
@@ -895,7 +901,7 @@ export class EditorSession {
     this.warnings = [];
     this.placedWarnings = [];
     this.earlier = [];
-    this.unkept.clear();
+    this.kept.clear();
     this.changedBy.clear();
     this.takeUp(this.buffer.unsavedChanges(), now);
   }
@@ -952,7 +958,7 @@ export class EditorSession {
       for (const c of changed) {
         const name = by.get(topOf(c.path));
         if (name && this.buffer.conflicts.has(c.path)) {
-          this.changedBy.set(c.path, name);
+          this.changedBy.set(c.path, { actor: name, theirs: c.theirs });
           any = true;
         }
       }
@@ -964,18 +970,31 @@ export class EditorSession {
     return this.api.call("entries.get", { entry: this.target.entry, locale: this.target.locale, changeset: this.target.changeset });
   }
 
-  /** Who last saved each of these fields in this layer and language, from the entry's events (newest first). */
-  private async whoChanged(fields: readonly string[]): Promise<Map<string, ActorLike>> {
-    const out = new Map<string, ActorLike>();
+  /**
+   * Who last saved each of these fields in this layer and language, from the entry's events (newest first). Nobody where
+   * something else has changed the field since: a publish from another layer, the draft moved to one, or the draft discarded.
+   */
+  private async whoChanged(fields: readonly string[]): Promise<Map<string, ActorLike | null>> {
+    const out = new Map<string, ActorLike | null>();
+    const { revision } = this.buffer;
     try {
       const { entry, locale, changeset } = this.target;
       let cursor: string | null = null;
       for (let page = 0; page < EVENT_PAGES; page++) {
         const events: AuthoringResult<"entries.events"> = await this.api.call("entries.events", { entry, limit: 100, ...(cursor === null ? {} : { cursor }) });
         for (const event of events.items) {
-          const { fields: written, locale: part = null } = event.payload;
-          if (event.type !== "entry.draftSaved" || (event.changeset ?? null) !== changeset || (part !== null && part !== locale) || !Array.isArray(written)) continue;
-          for (const field of fields) if (!out.has(field) && written.includes(field)) out.set(field, event.actor);
+          const { payload, type } = event;
+          const here = (event.changeset ?? null) === changeset;
+          const changes = (part: JsonValue | undefined, names: string) => {
+            const at = isObject(part) ? (part["locale"] ?? null) : null;
+            const list = isObject(part) && (at === null || at === locale) ? part[names] : null;
+            return Array.isArray(list) ? fields.filter((field) => !out.has(field) && list.includes(field)) : [];
+          };
+          if (type === "entry.published" && !here && Array.isArray(payload["parts"])) for (const field of payload["parts"].flatMap((part) => changes(part, "changedFields"))) out.set(field, null);
+          if (type === "entry.draftDiscarded" && here) for (const field of changes(payload, "changedFields")) out.set(field, null);
+          if (type === "entry.draftRebased" && here) for (const field of changes(payload, "viewChanged")) out.set(field, null);
+          // (Saved after the text that is shown: not its writer.)
+          if (type === "entry.draftSaved" && here && !(Number(payload["revision"]) > revision)) for (const field of changes(payload, "fields")) out.set(field, event.actor);
         }
         cursor = events.next;
         if (cursor === null || fields.every((field) => out.has(field))) break;
