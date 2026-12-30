@@ -8,7 +8,7 @@ import { LeaseNotice } from "./TakenOver.js";
 
 const scratch: Scratch = { fields: [{ key: "summary", kind: "text", label: "Summary", multiLine: true }], values: { summary: "The talk is free." } };
 
-const leaseOf = (status: "other" | "takenOver", client: string | null): LeaseState => ({
+const leaseOf = (status: "other" | "takenOver" | "arriving", client: string | null): LeaseState => ({
   status,
   holder: { actor: { kind: "user", id: "kari@example.com", client }, name: "Kari Nilsen", locale: null, layer: null, since: "2026-11-30T08:00:00Z", expiresAt: "2026-11-30T08:02:00Z" },
 });
@@ -24,7 +24,7 @@ function Typed({ form, words, lease }: { form: OpenForm; words: boolean; lease: 
   return <LeaseNotice lease={lease} form={form} onTakeOver={() => undefined} />;
 }
 
-function Taken({ status, client, words }: { status: "other" | "takenOver"; client: string | null; words: boolean }) {
+function Taken({ status, client, words }: { status: "other" | "takenOver" | "arriving"; client: string | null; words: boolean }) {
   return (
     <StoryRouter path="/entries/sample">
       <ScratchForm scratch={scratch}>{(form) => <Typed form={form} words={words} lease={leaseOf(status, client)} />}</ScratchForm>
@@ -43,3 +43,5 @@ export const WithWords: Story = {};
 export const NothingWaits: Story = { args: { words: false } };
 export const ByAnAgent: Story = { args: { client: "claude" } };
 export const SomeoneElseHasIt: Story = { args: { status: "other", words: false } };
+/** The person took over just now: the other one's last words are waited for, for some seconds at most. */
+export const LastWordsArriving: Story = { args: { status: "arriving", words: false } };

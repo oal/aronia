@@ -111,8 +111,13 @@ export interface EditorTarget {
 /** How long after the last change the form writes. */
 export const AUTOSAVE_DELAY_MS = 1000;
 
-/** How long the form waits at most while the person goes on typing. The answer also says when someone else took over. */
-const LONGEST_WAIT = 5;
+/**
+ * How long it is at most from one write to the next while the person goes on typing, and how long the first words after a pause
+ * wait, in delays. Whoever takes over reads from the last write whether more may come (`useLeased`). The answer also says
+ * when someone else took over.
+ */
+export const LONGEST_WAIT = 5;
+export const FIRST_WAIT = 0.5;
 
 /** How long after the last key text that can't be saved goes into the history, while the person is still in its field. */
 const KEEP_DELAY_MS = 5000;
@@ -241,6 +246,8 @@ export class EditorSession {
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** When the first change that isn't sent yet was made. */
   private waitingSince: number | null = null;
+  /** When a write last went. */
+  private sentAt = Number.NEGATIVE_INFINITY;
   private keepTimer: ReturnType<typeof setTimeout> | undefined;
   /** What became of each text that went to the history, and what is on its way there. */
   private readonly fates = new Map<string, "kept" | "refused">();
@@ -350,7 +357,7 @@ export class EditorSession {
     const b = this.buffer;
     const c = this.cache;
     // (Conflicts come and go in place: what was typed over them is what the form shows of them.)
-    const typed = [...b.conflicts.values()].flatMap((over) => (over.typed && !over.gone ? [over.typed] : []));
+    const typed = [...b.conflicts.values()].flatMap((over): unknown[] => (over.gone ? [] : over.typed ? [over.typed] : over.stays ? [over] : []));
     if (c && c.server === b.server && c.inflight === b.inflight && c.pending === b.pending && c.held === b.held && c.typed.length === typed.length && c.typed.every((one, i) => one === typed[i])) return c.values;
     const values = b.local();
     this.cache = { server: b.server, inflight: b.inflight, pending: b.pending, held: b.held, typed, values };
@@ -446,7 +453,7 @@ export class EditorSession {
         f.others = merge(this.buffer.shape, top, draft[top], f.others, this.buffer.server[top], "theirs", true);
         // Behind what was typed over a conflict the form doesn't show theirs change again.
         for (const c of this.buffer.conflicts.values()) {
-          if (!c.typed || c.gone || topOf(c.path) !== top) continue;
+          if (!(c.typed || c.stays) || c.gone || topOf(c.path) !== top) continue;
           const theirs = getAt(this.buffer.server, c.path, this.buffer.shape);
           if (!same(getAt(draft, c.path, this.buffer.shape), theirs)) f.was = setAt({ [top]: f.was ?? null }, c.path, theirs ?? null, this.buffer.shape)[top];
         }
@@ -892,11 +899,15 @@ export class EditorSession {
     clearTimeout(this.timer);
     const now = Date.now();
     this.waitingSince ??= now;
-    this.timer = setTimeout(() => void this.flush(), Math.max(0, Math.min(this.delay, this.waitingSince + LONGEST_WAIT * this.delay - now)));
+    const latest = Math.max(this.waitingSince + FIRST_WAIT * this.delay, this.sentAt + LONGEST_WAIT * this.delay);
+    this.timer = setTimeout(() => void this.flush(true), Math.max(0, Math.min(this.delay, latest - now)));
   }
 
-  /** Writes now whatever isn't written yet, and waits for it (and for anything typed meanwhile). */
-  async flush(): Promise<void> {
+  /**
+   * Writes now whatever isn't written yet, and waits for it (and for anything typed meanwhile). `byItself`: the person may
+   * still be typing, so what they type while it is on its way waits for the next time.
+   */
+  async flush(byItself = false): Promise<void> {
     clearTimeout(this.timer);
     this.waitingSince = null;
     while (this.running) await this.running;
@@ -908,7 +919,7 @@ export class EditorSession {
       }
       return;
     }
-    this.running = this.run().finally(() => {
+    this.running = this.run(byItself).finally(() => {
       this.running = null;
     });
     await this.running;
@@ -972,6 +983,7 @@ export class EditorSession {
     const { entry, locale, changeset } = this.target;
     const layer = changeset ? { changeset } : { target: "shared" };
     const { idempotencyKey } = batch;
+    this.sentAt = Date.now();
     const patch = toPatch(batch.changes);
     // An ordinary request is cancelled as its tab closes.
     const options = { idempotencyKey, ...(this.leaving ? { keepalive: true } : {}) };
@@ -992,7 +1004,7 @@ export class EditorSession {
     return true;
   }
 
-  private async run(): Promise<void> {
+  private async run(byItself = false): Promise<void> {
     let theirs = false;
     for (let rounds = 0; rounds < 8; rounds++) {
       const again = this.buffer.retry();
@@ -1088,6 +1100,8 @@ export class EditorSession {
         this.savedAt = result.entry.sys.updatedAt;
         // More than one batch takes: the ones that follow aren't new rounds.
         if (more) rounds--;
+        // (Under someone else's lease these are the last words they wait for: they go at once.)
+        else if (byItself && !this.leaving && !result.warnings.some((w) => w.code === "leasedBy")) break;
       } catch (error) {
         // (Someone else made the variant first: theirs is read, and written to.)
         if (isConflict(error) && (await this.takenOut())) {

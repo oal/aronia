@@ -247,7 +247,7 @@ describe("leases in Browse", () => {
     await waitFor(() => expect(screen.queryByTestId("lease-other")).toBeNull());
     expect(modeOf()).toBe("browse");
     expect(taken(fake).map((c) => (c.body as { takeOver?: boolean }).takeOver)).toEqual([true]);
-    expect(screen.getByRole<HTMLInputElement>("textbox", { name: /^Heading/ }).readOnly).toBe(false);
+    await waitFor(() => expect(screen.getByRole<HTMLInputElement>("textbox", { name: /^Heading/ }).readOnly).toBe(false), { timeout: 9000 });
   });
 
   it("keeps what Edit was told about the holder until the entry is read again", async () => {

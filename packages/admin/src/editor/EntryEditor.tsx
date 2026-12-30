@@ -615,7 +615,7 @@ function Editor({
   }, [tookOver, own.status, reread]);
 
   // A write refused because the changeset no longer takes edits: the form goes on in the shared draft with what isn't saved.
-  const { carried, carrying, dismiss: dismissCarried } = useCarryOn(saving, session, target, initial, onCarried);
+  const { carried, carrying, dismiss: dismissCarried } = useCarryOn(saving, session, target, initial, handing, onCarried);
   const [came, setCame] = useState(() => (arrival.current !== null && arrival.current.at === target.changeset ? { from: arrival.current.from, fresh: false } : null));
   useEffect(() => {
     arrival.current = null;
@@ -1391,7 +1391,7 @@ function Editor({
           {createPortal(
             <>
               {elsewhere !== null ? <OtherEntryNote region={elsewhere} changeset={target.changeset} onEdit={() => editThere(elsewhere)} onClose={() => setElsewhere(null)} /> : null}
-              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried ?? came} carrying={carrying} covered={field !== null} mayWrite={canWrite} onDismissFrom={carried === null ? () => setCame(null) : dismissCarried} />
+              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried ?? came} carrying={carrying} covered={field !== null} mayWrite={canWrite} onSite={onSite} onDismissFrom={carried === null ? () => setCame(null) : dismissCarried} />
               {target.changeset === null ? <SentNotes work={sentWork} target={target} title={title} canWrite={canWrite} /> : <><ApprovalSays changeset={target.changeset} /><ApprovalNote changeset={target.changeset} canWrite={canWrite} onTakeBack={canWrite && !readOnly && mayRun(access.data, "changesets.removeEntry") ? () => leaveField(() => onTakeBack({ changeset: target.changeset!, entry: target.entry, title, neverLive: neverPublished({ sys }), saved: () => saving.saved(), handOver: () => saving.handOver() })) : null} /></>}
             </>,
             frame.strip,

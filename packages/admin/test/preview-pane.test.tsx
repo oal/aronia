@@ -112,7 +112,7 @@ function notice(locale: string): Json {
   };
 }
 
-function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boolean; operations?: string[]; draft?: { address: string | null; needs?: string[] }; closed?: string; hostPerLocale?: boolean } = {}) {
+function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boolean; operations?: string[]; draft?: { address: string | null; needs?: string[] }; closed?: string; closedAs?: string; hostPerLocale?: boolean } = {}) {
   let written: { [key: string]: Json } = {};
   let revision = 2;
   let closedReads = 0;
@@ -172,7 +172,7 @@ function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boo
     // A changeset published while the person works in it: open when the tab takes it up, published when read again,
     // and no preview token for it.
     if (options.closed && path === `${BASE}/changesets/${options.closed}`) {
-      const state = closedReads++ === 0 ? "open" : "published";
+      const state = closedReads++ === 0 ? "open" : (options.closedAs ?? "published");
       return { status: 200, body: { id: options.closed, title: "Spring campaign", description: null, state, kind: "manual", owner: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, createdAt: "2026-11-29T08:00:00Z", updatedAt: "2026-11-29T08:00:00Z", entries: [], changes: 0 } };
     }
     if (options.closed && path === `${BASE}/preview-tokens` && JSON.stringify(call.body).includes(options.closed)) {
@@ -1041,7 +1041,7 @@ describe("the preview pane", () => {
 describe("a changeset that no longer takes edits", () => {
   const CS = "0195f3b0-0000-7000-8000-00000000c501";
   it("says so in the pane, with the way back to the shared draft, instead of the plain refusal", async () => {
-    const fake = host({ closed: CS });
+    const fake = host({ closed: CS, closedAs: "abandoned" });
     await open(fake, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
     const pane = await screen.findByTestId("preview-closed");
     expect(pane.textContent).toContain("Spring campaign is closed");
@@ -1049,7 +1049,7 @@ describe("a changeset that no longer takes edits", () => {
     expect(screen.queryByText("The changeset isn't open for this")).toBeNull();
     // The frame is told too: the switch's alert, with its own way back, naming the state read again.
     await waitFor(() => expect(screen.getByTestId("working-in").dataset["closed"]).toBe("true"));
-    await waitFor(() => expect(screen.getByTestId("working-closed").textContent).toContain("is published"));
+    await waitFor(() => expect(screen.getByTestId("working-closed").textContent).toContain("is abandoned"));
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(pane).getByRole("button", { name: "Back to the shared draft" }));
     await waitFor(() => expect(document.querySelector(".app")?.getAttribute("data-layer")).toBe("shared"));

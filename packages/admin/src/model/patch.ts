@@ -300,6 +300,14 @@ export interface FieldConflict {
   op?: ListOp;
   /** What the person typed in the field since: shown there, and sent only once they say so (`keepTyped`). */
   typed?: { value: JsonValue; unset?: boolean };
+  /** The person was writing here as it came: the field goes on showing yours, and what they type goes into it. */
+  stays?: true;
+}
+
+/** What the form shows at a conflict in place of theirs, or undefined where it shows theirs. */
+function shownOver(c: FieldConflict): JsonValue | undefined {
+  if (c.gone) return undefined;
+  return c.typed ? c.typed.value : c.stays ? (sidesOf(c)?.pick("mine") ?? c.mine) : undefined;
 }
 
 /** The two rich texts of a conflict put together, with a side's words where both changed the same; null for another value. */
@@ -624,6 +632,8 @@ export class EditBuffer {
   private readonly newKey: () => string;
   /** The most of each a batch takes (a test makes them small). */
   limits: { ops: number; values: number } = BATCH_LIMITS;
+  /** Whether the person is writing at a path now: a conflict there leaves their text in the field. */
+  writingAt: ((path: string) => boolean) | null = null;
   /**
    * A newer state of the draft read while a batch was on its way. The batch's answer is taken instead when it is newer;
    * when it is older (a retry answered from the idempotency record, written before the read), this one is the base.
@@ -688,7 +698,10 @@ export class EditBuffer {
 
   /** These fields with what was typed over conflicts, which waits for a decision. */
   private withTyped(fields: JsonObject): JsonObject {
-    return [...this.conflicts.values()].reduce((acc, c) => (c.typed && !c.gone && reachable(acc, c.path, this.shape) ? setAt(acc, c.path, c.typed.value, this.shape) : acc), fields);
+    return [...this.conflicts.values()].reduce((acc, c) => {
+      const shown = shownOver(c);
+      return shown !== undefined && reachable(acc, c.path, this.shape) ? setAt(acc, c.path, shown, this.shape) : acc;
+    }, fields);
   }
 
   /** Whether typing at a path is typing over a conflict there: a component or a list has places of its own inside it. */
@@ -799,7 +812,8 @@ export class EditBuffer {
   set(path: string, value: JsonValue, unset = false, back = false): void {
     const over = back ? null : this.overConflict(path);
     if (over !== null) {
-      this.conflicts.set(path, { ...over, typed: { value, ...(unset ? { unset } : {}) } });
+      const { unset: _, ...rest } = over;
+      this.conflicts.set(path, over.stays && !over.typed ? { ...rest, mine: value, ...(unset ? { unset } : {}) } : { ...over, typed: { value, ...(unset ? { unset } : {}) } });
       return;
     }
     for (const key of [...this.conflicts.keys()]) if (isWithin(key, path)) this.conflicts.delete(key);
@@ -844,7 +858,7 @@ export class EditBuffer {
       if (!c.gone && !c.op && !same(theirs, c.theirs)) this.conflicts.set(path, { ...c, theirs });
     }
     const byPath = new Map<string, FieldConflict>();
-    for (const c of conflicts) byPath.set(c.path, c);
+    for (const c of conflicts) byPath.set(c.path, !c.gone && !c.op && this.writingAt?.(c.path) ? { ...c, stays: true } : c);
     for (const c of byPath.values()) this.conflicts.set(c.path, c);
     return [...byPath.values()];
   }

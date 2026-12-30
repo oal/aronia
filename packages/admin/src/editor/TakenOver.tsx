@@ -7,10 +7,29 @@ import { throughAgent, useAdminClient } from "../app.js";
 import { Icon } from "../components/icons.js";
 import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
-import { holderName, othersLeases, type LeaseState, type useLease } from "./lease.js";
+import { holderName, othersLeases, type Lease, type LeaseState, type useLease } from "./lease.js";
 import { looseConflict, pathLabel, useCopyUnsaved, type OpenForm } from "./leave.js";
 import type { FormSaving } from "./saving.js";
-import { LEASED, type EditorSession } from "./session.js";
+import { AUTOSAVE_DELAY_MS, FIRST_WAIT, LEASED, LONGEST_WAIT, type EditorSession } from "./session.js";
+
+/** How often the draft is read while the last words of the person taken over from may come. */
+const ARRIVING_READ_MS = 400;
+/** How long a write may be on its way beyond when it goes at the latest. */
+const ON_ITS_WAY_MS = 1000;
+/** Nobody waits longer than this, whatever goes on being saved. */
+const LONGEST_ARRIVING_MS = 8000;
+
+/**
+ * How long after a takeover the other person's last words may still come, by when the draft was last saved (both the host's
+ * times). While they type, a write goes at the latest so long after the one before it; after a pause their first words go soon.
+ * With no newer write by then, there was nothing, or their browser is closed or offline. `own`: the person taking over saved
+ * it last, so whatever the other one types now is their first after a pause.
+ */
+function mayStillCome(savedAt: string, takenAt: string, own: boolean): number {
+  const since = Date.parse(takenAt) - Date.parse(savedAt);
+  const next = own ? 0 : LONGEST_WAIT * AUTOSAVE_DELAY_MS - (Number.isFinite(since) ? Math.max(0, since) : 0);
+  return Math.max(FIRST_WAIT * AUTOSAVE_DELAY_MS, next) + ON_ITS_WAY_MS;
+}
 
 /** Whether someone else has the lease, or had it and words of the person's wait for their choice. */
 export function isElsewhere(lease: LeaseState): boolean {
@@ -33,6 +52,52 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
   const adminClient = useAdminClient();
   const { status, check, takeOver: take } = own;
   const elsewhere = isElsewhere(own);
+  // Taken over just now, from this holder: the form waits for their last words, so nobody writes over what is about to come.
+  const [arriving, setArriving] = useState<Lease | null>(null);
+  const began = useRef(false);
+  /** Taken over here: whatever still comes from the other person, the person's own text stays in its field. */
+  const tookOver = useRef(false);
+  const since = own.holder?.since ?? null;
+  // Whatever becomes of the takeover and the reads, the wait ends.
+  useEffect(() => {
+    if (arriving === null) return;
+    const timer = setTimeout(() => setArriving(null), LONGEST_ARRIVING_MS);
+    return () => clearTimeout(timer);
+  }, [arriving]);
+  useEffect(() => {
+    if (arriving === null) {
+      began.current = false;
+      return;
+    }
+    if (status !== "mine" || since === null) {
+      // It went again, or there is no answer about it, or nothing to go by.
+      if (began.current || status === "unavailable" || status === "mine") setArriving(null);
+      return;
+    }
+    began.current = true;
+    let over = false;
+    const start = Date.now();
+    const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
+    void (async () => {
+      let seen: number | null = null;
+      for (;;) {
+        const came = Date.parse(session.sys.updatedAt) > Date.parse(since);
+        const left = start + (came ? LONGEST_ARRIVING_MS : mayStillCome(session.sys.updatedAt, since, session.savedAt === session.sys.updatedAt)) - Date.now();
+        if (left <= 0 || (came && session.sys.revision === seen)) break;
+        // (What was typed while a write was out follows it at once: one more read without anything new.)
+        seen = came ? session.sys.revision : null;
+        if (came) await pause(Math.min(left, ARRIVING_READ_MS));
+        // A read without an answer holds nobody up.
+        await Promise.race([session.reread(), pause(left)]);
+        if (!over && !(Date.parse(session.sys.updatedAt) > Date.parse(since))) await pause(Math.min(left, ARRIVING_READ_MS));
+        if (over) return;
+      }
+      if (!over) setArriving(null);
+    })();
+    return () => {
+      over = true;
+    };
+  }, [arriving, status, since, session]);
   // The person chose to go on with their words.
   const [chosen, setChosen] = useState(false);
   useEffect(() => {
@@ -41,8 +106,8 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
   const last = useRef<LeaseState>(own);
   if (elsewhere) last.current = { status, holder: own.holder };
   const waits = !elsewhere && !chosen && session.takenOver && (session.dirty || session.heldAt().some((h) => h.refusal.reason === LEASED));
-  const lease: LeaseState = !waits ? { status, holder: own.holder } : status === "mine" ? { status: "free", holder: last.current.holder } : last.current;
-  const lost = !otherwise && (elsewhere || waits);
+  const lease: LeaseState = arriving !== null ? { status: "arriving", holder: arriving } : !waits ? { status, holder: own.holder } : status === "mine" ? { status: "free", holder: last.current.holder } : last.current;
+  const lost = !otherwise && (elsewhere || waits || arriving !== null);
   const readOnly = otherwise || lost;
   const told = useRef(false);
   const held = useRef(false);
@@ -51,6 +116,11 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
   // Before anything is drawn read-only: a text that turns read-only gives up the focus, which says where the person was.
   useLayoutEffect(() => {
     session.othersHold = (sys) => othersLeases(sys.leases, session.target, session.me, adminClient).some((l) => l.locale === session.target.locale);
+    // Someone else's words that meet the person's in the field they are in never take its place under their hands.
+    session.buffer.writingAt = (path) => {
+      const at = document.activeElement;
+      return tookOver.current || (at !== null && where.current(at) === path);
+    };
   }, [session, adminClient]);
   useLayoutEffect(() => {
     const writing = told.current && !session.readOnly && (held.current || session.typed);
@@ -114,8 +184,12 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
   }, [session]);
   const takeOver = useCallback(async () => {
     setChosen(true);
-    if ((await take()) === false) setChosen(false);
-  }, [take]);
+    tookOver.current = true;
+    if (isElsewhere(own) && own.holder !== null) setArriving(own.holder);
+    if ((await take()) !== false) return;
+    setChosen(false);
+    setArriving(null);
+  }, [take, own.status, own.holder]);
   return { readOnly: readOnly && (!told.current || session.readOnly), lease, takeOver };
 }
 
@@ -149,6 +223,19 @@ export function LeaseNotice({ lease, form, onTakeOver, testId, quiet = false }: 
   const { copy, feedback, warning } = useCopyUnsaved(waits ? [form] : NONE);
   // Said aloud once for each thing that happens to the lease. What the words on the screen say after that changes as the person types.
   const spoken = useRef<{ title: string; text: string } | null>(null);
+  if (lease.status === "arriving") {
+    spoken.current = null;
+    const from = lease.holder ? holderName(lease.holder, t, adminClient) : t("lease.someone");
+    return (
+      <div className="editor-note" role={quiet ? undefined : "status"} data-testid={testId === undefined ? "lease-arriving" : `${testId}-arriving`}>
+        <Icon name="pencil" />
+        <p className="editor-note-text">
+          <strong className="editor-note-title">{t("lease.arriving.title", { name: from })}</strong>
+          <span>{t("lease.arriving.text")}</span>
+        </p>
+      </div>
+    );
+  }
   if (!isElsewhere(lease)) {
     spoken.current = null;
     return null;

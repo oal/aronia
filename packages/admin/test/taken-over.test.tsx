@@ -58,11 +58,11 @@ const operations = ["access.mine", "entries.find", "entries.get", "entries.updat
 /** One host for both: its drafts, leases and history. Leases are advisory unless `blocking`, as the core's are. */
 class Shared {
   blocking = false;
-  readonly entries: { [id: string]: { type: string; fields: Fields; revision: number; changed: { [field: string]: number } } } = {
+  readonly entries: { [id: string]: { type: string; fields: Fields; revision: number; changed: { [field: string]: number }; updatedAt?: string } } = {
     [PAGE]: { type: "article", fields: { slug: "hello", heading: "Hello", summary: "One.", hero: { id: PICTURE, type: "image" }, body: doc("Body text.") }, revision: 2, changed: {} },
     [PICTURE]: { type: "image", fields: { alt: "A lake", blob }, revision: 2, changed: {} },
   };
-  readonly leases: { [id: string]: { by: Person; from: Person | null } | undefined } = {};
+  readonly leases: { [id: string]: { by: Person; from: Person | null; since: string } | undefined } = {};
   readonly history: { entry: string; by: string; set: Fields; note?: string; keepalive: boolean }[] = [];
   readonly writes: { entry: string; by: string; set: Fields }[] = [];
   /** Holds back what a read of the page answered. */
@@ -73,13 +73,13 @@ class Shared {
   renewAfter = 30;
 
   private leaseOf(id: string): Json {
-    const { by } = this.leases[id]!;
-    return { locale: null, layer: null, actor: { kind: "user", id: by.id, client: ADMIN_CLIENT }, name: by.name, since: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:00:00Z" };
+    const { by, since } = this.leases[id]!;
+    return { locale: null, layer: null, actor: { kind: "user", id: by.id, client: ADMIN_CLIENT }, name: by.name, since, expiresAt: "2099-12-01T10:00:00Z" };
   }
 
   private read(id: string): Json {
-    const { type, fields, revision } = this.entries[id]!;
-    const sys = { site: type === "image" ? null : "main", version: null, revision, status: "changed", title: String(fields["heading"] ?? fields["alt"]), url: type === "image" ? null : "/news/hello", locales: [], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: this.leases[id] ? [this.leaseOf(id)] : [] };
+    const { type, fields, revision, updatedAt = "2026-11-29T09:00:00Z" } = this.entries[id]!;
+    const sys = { site: type === "image" ? null : "main", version: null, revision, status: "changed", title: String(fields["heading"] ?? fields["alt"]), url: type === "image" ? null : "/news/hello", locales: [], createdAt: "2026-11-01T08:00:00Z", updatedAt, publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: this.leases[id] ? [this.leaseOf(id)] : [] };
     return { id, type, locale: null, sys, fields: { ...fields } };
   }
 
@@ -98,7 +98,7 @@ class Shared {
     if (rest === "file") return { status: 200, body: { entry: { id, type: entry.type, locale: null, sys: { title: "A lake" } }, blob, focalPoint: null } };
     if (rest === "events" || rest === "references") return { status: 200, body: { items: [], next: null } };
     if (rest === "leases") {
-      if (lease === undefined || lease.by === who || body.takeOver) this.leases[id] = { by: who, from: lease && lease.by !== who ? lease.by : (lease?.from ?? null) };
+      if (lease === undefined || lease.by === who || body.takeOver) this.leases[id] = lease?.by === who ? lease : { by: who, from: lease?.by ?? null, since: new Date().toISOString() };
       const now = this.leases[id]!;
       return { status: 200, body: { entry: id, locale: null, changeset: null, held: now.by === who, lease: this.leaseOf(id), takenOver: now.by !== who && now.from === who, renewAfter: this.renewAfter } };
     }
@@ -117,6 +117,7 @@ class Shared {
     const theirs = lease !== undefined && lease.by !== who;
     if (theirs && this.blocking) return problem(422, "refused", "draftLeased", `${lease.by.name} holds the lease.`, "");
     entry.revision++;
+    entry.updatedAt = new Date().toISOString();
     for (const [field, value] of Object.entries(set)) {
       entry.fields[field] = value;
       entry.changed[field] = entry.revision;
@@ -374,9 +375,9 @@ afterEach(() => {
   localStorage.clear();
 });
 
-/** Ingrid has the page open in Edit, with a field open over it. */
-async function open(site: Shared, path: string, gone?: (call: Call) => boolean) {
-  const fake = site.host(ingrid, gone);
+/** Ingrid (or `who`) has the page open in Edit, with a field open over it. */
+async function open(site: Shared, path: string, gone?: (call: Call) => boolean, who = ingrid) {
+  const fake = site.host(who, gone);
   render(
     <FakeAdmin services={servicesFor(fake, { previewUrl: `${ORIGIN}/__aronia/preview?path=/#token={token}` })} queries={testQueryClient()}>
       <RouterProvider router={memoryRouter(`/admin/entries/${PAGE}?mode=edit`)} />
@@ -404,7 +405,7 @@ async function open(site: Shared, path: string, gone?: (call: Call) => boolean) 
 const leave = (notice: HTMLElement) => act(() => within(notice).getByRole("button", { name: /Take (back|over)/ }).focus());
 
 describe("someone takes over while a field is open over the page", () => {
-  it("goes on taking the words, says so in the dialog, and saves them once the person takes it back", async () => {
+  it("goes on taking the words, says so in the dialog, and saves them once the person takes it back", { timeout: 15_000 }, async () => {
     const site = new Shared();
     const { surface } = await open(site, "summary");
     const field = within(surface).getByRole<HTMLTextAreaElement>("textbox", { name: /Summary/ });
@@ -651,5 +652,138 @@ describe("someone takes over while a field is open over the page", () => {
     expect([alt.readOnly, alt.value]).toEqual([true, "A lake at dawn"]);
     expect(site.history).toMatchObject([{ entry: PICTURE, set: { alt: "A lake at dawn" } }]);
     expect(site.entries[PICTURE]!.fields["alt"]).toBe("A lake");
+  });
+});
+
+describe("taking over while the other person's last words are on their way", () => {
+  /** Ingrid has the lease and has saved something, and Anna has the same field open. */
+  async function both(options: { gone?: () => boolean } = {}) {
+    const site = new Shared();
+    await site.api(ingrid).call("drafts.lease", { entry: PAGE, locale: null, target: "shared" });
+    const writer = await site.session(ingrid, { delay: 1000, ...options });
+    writer.set("summary", "First.");
+    await writer.flush();
+    const { surface } = await open(site, "summary", undefined, anna);
+    const field = within(surface).getByRole<HTMLTextAreaElement>("textbox", { name: /Summary/ });
+    const take = async () => {
+      const notice = await screen.findByTestId("field-surface-lease");
+      // A press this soon after the dialog opened may be a double press's second (secondPress.ts).
+      await act(() => new Promise((r) => setTimeout(r, SECOND_PRESS_MS)));
+      fireEvent.click(within(notice).getByRole("button", { name: "Take over" }));
+      return Date.now();
+    };
+    const mayWrite = () => waitFor(() => expect(field.readOnly).toBe(false), { timeout: 9000 });
+    const adds = (words: string) => fireEvent.change(field, { target: { value: `${field.value} ${words}` } });
+    return { site, writer, surface, field, take, mayWrite, adds };
+  }
+  const inDraft = (site: Shared) => site.entries[PAGE]!.fields["summary"];
+
+  it("waits for the words of someone who types as it happens, and has them before the person can write", { timeout: 25_000 }, async () => {
+    const { site, writer, field, take, mayWrite, adds } = await both();
+    let text = "First.";
+    const typing = setInterval(() => writer.set("summary", (text += " more")), 50);
+    await take();
+    const note = await screen.findByTestId("field-surface-lease-arriving");
+    expect(note.textContent).toContain("Ingrid Berg");
+    expect(note.getAttribute("role")).toBe("status");
+    expect(field.readOnly).toBe(true);
+    await waitFor(() => expect(site.leases[PAGE]?.by).toBe(anna));
+    await act(() => new Promise((r) => setTimeout(r, 200)));
+    clearInterval(typing);
+    expect(await axeViolations()).toEqual([]);
+    await mayWrite();
+    expect(field.value).toBe(text);
+    expect(screen.queryByTestId("field-surface-lease-arriving")).toBeNull();
+    adds("Anna adds this.");
+    await waitFor(() => expect(inDraft(site)).toBe(`${text} Anna adds this.`), { timeout: 4000 });
+    expect(screen.queryByTestId("field-conflict")).toBeNull();
+    writer.dispose();
+  });
+
+  it("[timing] waits a moment only when the other person has paused", { timeout: 25_000 }, async () => {
+    const { site, writer, take, mayWrite, adds } = await both();
+    site.entries[PAGE]!.updatedAt = new Date(Date.now() - 60_000).toISOString();
+    const at = await take();
+    await mayWrite();
+    expect(Date.now() - at).toBeLessThan(3000);
+    adds("Anna adds this.");
+    await waitFor(() => expect(inDraft(site)).toBe("First. Anna adds this."), { timeout: 4000 });
+    writer.dispose();
+  });
+
+  it("ends the wait when nothing answers the takeover, and offers it again", { timeout: 25_000 }, async () => {
+    const site = new Shared();
+    await site.api(ingrid).call("drafts.lease", { entry: PAGE, locale: null, target: "shared" });
+    const answer = site.answer.bind(site);
+    vi.spyOn(site, "answer").mockImplementation((call, who) =>
+      (call.body as { takeOver?: boolean } | undefined)?.takeOver ? (new Promise(() => undefined) as never) : answer(call, who),
+    );
+    const { surface } = await open(site, "summary", undefined, anna);
+    const notice = await screen.findByTestId("field-surface-lease");
+    await act(() => new Promise((r) => setTimeout(r, SECOND_PRESS_MS)));
+    fireEvent.click(within(notice).getByRole("button", { name: "Take over" }));
+    await screen.findByTestId("field-surface-lease-arriving");
+    await within(surface).findByRole("button", { name: "Take over" }, { timeout: 10_000 });
+    expect(within(surface).getByRole<HTMLTextAreaElement>("textbox", { name: /Summary/ }).readOnly).toBe(true);
+  });
+
+  it("lets the person write after a bounded time when the other one is offline, and loses nothing once they are back", { timeout: 25_000 }, async () => {
+    let gone = false;
+    const { site, writer, field, take, mayWrite, adds } = await both({ gone: () => gone });
+    gone = true;
+    writer.set("summary", "First. Ingrid offline.");
+    await take();
+    await screen.findByTestId("field-surface-lease-arriving");
+    await mayWrite();
+    adds("Anna adds this.");
+    await waitFor(() => expect(inDraft(site)).toBe("First. Anna adds this."), { timeout: 4000 });
+    gone = false;
+    await writer.retry();
+    await writer.flush();
+    expect(inDraft(site)).toBe("First. Anna adds this.");
+    expect(field.value).toBe("First. Anna adds this.");
+    expect(writer.conflictList()).toMatchObject([{ path: "summary", mine: "First. Ingrid offline." }]);
+    writer.dispose();
+  });
+
+  it("leaves what the person types in its field when words come later still, with the choice beside it", { timeout: 25_000 }, async () => {
+    const { site, writer, surface, field, take, mayWrite, adds } = await both();
+    await take();
+    await mayWrite();
+    act(() => field.focus());
+    adds("Anna adds this.");
+    writer.set("summary", "First. Ingrid was late.");
+    await writer.flush();
+    const conflict = await within(surface).findByTestId("field-conflict", {}, { timeout: 4000 });
+    expect(conflict.dataset["beside"]).toBeDefined();
+    expect(conflict.textContent).toContain("Ingrid was late.");
+    expect(field.value).toBe("First. Anna adds this.");
+    // What they go on typing is in their side of the choice.
+    adds("And this.");
+    expect(field.value).toBe("First. Anna adds this. And this.");
+    await waitFor(() => expect(conflict.textContent).toContain("And this."));
+    fireEvent.click(within(conflict).getByRole("button", { name: "Keep mine" }));
+    await waitFor(() => expect(inDraft(site)).toBe("First. Anna adds this. And this."), { timeout: 4000 });
+    writer.dispose();
+  });
+});
+
+describe("when the form writes", () => {
+  it("[timing] sends the first words after a pause soon, and then no write for each key", async () => {
+    const site = new Shared();
+    const session = await site.session(ingrid, { delay: 200 });
+    const start = Date.now();
+    let first = 0;
+    let text = "One.";
+    while (Date.now() - start < 900) {
+      session.set("summary", (text += " more"));
+      await new Promise((r) => setTimeout(r, 20));
+      if (first === 0 && site.writes.length > 0) first = Date.now() - start;
+    }
+    expect(first).toBeLessThan(200);
+    // One at once, and one each 5 × 200 ms while the typing goes on.
+    expect(site.writes).toHaveLength(1);
+    await vi.waitFor(() => expect(site.entries[PAGE]!.fields["summary"]).toBe(text), { timeout: 3000 });
+    session.dispose();
   });
 });

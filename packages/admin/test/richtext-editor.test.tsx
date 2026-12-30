@@ -1557,9 +1557,9 @@ describe("the @ menu", () => {
       tr.setSelection(TextSelection.create(tr.doc, tr.doc.content.size - 1));
       editor.view.dispatch(tr.setMeta("aroniaExternal", true));
     });
+    expect(editor.state.doc.textContent).toContain("@external");
     await new Promise((r) => setTimeout(r, 400));
     expect(screen.queryByTestId("slash-menu")).toBeNull();
-    expect(editor.state.doc.textContent).toContain("@external");
   });
 
   it("swallows Enter while a search is running", async () => {

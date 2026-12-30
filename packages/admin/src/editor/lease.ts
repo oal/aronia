@@ -26,8 +26,8 @@ export function othersLeases(leases: Sys["leases"], target: EditorTarget, user: 
 }
 
 export interface LeaseState {
-  /** `mine`: held by this person; `other`: someone else holds it; `takenOver`: taken from this person; `free`: nobody else has it any more, and words wait for the person's choice (`useLeased`); `pending` before the first answer. */
-  status: "pending" | "mine" | "other" | "takenOver" | "free" | "unavailable";
+  /** `mine`: held by this person; `other`: someone else holds it; `takenOver`: taken from this person; `free`: nobody else has it any more, and words wait for the person's choice (`useLeased`); `arriving`: this person took it from `holder`, whose last words are waited for (`useLeased`); `pending` before the first answer. */
+  status: "pending" | "mine" | "other" | "takenOver" | "free" | "arriving" | "unavailable";
   holder: Lease | null;
 }
 

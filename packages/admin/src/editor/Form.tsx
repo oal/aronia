@@ -1,7 +1,7 @@
 // The generated form (docs/spec/13-admin.md#the-form): a type's fields in sections by group, each field a row with its
 // label and description from the manifest in the UI language, its hints (required, constraints, shared by every
 // locale), the core's problems on it, a conflict when someone else changed it, and its editor from the registry.
-import { memo, useContext, useEffect, useMemo, type ReactNode } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { Button } from "../components/ui.js";
 import { Icon } from "../components/icons.js";
@@ -18,6 +18,7 @@ import { actorName } from "../model/review.js";
 import { FieldProblems } from "./FieldProblems.js";
 import { MarkerBox } from "./markers.js";
 import { ProblemNotice } from "../components/Problem.js";
+import { keepLineOver } from "./keepLine.js";
 import { useChoice } from "./useChoice.js";
 import type { Choice } from "./session.js";
 import { errorText } from "../api.js";
@@ -401,6 +402,9 @@ export function ConflictBox({ path, field }: { path: string; field: FieldDef }) 
   const { busy, error, choose } = useChoice(ctx.session);
   const access = useAccess();
   const sides = useMemo(() => (conflict ? sidesOf(conflict) : null), [conflict]);
+  const box = useRef<HTMLDivElement>(null);
+  const beside = conflict?.stays === true;
+  useEffect(() => (beside && box.current !== null ? keepLineOver(box.current) : undefined), [beside]);
   if (!conflict) return null;
   const same = canonical(conflict.mine) === canonical(conflict.theirs ?? null);
   const { mine, theirs } = sides?.contested ?? { mine: conflict.mine, theirs: conflict.theirs ?? null };
@@ -418,7 +422,7 @@ export function ConflictBox({ path, field }: { path: string; field: FieldDef }) 
   const keep = conflict.gone || readOnly ? null : button("mine", t("conflict.keepMine"));
   const take = !mayWrite && !conflict.gone ? null : button("theirs", conflict.gone ? t("conflict.dismiss") : t("conflict.takeTheirs"));
   return (
-    <div className="conflict" role="alert" data-testid="field-conflict">
+    <div ref={box} className="conflict" role="alert" data-testid="field-conflict" data-beside={beside ? "" : undefined}>
       <p className="conflict-q">
         <strong className="conflict-title">{conflict.elsewhere ? t("conflict.elsewhere") : conflict.by ? t("conflict.changedBy", { name: actorName(conflict.by, { t }) }) : t("conflict.changed")}</strong>{" "}
         {same || conflict.gone || readOnly ? null : t(part ? "conflict.pickPart" : "conflict.pick")}

@@ -1,5 +1,5 @@
 // A changeset that closes under a writer: what isn't saved goes on in the shared draft, in the same form.
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dropText, readText } from "../src/model/keptText.js";
 import { accessOf, axeViolations, fakeHost, problem, renderAt, type Json } from "./harness.js";
@@ -27,8 +27,11 @@ const manifest = {
 
 type Fields = { [key: string]: Json };
 
+/** Another look at the changeset, as when the person comes back to the tab. */
+const looks = () => act(() => void document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+
 /** A host where the entry is in a changeset, which `close` finishes and `takeOut` takes it out of. */
-function site({ created = false } = {}) {
+function site({ created = false, named = false } = {}) {
   const start: Fields = { heading: "Hello", summary: "Old summary" };
   const state = {
     shared: { fields: { ...start } as Fields, revision: 2, status: "published" },
@@ -56,7 +59,7 @@ function site({ created = false } = {}) {
     const path = url.pathname;
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: ["access.mine", "entries.get", "entries.update", "drafts.lease", "drafts.checkpoint", "changesets.get", "changesets.list", "schema.get", "sites.list"] }) };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
-    if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: { id: CS, kind: "manual", state: state.changeset, title: "Spring campaign", description: null, entries: [], approvals: [], owner: null, publishAt: null } };
+    if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: { id: CS, kind: "manual", state: state.changeset, title: "Spring campaign", description: null, entries: named ? [{ id: ID, type: "note", title: "Hello", parts: [{ locale: "en", action: "publish", revision: 5 }] }] : [], approvals: [], owner: null, publishAt: null } };
     if (path === `${BASE}/entries/${ID}/events`) return { status: 200, body: { items: state.out ? [{ id: "x", type: "changeset.entryRemoved", changeset: CS, actor: null, at: "2026-11-29T09:01:00Z", payload: { entry: ID, parts: [null, "en"], from: null } }] : [], next: null } };
     if (path === `${BASE}/entries/${ID}/checkpoints`) return { status: 201, body: { entry: ID, versions: [] } };
     if (path === `${BASE}/entries/${ID}/leases`) {
@@ -145,6 +148,37 @@ describe("a changeset that closes while someone writes in it", () => {
     // What is typed next goes there too.
     fireEvent.change(summary, { target: { value: "My last words, and more" } });
     await waitFor(() => expect(inSaved(s.state).at(-1)).toEqual({ summary: "My last words, and more" }), { timeout: 10_000 });
+  });
+
+  it("moves the form to the shared draft by itself when nothing is unsaved, and says that the entry is live", async () => {
+    const s = site({ named: true });
+    const summary = await open(s);
+    s.close("publishing");
+    looks();
+    await waitFor(() => expect(s.fake.calls.filter((c) => c.path.includes(`/changesets/${CS}`)).length).toBeGreaterThan(1));
+    s.close("published");
+    const note = await screen.findByTestId("editor-carried", {}, { timeout: 10_000 });
+    expect(note.textContent).toContain("“Hello” is live");
+    expect(note.textContent).toContain("What you write next is saved as a draft");
+    expect(note.dataset["tone"]).toBe("good");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByTestId("working-closed")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("working-in").dataset["layer"]).toBe("shared"));
+    expect(summary.isConnected).toBe(true);
+    expect(s.state.writes).toEqual([]);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.change(summary, { target: { value: "The next words" } });
+    await waitFor(() => expect(inSaved(s.state)).toEqual([{ summary: "The next words" }]), { timeout: 10_000 });
+  });
+
+  it("keeps the notice of its own for one that was closed without being published", async () => {
+    const s = site({ named: true });
+    await open(s);
+    s.close("abandoned");
+    looks();
+    const closed = await screen.findByTestId("working-closed", {}, { timeout: 10_000 });
+    expect(closed.textContent).toContain("is abandoned and no longer takes edits");
+    expect(screen.queryByTestId("editor-carried")).toBeNull();
   });
 
   it("goes on there when the entry is taken out, without putting it back in the changeset", async () => {

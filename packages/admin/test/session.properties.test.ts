@@ -766,7 +766,7 @@ type OpenInTest = { path: string; mine: Set<string>; before: Map<string, JsonVal
 /** How often the property's runs undid something, so the property can't pass by never getting there. */
 const undone = { mine: 0, besideOthers: 0 };
 
-async function run(commands: readonly Command[], limits?: EditBuffer["limits"]): Promise<void> {
+async function run(commands: readonly Command[], limits?: EditBuffer["limits"], stays = false): Promise<void> {
   const host = new Host();
   const ref: { current: EditorSession | null } = { current: null };
   const { api, queue } = fakeApi(host, ref);
@@ -779,6 +779,8 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
   });
   ref.current = session;
   if (limits) session.buffer.limits = limits;
+  // The person is in the field a conflict comes in (`stays`).
+  if (stays) session.buffer.writingAt = () => true;
   // What reads a path shows what it last read, and reads again only when told (`useFormValueAt`): every path the draft
   // ever had, and some it hasn't yet, must show the value it has now after every command.
   const shownBy = new Map<string, string>();
@@ -1484,6 +1486,17 @@ describe("saving under concurrent edits (property)", () => {
     async () => {
       await fc.assert(
         fc.asyncProperty(fc.array(command, { minLength: 1, maxLength: 40 }), fc.integer({ min: 1, max: 3 }), fc.integer({ min: 1, max: 3 }), (commands, ops, values) => run(commands, { ops, values })),
+        { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) },
+      );
+    },
+    Math.max(120_000, iterations * 5),
+  );
+
+  it(
+    "holds as much when the text stays in the field that a conflict comes in",
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(fc.array(command, { minLength: 1, maxLength: 40 }), (commands) => run(commands, undefined, true)),
         { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) },
       );
     },
