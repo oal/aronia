@@ -328,6 +328,7 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
             }
             await DraftDiscards.PurgeCreatedAsync(ctx, entryId, changeset.Id, ct).ConfigureAwait(false);
             await DraftProjection.SyncDroppedAsync(ctx, loaded, ct).ConfigureAwait(false);
+            await DiscardPendingBaseAsync(ctx, changeset, entryId, ct).ConfigureAwait(false);
             ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id, new ChangesetEntryPayload(entryId, [null], null), AroniaJson.Context.ChangesetEntryPayload);
             return await ViewAsync(ctx, changeset, ct).ConfigureAwait(false);
         }
@@ -342,11 +343,21 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
             // Its structural changes go too (a move, an unpublish): the entry where the changeset has it (ADR 0033).
             await EntryLimits.RequireAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false);
             await ctx.Content.DeleteChangesAsync(changeset.Id, entryId, null, ct).ConfigureAwait(false);
+            await DiscardPendingBaseAsync(ctx, changeset, entryId, ct).ConfigureAwait(false);
         }
         await DraftProjection.RefreshAsync(ctx, entryId, ct).ConfigureAwait(false);
         ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id,
             new ChangesetEntryPayload(entryId, [.. parts.Select(p => p.IsInvariant ? null : p.Locale)], null), AroniaJson.Context.ChangesetEntryPayload);
         return await ViewAsync(ctx, changeset, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>What sync wrote of an entry goes when the whole entry leaves its changeset.</summary>
+    private static async ValueTask DiscardPendingBaseAsync(OperationContext ctx, ChangesetRow changeset, Guid entryId, CancellationToken ct)
+    {
+        if (changeset.Kind == ChangesetKinds.Sync)
+        {
+            await Aronia.Sync.SyncApplier.DiscardPendingAsync(ctx, changeset.Id, ct, entryId).ConfigureAwait(false);
+        }
     }
 
     /// <summary>The changeset as the removal left it, all of it read again: not for a sync, which removes many entries as steps and reads none of the views.</summary>

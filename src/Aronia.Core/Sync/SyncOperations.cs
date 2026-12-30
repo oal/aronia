@@ -1495,14 +1495,22 @@ internal static class SyncApplier
     }
 
     /// <summary>
-    /// Forgets the pending bases of a sync changeset that was abandoned, since nothing of it will publish and its stored
-    /// written items may hold personal data.
+    /// Forgets the pending bases of a sync changeset that was abandoned, or of <paramref name="entry"/> taken out of it,
+    /// since nothing of it will publish and its stored written items may hold personal data.
     /// </summary>
-    public static async ValueTask DiscardPendingAsync(OperationContext ctx, Guid changesetId, CancellationToken ct)
+    public static async ValueTask DiscardPendingAsync(OperationContext ctx, Guid changesetId, CancellationToken ct, Guid? entry = null)
     {
         foreach (var source in await ctx.Platform.ListSyncSourcesAsync(ct).ConfigureAwait(false))
         {
-            if (source.PendingChangeset == changesetId)
+            if (source.PendingChangeset != changesetId)
+            {
+                continue;
+            }
+            if (entry is { } id)
+            {
+                await ctx.Platform.DeleteSyncPendingBasesAsync(source.Name, [id], ct).ConfigureAwait(false);
+            }
+            else
             {
                 await ctx.Platform.DeleteSyncPendingBasesAsync(source.Name, ct).ConfigureAwait(false);
             }

@@ -3007,6 +3007,43 @@ public sealed class SyncModelChangeTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Taking_an_entry_out_of_a_sync_changeset_removes_its_pending_base_and_a_later_edit_comes_again(bool push, bool created)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs, review: created);
+        JsonObject Author(string name) => new() { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = name, ["email"] = "kari@example.com" } };
+        var author = await Entries.CreateAndPublishAsync(pair.Source, Author("Kari"));
+        var other = await Entries.CreateAndPublishAsync(pair.Source, Author("Ola"));
+        async Task RenameAsync(string id, string name)
+        {
+            (await pair.Source.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["name"] = name } })).Expect(HttpStatusCode.OK);
+            (await pair.Source.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+            await WaitForChangeAsync(pair.Source, id, i => Text(i.Invariant, "name") == name, pair.Target);
+        }
+        await WaitForChangeAsync(pair.Source, other, i => Text(i.Invariant, "name") == "Ola", pair.Target);
+        if (!created)
+        {
+            await pair.EnableReviewAsync();
+            await RenameAsync(author, "Kari two");
+            await RenameAsync(other, "Ola two");
+        }
+        var waiting = await pair.WaitingChangesetAsync();
+        Assert.Equal(2, await Database.ScalarAsync(pair.Target, "SELECT count(*) FROM aronia.sync_pending_bases"));
+
+        await pair.Target.ExecuteConfirmedAsync(new RemoveChangesetEntry { Changeset = waiting, Entry = new(Guid.Parse(author)) });
+
+        Assert.Equal(other, await Database.ScalarTextAsync(pair.Target, "SELECT CAST(entry_id AS text) FROM aronia.sync_pending_bases"));
+        await pair.PublishChangesetAsync(waiting);
+        await RenameAsync(author, "Kari three");
+        var next = await pair.WaitingChangesetAsync();
+        await pair.PublishChangesetAsync(next);
+        Assert.Contains("Kari three", await Database.ScalarTextAsync(pair.Target, "SELECT CAST(doc AS text) FROM aronia.published_documents WHERE entry_id = $1", Guid.Parse(author)), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_pending_base_does_not_store_blob_metadata_or_access(bool push)
