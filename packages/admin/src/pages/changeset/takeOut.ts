@@ -11,8 +11,8 @@ import { notAsItIs, sameReaders, widerReaders, type EditsGo, type NotAsItIs, typ
 import { readMarkers } from "../../editor/session.js";
 import { CallKeys, fewAtATime, lapseOf, mayPass, type Lapse } from "../../editor/publish/sharedMove.js";
 
-type View = AuthoringResult<"changesets.get">;
-type Held = View["entries"][number];
+export type View = AuthoringResult<"changesets.get">;
+export type Held = View["entries"][number];
 
 export type TakeOutStep = "unschedule" | "remove" | "schedule";
 
@@ -78,7 +78,7 @@ export const isOffSchedule = (view: View): boolean => WRITABLE.includes(view.sta
 export const holds = (view: View, entry: string): boolean => view.entries.some((e) => e.id === entry);
 
 /** What an entry is in the changeset: the parts at their revisions, and its structural changes. */
-const printOf = (e: Held): string => JSON.stringify([e.id, e.parts.map((p) => `${p.locale ?? "-"}@${p.revision}`).sort(), e.changes.map((c) => `${c.kind}:${c.locale ?? "-"}`).sort()]);
+export const printOf = (e: Held): string => JSON.stringify([e.id, e.parts.map((p) => `${p.locale ?? "-"}@${p.revision}`).sort(), e.changes.map((c) => `${c.kind}:${c.locale ?? "-"}`).sort()]);
 
 const restOf = (view: View, entry: string): string =>
   view.entries
@@ -88,6 +88,50 @@ const restOf = (view: View, entry: string): string =>
     .join("|");
 
 const NOTHING: NotAsItIs = { leftOut: [], fields: [] };
+
+/** The entries whose drafts in the changeset refer to one, or with `out` those it refers to. */
+export async function referring(api: AuthoringClient, changeset: string, entry: string, direction: "in" | "out" = "in"): Promise<Set<string>> {
+  const found = new Set<string>();
+  let cursor: string | null = null;
+  do {
+    const page: AuthoringResult<"entries.whereUsed"> = await api.call("entries.whereUsed", { entry, changeset, limit: 200, ...(direction === "out" ? { direction } : {}), ...(cursor !== null ? { cursor } : {}) });
+    for (const item of page.items) found.add(direction === "out" ? item.to.id : item.from.id);
+    cursor = page.next ?? null;
+  } while (cursor !== null);
+  return found;
+}
+
+/** The parent, in the changeset, of each page it creates or moves. */
+export async function parentsIn(api: AuthoringClient, changeset: string, entries: readonly Held[]): Promise<Map<string, string | null>> {
+  const placed = entries.filter((e) => e.created || e.changes.some((c) => c.kind === "move"));
+  const parents = await fewAtATime(placed, async (e) => (await api.call("entries.get", { entry: e.id, changeset })).sys.parent ?? null);
+  return new Map(placed.map((e, i) => [e.id, parents[i]!]));
+}
+
+/** A published entry's structural changes, and the fields that the shared draft changes too. */
+export async function notKept(api: AuthoringClient, entry: Held): Promise<NotAsItIs & { undecided: string[] }> {
+  // Only what is published has an end time, so no draft holds one.
+  const ends = entry.changes.some((c) => c.kind === "publishUntil") ? ["publishUntil"] : [];
+  if (entry.created) return { ...NOTHING, leftOut: ends, undecided: [] };
+  const { items } = await api.call("drafts.list", { entry: entry.id });
+  const fields: string[] = [];
+  const undecided: string[] = [];
+  for (const part of entry.parts) {
+    const shared = items.find((d) => d.changeset === null && d.locale === part.locale);
+    const both = part.changedFields.filter((f) => shared?.changedFields.includes(f));
+    fields.push(...both);
+    if (shared === undefined || both.length === 0) continue;
+    const waiting = new Set(readMarkers(part.conflicts).map((m) => m.field));
+    if (shared.conflicts > 0) {
+      const read = await api.call("entries.get", { entry: entry.id, ...(part.locale !== null ? { locale: part.locale } : {}) });
+      for (const { field } of readMarkers(read.sys.conflicts)) waiting.add(field);
+    }
+    undecided.push(...both.filter((f) => waiting.has(f)));
+  }
+  const kinds = [...new Set(entry.changes.map((c) => c.kind))].filter((kind) => kind !== "create" && kind !== "publishUntil");
+  const live = kinds.length > 0 && (await api.call("entries.get", { entry: entry.id })).sys.status !== "unpublished";
+  return { leftOut: [...(live ? kinds : []), ...ends], fields: [...new Set(fields)], undecided: [...new Set(undecided)] };
+}
 
 export class TakeOut {
   readonly #api: AuthoringClient;
@@ -137,7 +181,7 @@ export class TakeOut {
       const children = await this.#children(view);
       if (children.length > 0) return { kind: "blocked", why: "children", view, entries: children };
     }
-    const [needs, { undecided, ...notAsItIs }] = await Promise.all([this.#needs(view), this.#notKept(entry)]);
+    const [needs, { undecided, ...notAsItIs }] = await Promise.all([this.#needs(view), notKept(this.#api, entry)]);
     this.#at = view.publishAt;
     this.#version = view.version;
     this.#print = printOf(entry);
@@ -277,7 +321,7 @@ export class TakeOut {
 
   /** The changeset's other entries whose drafts in it refer to the entry. */
   async #usedBy(view: View): Promise<Named[]> {
-    const found = await this.#referring(this.#entry);
+    const found = await referring(this.#api, this.#changeset, this.#entry);
     return view.entries.filter((e) => e.id !== this.#entry && found.has(e.id)).map(({ id, title }) => ({ id, title }));
   }
 
@@ -286,52 +330,14 @@ export class TakeOut {
     const created = view.entries.filter((e) => e.id !== this.#entry && e.created);
     if (created.length === 0) return [];
     const parent = (await this.#api.call("entries.get", { entry: this.#entry, changeset: this.#changeset })).sys.parent;
-    const needed = await fewAtATime(created, async (e) => e.id === parent || (await this.#referring(e.id)).has(this.#entry));
+    const needed = await fewAtATime(created, async (e) => e.id === parent || (await referring(this.#api, this.#changeset, e.id)).has(this.#entry));
     return created.filter((_, i) => needed[i]).map(({ id, title }) => ({ id, title }));
-  }
-
-  /** A published entry's structural changes, and the fields that the shared draft changes too. */
-  async #notKept(entry: Held): Promise<NotAsItIs & { undecided: string[] }> {
-    // Only what is published has an end time, so no draft holds one.
-    const ends = entry.changes.some((c) => c.kind === "publishUntil") ? ["publishUntil"] : [];
-    if (entry.created) return { ...NOTHING, leftOut: ends, undecided: [] };
-    const { items } = await this.#api.call("drafts.list", { entry: this.#entry });
-    const fields: string[] = [];
-    const undecided: string[] = [];
-    for (const part of entry.parts) {
-      const shared = items.find((d) => d.changeset === null && d.locale === part.locale);
-      const both = part.changedFields.filter((f) => shared?.changedFields.includes(f));
-      fields.push(...both);
-      if (shared === undefined || both.length === 0) continue;
-      const waiting = new Set(readMarkers(part.conflicts).map((m) => m.field));
-      if (shared.conflicts > 0) {
-        const read = await this.#api.call("entries.get", { entry: this.#entry, ...(part.locale !== null ? { locale: part.locale } : {}) });
-        for (const { field } of readMarkers(read.sys.conflicts)) waiting.add(field);
-      }
-      undecided.push(...both.filter((f) => waiting.has(f)));
-    }
-    const kinds = [...new Set(entry.changes.map((c) => c.kind))].filter((kind) => kind !== "create" && kind !== "publishUntil");
-    const live = kinds.length > 0 && (await this.#api.call("entries.get", { entry: this.#entry })).sys.status !== "unpublished";
-    return { leftOut: [...(live ? kinds : []), ...ends], fields: [...new Set(fields)], undecided: [...new Set(undecided)] };
-  }
-
-  /** The entries whose drafts in the changeset refer to one. */
-  async #referring(entry: string): Promise<Set<string>> {
-    const found = new Set<string>();
-    let cursor: string | null = null;
-    do {
-      const page: AuthoringResult<"entries.whereUsed"> = await this.#api.call("entries.whereUsed", { entry, changeset: this.#changeset, limit: 200, ...(cursor !== null ? { cursor } : {}) });
-      for (const item of page.items) found.add(item.from.id);
-      cursor = page.next ?? null;
-    } while (cursor !== null);
-    return found;
   }
 
   /** The pages the changeset creates or moves under the entry. */
   async #children(view: View): Promise<Named[]> {
-    const placed = view.entries.filter((e) => e.id !== this.#entry && (e.created || e.changes.some((c) => c.kind === "move")));
-    const under = await fewAtATime(placed, async (e) => (await this.#api.call("entries.get", { entry: e.id, changeset: this.#changeset })).sys.parent === this.#entry);
-    return placed.filter((_, i) => under[i]).map(({ id, title }) => ({ id, title }));
+    const parents = await parentsIn(this.#api, this.#changeset, view.entries.filter((e) => e.id !== this.#entry));
+    return view.entries.filter((e) => parents.get(e.id) === this.#entry).map(({ id, title }) => ({ id, title }));
   }
 
   async #write<R>(operation: string, input: unknown, token: string | null, send: (options: AuthoringCallOptions) => Promise<R>): Promise<R> {

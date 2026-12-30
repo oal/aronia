@@ -1,7 +1,7 @@
 // The entry's history (docs/spec/13-admin.md#saving): its versions and saved drafts (entries.versions, a row for what was
 // saved or published together, with who, why and what it changed), and what happened to it (entries.events). A version pressed goes on the stage (versions/EarlierVersion.tsx), and
 // under it stands what differs from the draft, each field with Bring back.
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo, useRef } from "react";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
@@ -16,7 +16,7 @@ import { useI18n, type I18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
 import { humanizeKey } from "../model/diff.js";
 import type { FormModel } from "../model/form.js";
-import { actorName } from "../model/review.js";
+import { actorName, changesetTitle } from "../model/review.js";
 import type { EditorSession, EditorTarget } from "./session.js";
 import { VersionMark } from "./versions/EarlierVersion.js";
 import { versionKind } from "./versions/kind.js";
@@ -49,6 +49,37 @@ const EVENTS: { readonly [type: string]: PlainKey } = {
 function actorText(actor: { id: string; name: string | null; client: string | null; kind: string }, t: I18n["t"], adminClient: string | null): string {
   const who = actorName(actor, { t });
   return actor.kind === "user" && throughAgent(actor, adminClient) ? t("people.throughAgent", { who }) : who;
+}
+
+/** The core's note on the version it saves as an entry's edits move into a changeset or out of one, which names it by its id. */
+const MOVE_NOTE = /^Moved (into|out of) the changeset ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+
+export function moveNote(note: string): { into: boolean; changeset: string } | null {
+  const found = MOVE_NOTE.exec(note);
+  return found ? { into: found[1]!.toLowerCase() === "into", changeset: found[2]! } : null;
+}
+
+/** A changeset by its title, as a link; "a changeset" while that is read, and where the person can't read it. */
+function ChangesetName({ id }: { id: string }) {
+  const i18n = useI18n();
+  const { api } = useApp();
+  const { data } = useQuery({ queryKey: ["changeset", id, "get"], queryFn: () => api.call("changesets.get", { changeset: id }), staleTime: 60_000, retry: false });
+  return data === undefined ? (
+    i18n.t("history.aChangeset")
+  ) : (
+    <Link to="/changesets/$id" params={{ id }} className="text-link" data-testid="history-changeset">
+      {changesetTitle(data, i18n)}
+    </Link>
+  );
+}
+
+/** The changeset a version belongs to, or its edits moved into or out of then. */
+function InChangeset({ version }: { version: { changeset?: string | null; note?: string | null } }) {
+  const { rich } = useI18n();
+  const moved = version.note ? moveNote(version.note) : null;
+  const id = moved?.changeset ?? version.changeset ?? null;
+  if (id === null) return null;
+  return <p className="history-changeset">{rich(moved === null ? "history.in" : moved.into ? "history.movedInto" : "history.movedOutOf", { changeset: <ChangesetName id={id} /> })}</p>;
 }
 
 /** The drawer's History tab: the entry's versions and what happened to it. */
@@ -132,15 +163,11 @@ export function HistoryPanel({
                         {versionKind(v, i18n)}, {actorText(v.actor, t, adminClient)}
                       </span>
                       {changed === null ? null : <span className="history-item-meta">{changed}</span>}
-                      {v.note ? <span className="history-note">“{v.note}”</span> : null}
+                      {v.note && moveNote(v.note) === null ? <span className="history-note">“{v.note}”</span> : null}
                     </span>
                     {isLive(v) ? <Badge tone="accent">{t("history.live")}</Badge> : null}
                   </button>
-                  {v.changeset ? (
-                    <Link to="/changesets/$id" params={{ id: v.changeset }} className="text-link history-changeset">
-                      {t("history.inChangeset")}
-                    </Link>
-                  ) : null}
+                  <InChangeset version={v} />
                   {shown ? <Differs earlier={earlier} /> : null}
                 </li>
               );
@@ -234,7 +261,7 @@ function EventList({ target, entryType, model, revision }: { target: EditorTarge
 
 function EventRow({ event, entryType, model }: { event: Event; entryType: string; model: FormModel }) {
   const i18n = useI18n();
-  const { t } = i18n;
+  const { t, rich } = i18n;
   const adminClient = useAdminClient();
   const key = EVENTS[event.type];
   const locale = typeof event.payload["locale"] === "string" ? event.payload["locale"] : null;
@@ -252,9 +279,7 @@ function EventRow({ event, entryType, model }: { event: Event; entryType: string
           {event.changeset ? (
             <>
               {" · "}
-              <Link to="/changesets/$id" params={{ id: event.changeset }} className="text-link">
-                {t("history.inChangeset")}
-              </Link>
+              {rich("history.in", { changeset: <ChangesetName id={event.changeset} /> })}
             </>
           ) : null}
         </p>

@@ -397,17 +397,16 @@ describe("waiting for approval", () => {
   it("doesn't take an agent that asked with the person's name for the person", async () => {
     await open(host({ through: "Claude" }).fake, `?changeset=${CHANGESET}&mode=edit`);
     expect((await screen.findByTestId("approval-note")).textContent).toContain("Ola Nordmann (Claude) asked for approval");
-    expect(screen.queryByTestId("editor-request")).toBeNull();
   });
 
   it("says who asked and since when, with the way to it, when the person comes back", async () => {
     await open(host().fake, `?changeset=${CHANGESET}&mode=edit`);
     const note = await screen.findByTestId("approval-note");
-    expect(note.textContent).toContain("You asked for approval");
+    expect(note.textContent).toContain("Sent for approval");
     expect(note.textContent).toContain("You can go on editing.");
     expect(note.querySelector("time")!.getAttribute("datetime")).toBe("2026-12-01T09:00:00Z");
-    expect(screen.getByTestId("editor-request").getAttribute("href")).toContain(`/changesets/${CHANGESET}`);
-    expect(within(note).queryByRole("link")).toBeNull();
+    expect(within(note).getByRole("link", { name: "See what was sent" }).getAttribute("href")).toContain(`/changesets/${CHANGESET}`);
+    expect(screen.getByTestId("bar").textContent).toContain("Waiting for approval");
     expect(screen.getByTestId("working-in").textContent).toContain("With an editor:");
     expect(await axeViolations()).toEqual([]);
   });
@@ -417,7 +416,6 @@ describe("waiting for approval", () => {
     const note = await screen.findByTestId("approval-note");
     expect(note.textContent).toContain("Kari Nordmann asked for approval");
     expect(within(note).getByRole("link").getAttribute("href")).toContain(`/changesets/${CHANGESET}`);
-    expect(screen.queryByTestId("editor-request")).toBeNull();
   });
 
   it("says that a change drops the approval, and that it waits again once one is saved", async () => {

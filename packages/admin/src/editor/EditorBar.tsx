@@ -137,10 +137,8 @@ export type MainAction =
   | { kind: "fix"; count: number }
   /** What is typed didn't arrive, and the bar has no other room for the button that sends it again. */
   | { kind: "retry" }
-  /** `says`: what waits elsewhere, where nothing here is new. */
-  | { kind: "nothing"; says?: PlainKey }
-  /** Someone else has it now, for approval: the way to what was asked. */
-  | { kind: "request"; changeset: string };
+  /** `says`: what waits for approval, has it or is scheduled, here or elsewhere. */
+  | { kind: "nothing"; says?: PlainKey };
 
 /** What a phone's bar has no buttons for, in its "…" menu: the modes, and lists of their own (the language, how the page is shown). */
 export interface CompactMenu {
@@ -210,13 +208,6 @@ export function EntryActions({
             {t(main.says ?? "bar.nothing.short")}
           </span>
         </span>
-      ) : main.kind === "request" ? (
-        <Link to="/changesets/$id" params={{ id: main.changeset }} className="button button-secondary" data-testid="editor-request">
-          <span className="bar-long">{t("approval.seeRequest")}</span>
-          <span className="bar-short" aria-hidden="true">
-            {t("approval.seeRequest.short")}
-          </span>
-        </Link>
       ) : main.kind === "retry" ? (
         <Button variant="primary" onPress={onMain} data-testid="save-retry">
           {t("editor.save.retry")}

@@ -178,18 +178,18 @@ read can only go back to the shared draft.
 
 **A changeset that someone else closes never moves a person who works in it, and a finished one is never taken up on load.**
 
-- When one stops taking edits, an alert over the bar names it and its state, with **Back to the shared draft**.
-- **Asking for approval of the changeset one works in, scheduling it or publishing it** goes back to the shared draft, and a line says so with a link to
-  the changeset. For an entry that was never on the site, its changeset is shown.
+- An alert over the bar names one that stops taking edits, and its state, with **Back to the shared draft**.
+- **Scheduling or publishing the changeset one works in** goes back to the shared draft, and a line says so with a link to it.
+- **Asking for approval keeps the person on the entry**, in the changeset, which says that it waits ([Notes](#notes)). **Take it back** moves
+  its edits to the shared draft again, with the media only it uses and what else the person ticks. What changed meanwhile is shown first. An empty changeset is abandoned.
 - **An entry never joins a changeset that was sent** (waiting, approved, scheduled or sent back) by being opened or typed in. The changeset is read
   before the first write: once it is sent, the text goes to the shared draft ([Saving](#saving)), and while it can't be read, nothing is written.
-  Adding an entry takes a choice: the switch, or **Add to changeset**.
-- **New content goes to the shared draft too**, unless its parent or original is only in the changeset. The dialog says so.
+  Adding one takes a choice: the switch, or **Add to changeset**.
+- **New content goes there too**, unless its parent or original is only in the changeset. The dialog says so.
 - **A never published entry opens, and is written, only in the layer that has it.** When it moves to another, the open form follows with
   what is typed, and says so.
 - **In the shared draft, an entry says that changes of its wait or go live later**, or when it is taken down.
-- When the admin starts in a changeset, or follows an address into one, it reads the changeset first. From a finished
-  one the tab goes to the shared draft, and a line says so once.
+- The admin reads a changeset before it starts in one or follows an address into it. From a finished one the tab goes to the shared draft, and a line says so once.
 
 **An entry that exists only as a shared draft** is marked **Shared draft only** in a changeset's view, with **Add to changeset**. A picker adds
 it first, so that the reference publishes too.
@@ -255,17 +255,16 @@ The main action is the next thing to do, one at a time:
 
 1. **2 to decide**, when two texts wait for a choice. It goes to the first ([Saving](#saving)).
 2. **3 things to fix**, for an edit that was refused or a problem the last check found. It goes to the first.
-3. **See your request**, in a changeset the person asked approval for, unless they can publish it now. While it waits, they can when they may publish without an approval.
-4. **Publish…**, or **Ask for approval…** where the core says that it is needed.
-5. **Nothing to publish**, or that its changes wait or are scheduled, as text.
+3. **Publish…**, or **Ask for approval…** where the core says that it is needed.
+4. **Nothing to publish**, or that it waits for approval, has it or is scheduled, as text.
 
-Where the bar has no room for another button, a save that failed makes it **Try again**, until a save has arrived. Pressing it gives the text its caret back. A person who may neither publish nor ask has only the first three.
+Where the bar has no room for another button, a failed save makes it **Try again** until one arrives. Pressing it gives the text its caret back. A person who may neither publish nor ask has only the first two.
 
 ### Notes
 
 A strip over the bar says what the person must know now, whatever has the stage: who else is editing, with **Take over**, and
-changes that aren't saved. In a changeset that waits for approval, or has it, it says who asked or approved and when, leads to the review unless the main action does, and says what
-editing does: the request goes on waiting, but an approval has to be given again. What is always so of the entry stands at the top of the form: that it can only be read and why, or that its
+changes that aren't saved. In a changeset that waits for approval, or has it, it says who asked or approved and when, with their message, who decides, and what
+editing does: the request goes on waiting, but an approval has to be given again. It leads to the review, and to taking one's own request back. What is always so of the entry stands at the top of the form: that it can only be read and why, or that its
 site has no preview.
 
 ### Write mode
@@ -354,8 +353,9 @@ An attribute that a node was stored without is left out again while it holds its
 - **Components** stand at the document's top level, each with its type's own form. A shared one shows its entry and opens it. A key stays
   with its component when it moves, and a copy gets a new one.
 - **The limits on nodes and nesting are the core's**, and a refusal shows on the field with the text kept.
-- **Pasted text that reads as Markdown** becomes formatted text, directives as components. Pasted HTML is reduced to what the field allows. Bold, italic,
-  underline and strike are read from a word processor's styles.
+- **Pasted Markdown** becomes formatted text, directives as components. Pasted HTML is reduced to what the field allows, with a word processor's bold,
+  italic, underline and strike.
+- **A picture pasted or dropped** isn't taken. The field says so, and leads to the entry's picture field or inserts a component that has one.
 - **A change from outside** (a colleague's save, a restore, Take theirs) changes only what differs, so the caret keeps its place. It isn't an
   undo step, and what was typed before it can't be undone after it.
 - **Nothing it draws has a `style` attribute**, which the CSP blocks.
@@ -437,13 +437,14 @@ field under the draft in a changeset (a conflict marker).
 **History** (`entries.versions` with `together`, `entries.events`) has one row for each save or publish of the entry: who made it, when, and which fields it changed. A writer sees one article with one
 history, so a language's text and the shared fields are never two rows.
 
-- **A version picked shows on the stage**, with what differs from the draft marked. Only some versions have a page: what is published now, and both sides
-  of a published changeset. The others show the differences as text, and say why.
+- **A version picked shows on the stage**, with what differs from the draft marked. Only what is published now and both sides
+  of a published changeset have a page. The others show the differences as text, and say why.
 - **Bring back** takes all of it or one field into the current layer (`entries.restoreVersion`), the language's text and the shared fields in one write. Where one of them isn't known as it was then, the stage says so and shows and brings back the other alone. It asks which of them when both differ, or when the
   shared fields change other languages too, which it says. **Undo** takes that back while keeping what anyone changed in those fields since.
 - **What the marks show is the restore's own dry run.** If someone saved meanwhile, nothing is written and the new differences show.
-- **In a changeset** the history is asked for the entry alone, and with the changeset only when the entry exists nowhere else. Otherwise the
-  changeset's filter would hide the shared versions.
+- **In a changeset** the history is asked for the entry alone, and with the changeset only when the entry exists nowhere else, since
+  its filter hides the shared versions.
+- **A changeset is named by its title**, linked for those who may read it.
 
 People who act through the admin are named as themselves. Any other client is "through an agent".
 
@@ -465,10 +466,10 @@ problems show on their fields as they come back.
 ### Publishing
 
 - **From the shared draft**, Publish… opens a dialog about the entry it was opened from, which is ticked. The person's other unpublished edits and then
-  others', with their names, are listed under it, unticked. The list has the site's own edits and those of entries that belong to no site. An entry whose shared draft holds nothing, since it
-  moved into a changeset, is left out. One dry run of `entries.publish` for everything ticked says what each
-  entry would publish or its problems, each linked to its field.
-- **A ticked entry with a problem stops the publish** until the person unticks it. The dialog never leaves one out by itself, and the
+  others', with their names, are listed under it, unticked. The list has the site's own edits and those of entries that belong to no site, but no entry
+  whose shared draft moved into a changeset. One dry run of `entries.publish` for everything ticked says what each
+  would publish or its problems, each linked to its field.
+- **A ticked entry with a problem stops the publish** until the person unticks it. The
   other rows say nothing meanwhile, since a refused dry run doesn't tell.
 - **What is ticked goes live together or not at all** ([06](06-api.md#publishing-entries-together)).
 - **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says it solves this, else the row says why not.
@@ -477,21 +478,20 @@ problems show on their fields as they come back.
   Any other entry it refers to is named, for the person to tick, or with what to do.
 - **What will be missing on the site is said above the buttons**: each reference that won't be live. A changeset's review, its
   publish dialog and Check for problems say the same.
-- **Right before anything goes out**, what is typed is saved, and it stops while something isn't. If an entry was edited, moved or
+- **Right before anything goes out**, what is typed is saved, or it stops. If an entry was edited, moved or
   deleted since the dry run, nothing goes out, and the dialog shows it as it is now.
-- **Schedule…** and **Ask for approval…** are in the same dialog. They move what is ticked into a changeset of its own, then
-  schedule it or ask for its review. Others' edit leases are shown first.
-- **A step that fails keeps what was made.** The dialog says where it stopped and what is in the changeset, and **Try again** goes on from
-  there. A changeset that nothing moved into is abandoned again.
+- **Schedule…** and **Ask for approval…** are in the same dialog. They move what is ticked into a changeset of its own, named after the entry, then
+  schedule it or ask for its review. Others' edit leases are shown first, and so is what would stop it (`entries.validate`), also to those who may not publish.
+- **A step that fails keeps what was made.** The dialog says where it stopped and what is in the changeset, and **Try again** goes on. A changeset that nothing moved into is abandoned.
 - **Where the policy needs approval** for direct publishes, asking for it is the dialog's main action and the bar's button says so.
 - **Afterwards** a message says what went live, or which changeset it waits in. What went live has a link to its page on the site, as the entry's "…" menu has
-  while it is live. After asking for approval the person is back in the shared draft ([Where edits go](#where-edits-go)).
+  while it is live.
 - **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
 - **Publish until** is beside Publish: the end time of the entry or of chosen languages, set or cancelled now or in a
   changeset ([03](03-content-model.md#publish-until)). When the worker is refused at the time, Details shows the problem. The publish dialog, Details and a review say the end times.
   `entries.find` lists refused ones with `publishUntilFailed`.
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for confirmation
-  (`confirmationRequired`) shows what its dry run showed and confirms with its token. The admin never builds a confirmation of its own.
+  (`confirmationRequired`) shows what its dry run showed and confirms with its token.
 
 ### Visibility (M20)
 
@@ -540,12 +540,11 @@ Leases are advisory. Real-time co-editing comes later ([Later](#later)).
   (`sites.list`'s `preview`: `Aronia:Sites:{site}:PreviewUrl`, else the site's origin, a locale's own with a host per locale). It shows
   each write as the site's own stream says that something changed ([07](07-frontend.md#preview)).
 - **Which page:** the entry's published route in the form's locale, else its place in the layer's tree. An entry without a route shows the pages that
-  use it (`entries.whereUsed`).
-- **The token** is renewed before it ends, and the page stays where it is. It isn't renewed while the tab is in the background.
-- **Following.** A page the person goes to in the frame is resolved in the layer the frame shows, and its entry opens, in this
-  layer. The open form is asked first, as for any navigation, and the frame doesn't load the page again. A page that isn't an entry's still shows ([Modes](#modes)).
-- **Real widths.** The page is laid out at Desktop (1280 px), Tablet (768 px) or Phone (390 px) and scaled to fit, saying so. It is never shown at a
-  width the site wasn't designed for. Where the stage is wider than 1280 px, Desktop is the stage's own width.
+  use it (`entries.whereUsed`). Where the address needs fields that are empty (`sys.addressNeeds`), they are filled in there, a date with today at one press.
+- **The token** is renewed before it ends, but not while the tab is in the background. The page stays where it is.
+- **Following.** A page the person goes to in the frame opens its entry in the layer the frame shows, without loading again. The open form is asked first.
+  A page that isn't an entry's still shows ([Modes](#modes)).
+- **Real widths.** The page is laid out at Desktop (1280 px), Tablet (768 px) or Phone (390 px) and scaled to fit, saying so. Where the stage is wider than 1280 px, Desktop is the stage's own width.
 - **Images that aren't published** show, through a grant bound to the token ([07](07-frontend.md#images-in-a-preview)).
 - **Two tabs can show two layers.** Each tab has a preview slot of its own ([07](07-frontend.md#the-admin-preview-pane)), and a duplicated tab takes a new
   one before it loads the site.
@@ -553,8 +552,7 @@ Leases are advisory. Real-time co-editing comes later ([Later](#later)).
   way back to the shared draft.
 - **Trust.** The admin's CSP names every site's preview origin in `frame-src`. The frame is sandboxed and sends no referrer. The admin takes
   messages only from the frame's own window and origin, and the site's overlay only from the admin origin the CMS confirmed.
-- **A front end without the overlay or `editable()` still previews.** An older overlay keeps working: the admin asks for a feature by
-  name before it uses it.
+- **A front end without the overlay or `editable()` still previews.** The admin asks an overlay for a feature by name before it uses it.
 
 ### On the page
 
@@ -767,7 +765,7 @@ publishing uses the same page. The address keeps the entry, the page and the vie
 **The bar** counts every change of the changeset and steps through them (`k` and `j`), pages before files. A review opens with the writer's message in view. The bar has one control for the view: **Page**, **Side by side**, **Text and page** or **Text**.
 `F` flips between before and after where one page shows. The keys do nothing while the person types or a dialog is open.
 
-- **The first view** follows the entry. One that only changed text opens on its text, beside its page where there is room, a new entry opens on its page, and anything else opens side by side. A
+- **The first view** follows the entry. One that only changed text opens on its text, beside its page where there is room, one that isn't on the site opens on its new page alone, and anything else opens side by side. A
   view the person chose stays.
 - **Too narrow for two pages**, one shows at a time. A phone has steps and sides over the bar.
 - An entry that no page shows has its text.

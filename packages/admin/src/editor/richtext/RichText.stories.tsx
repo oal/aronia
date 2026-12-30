@@ -7,6 +7,7 @@ import { ids } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import type { ChosenWords } from "./chosenWords.js";
 import { LinkPicker, type LinkAttrs } from "./LinkPicker.js";
+import { NoPictures } from "./NoPictures.js";
 import { TextToolsSlot } from "./toolsSlot.js";
 
 function Field(props: FieldStatesProps) {
@@ -110,3 +111,20 @@ function InStrip() {
 
 /** The tools in a strip of the parent's, under the form: those of the text that has the focus, and none without one. */
 export const ToolsInAStrip: Story = { args: states, render: () => <InStrip />, parameters: { fakeHost: formHost(twoTexts) } };
+
+const pictureTypes: Json[] = [
+  { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt text" }] },
+  { key: "figure", kind: "component", name: "Figure", label: "Picture with a caption", titleField: "caption", fields: [{ key: "image", kind: "asset", label: "Picture", targets: ["image"] }, { key: "caption", kind: "text", label: "Caption" }] },
+];
+const withPicture: Scratch = { fields: [{ key: "hero", kind: "asset", label: "Lead image", targets: ["image"], nullable: true }, { key: "body", kind: "richText", label: "Text", components: ["figure"] }], values: { hero: null, body }, types: pictureTypes };
+
+/** A picture was pasted into a text, which holds none: where it goes instead. */
+export const PictureNotTaken: Story = {
+  args: states,
+  render: () => (
+    <StoryRouter path="/entries/sample">
+      <ScratchForm scratch={withPicture}>{() => <NoPictures components={["figure"]} onInsert={() => undefined} onClose={() => undefined} />}</ScratchForm>
+    </StoryRouter>
+  ),
+  parameters: { fakeHost: formHost(withPicture) },
+};

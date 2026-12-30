@@ -159,9 +159,10 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const support = usePreviewSupport(page ? supportKey(page.template, page.site ?? "") : null);
   const older = support === "older";
   const roomForSides = !narrow && !older;
-  const viewEntry = row === null || diffPending || retry !== null ? null : (diff ?? { type: row.type, created: row.created, parts: [], changes: [] });
+  const isNew = pages.isNew === true;
+  const viewEntry = row === null || diffPending || retry !== null || pages.isNew === null ? null : (diff ?? { type: row.type, created: row.created, parts: [], changes: [] });
   // A page that is new has nothing to stand beside.
-  const fallbackView: CompareView | null = retry !== null ? "text" : viewEntry === null ? null : viewEntry.created ? "page" : defaultCompareView(viewEntry, model, !narrow, phone);
+  const fallbackView: CompareView | null = retry !== null ? "text" : viewEntry === null ? null : isNew ? "page" : defaultCompareView(viewEntry, model, !narrow, phone);
   const sinceView = onlyChanged && fallbackView === "pages" ? "page" : fallbackView;
   const lastView = useRef<CompareView | null>(null);
   const wanted = search.view ?? sinceView ?? lastView.current;
@@ -279,7 +280,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const beforeRef = row === null || row.created || page === null ? null : published ? (replaced === null ? null : `${selected}@${replaced}`) : selected;
   const [wasTitled] = useQueries({ queries: (beforeRef === null ? [] : [beforeRef]).map((ref) => entryTitleQuery(api, ref)) });
   const current = steps.current?.key ?? null;
-  const changedOutlines = useOutlines({ on: outlined, row, diff, changes, current, titleBefore: wasTitled?.data?.title ?? null });
+  const changedOutlines = useOutlines({ on: outlined, row, isNew, diff, changes, current, titleBefore: wasTitled?.data?.title ?? null });
   // What changed since the review isn't marked on the page as it is on the site, which the reviewer's isn't either.
   const outlines = useMemo(() => (changedOutlines !== null && onlyChanged ? { ...changedOutlines, before: { ...changedOutlines.before, entries: [] } } : changedOutlines), [changedOutlines, onlyChanged]);
   const targets = useMemo(() => changeTargets(row?.id ?? null, steps.current), [row?.id, steps.current]);
@@ -300,7 +301,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const ownRow = page?.key === "own" ? (rows.find((r) => r.id === page.entry) ?? null) : null;
   const noneHere = { title: t("compare.placeholder.none"), text: t("compare.placeholder.noneText") };
   const placeholders = {
-    before: !ownRow?.created ? noneHere : published ? { title: t("compare.placeholder.createdTitle"), text: t("compare.placeholder.createdText") } : { title: t("compare.placeholder.newTitle"), text: t("compare.placeholder.newText") },
+    before: !(ownRow?.created || (ownRow !== null && ownRow === row && isNew)) ? noneHere : published ? { title: t("compare.placeholder.createdTitle"), text: t("compare.placeholder.createdText") } : { title: t("compare.placeholder.newTitle"), text: t("compare.placeholder.newText") },
     after: !ownRow?.down
       ? noneHere
       : published
@@ -403,7 +404,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const moved = pages.own?.previous ? { from: pages.own.previous, to: pages.own.after ?? pages.own.before ?? "/" } : null;
   const againNote = row?.compared?.changedAgain ? t("compare.note.againShort", { who: actorName(row.compared.changedAgain.by, i18n), when: i18n.dateTime(row.compared.changedAgain.at) }) : null;
   const progressWords = t(published ? "compare.looked.progress" : "compare.progress", { done, count: rows.length });
-  const why = [...(actions.why && view.state !== "open" && view.state !== "published" ? [t(actions.why)] : []), ...(actions.canApprove && !mayApprove ? [t("review.cannotApprove")] : [])];
+  const why = [...(actions.why && view.state !== "open" && view.state !== "published" ? [t(actions.why)] : []), ...(view.state === "in_review" && !mayApprove ? [t(offers.workIn ? "review.waitsForEditor.edit" : "review.waitsForEditor")] : [])];
 
   const stepsProps: ChangeStepsProps = { index: position, count: total, before, after, onMove: steps.move, hints };
   const display: DisplayMenuProps = {
@@ -584,7 +585,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
         ) : null}
         {noteFirst || (panelShows && !compact) ? null : sinceNote}
         {row?.compared ? <CompareNotes entry={row.compared} moved={moved} /> : null}
-        {showsPage && row?.created && page?.key === "own" && page.entry === row.id && published === null ? (
+        {showsPage && row !== null && isNew && page?.key === "own" && page.entry === row.id && published === null ? (
           <p className="review-older" data-testid="compare-new-page">
             <Icon name="info" />
             {t("compare.newPage")}

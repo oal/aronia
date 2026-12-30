@@ -6,7 +6,7 @@ import type { ToastMessage } from "../../components/Toast.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { Released } from "../PublishEntry.js";
 
-export function useReleasedToast(): { message: ToastMessage | null; say: (released: Released) => void; close: () => void } {
+export function useReleasedToast(): { message: ToastMessage | null; say: (released: Released) => void; /** Says something else that was done. */ tell: (text: string) => void; close: () => void } {
   const { t } = useI18n();
   const navigate = useNavigate();
   const [message, setMessage] = useState<ToastMessage | null>(null);
@@ -31,5 +31,6 @@ export function useReleasedToast(): { message: ToastMessage | null; say: (releas
     };
     setMessage({ id, text, action: { label: t("publish.toast.open"), run: open } });
   };
-  return { message, say, close };
+  const tell = (text: string) => setMessage({ id: ++messages.current, text });
+  return { message, say, tell, close };
 }

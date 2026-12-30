@@ -5,7 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { mayRun, useAccess, useAdminClient, useApp, useIsMe, useWorkingIn, type ChangesetRecord } from "../app.js";
 import { Icon } from "../components/icons.js";
-import { RelativeTime } from "../components/ui.js";
+import { Button, RelativeTime } from "../components/ui.js";
 import { useWorkingChangeset } from "../components/WorkingIn.js";
 import { useI18n } from "../i18n/i18n.js";
 import { actorWithClient, changesetTitle, returnedOf, type ActorLike } from "../model/review.js";
@@ -18,7 +18,7 @@ export interface Approval {
   at: string;
   /** The person asked themselves. */
   mine: boolean;
-  /** What they said as they sent it back. */
+  /** What they said as they asked or sent it back. */
   comment: string | null;
 }
 
@@ -32,14 +32,25 @@ export function useApproval(changeset: string | null): Approval | null {
   const mine = asked !== null && isMe(asked.by);
   const returned = returnedOf(data);
   if (returned) return { state: "returned", by: returned.by, at: returned.at, mine, comment: returned.comment };
-  if (data.state === "in_review") return asked ? { state: "waiting", by: asked.by, at: asked.at, mine, comment: null } : null;
+  if (data.state === "in_review") return asked ? { state: "waiting", by: asked.by, at: asked.at, mine, comment: asked.comment ?? null } : null;
   if (data.state !== "approved") return null;
   const approved = data.review?.approvals?.filter((a) => a.current).at(-1);
   return approved ? { state: "approved", by: approved.by, at: approved.at, mine, comment: null } : null;
 }
 
-/** `link`: the way to the review is here (the bar's main action isn't it). */
-export function ApprovalNote({ changeset, canWrite, link = true }: { changeset: string; canWrite: boolean; link?: boolean }) {
+/** Said by a screen reader when the approval changes. The note beside it has a time that is written anew each minute, so it isn't said. */
+export function ApprovalSays({ changeset }: { changeset: string }) {
+  const { t } = useI18n();
+  const approval = useApproval(changeset);
+  return (
+    <div role="status" className="visually-hidden" data-testid="approval-says">
+      {approval === null ? null : t(`approval.says.${approval.state}`)}
+    </div>
+  );
+}
+
+/** `onTakeBack`: what the person asked can be taken back here; null where it can't. */
+export function ApprovalNote({ changeset, canWrite, onTakeBack = null }: { changeset: string; canWrite: boolean; onTakeBack?: (() => void) | null }) {
   const i18n = useI18n();
   const { t, rich } = i18n;
   const approval = useApproval(changeset);
@@ -56,7 +67,7 @@ export function ApprovalNote({ changeset, canWrite, link = true }: { changeset: 
           <strong className="editor-note-title">
             {state === "waiting" && mine ? rich("approval.asked", { when }) : rich(state === "approved" ? "approval.approved" : state === "returned" ? "approval.returned" : "approval.askedBy", { who: actorWithClient(approval.by, i18n, adminClient), when })}
           </strong>{" "}
-          {canWrite && state !== "returned" ? t(state === "approved" ? "approval.editDrops" : "approval.editGoesOn") : null}
+          {state === "waiting" && mine && !reviews ? t(canWrite ? "approval.editorDecides.edit" : "approval.editorDecides") : canWrite && state !== "returned" ? t(state === "approved" ? "approval.editDrops" : "approval.editGoesOn") : null}
         </span>
         {approval.comment ? (
           <q className="approval-comment" data-testid="approval-comment">
@@ -64,11 +75,14 @@ export function ApprovalNote({ changeset, canWrite, link = true }: { changeset: 
           </q>
         ) : null}
       </p>
-      {link ? (
-        <Link to="/changesets/$id" params={{ id: changeset }} className="button button-secondary button-sm" data-testid="approval-review">
-          {t(state === "returned" ? "approval.open" : mine ? "approval.seeRequest" : reviews && state === "waiting" ? "approval.review" : "approval.open")}
-        </Link>
+      {state === "waiting" && mine && onTakeBack !== null ? (
+        <Button size="sm" onPress={onTakeBack} data-testid="approval-take-back">
+          {t("approval.takeBack")}
+        </Button>
       ) : null}
+      <Link to="/changesets/$id" params={{ id: changeset }} className="button button-secondary button-sm" data-testid="approval-review">
+        {t(state === "returned" ? "approval.open" : mine ? "approval.seeSent" : reviews && state === "waiting" ? "approval.review" : "approval.open")}
+      </Link>
     </div>
   );
 }
