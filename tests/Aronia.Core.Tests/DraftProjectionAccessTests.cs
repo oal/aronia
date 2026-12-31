@@ -285,7 +285,7 @@ public sealed class DraftProjectionAccessTests
         Assert.Same(previousDecided, ctx.DraftRouteLocksDecided);
         Assert.Equal([true], store.DeferCalls);
         Assert.Equal(1, store.Counts[nameof(IContentStore.FlushWritesAsync)]);
-        Assert.Equal(2, store.Counts[nameof(IContentStore.DeleteDraftDocumentsAsync)]);
+        Assert.Equal(1, store.Counts[nameof(IContentStore.DeleteDraftDocumentsAsync)]);
         Assert.Equal(1, store.Counts[nameof(IContentStore.GetEntryRoutesAsync)]);
     }
 
@@ -349,7 +349,7 @@ public sealed class DraftProjectionAccessTests
         var (ctx, store) = NewContext(page: false);
         store.Inputs[First] = Inputs(First);
         store.Inputs[Second] = Inputs(Second);
-        store.ThrowOnDelete = true;
+        store.ThrowOnFlush = true;
         var previousDecided = new HashSet<Guid> { Guid.NewGuid() };
         ctx.DraftRouteLocksDecided = previousDecided;
         var direct = ctx.DraftProjection;
@@ -359,7 +359,7 @@ public sealed class DraftProjectionAccessTests
         Assert.Same(direct, ctx.DraftProjection);
         Assert.Same(previousDecided, ctx.DraftRouteLocksDecided);
         Assert.Equal([true, false], store.DeferCalls);
-        Assert.Equal(0, store.Counts.GetValueOrDefault(nameof(IContentStore.FlushWritesAsync)));
+        Assert.Equal(1, store.Counts[nameof(IContentStore.FlushWritesAsync)]);
     }
 
     [Fact]
@@ -439,7 +439,7 @@ public sealed class DraftProjectionAccessTests
         public List<(IReadOnlyCollection<Guid> Exclusive, IReadOnlyCollection<Guid> Shared)> LockLayerCalls { get; } = [];
         public bool LockTakenResult { get; set; } = true;
         public bool ThrowOnRoutes { get; set; }
-        public bool ThrowOnDelete { get; set; }
+        public bool ThrowOnFlush { get; set; }
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
@@ -544,10 +544,6 @@ public sealed class DraftProjectionAccessTests
                 case nameof(IContentStore.ReplaceDraftDocumentsAsync):
                     return ValueTask.CompletedTask;
                 case nameof(IContentStore.DeleteDraftDocumentsAsync):
-                    if (ThrowOnDelete)
-                    {
-                        throw new InvalidOperationException("A projection failed.");
-                    }
                     return ValueTask.CompletedTask;
                 case nameof(IContentStore.SaveDerivedDraftRoutesAsync):
                 {
@@ -577,6 +573,10 @@ public sealed class DraftProjectionAccessTests
                     LockLayerCalls.Add((((IEnumerable<Guid>)args![0]!).ToList(), ((IEnumerable<Guid>)args[1]!).ToList()));
                     return ValueTask.FromResult(LockTakenResult);
                 case nameof(IContentStore.FlushWritesAsync):
+                    if (ThrowOnFlush)
+                    {
+                        throw new InvalidOperationException("The batch's writes failed.");
+                    }
                     return ValueTask.CompletedTask;
                 default:
                     throw new NotSupportedException($"The test adapter does not support {name}.");

@@ -736,6 +736,13 @@ internal static class DraftProjection
         var previous = ctx.DraftProjection;
         var previousDecided = ctx.DraftRouteLocksDecided;
         var deferring = false;
+        var keepLayers = ids.ToDictionary(id => id, id => (IReadOnlyCollection<Guid>)[.. keep[id].Select(layer => layer ?? ChangesetRules.SharedLayer)]);
+        if (ids.Count > 1)
+        {
+            // What goes, goes first and together: the batch then reads what is left, and no projection reads a route of a page that isn't
+            // drafted in its layer any more, whatever order they come in.
+            await ctx.Content.DeleteDraftDocumentsAsync(keepLayers, ct).ConfigureAwait(false);
+        }
         try
         {
             deferring = await ctx.DraftProjection.OpenBatchAsync(ctx, ids, inputs, ParentIds(inputs).ToList(), layers, decided, ct).ConfigureAwait(false);
@@ -745,9 +752,11 @@ internal static class DraftProjection
                 {
                     await ProjectLayerAsync(ctx, EntryLoader.Load(ctx, inputs[entryId], layer), inputs[entryId].Changes, ct).ConfigureAwait(false);
                 }
-                List<Guid> keepLayers = [.. keep[entryId].Select(layer => layer ?? ChangesetRules.SharedLayer)];
-                await DeleteDraftDocumentsAsync(ctx, entryId, keepLayers, ct).ConfigureAwait(false);
-                mounts?.Keep(entryId, keepLayers);
+                if (ids.Count == 1)
+                {
+                    await DeleteDraftDocumentsAsync(ctx, entryId, keepLayers[entryId], ct).ConfigureAwait(false);
+                }
+                mounts?.Keep(entryId, keepLayers[entryId]);
             }
             // What follows reads what the projections wrote, not what the batch read before them.
             ctx.DraftProjection = previous;

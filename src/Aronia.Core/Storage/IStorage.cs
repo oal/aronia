@@ -1222,6 +1222,12 @@ public interface IContentStore
     /// </summary>
     ValueTask DeleteDraftDocumentsAsync(Guid entryId, IReadOnlyCollection<Guid> keep, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// <see cref="DeleteDraftDocumentsAsync(Guid, IReadOnlyCollection{Guid}, CancellationToken)"/> for many entries, each with the layers it
+    /// is kept in, in a fixed number of statements.
+    /// </summary>
+    ValueTask DeleteDraftDocumentsAsync(IReadOnlyDictionary<Guid, IReadOnlyCollection<Guid>> keep, CancellationToken cancellationToken);
+
     /// <summary>An entry's canonical draft route in a layer, site and locale (its own, or one a drafted ancestor derived for it).</summary>
     ValueTask<string?> GetDraftRouteAsync(Guid layerId, string siteId, string locale, Guid entryId, CancellationToken cancellationToken);
 

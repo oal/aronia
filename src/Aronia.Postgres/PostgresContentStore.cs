@@ -1547,4 +1547,25 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         await WriteAsync("DELETE FROM draft_documents WHERE entry_id = $1 AND NOT (layer_id = ANY($2))", ct, Sql.Uuid(entryId), Sql.UuidArray(keep)).ConfigureAwait(false);
         await WriteAsync("DELETE FROM draft_routes WHERE entry_id = $1 AND derived_from IS NULL AND kind <> 'mount' AND NOT (layer_id = ANY($2))", ct, Sql.Uuid(entryId), Sql.UuidArray(keep)).ConfigureAwait(false);
     }
+
+    public async ValueTask DeleteDraftDocumentsAsync(IReadOnlyDictionary<Guid, IReadOnlyCollection<Guid>> keep, CancellationToken ct)
+    {
+        if (keep.Count == 0)
+        {
+            return;
+        }
+        foreach (var (entryId, layers) in keep)
+        {
+            if (!layers.Contains(SharedLayer))
+            {
+                TouchFindKeyTitles(entryId);
+            }
+        }
+        var kept = keep.SelectMany(k => k.Value.Select(layer => (Entry: k.Key, Layer: layer))).ToList();
+        NpgsqlParameter[] Values() => [Sql.UuidArray(keep.Keys), Sql.UuidArray([.. kept.Select(k => k.Entry)]), Sql.UuidArray([.. kept.Select(k => k.Layer)])];
+        // The entries come by their index; the pairs kept are looked up in a hash of them, never joined.
+        const string dropped = "entry_id = ANY($1) AND (entry_id, layer_id) NOT IN (SELECT k.entry_id, k.layer_id FROM unnest($2::uuid[], $3::uuid[]) AS k(entry_id, layer_id))";
+        await WriteAsync($"DELETE FROM draft_documents WHERE {dropped}", ct, Values()).ConfigureAwait(false);
+        await WriteAsync($"DELETE FROM draft_routes WHERE derived_from IS NULL AND kind <> 'mount' AND {dropped}", ct, Values()).ConfigureAwait(false);
+    }
 }
