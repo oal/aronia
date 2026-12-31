@@ -41,6 +41,8 @@ describe("a request with a page the person can't read", () => {
     expect(screen.queryByText(/No field changes/)).toBeNull();
     expect(screen.queryByTestId("review-edit")).toBeNull();
     expect(screen.queryByTestId("review-remove")).toBeNull();
+    expect(screen.queryByTestId("compare-next-reviewed")).toBeNull();
+    expect(screen.getByTestId("compare-change-progress").textContent).toBe("");
     expect(fake.calls.some((c) => c.path.includes(`/entries/${ids.board}`))).toBe(false);
   });
 

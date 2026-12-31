@@ -6267,9 +6267,9 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir,
 
   // 5. As an editor of this site, she opens a request that also changes a page of the docs site, which she can't read.
   await asDev("PUT", `users/${encodeURIComponent(email)}/roles`, { roles: [], grants: [{ role: "editor", site }] });
-  const away = (await asDev("POST", "entries", { type: "landingPage", site: "docs", locale: "en", target: "shared", fields: { slug: `shared-notice-${Date.now()}`, heading: "Notice for the docs" } })).entry.id;
   const both = (await asDev("POST", "changesets", { title: "New opening hours on both sites" })).id;
-  for (const entry of [section.id, away]) await asDev("PATCH", `entries/${entry}`, { changeset: both, locale: "en", fields: { summary: "Open every day from ten to six." } });
+  const away = (await asDev("POST", "entries", { type: "landingPage", site: "docs", locale: "en", changeset: both, fields: { slug: `shared-notice-${Date.now()}`, heading: "Notice for the docs" } })).entry.id;
+  await asDev("PATCH", `entries/${section.id}`, { changeset: both, locale: "en", set: { summary: "Open every day from ten to six." } });
   await asDev("POST", `changesets/${both}/request-review`, {});
   const e = await open({ storageState: livState });
   await e.page.goto(`${host}/admin/changesets/${both}`);
@@ -6281,6 +6281,7 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir,
   await until("the bar doesn't say who can approve", async () => /can approve this|Nobody can approve/.test(await e.page.getByTestId("review-says").innerText()));
   await check(e.page, e.errors, "A request with a page she can't read", { strict: true });
   await shoot(e.page, "request-with-hidden-page-en-light-desktop");
+  await e.page.goto(`${host}/admin`);
   await e.page.getByRole("tab", { name: /^Today/ }).click();
   await e.page.getByTestId("today").waitFor({ timeout: 15_000 });
   await e.page.waitForTimeout(1500);

@@ -38,7 +38,8 @@ export interface ReviewPanelProps {
   empty: boolean;
   ticked: number;
   wording: TickWording;
-  onNext: () => void;
+  /** Null at an entry this person can't read: they can't have reviewed it. */
+  onNext: (() => void) | null;
   onAdd: (() => void) | null;
   /** Null where the stage shows the wording already. */
   showsWording: boolean | null;
@@ -128,12 +129,14 @@ export function ReviewPanel({ ref, view, published, contentHash, notes, progress
       </section>
       {history}
       <HashDetails hash={contentHash} testId="content-hash" />
-      {count > 0 ? (
+      {count > 0 && (onNext !== null || showsWording !== null) ? (
         <div className="review-foot">
-          <Button icon="check" className="review-next" onPress={() => (all ? undefined : onNext())} {...(all ? { "aria-disabled": true as const, "aria-describedby": reasonId } : {})} data-testid="compare-next-reviewed">
-            {t(looked ? "compare.next.looked" : "compare.next")}
-          </Button>
-          {all ? (
+          {onNext !== null ? (
+            <Button icon="check" className="review-next" onPress={() => (all ? undefined : onNext())} {...(all ? { "aria-disabled": true as const, "aria-describedby": reasonId } : {})} data-testid="compare-next-reviewed">
+              {t(looked ? "compare.next.looked" : "compare.next")}
+            </Button>
+          ) : null}
+          {all && onNext !== null ? (
             <span id={reasonId} className="visually-hidden" data-testid="compare-all-reviewed">
               {t(looked ? "compare.allChecked" : "compare.allReviewed")}
             </span>

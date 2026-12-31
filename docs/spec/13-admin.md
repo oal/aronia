@@ -982,8 +982,8 @@ and approval decisions still come from dry runs.
 - **`operations`** lists the operations the policy allows without looking at an input. An input can need more, such as a field's permission. **`permissions`** is concrete, never `*`.
 - **Each site's types** have their content permissions, whether the actor may publish directly and, when not, the approval policy's reason, and the fields the actor can't change. Sites a
   limit leaves out aren't listed. `unsited` has the same for the types whose entries can stand outside any site. The top level leaves out what only a limited grant gives.
-- **`limited`** lists a type's narrower grants: permissions, subtree, locales and own entries only ([09](09-security.md#grant-limits-m21)).
-- **`create`** says where an actor with a limited grant may make an entry of the type: anywhere, only under some pages, or nowhere.
+- **`limited`** lists a type's limited grants: permissions, subtree, locales and own entries only ([09](09-security.md#grant-limits-m21)).
+- **`create`** says where a limited actor may add the type: anywhere, below some pages or nowhere.
 - **`approve`** is true for a person, never an agent, whom the policy lets approve. Approving also takes a recent step-up and, with four-eyes, somebody other than the author.
 
 **The admin holds no rule about limits.** The core reports what the actor may change, per entry (`entries.get`'s `sys.rights` and the `rights` of each `sites.tree` item, with whether it may be copied).

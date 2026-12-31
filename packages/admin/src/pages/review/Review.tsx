@@ -422,7 +422,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   ];
   const why = [...(actions.why && view.state !== "open" && view.state !== "published" ? [t(actions.why)] : []), ...(view.state === "in_review" && !canApprove ? whyNot : [])];
 
-  const stepsProps: ChangeStepsProps = { index: position, count: total, before, after, onMove: steps.move, hints };
+  const stepsProps: ChangeStepsProps = { index: position, count: total, unknown: hidden, before, after, onMove: steps.move, hints };
   const display: DisplayMenuProps = {
     device,
     onDevice: (next) => replace({ ...searchRef.current, device: next }),
@@ -498,7 +498,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
           empty={rows.length === 0}
           ticked={done}
           wording={wording}
-          onNext={onNext}
+          onNext={hidden ? null : onNext}
           onAdd={offers.addEntry && lead.main !== "addEntry" ? () => setDialog("addEntry") : null}
           showsWording={showsText ? null : showsWording}
           onShowWording={onShowWording}

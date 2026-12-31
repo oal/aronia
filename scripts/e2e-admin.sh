@@ -104,8 +104,9 @@
 #  17. Since M21-B (scripts/admin-shots.mjs m21bFlow): grant limits. Liv invited from People as an author under one
 #      section (the limited grant chosen in the dialog, the list saying where it applies); signed in, her page tree
 #      says why part of it is read-only and marks every page outside her section Read-only (no drag handle, no changes
-#      in its menu), the editor opens such a page read-only with the reason and takes no lease, her section's page is
-#      editable; dark. Screenshots in artifacts/admin-shots/m21-b/. E2E_ONLY=m21b.
+#      in its menu), New places a page only under her section, the editor opens a page outside it read-only with the
+#      reason and takes no lease, her section's page is editable; dark. Then, as an editor of one site, a changeset with a
+#      page she can't read. Screenshots in artifacts/admin-shots/m21-b/. E2E_ONLY=m21b.
 #  18. Since M22-A (scripts/admin-shots.mjs m22aFlow): a page by its address (/admin/preview) on the stage. A changeset's
 #      Preview opens its page's entry in Browse, in the changeset; a link followed in the frame opens its page's entry, Back
 #      returns; the heading edited on the page goes into the changeset's draft; a heading changed elsewhere is edited on the
