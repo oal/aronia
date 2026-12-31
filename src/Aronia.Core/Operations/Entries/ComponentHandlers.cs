@@ -102,6 +102,26 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
             }
             components[locale] = (other.Path, other.Component);
         }
+        // Entering the changeset gives a language the item changes already there, so its component is read after that.
+        var step = await UpdateEntryHandler.EnterLocalesAsync(ctx, target, loaded, writerLocale, components.Keys, changes, ct).ConfigureAwait(false);
+        foreach (var locale in step.Entering)
+        {
+            if (FieldOps.FindComponentIn(loaded.Type, step.Loaded.WriterFields(locale), op.Key) is { Matched: true } entered &&
+                entered.Component["ref"] is not JsonValue && (string?)entered.Component["type"] == componentType.Key)
+            {
+                components[locale] = (entered.Path, entered.Component);
+            }
+            else if (locale == writerLocale)
+            {
+                throw Fail.NotFound(NotFoundReason.Component, $"The changeset's other languages removed or replaced the component '{op.Key}', so '{locale}' has no embedded one there.",
+                    "Extract it in a language the changeset already has, or in the shared drafts.");
+            }
+            else
+            {
+                components.Remove(locale);
+            }
+        }
+        (writerPath, writerComponent) = components[writerLocale];
         // The type's invariant fields live once in the shared entry; they must already agree in every language, or
         // extracting would silently drop a language's value.
         var differences = new List<string>();
@@ -198,7 +218,7 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
                 [path] = new JsonObject { ["key"] = op.Key, ["type"] = componentType.Key, ["ref"] = created.Entry.Id.ToString() },
             };
         }
-        var written = await UpdateEntryHandler.ApplyLocalesAsync(ctx, target, loaded, writerLocale, sets, null, ct).ConfigureAwait(false);
+        var written = await UpdateEntryHandler.ApplyLocalesAsync(ctx, target, step, writerLocale, sets, null, ct).ConfigureAwait(false);
         return new ComponentResult(written, created.Entry.Id, writerPath);
     }
 
@@ -271,9 +291,8 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
         {
             locales = [.. locales, writerLocale];
         }
-        var sets = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var components = new Dictionary<string, (string Path, JsonObject Component)>(StringComparer.Ordinal);
         var stored = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        Guid? writerShared = null;
         foreach (var locale in locales.Order(StringComparer.Ordinal))
         {
             var read = await ReadAsync(ctx, loaded, target, locale, ct).ConfigureAwait(false);
@@ -285,23 +304,43 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
             {
                 continue;
             }
-            var (shared, typeKey, fields) = await EmbedFieldsAsync(ctx, loaded, found.Component, op.Key, locale, ct).ConfigureAwait(false);
+            components[locale] = (found.Path, found.Component);
+            stored[locale] = read.Fields;
+        }
+        // Entering the changeset gives a language the item changes already there, so its component is read after that.
+        var step = await UpdateEntryHandler.EnterLocalesAsync(ctx, target, loaded, writerLocale, components.Keys, changes, ct).ConfigureAwait(false);
+        foreach (var locale in step.Entering)
+        {
+            if (FieldOps.FindComponentIn(loaded.Type, step.Loaded.WriterFields(locale), op.Key) is not { Matched: true } entered ||
+                entered.Component["ref"] is not JsonValue reference)
+            {
+                components.Remove(locale);
+                continue;
+            }
+            var before = components[locale];
+            var beforeRef = (string?)(before.Component["sys"]?["ref"] ?? before.Component["ref"]);
+            components[locale] = (entered.Path, reference.ToString() == beforeRef ? before.Component : (JsonObject)entered.Component.DeepClone());
+        }
+        var sets = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        Guid? writerShared = null;
+        foreach (var (locale, (path, component)) in components)
+        {
+            var (shared, typeKey, fields) = await EmbedFieldsAsync(ctx, loaded, component, op.Key, locale, ct).ConfigureAwait(false);
             if (locale == writerLocale)
             {
                 writerShared = shared;
-                writerPath = found.Path;
+                writerPath = path;
             }
             sets[locale] = new JsonObject
             {
-                [found.Path] = new JsonObject { ["key"] = op.Key, ["type"] = typeKey, ["fields"] = fields },
+                [path] = new JsonObject { ["key"] = op.Key, ["type"] = typeKey, ["fields"] = fields },
             };
-            stored[locale] = read.Fields;
         }
         if (writerShared is null)
         {
             throw Fail.Usage(UsageReason.NotSupported, $"The component '{op.Key}' is embedded already.", "Use components.extract to share it instead.");
         }
-        var written = await UpdateEntryHandler.ApplyLocalesAsync(ctx, target, loaded, writerLocale, sets, stored, ct).ConfigureAwait(false);
+        var written = await UpdateEntryHandler.ApplyLocalesAsync(ctx, target, step, writerLocale, sets, stored, ct).ConfigureAwait(false);
         return new ComponentResult(written, writerShared.Value, writerPath);
     }
 

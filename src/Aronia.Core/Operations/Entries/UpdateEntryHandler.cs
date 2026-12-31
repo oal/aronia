@@ -528,17 +528,38 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
     }
 
     /// <summary>
+    /// Brings the languages components.extract or components.inline changes into the changeset, before the components are
+    /// read: a published language is forked from its published version, a shared-only one from its shared draft, and
+    /// reconciliation gives them the changeset's existing item differences, which may move or remove the component.
+    /// </summary>
+    internal static async ValueTask<MatchedWrites.EnteringStep> EnterLocalesAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
+        string writerLocale, IReadOnlyCollection<string> locales, IReadOnlyList<ChangeRow>? changes, CancellationToken ct)
+    {
+        var type = loaded.Type;
+        if (target.Changeset is null || !type.HasMatchedList || !type.HasVariants || ctx.MatchedCarryDisabled)
+        {
+            return MatchedWrites.EnteringStep.None(loaded);
+        }
+        var toEnter = locales.Where(l => l == writerLocale)
+            .Concat(locales.Where(l => l != writerLocale).Order(StringComparer.Ordinal)).ToList();
+        return await MatchedWrites.EnterAsync(ctx, target, loaded, changes ?? [], toEnter,
+            bringCompanions: false, allowStayOut: false, includeLiveTargets: false,
+            revision: loaded.Entry.Revision + 1, writerLocale: writerLocale, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Writes a set of top-level fields into several languages of one entry as one write through
     /// <see cref="DraftCompletion.CompleteAsync"/>: one revision for every part, each locale's own part saved with its
     /// own rights, lease, draft event and projection (components.extract and components.inline on a matched list do the
     /// same thing in every language). The result's <c>otherLocales</c> names each language written besides the one asked for.
     /// </summary>
-    internal static async ValueTask<EntryWriteResult> ApplyLocalesAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded, string writerLocale,
+    internal static async ValueTask<EntryWriteResult> ApplyLocalesAsync(OperationContext ctx, ResolvedTarget target, MatchedWrites.EnteringStep enteringStep, string writerLocale,
         IReadOnlyDictionary<string, JsonObject> sets, IReadOnlyDictionary<string, JsonObject>? storedByLocale, CancellationToken ct)
     {
+        var loaded = enteringStep.Loaded;
+        var originalLoaded = enteringStep.Original;
         var type = loaded.Type;
         var entryId = loaded.Entry.Id;
-        var originalLoaded = loaded;
         IReadOnlyList<ChangeRow>? entryChanges = target.Changeset is { } layer
             ? (ctx.PlanEntries is { } planned ? await planned.ChangesAsync(ctx, entryId, ct).ConfigureAwait(false) : await ctx.Content.GetEntryChangesAsync(entryId, ct).ConfigureAwait(false))
             : null;
@@ -552,23 +573,6 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         var targetChanges = target.Changeset is { } changesetLayer
             ? (entryChanges ?? []).Where(c => c.ChangesetId == changesetLayer.Id).ToList()
             : [];
-        // In a changeset, the same language-entry rule as a write applies. The languages this operation changes are
-        // the ones asked to enter: a published language is forked from its published version, a shared-only one
-        // from its shared draft, and reconciliation gives them the changeset's existing item differences.
-        var enteringStep = MatchedWrites.EnteringStep.None(loaded);
-        if (target.Changeset is not null && type.HasMatchedList && type.HasVariants && !ctx.MatchedCarryDisabled)
-        {
-            var toEnter = ordered.Where(l => loaded.Variant(l) is { Draft: null } part &&
-                    (part.Published is not null || part.SharedDraft is not null))
-                .ToList();
-            if (toEnter.Count > 0)
-            {
-                enteringStep = await MatchedWrites.EnterAsync(ctx, target, loaded, entryChanges ?? [], toEnter,
-                    bringCompanions: false, allowStayOut: false, includeLiveTargets: false,
-                    revision: loaded.Entry.Revision + 1, writerLocale: writerLocale, ct).ConfigureAwait(false);
-                loaded = enteringStep.Loaded;
-            }
-        }
         var entering = enteringStep.Entering;
         var enteringPlan = entering.Count > 0 ? enteringStep.Plan : null;
 

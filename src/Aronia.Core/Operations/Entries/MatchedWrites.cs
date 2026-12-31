@@ -864,7 +864,7 @@ internal static class MatchedWrites
     }
 
     /// <summary>The list a language's draft was based on: its published version, its last one, or for a never-published language a live language's published version, or empty when none is live.</summary>
-    private static JsonObject BaseFieldsFor(OperationContext ctx, LoadedEntry loaded, PartState part)
+    internal static JsonObject BaseFieldsFor(OperationContext ctx, LoadedEntry loaded, PartState part)
     {
         if (part.Published is not null || part.LastPublished is not null)
         {

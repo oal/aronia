@@ -1083,6 +1083,7 @@ internal sealed class MatchedListPublishingModel
                 if (!hasBase || !Same(sharedItem!, baseItem!))
                 {
                     merged[key] = sharedItem!.Copy();
+                    replaced |= hasBase;
                 }
             }
             else if (hasChangeset)
@@ -1090,6 +1091,10 @@ internal sealed class MatchedListPublishingModel
                 if (!hasBase)
                 {
                     merged[key] = changesetItem!.Copy();
+                }
+                else
+                {
+                    replaced |= !Same(changesetItem!, baseItem!);
                 }
             }
         }
@@ -1170,16 +1175,24 @@ internal sealed class MatchedListPublishingModel
             outcome.Reason = "requiredMissing";
             return;
         }
-        var taken = drafted.Where(l => HasSharedChanges(l) &&
-            !SameItems(ChangesetViewOf(l), _shared[l])).Order().ToList();
-        if (taken.Count > 0)
+        var merges = new (List<PubItem> Items, bool Replaced)?[3];
+        foreach (var l in drafted.Where(HasSharedChanges))
         {
-            // Rule 1: one language's shared draft taken in brings every shared draft in.
-            taken = Enumerable.Range(0, 3)
-                .Where(l => !_unpublishedInChangeset.Contains(l) && HasSharedChanges(l) &&
-                    (_changeset[l] is not null ? !SameItems(ChangesetViewOf(l), _shared[l]) : true))
-                .Order().ToList();
+            // An empty list is no change in a never-published language's shared draft; the removal arrives by the carry.
+            if (_shared[l].Count == 0 && _published[l] is null && _lastPublished[l] is null)
+            {
+                merges[l] = (Copy(_changeset[l]!), false);
+                continue;
+            }
+            merges[l] = MergeShared(_published[l] ?? _lastPublished[l] ?? _published.FirstOrDefault(p => p is not null) ?? [],
+                Copy(_shared[l]), _changeset[l]!);
         }
+        // Rule 1: a language in the changeset with a shared draft brings every shared draft in. One whose merge changes
+        // nothing in the changeset isn't taken, and keeps its shared draft.
+        var taken = !drafted.Any(l => HasSharedChanges(l) && !_unpublishedInChangeset.Contains(l)) ? [] : Enumerable.Range(0, 3)
+            .Where(l => !_unpublishedInChangeset.Contains(l) && HasSharedChanges(l) &&
+                (merges[l] is not { } merge || !SameItems(_changeset[l]!, merge.Items) || (_sharedTitle[l] && !_changesetTitle[l])))
+            .ToList();
         // Candidate drafts after taking shared in (not written yet).
         var candidate = new List<PubItem>?[3];
         var candidateCarried = new bool[3];
@@ -1190,17 +1203,8 @@ internal sealed class MatchedListPublishingModel
         {
             if (taken.Contains(l))
             {
-                var sharedItems = Copy(_shared[l]);
-                if (_changeset[l] is { } changesetDraft)
-                {
-                    var (mergedItems, mergedReplaced) = MergeShared(_published[l] ?? _lastPublished[l] ?? [], sharedItems, changesetDraft);
-                    candidate[l] = mergedItems;
-                    candidateReplaced[l] = mergedReplaced;
-                }
-                else
-                {
-                    candidate[l] = sharedItems;
-                }
+                candidate[l] = merges[l] is { } merge ? merge.Items : Copy(_shared[l]);
+                candidateReplaced[l] = merges[l] is { Replaced: true };
                 candidateCarried[l] = _sharedCarried[l];
             }
             else if (_changeset[l] is not null)
@@ -1227,14 +1231,24 @@ internal sealed class MatchedListPublishingModel
         {
             var oldView = ChangesetViewOf(l);
             var newItems = candidate[l] ?? [];
-            if (SameItems(oldView, newItems))
+            // The title is only ever missing or the same, so it is taken in where the changeset shows none.
+            List<string> fields = [];
+            if (_sharedTitle[l] && (_changeset[l] is null || !_changesetTitle[l]) && _published[l] is null && _lastPublished[l] is null)
+            {
+                fields.Add("title");
+            }
+            if (!SameItems(oldView, newItems))
+            {
+                fields.Add("inputs");
+            }
+            if (fields.Count == 0)
             {
                 continue;
             }
             var replacedFields = _changeset[l] is not null && candidateReplaced[l]
                 ? new List<string> { "inputs" }
                 : [];
-            outcome.UpdateTaken.Add((l, ["inputs"], replacedFields));
+            outcome.UpdateTaken.Add((l, fields, replacedFields));
         }
         var existing = drafted.Where(l => !taken.Contains(l)).Order().ToList();
         foreach (var l in taken)
@@ -1304,6 +1318,17 @@ internal static class MatchedListPublishingPrograms
     /// <summary>A scheduled changeset takes in a shared list edit beside its own item edit, merging them by item key.</summary>
     public static PubCommand[][] Merges() =>
     [
+        // The shared drafts remove an item the changeset typed in: it goes, is reported replaced and gets a checkpoint.
+        [
+            new PubUnpublishInChangeset(MatchedListPublishingModel.De),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Insert, "b", "B en"),
+            new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Label, "b", "B nb"),
+            new PubPublish(MatchedListPublishingModel.En),
+            new PubPublish(MatchedListPublishingModel.Nb),
+            new PubWrite(MatchedListPublishingModel.Nb, true, PubWriteKind.Label, "b", "B nb typed"),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Remove, "b", null),
+            new PubUpdateScheduled(),
+        ],
         [
             new PubUnpublishInChangeset(MatchedListPublishingModel.De),
             new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Insert, "b", "B en"),

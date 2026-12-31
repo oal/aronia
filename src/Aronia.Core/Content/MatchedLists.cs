@@ -204,7 +204,8 @@ public static class MatchedLists
     /// was made from. Items are paired by key. Where only the shared draft changed a value, that change is taken.
     /// Where only the changeset changed it, the changeset keeps it, and an item only the changeset has stays with its
     /// texts. Where both changed the same value differently, the shared draft wins as for any other field and
-    /// <see cref="MatchedListMerge.Replaced"/> is true.
+    /// <see cref="MatchedListMerge.Replaced"/> is true; the same when one side removed an item the other changed. When
+    /// both moved items so that a key would be in two places, the shared list is taken whole.
     /// </summary>
     internal static MatchedListMerge Merge(ContentSchema schema, FieldSchema field, MatchedContext context,
         JsonArray? before, JsonArray? shared, JsonArray? changeset)
@@ -216,7 +217,20 @@ public static class MatchedLists
         var changesetList = changeset ?? [];
         var state = new MergeState();
         var list = MergeList(schema, field, context, baseList, sharedList, changesetList, state);
+        if (RepeatsKey(schema, field, context, list))
+        {
+            list = (JsonArray)sharedList.DeepClone();
+            state.Replaced = true;
+        }
         return new MatchedListMerge(list, !SameNode(changesetList, list), state.Replaced);
+    }
+
+    private static bool RepeatsKey(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray list)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var repeats = false;
+        WalkKeyed(schema, field, context, list, item => repeats |= Text(item["key"]) is { } key && !seen.Add(key));
+        return repeats;
     }
 
     private sealed class MergeState
@@ -261,14 +275,19 @@ public static class MatchedLists
                 if (!hasBase || !SameNode(sharedItem, baseItem))
                 {
                     merged[key] = (JsonObject)sharedItem!.DeepClone();
+                    state.Replaced |= hasBase;
                 }
             }
             else if (hasChangeset)
             {
-                // Added by the changeset (no base), or changed there while the shared draft removed it.
+                // Added by the changeset (no base). The shared draft's removal wins over a change there.
                 if (!hasBase)
                 {
                     merged[key] = (JsonObject)changesetItem!.DeepClone();
+                }
+                else
+                {
+                    state.Replaced |= !SameNode(changesetItem, baseItem);
                 }
             }
         }
@@ -497,10 +516,16 @@ public static class MatchedLists
                 }
                 else if (field.Kind is FieldKind.Component or FieldKind.Object)
                 {
-                    if (hasShared && hasChangeset && sharedValue is JsonObject sharedNode && changesetValue is JsonObject changesetNode)
+                    // A component replaced by another one, under a key of its own, is another value: its fields don't mix.
+                    if (hasShared && hasChangeset && sharedValue is JsonObject sharedNode && changesetValue is JsonObject changesetNode &&
+                        (field.Kind == FieldKind.Object || Text(sharedNode["key"]) == Text(changesetNode["key"])))
                     {
-                        result[key] = MergeNode(schema, field, fieldsContext,
-                            hasBase ? baseValue as JsonObject : null, sharedNode, changesetNode, state);
+                        var baseNode = hasBase ? baseValue as JsonObject : null;
+                        if (field.Kind == FieldKind.Component && Text(baseNode?["key"]) != Text(sharedNode["key"]))
+                        {
+                            baseNode = null;
+                        }
+                        result[key] = MergeNode(schema, field, fieldsContext, baseNode, sharedNode, changesetNode, state);
                         continue;
                     }
                 }

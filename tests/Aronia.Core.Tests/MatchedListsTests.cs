@@ -1016,6 +1016,60 @@ public sealed class MatchedListsTests
     }
 
     [Fact]
+    public void Merge_names_a_change_that_a_removal_on_the_other_side_meets()
+    {
+        var before = List(FieldSet("a", "input", "A", "inv-a"), FieldSet("b", "input", "B", "inv-b"));
+        var removed = List(FieldSet("a", "input", "A", "inv-a"));
+        var changed = List(FieldSet("a", "input", "A", "inv-a"), FieldSet("b", "input", "B typed", "inv-b"));
+
+        // The shared draft wins both ways: its removal stands, and so does its change.
+        var typed = MatchedLists.Merge(Schema, Inputs, MatchedContext.Entry, before, removed, changed);
+        Assert.Equal(["a"], typed.List.Select(i => (string?)i!["key"]));
+        Assert.True(typed.Replaced);
+        var kept = MatchedLists.Merge(Schema, Inputs, MatchedContext.Entry, before, changed, removed);
+        Assert.Equal(["a", "b"], kept.List.Select(i => (string?)i!["key"]));
+        Assert.True(kept.Replaced);
+
+        // A removal of an item the other side left alone replaces nothing.
+        Assert.False(MatchedLists.Merge(Schema, Inputs, MatchedContext.Entry, before, removed, before).Replaced);
+        Assert.False(MatchedLists.Merge(Schema, Inputs, MatchedContext.Entry, before, before, removed).Replaced);
+    }
+
+    [Fact]
+    public void Merge_never_holds_a_nested_item_twice()
+    {
+        static JsonArray Form(string holder, string text) => List([.. new[] { "a", "b", "c" }
+            .Select(k => FieldSet(k, "input", k, "inv-" + k, options: k == holder ? List(Option("o1", "v", text)) : null))]);
+        var before = Form("a", "O");
+
+        // Moved to different places, and moved in the changeset while the shared draft changed its text.
+        foreach (var shared in new[] { Form("c", "O"), Form("a", "O shared") })
+        {
+            var result = MatchedLists.Merge(Schema, Inputs, MatchedContext.Entry, before, shared, Form("b", "O"));
+            Assert.True(JsonNode.DeepEquals(shared, result.List));
+            Assert.True(result.Replaced);
+        }
+
+        // Moved in the shared draft only: it moves, and nothing is replaced.
+        var moved = MatchedLists.Merge(Schema, Inputs, MatchedContext.Entry, before, Form("c", "O"), before);
+        Assert.True(JsonNode.DeepEquals(Form("c", "O"), moved.List));
+        Assert.False(moved.Replaced);
+    }
+
+    [Fact]
+    public void Merge_does_not_mix_the_fields_of_two_single_components()
+    {
+        var before = List(FieldSet("a", "input", "A", "inv-a", extra: Extra("e1", "code", "Old")));
+        var shared = List(FieldSet("a", "input", "A", "inv-a", extra: Extra("e1", "code-shared", "Old")));
+        var changeset = List(FieldSet("a", "input", "A", "inv-a", extra: Extra("e2", "code", "New")));
+
+        var result = MatchedLists.Merge(Schema, Inputs, MatchedContext.Entry, before, shared, changeset);
+
+        Assert.True(JsonNode.DeepEquals(shared, result.List));
+        Assert.True(result.Replaced);
+    }
+
+    [Fact]
     public void Moving_an_object_into_an_invariant_list_loses_an_unknown_field()
     {
         var beforeChoice = Choice("c1", "cv1", "C en");

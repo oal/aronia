@@ -280,14 +280,17 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 var draft = part.Draft;
                 var mergedRaw = (JsonObject)part.RawCurrent.DeepClone();
                 var mergedLists = new Dictionary<string, MatchedLists.MatchedListMerge>(StringComparer.Ordinal);
+                JsonObject? sharedView = null, listBase = null;
                 foreach (var field in shared.ChangedFields)
                 {
                     var schemaField = part.Schema.FindField(field);
                     if (draft is not null && schemaField is not null && schemaField.IsMatchedList(MatchedContext.Entry) &&
-                        part.RawCurrent[field] is JsonArray changesetList && shared.Data[field] is JsonArray sharedList)
+                        part.CurrentFields[field] is JsonArray changesetList && (sharedView ??= part.Schema.Upgrade(shared.Data))[field] is JsonArray sharedList)
                     {
+                        // All three in the current model's shape; a never-published language's base is a live language's list.
+                        listBase ??= MatchedWrites.BaseFieldsFor(ctx, entry, part);
                         var merge = MatchedLists.Merge(ctx.Schema, schemaField, MatchedContext.Entry,
-                            part.BaseFields[field] as JsonArray, sharedList, changesetList);
+                            listBase[field] as JsonArray, sharedList, changesetList);
                         mergedLists[field] = merge;
                         mergedRaw[field] = merge.List;
                     }
