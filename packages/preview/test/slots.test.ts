@@ -354,7 +354,7 @@ describe("a preview reload under way when an edit starts", () => {
     await w.happyDOM.close();
   });
 
-  it("clears a reload marker when a beforeunload handler cancels the navigation", async () => {
+  it("keeps the reload marker when beforeunload doesn't cancel, so an edit still stops the reload", async () => {
     vi.useFakeTimers();
     const { w, doc, stops, replaced } = reloadingFrame();
     const { FakeSource } = fakeSource();
@@ -362,6 +362,7 @@ describe("a preview reload under way when an edit starts", () => {
     const stop = startPreviewBridge({
       refresh: () => {
         refreshes++;
+        reloadPreview(doc);
       },
       debounceMs: 0,
       document: doc,
@@ -369,20 +370,62 @@ describe("a preview reload under way when an edit starts", () => {
     });
     reloadPreview(doc);
     expect(replaced).toHaveLength(1);
-    // The page stays (a beforeunload handler cancelled the navigation): a later edit must not stop a reload that isn't there.
-    w.dispatchEvent(new w.Event("beforeunload"));
+    // The browser fires beforeunload as the navigation starts, before the new document's response arrives: the old
+    // page is still interactive and an edit starting now still has a reload to stop.
+    w.dispatchEvent(new w.Event("beforeunload", { cancelable: true }));
+    await Promise.resolve();
     const release = holdRefreshes(doc);
-    expect(stops).not.toHaveBeenCalled();
+    expect(stops).toHaveBeenCalledTimes(1);
     release();
     await vi.advanceTimersByTimeAsync(1000);
-    expect(refreshes).toBe(0);
-    // A reload that does start is still stopped by an edit.
-    reloadPreview(doc);
-    const releaseLater = holdRefreshes(doc);
-    expect(stops).toHaveBeenCalledTimes(1);
-    releaseLater();
+    expect(refreshes).toBe(1);
+    expect(replaced).toHaveLength(2);
     stop();
     await w.happyDOM.close();
+  });
+
+  it("clears a reload marker when beforeunload cancels the navigation", async () => {
+    const cases: { name: string; early: boolean; cancel: (event: { readonly defaultPrevented: boolean; preventDefault(): void; returnValue?: unknown }) => void }[] = [
+      { name: "preventDefault, before the bridge's listener", early: true, cancel: (event) => event.preventDefault() },
+      { name: "preventDefault, after the bridge's listener", early: false, cancel: (event) => event.preventDefault() },
+      { name: "returnValue", early: true, cancel: (event) => void (event.returnValue = "stay") },
+    ];
+    for (const { name, early, cancel } of cases) {
+      vi.useFakeTimers();
+      const { w, doc, stops, replaced } = reloadingFrame();
+      const { FakeSource } = fakeSource();
+      let refreshes = 0;
+      const stop = startPreviewBridge({
+        refresh: () => {
+          refreshes++;
+        },
+        debounceMs: 0,
+        document: doc,
+        EventSource: FakeSource,
+      });
+      const listen = () => w.addEventListener("beforeunload", (event) => cancel(event));
+      if (early) listen();
+      reloadPreview(doc);
+      expect(replaced, name).toHaveLength(1);
+      if (!early) listen();
+      // A handler cancelled the navigation: the page stays, so a later edit must not stop a reload that isn't there or
+      // schedule a spurious refresh.
+      w.dispatchEvent(new w.Event("beforeunload", { cancelable: true }));
+      await Promise.resolve();
+      const release = holdRefreshes(doc);
+      expect(stops, name).not.toHaveBeenCalled();
+      release();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(refreshes, name).toBe(0);
+      // A reload that does start is still stopped by an edit.
+      reloadPreview(doc);
+      const releaseLater = holdRefreshes(doc);
+      expect(stops, name).toHaveBeenCalledTimes(1);
+      releaseLater();
+      stop();
+      await w.happyDOM.close();
+      vi.useRealTimers();
+    }
   });
 
   it("clears a reload marker when the navigation fails to start", async () => {
