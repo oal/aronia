@@ -7,7 +7,7 @@ using Aronia.Content;
 namespace Aronia.PropertyTests;
 
 /// <summary>
-/// Sort keys (docs/plans/sorting.md, issue #497): total order across languages, numbers by value,
+/// Sort keys (ADR 0040, issue #497): total order across languages, numbers by value,
 /// prefixes first, ordinal string order equal to UTF-8 byte order, and agreement with ICU where ICU
 /// exists, naming its only known differences: number runs (sorted by value here) and mixed-case aA in
 /// Norwegian and Danish.
