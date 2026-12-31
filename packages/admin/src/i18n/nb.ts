@@ -504,6 +504,7 @@ export const nb: Catalog = {
   "editor.entry": "Denne oppføringen",
   "editor.details": "Detaljer",
   "editor.inspector": "Felter, problemer og detaljer",
+  "editor.strip": "Meldinger",
   "editor.tab.fields": "Felter",
 
   // Forhåndsvisningen

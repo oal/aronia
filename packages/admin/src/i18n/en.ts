@@ -516,6 +516,7 @@ export const en = {
   "editor.entry": "This entry",
   "editor.details": "Details",
   "editor.inspector": "Fields, problems, and details",
+  "editor.strip": "Notices",
   "editor.tab.fields": "Fields",
 
   // The preview pane

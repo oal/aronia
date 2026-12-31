@@ -355,7 +355,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
             <div className="editor-slot" ref={setDrawerPanels} />
           </aside>
         </div>
-        <div className="editor-strip" data-testid="editor-strip" ref={stripRef} tabIndex={stripScrolls ? 0 : undefined}>
+        <div className="editor-strip" data-testid="editor-strip" ref={stripRef} {...(stripScrolls ? { role: "region", "aria-label": t("editor.strip"), tabIndex: 0 } : {})}>
           <div className="editor-slot" ref={setStrip} />
         </div>
         {chrome.tools && away === null && !covered ? <TextToolsStrip slot={setToolsSlot} on={stage === "file" ? null : !page ? "text" : pageShows ? "page" : null} /> : null}
