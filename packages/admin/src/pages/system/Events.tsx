@@ -161,7 +161,7 @@ export function EventCard({ event, types }: { event: Event; types: ReadonlyMap<s
   const retentionKey: MessageKey | undefined = RETENTION_KEYS[event.retention];
   return (
     <li className="card" data-event={event.type} data-testid="event-item">
-      <div className="section-head-row">
+      <div className="document-part-head">
         <div>
           <span className="cell-title" data-testid="event-type">
             {typeLabel(event.type, types, i18n.lang)}
