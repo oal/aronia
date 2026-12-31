@@ -247,7 +247,9 @@ public sealed record SyncAppliedPayload(string Source, string Direction, string 
 internal sealed class GetSyncChangesHandler(SyncOptions options, Hosting.EnvironmentState? environment = null, Operations.HostInfo? host = null)
     : IOperationHandler<GetSyncChanges, SyncChanges>
 {
-    private const int EventPage = 1000;
+    // The most event pages one call reads: a fixed bound on the work one request does. More events follow in the next call from Next.
+    internal const int EventPage = 1000;
+    internal const int MaxEventPages = 10;
 
     public async ValueTask<SyncChanges> Handle(GetSyncChanges op, OperationContext ctx, CancellationToken ct)
     {
@@ -292,7 +294,7 @@ internal sealed class GetSyncChangesHandler(SyncOptions options, Hosting.Environ
         var order = new List<Guid>();
         var seen = new HashSet<Guid>();
         var more = false;
-        while (!more)
+        for (var page = 0; page < MaxEventPages && !more; page++)
         {
             var events = await ctx.Session.Events.ReadEventsAsync(next, EventPage, ct).ConfigureAwait(false);
             foreach (var logged in events)
@@ -319,6 +321,11 @@ internal sealed class GetSyncChangesHandler(SyncOptions options, Hosting.Environ
             if (events.Count < EventPage)
             {
                 break;
+            }
+            if (page == MaxEventPages - 1)
+            {
+                // The page cap is reached with events still following: the caller continues from Next.
+                more = true;
             }
         }
         var items = new List<SyncItem>(order.Count);
