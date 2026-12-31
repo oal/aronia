@@ -43,21 +43,70 @@ internal static class Publishing
         docs?.Any(d => (siteId is null || d.SiteId is null || d.SiteId == siteId) && chain.Contains(d.Locale)) == true;
 
     /// <summary>
-    /// The references of the content an entry will be live with, by where it will be: those the required rules hold to,
-    /// and those in fields marked <c>[RequiresTargetLanguage]</c>. One walk finds both.
+    /// Every field of the entry's published values in a locale, in the type's shape and order, as <see cref="ValueWalker.Fields"/> finds them,
+    /// each read where it is stored: a long text isn't copied to be looked through. A top-level site's parent has only its own field for sure.
+    /// Read-only.
     /// </summary>
-    public static (IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> Required, IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> TargetLanguage)
-        References(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live)
+    private static IEnumerable<FieldSite> PublishedSites(ContentSchema schema, LoadedEntry entry, string locale)
+    {
+        var invariant = entry.Invariant.Published?.Data;
+        var variant = entry.Type.HasVariants ? entry.Variant(locale)?.Published?.Data : null;
+        return entry.Type.Fields.SelectMany(field => ValueWalker.Fields(schema, new ValueWalker.OneField(field), Holding(field)));
+
+        // What <see cref="PublishedValues"/> gives the type's Upgrade for the field: the variant's value before the invariant part's, under each key in turn.
+        JsonObject Holding(FieldSchema field)
+        {
+            foreach (var name in field.ReadKeys)
+            {
+                var stored = variant?.ContainsKey(name) == true ? variant : invariant?.ContainsKey(name) == true ? invariant : null;
+                if (stored is null)
+                {
+                    continue;
+                }
+                var value = stored[name];
+                var upgraded = field.UpgradeValue(value);
+                return !ReferenceEquals(upgraded, value) ? new JsonObject { [field.Key] = upgraded }
+                    : name == field.Key ? stored
+                    : new JsonObject { [field.Key] = value?.DeepClone() };
+            }
+            return new JsonObject { [field.Key] = field.CreateDefault() };
+        }
+    }
+
+    /// <summary>
+    /// The references of the content an entry will be live with, by where it will be, all found in one walk of each document.
+    /// </summary>
+    /// <param name="Required">Those the required rules hold to.</param>
+    /// <param name="TargetLanguage">Those in fields marked <c>[RequiresTargetLanguage]</c>.</param>
+    /// <param name="Optional">Those that may lead nowhere, which <see cref="WarnReferencesNotLiveAsync"/> tells of.</param>
+    /// <param name="Targets">Every entry a document refers to, once each, in the order they are met: what its row's <c>ref_ids</c> hold.</param>
+    internal sealed record EntryReferences(
+        IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> Required,
+        IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> TargetLanguage,
+        IReadOnlyDictionary<DocumentKey, IReadOnlyList<ReferenceOccurrence>> Optional,
+        IReadOnlyDictionary<DocumentKey, IReadOnlyList<Guid>> Targets);
+
+    /// <summary>The references of the content an entry will be live with, in <paramref name="live"/>'s documents.</summary>
+    public static EntryReferences References(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live)
     {
         var required = new List<(DocumentKey Key, ReferenceOccurrence Ref)>();
         var targetLanguage = new List<(DocumentKey Key, ReferenceOccurrence Ref)>();
+        var optional = new Dictionary<DocumentKey, IReadOnlyList<ReferenceOccurrence>>();
+        var targets = new Dictionary<DocumentKey, IReadOnlyList<Guid>>();
         foreach (var key in live)
         {
-            var values = after.Type.UpgradeTaking(PublishedValues(after, key.Locale));
             // A manual redirect's target is a reference like a required field's while it isn't gone (410 has no target).
-            var redirectTarget = after.Type.IsRedirect && RedirectRules.TargetRequired(values);
-            foreach (var reference in ValueWalker.References(ctx.Schema, after.Type, values))
+            var redirectTarget = after.Type.IsRedirect && RedirectRules.TargetRequired(after.Type.UpgradeTaking(PublishedValues(after, key.Locale)));
+            var retired = new HashSet<string>(StringComparer.Ordinal);
+            var loose = new List<ReferenceOccurrence>();
+            var ids = new List<Guid>();
+            var seen = new HashSet<Guid>();
+            foreach (var reference in ValueWalker.References(PublishedSites(ctx.Schema, after, key.Locale).Select(Noted)))
             {
+                if (seen.Add(reference.Target))
+                {
+                    ids.Add(reference.Target);
+                }
                 if (reference.Required || (redirectTarget && RedirectRules.IsTargetReference(reference)))
                 {
                     required.Add((key, reference));
@@ -66,9 +115,25 @@ internal static class Publishing
                 {
                     targetLanguage.Add((key, reference));
                 }
+                if (!reference.Required && reference.Target != after.Entry.Id && !retired.Contains(reference.Path) &&
+                    !(after.Type.IsRedirect && RedirectRules.IsTargetReference(reference)))
+                {
+                    loose.Add(reference);
+                }
+            }
+            optional[key] = loose;
+            targets[key] = ids;
+
+            FieldSite Noted(FieldSite site)
+            {
+                if (site.Retired)
+                {
+                    retired.Add(site.Path);
+                }
+                return site;
             }
         }
-        return (required, targetLanguage);
+        return new EntryReferences(required, targetLanguage, optional, targets);
     }
 
     /// <summary>The required references of the content an entry will be live with, by where it will be.</summary>
@@ -134,10 +199,10 @@ internal static class Publishing
             var published = outcome.Plan.Publish.Select(p => p.IsInvariant ? null : p.Locale).ToHashSet();
             foreach (var key in state.LiveKeys(after).Where(k => published.Contains(null) || published.Contains(k.Locale)))
             {
-                found.AddRange(ValueWalker.Fields(ctx.Schema, after.Type, after.Type.Upgrade(PublishedValues(after, key.Locale)))
-                    .Where(site => !site.Retired && published.Contains(after.Type.HasVariants && Outermost(site).Field.Localized ? key.Locale : null))
-                    .SelectMany(ValueWalker.References)
-                    .Where(r => !r.Required && r.Target != after.Entry.Id && !(after.Type.IsRedirect && RedirectRules.IsTargetReference(r)))
+                // Validation found them, unless it judged another moment, when this document wasn't live.
+                var optional = outcome.References?.Optional.GetValueOrDefault(key) ?? References(ctx, after, [key]).Optional[key];
+                found.AddRange(optional
+                    .Where(r => published.Contains(after.Type.HasVariants && after.Type.FindField(EntryWrites.TopField(r.Path))!.Localized ? key.Locale : null))
                     .Select(r => (outcome, key, r)));
             }
         }
@@ -178,15 +243,6 @@ internal static class Publishing
         {
             ctx.Warn(warning);
         }
-
-        static FieldSite Outermost(FieldSite site)
-        {
-            while (site.Around is { } around)
-            {
-                site = around;
-            }
-            return site;
-        }
     }
 
     /// <summary>The field of a picture's type that its description is in, as pages get it (an asset stub's <c>alt</c>).</summary>
@@ -215,9 +271,9 @@ internal static class Publishing
             {
                 // What the page showed there before was told of then.
                 var before = liveBefore.Contains(key)
-                    ? ValueWalker.References(ctx.Schema, after.Type, after.Type.Upgrade(PublishedValues(outcome.Before, key.Locale))).Select(r => r.Target).Where(t => !newlyLive.Contains(t)).ToHashSet()
+                    ? ValueWalker.References(ctx.Schema, after.Type, after.Type.UpgradeTaking(PublishedValues(outcome.Before, key.Locale))).Select(r => r.Target).Where(t => !newlyLive.Contains(t)).ToHashSet()
                     : [];
-                shown.AddRange(ValueWalker.Fields(ctx.Schema, after.Type, after.Type.Upgrade(PublishedValues(after, key.Locale)))
+                shown.AddRange(ValueWalker.Fields(ctx.Schema, after.Type, after.Type.UpgradeTaking(PublishedValues(after, key.Locale)))
                     .Where(site => !site.Retired && site.Field.Kind is FieldKind.Asset or FieldKind.Refs && !HasOwnText(site))
                     .SelectMany(ValueWalker.References)
                     .Where(r => !before.Contains(r.Target) && r.TargetType is { } type && HasPictureText(ctx.Schema.FindTypeOrAlias(type)))
@@ -236,7 +292,7 @@ internal static class Publishing
             foreach (var picture in pictures.Select(state.Get).OfType<LoadedEntry>())
             {
                 var live = state.LiveKeys(picture);
-                if (chain.FirstOrDefault(l => IsLiveIn(live, group.Key.SiteId, [l])) is { } locale && IsBlank(picture.Type.Upgrade(PublishedValues(picture, locale))[PictureText]))
+                if (chain.FirstOrDefault(l => IsLiveIn(live, group.Key.SiteId, [l])) is { } locale && IsBlank(picture.PublishedFieldValue(locale, PictureText)))
                 {
                     without.Add((group.Key, picture.Entry.Id));
                 }
@@ -665,16 +721,16 @@ internal static class Publishing
         var errors = new List<ProblemError>();
         foreach (var key in state.LiveKeys(after))
         {
-            var values = type.Upgrade(PublishedValues(after, key.Locale));
             foreach (var field in unique)
             {
-                if (FieldValues.IsEmpty(field, values[field.Key]))
+                var value = after.PublishedFieldValue(key.Locale, field.Key);
+                if (FieldValues.IsEmpty(field, value))
                 {
                     continue;
                 }
-                if (await state.FindDuplicateAsync(type.Key, key.SiteId, key.Locale, field.Key, values[field.Key]!, after.Entry.Id, ct).ConfigureAwait(false) is { } other)
+                if (await state.FindDuplicateAsync(type.Key, key.SiteId, key.Locale, field.Key, value!, after.Entry.Id, ct).ConfigureAwait(false) is { } other)
                 {
-                    errors.Add(new ProblemError("/fields/" + field.Key, "notUnique", $"'{field.Key}' is {values[field.Key]!.ToJsonString()} in '{key.Locale}', like entry '{other}'"));
+                    errors.Add(new ProblemError("/fields/" + field.Key, "notUnique", $"'{field.Key}' is {value!.ToJsonString()} in '{key.Locale}', like entry '{other}'"));
                 }
             }
         }
@@ -693,7 +749,7 @@ internal static class Publishing
     {
         var type = after.Type;
         return type.Computed.Count == 0 ? null : state.LiveKeys(after).ToDictionary(key => key,
-            key => ComputedValues.Published(ctx.Registry, type, type.Upgrade(PublishedValues(after, key.Locale)), after.Entry.Id, key.Locale));
+            key => ComputedValues.Published(ctx.Registry, type, type.UpgradeTaking(PublishedValues(after, key.Locale)), after.Entry.Id, key.Locale));
     }
 
     /// <summary>
@@ -724,17 +780,17 @@ internal static class Publishing
     /// Projects an entry's published documents from its state: one per (site, locale) where it is live, with the
     /// invariant part and the variant merged, references kept as ids, and its URL and alternates. Documents in
     /// locales where it is no longer live are removed. <paramref name="computed"/> are the computed values validation found
-    /// (<see cref="CheckComputed"/>); without them they are computed here.
+    /// (<see cref="CheckComputed"/>); without them they are computed here. <paramref name="planned"/> has what else it kept of the documents.
     /// </summary>
     public static async ValueTask<IReadOnlyList<DocumentStub>> ProjectAsync(OperationContext ctx, LoadedEntry after, CancellationToken ct, IReadOnlyList<RouteRow>? canonicalRoutes = null,
-        IReadOnlyDictionary<DocumentKey, JsonObject?>? computed = null)
+        IReadOnlyDictionary<DocumentKey, JsonObject?>? computed = null, EntryOutcome? planned = null)
     {
         var entry = after.Entry;
         var type = after.Type;
         var live = entry.Lifecycle == "active" && entry.CreatedIn is null ? LiveKeys(ctx.Schema, after) : [];
         var routes = canonicalRoutes ?? (type.IsPage ? await ctx.Content.GetCanonicalRoutesAsync(entry.Id, ct).ConfigureAwait(false) : []);
         var stubs = new List<DocumentStub>();
-        foreach (var (row, stub) in BuildDocuments(ctx, after, live, routes, updatedAtPublish: false, computed))
+        foreach (var (row, stub) in BuildDocuments(ctx, after, live, routes, updatedAtPublish: false, computed, planned))
         {
             await ctx.Content.UpsertPublishedDocumentAsync(row, ct).ConfigureAwait(false);
             stubs.Add(stub);
@@ -750,14 +806,15 @@ internal static class Publishing
     /// (what it was when those versions were published).
     /// </summary>
     public static List<(PublishedDocumentRow Row, DocumentStub Stub)> BuildDocuments(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live,
-        IReadOnlyList<RouteRow> routes, bool updatedAtPublish, IReadOnlyDictionary<DocumentKey, JsonObject?>? computed = null)
+        IReadOnlyList<RouteRow> routes, bool updatedAtPublish, IReadOnlyDictionary<DocumentKey, JsonObject?>? computed = null, EntryOutcome? planned = null)
     {
         var entry = after.Entry;
         var type = after.Type;
         var result = new List<(PublishedDocumentRow, DocumentStub)>();
         foreach (var key in live)
         {
-            var values = DocumentAssembly.Merge(after, key.Locale, draft: false);
+            var document = planned?.TakeDocument(after, key);
+            var values = document is { } kept ? DocumentAssembly.MergePublished(type, kept.Values) : DocumentAssembly.Merge(after, key.Locale, draft: false);
             var main = type.HasVariants ? after.Variant(key.Locale)! : after.Invariant;
             var url = routes.FirstOrDefault(r => r.SiteId == key.SiteId && r.Locale == key.Locale)?.Path;
             var alternates = routes.Where(r => r.SiteId == key.SiteId && r.Locale != key.Locale).ToDictionary(r => r.Locale, r => r.Path, StringComparer.Ordinal);
@@ -769,7 +826,7 @@ internal static class Publishing
                 alternates,
                 updatedAtPublish ? publishedAt : ctx.Now,
                 publishedAt,
-                main.Part.FirstPublishedAt ?? publishedAt), computed);
+                main.Part.FirstPublishedAt ?? publishedAt), computed, document?.Targets);
             // The row's publish time (what listings sort and filter on as publishedAt) is the document's sys.publishedAt,
             // not the projection's time: a document projected again without its parts publishing (another locale's
             // publish, a schema action) keeps its place.

@@ -46,6 +46,9 @@ internal static class DocumentAssembly
     public static Values Merge(LoadedEntry entry, string locale, bool draft) =>
         MergeValues(entry.Type, draft ? entry.RawCurrent(locale) : Publishing.PublishedValues(entry, locale), draft);
 
+    /// <summary><see cref="Merge"/> of <see cref="Publishing.PublishedValues"/> read earlier, which it takes the values out of.</summary>
+    public static Values MergePublished(ContentTypeSchema type, JsonObject stored) => MergeValues(type, stored, draft: false);
+
     private static Values MergeValues(ContentTypeSchema type, JsonObject raw, bool draft)
     {
         var carriesUnknown = raw.Any(p => type.IsUnknownKey(p.Key));
@@ -58,16 +61,17 @@ internal static class DocumentAssembly
 
     /// <summary>
     /// A published document's body, serialized as published documents are. <paramref name="sys"/> must have a
-    /// <see cref="Sys.Version"/>, <see cref="Sys.PublishedAt"/> and <see cref="Sys.FirstPublishedAt"/>.
+    /// <see cref="Sys.Version"/>, <see cref="Sys.PublishedAt"/> and <see cref="Sys.FirstPublishedAt"/>. <paramref name="targets"/> are the
+    /// entries the values refer to, when the caller has looked already.
     /// </summary>
     public static Body Publish(OperationContext ctx, LoadedEntry entry, DocumentKey key, Values values, Sys sys,
-        IReadOnlyDictionary<DocumentKey, JsonObject?>? computed)
+        IReadOnlyDictionary<DocumentKey, JsonObject?>? computed, IReadOnlyList<Guid>? targets = null)
     {
         if (sys.Version is null || sys.PublishedAt is null || sys.FirstPublishedAt is null)
         {
             throw new ArgumentException("A published document requires a version and both publish times.", nameof(sys));
         }
-        return Build(ctx, entry, key, values, sys, draft: false, computed);
+        return Build(ctx, entry, key, values, sys, draft: false, computed, targets);
     }
 
     /// <summary>
@@ -78,7 +82,7 @@ internal static class DocumentAssembly
         Build(ctx, entry, key, values, sys, draft: true, computed: null);
 
     private static Body Build(OperationContext ctx, LoadedEntry entry, DocumentKey key, Values values, Sys sys, bool draft,
-        IReadOnlyDictionary<DocumentKey, JsonObject?>? computed)
+        IReadOnlyDictionary<DocumentKey, JsonObject?>? computed, IReadOnlyList<Guid>? targets = null)
     {
         var type = entry.Type;
         var fields = values.Fields;
@@ -120,7 +124,8 @@ internal static class DocumentAssembly
             },
             Fields = fields,
         };
-        var refIds = ValueWalker.References(schema, model, fields).Select(r => r.Target).Distinct().ToList();
+        // The applied model may keep references this one doesn't know, so what was found with this one goes only for it.
+        var refIds = targets is not null && !ctx.View.IsOlder ? targets : ValueWalker.References(schema, model, fields).Select(r => r.Target).Distinct().ToList();
         return new Body(Serialize(document, draft, unpublished: sys.Version is null), refIds,
             DocumentSortKeys.ToJson(ctx.View.IsOlder ? ctx.View.StoredSchema : ctx.Schema, ctx.View.StoredSchema, model.Key, fields, title, key.Locale),
             title, values.CarriesUnknown);

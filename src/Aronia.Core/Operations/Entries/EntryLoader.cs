@@ -85,6 +85,18 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
     /// <summary>The values the part's drafts are based on, in this part's shape; the defaults when never published.</summary>
     public JsonObject BaseFields => Schema.Upgrade(BaseStored);
 
+    /// <summary><see cref="BaseFields"/> with only <paramref name="fields"/>' values.</summary>
+    public JsonObject BaseOf(IEnumerable<string> fields)
+    {
+        var stored = BaseStored;
+        var result = new JsonObject();
+        foreach (var field in fields.Select(Schema.FindField).OfType<FieldSchema>())
+        {
+            result[field.Key] = field.TryRead(stored, out var value) ? field.UpgradeValue(value?.DeepClone()) : field.CreateDefault();
+        }
+        return result;
+    }
+
     /// <summary>
     /// The stored values the authoring view is made of: the shared draft's changed fields over what is published now,
     /// including keys the running schema doesn't know. Writes start from this, so they keep those keys.

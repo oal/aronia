@@ -191,6 +191,14 @@ public static class ValueWalker
         }
     }
 
+    /// <summary>One field as a field set, to walk its value alone.</summary>
+    internal sealed class OneField(FieldSchema field) : IFieldSet
+    {
+        public IReadOnlyList<FieldSchema> Fields { get; } = [field];
+
+        public FieldSchema? FindField(string key) => key == field.Key ? field : null;
+    }
+
     /// <summary>Every component in the tree, outermost first.</summary>
     public static IEnumerable<ComponentSite> Components(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields") =>
         Fields(schema, set, values, pointer).SelectMany(ComponentsAt);
@@ -234,8 +242,14 @@ public static class ValueWalker
     /// <summary>Every reference in the tree: reference and asset fields, internal links, rich-text links and shared components.</summary>
     public static IEnumerable<ReferenceOccurrence> References(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields")
     {
+        return References(Fields(schema, set, values, pointer));
+    }
+
+    /// <summary>The references of <see cref="Fields"/>' sites, in the order <see cref="References(ContentSchema, IFieldSet, JsonObject, string)"/> has them: shared components last.</summary>
+    internal static IEnumerable<ReferenceOccurrence> References(IEnumerable<FieldSite> sites)
+    {
         var shared = new List<ReferenceOccurrence>();
-        foreach (var site in Fields(schema, set, values, pointer))
+        foreach (var site in sites)
         {
             foreach (var occurrence in FieldReferences(site))
             {

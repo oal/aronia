@@ -253,14 +253,14 @@ internal static class EntryWrites
     private static Dictionary<string, (IFieldSet Set, JsonObject Fields, string Pointer)> NestedSets(ContentSchema schema, FieldSchema field, JsonObject values)
     {
         var sets = new Dictionary<string, (IFieldSet, JsonObject, string)>(StringComparer.Ordinal);
-        foreach (var site in ValueWalker.Fields(schema, new OneField(field), values))
+        foreach (var site in ValueWalker.Fields(schema, new ValueWalker.OneField(field), values))
         {
             if (site.Field is { Kind: FieldKind.Object, Object: { } obj } && site.Value is JsonObject fields)
             {
                 sets.TryAdd(site.Path, (obj, fields, site.Pointer));
             }
         }
-        foreach (var item in ValueWalker.Components(schema, new OneField(field), values))
+        foreach (var item in ValueWalker.Components(schema, new ValueWalker.OneField(field), values))
         {
             IFieldSet? set = item.Field.Kind == FieldKind.Objects ? item.Field.Object : (string?)(item.Item["componentType"] ?? item.Item["type"]) is { } key ? schema.FindType(key) : null;
             if (set is not null && !item.IsShared && item.Item["fields"] is JsonObject fields)
@@ -376,7 +376,7 @@ internal static class EntryWrites
     private static Dictionary<string, FieldSite> Sites(ContentSchema schema, FieldSchema field, JsonObject values)
     {
         var sites = new Dictionary<string, FieldSite>(StringComparer.Ordinal);
-        foreach (var site in ValueWalker.Fields(schema, new OneField(field), values))
+        foreach (var site in ValueWalker.Fields(schema, new ValueWalker.OneField(field), values))
         {
             sites.TryAdd(site.Path, site);
         }
@@ -430,14 +430,6 @@ internal static class EntryWrites
     }
 
     private static bool Empty(FieldSchema field, JsonNode? value) => value is null || JsonNode.DeepEquals(value, field.CreateDefault());
-
-    /// <summary>One field as a field set, to walk the values under it alone.</summary>
-    private sealed class OneField(FieldSchema field) : IFieldSet
-    {
-        public IReadOnlyList<FieldSchema> Fields { get; } = [field];
-
-        public FieldSchema? FindField(string key) => key == field.Key ? field : null;
-    }
 
     /// <summary>
     /// Saves a part's draft in its layer from the entry's view after a write: the part's fields (plus values of fields
@@ -597,9 +589,9 @@ internal static class EntryWrites
             .Where(r => changed.Contains(TopField(r.Path)))
             .Select(r => Row(entryId, locale, null, changesetId, true, r))];
 
-    /// <summary>A version's rows in the reference index.</summary>
-    public static IReadOnlyList<ReferenceRow> VersionReferences(ContentSchema schema, PartSchema part, Guid entryId, string locale, Guid versionId, JsonObject fields) =>
-        [.. ValueWalker.References(schema, part, part.Upgrade(fields)).Select(r => Row(entryId, locale, versionId, null, false, r))];
+    /// <summary>A version's rows in the reference index. With <paramref name="upgraded"/>, its values are in the part's shape.</summary>
+    public static IReadOnlyList<ReferenceRow> VersionReferences(ContentSchema schema, PartSchema part, Guid entryId, string locale, Guid versionId, JsonObject fields, bool upgraded = false) =>
+        [.. ValueWalker.References(schema, part, upgraded ? fields : part.Upgrade(fields)).Select(r => Row(entryId, locale, versionId, null, false, r))];
 
     private static ReferenceRow Row(Guid entryId, string locale, Guid? versionId, Guid? changesetId, bool draft, ReferenceOccurrence r) =>
         new(entryId, locale, versionId, changesetId, draft, false, r.Path, r.Target, Kind(r.Kind), r.Required);

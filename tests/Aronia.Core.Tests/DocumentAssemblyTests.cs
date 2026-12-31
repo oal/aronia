@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Aronia.Content;
 using Aronia.Operations;
 using Aronia.Operations.Entries;
@@ -95,6 +96,67 @@ public sealed class DocumentAssemblyTests
 
         var draftWithoutAlternates = DocumentAssembly.Draft(ctx, loaded, Key, draftValues, sys with { Alternates = null });
         Assert.Empty(JsonNode.Parse(draftWithoutAlternates.DocumentJson)!["sys"]!["alternates"]!.AsObject());
+    }
+
+    [Fact]
+    public void References_read_where_they_are_stored_are_those_of_the_merged_values()
+    {
+        // A renamed field, a field the variant overlays, a retired one, and one with no stored value.
+        const string Fields = """
+            ,
+            { "key": "related", "kind": "ref", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "targets": ["page"], "renamedFrom": ["linked"] },
+            { "key": "must", "kind": "ref", "format": null, "required": true, "nullable": false, "localized": true, "default": null, "constraints": {}, "builtIn": false, "targets": ["page"] },
+            { "key": "old", "kind": "ref", "format": null, "required": false, "nullable": true, "localized": false, "retired": true, "default": null, "constraints": {}, "builtIn": false, "targets": ["page"] },
+            { "key": "none", "kind": "ref", "format": null, "required": false, "nullable": true, "localized": true, "default": null, "constraints": {}, "builtIn": false, "targets": ["page"] }
+            """;
+        var schema = ContentSchema.Parse(Regex.Replace(ManifestFor("sha256:refs", computed: false),
+            """,\s*\{ "key": "related".*?\}(?=\s*\])""", Fields, RegexOptions.Singleline));
+        var ctx = NewContext(schema);
+        var (related, must, old, before) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        static JsonObject To(Guid id) => new() { ["id"] = id.ToString(), ["type"] = "page" };
+        var loaded = Loaded(schema, sharedDrafts: false, invariantData: new JsonObject
+        {
+            ["slug"] = "a", ["linked"] = To(related), ["old"] = To(old),
+            ["must"] = To(before), // from before the field was localized
+        });
+        var variant = loaded.Variant("en")!;
+        loaded = loaded.WithPart(variant with { Published = variant.Published! with { Data = new JsonObject { ["heading"] = "Hello", ["must"] = To(must) } } });
+
+        var found = Publishing.References(ctx, loaded, [Key]);
+
+        Assert.Equal(ValueWalker.References(schema, loaded.Type, loaded.Type.Upgrade(Publishing.PublishedValues(loaded, "en"))).Select(r => r.Target), found.Targets[Key]);
+        Assert.Equal([related, must, old], found.Targets[Key]);
+        Assert.Equal([must], found.Required.Select(r => r.Ref.Target));
+        Assert.Equal([related], found.Optional[Key].Select(r => r.Target));
+        Assert.True(loaded.Invariant.Published!.Data.ContainsKey("linked"));
+    }
+
+    [Fact]
+    public void A_document_kept_from_validation_is_the_one_built_without_it()
+    {
+        var schema = ContentSchema.Parse(ManifestFor("sha256:kept", computed: true));
+        var ctx = NewContext(schema, [new ContentTypeInfo<JsonObject>("page", v => v, f => f, Line)]);
+        var loaded = Loaded(schema, sharedDrafts: false);
+        var stored = loaded.Invariant.Published!.Data.ToJsonString();
+        var outcome = new EntryOutcome(new EntryPlan(loaded), loaded, []);
+        outcome.FindReferences(ctx, [Key]);
+
+        var kept = Assert.Single(Publishing.BuildDocuments(ctx, loaded, [Key], [], updatedAtPublish: true, planned: outcome));
+        var built = Assert.Single(Publishing.BuildDocuments(ctx, loaded, [Key], [], updatedAtPublish: true));
+
+        Assert.Equal(built.Row.DocumentJson, kept.Row.DocumentJson);
+        Assert.Equal(built.Row.RefIds, kept.Row.RefIds);
+        Assert.Equal([TargetId], kept.Row.RefIds);
+        Assert.Equal(built.Row.SortKeysJson, kept.Row.SortKeysJson);
+        // The computed value went into the document, not into the version.
+        Assert.Equal(stored, loaded.Invariant.Published!.Data.ToJsonString());
+
+        // It is given once, and never for a version that wasn't validated.
+        Assert.Null(outcome.TakeDocument(loaded, Key));
+        outcome.FindReferences(ctx, [Key]);
+        var variant = loaded.Variant("en")!;
+        Assert.Null(outcome.TakeDocument(loaded.WithPart(variant with { Published = variant.Published! with { Data = new JsonObject { ["heading"] = "Other" } } }), Key));
+        Assert.NotNull(outcome.TakeDocument(loaded.WithPart(variant with { Published = variant.Published! with { Number = 7 } }), Key));
     }
 
     [Fact]
