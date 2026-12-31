@@ -22,6 +22,13 @@ namespace Aronia.Cli.Commands;
 /// </summary>
 internal static class DevCommand
 {
+    internal const string StopOnStdinEndOption = "--stop-on-stdin-end";
+
+    // Programs that start aronia dev read these two lines on stderr to follow it, so their text is a contract. They are
+    // dev's own lines, without the [label] that its processes' output has.
+    internal const string HostReadyLine = "Host: ready";
+    internal const string RunningLine = "Running. Press Ctrl+C to stop.";
+
     public static Command Create(CliContext context, Func<CliOutput> output, Func<Command> root)
     {
         var noWeb = new Option<bool>("--no-web") { Description = "Don't start the front end." };
@@ -37,10 +44,14 @@ internal static class DevCommand
             HelpName = "token",
         };
         var pgPort = new Option<int?>("--pg-port") { Description = "The port Postgres listens on, on 127.0.0.1 (default: dev.pgPort in aronia.json, else 55432). Unused with SQLite storage.", HelpName = "port" };
+        var stopOnStdinEnd = new Option<bool>(StopOnStdinEndOption)
+        {
+            Description = "Stop as after Ctrl+C when standard input ends, for a program that starts dev and holds the other end: dev then stops when that program closes it or dies. What arrives on the input is ignored, and dev asks no questions.",
+        };
         var command = new Command("dev",
             "Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed when the database is empty, codegen --watch and the front-end dev server. Ctrl+C stops everything and waits until it has; a second Ctrl+C ends at once.")
         {
-            noWeb, noSeed, reset, dryRun, confirm, pgPort,
+            noWeb, noSeed, reset, dryRun, confirm, pgPort, stopOnStdinEnd,
         };
         command.SetAction((parse, cancellationToken) => CliRunner.RunAsync(output(), () =>
             RunAsync(context, output(), root, parse.GetValue(noWeb), parse.GetValue(noSeed), parse.GetValue(reset), parse.GetValue(dryRun), parse.GetValue(confirm), parse.GetValue(pgPort),
@@ -325,7 +336,7 @@ internal static class DevCommand
                         {
                             if (await IsOurHostAsync(response, http, baseUrl, token, devRun, ct).ConfigureAwait(false))
                             {
-                                log.Note("Host: ready");
+                                log.Note(HostReadyLine);
                                 return;
                             }
                             notOursSince ??= Stopwatch.StartNew();
@@ -448,7 +459,7 @@ internal static class DevCommand
                     }
                 }, stop.Token);
             }
-            log.Note("Running. Press Ctrl+C to stop.");
+            log.Note(RunningLine);
 
             // Until Ctrl+C, or until a child exits on its own (a crash), which stops the rest.
             Task? childWake = null;
@@ -540,7 +551,7 @@ internal static class DevCommand
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Ctrl+C.
+            // Ctrl+C, SIGTERM or the end of the input.
         }
         finally
         {
@@ -1517,7 +1528,8 @@ internal static class DevCommand
         var info = new ProcessStartInfo(executable)
         {
             WorkingDirectory = directory,
-            RedirectStandardInput = !OperatingSystem.IsWindows(),
+            // It stays open while dev runs: some watchers end when their input does.
+            RedirectStandardInput = !OperatingSystem.IsWindows() || DevTermination.WatchesInput.Value,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -1588,15 +1600,17 @@ internal static class DevCommand
 
     /// <param name="ownGroup">
     /// Out of the terminal's process group, so Ctrl+C doesn't reach it. On Unix it still ends with this process, since the
-    /// group wrapper ends it when its stdin closes.
+    /// group wrapper ends it when its stdin closes. A dev that watches its own input always does this on Unix.
     /// </param>
     internal static async Task<(int ExitCode, string Output)> RunToEndAsync(string file, IReadOnlyList<string> arguments, CancellationToken cancellationToken,
         bool ownGroup = false)
     {
-        var (executable, command) = ownGroup && !OperatingSystem.IsWindows() ? InOwnGroup(file, arguments) : (file, arguments);
+        var watchesInput = DevTermination.WatchesInput.Value;
+        var wrapped = (ownGroup || watchesInput) && !OperatingSystem.IsWindows();
+        var (executable, command) = wrapped ? InOwnGroup(file, arguments) : (file, arguments);
         var info = new ProcessStartInfo(executable)
         {
-            RedirectStandardInput = ownGroup && !OperatingSystem.IsWindows(),
+            RedirectStandardInput = wrapped || watchesInput,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -1622,7 +1636,17 @@ internal static class DevCommand
         using var _ = process;
         var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
         var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (watchesInput)
+        {
+            // A terminal's Ctrl+C reaches this process too, but the end of the input reaches only dev. A container start left
+            // running (it may be pulling the image) would start the container after dev has stopped it.
+            await StopProcessesAsync([process], StopWait).ConfigureAwait(false);
+            throw;
+        }
         return (process.ExitCode, await stdout.ConfigureAwait(false) + await stderr.ConfigureAwait(false));
     }
 

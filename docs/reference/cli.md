@@ -307,6 +307,7 @@ Run the project locally without Aspire: Postgres in a container (persistent volu
 | `--dry-run` | With --reset: show what will be lost and get a confirm token without changing or starting anything. |
 | `--confirm` `<token>` | The confirm token from a --dry-run (or a first --reset call) of the same command; a reset needs one when not asked on a terminal. |
 | `--pg-port` `<port>` | The port Postgres listens on, on 127.0.0.1 (default: dev.pgPort in aronia.json, else 55432). Unused with SQLite storage. |
+| `--stop-on-stdin-end` | Stop as after Ctrl+C when standard input ends, for a program that starts dev and holds the other end: dev then stops when that program closes it or dies. What arrives on the input is ignored, and dev asks no questions. |
 
 ## `aronia discard <ref>`
 
