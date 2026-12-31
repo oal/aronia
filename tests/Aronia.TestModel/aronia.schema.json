@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:f80aca394d2048579cfea2f595615f9feaaebcdd62a4169e0e7309f24a0f6cb6",
+  "hash": "sha256:7551ac8a6cf509d31b390b61030e91e1c87acffb82ff0bd145278aea66c9cfd8",
   "sites": [
     {
       "id": "canonical",
@@ -903,6 +903,19 @@
           "constraints": {},
           "builtIn": false,
           "object": "FormChoice"
+        },
+        {
+          "key": "fixedOptions",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "matchedInvariant": true,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["formOption"]
         },
         {
           "key": "shared",

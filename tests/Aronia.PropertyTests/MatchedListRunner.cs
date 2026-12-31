@@ -25,6 +25,7 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
     private readonly Dictionary<string, int> _kinds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _reasons = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _layers = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, JsonObject?> _publishedViews = [];
     private readonly List<Dictionary<string, long>> _revisions = [];
     private readonly Dictionary<string, DateTimeOffset> _draftUpdated = new(StringComparer.Ordinal);
     private HttpClient? _other;
@@ -54,6 +55,7 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
     public async Task RunAsync(IReadOnlyList<MatchedCommand> program)
     {
         var model = new MatchedModel();
+        _publishedViews.Clear();
         var id = await SetupAsync(model);
         _revisions.Clear();
         _revisions.Add(await CheckViewsAsync(id, model, commandCount: 0));
@@ -543,13 +545,18 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
         {
             throw new PropertyFailure($"shared languages differ in item keys: {string.Join(", ", sharedKeys.Select(k => $"{MatchedModel.LocaleCode(k.Locale)} [{string.Join(", ", k.Keys)}]"))}.");
         }
-        var changesetKeys = new List<(int Locale, List<string?> Keys)>();
-        foreach (var locale in new[] { MatchedModel.En, MatchedModel.De })
+        var drafted = await ChangesetDraftedLocalesAsync(id);
+        var shapes = new List<(int Locale, string Shape)>();
+        foreach (var locale in new[] { MatchedModel.En, MatchedModel.Nb, MatchedModel.De, MatchedModel.Fr })
         {
             var expected = model.View(true, locale);
-            if (expected is null)
+            if (expected is null && !drafted.Contains(locale))
             {
                 continue;
+            }
+            if (expected is null)
+            {
+                throw new PropertyFailure($"changeset has a '{MatchedModel.LocaleCode(locale)}' draft that the model does not have.");
             }
             var url = $"entries/{id}?locale={MatchedModel.LocaleCode(locale)}&changeset={_changeset}";
             var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, url, null);
@@ -559,16 +566,90 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
             }
             revisions["changeset:" + MatchedModel.LocaleCode(locale)] = (long)json!["sys"]!["revision"]!;
             CheckFields(json!, expected, $"changeset {MatchedModel.LocaleCode(locale)}");
-            if (locale != MatchedModel.De)
+            if (drafted.Contains(locale))
             {
-                changesetKeys.Add((locale, [.. json!["fields"]!["inputs"]!.AsArray().Select(i => (string?)i!["key"])]));
+                shapes.Add((locale, MatchedListInvariant.Shape(json)));
             }
         }
-        if (changesetKeys.Count > 1 && changesetKeys.Any(k => !k.Keys.SequenceEqual(changesetKeys[0].Keys)))
+        await EnsurePublishedAsync(id);
+        for (var i = 0; i < shapes.Count; i++)
         {
-            throw new PropertyFailure($"changeset languages differ in item keys: {string.Join(", ", changesetKeys.Select(k => $"{MatchedModel.LocaleCode(k.Locale)} [{string.Join(", ", k.Keys)}]"))}.");
+            for (var j = i + 1; j < shapes.Count; j++)
+            {
+                if (shapes[i].Shape != shapes[j].Shape && BaseShape(shapes[i].Locale) == BaseShape(shapes[j].Locale))
+                {
+                    throw new PropertyFailure($"changeset languages differ in items or invariant values while their published versions agree: {MatchedModel.LocaleCode(shapes[i].Locale)}: {shapes[i].Shape} | {MatchedModel.LocaleCode(shapes[j].Locale)}: {shapes[j].Shape}");
+                }
+            }
         }
         return revisions;
+    }
+
+    private async Task EnsurePublishedAsync(string id)
+    {
+        if (_publishedViews.Count > 0)
+        {
+            return;
+        }
+        for (var locale = 0; locale < MatchedModel.LocaleCodes.Length; locale++)
+        {
+            var code = MatchedModel.LocaleCode(locale);
+            var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, $"entries/{id}/versions?locale={code}&kind=published&limit=1", null);
+            if ((int)status != 200)
+            {
+                throw new PropertyFailure($"Reading published versions of {code} answered {(int)status}: {text}");
+            }
+            if (json?["items"] is not JsonArray items || items.Count == 0)
+            {
+                _publishedViews[locale] = null;
+                continue;
+            }
+            var versionId = (string)items[0]!["id"]!;
+            var (versionStatus, versionJson, versionText) = await SendAsync(host.Authoring, HttpMethod.Get, $"entries/{id}/versions/{versionId}", null);
+            if ((int)versionStatus != 200)
+            {
+                throw new PropertyFailure($"Reading published version {versionId} answered {(int)versionStatus}: {versionText}");
+            }
+            _publishedViews[locale] = versionJson!.AsObject();
+        }
+    }
+
+    private string BaseShape(int locale)
+    {
+        if (_publishedViews.TryGetValue(locale, out var own) && own is not null)
+        {
+            return MatchedListInvariant.Shape(own);
+        }
+        for (var l = 0; l < MatchedModel.LocaleCodes.Length; l++)
+        {
+            if (_publishedViews.TryGetValue(l, out var live) && live is not null)
+            {
+                return MatchedListInvariant.Shape(live);
+            }
+        }
+        return "";
+    }
+
+    private async Task<HashSet<int>> ChangesetDraftedLocalesAsync(string id)
+    {
+        var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, $"entries/{id}/drafts", null);
+        if ((int)status != 200)
+        {
+            throw new PropertyFailure($"Reading drafts answered {(int)status}: {text}");
+        }
+        var result = new HashSet<int>();
+        foreach (var item in json?["items"]?.AsArray().OfType<JsonObject>() ?? [])
+        {
+            if ((string?)item["changeset"]?["id"] == _changeset && (string?)item["locale"] is { } locale)
+            {
+                var index = Array.IndexOf(MatchedModel.LocaleCodes, locale);
+                if (index >= 0)
+                {
+                    result.Add(index);
+                }
+            }
+        }
+        return result;
     }
 
     private async Task CheckAutosaveAsync(int step, string id, MatchedCommand command, MatchedOutcome outcome, MatchedModel model)

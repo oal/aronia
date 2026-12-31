@@ -50,7 +50,12 @@ public sealed class RevisionModel
             {
                 throw new PropertyFailure($"Revision {group.Key.Revision} of entry {group.Key.Entry} was written in one step and is shown in {string.Join(" and ", group.Select(r => Name(r.View)))}.");
             }
-            _layers[group.Key] = worker ? new Layer(true, null) : new Layer(false, group.First().View);
+            // A worker publishes in a tick, but a publish's carry takes its own draft revision
+            // in the shared view; only revisions of views in the tick are publishes.
+            var views = group.Select(r => r.View).Distinct().ToList();
+            _layers[group.Key] = worker && !(views.Count == 1 && views[0] is null)
+                ? new Layer(true, null)
+                : new Layer(false, views[0]);
         }
         _new.Clear();
     }

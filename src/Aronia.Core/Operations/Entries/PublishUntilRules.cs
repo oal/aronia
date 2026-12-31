@@ -178,6 +178,11 @@ internal static class PublishUntilRules
         {
             foreach (var key in state.LiveKeys(after))
             {
+                // A carried-only language that has ended is left out of this publish, not published with a past time.
+                if (outcome.Plan.SkippedCarried.Any(p => p.Locale == key.Locale))
+                {
+                    continue;
+                }
                 if (PublishUntilRules.Effective(after, key.Locale) is { } end && end <= dueAt)
                 {
                     throw Passed(entry, key.Locale, end, dueAt);

@@ -292,6 +292,7 @@ internal static class DraftDiscards
             await ctx.Content.SaveDraftAsync(shared with
             {
                 Data = (JsonObject?)part.Base?.Data.DeepClone() ?? part.Schema.CreateDefaults(), ChangedFields = [], Bases = [], Conflicts = [], Revision = revision, UpdatedAt = ctx.Now,
+                CarriedOnly = false,
             }, ct).ConfigureAwait(false);
             await ctx.Content.ReplaceDraftReferencesAsync(part.Part.EntryId, part.Locale, null, [], ct).ConfigureAwait(false);
             await ctx.Content.RecordBesideAsync(part.Part.EntryId, null, revision, ct).ConfigureAwait(false);

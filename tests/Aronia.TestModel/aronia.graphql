@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:f80aca394d2048579cfea2f595615f9feaaebcdd62a4169e0e7309f24a0f6cb6). The model build writes it; don't edit it by hand.
+# manifest (sha256:7551ac8a6cf509d31b390b61030e91e1c87acffb82ff0bd145278aea66c9cfd8). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -675,6 +675,7 @@ type FormInput {
   tag: Tag
   fixedTag: Tag
   fixed: [FormChoice!]!
+  fixedOptions: [FormOption!]!
   shared: Hero
 }
 
