@@ -174,7 +174,7 @@ internal static class ChangesetAccess
 
     /// <summary>
     /// A stored result as the actor gets it: its <c>changeset</c> is null when it names one they don't see; and when the run's
-    /// own changeset is one they don't see, it keeps its counts and drops the changeset and its entries' ids and keys.
+    /// own changeset is one they don't see, it keeps its counts and drops the changeset and its entries' ids, keys, types and titles.
     /// </summary>
     public static JsonNode? ShownResult(Actor actor, JsonNode? stored, IReadOnlySet<Guid> unseen, bool ownUnseen = false)
     {
@@ -210,9 +210,9 @@ internal static class ChangesetAccess
     }
 
     /// <summary>
-    /// A stored result of a run whose own changeset the actor doesn't see: booleans, counts, codes and outcomes stay; the
-    /// changeset, warnings' messages and entry ids, skipped reasons, asset identifiers and a nested run's result and problem
-    /// leave out anything that names entries or the changeset.
+    /// A stored result of a run whose own changeset the actor doesn't see: booleans, counts, codes and step outcomes stay;
+    /// the changeset, warnings' messages, entry ids, keys, types and titles, skipped reasons, asset identifiers and a nested
+    /// run's result and problem leave out anything that names entries or the changeset.
     /// </summary>
     private static JsonObject RedactOwnRunResult(Actor actor, JsonObject stored, IReadOnlySet<Guid> unseen)
     {
@@ -228,6 +228,13 @@ internal static class ChangesetAccess
             {
                 HideEntryId(step);
                 HideIdAndSlug(step);
+                foreach (var key in new[] { "type", "title" })
+                {
+                    if (step.ContainsKey(key))
+                    {
+                        step[key] = null;
+                    }
+                }
                 if (step["assets"] is JsonArray stepAssets)
                 {
                     RedactAssets(stepAssets);
