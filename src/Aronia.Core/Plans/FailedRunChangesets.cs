@@ -29,14 +29,35 @@ internal static class FailedRunChangesets
     /// The changesets holding entries among <paramref name="ids"/> (other than <paramref name="target"/>) that a plan of
     /// this actor may replace, tested without locks.
     /// </summary>
-    public static async ValueTask<IReadOnlyList<Guid>> FindAsync(OperationContext ctx, IReadOnlyCollection<Guid> ids, Guid? target, CancellationToken ct)
+    public static ValueTask<IReadOnlyList<Guid>> FindAsync(OperationContext ctx, IReadOnlyCollection<Guid> ids, Guid? target, CancellationToken ct) =>
+        FindAsync(ctx.Session, ctx.Actor, ctx.Now, ids, target, ct);
+
+    /// <summary>
+    /// <see cref="FindAsync(OperationContext, IReadOnlyCollection{Guid}, Guid?, CancellationToken)"/> in a session of its
+    /// own (a read before a run takes its write turn): it reads nothing but what it tests, and takes no locks.
+    /// </summary>
+    public static async ValueTask<IReadOnlyList<Guid>> FindAsync(IStorageSession session, Actor actor, DateTimeOffset now,
+        IReadOnlyCollection<Guid> ids, Guid? target, CancellationToken ct)
     {
         if (ids.Count == 0)
         {
             return [];
         }
-        var heads = await ctx.Content.GetEntryHeadsAsync(ids, ct).ConfigureAwait(false);
-        var candidates = heads.Values
+        var heads = await session.Content.GetEntryHeadsAsync(ids, ct).ConfigureAwait(false);
+        return await FindInHeadsAsync(session, actor, now, heads.Values, target, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The changesets named by these entry heads' <c>CreatedIn</c> (other than <paramref name="target"/>) that a plan
+    /// of this actor may replace, tested without locks and without reading the entries again.
+    /// </summary>
+    public static ValueTask<IReadOnlyList<Guid>> FindInHeadsAsync(OperationContext ctx, IEnumerable<EntryHead> heads, Guid? target, CancellationToken ct) =>
+        FindInHeadsAsync(ctx.Session, ctx.Actor, ctx.Now, heads, target, ct);
+
+    private static async ValueTask<IReadOnlyList<Guid>> FindInHeadsAsync(IStorageSession session, Actor actor, DateTimeOffset now,
+        IEnumerable<EntryHead> heads, Guid? target, CancellationToken ct)
+    {
+        var candidates = heads
             .Where(h => h.CreatedIn is { } createdIn && createdIn != target)
             .Select(h => h.CreatedIn!.Value)
             .Distinct()
@@ -45,7 +66,8 @@ internal static class FailedRunChangesets
         var found = new List<Guid>();
         foreach (var id in candidates)
         {
-            if (await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is { } changeset && await IsReplaceableAsync(ctx, changeset, ct).ConfigureAwait(false))
+            if (await session.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is { } changeset
+                && await IsReplaceableAsync(session, actor, now, changeset, ct).ConfigureAwait(false))
             {
                 found.Add(id);
             }
@@ -60,7 +82,7 @@ internal static class FailedRunChangesets
     /// </summary>
     public static async ValueTask<Replacement?> ReplacementAsync(OperationContext ctx, ChangesetRow lockedChangeset, CancellationToken ct)
     {
-        if (!await IsReplaceableAsync(ctx, lockedChangeset, ct).ConfigureAwait(false))
+        if (!await IsReplaceableAsync(ctx.Session, ctx.Actor, ctx.Now, lockedChangeset, ct).ConfigureAwait(false))
         {
             return null;
         }
@@ -101,17 +123,17 @@ internal static class FailedRunChangesets
     }
 
     /// <summary>Whether this changeset meets every condition of the summary, read now (the caller holds its lock to decide to change it).</summary>
-    private static async ValueTask<bool> IsReplaceableAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct)
+    private static async ValueTask<bool> IsReplaceableAsync(IStorageSession session, Actor actor, DateTimeOffset now, ChangesetRow changeset, CancellationToken ct)
     {
         if (changeset.State != ChangesetStates.Open || changeset.Version != 1)
         {
             return false;
         }
-        if (!await ChangesetAccess.SeesAsync(ctx, changeset.Id, ct).ConfigureAwait(false))
+        if (!await ChangesetAccess.SeesAsync(session.Content, actor, changeset.Id, ct).ConfigureAwait(false))
         {
             return false;
         }
-        var runs = await ctx.Session.Operations.FindRunsWithChangesetAsync(changeset.Id, ct).ConfigureAwait(false);
+        var runs = await session.Operations.FindRunsWithChangesetAsync(changeset.Id, ct).ConfigureAwait(false);
         if (runs.Any(r => r.State is RunStates.Queued or RunStates.Running))
         {
             return false;
@@ -119,27 +141,27 @@ internal static class FailedRunChangesets
         // A failed or cancelled plans.apply run of this actor made it; its end is when the plan's own work stopped.
         var maker = runs.FirstOrDefault(r => r.Operation == PlanRuns.ApplyOperation
             && r.State is RunStates.Failed or RunStates.Cancelled
-            && r.Actor.Kind == ctx.Actor.Kind && r.Actor.Id == ctx.Actor.Id
+            && r.Actor.Kind == actor.Kind && r.Actor.Id == actor.Id
             && r.Input["createdChangeset"] is JsonValue value && value.TryGetValue<bool>(out var made) && made);
         if (maker?.FinishedAt is not { } finishedAt)
         {
             return false;
         }
-        foreach (var author in await ctx.Content.GetAuthorsAsync(changeset.Id, ct).ConfigureAwait(false))
+        foreach (var author in await session.Content.GetAuthorsAsync(changeset.Id, ct).ConfigureAwait(false))
         {
-            if (author.Kind != ctx.Actor.Kind || author.Id != ctx.Actor.Id)
+            if (author.Kind != actor.Kind || author.Id != actor.Id)
             {
                 return false;
             }
         }
-        if (await ctx.Content.AnyLeaseInChangesetAsync(changeset.Id, ctx.Now, ct).ConfigureAwait(false)
-            || await ctx.Content.AnyVersionOfChangesetAsync(changeset.Id, ct).ConfigureAwait(false))
+        if (await session.Content.AnyLeaseInChangesetAsync(changeset.Id, now, ct).ConfigureAwait(false)
+            || await session.Content.AnyVersionOfChangesetAsync(changeset.Id, ct).ConfigureAwait(false))
         {
             return false;
         }
         // Anyone who edited it by hand afterwards (the same actor included) leaves a draft or change newer than the run's end.
-        if ((await ctx.Content.GetChangesetDraftsAsync(changeset.Id, ct).ConfigureAwait(false)).Any(d => d.UpdatedAt > finishedAt)
-            || (await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false)).Any(c => c.CreatedAt > finishedAt))
+        if ((await session.Content.GetChangesetDraftsAsync(changeset.Id, ct).ConfigureAwait(false)).Any(d => d.UpdatedAt > finishedAt)
+            || (await session.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false)).Any(c => c.CreatedAt > finishedAt))
         {
             return false;
         }

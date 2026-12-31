@@ -312,38 +312,48 @@ internal static class PlanRuns
         try
         {
             // A corrected plan over the untouched changeset of a failed or cancelled run of the same actor replaces that
-            // changeset: its entries are locked and it is abandoned before any chunk runs. After the first time it finds
-            // nothing, and SaveAsync fences a worker that lost its lease so the replacement rolls back.
+            // changeset: its entries are locked and it is abandoned before any chunk runs. Candidates are found in a
+            // read-only session first, so a run with nothing to replace takes no write turn before its first chunk.
+            // SaveAsync fences a worker that lost its lease so the replacement rolls back.
             var stopped = false;
-            await executor.RunInTransactionAsync(operation, actor, input, async (ctx, token) =>
+            var createdIds = PlanExecutor.CreateIds(plan, key => names.IdOf(key));
+            IReadOnlyList<Guid> candidates;
+            await using (var read = await executor.Storage.BeginReadAsync(ct).ConfigureAwait(false))
             {
-                if (await OwnedAsync(ctx, run, token).ConfigureAwait(false) is not { } row)
+                var now = clock.GetUtcNow();
+                now = now.AddTicks(-(now.Ticks % 10));
+                candidates = await FailedRunChangesets.FindAsync(read, run.Actor, now, createdIds, changesetId, ct).ConfigureAwait(false);
+            }
+            if (candidates.Count > 0)
+            {
+                await executor.RunInTransactionAsync(operation, actor, input, async (ctx, token) =>
                 {
-                    stopped = true;
-                    return;
-                }
-                if (row.CancelRequested)
-                {
-                    current = row with { State = RunStates.Cancelled, LeaseUntil = null, UpdatedAt = ctx.Now, FinishedAt = ctx.Now };
-                    await SaveAsync(ctx, current, run, token).ConfigureAwait(false);
-                    stopped = true;
-                    return;
-                }
-                var createdIds = PlanExecutor.CreateIds(plan, key => names.IdOf(key));
-                if (await FailedRunChangesets.FindAsync(ctx, createdIds, changesetId, token).ConfigureAwait(false) is { Count: > 0 } candidates
-                    && await FailedRunChangesets.LockAsync(ctx, candidates, token).ConfigureAwait(false) is { Count: > 0 } replacements)
-                {
-                    await ctx.Content.LockEntriesAsync([.. replacements.SelectMany(r => r.Entries).Distinct().Order()], token).ConfigureAwait(false);
-                    foreach (var replacement in replacements)
+                    if (await OwnedAsync(ctx, run, token).ConfigureAwait(false) is not { } row)
                     {
-                        await FailedRunChangesets.RemoveAsync(ctx, replacement, token).ConfigureAwait(false);
+                        stopped = true;
+                        return;
                     }
+                    if (row.CancelRequested)
+                    {
+                        current = row with { State = RunStates.Cancelled, LeaseUntil = null, UpdatedAt = ctx.Now, FinishedAt = ctx.Now };
+                        await SaveAsync(ctx, current, run, token).ConfigureAwait(false);
+                        stopped = true;
+                        return;
+                    }
+                    if (await FailedRunChangesets.LockAsync(ctx, candidates, token).ConfigureAwait(false) is { Count: > 0 } replacements)
+                    {
+                        await ctx.Content.LockEntriesAsync([.. replacements.SelectMany(r => r.Entries).Distinct().Order()], token).ConfigureAwait(false);
+                        foreach (var replacement in replacements)
+                        {
+                            await FailedRunChangesets.RemoveAsync(ctx, replacement, token).ConfigureAwait(false);
+                        }
+                        await SaveAsync(ctx, row, run, token).ConfigureAwait(false);
+                    }
+                }, ct).ConfigureAwait(false);
+                if (stopped)
+                {
+                    return;
                 }
-                await SaveAsync(ctx, row, run, token).ConfigureAwait(false);
-            }, ct).ConfigureAwait(false);
-            if (stopped)
-            {
-                return;
             }
             while ((int)current.Checkpoint["next"]! < plan.Steps.Count)
             {
