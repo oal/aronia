@@ -398,7 +398,12 @@ publish: true
   is validated and published, so a plan is never half live. There is no simulation code path. Non-transactional plans
   need per-step undo and a dry-run simulator.
   - **Small plans** (up to `Aronia:Plans:DryRunStepLimit`, default 500 steps) apply in one transaction, and their dry
-    run is the real run, rolled back, with a result per step.
+    run is the real run, rolled back, with a result per step. Each step result has the entry's `type`, the plan's `key`
+    for it (null when the plan gives none), and its `title` as a listing shows it in its summary locale. The title is
+    read after the steps (and before publishing), so all steps on an entry show its final title, and a deleted or
+    unpublished entry keeps its title. A live call's title is null when the type is unknown, the actor may not read the
+    entry's site or content, or the title is personal data withheld from it. A stored replay keeps its title when the
+    actor later loses access to a site, and loses it with `content.read` or personal-data rights. A run lists no steps.
   - **Large plans** write into the changeset in chunks, as a resumable run, so a 50,000-entry import doesn't hold an
     open transaction for minutes and stall every event consumer. The unpublished changeset is then the reviewable
     result: its diff, validation and preview show what publishing will do. A failed run leaves what its committed
