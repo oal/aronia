@@ -702,7 +702,7 @@ internal sealed class MatchedModel
             return;
         }
         var aligned = CarryInputs(target.Inputs, source.Inputs, target.Inputs);
-        var sourceKeys = source.Inputs.Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
+        var sourceKeys = source.Inputs.SelectMany(i => i.Keys()).ToHashSet(StringComparer.Ordinal);
         foreach (var item in target.Inputs)
         {
             if (!sourceKeys.Contains(item.Key) && aligned.All(i => i.Key != item.Key))

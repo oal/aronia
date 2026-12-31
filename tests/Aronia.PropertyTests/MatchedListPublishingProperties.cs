@@ -110,6 +110,7 @@ internal sealed class MatchedListPublishingModel
     ];
     private readonly bool[] _sharedDraft = [false, false, true];
     private readonly bool[] _sharedCarried = [false, false, false];
+    private readonly bool[] _sharedShell = [false, false, false];
     private readonly List<PubItem>?[] _changeset = [null, null, null];
     private readonly bool[] _changesetCarried = [false, false, false];
     private readonly List<PubItem>?[] _lastPublished = [null, null, null];
@@ -180,6 +181,19 @@ internal sealed class MatchedListPublishingModel
 
     public bool PublishesInChangeset(int locale) =>
         _changeset[locale] is not null && !_unpublishedInChangeset.Contains(locale) && !(_changesetCarried[locale] && !LiveForPublish(locale));
+
+    /// <summary>Whether every drafted language starts from the same published item keys, so their drafts must be alike in keys.</summary>
+    public bool DraftedBasesAlike()
+    {
+        var drafted = Enumerable.Range(0, 3).Where(l => _changeset[l] is not null).ToList();
+        if (drafted.Count <= 1)
+        {
+            return true;
+        }
+        List<string> BaseKeys(int locale) => [.. (_published[locale] ?? _lastPublished[locale] ?? []).Select(i => i.Key)];
+        var first = BaseKeys(drafted[0]);
+        return drafted.All(l => BaseKeys(l).SequenceEqual(first, StringComparer.Ordinal));
+    }
 
     public HashSet<string> AllTexts()
     {
@@ -331,6 +345,7 @@ internal sealed class MatchedListPublishingModel
             _shared[locale] = after;
             _sharedDraft[locale] = true;
             _sharedCarried[locale] = false;
+            _sharedShell[locale] = false;
             if (StructureChanged(before, after))
             {
                 CarryToOthers(before, after, layer: 0, writer: locale, outcome);
@@ -405,7 +420,7 @@ internal sealed class MatchedListPublishingModel
             if (layer == 0)
             {
                 otherBefore = Copy(_shared[other]);
-                hadOwnDraft = _sharedDraft[other] && !_sharedCarried[other];
+                hadOwnDraft = _sharedDraft[other] && !_sharedCarried[other] && !_sharedShell[other];
             }
             else
             {
@@ -422,6 +437,7 @@ internal sealed class MatchedListPublishingModel
                 _shared[other] = otherAfter;
                 _sharedDraft[other] = true;
                 _sharedCarried[other] = !hadOwnDraft;
+                _sharedShell[other] = false;
             }
             else
             {
@@ -452,8 +468,11 @@ internal sealed class MatchedListPublishingModel
         // makes it carried-only. An existing draft stays as it is.
         if (!_sharedDraft[locale])
         {
+            // The unpublish shell has no work of its own: a later carry into it stays carried-only,
+            // while a plain publish still brings it back as before.
             _sharedDraft[locale] = true;
             _sharedCarried[locale] = false;
+            _sharedShell[locale] = true;
         }
     }
 
@@ -488,6 +507,7 @@ internal sealed class MatchedListPublishingModel
         _everPublished[locale] = true;
         _sharedDraft[locale] = false;
         _sharedCarried[locale] = false;
+        _sharedShell[locale] = false;
         if (_changeset[locale] is null)
         {
             _changeset[locale] = null; // live and undrafted changeset view reads the new published version
@@ -644,6 +664,7 @@ internal sealed class MatchedListPublishingModel
             _everPublished[l] = true;
             _sharedDraft[l] = false;
             _sharedCarried[l] = false;
+            _sharedShell[l] = false;
         }
         var publishedSet = toPublish.ToHashSet();
         foreach (var l in toPublish)
@@ -1191,7 +1212,7 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
             }
             var read = await ReadAsync(locale, changeset: true);
             CheckItems(read, model.ChangesetView(locale), $"{where} changeset {Locale(locale)}");
-            if (model.PublishesInChangeset(locale))
+            if (model.PublishesInChangeset(locale) && model.DraftedBasesAlike())
             {
                 changesetKeys.Add((Locale(locale), [.. read["fields"]!["inputs"]!.AsArray().Select(i => (string?)i!["key"])]));
             }
