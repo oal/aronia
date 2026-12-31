@@ -1032,9 +1032,12 @@ pass_blog() {
   expect_contains "$WORK/blog-page1.html" "<title>Loose Ends</title>" "?page=1 has the page's own title"
   expect_pager "$WORK/blog.html" '[1] | 2 -> /?page=2 | Next -> /?page=2'
   expect_pager "$WORK/blog-page2.html" 'Previous -> / | 1 -> / | [2]'
-  for bad in 0 -1 abc '' 02 3 99999999999; do
+  expect_status 200 "$site/?page=3&page=2" "$WORK/blog-repeat.html"
+  [[ "$(grep -o '<article class="post' "$WORK/blog-repeat.html" | wc -l)" == 3 ]] || fail "a repeated ?page= doesn't use the last value"
+  for bad in 0 -1 abc '' 02 +2 2.0 3 99999999999 1112 1113; do
     expect_status 404 "$site/?page=$bad" "$WORK/blog-bad-page.html"
   done
+  expect_status 404 "$site/?page=2&page=abc" "$WORK/blog-repeat-bad.html"
   expect_status 200 "$site/about?page=abc" "$WORK/blog-about.html"
   ok "numbered pages: 7 and 3 posts, canonical and title per page, and bad pages are 404s"
   expect_status 200 "$site/posts/the-loaf-that-survives-a-busy-week" "$WORK/blog-post.html"
@@ -1114,6 +1117,8 @@ fs.writeFileSync(out, yaml);
   expect_status 200 "$site/?page=9" "$WORK/blog-page9.html" "$WORK/blog-page9.headers"
   expect_status 404 "$site/?page=10" "$WORK/blog-page10.html" "$WORK/blog-page10.headers"
   expect_status 404 "$site/?page=2000" "$WORK/blog-too-far.html"
+  expect_status 404 "$site/?page=1112" "$WORK/blog-page1112.html" "$WORK/blog-page1112.headers"
+  expect_status 404 "$site/?page=1113" "$WORK/blog-page1113.html" "$WORK/blog-page1113.headers"
   [[ "$(grep -o '<article class="post' "$WORK/blog-page1.html" | wc -l)" == 7 && "$(grep -o 'class="post lead"' "$WORK/blog-page1.html" | wc -l)" == 1 ]] || fail "the front page's first page doesn't have seven posts, one of them the lead"
   [[ "$(grep -o '<article class="post' "$WORK/blog-page2-all.html" | wc -l)" == 9 ]] || fail "the front page's second page isn't nine posts"
   [[ "$(grep -o '<article class="post' "$WORK/blog-page5.html" | wc -l)" == 9 ]] || fail "the front page's fifth page isn't nine posts"
@@ -1124,7 +1129,8 @@ fs.writeFileSync(out, yaml);
   expect_pager "$WORK/blog-page9.html" "$page9"
   grep -qi '^cache-tag:.*l:main:post:en' "$WORK/blog-page9.headers" || { cat "$WORK/blog-page9.headers" >&2; fail "page 9's answer doesn't carry the list's cache tag"; }
   grep -qi '^cache-tag:.*l:main:post:en' "$WORK/blog-page10.headers" || { cat "$WORK/blog-page10.headers" >&2; fail "the 404 for a page past the end doesn't carry the list's cache tag"; }
-  ok "the front page's 79 posts make nine pages, and the 404 keeps the list's cache tag"
+  grep -qi '^cache-tag:.*l:main:post:en' "$WORK/blog-page1112.headers" || { cat "$WORK/blog-page1112.headers" >&2; fail "page 1112, within the offset limit, doesn't carry the list's cache tag"; }
+  ok "the front page's 79 posts make nine pages, and the 404 keeps the list's cache tag at the offset boundary"
   # Garden has 71 posts (2 seeded and 69 applied): 9 on page 1 without a lead, 8 on page 8, and page 9 is 404.
   expect_status 200 "$site/garden" "$WORK/blog-garden.html"
   expect_status 200 "$site/garden?page=8" "$WORK/blog-garden8.html"

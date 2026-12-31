@@ -39,11 +39,15 @@ export const resolvePage = createServerFn({ method: "GET" })
 const nothing: Beside = { posts: { items: [], page: 1, pages: 1, lead: false }, tags: [], readNext: [], bio: null, credit: null };
 
 async function readBeside(client: AroniaClient<Schema>, entry: PageEntry<Schema>, pageValue: string | undefined): Promise<Beside> {
-  const list = async (options: { where?: PostFilter; lead: boolean }) => {
+  // Checked before anything is read (countTags too): an invalid value or one over the offset limit is the 404 page.
+  const pageOf = (lead: boolean) => {
     const page = pageNumber(pageValue);
     if (page === null) throw notFound();
     // Over the offset limit before any read: the Query API would refuse the offset (usage/badInput).
-    if (page > maxPages(options.lead)) throw notFound();
+    if (page > maxPages(lead)) throw notFound();
+    return page;
+  };
+  const list = async (page: number, options: { where?: PostFilter; lead: boolean }) => {
     const { offset, limit } = sliceOf(page, options.lead);
     const { items, total } = await newestPosts(client, {
       ...(options.where ? { where: options.where } : {}),
@@ -58,13 +62,18 @@ async function readBeside(client: AroniaClient<Schema>, entry: PageEntry<Schema>
   switch (entry.type) {
     case "frontPage": {
       // Seven on the first page: the one that leads, and two rows of three.
-      const [posts, tags] = await Promise.all([list({ lead: true }), countTags(client)]);
+      const page = pageOf(true);
+      const [posts, tags] = await Promise.all([list(page, { lead: true }), countTags(client)]);
       return { ...nothing, posts, tags };
     }
-    case "category":
-      return { ...nothing, posts: await list({ where: { category: entry.id }, lead: false }) };
-    case "tag":
-      return { ...nothing, posts: await list({ where: { tags: { contains: entry.id } }, lead: false }) };
+    case "category": {
+      const page = pageOf(false);
+      return { ...nothing, posts: await list(page, { where: { category: entry.id }, lead: false }) };
+    }
+    case "tag": {
+      const page = pageOf(false);
+      return { ...nothing, posts: await list(page, { where: { tags: { contains: entry.id } }, lead: false }) };
+    }
     case "post": {
       const { category, author, hero } = entry.fields;
       const [newest, authors, photos] = await Promise.all([
