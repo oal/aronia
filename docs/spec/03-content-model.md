@@ -953,19 +953,19 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   empty. Turning either off is an `alterField` step that changes no stored data; its hint says to remove it, move
   content to a new field or revert the package.
 - **Matched lists on write.** A keyed node (list item, single component or shared reference) pairs with the node of
-  the same key in the other language's field, wherever it stands; place pairs only keyless values. Other types, or shared and embedded, pair no texts. The other field is built from the writer's new
-  field: a paired node keeps its per-language texts, one without a pair is new with default texts, and invariant
+  the same key in the other language's field, wherever it stands; place pairs only keyless values. Other types, or shared and embedded, pair no texts. The other field is the writer's new one: a paired node keeps its
+  per-language texts, one without a pair is new with default texts, and invariant
   values follow the writer. A plain object missing in another language stays missing unless set or cleared; setting it
   gives writer shape and invariants. Unknown fields stay in each existing language, and go to a new item only when
   invariant. A write changing no key, item or invariant carries nothing; it warns `textsLost` and
-  `matchedListKeys`. Loss is compared afterwards by key: a text gone from the node with the same key and type is
-  lost, as are a cleared plain object's texts and a replaced shared reference's, but not a removed whole item's. It copies no text except by reuse and leaves other fields and references per language alone.
+  `matchedListKeys`. Loss is compared by key: a text gone from the node with the same key and type is
+  lost, as are a cleared plain object's texts and a replaced shared reference's, but not a removed whole item's. It copies only by reuse and leaves other fields and references per language alone.
   Every write path carries:
-  `entries.update`, `entries.replacePart` (also creating a variant), `entries.addLocale` when its values change items,
+  `entries.update`, `entries.replacePart` (and a new variant), `entries.addLocale` when its values change items,
   restore, conflict resolution, discarding one language, `components.extract`, `components.inline`, plans and copies. `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` change no other
-  language. A new language without `from`, or a never-published one with no draft changes of its own, starts lists from
+  language. A new language without `from`, or a never-published one with no draft changes, starts lists from
   the default language or the first, keeping keys, types, shared references and invariant values, defaulting other
-  fields and skipping languages the changeset takes down. An entry with one language asks for no other. A write compares the list its patch
+  fields and skipping languages the changeset takes down. One language asks for no other. A write compares the list its patch
   applied to, not the defaults shown. A key used twice in another language's part refuses with
   `validation`/`fieldInvalid`, naming language and key.
   - **Lists sent without keys.** A matched list sent without keys reuses stored keys by position and type when lengths

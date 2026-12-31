@@ -458,6 +458,47 @@ public sealed class MatchedListPartTests
     }
 
     [Fact]
+    public async Task Never_published_language_replace_part_starts_again_with_items_and_a_given_empty_list_stays_empty()
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a")), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        (await AddLocaleAsync(host, id, "de", FieldsJson("Formular"))).Expect(HttpStatusCode.Created);
+        var changeset = await CreateChangesetAsync(host, "Move German in and out for replacePart");
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries", new JsonObject
+        {
+            ["entry"] = id, ["from"] = "shared", ["parts"] = new JsonArray("de"), ["move"] = true,
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("de") })).Expect(HttpStatusCode.OK);
+
+        var revision = (long)(await EntryAsync(host, id, "de"))["sys"]!["revision"]!;
+        (await host.Authoring.PutJson($"entries/{id}/parts/de", new JsonObject
+        {
+            ["fields"] = new JsonObject { ["title"] = "Formular" },
+            ["baseRevision"] = revision,
+            ["target"] = "shared",
+        })).Expect(HttpStatusCode.OK);
+        var de = await EntryAsync(host, id, "de");
+        Assert.Equal(["a"], Keys(de));
+        Assert.Null((string?)ItemFields(de, "a")["label"]);
+
+        // A list given as empty is the person's choice: it stays empty in every language.
+        revision = (long)de["sys"]!["revision"]!;
+        (await host.Authoring.PutJson($"entries/{id}/parts/de", new JsonObject
+        {
+            ["fields"] = new JsonObject { ["title"] = "Formular", ["inputs"] = new JsonArray() },
+            ["baseRevision"] = revision,
+            ["target"] = "shared",
+        })).Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Empty(Keys(await EntryAsync(host, id, locale)));
+        }
+    }
+
+    [Fact]
     public async Task Rule_9_discarding_one_language_in_a_changeset_keeps_the_items_and_discarding_all_discards_it()
     {
         await using var host = await Hosts.StartAsync();
