@@ -234,8 +234,18 @@ public sealed record SyncBlobRef(string Sha256, Guid Asset, string? Name);
 
 public sealed record SyncSourceList(IReadOnlyList<SyncSourceView> Items, IReadOnlyList<string> Configured);
 
-public sealed record SyncSourceView(string Name, string Direction, SyncEnvironment? Environment, string? Cursor, Guid? PendingChangeset, bool CaughtUp, DateTimeOffset? LastSyncedAt,
-    DateTimeOffset? LastPublishedAt);
+/// <summary>
+/// A sync source as <c>sync.sources</c> reports it: its environment, the cursor in its change feed applied so far, the
+/// sync changeset being written or waiting and whether the feed was read to its end.
+/// </summary>
+/// <param name="CaughtUp">
+/// True when the last sync read this source's change feed to its end, whether its sync changeset is still waiting or has
+/// already been published. False while more pages remain, after an abandoned or failed sync changeset, after an empty
+/// changeset is removed (everything in it was set aside), or after sync state is reset.
+/// </param>
+public sealed record SyncSourceView(string Name, string Direction, SyncEnvironment? Environment, string? Cursor, Guid? PendingChangeset,
+    [property: System.ComponentModel.Description("True when the last sync read this source's change feed to its end, whether its sync changeset is still waiting or has already been published; false otherwise.")] bool CaughtUp,
+    DateTimeOffset? LastSyncedAt, DateTimeOffset? LastPublishedAt);
 
 /// <summary>The <c>sync.applied</c> event: a page of another environment's changes written here, or a sync changeset finished.</summary>
 public sealed record SyncAppliedPayload(string Source, string Direction, string Step, Guid? SourceId, Guid? Changeset, int Written, int Conflicts, string? Cursor);
@@ -1870,7 +1880,7 @@ internal static class SyncApplier
         }
         using var everySite = ctx.ReadEverySite();
         var (bases, entries) = await PublishedBasesAsync(ctx, row.Name, published, ct).ConfigureAwait(false);
-        return new SyncSettlement(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = published.PublishedAt ?? ctx.Now }, bases, published, entries);
+        return new SyncSettlement(row with { PendingChangeset = null, LastPublishedAt = published.PublishedAt ?? ctx.Now }, bases, published, entries);
     }
 
     /// <summary>
@@ -1892,7 +1902,7 @@ internal static class SyncApplier
             return new SyncSettlement(row with { PendingChangeset = null, CaughtUp = false }, []);
         }
         var (bases, _) = await PublishedBasesAsync(ctx, row.Name, changeset, ct).ConfigureAwait(false);
-        return new SyncSettlement(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = changeset.PublishedAt ?? ctx.Now }, bases, changeset);
+        return new SyncSettlement(row with { PendingChangeset = null, LastPublishedAt = changeset.PublishedAt ?? ctx.Now }, bases, changeset);
     }
 
     /// <summary>
@@ -2131,7 +2141,7 @@ internal static class SyncApplier
                 // A person published it: the bases are the states it published, not the entries' state now.
                 var (bases, _) = await PublishedBasesAsync(ctx, row.Name, changeset, ct).ConfigureAwait(false);
                 await ctx.Platform.UpsertSyncEntriesAsync(row.Name, bases, ctx.Now, ct).ConfigureAwait(false);
-                await ctx.Platform.UpsertSyncSourceAsync(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = changeset.PublishedAt ?? ctx.Now, UpdatedAt = ctx.Now }, ct)
+                await ctx.Platform.UpsertSyncSourceAsync(row with { PendingChangeset = null, LastPublishedAt = changeset.PublishedAt ?? ctx.Now, UpdatedAt = ctx.Now }, ct)
                     .ConfigureAwait(false);
                 await ctx.Platform.DeleteSyncPendingBasesAsync(row.Name, ct).ConfigureAwait(false);
                 ctx.Emit(EventTypes.SyncApplied, null, id, new SyncAppliedPayload(row.Name, row.Direction, "published", row.SourceId, id, entries.Count, 0, row.Cursor),
@@ -2148,7 +2158,7 @@ internal static class SyncApplier
         // write keep their earlier base (or none).
         var (recorded, _) = await PublishedBasesAsync(ctx, row.Name, changeset, ct).ConfigureAwait(false);
         await ctx.Platform.UpsertSyncEntriesAsync(row.Name, recorded, ctx.Now, ct).ConfigureAwait(false);
-        await ctx.Platform.UpsertSyncSourceAsync(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = ctx.Now, UpdatedAt = ctx.Now }, ct).ConfigureAwait(false);
+        await ctx.Platform.UpsertSyncSourceAsync(row with { PendingChangeset = null, LastPublishedAt = ctx.Now, UpdatedAt = ctx.Now }, ct).ConfigureAwait(false);
         await ctx.Platform.DeleteSyncPendingBasesAsync(row.Name, ct).ConfigureAwait(false);
         ctx.Emit(EventTypes.SyncApplied, null, id, new SyncAppliedPayload(row.Name, row.Direction, step, row.SourceId, id, entries.Count, 0, row.Cursor),
             AroniaJson.Context.SyncAppliedPayload);
