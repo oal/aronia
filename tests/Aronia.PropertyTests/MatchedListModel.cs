@@ -685,7 +685,7 @@ internal sealed class MatchedModel
         }
         if (forkFromSharedDe)
         {
-            AlignEnteringDe(outcome);
+            AlignEnteringDe(outcome, command.Actor, blockingLeases);
         }
         outcome.OtherLocales.Sort(StringComparer.Ordinal);
         return outcome;
@@ -695,13 +695,21 @@ internal sealed class MatchedModel
     /// A changeset write that forks de from the shared drafts aligns it with the changeset's en: en's items and
     /// invariants, with de's own texts by key.
     /// </summary>
-    private void AlignEnteringDe(MatchedOutcome outcome)
+    private void AlignEnteringDe(MatchedOutcome outcome, int actor, bool blockingLeases)
     {
         if (Changeset[De] is not { } target || View(true, En) is not { } source)
         {
             return;
         }
         var aligned = CarryInputs(target.Inputs, source.Inputs, target.Inputs);
+        var sourceKeys = source.Inputs.SelectMany(i => i.Keys()).ToHashSet(StringComparer.Ordinal);
+        foreach (var item in target.Inputs)
+        {
+            if (!sourceKeys.Contains(item.Key) && aligned.All(i => i.Key != item.Key))
+            {
+                aligned.Add(item.Clone());
+            }
+        }
         if (!SameInputs(target.Inputs, aligned))
         {
             var updated = target.Clone();
@@ -1565,7 +1573,7 @@ internal sealed class MatchedModel
         }
         if (beforeW is null)
         {
-            return new DetailModel(afterW.Value, null);
+            return new DetailModel(afterW.Value, other?.Text);
         }
         if (other is null)
         {

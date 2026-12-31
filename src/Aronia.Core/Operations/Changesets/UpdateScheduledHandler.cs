@@ -436,7 +436,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                         new CheckpointSavedPayload(part.IsInvariant ? null : part.Locale, checkpoint.Id, checkpoint.Number, checkpoint.Reason!, checkpoint.Note),
                         AroniaJson.Context.CheckpointSavedPayload);
                 }
-                await DraftDiscards.DiscardSharedAsync(ctx, part, shared, discardRevision, ct).ConfigureAwait(false);
+                await DraftDiscards.DiscardSharedAsync(ctx, part, shared, discardRevision, ct, alignMatched: true).ConfigureAwait(false);
             }
             // Events of the changeset's drafts after the shared drafts' events, in revision order.
             if (forked.Count > 0)
@@ -449,9 +449,13 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 var saved = await DraftCompletion.SavePartAsync(ctx, target, loaded.CurrentParent, draftRevision, write, ct).ConfigureAwait(false);
                 loaded = loaded.WithPart(saved);
             }
-            // Languages taken into this changeset keep their matched lists alike (one call, also for a language entering alone).
-            var drafted = loaded.Variants.Values.Where(p => p.Draft is not null).Select(p => p.Locale).Order(StringComparer.Ordinal).ToList();
-            loaded = await MatchedWrites.AlignChangesetLocalesAsync(ctx, target, loaded, drafted, draftRevision, loaded.CurrentParent, ct, amongListed: true).ConfigureAwait(false);
+            // Languages taken into this changeset are the source: their differences carry to the changeset's other
+            // drafted languages, keeping the matched lists alike.
+            var takenIn = group.Parts.Where(p => !p.Part.IsInvariant).Select(p => p.Part.Locale).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            if (takenIn.Count > 0)
+            {
+                loaded = (await MatchedWrites.ReconcileChangesetAsync(ctx, target, loaded, takenIn, draftRevision, loaded.CurrentParent, ct).ConfigureAwait(false)).Loaded;
+            }
 
             var entryChanges = await ctx.Content.GetEntryChangesAsync(group.EntryId, ct).ConfigureAwait(false);
             await DraftProjection.ProjectLayerAsync(ctx, loaded, entryChanges, ct).ConfigureAwait(false);

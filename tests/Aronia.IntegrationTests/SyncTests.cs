@@ -10,6 +10,7 @@ using Aronia.Problems;
 using Aronia.Sync;
 using Aronia.AspNetCore;
 using Aronia.TestStorage;
+using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -1877,6 +1878,56 @@ public sealed class SyncTests : IDisposable
         Assert.Equal(["a", "b"], Keys(en));
         Assert.Equal(["a"], Keys(nb));
         Assert.Equal("A nb", (string?)nb["fields"]!["inputs"]![0]!["fields"]!["label"]);
+    }
+
+    [Fact]
+    public async Task Sync_clears_carried_only_when_forking_a_shared_draft_so_a_live_source_language_publishes()
+    {
+        await using var source = await SourceAsync();
+        JsonObject Input(string key, string label) => new()
+        {
+            ["key"] = key,
+            ["type"] = "formInput",
+            ["fields"] = new JsonObject { ["label"] = label, ["name"] = "inv-" + key },
+        };
+        var created = (await source.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Input("a", "A en")) },
+        })).Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+        (await source.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Input("a", "A nb")) },
+        })).Expect(HttpStatusCode.Created);
+        (await source.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, id));
+
+        await using var target = await TargetAsync(source);
+        (await target.Authoring.PostJson("entries", new JsonObject
+        {
+            ["id"] = id, ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Input("a", "A en")) },
+        })).Expect(HttpStatusCode.Created);
+        (await target.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Input("a", "A nb")) },
+        })).Expect(HttpStatusCode.Created);
+        (await target.Authoring.PostJson($"entries/{id}/publish", new JsonObject { ["locales"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+        var storage = target.Services.GetRequiredService<IStorage>();
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            var draft = (await session.Content.GetSharedDraftsAsync(Guid.Parse(id), Ct)).Single(d => d.Locale == "nb");
+            await session.Content.SaveDraftAsync(draft with { CarriedOnly = true }, Ct);
+            await session.CommitAsync(Ct);
+        }
+
+        var steps = await PullAsync(target, new JsonObject { ["theirs"] = true });
+        Assert.True((string?)steps[^1]["step"] is "published" or "upToDate", string.Join("\n", steps.Select(s => s.ToJsonString())));
+        Assert.True(await Database.ScalarAsync(target,
+            "SELECT count(*) FROM aronia.published_documents WHERE entry_id = $1 AND locale = 'nb'", Guid.Parse(id)) > 0);
     }
 
     /// <summary>A sync source client that can be made to fail, or to be slow with files, around the real one; it counts the files it is asked for.</summary>

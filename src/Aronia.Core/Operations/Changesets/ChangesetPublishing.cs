@@ -23,7 +23,7 @@ internal static class ChangesetPublishing
     /// what was read already.
     /// </summary>
     public static async ValueTask<List<EntryPlan>> LoadPlansAsync(OperationContext ctx, ChangesetRow changeset, FutureState? over, bool lockEntries, CancellationToken ct,
-        IReadOnlyList<Guid>? entries = null, IReadOnlyDictionary<Guid, EntryInputs>? read = null, DateTimeOffset? at = null, DateTimeOffset? judgeAt = null)
+        IReadOnlyList<Guid>? entries = null, IReadOnlyDictionary<Guid, EntryInputs>? read = null, DateTimeOffset? at = null)
     {
         // With entries (a page of a diff), only theirs are read: the cost follows the page, not the changeset.
         var ids = entries ?? (await ctx.Content.ListChangesetEntriesAsync(changeset.Id, null, int.MaxValue, ct).ConfigureAwait(false)).Ids;
@@ -35,7 +35,7 @@ internal static class ChangesetPublishing
         var inputs = read ?? await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
         // The inputs have the changes of changesets that aren't published or abandoned. A published one is planned, to validate it again, without its own.
         var byEntry = ids.Where(inputs.ContainsKey).SelectMany(id => inputs[id].Changes).Where(c => c.ChangesetId == changeset.Id).ToLookup(c => c.EntryId);
-        var judgeMoment = judgeAt ?? at ?? over?.At ?? ctx.Now;
+        var judgeMoment = at ?? over?.At ?? (changeset.State == ChangesetStates.Scheduled ? changeset.PublishAt : null) ?? ctx.Now;
         var plans = new List<EntryPlan>();
         foreach (var id in ids)
         {
@@ -64,8 +64,18 @@ internal static class ChangesetPublishing
         var create = changes.Any(c => c.Kind == ChangeKinds.Create);
         var published = loaded.AllParts.Where(p => p.Published is not null).ToList();
         var pending = delete ? [] : loaded.AllParts.Where(p => p.HasPending).ToList();
-        var skipped = pending.Where(p => p.Draft is { CarriedOnly: true } && !MatchedWrites.LiveForPublish(loaded, p, moment)).ToList();
-        IReadOnlyList<PartState> publish = [.. pending.Except(skipped)];
+        List<PartState> publishParts;
+        List<PartState> skipped;
+        if (delete)
+        {
+            publishParts = [];
+            skipped = [];
+        }
+        else
+        {
+            (publishParts, skipped) = MatchedWrites.SplitForPublish(loaded, pending, moment);
+        }
+        IReadOnlyList<PartState> publish = publishParts;
         IReadOnlyList<PartState> unpublish = delete
             ? published
             : changes.Any(c => c.Kind == ChangeKinds.Unpublish && c.Locale is null)
@@ -573,7 +583,7 @@ internal static class ChangesetPublishing
         bool publishing = false, ICollection<ChangesetProblem>? problems = null, DateTimeOffset? at = null, IDictionary<Guid, EntryPlan>? merge = null)
     {
         var moment = at ?? (changeset.State == ChangesetStates.Scheduled ? changeset.PublishAt : ctx.Now);
-        var plans = await LoadPlansAsync(ctx, changeset, null, lockEntries, ct, at: null, judgeAt: moment).ConfigureAwait(false);
+        var plans = await LoadPlansAsync(ctx, changeset, null, lockEntries, ct, at: null).ConfigureAwait(false);
         if (merge is not null)
         {
             for (var i = 0; i < plans.Count; i++)
