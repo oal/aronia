@@ -7,6 +7,7 @@ using Microsoft.Data.Sqlite;
 using SQLitePCL;
 using Microsoft.Extensions.Logging;
 using Aronia.Content;
+using Aronia.Query;
 
 namespace Aronia.Sqlite;
 
@@ -32,6 +33,9 @@ internal sealed class SqliteDb : IDisposable
 
     /// <summary>Whether this connection has the temporary tables a preview stack is read through (<see cref="PreviewStack"/>).</summary>
     public bool HasStackTables { get; set; }
+
+    /// <summary>The preview stack those tables hold, if one is left in them.</summary>
+    public WeakReference<StackSource>? Stack { get; set; }
 
     /// <summary>How long a connection waits for another process's lock on the file (a backup tool's, the sqlite3 shell's): writers of this one queue before it.</summary>
     public const int BusySeconds = 5;

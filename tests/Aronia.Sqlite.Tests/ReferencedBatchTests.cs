@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Aronia.Query;
 using Aronia.Storage;
 
@@ -177,6 +178,66 @@ public sealed class ReferencedBatchTests
                 Assert.Equal(3, published.Count);
                 Assert.Equal(stacked.Select(r => r with { PublishUntilTimes = [] }), published.Select(r => r with { PublishUntilTimes = [] }));
             }
+        }
+    }
+
+    /// <summary>A connection keeps the stack of the read before, for the request's next one, and shows it to no other.</summary>
+    [Fact]
+    public async Task A_stack_is_put_in_the_temporary_tables_once_for_the_reads_of_a_request()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var page = await host.PageAsync("page");
+        var sqlite = (SqliteStorage)host.Storage;
+        async Task<(long Statements, string? Heading)> ReadAsync(ReadSource source)
+        {
+            var before = sqlite.StatementCount;
+            var rows = await host.Storage.Query.GetReferencedAsync(source, "main", ["en"], [page], [page], null, Ct);
+            return (sqlite.StatementCount - before, (string?)JsonNode.Parse(rows.Single().DocumentJson!)!["fields"]!["heading"]);
+        }
+        StackSource Overlaid(string heading, int length = 0) => new([StackSource.SharedLayer])
+        {
+            Overlay = new StackOverlay([new OverlayDocument("main", page, "en", "landingPage", "public", false, $$$"""{"sys":{},"fields":{"heading":"{{{heading}}}","text":"{{{new string('a', length)}}}"}}""", null, 1)], []),
+        };
+
+        var plain = new StackSource([StackSource.SharedLayer]);
+        await ReadAsync(plain);
+        var (again, published) = await ReadAsync(plain);
+        Assert.Equal("page", published);
+
+        // Equal as a value, but other objects: each is read as itself. Emptying the tables takes three statements, the layer and the document one each.
+        var (first, second) = (Overlaid("first"), Overlaid("second"));
+        Assert.Equal(plain, first);
+        Assert.Equal((again + 5, "first"), await ReadAsync(first));
+        Assert.Equal((again, "first"), await ReadAsync(first));
+        Assert.Equal((again + 5, "second"), await ReadAsync(second));
+        Assert.Equal("page", (await ReadAsync(ReadSource.Published)).Heading);
+        Assert.Equal((again, "second"), await ReadAsync(second));
+        Assert.Equal((again + 4, published), await ReadAsync(plain));
+
+        // A large one is taken out after each read.
+        var large = Overlaid("large", 300_000);
+        Assert.Equal("large", (await ReadAsync(large)).Heading);
+        var db = await sqlite.Connections.RentAsync(Ct);
+        Assert.True(db.HasStackTables);
+        Assert.Null(db.Stack);
+        Assert.Equal(0, db.Number("SELECT count(*) FROM temp.stack_overlay_documents"));
+        sqlite.Connections.Return(db);
+        Assert.Equal("large", (await ReadAsync(large)).Heading);
+    }
+
+    /// <summary>A read that fails closes its connection, so the next one opens the stack again.</summary>
+    [Fact]
+    public async Task A_stack_is_opened_again_after_a_read_that_failed()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var page = await host.PageAsync("page");
+        var stack = new StackSource([StackSource.SharedLayer]);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        for (var i = 0; i < 2; i++)
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await host.Storage.Query.GetReferencedAsync(stack, "main", ["en"], [page], null, null, cancelled.Token));
+            Assert.Single(await host.Storage.Query.GetReferencedAsync(stack, "main", ["en"], [page], null, null, Ct));
         }
     }
 }

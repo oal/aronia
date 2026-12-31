@@ -20,14 +20,13 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
         : ReadAsync(db =>
         {
             PreviewStack.Open(db, stack);
-            try
-            {
-                return read(db);
-            }
-            finally
+            var result = read(db);
+            // A read that fails closes the connection, and the tables with it.
+            if (!PreviewStack.Keeps(stack))
             {
                 PreviewStack.Close(db);
             }
+            return result;
         }, ct);
 
     private ValueTask<T> ReadAsync<T>(Func<SqliteDb, T> read, CancellationToken ct) => ReadAsync(read, timeLimit, ct);
@@ -41,7 +40,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
         var done = false;
         try
         {
-            db.Run("BEGIN");
+            db.Execute("BEGIN");
             T result;
             try
             {
@@ -55,7 +54,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                 throw Fail.Unavailable(UnavailableReason.QueryTimeout, "The query took longer than the Query API allows.",
                     "Narrow it: a smaller limit, a more selective where, fewer expansions, or a less common search word.");
             }
-            db.Run("COMMIT");
+            db.Execute("COMMIT");
             done = true;
             return result;
         }
