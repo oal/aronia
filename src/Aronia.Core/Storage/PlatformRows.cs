@@ -495,7 +495,7 @@ public interface IPlatformStore
     /// <summary>The base the last sync from <paramref name="source"/> left on each of these entries.</summary>
     ValueTask<IReadOnlyDictionary<Guid, SyncBaseRow>> GetSyncEntriesAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct);
 
-    /// <summary>Records each entry's base (and clears a conflict the last sync left on it).</summary>
+    /// <summary>Records each entry's base (and clears a conflict the last sync left on it), unless a base recorded at a later time is already stored.</summary>
     ValueTask UpsertSyncEntriesAsync(string source, IReadOnlyCollection<(Guid Entry, SyncBaseRow Base)> entries, DateTimeOffset at, CancellationToken ct);
 
     /// <summary>Marks entries a sync left alone as conflicts (their base is kept), so a sync that takes the incoming side reads them again.</summary>
@@ -537,7 +537,11 @@ public sealed record SyncSourceRow(string Name, string Direction, Guid? SourceId
     bool CaughtUp, DateTimeOffset? LastSyncedAt, DateTimeOffset? LastPublishedAt, DateTimeOffset UpdatedAt);
 
 /// <summary>A sync base: the published-state hash, and the published versions and non-value state it was recorded with (both null for bases recorded before they were). A pending base also keeps the sync item sync wrote, for telling it from a reviewer's further edit after a model change.</summary>
-public sealed record SyncBaseRow(string Hash, string? State = null, string? Content = null);
+public sealed record SyncBaseRow(string Hash, string? State = null, string? Content = null)
+{
+    /// <summary>When the base was recorded: read from storage, or the published changeset's time for a settlement (null for an immediate write, which uses now).</summary>
+    public DateTimeOffset? SyncedAt { get; init; }
+}
 
 /// <summary>
 /// The environment a database belongs to (<c>environment</c>, docs/spec/11-dx-testing.md#environment-sync): an id of its
