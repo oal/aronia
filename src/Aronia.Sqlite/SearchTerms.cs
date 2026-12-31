@@ -18,6 +18,9 @@ internal sealed class SearchTerms
     private sealed record Term(string[] Words, bool Begins)
     {
         public string Key { get; } = string.Join(' ', Words) + (Begins ? "*" : "");
+
+        /// <summary>The words as a stored vector has them.</summary>
+        public byte[][] Stored { get; } = [.. Words.Select(Encoding.UTF8.GetBytes)];
     }
 
     /// <summary>One side of an <c>or</c>: every term of <paramref name="All"/> and none of <paramref name="None"/> (both index <see cref="_terms"/>).</summary>
@@ -27,7 +30,12 @@ internal sealed class SearchTerms
     private readonly List<Term> _terms = [];
     private readonly List<Group> _groups = [];
     private readonly Term? _beginning;
-    private readonly Dictionary<string, Asked> _asked = new(StringComparer.Ordinal);
+    private readonly Dictionary<byte[], Asked> _asked = new(StoredWords.Comparer);
+    private Dictionary<byte[], int> _begun = new(StoredWords.Comparer);
+    private List<Place> _places = [];
+    private List<(int Term, int Position)> _begins = [];
+    private List<Phrase> _phrases = [];
+    private readonly bool[] _present;
 
     /// <summary>Each word of a text read for a snippet, as this search's configuration turns it into a term; kept across the hits of one search.</summary>
     private readonly Dictionary<string, string> _wordTerms = new(StringComparer.Ordinal);
@@ -57,8 +65,9 @@ internal sealed class SearchTerms
         }
         foreach (var (word, of) in words)
         {
-            _asked[word] = new Asked([.. of.Where(t => _terms[t].Words.Length == 1)], [.. of.Where(t => _terms[t].Words.Length > 1)]);
+            _asked[Encoding.UTF8.GetBytes(word)] = new Asked([.. of.Where(t => _terms[t].Words.Length == 1)], [.. of.Where(t => _terms[t].Words.Length > 1)]);
         }
+        _present = new bool[_terms.Count];
         _sides = [.. _terms.Select(_ => new List<(int, bool)>())];
         for (var g = 0; g < _groups.Count; g++)
         {
@@ -197,6 +206,13 @@ internal sealed class SearchTerms
     /// <param name="written">Its words as written, where they differ; only read for a word being typed.</param>
     public float? Rank(string vector, string? written)
     {
+        var bytes = Encoding.UTF8.GetBytes(vector);
+        return Rank(bytes, written is null ? bytes : Encoding.UTF8.GetBytes(written));
+    }
+
+    /// <summary>As <see cref="Rank(string, string?)"/>, from UTF-8 as stored.</summary>
+    public float? Rank(ReadOnlySpan<byte> vector, ReadOnlySpan<byte> written)
+    {
         var rank = 0f;
         if (_groups.Count > 0)
         {
@@ -213,13 +229,35 @@ internal sealed class SearchTerms
         }
         if (_beginning is not null)
         {
-            if (Begun(written ?? vector, _beginning.Words[0]) is not { } begun)
+            if (Begun(written, _beginning.Stored[0]) is not { } begun)
             {
                 return null;
             }
             rank += begun;
         }
         return rank;
+    }
+
+    /// <summary>Lets go of scratch grown large by one document, for a search kept across many rows (<see cref="SearchSql.Matches"/>).</summary>
+    internal void ReleaseLargeScratch()
+    {
+        const int Max = 256;
+        if (_places.Capacity > Max)
+        {
+            _places = [];
+        }
+        if (_begins.Capacity > Max)
+        {
+            _begins = [];
+        }
+        if (_phrases.Capacity > Max)
+        {
+            _phrases = [];
+        }
+        if (_begun.Count > Max)
+        {
+            _begun = new(StoredWords.Comparer);
+        }
     }
 
     /// <summary>Where a word asked for is: its position, the weight there (0 for A), and which terms are that word alone.</summary>
@@ -241,16 +279,16 @@ internal sealed class SearchTerms
     }
 
     /// <summary>The words of a vector with their positions and weights.</summary>
-    private ref struct Reader(string vector)
+    private ref struct Reader(ReadOnlySpan<byte> vector)
     {
-        private readonly string _vector = vector;
+        private readonly ReadOnlySpan<byte> _vector = vector;
         private int _at;
         private int _kept = -1;
 
-        public ReadOnlySpan<char> Word { get; private set; }
+        public ReadOnlySpan<byte> Word { get; private set; }
 
         /// <summary>What comes after the word.</summary>
-        public readonly ReadOnlySpan<char> Rest => _vector.AsSpan(_at);
+        public readonly ReadOnlySpan<byte> Rest => _vector[_at..];
 
         public int Position { get; private set; } = -1;
 
@@ -270,15 +308,15 @@ internal sealed class SearchTerms
                     Position = _kept;
                     continue;
                 }
-                if (SearchText.Weights.IndexOf(_vector[_at], StringComparison.Ordinal) is >= 0 and var mark)
+                if (Marks.IndexOf(_vector[_at]) is >= 0 and var mark)
                 {
                     Weight = mark;
                     continue;
                 }
-                Word = _vector.AsSpan(_at, _vector.AsSpan(_at).IndexOf(' '));
+                Word = _vector.Slice(_at, _vector[_at..].IndexOf((byte)' '));
                 _at += Word.Length;
                 Position++;
-                if (!SearchText.IsMarked(Word))
+                if (!Word.EndsWith("·"u8))
                 {
                     _kept = Position;
                 }
@@ -288,17 +326,19 @@ internal sealed class SearchTerms
         }
     }
 
-    private (List<Place> Places, List<Phrase> Phrases, bool[] Present) Find(string vector)
+    private (List<Place> Places, List<Phrase> Phrases, bool[] Present) Find(ReadOnlySpan<byte> vector)
     {
         foreach (var word in _asked.Values)
         {
             word.Count = 0;
             word.Last = -1;
         }
-        var lookup = _asked.GetAlternateLookup<ReadOnlySpan<char>>();
-        var places = new List<Place>();
-        var begins = new List<(int Term, int Position)>();
-        var present = new bool[_terms.Count];
+        var lookup = _asked.GetAlternateLookup<ReadOnlySpan<byte>>();
+        var (places, begins, present, phrases) = (_places, _begins, _present, _phrases);
+        places.Clear();
+        begins.Clear();
+        Array.Clear(present);
+        phrases.Clear();
         var reader = new Reader(vector);
         while (reader.Read())
         {
@@ -319,10 +359,10 @@ internal sealed class SearchTerms
             foreach (var t in word.Phrases)
             {
                 // Read from its first word that isn't a stop word; those before it are looked for backwards.
-                var words = _terms[t].Words;
-                var first = FirstWord(words);
+                var words = _terms[t].Stored;
+                var first = FirstWord(_terms[t].Words);
                 if (reader.Word.SequenceEqual(words[first]) && reader.Position >= first && Follow(reader.Rest, words.AsSpan(first + 1))
-                    && (first == 0 || Precede(vector.AsSpan(0, vector.Length - reader.Rest.Length - reader.Word.Length), words.AsSpan(0, first))))
+                    && (first == 0 || Precede(vector[..(vector.Length - reader.Rest.Length - reader.Word.Length)], words.AsSpan(0, first))))
                 {
                     present[t] = true;
                     if (begins.Count < MaxPlaces * _terms.Count)
@@ -332,7 +372,6 @@ internal sealed class SearchTerms
                 }
             }
         }
-        var phrases = new List<Phrase>();
         foreach (var (term, position) in begins)
         {
             // A phrase counts where each of its words has a place that counts.
@@ -366,12 +405,12 @@ internal sealed class SearchTerms
     private int FirstWord(string[] words) => Array.FindIndex(words, w => !SearchText.IsStopWord(_config, w));
 
     /// <summary>Whether a phrase's other words come next, also on the next line.</summary>
-    private static bool Follow(ReadOnlySpan<char> rest, ReadOnlySpan<string> words)
+    private static bool Follow(ReadOnlySpan<byte> rest, ReadOnlySpan<byte[]> words)
     {
         foreach (var word in words)
         {
             rest = rest.TrimStart(Between);
-            if (!rest.StartsWith(word, StringComparison.Ordinal) || rest[word.Length] != ' ')
+            if (!rest.StartsWith(word) || rest[word.Length] != ' ')
             {
                 return false;
             }
@@ -381,12 +420,12 @@ internal sealed class SearchTerms
     }
 
     /// <summary>Whether a phrase's words end what comes before one of them.</summary>
-    private static bool Precede(ReadOnlySpan<char> before, ReadOnlySpan<string> words)
+    private static bool Precede(ReadOnlySpan<byte> before, ReadOnlySpan<byte[]> words)
     {
         for (var w = words.Length - 1; w >= 0; w--)
         {
             before = before.TrimEnd(Between);
-            if (!before.EndsWith(words[w], StringComparison.Ordinal) || !(before.Length == words[w].Length || Between.Contains(before[^(words[w].Length + 1)], StringComparison.Ordinal)))
+            if (!before.EndsWith(words[w]) || !(before.Length == words[w].Length || Between.Contains(before[^(words[w].Length + 1)])))
             {
                 return false;
             }
@@ -395,17 +434,20 @@ internal sealed class SearchTerms
         return true;
     }
 
-    private const string Between = " \n" + SearchText.Weights;
+    private static ReadOnlySpan<byte> Marks => "*+-."u8;
+
+    private static ReadOnlySpan<byte> Between => " \n*+-."u8;
 
     /// <summary>The rank of the words a typed one begins: each place is a stretch of its own. Null when there is none.</summary>
-    private static float? Begun(string vector, string beginning)
+    private float? Begun(ReadOnlySpan<byte> vector, byte[] beginning)
     {
         var (rank, found) = (0.0, false);
-        var counts = new Dictionary<string, int>(StringComparer.Ordinal).GetAlternateLookup<ReadOnlySpan<char>>();
+        _begun.Clear();
+        var counts = _begun.GetAlternateLookup<ReadOnlySpan<byte>>();
         var reader = new Reader(vector);
         while (reader.Read())
         {
-            if (!reader.Word.StartsWith(beginning, StringComparison.Ordinal))
+            if (!reader.Word.StartsWith(beginning))
             {
                 continue;
             }
@@ -460,7 +502,7 @@ internal sealed class SearchTerms
             {
                 Clear();
                 var end = from;
-                while (end < _places.Count && !Holds(end, _end?[end], other => other >= from))
+                while (end < _places.Count && !Holds(end, _end?[end], from, int.MaxValue))
                 {
                     end++;
                 }
@@ -471,7 +513,7 @@ internal sealed class SearchTerms
                 Clear();
                 var last = end;
                 var begin = end;
-                while (begin > from && !Holds(begin, _begin?[begin], other => other <= last))
+                while (begin > from && !Holds(begin, _begin?[begin], 0, last))
                 {
                     begin--;
                 }
@@ -495,17 +537,20 @@ internal sealed class SearchTerms
         }
 
         /// <summary>Takes a place's terms in, and the phrases that have their other end within reach, and tells whether the query holds now.</summary>
-        private bool Holds(int place, List<(int Term, int Other)>? phrases, Func<int, bool> within)
+        private bool Holds(int place, List<(int Term, int Other)>? phrases, int least, int most)
         {
             foreach (var term in _places[place].Terms)
             {
                 See(term);
             }
-            foreach (var (term, other) in phrases ?? [])
+            if (phrases is not null)
             {
-                if (within(other))
+                foreach (var (term, other) in phrases)
                 {
-                    See(term);
+                    if (other >= least && other <= most)
+                    {
+                        See(term);
+                    }
                 }
             }
             return _holding > 0;
@@ -721,5 +766,26 @@ internal sealed class SearchTerms
             }
         }
         return false;
+    }
+
+    /// <summary>Words as UTF-8, looked up by a span of a vector or a title without copying it.</summary>
+    private sealed class StoredWords : IEqualityComparer<byte[]>, IAlternateEqualityComparer<ReadOnlySpan<byte>, byte[]>
+    {
+        public static readonly StoredWords Comparer = new();
+
+        public bool Equals(byte[]? x, byte[]? y) => x is null ? y is null : y is not null && x.AsSpan().SequenceEqual(y);
+
+        public int GetHashCode(byte[] obj) => GetHashCode(obj.AsSpan());
+
+        public bool Equals(ReadOnlySpan<byte> alternate, byte[] other) => alternate.SequenceEqual(other);
+
+        public int GetHashCode(ReadOnlySpan<byte> alternate)
+        {
+            var hash = new HashCode();
+            hash.AddBytes(alternate);
+            return hash.ToHashCode();
+        }
+
+        public byte[] Create(ReadOnlySpan<byte> alternate) => alternate.ToArray();
     }
 }

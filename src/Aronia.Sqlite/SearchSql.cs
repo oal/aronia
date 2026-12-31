@@ -182,7 +182,13 @@ internal static class SearchSql
             WHERE {Readable(query, p)}{where}{(query.Source is StackSource ? " AND " + PreviewStack.Untouched : "")}
             LIMIT {MaxCandidates}
             """,
-            r => new Hit(r.GetGuid(0), r.GetText(1), r.GetString(2), false, terms.Rank(r.GetString(3), r.GetText(4)) ?? 0), p.ToArray());
+            r =>
+            {
+                var (entry, site, locale) = (r.GetGuid(0), r.GetText(1), r.GetString(2));
+                var vector = r.GetUtf8(3);
+                var written = r.IsDBNull(4) ? vector : r.GetUtf8(4);
+                return new Hit(entry, site, locale, false, terms.Rank(vector, written) ?? 0);
+            }, p.ToArray());
     }
 
     /// <summary>A stack's own documents, read as they are now: as many as the stack has, not the site.</summary>
@@ -303,9 +309,12 @@ internal static class SearchSql
                     SELECT s.entry_id, s.site_id, s.locale, s.tsv, s.title FROM {Newest(db, asked, p, condition, drafted, titles)} m CROSS JOIN {table} s ON s.id = m.id{from}
                     WHERE {where.Replace("$layer", p.Add(Sql.Text(layer)), StringComparison.Ordinal)} LIMIT {MaxCandidates}
                     """,
-                    r => new Hit(r.GetGuid(0), r.GetText(1), r.GetString(2), drafted, asked.Rank(r.GetString(3), null) ?? 0)
+                    r =>
                     {
-                        InTitle = r.GetText(4) is { } title && asked.Rank(title, null) is not null,
+                        var (entry, site, locale) = (r.GetGuid(0), r.GetText(1), r.GetString(2));
+                        var rank = asked.Rank(r.GetUtf8(3), default) ?? 0;
+                        var inTitle = !r.IsDBNull(4) && asked.Rank(r.GetUtf8(4), default) is not null;
+                        return new Hit(entry, site, locale, drafted, rank) { InTitle = inTitle };
                     }, p.ToArray());
             }
             // The newest matches, and the newest titles that match, whatever their age. The titles are only looked up when the
@@ -622,6 +631,17 @@ internal static class SearchSql
             }
             _asked[(config, query)] = terms = new SearchTerms(config, query);
         }
-        return !terms.IsEmpty && terms.Rank(SearchText.Vector(SearchTexts.Title(text), config), null) is not null;
+        if (terms.IsEmpty)
+        {
+            return false;
+        }
+        try
+        {
+            return terms.Rank(SearchText.Vector(SearchTexts.Title(text), config), null) is not null;
+        }
+        finally
+        {
+            terms.ReleaseLargeScratch();
+        }
     }
 }
