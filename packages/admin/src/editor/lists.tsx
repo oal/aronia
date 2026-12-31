@@ -455,11 +455,17 @@ export function ComponentsEditor(p: FieldEditorProps) {
       </Button>
     ) : (
       <MenuTrigger>
-        <Button size="sm" icon="plus" isDisabled={locked} {...(locked ? { "aria-describedby": limitId } : {})}>
-          {t("editor.components.addMenu")}
+        <Button
+          size="sm"
+          icon="plus"
+          aria-label={t("editor.components.addMenu", { label: p.label })}
+          isDisabled={locked}
+          {...(locked ? { "aria-describedby": limitId } : {})}
+        >
+          {t("editor.list.add")}
         </Button>
         <Popover className="popover" placement="bottom start" offset={6}>
-          <Menu className="menu" aria-label={t("editor.components.addMenu")} onAction={(key) => add(String(key))}>
+          <Menu className="menu" aria-label={t("editor.components.addMenu", { label: p.label })} onAction={(key) => add(String(key))}>
             {allowed.map((type) => (
               <MenuItem key={type} id={type} className="menu-item" textValue={typeLabel(ctx.model, type)}>
                 {typeLabel(ctx.model, type)}

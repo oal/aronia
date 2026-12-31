@@ -879,7 +879,7 @@ export const nb: Catalog = {
   "editor.blob.none": "Ingen fil ennå.",
   "editor.blob.replace": "Bytt ut …",
   "editor.components.add": "Legg til {type}",
-  "editor.components.addMenu": "Legg til en komponent",
+  "editor.components.addMenu": "Legg til i {label}",
   "editor.components.added": "{type} er lagt til.",
   "editor.components.none": "Ingen komponenter ennå.",
   "editor.objects.add": "Legg til et element",

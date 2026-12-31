@@ -891,7 +891,7 @@ export const en = {
   "editor.blob.none": "No file yet.",
   "editor.blob.replace": "Replace…",
   "editor.components.add": "Add {type}",
-  "editor.components.addMenu": "Add a component",
+  "editor.components.addMenu": "Add to {label}",
   "editor.components.added": "{type} added.",
   "editor.components.none": "No components yet.",
   "editor.objects.add": "Add an item",

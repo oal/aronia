@@ -976,7 +976,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   ok("typing in a text field autosaved it as a patch");
 
   // 3. A component added and moved: a quote added at the end, moved up one place.
-  await a.page.getByRole("button", { name: "Add a component" }).click();
+  await a.page.getByRole("button", { name: /^Add to / }).click();
   await a.page.getByRole("menuitem", { name: "Quote" }).click();
   const added = a.page.locator('[data-path="sections"] .item-card').last();
   await added.locator("textarea").first().fill("Prune for light and air.");
@@ -9752,7 +9752,7 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   await c.page.goto(`${host}/admin/entries/${twoLanguages}?locale=en&mode=edit`);
   const inputList = c.page.locator('[data-path="inputs"]');
   await inputList.waitFor({ timeout: 15_000 });
-  await inputList.getByRole("button", { name: "Add a component" }).last().click();
+  await inputList.getByRole("button", { name: /^Add to / }).last().click();
   await c.page.getByRole("menuitem", { name: "Phone" }).click();
   // The last card: an input's options are cards of their own, inside its card.
   const added = inputList.locator(".item-card").last();
@@ -9822,7 +9822,7 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   await fromPageForm.locator('[data-path="title"] input').waitFor({ timeout: 15_000 });
   await fromPageForm.locator('[data-path="submitText"] input').fill("Send");
   await fromPageForm.locator('[data-path="successMessage"] input').fill("Thank you. We will reply soon.");
-  await fromPageForm.getByRole("button", { name: "Add a component" }).click();
+  await fromPageForm.getByRole("button", { name: /^Add to / }).click();
   await fromPageEditor.page.getByRole("menuitem", { name: "Short text" }).click();
   const fromPageInput = fromPageForm.locator('[data-path="inputs"] .item-card').last();
   await fromPageInput.locator('[data-path$=".label"] input').waitFor({ timeout: 10_000 });
