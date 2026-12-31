@@ -542,7 +542,7 @@ html:has(.bar) {
     border-top: 1px solid var(--border-strong);
     border-right: 0;
   }
-  .app[data-pointing] :is(.panel-tabs, .assistant > :not(.assistant-compose), .assistant-compose > :not(.assistant-pointing)) {
+  .app[data-pointing] :is(.panel-tabs, .side-panel-foot, .assistant > :not(.assistant-compose), .assistant-compose > :not(.assistant-pointing)) {
     display: none;
   }
 }
@@ -797,6 +797,10 @@ html:has(.bar) {
 .panel-nav-foot .nav-link .icon {
   width: 16px;
   height: 16px;
+}
+/* Four sections fit on one line in both languages by their names alone. */
+.panel-nav-foot .nav-list:has(> :nth-child(4)) .icon {
+  display: none;
 }
 /* A low window (a phone on its side, a zoomed one): the tab and the foot scroll as one under the tabs, which stay. */
 @media (max-height: 560px) {
@@ -3539,7 +3543,7 @@ table.list tbody tr:hover td {
     padding-block: 4px 6px;
   }
 }
-/* Three places and the person on one line on the narrowest phones: the icons over their names. */
+/* The places and the person on one line on the narrowest phones: the icons over their names. */
 @media (max-width: 367px) {
   .panel-nav-foot .nav-list {
     flex-wrap: nowrap;

@@ -140,6 +140,6 @@ public sealed partial class RemoteMcpTests
         Assert.Contains(unsited, t => (string?)t!["type"] == "tag" && (bool)t!["publishDirectly"]!);
         // Only the types entries.create takes without a site: no page, singleton (menu), redirect or [AllowedIn] type
         // (siteSettings, a singleton limited to the main site; article, a page limited to it).
-        Assert.Equal(["author", "hero", "image", "tag"], unsited.Select(t => (string)t!["type"]!).Order(StringComparer.Ordinal));
+        Assert.Equal(["author", "form", "hero", "image", "tag"], unsited.Select(t => (string)t!["type"]!).Order(StringComparer.Ordinal));
     }
 }

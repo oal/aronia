@@ -208,15 +208,8 @@ internal sealed class MatchedListOperationModel
         }
         if (after is null || SameItems(before, after))
         {
-            if (command.Changeset && !current.HasDraft)
-            {
-                current.HasDraft = true;
-                outcome.Unchanged = false;
-            }
-            else
-            {
-                outcome.Unchanged = true;
-            }
+            // Every language here is published, so it stays out of a changeset when a write changes nothing.
+            outcome.Unchanged = true;
             return;
         }
         if (command.BaseAgo > 0 && Stamp(command.Changeset, locale) > BaseStamp(step, command))

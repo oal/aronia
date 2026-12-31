@@ -476,6 +476,53 @@ public sealed class MatchedListEnteringTests
     }
 
     [Fact]
+    public async Task A_write_that_changes_nothing_leaves_a_published_language_out_of_the_changeset()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await BothLiveAsync(host, ["a", "b"]);
+        var before = await EntryAsync(host, id, "nb");
+        var changeset = await CreateChangesetAsync(host, "The same again");
+        var same = new JsonObject { ["inputs"] = Inputs(before).DeepClone() };
+
+        // Alone, and beside a language the changeset has.
+        foreach (var title in new[] { null, "Form edited" })
+        {
+            if (title is not null)
+            {
+                (await PatchAsync(host, id, "en", new JsonObject { ["title"] = title }, changeset)).Expect(HttpStatusCode.OK);
+            }
+            var revision = (long)(await EntryAsync(host, id, "nb"))["sys"]!["revision"]!;
+            var written = (await PatchAsync(host, id, "nb", (JsonObject)same.DeepClone(), changeset)).Expect(HttpStatusCode.OK).Json;
+            Assert.True((bool)written["unchanged"]!);
+            Assert.Empty(written["changes"]!.AsArray());
+            Assert.Equal(revision, (long)(await EntryAsync(host, id, "nb"))["sys"]!["revision"]!);
+            var drafted = (await host.Authoring.GetJson($"entries/{id}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+            Assert.Equal(title is null ? [] : ["en"], drafted.Where(d => d!["changeset"] is not null).Select(d => (string?)d!["locale"]).Order(StringComparer.Ordinal));
+        }
+
+        // The next write that does change something enters as before.
+        (await PatchAsync(host, id, "nb", new JsonObject { ["title"] = "Skjema endret" }, changeset)).Expect(HttpStatusCode.OK);
+        (await PublishChangesetAsync(host, changeset)).Expect(HttpStatusCode.OK);
+        Assert.Equal("Skjema endret", (string?)(await EntryAsync(host, id, "nb"))["fields"]!["title"]);
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "en")));
+    }
+
+    [Fact]
+    public async Task A_write_that_changes_nothing_leaves_a_language_taken_down_out_of_the_changeset()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await BothLiveAsync(host, ["a", "b"]);
+        var same = new JsonObject { ["inputs"] = Inputs(await EntryAsync(host, id, "nb")).DeepClone() };
+        (await host.Authoring.PostJson($"entries/{id}/unpublish", new JsonObject { ["target"] = "shared", ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "The same again");
+
+        var written = (await PatchAsync(host, id, "nb", same, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)written["unchanged"]!);
+        (await PublishChangesetAsync(host, changeset)).Expect(HttpStatusCode.OK);
+        Assert.Equal("unpublished", (string?)(await EntryAsync(host, id, "nb"))["sys"]!["status"]);
+    }
+
+    [Fact]
     public async Task Untouched_never_published_language_does_not_carry_its_empty_list_to_a_live_language()
     {
         // Discard the shared drafts, then edit only nb's title in a changeset.

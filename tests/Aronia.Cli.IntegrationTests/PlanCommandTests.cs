@@ -34,8 +34,8 @@ public sealed class PlanCommandTests
         async Task<IEnumerable<string?>> Labels(string key, string locale) =>
             JsonNode.Parse(await host.Query.GetStringAsync($"sites/main/singletons/menu?key={key}&locale={locale}", TestContext.Current.CancellationToken))!["fields"]!["items"]!
                 .AsArray().Select(m => (string?)m!["fields"]!["label"]);
-        Assert.Equal(["Journal", "About", "Help"], await Labels("main", "en"));
-        Assert.Equal(["Journalen", "Om oss", "Hjelp"], await Labels("main", "nb"));
+        Assert.Equal(["Journal", "About", "Contact", "Help"], await Labels("main", "en"));
+        Assert.Equal(["Journalen", "Om oss", "Kontakt", "Hjelp"], await Labels("main", "nb"));
         Assert.Equal(["Halvard", "Read", "Help"], await Labels("footer", "en"));
         Assert.Equal(["Halvard", "Les", "Hjelp"], await Labels("footer", "nb"));
 

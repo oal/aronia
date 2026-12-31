@@ -292,10 +292,11 @@ internal static class MatchedWrites
     /// <summary>
     /// Rule 1's rights and leases: every language that comes along into <paramref name="changesetId"/> is checked
     /// before anything is written. A grant that leaves a language out refuses with missingPermission naming every
-    /// language it leaves out; a blocking edit lease refuses its own, naming its language.
+    /// language it leaves out; a blocking edit lease refuses its own, naming its language. Without <paramref name="leases"/>
+    /// the caller checks the leases later.
     /// </summary>
     public static async ValueTask RequireEnteringAsync(OperationContext ctx, LoadedEntry loaded, Guid changesetId,
-        IReadOnlyList<string> locales, bool sharedLayer, CancellationToken ct)
+        IReadOnlyList<string> locales, bool sharedLayer, CancellationToken ct, bool leases = true)
     {
         var ordered = locales.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         if (ordered.Count == 0)
@@ -310,7 +311,7 @@ internal static class MatchedWrites
                 RefuseEntering(ctx, loaded, refused);
             }
         }
-        foreach (var locale in ordered)
+        foreach (var locale in leases ? ordered : [])
         {
             await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, locale, changesetId, ct).ConfigureAwait(false);
             if (sharedLayer)
