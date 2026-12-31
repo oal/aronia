@@ -727,7 +727,7 @@ describe("taking over while the other person's last words are on their way", () 
   });
 
   it.each([
-    ["in a changeset, whose writes don't move the entry's time", { movesEntry: false, lag: 0 }],
+    ["in a request, whose writes don't move the entry's time", { movesEntry: false, lag: 0 }],
     ["on a slow network, with writes back to back", { movesEntry: true, lag: 700 }],
   ])("waits until the other person's form says that it wrote its last: %s", { timeout: 25_000 }, async (_, { movesEntry, lag }) => {
     const { site, writer, field, take, mayWrite, adds } = await both();

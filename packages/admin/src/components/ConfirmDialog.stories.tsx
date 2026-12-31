@@ -45,7 +45,7 @@ export const FormDialog: Story = {
     return (
       <div className="story-pad">
         <Button variant="primary" icon="plus" onPress={() => setOpen(true)}>
-          New changeset…
+          New request…
         </Button>
         <ModalOverlay className="modal-overlay" isOpen={open} onOpenChange={setOpen} isDismissable>
           <Modal className="modal">
@@ -53,10 +53,10 @@ export const FormDialog: Story = {
               {({ close }) => (
                 <>
                   <Heading slot="title" className="dialog-title">
-                    New changeset
+                    New request
                   </Heading>
                   <div className="dialog-body">
-                    <p>Edits made in it stay out of the shared draft until it publishes.</p>
+                    <p>Edits made in it stay out of the draft until it publishes.</p>
                     <TextInputField label="Title" value={title} onChange={setTitle} />
                     <Notice tone="info">
                       <p>You'll work in it straight away.</p>

@@ -3,7 +3,7 @@ import { systemHost } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { EventsPage } from "./Events.js";
 import { HandlersPage } from "./Handlers.js";
-import { JsonText, NoTabAccess, SystemLayout } from "./System.js";
+import { JsonText, NoTabAccess, SystemSection } from "./System.js";
 import { WebhooksPage } from "./Webhooks.js";
 
 function Page({ tab = "webhooks" }: { tab?: "webhooks" | "handlers" | "events" }) {
@@ -12,14 +12,13 @@ function Page({ tab = "webhooks" }: { tab?: "webhooks" | "handlers" | "events" }
       path={`/system/${tab}`}
       outlet={tab === "webhooks" ? <WebhooksPage /> : tab === "handlers" ? <HandlersPage /> : <EventsPage filters={{}} />}
     >
-      <SystemLayout />
+      <SystemSection />
     </StoryRouter>
   );
 }
 
 /**
- * System (for whoever holds webhooks.manage, jobs.run, handlers.manage or audit.read): a tab for each one held, the tab's page
- * below. Every rule is the core's; the pages show what it answers.
+ * System (for whoever holds webhooks.manage, jobs.run, handlers.manage or audit.read): a tab for each one held, and Sites. Every rule is the core's; the pages show what it answers.
  */
 const meta = {
   title: "System/System",
@@ -49,7 +48,7 @@ export const Phone: Story = { globals: { viewport: { value: "mobile2", isRotated
 export const TabWithoutAccess: StoryObj<typeof NoTabAccess> = {
   render: () => (
     <StoryRouter path="/system/jobs">
-      <NoTabAccess />
+      <NoTabAccess page="jobs" />
     </StoryRouter>
   ),
 };

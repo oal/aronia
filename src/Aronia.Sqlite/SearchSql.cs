@@ -282,6 +282,68 @@ internal static class SearchSql
 
     // --- entries.search
 
+    /// <summary>
+    /// The search documents (<c>s</c>) a layer (<c>$layer</c>) reads: its drafted documents through theirs, the rest through the
+    /// published ones, and in a changeset's view the shared drafts it reads. <c>Of</c> is the layer the draft documents are of.
+    /// </summary>
+    private static IEnumerable<(bool Drafted, string From, string Where, string? Of)> Sides(string layer)
+    {
+        const string draft = """
+             CROSS JOIN draft_documents dd ON dd.layer_id = s.layer_id AND coalesce(dd.site_id, '') = coalesce(s.site_id, '') AND dd.entry_id = s.entry_id
+                AND dd.locale = s.locale AND NOT dd.tombstone
+            """;
+        yield return (false, "", """
+            NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = $layer AND coalesce(dd.site_id, '') = coalesce(s.site_id, '') AND dd.entry_id = s.entry_id
+                        AND dd.locale = s.locale)
+            """, null);
+        yield return (true, draft, "$layer = s.layer_id", layer);
+        if (Sql.Id(StackSource.SharedLayer) is var shared && layer != shared)
+        {
+            // An entry the changeset holds no draft of and that was never published reads from its shared draft.
+            yield return (true, draft, """
+                NOT EXISTS (SELECT 1 FROM drafts x WHERE x.entry_id = s.entry_id AND x.changeset_id = $layer)
+                AND NOT EXISTS (SELECT 1 FROM changes xc WHERE xc.entry_id = s.entry_id AND xc.changeset_id = $layer AND xc.kind IN ('delete', 'unpublish'))
+                AND EXISTS (SELECT 1 FROM parts pi WHERE pi.entry_id = s.entry_id AND pi.locale = '' AND pi.first_published_at IS NULL)
+                """, shared);
+        }
+    }
+
+    /// <summary>
+    /// A statement for the entries entries.search finds for <see cref="EntryFindQuery.Words"/> in the layer, all of them: entries.find's
+    /// own filters and sort choose among them. Null when nothing is asked for in any locale (only stop words or punctuation).
+    /// </summary>
+    public static string? Worded(SqliteDb db, EntryFindQuery query, Func<SqliteParameter, string> param)
+    {
+        if (query.Words is not { } words)
+        {
+            return null;
+        }
+        var layerId = Sql.Id(query.Changeset ?? StackSource.SharedLayer);
+        var layer = param(Sql.Text(layerId));
+        var only = (query.Types is { } types ? $" AND s.type IN (SELECT value FROM json_each({param(Sql.TextArray(types))}))" : "")
+            + (query.ReadableSites is { } sites ? $" AND (s.site_id IS NULL OR s.site_id IN (SELECT value FROM json_each({param(Sql.TextArray(sites))})))" : "");
+        var found = new List<string>();
+        foreach (var locale in words.Locales)
+        {
+            var terms = new SearchTerms(Config(db, locale), words.Text);
+            if (terms.IsEmpty)
+            {
+                continue;
+            }
+            var code = param(Sql.Text(locale));
+            foreach (var (drafted, from, where, of) in Sides(layerId))
+            {
+                var (table, index) = drafted ? ("draft_search_documents", "draft_search_index") : ("search_documents", "search_index");
+                found.Add($"""
+                    SELECT s.entry_id FROM {table} s{from}
+                    WHERE {terms.Where("s.id", index, text => param(Sql.Text(text)))} AND s.locale = {code}{(of is null ? "" : $" AND s.layer_id = {param(Sql.Text(of))}")}{only}
+                      AND {where.Replace("$layer", layer, StringComparison.Ordinal)}
+                    """);
+            }
+        }
+        return found.Count == 0 ? null : string.Join("\nUNION\n", found);
+    }
+
     public static IReadOnlyList<EntrySearchRow> Entries(SqliteDb db, EntrySearchQuery query)
     {
         var shared = Sql.Id(StackSource.SharedLayer);
@@ -325,24 +387,9 @@ internal static class SearchSql
                 var found = Read(false, drafted, from, where, of);
                 return found.Count < MaxCandidates || found.TrueForAll(h => h.InTitle) ? found : found.Concat(Read(true, drafted, from, where, of));
             }
-            const string draft = """
-                 CROSS JOIN draft_documents dd ON dd.layer_id = s.layer_id AND coalesce(dd.site_id, '') = coalesce(s.site_id, '') AND dd.entry_id = s.entry_id
-                    AND dd.locale = s.locale AND NOT dd.tombstone
-                """;
-            // The layer's drafted documents through theirs, the rest through the published ones.
-            hits.AddRange(Side(false, "", """
-                NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = $layer AND coalesce(dd.site_id, '') = coalesce(s.site_id, '') AND dd.entry_id = s.entry_id
-                            AND dd.locale = s.locale)
-                """));
-            hits.AddRange(Side(true, draft, "$layer = s.layer_id", layer));
-            if (layer != shared)
+            foreach (var (drafted, from, where, of) in Sides(layer))
             {
-                // In a changeset's view, an entry it holds no draft of and that was never published reads from its shared draft.
-                hits.AddRange(Side(true, draft, """
-                    NOT EXISTS (SELECT 1 FROM drafts x WHERE x.entry_id = s.entry_id AND x.changeset_id = $layer)
-                    AND NOT EXISTS (SELECT 1 FROM changes xc WHERE xc.entry_id = s.entry_id AND xc.changeset_id = $layer AND xc.kind IN ('delete', 'unpublish'))
-                    AND EXISTS (SELECT 1 FROM parts pi WHERE pi.entry_id = s.entry_id AND pi.locale = '' AND pi.first_published_at IS NULL)
-                    """, shared));
+                hits.AddRange(Side(drafted, from, where, of));
             }
         }
         // The best document of each live entry; a snippet only for the page's, from the document matched.

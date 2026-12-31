@@ -47,9 +47,15 @@ export function ReviewEntries({ rows, since, selected, onSelect, ticked, wording
         return (
           <li key={row.id} className="review-entry" data-selected={isSelected ? "true" : undefined} data-entry={row.id} data-testid="compare-entry">
             <div className="review-entry-row">
-              <CheckboxField isSelected={ticked.has(row.id)} isDisabled={row.fingerprint === null} onChange={(value) => onTick(row, value)}>
-                <span className="visually-hidden">{t(wording === "looked" ? "compare.lookedEntry" : "compare.reviewedEntry", { title: row.name })}</span>
-              </CheckboxField>
+              {row.unreadable ? (
+                <span className="review-entry-hidden">
+                  <Icon name="lock" />
+                </span>
+              ) : (
+                <CheckboxField isSelected={ticked.has(row.id)} isDisabled={row.fingerprint === null} onChange={(value) => onTick(row, value)}>
+                  <span className="visually-hidden">{t(wording === "looked" ? "compare.lookedEntry" : "compare.reviewedEntry", { title: row.name })}</span>
+                </CheckboxField>
+              )}
               <button type="button" className="review-entry-pick" aria-current={isSelected ? "true" : undefined} onClick={() => onSelect(row.id)} data-testid="compare-entry-pick">
                 <span className="review-entry-title">
                   {row.name}

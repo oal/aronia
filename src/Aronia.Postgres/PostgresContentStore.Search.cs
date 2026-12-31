@@ -167,6 +167,32 @@ internal sealed partial class PostgresContentStore
         return rows;
     }
 
+    /// <summary>
+    /// The search documents (<c>s</c>) a layer reads: its drafted documents through their draft search documents, the rest through the
+    /// published ones, and in a changeset's view (<paramref name="shared"/> is then the shared layer) the shared drafts it reads.
+    /// </summary>
+    private static IEnumerable<(bool Drafted, string From, string Where)> SearchSides(string layer, string? shared)
+    {
+        const string Drafts = """
+            draft_search_documents s JOIN draft_documents dd ON dd.layer_id = s.layer_id AND dd.entry_id = s.entry_id AND dd.locale = s.locale
+                AND dd.site_id IS NOT DISTINCT FROM s.site_id AND NOT dd.tombstone
+            """;
+        yield return (false, "search_documents s", $"""
+            NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = {layer} AND dd.entry_id = s.entry_id AND dd.locale = s.locale
+                        AND dd.site_id IS NOT DISTINCT FROM s.site_id)
+            """);
+        yield return (true, Drafts, $"s.layer_id = {layer}");
+        if (shared is not null)
+        {
+            yield return (true, Drafts, $"""
+                s.layer_id = {shared}
+                AND NOT EXISTS (SELECT 1 FROM drafts x WHERE x.entry_id = s.entry_id AND x.changeset_id = {layer})
+                AND NOT EXISTS (SELECT 1 FROM changes xc WHERE xc.entry_id = s.entry_id AND xc.changeset_id = {layer} AND xc.kind IN ('delete', 'unpublish'))
+                AND EXISTS (SELECT 1 FROM parts pi WHERE pi.entry_id = s.entry_id AND pi.locale = '' AND pi.first_published_at IS NULL)
+                """);
+        }
+    }
+
     /// <summary>entries.search's statement and its parameters.</summary>
     private static (string Sql, NpgsqlParameter[] Parameters) SearchStatement(EntrySearchQuery query)
     {
@@ -209,27 +235,12 @@ internal sealed partial class PostgresContentStore
             sides.Add($"{name} AS MATERIALIZED ({Newest($"s.tsv @@ {tsquery}")})");
             sides.Add($"{name}_titles AS MATERIALIZED ({Newest($"s.title @@ {tsquery}{also} AND (SELECT count(*) = {candidates} AND NOT bool_and(m.in_title) FROM {name} m)")})");
         }
-        const string Drafts = """
-            draft_search_documents s JOIN draft_documents dd ON dd.layer_id = s.layer_id AND dd.entry_id = s.entry_id AND dd.locale = s.locale
-                AND dd.site_id IS NOT DISTINCT FROM s.site_id AND NOT dd.tombstone
-            """;
         foreach (var locale in query.Locales)
         {
             var code = Param(Sql.Text(locale));
-            var config = SearchSql.Config(code);
-            Side(code, config, false, "search_documents s", $"""
-                NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = {layer} AND dd.entry_id = s.entry_id AND dd.locale = s.locale
-                            AND dd.site_id IS NOT DISTINCT FROM s.site_id)
-                """);
-            Side(code, config, true, Drafts, $"s.layer_id = {layer}");
-            if (changeset)
+            foreach (var (drafted, from, where) in SearchSides(layer, changeset ? shared : null))
             {
-                Side(code, config, true, Drafts, $"""
-                    s.layer_id = {shared}
-                    AND NOT EXISTS (SELECT 1 FROM drafts x WHERE x.entry_id = s.entry_id AND x.changeset_id = {layer})
-                    AND NOT EXISTS (SELECT 1 FROM changes xc WHERE xc.entry_id = s.entry_id AND xc.changeset_id = {layer} AND xc.kind IN ('delete', 'unpublish'))
-                    AND EXISTS (SELECT 1 FROM parts pi WHERE pi.entry_id = s.entry_id AND pi.locale = '' AND pi.first_published_at IS NULL)
-                    """);
+                Side(code, SearchSql.Config(code), drafted, from, where);
             }
         }
         var hits = string.Join(" UNION ALL ", sides.Select(s => "SELECT * FROM " + s[..s.IndexOf(' ', StringComparison.Ordinal)]));

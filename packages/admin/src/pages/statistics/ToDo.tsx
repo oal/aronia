@@ -7,15 +7,17 @@ import { useRef, useState } from "react";
 import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
 import { LineChart } from "../../components/Charts.js";
 import { Icon } from "../../components/icons.js";
+import { EmptyDocument, Read } from "../../components/DocumentPage.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Toast, type ToastMessage } from "../../components/Toast.js";
-import { Button, EmptyState, Panel } from "../../components/ui.js";
+import { Button, Panel } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
 import { DEFAULT_DAYS, groupFindings, type Finding, type FindingGroup, type Findings } from "../../model/statistics.js";
 import { useStatisticsActions, type StatisticsActions } from "./actions.js";
 import { FindingText, useFindingName } from "./Finding.js";
 import { Change, Figure, useSince, useStatisticsSite } from "./parts.js";
+import { StatisticsPage } from "./StatisticsPage.js";
 
 const GROUPS: { readonly [G in FindingGroup]: { title: PlainKey; lede: PlainKey | null } } = {
   find: { title: "stats.group.find", lede: "stats.group.find.lede" },
@@ -38,9 +40,7 @@ export function ToDoPage() {
   const [problem, setProblem] = useState<unknown>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const messages = useRef(0);
-  if (findings.isPending) return <Loading label={t("common.loading")} />;
-  if (findings.isError) return <ProblemNotice error={findings.error} />;
-  const { items, limited } = findings.data;
+  const count = findings.data?.items.length ?? 0;
   const key = ["statistics", site, "findings"];
   const say = (text: string, action?: ToastMessage["action"]) => setToast({ id: ++messages.current, text, action });
   const undo = async (finding: Finding) => {
@@ -71,53 +71,49 @@ export function ToDoPage() {
   };
   const mayDismiss = access.data !== undefined && mayRun(access.data, "statistics.dismiss");
   return (
-    <>
-      {items.length === 0 ? null : (
-        <p className="stats-lede" data-testid="stats-count">
-          {t("stats.toDo.count", { count: items.length })}
-        </p>
-      )}
-      {problem ? <ProblemNotice error={problem} /> : null}
-      <div className="stats-box">
-      <div className={limited ? "stats-to-do stats-to-do-alone" : "stats-to-do"}>
-        <div className="stats-stack">
-          {items.length === 0 ? (
-            <div className="card">
-              <EmptyState icon="check" title={t("stats.toDo.nothing")}>
-                {t("stats.toDo.nothingText")}
-              </EmptyState>
+    <StatisticsPage title={t("stats.tab.toDo")} lede={count === 0 ? null : <span data-testid="stats-count">{t("stats.toDo.count", { count })}</span>} problem={problem}>
+      <Read query={findings}>
+        {({ items, limited }) => (
+          <div className="stats-box">
+            <div className={limited ? "stats-to-do stats-to-do-alone" : "stats-to-do"}>
+              <div className="stats-stack">
+                {items.length === 0 ? (
+                  <EmptyDocument icon="check" title={t("stats.toDo.nothing")}>
+                    {t("stats.toDo.nothingText")}
+                  </EmptyDocument>
+                ) : null}
+                {groupFindings(items).map((group) => {
+                  const { title, lede } = GROUPS[group.id];
+                  return (
+                    <Panel key={group.id} id={`stats-group-${group.id}`} title={t(title)} count={String(group.items.length)}>
+                      {lede ? <p className="stats-group-lede">{t(lede)}</p> : null}
+                      <ul className="rows">
+                        {group.items.map((finding) => (
+                          <li key={finding.id} className="row stats-finding" data-testid="finding" data-kind={finding.kind}>
+                            <FindingText finding={finding} site={site} />
+                            <div className="stats-actions">
+                              <FindingAction finding={finding} actions={actions} />
+                              {mayDismiss ? (
+                                <Button size="sm" variant="quiet" onPress={() => void dismiss(finding)} aria-label={t("stats.action.about", { action: t("stats.action.dismiss"), what: nameOf(finding) })}>
+                                  {t("stats.action.dismiss")}
+                                </Button>
+                              ) : null}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </Panel>
+                  );
+                })}
+              </div>
+              {limited || site === null ? null : <SiteNumbers site={site} />}
             </div>
-          ) : null}
-          {groupFindings(items).map((group) => {
-            const { title, lede } = GROUPS[group.id];
-            return (
-              <Panel key={group.id} id={`stats-group-${group.id}`} title={t(title)} count={String(group.items.length)}>
-                {lede ? <p className="stats-group-lede">{t(lede)}</p> : null}
-                <ul className="rows">
-                  {group.items.map((finding) => (
-                    <li key={finding.id} className="row stats-finding" data-testid="finding" data-kind={finding.kind}>
-                      <FindingText finding={finding} site={site} />
-                      <div className="stats-actions">
-                        <FindingAction finding={finding} actions={actions} />
-                        {mayDismiss ? (
-                          <Button size="sm" variant="quiet" onPress={() => void dismiss(finding)} aria-label={t("stats.action.about", { action: t("stats.action.dismiss"), what: nameOf(finding) })}>
-                            {t("stats.action.dismiss")}
-                          </Button>
-                        ) : null}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </Panel>
-            );
-          })}
-        </div>
-        {limited || site === null ? null : <SiteNumbers site={site} />}
-      </div>
-      </div>
+          </div>
+        )}
+      </Read>
       {actions.dialogs}
       <Toast message={toast} onClose={() => setToast(null)} />
-    </>
+    </StatisticsPage>
   );
 }
 

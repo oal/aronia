@@ -1,5 +1,5 @@
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, redirect, retainSearchParams, type RouterHistory } from "@tanstack/react-router";
-import { Suspense, useEffect, useState } from "react";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, redirect, retainSearchParams, useRouterState, type RouterHistory } from "@tanstack/react-router";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { PageError } from "./components/PageError.js";
 import { Loading } from "./components/Problem.js";
 import { NotFound, Shell } from "./components/Shell.js";
@@ -12,18 +12,20 @@ import { readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, typ
 import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
 import { readEventFilters, type EventFilters } from "./pages/system/eventFilters.js";
 import { ContentLayout, useContentModel, useSharedTypes, useSiteLocale } from "./pages/content/ContentLayout.js";
-import { ContentTree, readContentSearch, type ContentSearch } from "./pages/content/ContentTree.js";
+import { ContentTree, focusHeadingIn, readContentSearch, type ContentSearch } from "./pages/content/ContentTree.js";
+import { readListSearch, type ListSearch } from "./pages/content/EntryList.js";
 import { hasTree } from "./pages/content/rules.js";
+import { Section } from "./pages/content/Section.js";
 import { SitesOverview } from "./pages/content/SitesOverview.js";
-import { readTypeListSearch, TypeList, type TypeListSearch } from "./pages/content/TypeList.js";
+import { TypeList } from "./pages/content/TypeList.js";
 import { readAssetSearch, type AssetSearch } from "./pages/assets/search.js";
 import { useSite, useWorkingIn } from "./app.js";
 import { EmptyState, PageHeader } from "./components/ui.js";
 import { Connections } from "./pages/Connections.js";
 import { Passkeys } from "./pages/Passkeys.js";
+import { readPeopleSearch, type PeopleSearch } from "./pages/peopleSearch.js";
 import { SchemaPlan } from "./pages/SchemaPlan.js";
-import { GeneralSettings, SettingsLayout } from "./pages/Settings.js";
-import { SiteSettings } from "./pages/SiteSettings.js";
+import { GeneralSettings, SettingsSection } from "./pages/Settings.js";
 import { Start } from "./pages/Start.js";
 
 const root = createRootRoute({ component: Shell, notFoundComponent: NotFound });
@@ -77,12 +79,21 @@ const contentTree = createRoute({
     const { site, allSites } = useSite();
     const locale = useSiteLocale();
     const search = contentTree.useSearch();
+    const { changeset } = useWorkingIn();
     // Open on the sites to choose from: the tree that takes their place focuses its heading, once (a child's effect runs
     // before this one, which then clears the flag).
     const [opened, setOpened] = useState(false);
     useEffect(() => {
       if (opened && !allSites) setOpened(false);
     }, [opened, allSites]);
+    // To another section, or its order, the path stays: the heading says which it is.
+    const place = `${search.under ?? ""}|${search.order ? "order" : ""}`;
+    const shownPlace = useRef(place);
+    useEffect(() => {
+      if (shownPlace.current === place) return;
+      shownPlace.current = place;
+      focusHeadingIn(document.getElementById("main"));
+    }, [place]);
     if (!model || site === null) return null;
     if (allSites) return <SitesOverview onOpen={() => setOpened(true)} />;
     if (!hasTree(model)) {
@@ -94,6 +105,10 @@ const contentTree = createRoute({
           </div>
         </>
       );
+    }
+    if (search.under !== undefined && !search.order) {
+      const { under, order: _order, ...filters } = search;
+      return <Section key={`${under}|${changeset ?? ""}`} model={model} site={site} locale={locale} under={under} search={filters} />;
     }
     return <ContentTree model={model} site={site} locale={locale} search={search} focusHeading={opened} />;
   },
@@ -109,7 +124,7 @@ const RedirectsPage = lazyPage(() => import("./pages/content/Redirects.js").then
 const typeList = createRoute({
   getParentRoute: () => content,
   path: "/types/$type",
-  validateSearch: (search: Record<string, unknown>): TypeListSearch => readTypeListSearch(search),
+  validateSearch: (search: Record<string, unknown>): ListSearch => readListSearch(search),
   component: function TypeListRoute() {
     const { t } = useI18n();
     const { type: key } = typeList.useParams();
@@ -266,41 +281,68 @@ const statisticsSources = createRoute({
   },
 });
 
-/** People loads when first opened (its own chunk). */
-const PeoplePage = lazyPage(() => import("./pages/People.js").then((m) => ({ default: m.PeoplePage })));
+/** The People section loads when first opened (its own chunk). */
+const PeopleSection = lazyPage(() => import("./pages/People.js").then((m) => ({ default: m.PeopleSection })));
+const PeopleList = lazyPage(() => import("./pages/People.js").then((m) => ({ default: m.PeopleList })));
+const PersonPage = lazyPage(() => import("./pages/People.js").then((m) => ({ default: m.PersonPage })));
 
 /** `?resume=<nonce>`: back from the step-up page, open the form this tab left, filled in as it was. */
 const people = createRoute({
   getParentRoute: () => root,
   path: "/people",
-  validateSearch: (search: Record<string, unknown>): { resume?: string } => (typeof search["resume"] === "string" ? { resume: search["resume"] } : {}),
   component: function PeopleRoute() {
-    const { resume } = people.useSearch();
+    const resume = useRouterState({ select: (s) => readPeopleSearch(s.location.search as Record<string, unknown>).resume });
     return (
       <Suspense fallback={<EditorLoading />}>
-        <PeoplePage resume={resume ?? null} />
+        <PeopleSection resume={resume ?? null} />
       </Suspense>
     );
   },
 });
 
+/** The list, its filters in the address (`?q=&state=`). */
+const peopleList = createRoute({
+  getParentRoute: () => people,
+  path: "/",
+  validateSearch: (search: Record<string, unknown>): PeopleSearch => readPeopleSearch(search),
+  component: function PeopleListRoute() {
+    const search = peopleList.useSearch();
+    return <Suspense fallback={<EditorLoading />}><PeopleList search={search} /></Suspense>;
+  },
+});
+
+/** Everyone's connected apps, a page of their own beside the people. */
+const peopleConnections = createRoute({ getParentRoute: () => people, path: "/connections", component: () => <Connections everyone /> });
+
+const person = createRoute({
+  getParentRoute: () => people,
+  path: "/$id",
+  component: function PersonRoute() {
+    const { id } = person.useParams();
+    return <Suspense fallback={<EditorLoading />}><PersonPage key={id} id={id} /></Suspense>;
+  },
+});
+
+/** `?resume=<nonce>`: back from the step-up page, approve the plan this tab asked to approve. */
 const schemaPlan = createRoute({
   getParentRoute: () => root,
   path: "/schema/plans/$hash",
+  validateSearch: (search: Record<string, unknown>): { resume?: string } => (typeof search["resume"] === "string" ? { resume: search["resume"] } : {}),
   component: function SchemaPlanRoute() {
     const { hash } = schemaPlan.useParams();
-    return <SchemaPlan hash={hash} />;
+    return <SchemaPlan key={hash} hash={hash} resume={schemaPlan.useSearch().resume ?? null} />;
   },
 });
 
 /** The System section loads when first opened (its own chunk). */
-const SystemLayout = lazyPage(() => import("./pages/system/System.js").then((m) => ({ default: m.SystemLayout })));
+const SystemSection = lazyPage(() => import("./pages/system/System.js").then((m) => ({ default: m.SystemSection })));
 const SystemIndex = lazyPage(() => import("./pages/system/System.js").then((m) => ({ default: m.SystemIndex })));
 const WebhooksPage = lazyPage(() => import("./pages/system/Webhooks.js").then((m) => ({ default: m.WebhooksPage })));
 const WebhookPage = lazyPage(() => import("./pages/system/Webhooks.js").then((m) => ({ default: m.WebhookPage })));
 const JobsPage = lazyPage(() => import("./pages/system/Jobs.js").then((m) => ({ default: m.JobsPage })));
 const JobPage = lazyPage(() => import("./pages/system/Jobs.js").then((m) => ({ default: m.JobPage })));
 const HandlersPage = lazyPage(() => import("./pages/system/Handlers.js").then((m) => ({ default: m.HandlersPage })));
+const SiteSettings = lazyPage(() => import("./pages/SiteSettings.js").then((m) => ({ default: m.SiteSettings })));
 const EventsLogPage = lazyPage(() => import("./pages/system/Events.js").then((m) => ({ default: m.EventsPage })));
 
 const system = createRoute({
@@ -309,7 +351,7 @@ const system = createRoute({
   component: function SystemRoute() {
     return (
       <Suspense fallback={<EditorLoading />}>
-        <SystemLayout />
+        <SystemSection />
       </Suspense>
     );
   },
@@ -376,17 +418,35 @@ const events = createRoute({
   },
 });
 
-const settings = createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsLayout });
+/** The sites as the host has them, for everybody: it asks for no permission. */
+const systemSites = createRoute({ getParentRoute: () => system, path: "/sites", component: () => <Suspense fallback={<EditorLoading />}><SiteSettings /></Suspense> });
+
+const settings = createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsSection });
 
 const general = createRoute({ getParentRoute: () => settings, path: "/", component: GeneralSettings });
 
-const passkeys = createRoute({ getParentRoute: () => settings, path: "/passkeys", component: Passkeys });
+/** `?resume=<nonce>`: back from the step-up page, open what this tab was adding or removing. */
+const passkeys = createRoute({
+  getParentRoute: () => settings,
+  path: "/passkeys",
+  validateSearch: (search: Record<string, unknown>): { resume?: string } => (typeof search["resume"] === "string" ? { resume: search["resume"] } : {}),
+  component: function PasskeysRoute() {
+    return <Passkeys resume={passkeys.useSearch().resume ?? null} />;
+  },
+});
 
 const connections = createRoute({ getParentRoute: () => settings, path: "/connections", component: Connections });
 
-const siteSettings = createRoute({ getParentRoute: () => settings, path: "/sites", component: SiteSettings });
+/** Where the sites were before they were in System (links are out there). */
+const siteSettings = createRoute({
+  getParentRoute: () => settings,
+  path: "/sites",
+  beforeLoad: () => {
+    throw redirect({ to: "/system/sites", replace: true });
+  },
+});
 
-const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people, system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers, events]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people.addChildren([peopleList, peopleConnections, person]), system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers, events, systemSites]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {

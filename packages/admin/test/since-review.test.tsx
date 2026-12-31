@@ -27,7 +27,7 @@ async function open(options: CompareOptions, search = "") {
 }
 const names = () => screen.getAllByTestId("compare-entry").map((e) => e.dataset["entry"]);
 
-describe("a changeset reviewed before", () => {
+describe("a request reviewed before", () => {
   it("shows its reviewer only what changed since, from what they read, and everything on request with that marked", async () => {
     await open({ since: "mine" }, "?view=text");
     const note = await screen.findByTestId("review-since");

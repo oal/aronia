@@ -210,7 +210,7 @@
     <value>It may:</value>
   </data>
   <data name="Consent.Changeset" xml:space="preserve">
-    <value>Its changes go into a changeset of its own that you review and publish. You can revoke the connection at any time.</value>
+    <value>Its changes go into a request of its own that you review and publish. You can revoke the connection at any time.</value>
   </data>
   <data name="Consent.Approve" xml:space="preserve">
     <value>Approve</value>
@@ -234,13 +234,13 @@
     <value>The consent form is stale or wasn't sent from this page.</value>
   </data>
   <data name="Scope.content:read" xml:space="preserve">
-    <value>Read content, drafts and changesets</value>
+    <value>Read content, drafts and requests</value>
   </data>
   <data name="Scope.content:write" xml:space="preserve">
-    <value>Write drafts (into its own changeset unless it names another)</value>
+    <value>Edit content (in its own request unless it names another)</value>
   </data>
   <data name="Scope.content:publish" xml:space="preserve">
-    <value>Publish changesets (each publish is confirmed)</value>
+    <value>Publish requests (each publish is confirmed)</value>
   </data>
   <data name="Scope.content:delete" xml:space="preserve">
     <value>Delete and restore entries (each delete is confirmed)</value>

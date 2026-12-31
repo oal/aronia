@@ -1,6 +1,6 @@
 // When something goes live (docs/spec/13-admin.md#changesets): a date with its weekday, a time and a named time zone, and
 // the instant they name in that zone and in the browser's. A changeset's Schedule… and the entry's publish dialog share it.
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import type { Lapse } from "../../editor/publish/sharedMove.js";
 import { Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
@@ -15,8 +15,8 @@ export interface ScheduleTime {
   setZone: (zone: string) => void;
   setDate: (date: string) => void;
   setTime: (time: string) => void;
-  /** Starts over: at the time it is scheduled for, else the next whole hour after an hour from now. */
-  start: (publishAt?: string | null) => void;
+  /** Starts over: at the time it is scheduled for, else the next whole hour after an hour from now, or `days` later. */
+  start: (publishAt?: string | null, days?: number) => void;
   /** The instant they name (null while they name none). */
   instant: Date | null;
   iso: string | null;
@@ -29,15 +29,21 @@ function defaultInstant(now: number): number {
   return Math.ceil((now + hour) / hour) * hour;
 }
 
-export function useScheduleTime(): ScheduleTime {
+/** `beside`: another time in the same dialog, whose time zone this one is in too. */
+export function useScheduleTime(beside?: ScheduleTime): ScheduleTime {
   const own = useMemo(() => browserZone(), []);
-  const [zone, setZone] = useState(own);
+  const [ownZone, setOwnZone] = useState(own);
+  const zone = beside?.zone ?? ownZone;
+  const setZone = beside?.setZone ?? setOwnZone;
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
+  // The other time's zone may have been chosen already.
+  const zoneNow = useRef(own);
+  zoneNow.current = beside === undefined ? own : zone;
   const start = useCallback(
-    (publishAt?: string | null) => {
-      const inputs = wallClockInputs(publishAt ? Date.parse(publishAt) : defaultInstant(Date.now()), own);
-      setZone(own);
+    (publishAt?: string | null, days = 0) => {
+      const inputs = wallClockInputs(publishAt ? Date.parse(publishAt) : defaultInstant(Date.now() + days * 86_400_000), zoneNow.current);
+      setOwnZone(own);
       setDate(inputs.date);
       setTime(inputs.time);
     },
@@ -47,7 +53,8 @@ export function useScheduleTime(): ScheduleTime {
   return { own, zone, date, time, setZone, setDate, setTime, start, instant, iso: instant ? instant.toISOString() : null, passed: () => instant !== null && instant.getTime() <= Date.now() };
 }
 
-export function ScheduleFields({ when }: { when: ScheduleTime }) {
+/** `id`: what its parts' test ids begin with. `hasZone`: with the time zone to choose, which one of two times in a dialog has. */
+export function ScheduleFields({ when, id = "schedule", hasZone = true }: { when: ScheduleTime; id?: string; hasZone?: boolean }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { own, zone, date, time, instant } = when;
@@ -69,8 +76,8 @@ export function ScheduleFields({ when }: { when: ScheduleTime }) {
             {t("schedule.date")}
           </label>
           <div className="schedule-date">
-            <input id={ids.date} className="input" type="date" value={date} onChange={(e) => when.setDate(e.target.value)} required aria-describedby={ids.day} data-testid="schedule-date" />
-            <span id={ids.day} className="schedule-weekday" data-testid="schedule-weekday">
+            <input id={ids.date} className="input" type="date" value={date} onChange={(e) => when.setDate(e.target.value)} required aria-describedby={ids.day} data-testid={`${id}-date`} />
+            <span id={ids.day} className="schedule-weekday" data-testid={`${id}-weekday`}>
               {weekday}
             </span>
           </div>
@@ -79,29 +86,29 @@ export function ScheduleFields({ when }: { when: ScheduleTime }) {
           <label className="field-label" htmlFor={ids.time}>
             {t("schedule.time")}
           </label>
-          <input id={ids.time} className="input" type="time" value={time} onChange={(e) => when.setTime(e.target.value)} required data-testid="schedule-time" />
+          <input id={ids.time} className="input" type="time" value={time} onChange={(e) => when.setTime(e.target.value)} required data-testid={`${id}-time`} />
         </div>
-        <div className="field schedule-zone">
+        {!hasZone ? null : <div className="field schedule-zone">
           <label className="field-label" htmlFor={ids.zone}>
             {t("schedule.zone")}
           </label>
-          <select id={ids.zone} className="input native-select" value={zone} onChange={(e) => when.setZone(e.target.value)} data-testid="schedule-zone">
+          <select id={ids.zone} className="input native-select" value={zone} onChange={(e) => when.setZone(e.target.value)} data-testid={`${id}-zone`}>
             {zoneOptions.map((z) => (
               <option key={z.id} value={z.id}>
                 {z.id === own ? t("schedule.zoneOwn", { zone: z.label }) : z.label}
               </option>
             ))}
           </select>
-        </div>
+        </div>}
       </div>
       {instant ? (
-        <dl className="schedule-when" data-testid="schedule-when">
+        <dl className="schedule-when" data-testid={`${id}-when`}>
           <dt>{t("schedule.inZone", { zone: zoneLabel(zone, i18n.lang, at) })}</dt>
           <dd>{formatInZone(instant, zone, i18n.lang)}</dd>
           {zone !== own ? (
             <>
               <dt>{t("schedule.inYours", { zone: zoneLabel(own, i18n.lang, at) })}</dt>
-              <dd data-testid="schedule-when-own">{formatInZone(instant, own, i18n.lang)}</dd>
+              <dd data-testid={`${id}-when-own`}>{formatInZone(instant, own, i18n.lang)}</dd>
             </>
           ) : null}
         </dl>

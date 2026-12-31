@@ -208,6 +208,9 @@ describe("looking an address up", () => {
     );
     expect(await screen.findByText(/other\.example\.net is none of the sites here/)).toBeTruthy();
     expect(await screen.findByText("No redirects match.")).toBeTruthy();
+    // Cleared from there as well as from the panel.
+    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(screen.queryByText("No redirects match.")).toBeNull());
   });
 });
 
