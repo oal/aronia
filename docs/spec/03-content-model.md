@@ -1053,25 +1053,24 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   write's transaction; for shared drafts it holds only the changed fields, and `entries.whereUsed` reads it in both
   directions. It serves where-used, delete and unpublish safety, cache tags, route recomputation from a referenced
   entry's path, plan exports' reference closure and preview overlays.
-- **Required means required in published content too.** A required reference can't point to an entry that isn't live:
+- **Required means required in published content too.** A required reference can't point to a non-live entry:
   unpublishing or deleting an entry that published required references point to is refused unless the same publish
-  changes those referrers. No flag forces it. Optional references to an entry that isn't live, or that the caller
+  changes those referrers. No flag forces it. Optional references to a non-live entry, or one the caller
   may not see, are `null`; their generated TS type is `| null`.
 - **A reference marked `[RequiresTargetLanguage]` requires each target to have a variant in every language the entry is
   published in.** It may be a draft, unpublished or ended by its time; fallback doesn't count. It is judged in the published
   layer: published state and shared drafts, plus a changeset's own variants, never another changeset's alone.
   It holds inside components, lists (nested and matched) and shared components, and never inside a retired field (or a
-  component in one). A target whose type has no localized fields or an empty reference passes (the mark is separate
-  from `required`); a deleted target reads as deleted. Unpublishing a target is never refused by it. A refusal is
-  `validation`/`targetLanguageMissing`, names each field, target and language with a pointer each, and offers
-  `entries.addLocale` on the target, except when the target's site doesn't have the language: then the hint says so and
-  to point the reference to another entry. Adding or removing the mark stores nothing and refuses nothing until the
+  component in one). A target whose type has no localized fields or an empty reference passes (separate from `required`); a deleted target reads as deleted. Unpublishing a target is never refused by it. A refusal is
+  `validation`/`targetLanguageMissing`, names each field, target and language with pointers, and offers
+  `entries.addLocale` on the target, except when the target's site doesn't have the language: the hint says to point the reference to another
+  entry. Adding or removing the mark stores nothing and refuses nothing until the
   next publish checks every live language.
-- **A required reference's target is readable by everyone who can read the referrer.** Publishing refuses one with a
+- **A required reference's target is readable by everyone who reads the referrer.** Publishing refuses one with a
   narrower effective visibility (`validation`/`referenceRestricted`), so a reader never gets `null` where the type
-  promises a value ([09](09-security.md#visibility-m20)). Checked when publishing the referrer and when narrowing a
+  promises one ([09](09-security.md#visibility-m20)). Checked when publishing the referrer and narrowing a
   target live referrers require (the problem names them). A schema plan's new minimum visibility narrows at once;
-  referrers meet the rule at their next publish ([04](04-schema.md)). A plan that makes a reference required, or a
+  referrers meet the rule at their next publish ([04](04-schema.md)). A plan making a reference required, or a
   retired field holding one writable again, lists published entries whose publishing would then refuse, under the
   plan's visibilities.
 - **A reference is *required* when its field is required** (each item of a required `Refs<T>`, a required `Link`'s
@@ -1081,14 +1080,14 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   [04](04-schema.md#schema-migrations)); the index's `required` is as of when its row was written
   ([05](05-storage.md#tables-sketch)). A value stored under a key that is one field's own and another's earlier one
   counts for both, where nothing says whose it is. Beside a host on another model, the older host keeps live what
-  either requires; the applied host goes by its own. A required reference in locale L is satisfied when its target is
-  live in L's ordinary fallback chain (not its wider reading chain); a manual redirect's `to` is checked in the locale
+  either requires; the applied host uses its own. A required reference in locale L needs its target live in L's ordinary fallback chain (not its wider reading chain); a manual redirect's `to` is checked in the locale
   its from-path is among and that locale's fallback chain while the redirect isn't 410 (gone). Rich-text links and
-  optional references are never required; a target that isn't live gives `null` (dropped from lists), and a
+  optional references are never required; a non-live target gives `null` (dropped from lists), and a
   rich-text link keeps its text with a `null` URL. References are checked when written: the target
-  must exist, not be deleted, and have an allowed type. **Sites:** a site-scoped entry may point to its own site's
-  entries and shared entries; a shared entry serves every site and points to a site-scoped entry only with an optional
-  reference or link (resolved only there), never a required one (a field's or a shared component).
+  must exist, not be deleted, and have an allowed type. Sync keeps a reference to an entry deleted here as the source has it
+  ([11](11-dx-testing.md#environment-sync)). **Sites:** a site-scoped entry may point to its own site's
+  entries and shared entries; a shared entry points to a site-scoped entry only with an optional reference or link (resolved only there),
+  never a required one (a field's or a shared component).
   Anything else is refused on write (`validation`/`crossSite`); the hint names the target's site, says to set `site`,
   and suggests a shared target only if its type may be shared. A tree page with live children can't stop being
   live in their locale (`liveChildren`).
