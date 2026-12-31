@@ -334,7 +334,7 @@ describe("where and sort are typed by [Filterable] and [Sortable]", () => {
         kind: "guide",
         tags: { contains: ["t1", "t2"] },
         author: { ne: "a1" },
-        slug: { startsWith: "how-" },
+        slug: { startsWith: "how-", containsText: "OW" },
         parent: "p1",
         id: { in: ["e1", "e2"] },
         publishedAt: { lt: "2027-06-01" },
@@ -346,6 +346,8 @@ describe("where and sort are typed by [Filterable] and [Sortable]", () => {
     cms.q.entries("article", { where: { heading: "Hello" } });
     // @ts-expect-error: startsWith is for text and slugs
     cms.q.entries("article", { where: { publishedOn: { startsWith: "2027" } } });
+    // @ts-expect-error: containsText is for text and slugs
+    cms.q.entries("article", { where: { publishedOn: { containsText: "2027" } } });
     // @ts-expect-error: a reference list takes contains, not equality
     cms.q.entries("article", { where: { tags: "t1" } });
     // @ts-expect-error: not a member of the enum

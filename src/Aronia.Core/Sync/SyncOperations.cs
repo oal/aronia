@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Aronia.Content;
@@ -72,6 +73,31 @@ public sealed record SyncItem(Guid Entry, string Type, string? Site, bool Live, 
 
     /// <summary>End times of published variants, by locale; omitted when none has one.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, DateTimeOffset>? VariantPublishUntil { get; init; }
+}
+
+/// <summary>
+/// What a pending base stores of the item sync wrote: only the state the three-way hash compares, never blob
+/// metadata or a signed access.
+/// </summary>
+public sealed record SyncWrittenItem
+{
+    public required string Type { get; init; }
+
+    public bool Live { get; init; }
+
+    public bool Deleted { get; init; }
+
+    public Guid? Parent { get; init; }
+
+    public JsonObject? Invariant { get; init; }
+
+    public IReadOnlyDictionary<string, JsonObject>? Variants { get; init; }
+
+    public IReadOnlyList<IReadOnlyList<string>>? Visibility { get; init; }
+
+    public DateTimeOffset? PublishUntil { get; init; }
+
     public IReadOnlyDictionary<string, DateTimeOffset>? VariantPublishUntil { get; init; }
 }
 
@@ -686,6 +712,63 @@ internal static class SyncItems
         };
     }
 
+    /// <summary>A pending base's stored copy of what sync wrote, read again under the current model.</summary>
+    public static string Content(SyncItem item) =>
+        JsonSerializer.Serialize(new SyncWrittenItem
+        {
+            Type = item.Type,
+            Live = item.Live,
+            Deleted = item.Deleted,
+            Parent = item.Parent,
+            Invariant = item.Invariant,
+            Variants = item.Variants,
+            Visibility = item.Visibility,
+            PublishUntil = item.PublishUntil,
+            VariantPublishUntil = item.VariantPublishUntil,
+        }, AroniaJson.Context.SyncWrittenItem);
+
+    /// <summary>
+    /// The hash a sync-written item has under <paramref name="schema"/> now: values are upgraded through renames and
+    /// added fields, and visibility group renames are applied, so a model change alone doesn't look like an edit.
+    /// </summary>
+    public static string? ContentHash(ContentSchema schema, string content)
+    {
+        if (JsonSerializer.Deserialize(content, AroniaJson.Context.SyncWrittenItem) is not { } written)
+        {
+            return null;
+        }
+        var item = new SyncItem(Guid.Empty, written.Type, null, written.Live, written.Deleted)
+        {
+            Parent = written.Parent,
+            Invariant = written.Invariant,
+            Variants = written.Variants,
+            Visibility = written.Visibility,
+            PublishUntil = written.PublishUntil,
+            VariantPublishUntil = written.VariantPublishUntil,
+        };
+        if (schema.FindType(item.Type) is { } type)
+        {
+            var renames = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var group in schema.Manifest.VisibilityGroups ?? [])
+            {
+                foreach (var earlier in group.RenamedFrom ?? [])
+                {
+                    renames[earlier] = group.Key;
+                }
+            }
+            var visibility = item.Visibility is { Count: > 0 } requirements
+                ? VisibilityRule.Parse(string.Join('&', requirements.Select(r => string.Join('|', r)))).Rename(renames)
+                : VisibilityRule.Public;
+            item = item with
+            {
+                Visibility = visibility.IsPublic ? null : visibility.Requirements,
+                Invariant = item.Invariant is { } invariant ? type.Invariant.Upgrade(invariant) : null,
+                Variants = item.Variants?.ToDictionary(v => v.Key, v => type.Variant.Upgrade(v.Value), StringComparer.Ordinal),
+            };
+        }
+        return Hash(item);
+    }
+
     /// <summary>The hash a three-way check compares: liveness, parent and the parts' values, canonical (keys sorted).</summary>
     public static string Hash(SyncItem item)
     {
@@ -701,10 +784,19 @@ internal static class SyncItems
         return "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Query.QueryCursor.CanonicalWhere(shape)!)));
     }
 
-    /// <summary>The base of an entry as loaded: the hash, and the published versions and non-value state the hash's model-independent parts record.</summary>
-    public static SyncBaseRow Base(LoadedEntry loaded)
+    /// <summary>
+    /// The base of an entry as loaded: the hash, and the published versions and non-value state the hash's model-independent
+    /// parts record. With <paramref name="withoutHashPlacement"/>, the hash reads the page as unplaced while its state keeps
+    /// the place: for a prepared after-state of a page publishing no longer has live in any language, which publishing leaves
+    /// without a placement but with its drafted place.
+    /// </summary>
+    public static SyncBaseRow Base(LoadedEntry loaded, bool withoutHashPlacement = false)
     {
         var item = From(loaded);
+        if (withoutHashPlacement && item.Live)
+        {
+            item = item with { Parent = null };
+        }
         var stateItem = item with
         {
             Parent = loaded.Placement?.ParentId ?? loaded.CurrentParent,
@@ -958,9 +1050,21 @@ internal static class SyncApplier
                 "Read sync.sources for the cursor and send the page from there (aronia sync push does).");
         }
         CheckBlobs(page, sourceLabel, direction);
-        var pending = row?.PendingChangeset is { } p && options.Reset is false
-            && await ChangesetAccess.SeesAsync(ctx, p, ct).ConfigureAwait(false)
-            && await ctx.Content.GetChangesetAsync(p, ct).ConfigureAwait(false) is { State: ChangesetStates.Open } ? p : (Guid?)null;
+        // Read the open changeset under its exclusive lock: a reviewer's write committed while sync waited for the
+        // lock must be seen by the checks below (ADR 0022: changeset lock before entry locks).
+        Guid? pending = null;
+        if (row?.PendingChangeset is { } pendingCandidate && options.Reset is false
+            && await ChangesetAccess.SeesAsync(ctx, pendingCandidate, ct).ConfigureAwait(false))
+        {
+            var lockedChangeset = await ChangesetRules.LockAsync(ctx, pendingCandidate, exclusive: true, ct).ConfigureAwait(false);
+            if (lockedChangeset.State != ChangesetStates.Open)
+            {
+                // Published, sent to review or scheduled while this call waited for the lock: run again from the start,
+                // which settles it or waits for it. Going on would lose the bases it leaves, or start a second changeset.
+                throw new ProblemException(ChangesetRules.NotOpen(lockedChangeset, "It changed while this sync waited for it: sync again.").Problem) { RunAgain = true };
+            }
+            pending = pendingCandidate;
+        }
         var items = options.Scrub
             ? [.. page.Items.Select(i => ctx.Schema.FindType(i.Type) is { } t ? SyncItems.Scrub(t, i) : i)]
             : page.Items;
@@ -978,9 +1082,38 @@ internal static class SyncApplier
         var conflicts = new List<SyncConflict>();
         var unchanged = new List<(Guid Entry, SyncBaseRow Base)>();
         var accepted = new List<Accepted>();
+        var pendingLeaves = new HashSet<Guid>();
+        var createdRemovals = new HashSet<Guid>();
+        var pendingBases = pending is { } pendingId
+            ? (await ctx.Platform.GetSyncPendingBasesAsync(key, pendingId, ids, ct).ConfigureAwait(false)).ToDictionary()
+            : new Dictionary<Guid, SyncBaseRow>();
+        var pendingStates = new Dictionary<Guid, PendingState>();
+        ChangesetRow? pendingRow = null;
+        if (pending is { } pendingChangesetId)
+        {
+            using var everySite = ctx.ReadEverySite();
+            pendingRow = await ctx.Content.GetChangesetAsync(pendingChangesetId, ct).ConfigureAwait(false);
+            var draftEntries = (await ctx.Content.GetChangesetDraftPartsAsync(pendingChangesetId, ids, ct).ConfigureAwait(false)).Select(d => d.EntryId);
+            var pendingChanges = await ctx.Content.GetChangesAsync(pendingChangesetId, ids, ct).ConfigureAwait(false);
+            var inChangeset = draftEntries.Concat(pendingChanges.Select(c => c.EntryId)).ToHashSet();
+            var candidates = ids.Where(inChangeset.Contains).ToList();
+            if (candidates.Count > 0 && pendingRow is not null)
+            {
+                var plans = await ChangesetPublishing.LoadPlansAsync(ctx, pendingRow, null, lockEntries: false, ct, entries: candidates).ConfigureAwait(false);
+                foreach (var outcome in Publisher.Prepare(ctx, plans, pendingChangesetId))
+                {
+                    var (pendingBase, pendingItem) = await PendingStateAsync(ctx, outcome, ct).ConfigureAwait(false);
+                    pendingStates[outcome.After.Entry.Id] = new PendingState(pendingBase, pendingItem,
+                        outcome.Before.CurrentParent, outcome.Before.Variants.Keys.ToHashSet(StringComparer.Ordinal));
+                }
+            }
+        }
         // The page's entries have the types it says, and the others it refers to those they have here.
         var incomingTypes = items.GroupBy(i => i.Entry).ToDictionary(g => g.Key, g => g.Last().Type);
         string? TargetType(Guid id) => incomingTypes.GetValueOrDefault(id) ?? (heads.TryGetValue(id, out var target) ? EntryLoader.CurrentType(ctx.Schema, target.Type) : null);
+
+        // a. Decide every item first, without writing or marking anything. A reviewer's work is checked before any
+        // exit that would take the entry out of the changeset, and a conflict leaves the changeset as it was.
         foreach (var item in items)
         {
             ct.ThrowIfCancellationRequested();
@@ -994,10 +1127,12 @@ internal static class SyncApplier
             SyncBaseRow? hereBase = null;
             SyncBaseRow? existingBase = null;
             var hasBase = false;
-            IReadOnlyList<string> inPending = [];
             IReadOnlyList<string> unpublishedHere = [];
+            IReadOnlySet<string> targetVariants = new HashSet<string>(StringComparer.Ordinal);
+            Guid? hereParent = null;
             var draftedHere = false;
             var publishedHere = false;
+            var createdInPending = false;
             if (heads.TryGetValue(item.Entry, out var head) && (head.CreatedIn is null || head.CreatedIn == pending))
             {
                 if (head.CreatedIn is null)
@@ -1005,6 +1140,8 @@ internal static class SyncApplier
                     var loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(item.Entry), lockEntry: false, ct, includeDeleted: true).ConfigureAwait(false);
                     here = SyncItems.From(loaded);
                     hereBase = SyncItems.Base(loaded);
+                    hereParent = loaded.CurrentParent;
+                    targetVariants = loaded.Variants.Keys.ToHashSet(StringComparer.Ordinal);
                     // Written in this environment: since its identity was stamped or adopted (what a restored copy brought isn't).
                     var drafts = await ctx.Content.GetDraftsAsync(item.Entry, ct).ConfigureAwait(false);
                     hasBase = bases.TryGetValue(item.Entry, out existingBase);
@@ -1012,9 +1149,12 @@ internal static class SyncApplier
                         && (d.ChangesetId is { } draftChangeset
                             ? draftChangeset != pending
                             : d.ChangedFields.Count > 0 || !hasBase || (existingBase!.State is null && pending is not null)));
-                    inPending = pending is null ? [] : [.. drafts.Where(d => d.ChangesetId == pending).Select(d => d.Locale)];
                     unpublishedHere = [.. loaded.AllParts.Where(part => part.Published is null).Select(part => part.Locale)];
                     publishedHere = loaded.AllParts.Any(part => part.Published is { } version && version.CreatedAt >= localSince);
+                }
+                else
+                {
+                    createdInPending = true;
                 }
             }
             else if (head is not null)
@@ -1024,19 +1164,37 @@ internal static class SyncApplier
                 continue;
             }
             var incoming = SyncItems.Hash(item);
+            var hasPendingState = pendingStates.TryGetValue(item.Entry, out var pendingState);
+            var pendingMatches = hasPendingState && SyncItems.Hash(pendingState!.Item) == incoming;
+            // The reviewer check comes first: a conflict keeps exactly what the changeset had.
+            if (hasPendingState && !pendingMatches && ChangedInReview(ctx, pendingState!, pendingBases) && !options.Theirs)
+            {
+                conflicts.Add(new SyncConflict(item.Entry, item.Type, "changedHere",
+                    "Changed here in the sync changeset since sync wrote it: left as it is (sync with theirs to take the incoming state)."));
+                continue;
+            }
+            var sameAsHere = false;
             if (here is not null)
             {
                 var hereHash = SyncItems.Hash(here);
                 if (hereHash == incoming)
                 {
-                    unchanged.Add((item.Entry, UnchangedBase(here, hereHash, hereBase!, bases)));
-                    continue;
+                    if (!hasPendingState || pendingMatches)
+                    {
+                        unchanged.Add((item.Entry, UnchangedBase(here, hereHash, hereBase!, bases)));
+                        continue;
+                    }
+                    sameAsHere = true;
                 }
                 // The source still has it live, with an end time that has passed here, and it is already down here: the
                 // source's worker will take it down next too. Leaving it as it is (and recording where it is here as the
                 // base) settles repeated syncs instead of bringing it up only to take it down again.
-                if (!here.Live && !here.Deleted && item.Live && item.PublishUntil is { } ended && ended <= ctx.Now)
+                if (!pendingMatches && !sameAsHere && !here.Live && !here.Deleted && item.Live && item.PublishUntil is { } ended && ended <= ctx.Now)
                 {
+                    if (hasPendingState)
+                    {
+                        pendingLeaves.Add(item.Entry);
+                    }
                     unchanged.Add((item.Entry, UnchangedBase(here, hereHash, hereBase!, bases)));
                     continue;
                 }
@@ -1053,11 +1211,30 @@ internal static class SyncApplier
                         "Changed here since the last sync: left as it is (sync with theirs to take the incoming state)."));
                     continue;
                 }
+                if (pendingMatches)
+                {
+                    // The changeset already has what the source sends: leave it alone.
+                    continue;
+                }
+                if (sameAsHere)
+                {
+                    // The open changeset held something else: it leaves, and the item equals what is published here.
+                    pendingLeaves.Add(item.Entry);
+                    unchanged.Add((item.Entry, UnchangedBase(here, hereHash, hereBase!, bases)));
+                    continue;
+                }
             }
-            else if (!item.Live)
+            else
             {
-                // Nothing here to take down.
-                continue;
+                if (pendingMatches)
+                {
+                    continue;
+                }
+                if (!hasPendingState && !item.Live)
+                {
+                    // Nothing here to take down.
+                    continue;
+                }
             }
             if (item.Live && Invalid(ctx, type!, item, TargetType) is { } why)
             {
@@ -1065,22 +1242,123 @@ internal static class SyncApplier
                 conflicts.Add(new SyncConflict(item.Entry, item.Type, "invalid", why));
                 continue;
             }
-            accepted.Add(new Accepted(item, here, inPending, unpublishedHere));
+            if (hasPendingState && createdInPending && !item.Live)
+            {
+                // Created in the open changeset and the source no longer has it live: a root of the closed set that leaves.
+                createdRemovals.Add(item.Entry);
+                continue;
+            }
+            accepted.Add(new Accepted(item,
+                hasPendingState && createdInPending ? pendingState!.Item : here,
+                unpublishedHere,
+                hasPendingState && createdInPending ? pendingState!.Variants : targetVariants,
+                hasPendingState && createdInPending ? pendingState!.HereParent : hereParent,
+                CreatedInPending: hasPendingState && createdInPending,
+                WasInChangeset: hasPendingState));
         }
 
-        // References: each to an entry this environment has, or one this page writes (once what was set aside is out).
+        // References: each to an entry this environment has, or one this page writes. Then b: from what is left
+        // accepted, work out the closed set that leaves the changeset. A created root stays and becomes a conflict
+        // when a member of its own set that isn't accepted here holds a reviewer's work. An item left out keeps what the
+        // changeset has for it, which may depend on what leaves: so the set is worked out again until nothing changes.
         bool Here(Guid id) => heads.TryGetValue(id, out var h) && (h.CreatedIn is null || h.CreatedIn == pending);
-        var live = accepted.Where(a => a.Item.Live).ToList();
-        var missing = SyncReferences.Missing([.. live.Select(a => (a.Item.Entry, (IReadOnlyCollection<Guid>)[.. SyncItems.References(ctx.Schema, a.Item)]))], Here, ct);
-        foreach (var (index, reference) in missing)
+        var closedRemovals = new HashSet<Guid>();
+        while (true)
         {
-            conflicts.Add(new SyncConflict(live[index].Item.Entry, live[index].Item.Type, "missingReference",
-                $"It refers to the entry {reference}, which this environment doesn't have and the page doesn't bring."));
-        }
-        if (missing.Count > 0)
-        {
-            var left = missing.Select(m => live[m.Index].Item.Entry).ToHashSet();
-            accepted.RemoveAll(a => a.Item.Live && left.Contains(a.Item.Entry));
+            var live = accepted.Where(a => a.Item.Live).ToList();
+            var missing = SyncReferences.Missing([.. live.Select(a => (a.Item.Entry, (IReadOnlyCollection<Guid>)[.. SyncItems.References(ctx.Schema, a.Item)]))], Here, ct);
+            foreach (var (index, reference) in missing)
+            {
+                conflicts.Add(new SyncConflict(live[index].Item.Entry, live[index].Item.Type, "missingReference",
+                    $"It refers to the entry {reference}, which this environment doesn't have and the page doesn't bring."));
+            }
+            if (missing.Count > 0)
+            {
+                var left = missing.Select(m => live[m.Index].Item.Entry).ToHashSet();
+                accepted.RemoveAll(a => a.Item.Live && left.Contains(a.Item.Entry));
+                continue;
+            }
+            closedRemovals.Clear();
+            var setAside = false;
+            if (createdRemovals.Count > 0 && pending is { } createdPendingId && pendingRow is not null)
+            {
+                var closure = await CreatedRemovalClosureAsync(ctx, createdPendingId, createdRemovals, accepted, ct).ConfigureAwait(false);
+                // Pending bases of what the closure brought in that the page itself didn't name.
+                var extraBaseIds = closure.All.Where(id => !pendingBases.ContainsKey(id)).ToList();
+                if (extraBaseIds.Count > 0)
+                {
+                    foreach (var (entry, baseRow) in await ctx.Platform.GetSyncPendingBasesAsync(key, createdPendingId, extraBaseIds, ct).ConfigureAwait(false))
+                    {
+                        pendingBases[entry] = baseRow;
+                    }
+                }
+                var acceptedIds = accepted.Select(a => a.Item.Entry).ToHashSet();
+                var blockers = new List<Guid>();
+                if (!options.Theirs)
+                {
+                    foreach (var member in closure.All.Order())
+                    {
+                        if (acceptedIds.Contains(member))
+                        {
+                            continue;
+                        }
+                        var state = await PendingStateOfAsync(ctx, pendingRow, createdPendingId, member, pendingStates, ct).ConfigureAwait(false);
+                        if (ChangedInReview(ctx, state, pendingBases) || conflicts.Any(c => c.Entry == member && c.Reason == "changedHere"))
+                        {
+                            blockers.Add(member);
+                        }
+                    }
+                }
+                if (blockers.Count > 0)
+                {
+                    // Only the roots that a reviewer's work depends on stay. The others leave with their own sets.
+                    foreach (var root in createdRemovals.Order().ToList())
+                    {
+                        var own = await CreatedRemovalClosureAsync(ctx, createdPendingId, [root], accepted, ct).ConfigureAwait(false);
+                        var blocking = blockers.Where(own.All.Contains).ToList();
+                        if (blocking.Count == 0)
+                        {
+                            continue;
+                        }
+                        createdRemovals.Remove(root);
+                        var rootType = incomingTypes.GetValueOrDefault(root)
+                            ?? (heads.TryGetValue(root, out var rootHead) ? EntryLoader.CurrentType(ctx.Schema, rootHead.Type) : null);
+                        conflicts.Add(new SyncConflict(root, rootType, "changedHere",
+                            $"The sync changeset holds a reviewer's work on the entry {blocking[0]}{(blocking.Count == 1 ? "" : " and others")}, which depends on this entry, which the source no longer has live: left as it is (sync with theirs to take the source's state)."));
+                    }
+                    closure = await CreatedRemovalClosureAsync(ctx, createdPendingId, createdRemovals, accepted, ct).ConfigureAwait(false);
+                }
+                foreach (var member in closure.All.Order())
+                {
+                    var a = accepted.FirstOrDefault(x => x.Item.Entry == member);
+                    if (a is not null)
+                    {
+                        accepted.Remove(a);
+                        setAside = true;
+                        conflicts.Add(new SyncConflict(member, a.Item.Type, "invalid",
+                            SetAsideReason(closure.Reasons.GetValueOrDefault(member, $"It depends on the entry {createdRemovals.First()}, which the source no longer has live."))));
+                        continue;
+                    }
+                    if (createdRemovals.Contains(member) || conflicts.Any(c => c.Entry == member))
+                    {
+                        continue;
+                    }
+                    var memberState = await PendingStateOfAsync(ctx, pendingRow!, createdPendingId, member, pendingStates, ct).ConfigureAwait(false);
+                    if (ChangedInReview(ctx, memberState, pendingBases))
+                    {
+                        // A reviewer's work leaves only with --theirs, and is not reported as set aside.
+                        continue;
+                    }
+                    var type = EntryLoader.CurrentType(ctx.Schema, memberState.Item.Type);
+                    conflicts.Add(new SyncConflict(member, type, "invalid",
+                        SetAsideReason(closure.Reasons.GetValueOrDefault(member, $"It depends on the entry {createdRemovals.First()}, which the source no longer has live."))));
+                }
+                closedRemovals.UnionWith(closure.InChangeset);
+            }
+            if (!setAside)
+            {
+                break;
+            }
         }
 
         // Files: a push needs this environment to have them; a pull records them to fetch from the source on first use.
@@ -1104,12 +1382,11 @@ internal static class SyncApplier
         }
 
         // Before the steps: an entry deleted here that is live there is restored in the changeset (publishing it restores
-        // it with its values); parts published there and unpublished here are forked into it (so they publish); drafts the
-        // changeset holds of parts that are coming down are removed from it.
+        // it with its values); parts published there and unpublished here are forked into it (so they publish).
         var restores = accepted.Where(a => a.Item.Live && a.Here is { Deleted: true }).Select(a => a.Item.Entry).ToList();
         var forks = accepted.Where(a => a.ToPublish.Count > 0).Select(a => (a.Item.Entry, a.ToPublish)).ToList();
         var timeChanges = TimeChanges(accepted);
-        var steps = Steps(ctx, Order(ctx.Schema, [.. accepted.Select(a => a.Item)], ct), accepted.ToDictionary(a => a.Item.Entry, a => a.Here));
+        var steps = Steps(ctx, Order(ctx.Schema, [.. accepted.Select(a => a.Item)], ct), accepted.ToDictionary(a => a.Item.Entry));
         if (steps.Any(s => s.Visibility is not null) && !ctx.Actor.HasPermission(Operations.Access.Permissions.ContentVisibility))
         {
             // Changing an entry's visibility needs content.visibility, as entries.setVisibility does, whichever way it goes:
@@ -1119,7 +1396,23 @@ internal static class SyncApplier
                 $"The page changes the visibility of {(changed == 1 ? "1 entry" : $"{changed} entries")} here, which needs the permission '{Operations.Access.Permissions.ContentVisibility}'.",
                 "Sync with a token whose actor has content.visibility (an editor's), or don't sync those entries.");
         }
-        var withdrawn = Withdrawn(accepted, steps);
+        // What each accepted pending entry needs: a published entry is taken out and written again; a created live
+        // entry stays and only loses the languages the source no longer has.
+        var rewriteRemovals = accepted.Where(a => a.WasInChangeset && !a.CreatedInPending).Select(a => a.Item.Entry).ToHashSet();
+        var drops = new Dictionary<Guid, List<string>>();
+        foreach (var a in accepted.Where(a => a.CreatedInPending && a.Item.Live))
+        {
+            var state = pendingStates[a.Item.Entry];
+            var gone = state.Variants.Concat(state.Item.Variants?.Keys ?? [])
+                .Where(locale => a.Item.Variants?.ContainsKey(locale) != true)
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .ToList();
+            if (gone.Count > 0)
+            {
+                drops[a.Item.Entry] = gone;
+            }
+        }
         var plan = new PlanDocument
         {
             Changeset = new PlanChangeset { Title = $"Sync from {sourceLabel}", Description = $"Content {(direction == SyncDirections.Pull ? "pulled" : "pushed")} from {page.Environment.Name} ({page.Environment.Kind}).", Id = pending },
@@ -1128,16 +1421,53 @@ internal static class SyncApplier
         };
         IReadOnlyList<PlanStepResult> written = [];
         Guid? changeset = pending;
-        if (plan.Steps.Count > 0)
+        if (steps.Count > 0 || rewriteRemovals.Count > 0 || pendingLeaves.Count > 0 || closedRemovals.Count > 0 || drops.Count > 0)
         {
-            if (pending is { } pendingChangeset)
+            // c. Lock every entry this call writes or takes out in one call, before the first write (ADR 0022), the
+            // blob rows included.
+            await PlanExecutor.LockAsync(ctx, plan, key => throw Fail.Usage(UsageReason.BadInput, $"A sync plan has no keys ('{key}')."), ct,
+                also: rewriteRemovals.Concat(pendingLeaves).Concat(closedRemovals).Concat(drops.Keys)).ConfigureAwait(false);
+            if (closedRemovals.Count > 0 && pending is { } placementPending)
             {
-                // The page writes into a changeset that exists: take its lock exclusively before any entry or placement lock,
-                // as a plan applying into an existing changeset does (ADR 0022).
-                await ChangesetRules.LockAsync(ctx, pendingChangeset, exclusive: true, ct).ConfigureAwait(false);
+                // Placement under each created page of a closed set is taken before the first write too (ADR 0022).
+                var closedHeads = await ctx.Content.GetEntryHeadsAsync([.. closedRemovals.Order()], ct).ConfigureAwait(false);
+                foreach (var entry in closedRemovals.Order())
+                {
+                    if (closedHeads.TryGetValue(entry, out var closedHead) && closedHead.CreatedIn == placementPending && closedHead.SiteId is { } siteId)
+                    {
+                        await ctx.Content.LockPlacementAsync(siteId, placementPending, entry, beforeWrites: true, ct).ConfigureAwait(false);
+                    }
+                }
             }
-            // Every entry the steps touch is locked before the first write (ADR 0022), the blob rows included.
-            await PlanExecutor.LockAsync(ctx, plan, key => throw Fail.Usage(UsageReason.BadInput, $"A sync plan has no keys ('{key}')."), ct).ConfigureAwait(false);
+            if (pending is { } openPendingId)
+            {
+                // Published entries the changeset held are taken out whole before they are written from the published
+                // state; languages a created entry no longer has are taken out of its drafts; pending leaves go too.
+                foreach (var entry in rewriteRemovals.Order())
+                {
+                    var suppressed = ctx.SuppressChangesetEntryRemoved;
+                    ctx.SuppressChangesetEntryRemoved = true;
+                    try
+                    {
+                        await ctx.StepAsync(new RemoveChangesetEntryHandler(), new RemoveChangesetEntry { Changeset = openPendingId, Entry = new EntryRef(entry) }, ct)
+                            .ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        ctx.SuppressChangesetEntryRemoved = suppressed;
+                    }
+                }
+                foreach (var entry in pendingLeaves.Where(entry => !closedRemovals.Contains(entry)).Order())
+                {
+                    await ctx.StepAsync(new RemoveChangesetEntryHandler(), new RemoveChangesetEntry { Changeset = openPendingId, Entry = new EntryRef(entry) }, ct)
+                        .ConfigureAwait(false);
+                }
+                foreach (var (entry, parts) in drops.OrderBy(d => d.Key))
+                {
+                    await ctx.StepAsync(new RemoveChangesetEntryHandler(), new RemoveChangesetEntry { Changeset = openPendingId, Entry = new EntryRef(entry), Parts = parts }, ct)
+                        .ConfigureAwait(false);
+                }
+            }
             foreach (var (blob, asset) in absent)
             {
                 await ctx.Platform.InsertBlobAsync(new BlobRow(blob.Sha256, blob.Size, blob.MediaType, Media.BlobKeys.NewBlob(blob.Sha256), blob.Width, blob.Height, blob.Duration,
@@ -1162,14 +1492,9 @@ internal static class SyncApplier
                 ctx.ObserveAs(created.Id, "plan-changeset");
                 plan = plan with { Changeset = plan.Changeset with { Id = created.Id } };
             }
-            foreach (var (entry, parts) in withdrawn)
-            {
-                await ctx.StepAsync(new RemoveChangesetEntryHandler(), new RemoveChangesetEntry { Changeset = changeset!.Value, Entry = new EntryRef(entry), Parts = parts }, ct)
-                    .ConfigureAwait(false);
-            }
             if (restores.Count > 0)
             {
-                var recorded = (await ctx.Content.GetChangesAsync(changeset!.Value, ct).ConfigureAwait(false))
+                var recorded = (await ctx.Content.GetChangesAsync(changeset!.Value, restores, ct).ConfigureAwait(false))
                     .Where(c => c.Kind == ChangeKinds.Restore).Select(c => c.EntryId).ToHashSet();
                 foreach (var entry in restores.Where(e => !recorded.Contains(e)))
                 {
@@ -1181,15 +1506,21 @@ internal static class SyncApplier
                 await ctx.StepAsync(new AddChangesetEntryHandler(), new AddChangesetEntry { Changeset = changeset!.Value, Entry = new EntryRef(entry), Parts = parts, From = Forking.FromShared }, ct)
                     .ConfigureAwait(false);
             }
-            PlanApplyResult applied;
-            ctx.DepthCheckedByPublish = true;
-            try
+            IReadOnlyList<PlanStepResult> appliedSteps = [];
+            if (steps.Count > 0)
             {
-                applied = await PlanExecutor.ApplyAsync(ctx, plan, ChangesetKinds.Sync, ct).ConfigureAwait(false);
-            }
-            finally
-            {
-                ctx.DepthCheckedByPublish = false;
+                PlanApplyResult applied;
+                ctx.DepthCheckedByPublish = true;
+                try
+                {
+                    applied = await PlanExecutor.ApplyAsync(ctx, plan, ChangesetKinds.Sync, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    ctx.DepthCheckedByPublish = false;
+                }
+                appliedSteps = applied.Steps;
+                changeset = applied.Changeset ?? changeset;
             }
             if (changeset is { } syncChangeset)
             {
@@ -1204,30 +1535,33 @@ internal static class SyncApplier
                     }, ct).ConfigureAwait(false);
                 }
             }
-            written = [.. restores.Select(e => new PlanStepResult(-1, "restore", e, "restored")), .. applied.Steps];
-            changeset = applied.Changeset ?? changeset;
+            if (pending is { } closedPendingId && closedRemovals.Count > 0)
+            {
+                // The closed set leaves as one, after the page's own steps were written out of its way.
+                await ctx.StepAsync(new RemoveChangesetEntriesHandler(), OperationContext.DescriptorOf(typeof(RemoveChangesetEntry)),
+                    new RemoveChangesetEntries { Changeset = closedPendingId, Entries = [.. closedRemovals.Order()] }, ct).ConfigureAwait(false);
+            }
+            written = [.. restores.Select(e => new PlanStepResult(-1, "restore", e, "restored")), .. appliedSteps];
         }
         await ctx.Platform.UpsertSyncSourceAsync(new SyncSourceRow(key, direction, page.Environment.Id, page.Environment.Name, page.Environment.Kind, page.Next, changeset,
             CaughtUp: !page.More, ctx.Now, row?.LastPublishedAt, ctx.Now), ct).ConfigureAwait(false);
         await ctx.Platform.UpsertSyncEntriesAsync(key, [.. settled ?? [], .. unchanged], ctx.Now, ct).ConfigureAwait(false);
-        // A page that writes into the same open changeset drops the pending bases of the entries it writes. A non-live
-        // entry it doesn't write (not in the page, unchanged or left as a conflict) keeps the state recorded when the
-        // changeset went to review: the changeset still publishes that state, and a change made here since is still a conflict.
-        if (pending is { } openChangeset)
+        // Pending bases record what sync itself writes (never a reviewer's entries or further edits). A page that
+        // writes into the same open changeset updates the rows of the entries it writes and keeps the rest.
+        if (changeset is { } writtenChangeset && accepted.Count > 0)
         {
-            var recorded = await ctx.Platform.GetSyncPendingBasesAsync(key, openChangeset, ct).ConfigureAwait(false);
-            var writtenEntries = accepted.Select(a => a.Item.Entry).ToHashSet();
-            var keep = recorded.Where(p => !writtenEntries.Contains(p.Key) && PendingNotLive(p.Value)).Select(p => (p.Key, p.Value)).ToList();
-            if (keep.Count > 0)
+            var candidates = accepted.Select(a => a.Item.Entry).Distinct().ToList();
+            var held = (await ctx.Content.GetChangesetDraftPartsAsync(writtenChangeset, candidates, ct).ConfigureAwait(false)).Select(d => d.EntryId)
+                .Concat((await ctx.Content.GetChangesAsync(writtenChangeset, candidates, ct).ConfigureAwait(false)).Select(c => c.EntryId))
+                .ToHashSet();
+            var stillWritten = candidates.Where(held.Contains).ToHashSet();
+            if (stillWritten.Count > 0)
             {
-                await ctx.Platform.ReplaceSyncPendingBasesAsync(key, openChangeset, keep, ct).ConfigureAwait(false);
-            }
-            else
-            {
-                await ctx.Platform.DeleteSyncPendingBasesAsync(key, ct).ConfigureAwait(false);
+                await RecordWrittenPendingBasesAsync(ctx, key, writtenChangeset, stillWritten,
+                    replace: pending != writtenChangeset, ct).ConfigureAwait(false);
             }
         }
-        else
+        else if (changeset is null)
         {
             await ctx.Platform.DeleteSyncPendingBasesAsync(key, ct).ConfigureAwait(false);
         }
@@ -1264,8 +1598,20 @@ internal static class SyncApplier
             {
                 result.Add(new SyncTimeChange(a.Item.Entry, null, a.Item.PublishUntil));
             }
-            foreach (var locale in (a.Item.Variants?.Keys ?? []).Order(StringComparer.Ordinal))
+            // End times belong to any variant, published or not: changed and cleared ones too.
+            var locales = (a.Item.Variants?.Keys ?? [])
+                .Concat(a.Item.VariantPublishUntil?.Keys ?? [])
+                .Concat(existing?.VariantPublishUntil?.Keys ?? [])
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal);
+            foreach (var locale in locales)
             {
+                // A target without this variant has no part to hold its time: leave it out until the source publishes
+                // the language and writes the variant here.
+                if (a.Item.Variants?.ContainsKey(locale) != true && !a.TargetVariants.Contains(locale))
+                {
+                    continue;
+                }
                 var had = existing?.VariantPublishUntil?.TryGetValue(locale, out var previous) == true ? previous : (DateTimeOffset?)null;
                 var has = a.Item.VariantPublishUntil?.TryGetValue(locale, out var next) == true ? next : (DateTimeOffset?)null;
                 if (had != has)
@@ -1277,8 +1623,13 @@ internal static class SyncApplier
         return result;
     }
 
-    /// <summary>An item the page writes: the incoming state, this environment's published state of it, and the parts the pending changeset drafts.</summary>
-    private sealed record Accepted(SyncItem Item, SyncItem? Here, IReadOnlyList<string> InPending, IReadOnlyList<string> UnpublishedHere)
+    /// <summary>
+    /// An item the page writes: the incoming state, the state it is compared with and written from (the published one,
+    /// or for an entry created in the changeset its pending one), the parts published here but unpublished there, the
+    /// variants the target has and its current parent.
+    /// </summary>
+    private sealed record Accepted(SyncItem Item, SyncItem? Here, IReadOnlyList<string> UnpublishedHere,
+        IReadOnlySet<string> TargetVariants, Guid? HereParent, bool CreatedInPending, bool WasInChangeset)
     {
         /// <summary>
         /// The parts published there that exist here unpublished (taken down, or deleted with the entry): forked into the
@@ -1322,32 +1673,151 @@ internal static class SyncApplier
         return null;
     }
 
-    /// <summary>
-    /// The drafts the pending changeset holds (from an earlier page) of parts a step now takes down: removed from it before
-    /// the steps run, since a changeset can't both draft a part and take it down.
-    /// </summary>
-    private static List<(Guid Entry, IReadOnlyList<string> Parts)> Withdrawn(List<Accepted> accepted, List<PlanStep> steps)
+    private sealed record PendingState(SyncBaseRow Base, SyncItem Item, Guid? HereParent, IReadOnlySet<string> Variants);
+
+    private sealed record CreatedClosure(HashSet<Guid> All, HashSet<Guid> InChangeset, Dictionary<Guid, string> Reasons);
+
+    /// <summary>Whether what the open changeset holds of an entry differs from what sync last wrote there: a reviewer's work.</summary>
+    private static bool ChangedInReview(OperationContext ctx, PendingState pending, IReadOnlyDictionary<Guid, SyncBaseRow> pendingBases)
     {
-        var result = new List<(Guid, IReadOnlyList<string>)>();
-        foreach (var a in accepted.Where(a => a.InPending.Count > 0))
+        if (!pendingBases.TryGetValue(pending.Item.Entry, out var writtenBase))
         {
-            var id = a.Item.Entry.ToString();
-            var down = steps.Where(s => (s.Unpublish ?? s.Delete) is JsonValue v && (string?)v == id).ToList();
-            if (down.Count == 0)
+            // Sync wrote nothing for this entry in the changeset: what is there is a reviewer's.
+            return true;
+        }
+        var writtenHash = writtenBase.Content is { } content ? SyncItems.ContentHash(ctx.Schema, content) ?? writtenBase.Hash : writtenBase.Hash;
+        return pending.Item.Live
+            ? writtenHash != pending.Base.Hash
+            : writtenHash != pending.Base.Hash || writtenBase.State != pending.Base.State;
+    }
+
+    /// <summary>The pending state of one entry in the open changeset, from its published state and the changeset's drafts and changes.</summary>
+    private static async ValueTask<PendingState> PendingStateOfAsync(OperationContext ctx, ChangesetRow pendingRow, Guid pendingId, Guid entry,
+        Dictionary<Guid, PendingState> cache, CancellationToken ct)
+    {
+        if (cache.TryGetValue(entry, out var known))
+        {
+            return known;
+        }
+        using var everySite = ctx.ReadEverySite();
+        var plans = await ChangesetPublishing.LoadPlansAsync(ctx, pendingRow, null, lockEntries: false, ct, entries: [entry]).ConfigureAwait(false);
+        var outcome = Publisher.Prepare(ctx, plans, pendingId).Single();
+        var (baseRow, item) = await PendingStateAsync(ctx, outcome, ct).ConfigureAwait(false);
+        var state = new PendingState(baseRow, item, outcome.Before.CurrentParent, outcome.Before.Variants.Keys.ToHashSet(StringComparer.Ordinal));
+        cache[entry] = state;
+        return state;
+    }
+
+    /// <summary>
+    /// The closed set that has to leave the changeset with the created entries the source no longer has live: the
+    /// roots themselves, accepted items whose incoming state still refers to or sits under a member, and current
+    /// changeset referrers or children of a created member (cycles included).
+    /// </summary>
+    private static async ValueTask<CreatedClosure> CreatedRemovalClosureAsync(OperationContext ctx, Guid pendingId,
+        IReadOnlyCollection<Guid> roots, IReadOnlyList<Accepted> accepted, CancellationToken ct)
+    {
+        var acceptedById = accepted.ToDictionary(a => a.Item.Entry);
+        var all = new HashSet<Guid>();
+        var inChangeset = new HashSet<Guid>();
+        var reasons = new Dictionary<Guid, string>();
+        var queue = new Queue<Guid>();
+        void Add(Guid entry, bool inCs, string? reason)
+        {
+            if (!all.Add(entry))
+            {
+                return;
+            }
+            if (inCs)
+            {
+                inChangeset.Add(entry);
+            }
+            if (reason is not null)
+            {
+                reasons[entry] = reason;
+            }
+            queue.Enqueue(entry);
+        }
+        foreach (var root in roots.Order())
+        {
+            Add(root, inCs: true, null);
+        }
+        while (queue.Count > 0)
+        {
+            var id = queue.Dequeue();
+            EntryHead? head = (await ctx.Content.GetEntryHeadsAsync([id], ct).ConfigureAwait(false)).GetValueOrDefault(id);
+            if (head?.CreatedIn != pendingId)
+            {
+                // Removing an existing published entry from the changeset doesn't remove the entry itself, so its
+                // referrers and children don't have to leave.
+                continue;
+            }
+            foreach (var a in accepted)
+            {
+                if (!all.Contains(a.Item.Entry) && SyncItems.References(ctx.Schema, a.Item).Contains(id))
+                {
+                    Add(a.Item.Entry, inCs: a.WasInChangeset,
+                        a.Item.Parent == id ? $"It is under the page {id}." : $"It refers to the entry {id}.");
+                }
+            }
+            foreach (var referrer in await ctx.Content.GetChangesetReferencesToAsync(pendingId, id, ct).ConfigureAwait(false))
+            {
+                if (referrer.FromEntryId == id || acceptedById.ContainsKey(referrer.FromEntryId))
+                {
+                    continue;
+                }
+                Add(referrer.FromEntryId, inCs: true, $"It refers to the entry {id}.");
+            }
+            var moves = await RemoveChangesetEntryHandler.MovesAsync(ctx, pendingId, ct).ConfigureAwait(false);
+            foreach (var child in await RemoveChangesetEntryHandler.DraftedChildrenAsync(ctx, moves, pendingId, id, ct).ConfigureAwait(false))
+            {
+                if (child == id)
+                {
+                    continue;
+                }
+                if (acceptedById.TryGetValue(child, out var a))
+                {
+                    if (a.Item.Parent == id)
+                    {
+                        Add(child, inCs: a.WasInChangeset, $"It is under the page {id}.");
+                    }
+                }
+                else
+                {
+                    Add(child, inCs: true, $"It is under the page {id}.");
+                }
+            }
+        }
+        return new CreatedClosure(all, inChangeset, reasons);
+    }
+
+    /// <summary>The set-aside sentence, for conflicts on entries taken out with what depends on a removed created entry.</summary>
+    private static string SetAsideReason(string why)
+    {
+        var trimmed = why.TrimEnd('.');
+        return $"{trimmed}. It was set aside and comes again when it changes at the source or with --reset.";
+    }
+
+    /// <summary>
+    /// Forgets the pending bases of a sync changeset that was abandoned, or of <paramref name="entry"/> taken out of it,
+    /// since nothing of it will publish and its stored written items may hold personal data.
+    /// </summary>
+    public static async ValueTask DiscardPendingAsync(OperationContext ctx, Guid changesetId, CancellationToken ct, Guid? entry = null)
+    {
+        foreach (var source in await ctx.Platform.ListSyncSourcesAsync(ct).ConfigureAwait(false))
+        {
+            if (source.PendingChangeset != changesetId)
             {
                 continue;
             }
-            var whole = down.Any(s => s.Delete is not null || s.Locale is null);
-            var parts = a.InPending
-                .Where(locale => whole || (locale != PartRow.Invariant && down.Any(s => s.Locale == locale)))
-                .Select(locale => locale == PartRow.Invariant ? "invariant" : locale)
-                .ToList();
-            if (parts.Count > 0)
+            if (entry is { } id)
             {
-                result.Add((a.Item.Entry, parts));
+                await ctx.Platform.DeleteSyncPendingBasesAsync(source.Name, [id], ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await ctx.Platform.DeleteSyncPendingBasesAsync(source.Name, ct).ConfigureAwait(false);
             }
         }
-        return result;
     }
 
     /// <summary>
@@ -1378,9 +1848,9 @@ internal static class SyncApplier
 
     /// <summary>
     /// Settles a sync changeset that left the open state outside sync (a person published or abandoned it) before a page is
-    /// applied: the source has no pending changeset any more, and a published one's entries' bases are the states it
-    /// published (recorded when it went to review, <see cref="PublishedBasesAsync"/>), not their state now, which may hold
-    /// an edit made here since. Nothing is written here (the page writes it after its entry locks, ADR 0022).
+    /// applied: the source has no pending changeset any more, and a published one's bases are the pending bases recorded
+    /// for what sync wrote (<see cref="PublishedBasesAsync"/>), not their state now, which may hold an edit made here
+    /// since. Nothing is written here (the page writes it after its entry locks, ADR 0022).
     /// </summary>
     public static async ValueTask<SyncSettlement> SettleAsync(OperationContext ctx, SyncSourceRow? row, CancellationToken ct)
     {
@@ -1399,18 +1869,17 @@ internal static class SyncApplier
     }
 
     /// <summary>
-    /// The bases a sync changeset a person published leaves: the hash and state each entry was going to have once it
-    /// published, recorded when it went to review (<see cref="RecordPendingBasesAsync"/>). A pending base that isn't live
-    /// is that recorded base. A live pending entry keeps its current base when its hash still matches and it is live,
-    /// else the pending hash alone. An entry without one (the changeset was published before it went to review, or it was
-    /// pending before hashes were recorded) gets the hash of what the changeset published
-    /// (<see cref="PublishedStateHashAsync"/>), never its state now, so a change made here since is never mistaken for the
-    /// base: the next sync's three-way check reports it. An entry the changeset only took down (no version of it) gets no
-    /// new base.
+    /// The bases a sync changeset leaves: for each entry sync wrote (its pending base, recorded as the page was written),
+    /// the base it gets after publishing. A pending base that isn't live is that recorded base. A live pending entry
+    /// keeps its current base when what published is still what sync wrote, else only the hash sync wrote is recorded, so
+    /// the next sync reports a reviewer's further edit as a conflict. Entries sync didn't write get no base and keep
+    /// their earlier one, so an edit there is a conflict too; an empty set means sync wrote nothing.
     /// </summary>
     private static async ValueTask<(IReadOnlyList<(Guid Entry, SyncBaseRow Base)> Bases, int Entries)> PublishedBasesAsync(OperationContext ctx, string source, ChangesetRow changeset,
         CancellationToken ct)
     {
+        // Bookkeeping reads every site's content, whichever site limit the syncing actor has (09).
+        using var everySite = ctx.ReadEverySite();
         var pending = await ctx.Platform.GetSyncPendingBasesAsync(source, changeset.Id, ct).ConfigureAwait(false);
         var versions = (await ctx.Content.GetChangesetPublishedVersionsAsync(changeset.Id, ct).ConfigureAwait(false)).ToLookup(v => v.EntryId);
         var entries = (await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false)).Select(c => c.EntryId)
@@ -1422,21 +1891,33 @@ internal static class SyncApplier
         {
             if (pending.TryGetValue(entry, out var pendingBase))
             {
-                if (PendingNotLive(pendingBase))
-                {
-                    bases.Add((entry, pendingBase));
-                    continue;
-                }
-                var current = await CurrentBaseAsync(ctx, entry, ct).ConfigureAwait(false);
-                bases.Add((entry, current.Base.Hash == pendingBase.Hash && current.Live ? current.Base : new SyncBaseRow(pendingBase.Hash)));
-            }
-            else if (versions[entry].ToList() is { Count: > 0 } published
-                && await PublishedStateHashAsync(ctx, entry, published, changeset.PublishedAt, ct).ConfigureAwait(false) is { } computed)
-            {
-                bases.Add((entry, new SyncBaseRow(computed)));
+                bases.Add((entry, await SettledPendingBaseAsync(ctx, entry, pendingBase, ct).ConfigureAwait(false)));
             }
         }
         return (bases, entries.Count());
+    }
+
+    /// <summary>
+    /// The base an entry sync wrote gets after the changeset publishes. If what published is still what sync wrote
+    /// (the same hash, or the same item under a changed model), the current base is kept. Otherwise a person edited it
+    /// further in the changeset: only the hash sync wrote is recorded, so the next sync reports the edit as a conflict.
+    /// </summary>
+    private static async ValueTask<SyncBaseRow> SettledPendingBaseAsync(OperationContext ctx, Guid entry, SyncBaseRow pendingBase, CancellationToken ct)
+    {
+        if (PendingNotLive(pendingBase))
+        {
+            return pendingBase;
+        }
+        var current = await CurrentBaseAsync(ctx, entry, ct).ConfigureAwait(false);
+        if (current.Live && current.Base.Hash == pendingBase.Hash)
+        {
+            return current.Base;
+        }
+        if (current.Live && pendingBase.Content is { } content && SyncItems.ContentHash(ctx.Schema, content) == current.Base.Hash)
+        {
+            return current.Base;
+        }
+        return new SyncBaseRow(pendingBase.Hash);
     }
 
     /// <summary>Whether a pending base records an entry that isn't live (its state says so; bases from before states have none).</summary>
@@ -1458,76 +1939,46 @@ internal static class SyncApplier
     }
 
     /// <summary>
-    /// The hash of an entry as a changeset published it: its parts at the versions the changeset wrote, and its other parts
-    /// as they were published then (read through the key history, as an old version is), whatever was published since.
+    /// Records, for the entries a sync page wrote, the base each will have once their changeset publishes, with a copy
+    /// of the item sync wrote. Reviewer edits in the changeset aren't recorded: only what sync wrote may become a base.
+    /// Only the written entries' rows are written.
     /// </summary>
-    private static async ValueTask<string?> PublishedStateHashAsync(OperationContext ctx, Guid entry, IReadOnlyList<VersionRow> published, DateTimeOffset? publishedAt,
+    private static async ValueTask RecordWrittenPendingBasesAsync(OperationContext ctx, string source, Guid changesetId, IReadOnlySet<Guid> written, bool replace,
         CancellationToken ct)
     {
-        LoadedEntry loaded;
-        try
-        {
-            loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(entry), lockEntry: false, ct, includeDeleted: true).ConfigureAwait(false);
-        }
-        catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.NotFound)
-        {
-            return null;
-        }
-        var at = publishedAt ?? published.Max(v => v.CreatedAt);
-        async ValueTask<PartState> AsPublished(PartState part)
-        {
-            var version = published.FirstOrDefault(v => v.Locale == part.Locale)
-                ?? await ctx.Content.GetVersionAsOfAsync(entry, part.Locale, at, ct).ConfigureAwait(false);
-            version = version is null ? null : version with { Data = ctx.Schema.History.Rekey(loaded.Type, version.Data, version.SchemaHash) };
-            return part with { Draft = null, Published = version, LastPublished = null, DraftFallback = null };
-        }
-        var asPublished = loaded with { Entry = loaded.Entry with { Lifecycle = "active" }, Invariant = await AsPublished(loaded.Invariant).ConfigureAwait(false) };
-        foreach (var variant in loaded.Variants.Values)
-        {
-            asPublished = asPublished.WithPart(await AsPublished(variant).ConfigureAwait(false));
-        }
-        return SyncItems.Hash(SyncItems.From(asPublished));
-    }
-
-    /// <summary>
-    /// Records, for a sync changeset going to (or waiting in) review, the base each of its entries will have once it
-    /// publishes, hash and state, computed as publishing would (<see cref="Publisher.Prepare"/>): a person publishes it
-    /// outside sync, and the next sync takes these as the bases.
-    /// </summary>
-    private static async ValueTask RecordPendingBasesAsync(OperationContext ctx, SyncSourceRow row, Guid id, CancellationToken ct)
-    {
-        if (!await ChangesetAccess.SeesAsync(ctx, id, ct).ConfigureAwait(false)
-            || await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is not { State: not (ChangesetStates.Published or ChangesetStates.Abandoned or ChangesetStates.Failed) } changeset)
+        if (written.Count == 0 || await ctx.Content.GetChangesetAsync(changesetId, ct).ConfigureAwait(false) is not { } changeset)
         {
             return;
         }
-        var plans = await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct).ConfigureAwait(false);
-        var existing = await ctx.Platform.GetSyncPendingBasesAsync(row.Name, id, ct).ConfigureAwait(false);
+        var plans = await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct, entries: [.. written]).ConfigureAwait(false);
         var bases = new List<(Guid Entry, SyncBaseRow Base)>();
-        foreach (var outcome in Publisher.Prepare(ctx, plans, changeset.Id))
+        foreach (var outcome in Publisher.Prepare(ctx, plans, changesetId))
         {
             var entry = outcome.After.Entry.Id;
-            var entryBase = await PendingBaseAsync(ctx, outcome, ct).ConfigureAwait(false);
-            // A non-live entry's hash says nothing about its parent, visibility or end times, and someone may have changed
-            // them here since this changeset went to review: the state stays as it was recorded then.
-            if (!SyncItems.From(outcome.After).Live && existing.TryGetValue(entry, out var prior) && prior.Hash == entryBase.Hash)
+            if (!written.Contains(entry))
             {
-                bases.Add((entry, prior));
+                continue;
             }
-            else
-            {
-                bases.Add((entry, entryBase));
-            }
+            var (entryBase, item) = await PendingStateAsync(ctx, outcome, ct).ConfigureAwait(false);
+            bases.Add((entry, new SyncBaseRow(entryBase.Hash, entryBase.State, SyncItems.Content(item))));
         }
-        await ctx.Platform.ReplaceSyncPendingBasesAsync(row.Name, id, bases, ct).ConfigureAwait(false);
+        if (replace)
+        {
+            await ctx.Platform.DeleteSyncPendingBasesAsync(source, ct).ConfigureAwait(false);
+        }
+        await ctx.Platform.UpsertSyncPendingBasesAsync(source, changesetId, bases, ct).ConfigureAwait(false);
     }
 
     /// <summary>
     /// The base an entry will have once the changeset publishes, from its prepared after-state. A delete of a page with
     /// no stored placement drops a move recorded with it and keeps the page's stored drafted place, so the after-state's
-    /// parent is corrected to what publishing leaves.
+    /// parent is corrected to what publishing leaves. A page the changeset creates has no placement yet: publishing
+    /// places it under its current parent, so its after-state gets that place.
     /// </summary>
-    internal static async ValueTask<SyncBaseRow> PendingBaseAsync(OperationContext ctx, EntryOutcome outcome, CancellationToken ct)
+    internal static async ValueTask<SyncBaseRow> PendingBaseAsync(OperationContext ctx, EntryOutcome outcome, CancellationToken ct) =>
+        (await PendingStateAsync(ctx, outcome, ct).ConfigureAwait(false)).Base;
+
+    private static async ValueTask<(SyncBaseRow Base, SyncItem Item)> PendingStateAsync(OperationContext ctx, EntryOutcome outcome, CancellationToken ct)
     {
         var after = outcome.After;
         if (outcome.Plan.Lifecycle == "deleted" && outcome.Before.Moved && outcome.Before.Entry.CreatedIn is null)
@@ -1539,13 +1990,28 @@ internal static class SyncApplier
                 after = after with { Placement = new PlacementRow(after.Entry.Id, stored.CurrentParent, "", after.Entry.SiteId ?? "") };
             }
         }
-        return SyncItems.Base(after);
+        var live = after.Type.IsTreePage && after.Entry.Lifecycle == "active" && after.Entry.CreatedIn is null
+            ? Publishing.LiveKeys(ctx.Schema, after).Count
+            : 0;
+        if (after.Placement is null && live > 0)
+        {
+            after = after with { Placement = new PlacementRow(after.Entry.Id, after.CurrentParent, "", after.Entry.SiteId ?? "") };
+        }
+        var item = SyncItems.From(after);
+        // Publishing leaves a page with no live language without a placement (it keeps its drafted place), so the hash
+        // of the after-state has no parent either; the state still records the place it was drafted under.
+        var withoutPlacement = live == 0 && after.Type.IsTreePage && item.Live && after.Placement is not null;
+        if (withoutPlacement)
+        {
+            item = item with { Parent = null };
+        }
+        return (SyncItems.Base(after, withoutPlacement), item);
     }
 
     /// <summary>
     /// Publishes the source's sync changeset (when <paramref name="publish"/> and no approval is missing), or asks for its
-    /// review and reports it waiting; a changeset published (or abandoned) meanwhile is settled. Each published entry's
-    /// state becomes the next sync's base. Before an open changeset publishes or goes to review, entries that wouldn't
+    /// review and reports it waiting; a changeset published (or abandoned) meanwhile is settled. The pending bases of
+    /// what sync wrote become the next sync's bases. Before an open changeset publishes or goes to review, entries that wouldn't
     /// publish are set aside (removed from it and reported), and the step after that goes on with the rest.
     /// </summary>
     public static async ValueTask<SyncResult> FinishAsync(OperationContext ctx, SyncSourceRow row, bool publish, CancellationToken ct)
@@ -1599,6 +2065,7 @@ internal static class SyncApplier
                 // Everything in it was set aside: nothing to publish, and no empty changeset left behind.
                 await ctx.Content.DeleteChangesetAsync(id, ct).ConfigureAwait(false);
                 await ctx.Platform.UpsertSyncSourceAsync(row with { PendingChangeset = null, CaughtUp = false, UpdatedAt = ctx.Now }, ct).ConfigureAwait(false);
+                await ctx.Platform.DeleteSyncPendingBasesAsync(row.Name, ct).ConfigureAwait(false);
                 return new SyncResult(row.Name, "upToDate", null, [], [], false) { Cursor = row.Cursor, DryRun = ctx.DryRun };
             }
             if (await SetAsideAsync(ctx, row, changeset, ct).ConfigureAwait(false) is { } setAside)
@@ -1648,18 +2115,9 @@ internal static class SyncApplier
             default:
                 return await WaitingAsync(ctx, row, id, ct).ConfigureAwait(false);
         }
-        // The entries' published state now is what the next sync compares with. An entry that isn't live kept the
-        // state recorded when the changeset went to review, so a change made here while it waited stays a conflict.
-        var pending = await ctx.Platform.GetSyncPendingBasesAsync(row.Name, id, ct).ConfigureAwait(false);
-        var recorded = new List<(Guid Entry, SyncBaseRow Base)>();
-        using var everySite = ctx.ReadEverySite();
-        foreach (var entry in entries)
-        {
-            var current = await CurrentBaseAsync(ctx, entry, ct).ConfigureAwait(false);
-            recorded.Add((entry, !current.Live && pending.TryGetValue(entry, out var pendingBase) && pendingBase.Hash == current.Base.Hash && pendingBase.State is not null
-                ? pendingBase
-                : current.Base));
-        }
+        // The bases are what sync wrote, not a reviewer's further edit in the changeset, and entries sync didn't
+        // write keep their earlier base (or none).
+        var (recorded, _) = await PublishedBasesAsync(ctx, row.Name, changeset, ct).ConfigureAwait(false);
         await ctx.Platform.UpsertSyncEntriesAsync(row.Name, recorded, ctx.Now, ct).ConfigureAwait(false);
         await ctx.Platform.UpsertSyncSourceAsync(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = ctx.Now, UpdatedAt = ctx.Now }, ct).ConfigureAwait(false);
         await ctx.Platform.DeleteSyncPendingBasesAsync(row.Name, ct).ConfigureAwait(false);
@@ -1757,6 +2215,7 @@ internal static class SyncApplier
         {
             await ctx.StepAsync(new RemoveChangesetEntryHandler(), new RemoveChangesetEntry { Changeset = changeset.Id, Entry = new EntryRef(conflict.Entry) }, ct).ConfigureAwait(false);
         }
+        await ctx.Platform.DeleteSyncPendingBasesAsync(row.Name, [.. setAside], ct).ConfigureAwait(false);
         ctx.Emit(EventTypes.SyncApplied, null, changeset.Id, new SyncAppliedPayload(row.Name, row.Direction, "setAside", row.SourceId, changeset.Id, 0, aside.Count, row.Cursor),
             AroniaJson.Context.SyncAppliedPayload);
         // The next step publishes the rest (or asks for its review).
@@ -1775,8 +2234,6 @@ internal static class SyncApplier
 
     private static async ValueTask<SyncResult> WaitingAsync(OperationContext ctx, SyncSourceRow row, Guid id, CancellationToken ct)
     {
-        // What it will publish (read again each time: a person may have changed it in review).
-        await RecordPendingBasesAsync(ctx, row, id, ct).ConfigureAwait(false);
         return new SyncResult(row.Name, "awaitingApproval", id, [], [], false)
         {
             Cursor = row.Cursor, ApprovalPath = ChangesetReviews.ApprovalPath(id), DryRun = ctx.DryRun,
@@ -1792,12 +2249,13 @@ internal static class SyncApplier
     /// variant, unpublish the variants published here that aren't there, move a page whose parent changed, take down what
     /// isn't live.
     /// </summary>
-    private static List<PlanStep> Steps(OperationContext ctx, List<SyncItem> items, IReadOnlyDictionary<Guid, SyncItem?> here)
+    private static List<PlanStep> Steps(OperationContext ctx, List<SyncItem> items, IReadOnlyDictionary<Guid, Accepted> accepted)
     {
         var steps = new List<PlanStep>();
         foreach (var item in items)
         {
-            var existing = here.GetValueOrDefault(item.Entry);
+            var existing = accepted.GetValueOrDefault(item.Entry)?.Here;
+            var hereParent = accepted.GetValueOrDefault(item.Entry)?.HereParent;
             if (!item.Live)
             {
                 if (item.Deleted && existing is not { Deleted: true })
@@ -1843,12 +2301,19 @@ internal static class SyncApplier
             {
                 steps.Add(new PlanStep { Set = JsonValue.Create(item.Entry.ToString()), Locale = other, Fields = SyncItems.Writable(ctx.Schema, type, variants[other]) });
             }
-            // A locale the source no longer publishes comes down here too (its values stay as a draft; variants aren't deleted).
-            foreach (var gone in (existing?.Variants?.Keys ?? []).Where(k => !variants.ContainsKey(k)).Order(StringComparer.Ordinal))
+            // A locale the source no longer publishes comes down here too (its values stay as a draft; variants aren't
+            // deleted). An entry created in the changeset has its dropped languages taken out of its drafts instead.
+            if (accepted.GetValueOrDefault(item.Entry) is not { CreatedInPending: true })
             {
-                steps.Add(new PlanStep { Unpublish = JsonValue.Create(item.Entry.ToString()), Locale = gone });
+                foreach (var gone in (existing?.Variants?.Keys ?? []).Where(k => !variants.ContainsKey(k)).Order(StringComparer.Ordinal))
+                {
+                    steps.Add(new PlanStep { Unpublish = JsonValue.Create(item.Entry.ToString()), Locale = gone });
+                }
             }
-            if (existing is { Live: true } && type.IsTreePage && existing.Parent != item.Parent)
+            // A page that isn't live in any language has no published place in the feed (its parent reads as null),
+            // which isn't a move to the root: it keeps the place it has here. An existing page that is live again
+            // gets the source's place, also when it wasn't live before (its drafted place is where it is here).
+            if (existing is not null && type.IsTreePage && hereParent != item.Parent && (!type.HasVariants || variants.Count > 0))
             {
                 steps.Add(new PlanStep { Move = JsonValue.Create(item.Entry.ToString()), Parent = item.Parent is { } to ? JsonValue.Create(to.ToString()) : null });
             }

@@ -43,7 +43,9 @@ public sealed class ListingProperties
     /// <summary>A filter of many terms, which only a listing of few ranges is merged with.</summary>
     private static readonly string Many = """{"or":[{"summary":{"eq":"alpha"}},""" + string.Join(",", Enumerable.Range(0, 16).Select(i => $$$"""{"summary":{"eq":"none{{{i}}}"}}""")) + "]}";
 
-    private static readonly Gen<string?> Word = Gen.Frequency((1, Gen.Const((string?)null)), (5, Gen.OneOfConst<string?>("alpha", "beta", "gamma", "delta 2", "delta 10")));
+    private static readonly string[] Words = ["alpha", "beta", "gamma", "delta 2", "delta 10", "Alpha", "Æble", "æble", "Café", "Cafe\u0301", "100%", "a_b"];
+
+    private static readonly Gen<string?> Word = Gen.Frequency((1, Gen.Const((string?)null)), (5, Gen.OneOfConst<string?>(Words)));
 
     private static readonly Gen<int?> Minutes = Gen.Frequency((1, Gen.Const((int?)null)), (4, Gen.Int[0, 3].Select(i => (int?)i)));
 
@@ -65,7 +67,9 @@ public sealed class ListingProperties
         Gen.OneOfConst("-publishedAt", "publishedAt", "title", "-title", "summary", "-summary", "readingMinutes", "-readingMinutes",
             "summary,-publishedAt", "-summary,title", "-publishedAt,title", "-updatedAt"),
         Gen.OneOfConst<string?>(null, null, """{"summary":{"eq":"alpha"}}""", """{"summary":{"ne":"beta"}}""", """{"summary":{"exists":false}}""",
-            """{"locale":{"eq":"en"}}""", Many, """{"publishedAt":{"gte":"2027-01-01T00:00:02Z"}}""", """{"readingMinutes":{"gte":2}}"""),
+            """{"locale":{"eq":"en"}}""", Many, """{"publishedAt":{"gte":"2027-01-01T00:00:02Z"}}""", """{"readingMinutes":{"gte":2}}""",
+            """{"summary":{"containsText":"ÆBLE"}}""", """{"summary":{"containsText":"a_b"}}""", """{"summary":{"containsText":"%"}}""",
+            """{"summary":{"containsText":"E\u0301"}}""", """{"summary":{"startsWith":"CAFÉ"}}""", """{"summary":{"startsWith":"alpha"}}"""),
         Gen.OneOfConst<string[]?>(null, ["public"], ["public", "members"]),
         // The Query API's largest limit among them.
         Gen.OneOfConst(1, 2, 3, 5, 500),
@@ -253,17 +257,36 @@ public sealed class ListingProperties
         _ => variant.Summary is null ? null : SortKeys.Of(variant.Summary, variant.Locale),
     };
 
-    private static bool Matches(Variant variant, string? where) => where switch
+    private static bool Matches(Variant variant, string? where)
     {
-        null => true,
-        """{"summary":{"eq":"alpha"}}""" => variant.Summary == "alpha",
-        """{"summary":{"ne":"beta"}}""" => variant.Summary != "beta",
-        """{"summary":{"exists":false}}""" => variant.Summary is null,
-        _ when where == Many => variant.Summary == "alpha",
-        """{"locale":{"eq":"en"}}""" => variant.Locale == "en",
-        """{"publishedAt":{"gte":"2027-01-01T00:00:02Z"}}""" => variant.PublishedAt >= 2,
-        _ => variant.Minutes >= 2,
-    };
+        if (where is null)
+        {
+            return true;
+        }
+        if (where.Contains("\"containsText\"", StringComparison.Ordinal) || where.Contains("\"startsWith\"", StringComparison.Ordinal))
+        {
+            if (variant.Summary is not { } text)
+            {
+                return false;
+            }
+            var operation = JsonNode.Parse(where)!["summary"]!.AsObject().Single();
+            var asked = ((string)operation.Value!).Normalize(NormalizationForm.FormC);
+            var normalized = text.Normalize(NormalizationForm.FormC);
+            return operation.Key == "containsText"
+                ? normalized.Contains(asked, StringComparison.OrdinalIgnoreCase)
+                : normalized.StartsWith(asked, StringComparison.OrdinalIgnoreCase);
+        }
+        return where switch
+        {
+            """{"summary":{"eq":"alpha"}}""" => variant.Summary == "alpha",
+            """{"summary":{"ne":"beta"}}""" => variant.Summary != "beta",
+            """{"summary":{"exists":false}}""" => variant.Summary is null,
+            _ when where == Many => variant.Summary == "alpha",
+            """{"locale":{"eq":"en"}}""" => variant.Locale == "en",
+            """{"publishedAt":{"gte":"2027-01-01T00:00:02Z"}}""" => variant.PublishedAt >= 2,
+            _ => variant.Minutes >= 2,
+        };
+    }
 
     private static DateTimeOffset At(int second) => new(2027, 1, 1, 0, 0, second, TimeSpan.Zero);
 

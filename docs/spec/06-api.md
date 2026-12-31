@@ -465,7 +465,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 
 ### Paging, selection, filtering
 
-- **Paging** uses keyset cursors (opaque, sealed), or `offset` for numbered pages: how many entries to skip, with `limit`. Cursors suit "load more", exports and reading everything, and work past the hundredth page; `offset` with a total (`count=exact`, GraphQL's `totalCount`, typed reads' `WithTotal`) suits "page 3 of 24". `offset` and `cursor` together are `usage`/`badInput`. Both sort with the id last, so pages of an unchanged listing never overlap or leave a gap; when content changes, entries can move between pages. `limit` defaults to 50, with a maximum of 500.
+- **Paging** uses keyset cursors (opaque, sealed), or `offset` for numbered pages: how many entries to skip, with `limit`. Cursors suit "load more" and exports; `offset` with a total (`count=exact`, `totalCount`, `WithTotal`) suits "page 3 of 24". `offset` and `cursor` together are `usage`/`badInput`. Both order by the id last, so pages of an unchanged listing never overlap or leave a gap; entries can move between pages when content changes. `limit` defaults to 50, max 500.
 - **Selection** (`select`): a compact projection syntax that is the same in both APIs:
 
   ```
@@ -504,13 +504,11 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 - **Filtering** (`where`) uses bracket syntax that works with curl:
   `where[publishedOn][gte]=2027-01-01&where[author]=0195…&where[or][0][type]=article`.
   - Operators: `eq`, `ne`, `in`, `nin`, `gt`, `gte`, `lt`, `lte`, `exists`, `contains` (lists and references),
-    `startsWith`, `match` (full text).
+    `startsWith`, `containsText` (text and slugs), `match` (full text).
   - Allowed on system fields (`id`, `type`, `parent`, `ancestor`, `folder`, `publishedAt`, `updatedAt`, `locale`) and on
-    fields marked `[Filterable]`. A content field with a system field's name stands in for it: filtering by that name
-    needs the field to be `[Filterable]` in every queried type, and the refusal's hint leaves the shadowed system field
-    out.
-  - Filtering on anything else is a `usage` error naming the allowed fields. Silently ignoring unknown query
-    parameters hides typos.
+    `[Filterable]` fields; a content field named like a system field stands in for it and must be `[Filterable]` in
+    every queried type (the refusal's hint leaves the shadowed system field out).
+  - Anything else is a `usage` error naming the allowed fields; unknown query parameters are never ignored.
 - **Sorting** (`sort=-publishedOn,title`): a name sorts by the content field when that field is `[Sortable]` in every
   queried type, otherwise by the system field of that name (so `title` sorts by the entry's title when a type's own
   `title` field isn't `[Sortable]`). The id is always the final tie-breaker. The system `title` sort and every
@@ -1618,8 +1616,8 @@ The REST endpoints are declared once (route, parameters, engine call), and route
   queried type (a content-field filter needs `type`); values are typed by the field (`usage`/`badInput` otherwise). A text
   holding U+0000, and a number with more than 131072 digits before the decimal point or 16383 after it, are `badInput`
   too, on either storage: Postgres can't hold them.
-  Operators by kind: text and slugs `eq ne in nin gt gte lt lte exists startsWith`; numbers, dates, times, instants and
-  enums the same without `startsWith`; decimals and booleans `eq ne (in nin) exists`; references and assets
+  Operators by kind: text and slugs `eq ne in nin gt gte lt lte exists startsWith containsText match`; numbers, dates,
+  times, instants and enums the same without those three; decimals and booleans `eq ne (in nin) exists`; references and assets
   `eq ne in nin exists` (by id); reference lists and lists `contains` (every value given) and `exists`. System fields:
   `id` (the entry's own; `eq ne in nin`, so `where[id][in]=…` reads a set of entries by id, up to 100), `type`,
   `locale` (`eq ne in nin`), `parent` (and `exists`), `ancestor` (`eq`, through the placements' tree paths;
@@ -1627,8 +1625,12 @@ The REST endpoints are declared once (route, parameters, engine call), and route
   layers' moves put in a cycle is in no tree, so nothing matches below it), `publishedAt`, `updatedAt`, `createdAt`,
   `firstPublishedAt` (comparisons). `folder` is `notSupported` until the library has folders. `match` takes
   web-search syntax (at most 256 characters, as `q`; longer is `usage`/`badInput`) on a `[Filterable]` text or slug field, in the document locale's text-search configuration
-  (computed per row, so it also matches drafts in a preview). Content `instant` values are normalised to the stored UTC
-  form before comparing. A field or operator that isn't allowed is `notFilterable`, naming the filterable fields.
+  (computed per row, so it also matches drafts in a preview). `startsWith` and `containsText` compare
+  `NFC(simple case fold(NFC(x)))` (Unicode 16.0.0): case and normalization ignore, accents stay distinct, `%`, `_` and
+  `\` are ordinary, missing never matches. `containsText` takes 1–256 characters (null, empty, non-string, NUL and
+  several values are `usage`/`badInput`) and refuses lists of text (`notFilterable`); both scan the type, up to tens
+  of thousands. `instant` values compare as stored UTC. A disallowed field or operator is `notFilterable`, naming
+  filterable fields.
   `search` takes the same `where`: content fields must be `[Filterable]` in the searched types (with `type`; system
   fields alone without one), a field a reader isn't admitted to is `fieldHidden`, and a filter on a field with a
   visibility makes the answer private as in a listing.
@@ -1640,16 +1642,14 @@ The REST endpoints are declared once (route, parameters, engine call), and route
   SQLite, the key indexes' expression); other content fields are read as `NULLIF(doc->'fields'->'key', 'null')`, the
   expression their value indexes are built on; both directions are served by the indexes.
 - **Paging** is keyset: `next` is an opaque cursor, encrypted and authenticated (AES-GCM from
-  `Aronia:Query:CursorKey`, or a shared random key in `system_keys`), carrying the position without saying what the row
-  is. It is bound to the site, locale, types, `where` and `sort` (`where`
-  canonicalized: object keys sorted at every level, arrays in order), plus the key version when the sort uses language
-  keys. A cursor sent with another query, altered, or carrying values that don't fit the sort keys is `badCursor`, as is
-  a feed, route or tree position that doesn't parse. `limit` is 1–500 (default 50); `count=exact` adds `total` from the
-  same snapshot. `offset` is 0 to `Aronia:Query:MaxOffset` (default 10 000; 0 permits only 0), and negative or over it is
-  `badInput`; with `cursor` it is `badInput` too, even 0 (an empty cursor is absent). Past the end gives `items: []` and
-  `next: null`, with the real total when asked. `next` is the cursor at the page's last row, so any page continues by
-  cursor; `offset` is not in its fingerprint. REST, batch, GraphQL's listing fields and typed reads' `Skip` take
-  `offset`; trees, routes, search, counts and the feed take cursors only.
+  `Aronia:Query:CursorKey`, or a shared random key in `system_keys`), bound to the site, locale, types, `where` and
+  `sort` (`where` canonicalized: object keys sorted at every level, arrays in order), plus the key version for
+  language-key sorts. A cursor from another query, altered, or with values that don't fit the sort is `badCursor`, as
+  is a feed, route or tree position that won't parse. `limit` is 1–500 (default 50); `count=exact` adds `total` from
+  the same snapshot. `offset` is 0 to `Aronia:Query:MaxOffset` (default 10 000; 0 permits only 0); negative, over it,
+  or with a non-empty `cursor` is `badInput` (empty is absent). Past the end gives `items: []`, `next: null` and the
+  real total when asked. `next` is the cursor at the page's last row; `offset` is not in its fingerprint. REST, batch,
+  GraphQL and `Skip` take `offset`; trees, routes, search, counts and the feed do not.
 - **Caching.** Every JSON body carries `meta.cacheTags`, the same tags as the header (`Aronia:Cache:TagHeader`, default
   `Cache-Tag`). Entries whose fields or system data are returned (items, tree nodes, expanded references, shared
   components) add `e:{id}`; stubs add none (their anchored URLs add `a:{anchorRouteId}`); listings add

@@ -795,7 +795,7 @@ public static class QueryParser
         SystemField.Title => [],
         _ => field.Content!.Kind switch
         {
-            FieldKind.Text or FieldKind.Slug => [.. ScalarOperators, "startsWith", "match"],
+            FieldKind.Text or FieldKind.Slug => [.. ScalarOperators, "startsWith", "containsText", "match"],
             FieldKind.Decimal => ["eq", "ne", "in", "nin", "exists"],
             FieldKind.Number or FieldKind.Date or FieldKind.Time or FieldKind.Instant or FieldKind.Enum => ScalarOperators,
             FieldKind.Boolean => ["eq", "ne", "exists"],
@@ -830,7 +830,7 @@ public static class QueryParser
             return new Comparison(field, "exists", [JsonValue.Create(flag)]);
         }
         var raw = operand is JsonArray list ? list.ToList() : [operand];
-        if (op is "in" or "nin" or "contains" && raw.Count == 1 && raw[0] is JsonValue text && text.TryGetValue<string>(out var csv) && csv.Contains(',', StringComparison.Ordinal))
+        if (op is "in" or "nin" or "contains" && raw.Count == 1 && raw[0] is JsonValue textValue && textValue.TryGetValue<string>(out var csv) && csv.Contains(',', StringComparison.Ordinal))
         {
             raw = [.. csv.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(s => (JsonNode?)JsonValue.Create(s))];
         }
@@ -841,6 +841,21 @@ public static class QueryParser
         if (raw.Count is 0 or > 100)
         {
             throw BadValue(field, pointer, $"'{op}' takes 1 to 100 values");
+        }
+        if (op == "containsText")
+        {
+            if (raw[0] is not JsonValue given || !given.TryGetValue<string>(out var text))
+            {
+                throw BadValue(field, pointer, "a text");
+            }
+            if (text.Length == 0)
+            {
+                throw BadValue(field, pointer, "a non-empty text");
+            }
+            if (text.Length > QueryEngine.MaxSearchLength)
+            {
+                throw BadValue(field, pointer, $"at most {QueryEngine.MaxSearchLength} characters of text, as q is");
+            }
         }
         if (op == "match" && raw[0] is JsonValue asked && asked.TryGetValue<string>(out var search) && search.Length > QueryEngine.MaxSearchLength)
         {

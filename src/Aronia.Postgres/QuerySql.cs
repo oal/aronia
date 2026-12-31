@@ -487,6 +487,24 @@ internal sealed class QuerySql
         return Walks(query.Where);
     }
 
+    /// <summary>
+    /// Whether a query filters by <c>startsWith</c> or <c>containsText</c>. Their case folding and normalization
+    /// reads every entry of the type, and its estimate can reach Postgres' JIT threshold at size, so it runs without JIT
+    /// as ancestor filters do.
+    /// </summary>
+    public static bool FiltersByText(DocumentQuery query)
+    {
+        static bool Walks(Predicate? predicate) => predicate switch
+        {
+            AllOf all => all.Items.Any(Walks),
+            AnyOf any => any.Items.Any(Walks),
+            NotPredicate not => Walks(not.Item),
+            Comparison comparison => comparison.Operator is "startsWith" or "containsText",
+            _ => false,
+        };
+        return Walks(query.Where);
+    }
+
     private string Predicate(Predicate predicate) => predicate switch
     {
         AllOf all => all.Items.Count == 0 ? "true" : "(" + string.Join(" AND ", all.Items.Select(Predicate)) + ")",
@@ -541,7 +559,8 @@ internal sealed class QuerySql
                     "gte" => $"{e} >= {Value(values[0])}",
                     "lt" => $"{e} < {Value(values[0])}",
                     "lte" => $"{e} <= {Value(values[0])}",
-                    "startsWith" => $"starts_with({e} #>> '{{}}', {Param(Sql.Text((string?)values[0]))})",
+                    "startsWith" => $"starts_with({Folded($"{e} #>> '{{}}'")}, {Folded(Param(Sql.Text((string?)values[0])))})",
+                    "containsText" => $"strpos({Folded($"{e} #>> '{{}}'")}, {Folded(Param(Sql.Text((string?)values[0])))}) > 0",
                     "match" => Match($"coalesce({e} #>> '{{}}', '')", (string?)values[0] ?? ""),
                     "exists" => (bool)values[0]! ? $"{e} IS NOT NULL" : $"{e} IS NULL",
                     _ => throw new InvalidOperationException(c.Operator),
@@ -549,6 +568,13 @@ internal sealed class QuerySql
             }
         }
     }
+
+    /// <summary>
+    /// The text-fold rule of <c>startsWith</c> and <c>containsText</c>: <c>NFC(simple case fold(NFC(x)))</c>,
+    /// in Postgres 18's own Unicode data. <c>pg_c_utf8</c> keeps the folding independent of the database's locale.
+    /// </summary>
+    private static string Folded(string expression) =>
+        $"normalize(casefold(normalize({expression}, NFC) COLLATE \"pg_c_utf8\"), NFC)";
 
     /// <summary>The text-search configuration of a document's locale (<c>locales.fts_config</c>; <c>simple</c> for a locale without one).</summary>
     public const string LocaleConfig = "coalesce((SELECT l.fts_config FROM locales l WHERE l.code = d.locale), 'simple'::regconfig)";

@@ -31,6 +31,9 @@ public sealed class PlanValuesTests
                     new ManifestField { Key = "body", Kind = "richText" },
                     new ManifestField { Key = "link", Kind = "link" },
                     new ManifestField { Key = "links", Kind = "list", Item = new ManifestItem { Kind = "link" } },
+                    new ManifestField { Key = "ref", Kind = "ref" },
+                    new ManifestField { Key = "refs", Kind = "refs" },
+                    new ManifestField { Key = "component", Kind = "component" },
                 ],
                 Computed = [new ManifestField { Key = "oldLabel", Kind = "text" }],
             },
@@ -65,13 +68,14 @@ public sealed class PlanValuesTests
     private const string EntryId = "11111111-1111-1111-1111-111111111111";
     private const string AssetId = "22222222-2222-2222-2222-222222222222";
 
-    private static PlanValueMapper Mapper(string folder = "/plan", string? homeId = null)
+    private static PlanValueMapper Mapper(string folder = "/plan", string? homeId = null, IReadOnlySet<JsonNode>? referenceNodes = null,
+        Func<string, string?>? typeOf = null)
     {
         var references = new PlanImages.References(
             new Dictionary<string, IReadOnlyList<JsonObject>>(), new Dictionary<JsonObject, IReadOnlyList<string>>(),
             new Dictionary<JsonObject, string?>(), new Dictionary<string, IReadOnlyList<string>>());
         return new PlanValueMapper(new PlanValueMapper.Context(
-            Schema, folder, "plan.yaml", new PlanLinks(_ => Guid.Empty, _ => null), references, new HashSet<JsonNode>(),
+            Schema, folder, "plan.yaml", new PlanLinks(_ => Guid.Empty, _ => null), references, referenceNodes ?? new HashSet<JsonNode>(),
             key => key switch
             {
                 "home" when homeId is not null => homeId,
@@ -79,7 +83,7 @@ public sealed class PlanValuesTests
                 _ => key,
             },
             homeId is null ? new Dictionary<string, string> { [AssetId] = "asset:dot" } : new Dictionary<string, string> { [homeId] = "home", [AssetId] = "asset:dot" },
-            Connection: null!, new HashSet<string>()));
+            Connection: null!, new HashSet<string>(), TypeOf: typeOf));
     }
 
     private static ManifestField Field(string key) => PlanRules.Current(Schema.Types[0].Fields, key)!;
@@ -217,6 +221,124 @@ public sealed class PlanValuesTests
         var written = Mapper(homeId: EntryId).MapField(JsonNode.Parse(stored), JsonNode.Parse(before), beforePresent: true, Field("links"), "/steps/0");
 
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(expected), written), written?.ToJsonString());
+    }
+
+    private static string? AuthorType(string id) => id == EntryId ? "author" : null;
+
+    [Fact]
+    public void Reference_rules_refuse_any_name_beside_a_key_and_export_keeps_unknown_ones()
+    {
+        var kept = new JsonObject { ["$key"] = "home", ["note"] = "x" };
+        Assert.True(ReferenceRules.Refuses(kept));
+        Assert.Null(ReferenceRules.Key(kept));
+        Assert.True(ReferenceRules.KeptBesideKey("note"));
+        Assert.False(ReferenceRules.KeptBesideKey("type"));
+        Assert.False(ReferenceRules.KeptBesideKey("$foo"));
+        Assert.True(ReferenceRules.Refuses(new JsonObject { ["$key"] = "home", ["type"] = "author" }));
+        Assert.True(ReferenceRules.Refuses(new JsonObject { ["$key"] = "home", ["$foo"] = 1 }));
+        Assert.True(ReferenceRules.Refuses(new JsonObject { ["id"] = EntryId, ["$foo"] = 1 }));
+        Assert.False(ReferenceRules.Refuses(new JsonObject { ["id"] = EntryId, ["note"] = "x" }));
+        Assert.True(ReferenceRules.Refuses(new JsonObject { ["id"] = EntryId, ["type"] = "wrong" }, "author"));
+        Assert.False(ReferenceRules.Refuses(new JsonObject { ["id"] = EntryId, ["type"] = "author" }, "author"));
+    }
+
+    [Theory]
+    [InlineData("""{ "$key": "home" }""", """{ "$key": "home" }""")]
+    [InlineData("""{ "$key": "home", "note": "x" }""", """{ "$key": "home", "note": "x" }""")]
+    [InlineData("""{ "$key": "home", "type": "author" }""", """{ "$key": "home" }""")]
+    [InlineData("""{ "$key": "home", "type": "wrong" }""", """{ "$key": "home" }""")]
+    [InlineData("""{ "$key": "home", "id": null }""", """{ "$key": "home" }""")]
+    [InlineData("""{ "$key": "home", "$foo": 1 }""", """{ "$key": "home" }""")]
+    [InlineData("""{ "id": "11111111-1111-1111-1111-111111111111" }""", """{ "id": "11111111-1111-1111-1111-111111111111" }""")]
+    [InlineData("""{ "id": "11111111-1111-1111-1111-111111111111", "type": "author" }""", """{ "id": "11111111-1111-1111-1111-111111111111", "type": "author" }""")]
+    [InlineData("""{ "id": "11111111-1111-1111-1111-111111111111", "type": "wrong" }""", """{ "$key": "home" }""")]
+    [InlineData("""{ "id": "11111111111111111111111111111111", "type": "wrong" }""", """{ "$key": "home" }""")]
+    [InlineData("""{ "id": "11111111-1111-1111-1111-111111111111", "$foo": 1 }""", """{ "$key": "home" }""")]
+    [InlineData("""{ "id": "11111111-1111-1111-1111-111111111111", "note": "x" }""", """{ "id": "11111111-1111-1111-1111-111111111111", "note": "x" }""")]
+    public void A_reference_plan_value_stays_only_where_apply_takes_it(string before, string expected)
+    {
+        var stored = JsonValue.Create(EntryId)!;
+        var written = Mapper(homeId: EntryId, referenceNodes: new HashSet<JsonNode> { stored }, typeOf: AuthorType)
+            .MapField(stored, JsonNode.Parse(before), beforePresent: true, Field("ref"), "/steps/0");
+
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(expected), written), written?.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("""[{ "$key": "home", "type": "wrong" }]""", """[{ "$key": "home" }]""")]
+    [InlineData("""[{ "$key": "home", "note": "x" }]""", """[{ "$key": "home", "note": "x" }]""")]
+    [InlineData("""[{ "$key": "home", "id": null }]""", """[{ "$key": "home" }]""")]
+    [InlineData("""[{ "id": "11111111-1111-1111-1111-111111111111", "type": "wrong" }]""", """[{ "$key": "home" }]""")]
+    [InlineData("""[{ "id": "11111111111111111111111111111111", "type": "wrong" }]""", """[{ "$key": "home" }]""")]
+    [InlineData("""[{ "id": "11111111-1111-1111-1111-111111111111", "type": "author" }]""", """[{ "id": "11111111-1111-1111-1111-111111111111", "type": "author" }]""")]
+    public void A_reference_in_a_list_plan_value_stays_only_where_apply_takes_it(string before, string expected)
+    {
+        var stored = JsonValue.Create(EntryId)!;
+        var mapper = Mapper(homeId: EntryId, referenceNodes: new HashSet<JsonNode> { stored }, typeOf: AuthorType);
+        var written = mapper.MapField(new JsonArray(stored), JsonNode.Parse(before), beforePresent: true, Field("refs"), "/steps/0");
+
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(expected), written), written?.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("""{ "kind": "internal", "ref": { "id": "11111111-1111-1111-1111-111111111111", "type": "author" } }""",
+        """{ "kind": "internal", "ref": { "id": "11111111-1111-1111-1111-111111111111", "type": "author" } }""")]
+    [InlineData("""{ "kind": "internal", "ref": { "id": "11111111-1111-1111-1111-111111111111", "type": "wrong" } }""",
+        """{ "kind": "internal", "ref": { "$key": "home" } }""")]
+    [InlineData("""{ "kind": "internal", "ref": { "id": "11111111111111111111111111111111", "type": "wrong" } }""",
+        """{ "kind": "internal", "ref": { "$key": "home" } }""")]
+    [InlineData("""{ "kind": "internal", "ref": { "$key": "home", "note": "x" } }""",
+        """{ "kind": "internal", "ref": { "$key": "home", "note": "x" } }""")]
+    [InlineData("""{ "kind": "internal", "ref": { "$key": "home", "type": "wrong" } }""",
+        """{ "kind": "internal", "ref": { "$key": "home" } }""")]
+    [InlineData("""{ "kind": "internal", "ref": { "$key": "home", "id": null } }""",
+        """{ "kind": "internal", "ref": { "$key": "home" } }""")]
+    public void A_links_reference_plan_value_stays_only_where_apply_takes_it(string before, string expected)
+    {
+        var stored = new JsonObject { ["kind"] = "internal", ["ref"] = EntryId };
+        var written = Mapper(homeId: EntryId, typeOf: AuthorType)
+            .MapField(stored, JsonNode.Parse(before), beforePresent: true, Field("link"), "/steps/0");
+
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(expected), written), written?.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("""{ "kind": "internal", "ref": { "id": "11111111-1111-1111-1111-111111111111", "type": "author" } }""", true)]
+    [InlineData("""{ "kind": "internal", "ref": { "id": "11111111-1111-1111-1111-111111111111", "type": "wrong" } }""", false)]
+    [InlineData("""{ "kind": "internal", "ref": { "id": "11111111111111111111111111111111", "type": "wrong" } }""", false)]
+    [InlineData("""{ "kind": "internal", "ref": { "$key": "home", "note": "x" } }""", true)]
+    [InlineData("""{ "kind": "internal", "ref": { "$key": "home", "type": "wrong" } }""", false)]
+    [InlineData("""{ "kind": "internal", "ref": { "$key": "home", "id": null } }""", false)]
+    public void A_rich_text_link_reference_stays_only_where_apply_takes_it(string planAttrs, bool stays)
+    {
+        var storedAttrs = new JsonObject { ["kind"] = "internal", ["ref"] = EntryId };
+        var expectedAttrs = stays
+            ? JsonNode.Parse(planAttrs)!.AsObject()
+            : new JsonObject { ["kind"] = "internal", ["ref"] = new JsonObject { ["$key"] = "home" } };
+        var written = Mapper(homeId: EntryId, typeOf: AuthorType)
+            .MapField(LinkDocument(storedAttrs), LinkDocument(JsonNode.Parse(planAttrs)!.AsObject()), beforePresent: true, RichTextField(), "/steps/0");
+
+        Assert.True(JsonNode.DeepEquals(LinkDocument(expectedAttrs), written), written?.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("""{ "$key": "home", "note": "x" }""", """{ "$key": "home", "note": "x" }""")]
+    [InlineData("""{ "$key": "home", "type": "wrong" }""", """{ "$key": "home" }""")]
+    [InlineData("""{ "id": "11111111-1111-1111-1111-111111111111", "type": "wrong" }""", """{ "$key": "home" }""")]
+    [InlineData("""{ "id": "11111111111111111111111111111111", "type": "wrong" }""", """{ "$key": "home" }""")]
+    [InlineData("""{ "id": "11111111-1111-1111-1111-111111111111", "$foo": 1 }""", """{ "$key": "home" }""")]
+    [InlineData("""{ "id": "11111111-1111-1111-1111-111111111111", "type": "author" }""",
+        """{ "id": "11111111-1111-1111-1111-111111111111", "type": "author" }""")]
+    public void A_reference_in_a_component_plan_value_stays_only_where_apply_takes_it(string planRef, string expectedRef)
+    {
+        var storedRef = JsonValue.Create(EntryId)!;
+        var stored = new JsonObject { ["type"] = "card", ["key"] = "a", ["fields"] = new JsonObject { ["ref"] = storedRef } };
+        var plan = new JsonObject { ["type"] = "card", ["key"] = "a", ["fields"] = new JsonObject { ["ref"] = JsonNode.Parse(planRef) } };
+        var written = Mapper(homeId: EntryId, referenceNodes: new HashSet<JsonNode> { storedRef }, typeOf: AuthorType)
+            .MapField(stored, plan, beforePresent: true, Field("component"), "/steps/0");
+        var expected = new JsonObject { ["type"] = "card", ["key"] = "a", ["fields"] = new JsonObject { ["ref"] = JsonNode.Parse(expectedRef) } };
+
+        Assert.True(JsonNode.DeepEquals(expected, written), written?.ToJsonString());
     }
 
     // Rich text takes no null in a link, though comparing ignores one elsewhere.

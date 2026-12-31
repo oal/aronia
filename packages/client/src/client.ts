@@ -788,6 +788,13 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
    * reads (menus, singletons, listings) go to its site. It keeps the token, visitor, stega and tag collector.
    */
   forSite<K extends SiteOf<S>>(site: K): AroniaClient<S, SiteLocaleOf<S, K>>;
+  /**
+   * Forgets the GETs this client has in flight and makes its kept `site()`/`sites()` answers stale, so callers after
+   * this start new reads instead of joining old ones. The last good site answer stays as the fallback for a refresh that
+   * fails or runs out of time. Callers already waiting still get their answers. Call it with a purge of the page cache
+   * (the framework adapters do, in their revalidate endpoint).
+   */
+  forgetReads(): void;
 }
 
 /**
@@ -805,7 +812,9 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
 export function createClient<S extends SchemaShape, const TSite extends SiteOf<S> = SiteOf<S>>(
   options: ClientOptions<S, TSite>,
 ): AroniaClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>> {
-  return makeClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false, hints: false, visitor: visitorScope(options.visitor), deadline: null }, new Map());
+  const reads = createReads();
+  registerReads(reads.forget);
+  return makeClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>>(normalize(options), reads, { collector: null, token: options.token ?? null, stega: false, hints: false, visitor: visitorScope(options.visitor), deadline: null });
 }
 
 /**
@@ -851,10 +860,99 @@ interface KeptSite {
   good: { value: unknown; at: number; read: number } | null;
   /** Stops new callers joining the in-flight read this kept answer came from, once a caller gives up on it. */
   leave?: () => void;
+  /** The number of the read this entry was made for. */
+  read: number;
 }
 
 /** Numbers the reads of kept answers in the order they start, so a late answer never replaces a newer one. */
 let siteReads = 0;
+
+/** What the registry calls on a client from any copy of this package. */
+interface Forgettable {
+  forget(): void;
+}
+
+/** A root client's maps of reads in flight and kept site answers, shared by every client made from it. */
+interface ClientReads {
+  inFlight: Map<string, Promise<Fetched>>;
+  sitesKept: Map<string, KeptSite>;
+  /**
+   * The last read of a kept answer that had started at the latest `forgetReads`: it and those before it never count as
+   * fresh. Kept here rather than on the entries, since a read goes on after its entry has left `sitesKept`.
+   */
+  forgottenAt: number;
+  /** Held here so the registered object stays alive as long as the client does. */
+  readonly forget: Forgettable;
+}
+
+interface ReadsRegistry {
+  clients: Set<WeakRef<Forgettable>>;
+  collected: FinalizationRegistry<WeakRef<Forgettable>>;
+}
+
+/** The registry is on globalThis so two copies of this package in one process forget the same clients. */
+const READS_KEY = Symbol.for("@aronia-cms/client/reads");
+
+function readsRegistry(): ReadsRegistry | null {
+  const scope = globalThis as unknown as Record<symbol, unknown>;
+  let registry = scope[READS_KEY] as ReadsRegistry | undefined;
+  if (registry !== undefined) return registry;
+  if (typeof WeakRef !== "function" || typeof FinalizationRegistry !== "function") return null;
+  const clients = new Set<WeakRef<Forgettable>>();
+  registry = {
+    clients,
+    collected: new FinalizationRegistry<WeakRef<Forgettable>>((ref) => {
+      clients.delete(ref);
+    }),
+  };
+  scope[READS_KEY] = registry;
+  return registry;
+}
+
+/** Makes a client's reads under way stale without losing its last good site answers. */
+function forgetClient(reads: ClientReads): void {
+  reads.inFlight.clear();
+  reads.forgottenAt = siteReads;
+  for (const kept of reads.sitesKept.values()) kept.expires = -1;
+}
+
+function createReads(): ClientReads {
+  const reads: ClientReads = { inFlight: new Map(), sitesKept: new Map(), forgottenAt: 0, forget: { forget: () => forgetClient(reads) } };
+  return reads;
+}
+
+function registerReads(forget: Forgettable): void {
+  if (typeof WeakRef !== "function" || typeof FinalizationRegistry !== "function") return;
+  const registry = readsRegistry();
+  if (registry === null) return;
+  const ref = new WeakRef(forget);
+  registry.clients.add(ref);
+  registry.collected.register(forget, ref);
+}
+
+/**
+ * Forgets every GET in flight and makes every kept `site()`/`sites()` answer stale for every client made by
+ * `createClient`, including clients made separately or with `withTags`, `withVisitor`, `forSite` and the rest. Callers
+ * already waiting still get their answers; callers after this start new reads. The last good site answers stay as the
+ * fallback for a refresh that fails or runs out of time. Call it before purging the page cache on a publish. A runtime
+ * without `WeakRef` or `FinalizationRegistry` registers no clients, so each client's own `forgetReads()` is the way there.
+ */
+export function forgetReads(): void {
+  const registry = readsRegistry();
+  if (registry === null) return;
+  for (const ref of registry.clients) {
+    const forgettable = ref.deref();
+    if (forgettable === undefined) {
+      registry.clients.delete(ref);
+      continue;
+    }
+    try {
+      forgettable.forget();
+    } catch {
+      // A throwing client (for example another copy of this package) must not stop the rest or the page purge.
+    }
+  }
+}
 
 /** Whether a failed read may pass: the host unreachable or timing out (status 0), a 5xx or a 429. */
 function passing(error: unknown): boolean {
@@ -955,10 +1053,10 @@ const staleReported = new WeakMap<TrustedDocuments, Set<string>>();
 
 function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>(
   config: Config,
-  inFlight: Map<string, Promise<Fetched>>,
+  reads: ClientReads,
   scope: Scope,
-  sitesKept: Map<string, KeptSite>,
 ): AroniaClient<S, TLocale> {
+  const { inFlight, sitesKept } = reads;
   const visitorOf = (options: RequestOptions | undefined): string | null => {
     if (options?.visitor !== undefined) return visitorHeader(options.visitor);
     if (scope.visitor !== null && typeof scope.visitor === "object") throw scope.visitor.error;
@@ -1086,13 +1184,14 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
 
   /**
    * What a caller does when its deadline runs out while it waits for a kept site or sites answer. With a good answer
-   * within its day, that answer is returned and stands for a minute (then the host is asked again); the in-flight
-   * refresh is no longer joined by new callers, but a late answer still fills the entry unless a newer read has answered. With
-   * no good answer, the entry is dropped and new callers start a fresh read.
+   * within its day, that answer is returned and, unless the entry was forgotten by a purge, made fresh for a minute
+   * (then the host is asked again); the in-flight refresh is no longer joined by new callers, but a late answer still
+   * fills the entry unless a newer read has answered. With no good answer, the entry is dropped and new callers start a
+   * fresh read.
    */
   const giveUpOn = <V>(key: string, entry: KeptSite): (() => { value: V } | null) => () => {
     const good = goodOf<V>(entry);
-    if (sitesKept.get(key) === entry) {
+    if (sitesKept.get(key) === entry && entry.read > reads.forgottenAt) {
       if (good !== null) {
         entry.expires = Date.now() + SITE_CACHE_MS;
         entry.value = Promise.resolve(good.value);
@@ -1142,6 +1241,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       const token = options?.token ?? scope.token ?? "";
       const now = Date.now();
       const late = () => deadlineError("GET", url);
+      let listedGood: { value: T; at: number; read: number } | null = null;
       if (query.kind === "site") {
         // A kept sites() answer already holds this site: answer from it rather than asking for the same item again.
         // While the list refreshes, wait for that answer; a failed refresh falls through to the site endpoint.
@@ -1157,6 +1257,11 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
           }
           const site = listed?.items.find((item) => item.id === query.args.site);
           if (site !== undefined) return site as T;
+        } else {
+          // An expired list is still the site's last good answer while it is within the stale limit.
+          const goodList = goodOf<SiteList>(keptSites);
+          const site = goodList?.value.items.find((item) => item.id === query.args.site);
+          if (goodList !== null && site !== undefined) listedGood = { value: site as T, at: goodList.at, read: goodList.read };
         }
       }
       const key = `${url}\n${token}`;
@@ -1165,22 +1270,34 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
         touchSite(key, kept);
         return await beforeDeadline(kept.value as Promise<T>, deadline, late, giveUpOn<T>(key, kept));
       }
-      const good = goodOf<T>(kept);
+      const ownGood = goodOf<T>(kept);
+      const good = ownGood === null ? listedGood : listedGood === null || ownGood.read >= listedGood.read ? ownGood : listedGood;
       if (deadline !== null && Date.now() >= deadline) {
         // The wait for the list took the whole limit: the site's own last good answer still stands.
         if (good !== null) return good.value;
         throw late();
       }
       const read = ++siteReads;
-      const entry: KeptSite = { expires: now + SITE_CACHE_MS, value: Promise.resolve(), good };
+      const entry: KeptSite = { expires: now + SITE_CACHE_MS, value: Promise.resolve(), good, read };
       // The answer is kept for every visitor: its own request is not limited by this caller's deadline.
       const sharedDeadline = config.deadlineMs === null ? null : Date.now() + config.deadlineMs;
       const value = send_(query, options, sharedDeadline, url, (leave) => {
         entry.leave = leave;
       }).then(
         (answer) => {
+          const kept = sitesKept.get(key);
+          const current = kept ?? entry;
+          if (read <= reads.forgottenAt) {
+            // A read from before a purge answers its own callers and stays an expired fallback: it never counts as
+            // fresh, and never replaces a newer good answer.
+            if (current.good === null || current.good.read <= read) current.good = { value: answer, at: Date.now(), read };
+            if (kept === undefined) {
+              entry.expires = -1;
+              keepSite(key, entry);
+            }
+            return answer;
+          }
           // A late answer fills the entry unless a newer read has answered: one that is still waiting is no answer.
-          const current = sitesKept.get(key) ?? entry;
           if (current.good === null || current.good.read <= read) {
             current.good = { value: answer, at: Date.now(), read };
             current.expires = Date.now() + SITE_CACHE_MS;
@@ -1193,7 +1310,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
           // A blip: the last answer stands (the entry stays, so the host is asked again a minute later, not per request).
           const last = goodOf<T>(entry);
           if (last !== null && passing(error)) return last.value;
-          if (sitesKept.get(key) === entry) sitesKept.delete(key);
+          if (read > reads.forgottenAt && sitesKept.get(key) === entry) sitesKept.delete(key);
           throw error;
         },
       );
@@ -1464,19 +1581,19 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
     graphql,
     pages,
     withTags(collector) {
-      return makeClient<S, TLocale>(config, inFlight, { ...scope, collector }, sitesKept);
+      return makeClient<S, TLocale>(config, reads, { ...scope, collector });
     },
     withToken(token) {
-      return makeClient<S, TLocale>(config, inFlight, { ...scope, token: token ?? null }, sitesKept);
+      return makeClient<S, TLocale>(config, reads, { ...scope, token: token ?? null });
     },
     withStega(on) {
-      return makeClient<S, TLocale>(config, inFlight, { ...scope, stega: on }, sitesKept);
+      return makeClient<S, TLocale>(config, reads, { ...scope, stega: on });
     },
     withHints(on) {
-      return makeClient<S, TLocale>(config, inFlight, { ...scope, hints: on }, sitesKept);
+      return makeClient<S, TLocale>(config, reads, { ...scope, hints: on });
     },
     withVisitor(visitor) {
-      return makeClient<S, TLocale>(config, inFlight, { ...scope, visitor: visitorScope(visitor) }, sitesKept);
+      return makeClient<S, TLocale>(config, reads, { ...scope, visitor: visitorScope(visitor) });
     },
     withDeadline(deadline) {
       if (deadline !== null && !Number.isFinite(deadline)) {
@@ -1484,7 +1601,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       }
       // 0 means no limit, as every deadlineMs option does; a far-off deadline is capped for the timer.
       const capped = deadline === null || deadline === 0 ? null : Math.min(deadline, Date.now() + MAX_TIMER_MS);
-      return makeClient<S, TLocale>(config, inFlight, { ...scope, deadline: capped }, sitesKept);
+      return makeClient<S, TLocale>(config, reads, { ...scope, deadline: capped });
     },
     siteId: config.site as SiteOf<S> | null,
     baseUrl: config.baseUrl,
@@ -1495,7 +1612,10 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
         throw new TypeError(`No site '${site}' in the schema: its sites are ${Object.keys(config.schema.sites).join(", ")}.`);
       }
       if (site === config.site) return client as unknown as AroniaClient<S, SiteLocaleOf<S, K>>;
-      return makeClient<S, SiteLocaleOf<S, K>>({ ...config, site }, inFlight, scope, sitesKept);
+      return makeClient<S, SiteLocaleOf<S, K>>({ ...config, site }, reads, scope);
+    },
+    forgetReads() {
+      reads.forget.forget();
     },
   };
   return client;

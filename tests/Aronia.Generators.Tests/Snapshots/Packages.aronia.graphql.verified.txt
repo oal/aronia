@@ -155,6 +155,7 @@ input StringFilter {
   lte: String
   exists: Boolean
   startsWith: String
+  containsText: String
   match: String
 }
 
