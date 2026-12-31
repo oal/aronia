@@ -31,12 +31,13 @@ public sealed class ReferencedBatchTests
         var one = await StatementsAsync([ids[0]]);
         var many = await StatementsAsync(ids);
         Assert.Equal(one, many);
-        Assert.True(many <= 8, $"Reading referenced entries ran {many} statements for {ids.Count} entries");
+        // One read, in its transaction.
+        Assert.Equal(3, many);
 
         // With the read locale's URL asked for, still a fixed cost.
         var oneUrls = await StatementsAsync([ids[0]], new ReadLocaleUrls("nb", ["nb", "en"], null));
         var manyUrls = await StatementsAsync(ids, new ReadLocaleUrls("nb", ["nb", "en"], null));
-        Assert.Equal(oneUrls, manyUrls);
+        Assert.Equal((3, 3), (oneUrls, manyUrls));
 
         // A mix of whole and stub rows in one read.
         var mixed = await host.Storage.Query.GetReferencedAsync(ReadSource.Published, "main", ["en"], ids.Take(2).ToList(), [ids[0]], null, Ct);
@@ -90,5 +91,92 @@ public sealed class ReferencedBatchTests
             Assert.Equal("nb", row.UrlLocale);
             Assert.NotNull(row.Url);
         });
+    }
+
+    [Fact]
+    public async Task Only_a_seen_document_gives_its_fallback_url()
+    {
+        await using var host = await SqliteHost.StartAsync(fallback: true);
+        Guid[] ids = [await host.PageAsync("open"), await host.PageAsync("members")];
+        await using (var session = (SqliteSession)await host.Storage.BeginAsync(Ct))
+        {
+            await session.BecomeWriterAsync(Ct);
+            session.Db.Execute("UPDATE published_documents SET visibility = 'members' WHERE entry_id = $1", Sql.Uuid(ids[1]));
+            await session.CommitAsync(Ct);
+        }
+        var urls = new ReadLocaleUrls("nb", ["nb", "en"], ["public"]);
+        var rows = await host.Storage.Query.GetReferencedAsync(ReadSource.Published, "main", ["nb", "en"], ids, null, urls, Ct);
+        Assert.Equal([(true, "nb"), (false, "en")], rows.Select(r => (r.UrlInReadLocale, r.UrlLocale)));
+        Assert.All(rows, r => Assert.NotNull(r.Url));
+
+        // The locale's own URLs, in the order asked for and as often; none for what the reader doesn't see or isn't there.
+        var found = await host.Storage.Query.GetUrlsInLocaleAsync(ReadSource.Published, "main", [ids[1], ids[0], Guid.NewGuid(), ids[0]], urls, Ct);
+        Assert.Equal([ids[0], ids[0]], found.Select(u => u.EntryId));
+        Assert.Equal(rows[0].Url, found[0].Path);
+        found = await host.Storage.Query.GetUrlsInLocaleAsync(ReadSource.Published, "main", ids, new ReadLocaleUrls("en", ["en"], null), Ct);
+        Assert.Equal(["/open", "/members"], found.Select(u => u.Path));
+    }
+
+    [Fact]
+    public async Task A_trail_and_urls_in_a_locale_take_as_many_statements_however_many_there_are()
+    {
+        await using var host = await SqliteHost.StartAsync(fallback: true);
+        var sqlite = (SqliteStorage)host.Storage;
+        var pages = new List<Guid> { host.Home };
+        for (var i = 1; i <= 5; i++)
+        {
+            pages.Add(await host.PageAsync($"level-{i}", pages[^1]));
+        }
+        async Task<(long Statements, IReadOnlyList<BreadcrumbRow> Trail)> TrailAsync(Guid page, bool self, bool hostUrls)
+        {
+            var before = sqlite.StatementCount;
+            var trail = await host.Storage.Query.GetBreadcrumbsAsync(ReadSource.Published, "main", ["nb", "en"], page, self, hostUrls, Ct);
+            return (sqlite.StatementCount - before, trail);
+        }
+        foreach (var hostUrls in new[] { false, true })
+        {
+            for (var depth = 0; depth < pages.Count; depth++)
+            {
+                var (statements, trail) = await TrailAsync(pages[depth], false, hostUrls);
+                Assert.Equal(3, statements);
+                Assert.Equal(pages.Take(depth), trail.Select(b => b.EntryId));
+                (statements, trail) = await TrailAsync(pages[depth], true, hostUrls);
+                Assert.Equal(3, statements);
+                Assert.Equal(pages.Take(depth + 1), trail.Select(b => b.EntryId));
+                Assert.All(trail, b => Assert.Equal((hostUrls ? "nb" : "en", true), (b.UrlLocale, b.Url is not null)));
+            }
+        }
+
+        // What a stack that changes nothing says, read a page at a time.
+        var stack = new StackSource([StackSource.SharedLayer]);
+        foreach (var hostUrls in new[] { false, true })
+        {
+            Assert.Equal((await TrailAsync(pages[^1], true, hostUrls)).Trail, await host.Storage.Query.GetBreadcrumbsAsync(stack, "main", ["nb", "en"], pages[^1], true, hostUrls, Ct));
+        }
+
+        var urls = new ReadLocaleUrls("nb", ["nb", "en"], null);
+        var started = sqlite.StatementCount;
+        var found = await host.Storage.Query.GetUrlsInLocaleAsync(ReadSource.Published, "main", pages, urls, Ct);
+        Assert.Equal((3, pages.Count), (sqlite.StatementCount - started, found.Count));
+        Assert.Equal(await host.Storage.Query.GetUrlsInLocaleAsync(stack, "main", pages, urls, Ct), found);
+    }
+
+    /// <summary>The published read's one statement and the stack's several find the same.</summary>
+    [Fact]
+    public async Task A_stack_that_changes_nothing_reads_the_published_entries()
+    {
+        await using var host = await SqliteHost.StartAsync(fallback: true);
+        Guid[] ids = [host.Home, await host.PageAsync("one"), Guid.NewGuid(), await host.PageAsync("two")];
+        var stack = new StackSource([StackSource.SharedLayer]);
+        foreach (var urls in new[] { null, new ReadLocaleUrls("nb", ["nb", "en"], ["public"]) })
+        {
+            foreach (var whole in new IReadOnlyCollection<Guid>?[] { null, [], [ids[1]] })
+            {
+                var published = await host.Storage.Query.GetReferencedAsync(ReadSource.Published, "main", ["nb", "en"], ids, whole, urls, Ct);
+                var stacked = await host.Storage.Query.GetReferencedAsync(stack, "main", ["nb", "en"], ids, whole, urls, Ct);
+                Assert.Equal(3, published.Count);
+                Assert.Equal(stacked.Select(r => r with { PublishUntilTimes = [] }), published.Select(r => r with { PublishUntilTimes = [] }));
+            }
+        }
     }
 }

@@ -350,40 +350,70 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
 
     public ValueTask<IReadOnlyList<BreadcrumbRow>> GetBreadcrumbsAsync(ReadSource source, string siteId, IReadOnlyList<string> locales, Guid entryId, bool includeSelf,
         bool hostUrls, CancellationToken ct) =>
-        ReadAsync<IReadOnlyList<BreadcrumbRow>>(source, db =>
-        {
-            Guid? Parent(Guid id) => source is StackSource && PreviewStack.DocumentParent(db, siteId, id) is (true, var drafted) ? drafted
-                : db.List("SELECT parent_id FROM placements WHERE entry_id = $1", r => r.GetUuid(0), Sql.Uuid(id)).FirstOrDefault();
-            var trail = new List<BreadcrumbRow>();
-            // A stack's layers can make a cycle of moves, each accepted on its own: every page once.
-            var seen = new HashSet<Guid> { entryId };
-            var depth = 0;
-            for (var id = includeSelf ? entryId : Parent(entryId); id is { } page && depth <= 64 && (depth == 0 || !seen.Contains(page)); id = Parent(page), depth++)
+        ReadAsync(source, db => source is StackSource ? StackBreadcrumbs(db, source, siteId, locales, entryId, includeSelf, hostUrls)
+            : PublishedBreadcrumbs(db, siteId, locales, entryId, includeSelf, hostUrls), ct);
+
+    /// <summary>How far up a trail goes.</summary>
+    private const int MaxAncestors = 64;
+
+    private static IReadOnlyList<BreadcrumbRow> PublishedBreadcrumbs(SqliteDb db, string siteId, IReadOnlyList<string> locales, Guid entryId, bool includeSelf, bool hostUrls) =>
+        db.List(
+            $"""
+            WITH RECURSIVE up(id, depth) AS (
+                SELECT {(includeSelf ? "$1, 0" : "p.parent_id, 0 FROM placements p WHERE p.entry_id = $1")}
+                UNION ALL
+                SELECT p.parent_id, up.depth + 1 FROM up CROSS JOIN placements p ON p.entry_id = up.id WHERE up.depth < {MaxAncestors}
+            )
+            SELECT up.id, d.type, d.head -> 'sys' ->> 'title', d.visibility, d.locale, {RouteSql.FullPath}, {(hostUrls ? PublishedJoins.FallbackPath : "NULL")}
+            FROM up
+            {PublishedJoins.Document("up.id", "$3", "pd.site_id = $2")}
+            {PublishedJoins.Canonical}
+            {(hostUrls ? PublishedJoins.Fallback("$4") : "")}
+            WHERE d.locale IS NOT NULL ORDER BY up.depth DESC
+            """,
+            r =>
             {
-                seen.Add(page);
-                var rows = db.List(
-                    $"""
-                    SELECT d.type, d.head -> 'sys' ->> 'title', d.visibility, d.locale FROM {PreviewStack.Documents(source)} d JOIN json_each($3) chain ON chain.value = d.locale
-                    WHERE d.entry_id = $1 AND d.site_id = $2 ORDER BY chain.key LIMIT 1
-                    """, r => (Type: r.GetString(0), Title: r.GetText(1), Visibility: r.GetString(2), Locale: r.GetString(3)),
-                    Sql.Uuid(page), Sql.Text(siteId), Sql.TextArray(locales));
-                if (rows.Count > 0)
+                var (own, fallback) = (r.GetText(5), r.GetText(6));
+                return new BreadcrumbRow(r.GetGuid(0), r.GetString(1), r.GetText(2), fallback ?? own)
                 {
-                    var docLocale = rows[0].Locale;
-                    var own = RouteSql.Of(db, source, page, siteId, docLocale).FirstOrDefault();
-                    var url = own?.Path;
-                    var urlLocale = own is null ? null : docLocale;
-                    if (hostUrls && docLocale != locales[0] && RouteSql.Serving(db, source, page, siteId, locales[0], docLocale) is { } fallback)
-                    {
-                        url = fallback.Path;
-                        urlLocale = locales[0];
-                    }
-                    trail.Add(new BreadcrumbRow(page, rows[0].Type, rows[0].Title, url) { Visibility = rows[0].Visibility, UrlLocale = urlLocale });
+                    Visibility = r.GetString(3), UrlLocale = fallback is not null ? locales[0] : own is null ? null : r.GetString(4),
+                };
+            }, [Sql.Uuid(entryId), Sql.Text(siteId), Sql.TextArray(locales), .. hostUrls ? (SqliteParameter[])[Sql.Text(locales[0])] : []]);
+
+    private static List<BreadcrumbRow> StackBreadcrumbs(SqliteDb db, ReadSource source, string siteId, IReadOnlyList<string> locales, Guid entryId, bool includeSelf, bool hostUrls)
+    {
+        Guid? Parent(Guid id) => PreviewStack.DocumentParent(db, siteId, id) is (true, var drafted) ? drafted
+            : db.List("SELECT parent_id FROM placements WHERE entry_id = $1", r => r.GetUuid(0), Sql.Uuid(id)).FirstOrDefault();
+        var trail = new List<BreadcrumbRow>();
+        // A stack's layers can make a cycle of moves, each accepted on its own: every page once.
+        var seen = new HashSet<Guid> { entryId };
+        var depth = 0;
+        for (var id = includeSelf ? entryId : Parent(entryId); id is { } page && depth <= MaxAncestors && (depth == 0 || !seen.Contains(page)); id = Parent(page), depth++)
+        {
+            seen.Add(page);
+            var rows = db.List(
+                $"""
+                SELECT d.type, d.head -> 'sys' ->> 'title', d.visibility, d.locale FROM {PreviewStack.Documents(source)} d JOIN json_each($3) chain ON chain.value = d.locale
+                WHERE d.entry_id = $1 AND d.site_id = $2 ORDER BY chain.key LIMIT 1
+                """, r => (Type: r.GetString(0), Title: r.GetText(1), Visibility: r.GetString(2), Locale: r.GetString(3)),
+                Sql.Uuid(page), Sql.Text(siteId), Sql.TextArray(locales));
+            if (rows.Count > 0)
+            {
+                var docLocale = rows[0].Locale;
+                var own = RouteSql.Of(db, source, page, siteId, docLocale).FirstOrDefault();
+                var url = own?.Path;
+                var urlLocale = own is null ? null : docLocale;
+                if (hostUrls && docLocale != locales[0] && RouteSql.Serving(db, source, page, siteId, locales[0], docLocale) is { } fallback)
+                {
+                    url = fallback.Path;
+                    urlLocale = locales[0];
                 }
+                trail.Add(new BreadcrumbRow(page, rows[0].Type, rows[0].Title, url) { Visibility = rows[0].Visibility, UrlLocale = urlLocale });
             }
-            trail.Reverse();
-            return trail;
-        }, ct);
+        }
+        trail.Reverse();
+        return trail;
+    }
 
     public ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(ReadSource source, string siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
         IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, CancellationToken ct, DocumentFieldCut? fields = null) =>
@@ -391,7 +421,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
 
     public ValueTask<IReadOnlyList<LocaleUrlRow>> GetUrlsInLocaleAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, ReadLocaleUrls urls, CancellationToken ct) =>
         ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<LocaleUrlRow>>([])
-            : ReadAsync<IReadOnlyList<LocaleUrlRow>>(source, db => [.. ids.Select(id => Referenced.InLocale(db, source, id, siteId, urls)).OfType<LocaleUrlRow>()], ct);
+            : ReadAsync(source, db => Referenced.InLocale(db, source, ids, siteId, urls), ct);
 
     public ValueTask<IReadOnlyList<DocumentHit>> GetDocumentsInLocalesAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, IReadOnlyList<string> locales,
         CancellationToken ct, DocumentFieldCut? fields = null) =>
