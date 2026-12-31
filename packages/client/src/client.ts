@@ -77,6 +77,7 @@ export interface QueryArgs {
     where?: WhereInput;
     sort?: readonly string[];
     limit?: number;
+    offset?: number;
     cursor?: string;
     select?: string;
     count?: "exact";
@@ -157,12 +158,13 @@ export function buildRequest(query: Query<unknown>): { path: string; params: Rec
       return { path: "/resolve", params };
     }
     case "entries": {
-      const { site, type, locale, where, sort, limit, cursor, select, count } = query.args;
+      const { site, type, locale, where, sort, limit, offset, cursor, select, count } = query.args;
       set(params, "site", site);
       set(params, "type", type);
       set(params, "locale", locale);
       if (sort !== undefined && sort.length > 0) params["sort"] = sort.join(",");
       set(params, "limit", limit);
+      set(params, "offset", offset);
       set(params, "cursor", cursor);
       set(params, "select", select);
       set(params, "count", count);
@@ -457,6 +459,8 @@ export interface EntriesOptions<S extends SchemaShape, K, X, TLocale extends str
   sort?: readonly SortKey<S, K>[];
   /** Page size, 1 to 500 (default 50). */
   limit?: number;
+  /** Entries to skip before the page, 0 to 10 000 (default 0); not with `cursor`. */
+  offset?: number;
   /** The `next` of the previous page. */
   cursor?: string;
   select?: X;
@@ -1526,7 +1530,9 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       const page = await run<T>(current, options);
       yield page;
       if (page.next === null) return;
-      current = { ...current, args: { ...current.args, cursor: page.next } } as Query<T, PagedKind>;
+      const args: Record<string, unknown> = { ...current.args, cursor: page.next };
+      delete args.offset;
+      current = { ...current, args } as Query<T, PagedKind>;
     }
   }
 

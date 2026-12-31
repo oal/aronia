@@ -149,6 +149,16 @@ public sealed class PreviewTests
         var preview = Ids((await host.Query.GetJson("entries?site=main&type=landingPage&sort=readingMinutes&where[readingMinutes][gte]=1&count=exact", With(token)))
             .Expect(HttpStatusCode.OK).Json);
         Assert.Equal([pages[2], fresh, pages[0]], preview);
+        var offsetPage = (await host.Query.GetJson("entries?site=main&type=landingPage&sort=readingMinutes&where[readingMinutes][gte]=1&limit=1&offset=1&count=exact", With(token)))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([fresh], Ids(offsetPage));
+        Assert.Equal(3L, (long?)offsetPage["total"]);
+        Assert.NotNull(offsetPage["next"]);
+        var pastEnd = (await host.Query.GetJson("entries?site=main&type=landingPage&sort=readingMinutes&where[readingMinutes][gte]=1&limit=2&offset=3&count=exact", With(token)))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(Ids(pastEnd));
+        Assert.Equal(3L, (long?)pastEnd["total"]);
+        Assert.Null(pastEnd["next"]);
         var paged = new List<string>();
         string? cursor = null;
         do

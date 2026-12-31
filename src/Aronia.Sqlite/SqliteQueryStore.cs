@@ -490,7 +490,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                 return MapHit(r) with { SortValues = values };
             }
             // The two shapes of a page (DocumentQuery.RangeTypes): merged from index ranges, or one statement over all matches.
-            if (query.RangeTypes is { } types)
+            if (query.RangeTypes is { } types && QuerySql.Merges(query))
             {
                 var merged = QuerySql.ReadRanges(db, query, types, Map);
                 if (!query.Count)

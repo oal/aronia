@@ -76,6 +76,29 @@ public sealed class CostBudgetTests
     }
 
     [Fact]
+    public async Task An_offset_costs_a_tenth_of_what_it_skips_from_every_syntax()
+    {
+        await using var host = await SampleContent.StartAsync(new Dictionary<string, string?> { ["Aronia:Query:CostBudget"] = "1000" });
+        // A page of 500 costs 500; skipping 6 000 costs 600 more, and skipping 5 000 fits exactly.
+        (await host.Query.GetJson("entries?site=main&type=article&limit=500&offset=5000&select=heading")).Expect(HttpStatusCode.OK);
+        Refused(await host.Query.GetJson("entries?site=main&type=article&limit=500&offset=6000&select=heading"), "1100");
+        Refused(await host.Query.PostJson("batch", new JsonObject
+        {
+            ["a"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "article", ["limit"] = 500, ["offset"] = 6000, ["select"] = "heading" } },
+        }), "1100");
+        var graphql = (await host.Query.PostJson("graphql", new JsonObject
+        {
+            ["query"] = "{ articles(site: \"main\", first: 500, offset: 6000) { nodes { heading } } }",
+        })).Json;
+        Assert.Equal("tooComplex", (string?)graphql["errors"]![0]!["extensions"]!["reason"]);
+        Assert.Contains("would cost 1100,", (string?)graphql["errors"]![0]!["message"], StringComparison.Ordinal);
+        (await host.Query.PostJson("graphql", new JsonObject
+        {
+            ["query"] = "{ articles(site: \"main\", first: 500, offset: 5000) { nodes { heading } } }",
+        })).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task Lists_in_one_document_count_as_one_and_what_the_engine_refuses_costs_nothing_more()
     {
         await using var host = await Hosts.StartAsync();

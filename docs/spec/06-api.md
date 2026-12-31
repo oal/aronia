@@ -465,7 +465,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 
 ### Paging, selection, filtering
 
-- **Cursor paging** with keyset cursors (opaque, sealed). `limit` defaults to 50, with a maximum of 500.
+- **Paging** uses keyset cursors (opaque, sealed), or `offset` for numbered pages: how many entries to skip, with `limit`. Cursors suit "load more" and exports; `offset` with a total (`count=exact`, `totalCount`, `WithTotal`) suits "page 3 of 24". `offset` and `cursor` together are `usage`/`badInput`. Both order by the id last, so pages of an unchanged listing never overlap or leave a gap; entries can move between pages when content changes. `limit` defaults to 50, max 500.
 - **Selection** (`select`): a compact projection syntax that is the same in both APIs:
 
   ```
@@ -1408,7 +1408,7 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
 | `GET /sites` and `GET /sites/{site}` | The served sites ([below](#sites)): locales, URL strategy, the **origin** (per locale too) and whether search engines may index each, from the environment's configuration |
 | `GET /sites/{site}/resolve?path=/en/news/hello[&locale=]` (or `GET /resolve?url=https://…` to pick the site by host) | **The catch-all route.** Returns `{ kind: "entry", entry, route, breadcrumbs }`, `{ kind: "redirect", location, status }` or `{ kind: "gone", locale }` for a path gone for good (410); a missing route is a 404 problem. `locale` names the locale the path is in: required on a site with a host per locale (`usage`/`missingLocale` without it, since every locale's root is `/`), elsewhere the locale looked in (the path's prefix says it otherwise). A redirect to a path carries `locale` (the locale the path is in), and a page served from its fallback's content `route.canonical` with `route.canonicalLocale`, so a front end puts each on its locale's origin. `breadcrumbs` lists the ancestors' stubs (title and URL) from the tree, or from the anchor for anchored routes. `kind` is an explicit, typed discriminant, so frameworks branch on it. Redirects are returned, not followed, because the front end owns the HTTP response. |
 | `GET /entries/{id}?site=&locale=&select=` | One entry |
-| `GET /entries?site=&type=&locale=&where=&sort=&limit=&cursor=&select=&count=` | Listings |
+| `GET /entries?site=&type=&locale=&where=&sort=&limit=&offset=&cursor=&select=&count=` | Listings |
 | `GET /entries/counts?site=&type=&by=&locale=&where=&limit=` | How many entries have each value of one field ([below](#counts)) |
 | `GET /sites/{site}/tree?root=&depth=&limit=&cursor=&select=` | Navigation trees, a page of a depth-first walk at a time |
 | `GET /sites/{site}/singletons/{type}?locale=&select=` | Settings, header, footer |
@@ -1546,34 +1546,31 @@ SQLite has no round trips and makes them in order.
 
 ### As built (M4-A): the query engine and the REST endpoints
 
-Every Query API read goes through the **query engine** (`Aronia.Query.QueryEngine`, in the domain core, with no HTTP in
-it): a request is checked against the manifest, turned into a plan (`DocumentQuery`: source, site, locale chain, types,
-`where` predicates, `sort` keys, keyset position, visibility, limit) that storage compiles to explicit SQL, and the
-documents found are shaped (upgraded to the current manifest, field fallback, `select`, reference expansion, URLs from
-the routes) with their cache tags. Plans don't depend on the source: published reads use `published_documents`, and a
-preview stack supplies its own relation to the same SQL. The REST endpoints are declared once (route,
-parameters, engine call), and the routes and the OpenAPI document are generated from that list.
+Every Query API read goes through the **query engine** (`Aronia.Query.QueryEngine`, in the domain core): requests are
+checked against the manifest, turned into a `DocumentQuery` plan (source, site, locale chain, types, `where`, `sort`,
+keyset position, offset, visibility, limit) that storage compiles to SQL, and the documents are shaped (upgraded,
+field fallback, `select`, reference expansion, URLs from the routes) with their cache tags. Plans don't depend on
+the source: published reads use `published_documents`, and a preview stack supplies its own relation to the same SQL.
+The REST endpoints are declared once (route, parameters, engine call), and routes and OpenAPI are generated from that list.
 
 | Endpoint | Returns |
 |---|---|
 | `GET /sites/{site}/resolve?path=&select=` | As above, with `select` applied to `entry` |
-| `GET /entries?site=&type=&locale=&where[…]=&sort=&limit=&cursor=&select=&count=exact` | `{ items, next, total? }`; `type` takes one type or several, comma-separated |
+| `GET /entries?site=&type=&locale=&where[…]=&sort=&limit=&offset=&cursor=&select=&count=exact` | `{ items, next, total? }`; `type` takes one type or several, comma-separated |
 | `GET /entries/{id}?site=&locale=&select=` | The entry in the locale, or in the first locale of its chain where it is live (`locale` is what was served, `sys.requestedLocale` what was asked) |
 | `GET /sites/{site}/tree?root=&depth=&locale=&select=&limit=&cursor=` | `{ items: [{ …entry, depth, hasChildren }], next, meta: { treeVersion } }`: a page of a depth-first walk from `root` (the site's root page by default) down to `depth` levels (unlimited by default, at most 64), at most `limit` items (default 50, at most 500); see [Trees](#trees) |
 | `GET /sites/{site}/singletons/{type}?key=&locale=&select=` | The site's singleton (a keyed one, such as a menu, with `key`); `404` (`not_found`/`singleton`) when none is published, `usage`/`unknownType` for a type the site doesn't allow (`[AllowedIn]`), as a listing of it there answers |
-| `GET /sites/{site}/routes?locale=&limit=&cursor=` | `{ items: [{ path, locale, id, type, lastModified, alternates }], next }`: canonical routes (fallback routes left out), a sitemap feed by locale and then entry id, not by path: each page is one range of the canonical-routes index after the cursor, each route's anchored full path and document read for that route alone, so a page costs the same at any site size (about 2 ms for 500 routes of 100 000, in a locale or across all). Routes of pages the reader can't see are left out. A preview stack merges the published routes no layer touches with its own routes, each in that order and limited on its own. For a tree of the site, walk the tree endpoint |
+| `GET /sites/{site}/routes?locale=&limit=&cursor=` | `{ items: [{ path, locale, id, type, lastModified, alternates }], next }`: canonical routes (fallback routes left out), a sitemap feed by locale and then entry id, not by path: each page is one range of the canonical-routes index after the cursor, each route's anchored full path and document read for that route alone, so a page costs the same at any site size. Routes of pages the reader can't see are left out. A preview stack merges the published routes no layer touches with its own routes, each in that order and limited on its own |
 | `GET /feed?site=&since=&limit=` | `{ items: [{ kind: "upsert" \| "remove", id, type, locale, at }], next, more }`: for every entry whose published state changed since the cursor (read from the event log, so a late commit is never skipped), an `upsert` per site locale where it is live now and a `remove` where it isn't, was ever published in that locale and the reader could read it before (as it was last live, its parents' visibility then included, or before a visibility change among the events read: `entry.visibilityChanged` carries the `previous` effective visibility, `null` for an entry that never was live): an entry the reader never could read isn't named. When it can't be told (an event without `previous`, which an older host wrote) the `remove` is kept. A variant never published gets no `remove`, a type without variants goes by its invariant part, and when that can't be told (the entry's parts can't be read, or the host doesn't know its type) the `remove` is kept. `since=latest` starts at the end of the log now: `{ items: [], next, more: false }`, where `next` is the cursor after the last event of transactions finished before every transaction in flight (a cursor is signed text, so the word can't be mistaken for one). A page whose URL moved without its own publish is named too: a tree page's descendants when its route changed (the `moved` of `entry.published` and `entry.moved`), and every page below an anchor (a mount page or a reference prefix) that moved, whether a publish moved it or a schema plan did (a pattern's literals before a reference segment changed: `schema.applied` carries the anchors' tags). The entries that refer to a changed entry are named too when its title or URL they show changes (including going live, being unpublished or deleted) or its visibility changes: their published answer shows its stub, or null for it, and changed with it. A response names at most `limit` entries: an event naming more (a parent with thousands of descendants, a moved mount, an entry with thousands of referrers) is named over several responses, `next` resuming inside the event after the last entry named (in id order) and `more` true, so a response's size and cost stay bounded. An id is named once per response, but may be named again in a later response when several events of one publish name it (its own event and `changeset.published` can both carry an anchor's tag): consumers treat items as idempotent upserts and removes. The feed reads only each entry's type, site, its parts' first publish times and its visibility, never its documents. A cursor read before a reset (`system.reset`, whose `content.reset` the log starts with) is refused with `usage`/`badCursor` once the read reaches that event: the feed names none of what the reset deleted, so a reader reads every route again and the feed from the start (`@aronia-cms/astro`'s loader does). A cursor from before the database was restored on another Postgres server is refused too ([10](10-platform.md#event-log)). `next` is always set; `Cache-Control: no-store` |
 | `GET /health` | `{ status: "ready" \| "schemaPending", schema, readSchema }`, always 200 |
 | `GET /openapi.json` | The Query API's OpenAPI document |
 
 `site` may be left out where the host serves one site. Unknown query parameters are `usage`/`badInput` on every Query API read except `health`, which ignores them so that a probe's own query can't make it fail, and asset files, which answer `usage`/`badTransform`. On `GET /resolve?url=`, the error hints to percent-encode the URL: one whose own query string isn't encoded spills its parameters into the request.
 
-- **Listings** read the site's documents (its own and shared entries) in the requested locale. With a fallback chain
-  (any locale but a site's default), each entry is served in the first locale of the chain that has its document
-  (entry fallback), and filters and sorting apply to what is served. So a listing in `nb` also has the entries that
-  only `en` has, served in `en` (their `locale` says so); to keep only entries with content in the requested locale,
-  filter on it: `where[locale]=nb` (`where: { locale: "nb" }` in the typed client, `.Where("locale", "nb")` in C#).
-  Without `sort`, the newest published come first.
+- **Listings** read the site's documents (its own and shared) in the requested locale. With a fallback chain (any
+  locale but the site's default), each entry is served in the first locale of the chain that has its document; filters
+  and sorting apply to what is served, so a listing in `nb` also has entries only `en` has, served in `en`
+  (`where[locale]=nb` keeps those with content in the requested locale). Without `sort`, the newest published come first.
 - **`select`.** Entries always carry `id`, `type`, `locale` and `sys`; `select=sys` returns no fields. A field selected
   with a sub-selection is expanded: a reference, reference list, internal link or asset becomes the full entry (shaped
   the same way), a plain object or component list is projected (`sections{...hero{headline},...faq{items}}`, or fields
@@ -1592,15 +1589,13 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   before they reach the shaper: a `DocumentFieldCut` per entry type holds the selected fields' stored read keys (their
   aliases and earlier or newer keys) and the type's computed values, omitting fields whose visibility doesn't admit the
   reader; every other top-level key (`id`, `type`, `locale`, `sys`) stays whole, and unselected field values are neither
-  sent to the host nor parsed by the shaper (storage still reads and rewrites the stored JSON server-side to filter it).
-  Listings, single entries, singletons, resolve, trees, search hits, preview stacks and
-  overlays, webhook delivery documents and field-fallback lenders all use it; `where`, `sort`, keyset paging and counts
-  still run on the whole stored document. The shaper parses and upgrades only the selected keys (so older and
-  pending models are served the same), and unselected fields receive default nodes only for the upgrade and
-  are dropped before the response. A search snippet comes
-  from the text kept with the search document, whatever is selected ([10](10-platform.md#search)); a document read for it where none
-  is kept is internal, never returned in `fields`. Reference stubs are cut
-  to what they show; selected/expanded whole reference documents are still read whole. A computed value's
+  sent to the host nor parsed by the shaper. Listings, single entries, singletons, resolve, trees, search hits, preview
+  stacks and overlays, webhook delivery documents and field-fallback lenders all use it; `where`, `sort`, keyset paging
+  and counts still run on the whole stored document. The shaper still parses and upgrades only the selected keys (so
+  older and pending models are served the same), and unselected fields receive default nodes internally only for the
+  upgrade and are dropped before the response. A search snippet comes from the kept search document text
+  ([10](10-platform.md#search)); a document read for it where none is kept is internal, never returned in `fields`.
+  Reference stubs are cut to what they show; selected/expanded whole reference documents are still read whole. A computed value's
   key can be selected in REST and in GraphQL (it is an output field of its type) too, and returns its stored value;
   it is a stored field like any other, with its own visibility where it declares one
   ([04](04-schema.md#computed-values-rules)) and none from the fields it is computed from, so a
@@ -1640,21 +1635,21 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   fields alone without one), a field a reader isn't admitted to is `fieldHidden`, and a filter on a field with a
   visibility makes the answer private as in a listing.
 - **`sort`** takes up to four keys: `[Sortable]` fields (not decimals or references) and `publishedAt`, `updatedAt`,
-  `createdAt`, `firstPublishedAt`, `title`. A name is the content field when that field is `[Sortable]` in every
-  queried type; otherwise the system field with that name, if any; otherwise refused. So a type whose own `title`
-  field isn't `[Sortable]` sorts `title` by the entry's title, and if that field later becomes `[Sortable]`, `sort=title`
-  sorts by the field. The entry id, ascending, always breaks ties. Missing values sort last ascending and first
-  descending; `null` or empty text counts as missing for `title` and every `[Sortable]` text field
-  (`nullif(sort_keys ->> 'field', '!!')` on Postgres and SQLite, the key indexes' expression);
-  other content fields are read as `NULLIF(doc->'fields'->'key', 'null')`, the expression their value indexes
-  are built on. Both directions are served by the indexes.
-- **Paging** is keyset: `next` is an opaque cursor, encrypted and authenticated (AES-GCM, keys derived from `Aronia:Query:CursorKey`, the same on
-  every replica; unset, a random key kept once in the system schema's `system_keys`, shared by every replica):
-  it can go in a page's link without saying anything of its row another reader may not see, and a position always gives the same cursor. It binds site, locale, types, `where`, `sort` (`where` canonicalized: object keys sorted at
-  each level, arrays in order, so one filter from a query string, a POST body, a GraphQL literal or GraphQL variables shares its cursors); a language-key sort (system `title` or a `[Sortable]` text field) adds the key version to the fingerprint, so another version is `badCursor`. A cursor
-  sent with another query, altered, or with values not fitting the sort keys (a title or text field key not made by
-  `SortKeys.IsKey`, or a feed, routes or tree position that doesn't parse) is `badCursor`. `limit` is 1–500, default 50. `count=exact` adds `total`
-  from the same snapshot.
+  `createdAt`, `firstPublishedAt`, `title`. A name is the content field when that field is `[Sortable]` in every queried
+  type; otherwise the system field of that name, if any; otherwise refused (so a type's own unsortable `title` sorts by
+  the entry's title). Missing values sort last ascending and first descending, and a field that is `null` or empty text
+  counts as missing for `title` and every `[Sortable]` text field (`nullif(sort_keys ->> 'field', '!!')` on Postgres and
+  SQLite, the key indexes' expression); other content fields are read as `NULLIF(doc->'fields'->'key', 'null')`, the
+  expression their value indexes are built on; both directions are served by the indexes.
+- **Paging** is keyset: `next` is an opaque cursor, encrypted and authenticated (AES-GCM from
+  `Aronia:Query:CursorKey`, or a shared random key in `system_keys`), bound to the site, locale, types, `where` and
+  `sort` (`where` canonicalized: object keys sorted at every level, arrays in order), plus the key version for
+  language-key sorts. A cursor from another query, altered, or with values that don't fit the sort is `badCursor`, as
+  is a feed, route or tree position that won't parse. `limit` is 1–500 (default 50); `count=exact` adds `total` from
+  the same snapshot. `offset` is 0 to `Aronia:Query:MaxOffset` (default 10 000; 0 permits only 0); negative, over it,
+  or with a non-empty `cursor` is `badInput` (empty is absent). Past the end gives `items: []`, `next: null` and the
+  real total when asked. `next` is the cursor at the page's last row; `offset` is not in its fingerprint. REST, batch,
+  GraphQL and `Skip` take `offset`; trees, routes, search, counts and the feed do not.
 - **Caching.** Every JSON body carries `meta.cacheTags`, the same tags as the header (`Aronia:Cache:TagHeader`, default
   `Cache-Tag`). Entries whose fields or system data are returned (items, tree nodes, expanded references, shared
   components) add `e:{id}`; stubs add none (their anchored URLs add `a:{anchorRouteId}`); listings add
@@ -2047,6 +2042,7 @@ held to it by itself, a batch by the sum of its sub-queries and a GraphQL operat
 | A count (`counts`, `count=exact`, `totalCount`) | 2 000: it reads every entry its filter matches, however few come back, and that number isn't known before it runs. `counts` costs the values it may return beside it |
 | A search | 1 000: it ranks up to a thousand matches whatever its page size |
 | A page of a tree | 500: the walk may step over pages hidden from the reader |
+| An offset | `offset / 10`: skipping 10 000 costs 1 000, as a search does |
 
 A stub costs nothing. The default has room for a page of 500 entries that each expand three lists of references, or for eight
 counts beside a page's own reads (a request of nothing but counts is refused at ten); the message names what each part cost. The host's own code reading in process
@@ -2144,7 +2140,7 @@ query ArticlePage($path: String!) {
   - every content type is an object type;
   - component lists are unions;
   - `Ref<IInterface>` becomes an interface;
-  - listings are cursor connections (`articles(where:, sort:, first:, after:)`);
+  - listings are connections (`articles(where:, sort:, first:, after:, offset:)`), paged by cursor or offset;
   - a type with a field to count by also has `articleCounts(by:, where:, first:)` ([Counts](#counts));
   - `where` and `sort` input types contain only `[Filterable]` and `[Sortable]` fields;
   - a computed value is an output field beside the type's fields, read from its stored published value.
@@ -2191,9 +2187,10 @@ and M9-B's plan), and since M9-B1 served:
   `true`, `false` or `null`, an enum member stored under one of the three (`True`, `False`, `Null`), and a page, entry or asset type
   keyed one of them (a value of `EntryType`), which no GraphQL enum can have.
 - **Roots:** `resolve(site, path)` → `EntryRoute | Redirect | Gone`; `entry(id, site, locale)` → `Entry`; `entries(site,
-  locale, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first, after)` across types (the system fields
-  only); a listing per listable type (`articles(where:, sort:, first:, after:)`, its `[Filterable]` and `[Sortable]`
-  fields); for a listable type with a field to count by, `articleCounts(site, locale, by: ArticleCountBy!, where: ArticleWhere, first)` →
+  locale, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first, after, offset)` across types (the system
+  fields only); a listing per listable type (`articles(where:, sort:, first:, after:, offset)`, its `[Filterable]` and
+  `[Sortable]` fields), where `offset` skips entries before the page as REST's; `totalCount` delivers the total, on both
+  listings, and doesn't change with `offset`; for a listable type with a field to count by, `articleCounts(site, locale, by: ArticleCountBy!, where: ArticleWhere, first)` →
   `ValueCounts { items { count value } more }`, the engine's [counts](#counts) (`first` its `limit`): `ArticleCountBy` has exactly the fields
   the engine counts by, and `value` is the union `CountedValue`: `CountedEntry { id type title url }` for a reference (its stub: the target's own
   fields aren't there to select), `CountedString { string }` (an enum's member is its key, and a list's decimals are strings, as in a listing), `CountedNumber { number }` or

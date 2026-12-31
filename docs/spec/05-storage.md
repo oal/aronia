@@ -114,6 +114,13 @@ reader doesn't see or the filter doesn't match, or one translated whole but publ
 read once to its end, with one key probe for each row the filter and reader keep: never more than the listing's matches
 once, and no repeated rounds. A small site pays for a merged page in planning (under half a millisecond more for one type, up to about 4 ms more for 8 ranges behind a cursor).
 
+**An offset** reads up to the offset before the page. A single statement puts `OFFSET` beside `LIMIT` in the inner
+select that sorts and cuts, so documents are still written out only after the cut. A merged page cuts each range, and
+each locale's CTE, at `offset + limit + 1` rows; the key that bounds a later locale is the row at `offset + limit`; and
+only the outer union, or a lone range, skips the offset. On SQLite, with an offset, a listing of one type, one locale and
+the site's own documents reads one statement instead of merged ranges: each range would read up to the offset, while one
+statement skips once. Postgres keeps the merged shape. An offset's cost grows with the offset, not with the site.
+
 The engine names its source (`ReadSource`), and storage turns it into the relation the SQL reads, which is where a stack's `DISTINCT ON … UNION ALL` (below) goes.
 
 **Preview reads** run the same queries over the published rows plus the stack's layers, taking the highest-priority
