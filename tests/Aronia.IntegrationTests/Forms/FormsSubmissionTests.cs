@@ -1070,7 +1070,8 @@ public sealed class FormsSubmissionTests
         host.Clock.Advance(TimeSpan.FromDays(1));
         (await host.Authoring.PostJson("jobs/forms.prune/run", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.Accepted);
         var ran = await host.Services.GetRequiredService<Jobs.JobScheduler>().RunPendingAsync(Ct);
-        Assert.Equal(1, ran);
+        // The two submissions' email jobs pass with no recipients, and forms.prune removes the expired rows.
+        Assert.Equal(3, ran);
         Assert.Equal(0, await SubmissionCountAsync(host));
         var result = await Database.ScalarTextAsync(host, "SELECT result::text FROM aronia.job_runs WHERE job = 'forms.prune' ORDER BY created_at DESC LIMIT 1");
         Assert.Equal(1, (int)JsonNode.Parse(result!)!["submissions"]!);
