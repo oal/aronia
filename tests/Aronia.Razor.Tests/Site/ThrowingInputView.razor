@@ -1,0 +1,7 @@
+@inherits FormInputView<ThrowingInput>
+@if (!string.IsNullOrEmpty(Text))
+{
+    throw new InvalidOperationException($"The view failed with the answer {Text}.");
+}
+<label for="@InputId">@Value.Label</label>
+<input type="text" id="@InputId" name="@InputName" value="@Text" />

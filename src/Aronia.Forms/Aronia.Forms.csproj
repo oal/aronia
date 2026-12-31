@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aronia.Forms</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>Forms for Aronia (AddForms()): a form as content, its submissions, the endpoint a site sends them to, the spam checks and the labels in English and Norwegian.</Description>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AroniaModelProject>true</AroniaModelProject>
+    <AroniaContentPackage>true</AroniaContentPackage>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.AspNetCore/Aronia.AspNetCore.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.Core.Tests" />
+    <InternalsVisibleTo Include="Aronia.IntegrationTests" />
+    <InternalsVisibleTo Include="Aronia.Forms.Razor" />
+    <InternalsVisibleTo Include="Aronia.Razor.Tests" />
+  </ItemGroup>
+</Project>

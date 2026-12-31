@@ -31,7 +31,8 @@ public interface IValidator<T> where T : class
 /// The language (locale) whose values are being published; null for a type without localized fields, whose check runs
 /// once for the entry.
 /// </param>
-public sealed record ValidationContext(Guid EntryId, string? Locale);
+/// <param name="Site">The site the entry belongs to; null for a shared entry.</param>
+public sealed record ValidationContext(Guid EntryId, string? Locale, string? Site = null);
 
 /// <summary>
 /// One problem a <see cref="IValidator{T}"/> found, as an ordinary validation problem of the entry: a JSON Pointer into

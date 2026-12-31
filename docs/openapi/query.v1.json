@@ -3165,6 +3165,7 @@
               "singletonExists",
               "site",
               "stepUpRequired",
+              "submission",
               "syncChangesetWaiting",
               "syncPushNotAccepted",
               "syncSource",
@@ -3738,6 +3739,12 @@
             "reason": "handlerFailure",
             "description": "The event handler has no parked event (or failing one) with the id.",
             "hint": "List its parked events with handlers.failures (aronia handlers failures)."
+          },
+          {
+            "code": "not_found",
+            "reason": "submission",
+            "description": "There is no form submission with the id, or it is past its time, or the actor's grant for forms.readSubmissions doesn't reach its site or form.",
+            "hint": "List a form's submissions with forms.listSubmissions; a submission outside the grant answers as one that doesn't exist."
           },
           {
             "code": "not_found",

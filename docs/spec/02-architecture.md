@@ -189,7 +189,8 @@ preview token used here alone has no "last used", and an image transform that is
 (64 MB, the last used ones). An AVIF there is no room to encode right now is sent as WebP, and isn't queued.
 
 With the [statistics module](10-platform.md#statistics) it sends its counts to the host with the CMS over HTTP, as a JavaScript front end does
-(`Aronia:Statistics:Forward:Url` and `:Token`), and writes none itself; without those settings it counts nothing.
+(`Aronia:Statistics:Forward:Url` and `:Token`), and writes none itself; without those settings it counts nothing. With forms on Razor (`Aronia.Forms.Razor`) it sends
+form submissions to the CMS with `Aronia:Forms:Forward:Url` and `:Token` (a service token with `forms:submit`), waiting at most ten seconds.
 
 It reads which content model the database has applied every ten seconds and, with a [page cache](07-frontend.md#the-page-cache), what was published. So the hosts can be deployed in
 either order, the CMS's first being the better one, and the only one when the Aronia version changes:

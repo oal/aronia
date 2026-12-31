@@ -303,9 +303,8 @@ below). The principles below hold for all of these.
   | CI and services | Client credentials, or service tokens |
   | People's scripts | Personal access tokens (`aru_…`), with scopes and an expiry |
 
-  As built (M8-B1; the protocol details are in [08 Agents](08-agents.md#sign-in)): every row but the admin's works; the
-  admin's server side (the session sign-in and session-bound tokens) came with M8-B2, its pages (the review and
-  approval UI at `/admin`, `Aronia.Admin`) with M8-C. MCP
+  As built (M8-B1; details in [08 Agents](08-agents.md#sign-in)): every row but the admin's works; its
+  server side came with M8-B2 and its pages with M8-C. MCP
   hosts register through CIMD or dynamic registration (public clients, redirect URIs on loopback or the
   `Aronia:Identity:Registration:RedirectHosts` allow-list, capped, unused registrations removed by the
   `oauth.registrations` job); the CLI signs in through the browser or with the device flow (`aronia login --device`; the
@@ -340,7 +339,7 @@ below). The principles below hold for all of these.
   - Typed prefixes (`aru_` user, `ars_` service, `arr_` read, `arp_` preview, `aro_` OAuth access, `aror_` OAuth
     refresh) make leaked tokens recognisable to secret scanners.
 - **Data Protection keys and signing keys** (preview tokens, image signatures, confirm tokens) are stored in
-  Postgres for multi-instance deployments and rotate on a schedule. As built (the v0 gap phase): `AddAronia` points the
+  Postgres for multi-instance deployments and rotate on a schedule. `AddAronia` points the
   ASP.NET Core Data Protection key ring at `data_protection_keys` (`AroniaXmlRepository`, explicit SQL through the
   platform store) unless the host configured a repository of its own (`PersistKeysToFileSystem` and the like are kept),
   and Data Protection's own schedule rotates the keys (90 days). Startup warms the ring after the system migrations:
@@ -492,8 +491,8 @@ below). The principles below hold for all of these.
 |---|---|
 | `content.read` | Reading drafts, versions and history through the Authoring API, and checking plans (`plans.check`) |
 | `content.write` | Creating entries and writing drafts (field-level `[RequiresPermission]` narrows it) |
-| `content.visibility` | *As built (M20-A):* changing an entry's visibility ([below](#visibility-m20)); `editor` and `admin` have it, covered by the `content:write` scope |
-| `content.backdate` | *As built (issue 72):* creating an entry with an [original publish time](03-content-model.md#original-publish-time) (`publishedAt` on `entries.create` and a plan's `create` step), which its first publish records instead of its own moment; covered by the `content:write` scope. An explicit permission, like `sync.readPersonalData`: `*` doesn't stand for it and no built-in role has it (name it in a role for an import); the local developer holds it |
+| `content.visibility` | Changing an entry's visibility ([below](#visibility-m20)); `editor` and `admin` have it, covered by the `content:write` scope |
+| `content.backdate` | Creating an entry with an [original publish time](03-content-model.md#original-publish-time) (`publishedAt` on `entries.create` and a plan's `create` step), which its first publish records instead of its own moment; covered by the `content:write` scope. An explicit permission, like `sync.readPersonalData`: `*` doesn't stand for it and no built-in role has it (name it in a role for an import); the local developer holds it |
 | `content.publish` | Publishing and scheduling changesets, unpublishing |
 | `content.delete` | Deleting and restoring entries |
 | `changesets.approve` | Approving changesets (see [Approvals](#approvals)) |
@@ -503,7 +502,7 @@ below). The principles below hold for all of these.
 | `settings.manage`, `webhooks.manage`, `jobs.run`, `handlers.manage`, `tokens.manage` | Platform administration (`handlers.manage`, M18-A: event handlers' cursors, parked events, replays and skips) |
 | `statistics.read` | [Statistics](#statistics): reading a site's statistics, together with `content.read`; every built-in role has it, covered by the `content:read` scope. Whoever grants a role, or makes a service token or client with one, needn't hold it (`Permissions.NoRights`) |
 | `audit.read` | Reading the event log: `events.list` (`GET /events`, `aronia events`, the admin's Events tab) and the audit part of an entry's events |
-| `assistant.use` | *M22:* talking to the admin assistant ([08](08-agents.md#the-admin-assistant-m22)), which spends the host's model budget; the built-in `editor`, `author` and `admin` roles have it, the local developer holds it. Not a platform permission: a limited grant gives it, and what the assistant then does is judged by the person's grants and their limits, as for any agent. *As built (M22-B):* `Permissions.AssistantUse`, covered by the `content:write` scope (as `content.visibility` is); `*` stands for it. It gives no rights of its own (`Permissions.NoRights`), so granting a role and acting on another user's access (which need every permission the role or the user has) leave it out: a configured role that gives others `author` or `editor` without `assistant.use` keeps working |
+| `assistant.use` | *M22:* talking to the admin assistant ([08](08-agents.md#the-admin-assistant-m22)), which spends the host's model budget; the built-in `editor`, `author` and `admin` roles have it, the local developer holds it. Not a platform permission: a limited grant gives it, and what the assistant then does is judged by the person's grants and their limits, as for any agent. `Permissions.AssistantUse`, covered by the `content:write` scope (as `content.visibility` is); `*` stands for it. It gives no rights of its own (`Permissions.NoRights`), so granting a role and acting on another user's access (which need every permission the role or the user has) leave it out: a configured role that gives others `author` or `editor` without `assistant.use` keeps working |
 | `graphql.register` | Registering trusted GraphQL documents (M9-B2): what a front end's deploy pipeline needs, under the `admin` scope; no built-in role but `admin` has it |
 | `sync.readPersonalData` | Reading `[PersonalData]` values unscrubbed from a sync source's change feed where `Aronia:Sync:RequireScrub` is off (M10-B2); covered by the `content:read` scope. An explicit permission: `*` doesn't stand for it and no built-in role has it (name it in a role); the local developer, an identity of development only, holds it |
 | `forms.readSubmissions` | *Issue 833:* reading a form's submissions and recipients, covered by the `forms:read` scope. An explicit permission: `*` doesn't stand for it and no built-in role has it (name it in a role; the local developer holds it); it isn't in `Permissions.Platform`, so a grant's limits narrow it, and it isn't in `Permissions.NoRights` |
@@ -532,9 +531,9 @@ below). The principles below hold for all of these.
 effective = grants(user) ∩ scopes(token) ∩ policy(client kind, environment)
 ```
 
-As built (M3): roles and grants come from configuration (`Aronia:Access:Roles` adds roles to the built-in `admin`
+Roles and grants come from configuration (`Aronia:Access:Roles` adds roles to the built-in `admin`
 (`*`), `editor`, `author` and `viewer`; `Aronia:Access:Grants` grants users roles, a named grant each (`{name}: { User, Roles }`, the name being the user when `User` is left out); the local developer is granted
-everything; a user with no grant may do nothing). As built (M8-A): grants are stored too (`grants`: `assigned` by
+everything; a user with no grant may do nothing). Grants are stored too (`grants`: `assigned` by
 `users.invite` and `users.setRoles`, or `provider:{name}` from an identity provider's role mapping), added to the
 configuration's; roles stay defined in configuration only (deployed with the code like the content model, the same in
 every environment, so there is no `roles.create`; `roles.list` lists them), which is why `roles` and
@@ -585,7 +584,7 @@ making the undo. After such a removal the undo gives the item back with its prot
 the permission is refused. Read-only (`[Retired]`) fields are kept the same way
 ([04](04-schema.md#schema-migrations)), for every actor and also when sent empty, but only in an object, item or component that is
 sent: leaving out a plain object that holds one with a value is refused (`readOnlyField`). Grant limits (site,
-subtree, types, locales, own entries) narrow a grant since M21-A ([below](#grant-limits-m21)). As built (M11-A): `access.mine` reports an actor's effective rights
+subtree, types, locales, own entries) narrow a grant since M21-A ([below](#grant-limits-m21)). `access.mine` reports an actor's effective rights
 by asking this same policy (without an input) for each operation, per site and type in the shape grant limits will
 fill ([13](13-admin.md#permissions-in-the-admin)); it decides nothing, and every call is still checked.
 
@@ -799,7 +798,7 @@ As built (M21-B):
 - **People** shows each grant's limits and adds or removes limited grants in the invitation and roles dialogs; the
   core's refusals (a grant wider than the giver's, a limit the model doesn't have) show in the dialog as they come.
 
-Verification fixes (M21-B), each with a test in `M21AFixTests` that failed on M21-A:
+Further rules of grants:
 
 - **Service tokens and clients** (`tokens.create` with `roles`, `clients.create`/`clients.update`) checked the roles'
   permissions against the union of the caller's grants, so an author limited to `/blog` could mint a service token
@@ -964,7 +963,7 @@ protocol has no key of an environment's, so both the name and the id are what th
 target can say another's. **The token is what authorizes a push** (`content:write` here), and the approval what publishes it. The list keeps a push from the wrong
 environment, or to one that was never meant to take any, from happening by mistake or with a token that was made for something else.
 
-As built (M10-B2): personal data leaves a source unscrubbed only where both hold: `Aronia:Sync:RequireScrub` is off
+Personal data leaves a source unscrubbed only where both hold: `Aronia:Sync:RequireScrub` is off
 (it is on by default everywhere but development) and the reader's actor has `sync.readPersonalData`. Otherwise
 `sync.changes` scrubs whatever was asked and says so (`scrubbed`). A push of a scrubbed page is refused
 (`environmentPolicy`) only when it would replace a real `[PersonalData]` value on the target with a placeholder (an
@@ -977,7 +976,7 @@ As built (M10-B): "restored" means the database's stored environment identity (n
 "enabled" is `aronia env adopt` (`environment.adopt`), which re-stamps it. Restored mode turns off webhooks and outbound
 integrations (email, the embedding provider, sync's pulls and blob fall-through) with the scheduler; `test` follows development
 and staging. A production host keeps them on and reports the database as restored until it is adopted
-([11](11-dx-testing.md#environment-sync)). As built (M10-B2): adopting outside production disables the restored API
+([11](11-dx-testing.md#environment-sync)). Adopting outside production disables the restored API
 webhooks, drops unsent deliveries, fails queued job runs and clears recovery requests only with the confirm token from
 a dry run that shows those counts; on a production host adopting only stamps the database again and turns nothing off
 (its webhooks and jobs are production's own). Before v1: adopting outside production also revokes the credentials that
@@ -985,7 +984,7 @@ came with the copy (every token, OAuth connection and session but the caller's o
 invitation and recovery links not yet used, which expire; passkeys and passwords stay), unless `keepCredentials` asks to
 keep them ([11](11-dx-testing.md#environment-sync)).
 
-As built (M8-B2): outside development, a schema apply with destructive steps runs only as an approved plan: a
+Outside development, a schema apply with destructive steps runs only as an approved plan: a
 person's approval of the plan's hash (`schema.approve`), with `allowDestructive` (and `plan`, the approved hash)
 ([04](04-schema.md#applying-plans)); development keeps `allowDestructive` alone. (M3's stand-in, the confirm token of a
 dry run, is gone.) The rule is checked in the domain core (`schema.apply`, and startup through it): a host that needs a
@@ -1160,13 +1159,13 @@ A writer sees the names of the people who can approve their work, before asking 
 - Responses that include content with restricted visibility are `Cache-Control: private` unless configured
   otherwise. As built (M4-B), so is every response read with a token (and so every read of a private site), and a
   preview token's are `private, no-store`.
-- As built (M4-A): the Query API enforces this on the read model's `visibility` column (`IQueryAccess`, default
+- The Query API enforces this on the read model's `visibility` column (`IQueryAccess`, default
   `TokenQueryAccess`): no token sees `public`, a read token for the site sees `public`, `signedIn` and the groups it
   was issued with (`tokens.create` with `kind: read`, `groups`); `Aronia:Query:PrivateSites` makes a site need a token.
   Hidden entries are `not_found`, hidden references `null` (and hidden ancestors, alternates and field-fallback
   values left out), and responses with restricted content are `Cache-Control: private` with `Vary: Authorization`.
   Since M19-A, what a token may read is decided in `ReadScopes` (`Aronia.Reading`), for reads over HTTP and in process alike.
-- As built (M4-B): a preview token (`arp_`) reads its stack on the Query API of its site only, sees every visibility,
+- A preview token (`arp_`) reads its stack on the Query API of its site only, sees every visibility,
   and its responses are `private, no-store`. Creating one needs `content.read` (the right to read drafts; site and
   changeset grant limits come with v1's grants, checked in the same place) and open changesets; it lasts an hour by
   default and at most 24 hours, and never outlives the token that created it. The development token counts only for a
@@ -1254,9 +1253,6 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
 - **Caching and the feed.** A visibility change publishes like any change: its event, its cache tags (`e:`, listings,
   `r:` when routed pages change, and the `e:` tags of the entries that reference it), and `upsert`/`remove` in the feed
   for the readers it changes.
-- **Checks.** The property suite's `NoteModel` gets visibility, and the read-model invariants check that no restricted
-  document, field or file reaches a reader it doesn't admit on any read path (REST, batch, GraphQL, search, trees,
-  routes, the feed, typed reads).
 
 *As built (M20-A)*, with these differences from the design above:
 
@@ -1318,12 +1314,6 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
 - **Not yet** (as M20-A shipped; fixed in M20-B, below): environment sync didn't carry visibility changes; a group
   rename left vector search chunks under the old name until they were indexed again; the EF Core bridge's
   `Published<T>` matched single-name visibilities only.
-- **Checks.** The route programs of the property suite set visibility (now and in changesets) and check after every
-  step that every live document carries its entry's effective visibility, that it is its own with its parent's, and
-  that an entry that went keeps the one it was last live with, and that resolving every page as nobody gives it only when it is public and `restricted` otherwise; the note programs check
-  the documents' column. `NoteModel` doesn't model visibility (the note entries aren't tree pages, and the route programs
-  hold the cascade). `VisibilitySweepTests` reads a members-only article on every surface anonymously, as a visitor
-  who isn't signed in, with the read token and as a signed-in visitor; `EntryVisibilityTests` holds the rest, and `LastVisibilityTests` what is told of an entry that went.
 
 *As built (M20-B)*, field visibility, with these differences from the design above:
 
@@ -1373,15 +1363,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   (`fieldHidden`). The admin's webhook form has it as "Only what the public may read".
 - **The EF Core bridge** reads whole documents: its reader filters entries, not fields, so `Entry` and `Field` see
   fields with a visibility; code that shows one to a visitor checks the visitor itself (said on `Published<T>`).
-- **Checks.** `OlderSiteHostTests` and `OlderModelTests` (a host on an older model), `FieldVisibilityTests` (every read path anonymously, as a member, as a signed-in visitor in no group and
-  in a preview; `where`/`sort`; search; the schema step; webhooks), `TypedReadTests`' signed-in field, the generator's
-  `VisibilityTests`; `GraphQLProperties` selects the test model's `memberNote` and `editorNote` (also through an
-  expanded reference) and checks no authoring-only value, and no members-only value outside a preview, reaches either
-  answer; `QueryProperties`' authoring/published agreement checks both fields for an anonymous reader and a member.
-  The sample's article has a `signedInNote`.
 
-*Verification fixes (M20-B)*: M20-A was checked again on its read and write paths; these failed a test before their
-fix (`M20AFixTests`):
+Further rules of visibility:
 
 - **Environment sync carries visibility.** A sync item carries the entry's own visibility (`visibility`, requirements;
   absent for public, and in the three-way hash only when not public, so earlier bases stay valid), the feed includes
@@ -1428,19 +1411,8 @@ fix (`M20AFixTests`):
   a receiver reads the file through the Query API. URLs an external transformer makes aren't signed; it fetches the plain
   URL, which a restricted asset refuses, so they fail closed. A URL already given keeps working until it expires after its
   reader loses access (a revoked read token, a narrowed group): that is the two-hour bound.
-- **Checks.** `RestrictedFileTests` (a members-only PDF: no URL for an anonymous reader or a visitor not admitted, the
-  member's URL the same across reads in the hour, working until the end of the next hour under the fake clock and refused
-  after, the plain URL, tampered, moved and stretched signatures refused; every transform of a restricted image needs the
-  signature; public assets unchanged). The visibility sweep adds a members-only image on a members-only article and
-  follows every signed URL each reader got: anonymous readers and visitors who aren't signed in never get the file, a
-  signed-in visitor does, and the plain URL never serves it. `SiteOnlyDatabaseTests` serves a member's Razor page with a
-  signed `<img>` from a host whose database user may only read.
 
-*Verification fixes (M20-D)*: M20-B and M20-C were checked again, merged, on every read path (batch, GraphQL fragments and
-aliases, `where` and `sort` everywhere they are parsed, field fallback, stega, search snippets, vector chunks, sort cursors,
-ETags and cache tags, typed reads and write-back, webhooks, sync) and on the signed URLs (replay for another asset, file or
-transform, the hour boundaries, caching, a reader losing access, the site-only host, restored mode). These failed a test
-before their fix (`M20BFixTests`, `M20CFixTests`):
+Rules for webhooks and signed URLs:
 
 - **A public webhook carries no draft.** A `visibility: public` webhook subscribed to draft events (`entry.created`,
   `entry.draftSaved` and the other events whose document is a draft's) delivered the draft's unpublished text. The public
@@ -1454,8 +1426,7 @@ before their fix (`M20BFixTests`, `M20CFixTests`):
   are signed with is derived with the host's environment name (`Aronia:EnvironmentName`, its kind when unset), so a
   site-only host must have its CMS host's name.
 
-*Verification fixes (M20 review)*: an independent review of M20 found these; each failed a test before its fix
-(`M20ReviewFixTests`, and the adapters' own tests):
+Rules for purging:
 
 - **Referrers are purged.** A visibility change purged the entry's responses, its listings and trees, but not those of
   entries that reference it, which kept showing its title and URL (or `null`) from the cache: publishing tags a
@@ -1514,7 +1485,7 @@ lists files finds it: make the asset restricted too).
 - **Assets are served with** `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`, plus
   `Content-Disposition: attachment` for active types. A separate asset host name is recommended. Serving
   uploads from the site's own origin makes HTML and SVG uploads an XSS vector.
-- As built (M6-A): the media type is sniffed from the first bytes; uploads are cut off at their type's size limit as
+- The media type is sniffed from the first bytes; uploads are cut off at their type's size limit as
   they stream; an image made of more parts than any real one is refused before the image library opens it ([10](10-platform.md#media)), and its header is checked against the pixel limit before anything decodes it (the v0 subset of
   decompression-bomb checks); coordinates (EXIF, XMP, a content credential) are stripped by re-encoding without metadata but the credits (and transforms never carry
   metadata; [10](10-platform.md#media) has the rule), and an image that can't be checked for it is refused: HEIC, without an HEVC
@@ -1591,6 +1562,17 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   whole site (searches, missing pages, referrers, bots) need it for the whole site, and `statistics.findings` gives only what the actor may see.
   Dismissing a finding needs the `content:write` scope too. Cursors are encrypted: a position in a list can be a page outside the reader's reach.
 
+## Forms
+
+`Aronia.Forms` keeps what visitors send in its own tables; the site's contract is in [14 Forms](14-forms.md#forms).
+
+- **The endpoint.** `POST /api/authoring/v1/forms/submit` takes a JSON body `{ id, form, site, locale, page, answers, hidden?, previewToken? }`: `id` and `form` are non-empty UUIDs, `answers` maps an input key to a string or a list of strings, `hidden` is its hidden input and `previewToken` reads a preview. It takes a `forms:submit` service token ([Permissions](#permissions)) under the `forms` rate limit; `Aronia-Visitor-Address` is used only by the rate limit and a spam check, and `Aronia-Visitor-Groups` gives the visitor's groups (without it, not signed in; the Query API then uses its read token's groups). Answers `200` `{ "status": "sent", "successMessage": "…", "successPage": "/path" | null }`, `422` `{ "status": "problems", "problems": { "<inputKey>": "<message in the visitor's language>" } }`, `404` `{ "status": "unavailable" }` with no reason when the form isn't live there in that language or isn't visible, `429` from the rate limit, `413` over 256 KiB, `400` for a malformed submission, and `401`/`403` for the token. An unserved locale is `unavailable`. The sent page returns only when live in the visitor's language and visible, else the form's message or `FormMessages.Sent`.
+- **What is stored.** In `forms_submissions`: id, site, language, form id and title, the answers by input key, each input's label and a choice's option labels as they were, a checkbox's agreed text, the summary of the first three non-empty answers (label, first line cut to 120 characters, choice labels, no checkboxes), when it was received, when it will be deleted and its normal delete time, whether it is suspected spam, who handled it and when, and the form's sent message and page. The visitor's address and hidden value are not stored.
+- **The visitor's address** is never in a problem, log line, exception, metric, trace, event, job or stored row.
+- **Answers are never elsewhere.** No answer goes in a problem, log line, exception, metric, trace, event, job input or result, webhook delivery, search index, sync answer or idempotency key. A problem names an input key and message, never a value. Failing checks and database errors log only type names, never the exception's message or a value.
+- **Retention.** 30 days by default, with the host's `Aronia:Forms:DefaultRetentionDays` and `Aronia:Forms:MaxRetentionDays` (365 by default). A form may ask for less; more is capped at the maximum. Suspected spam is deleted 7 days after it was received or marked, or earlier when the form's retention is shorter. Every read leaves out past rows; destructive `forms.prune` removes them, also in restored mode.
+- **The credential and preview.** A send-only token runs no operation; a preview token checks every answer and stores and sends nothing; a suspect post gets a genuine one's answer ([10](10-platform.md#forms)).
+
 ## Web hardening (on by default)
 
 - Host header validation (`RequireHost`). Forwarded headers are trusted only from configured proxies (the host sets
@@ -1639,7 +1621,7 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   [02](02-architecture.md#one-process-two-host-names-m19)). The sandbox can't leave `allow-same-origin` out instead: a frame
   without an origin has no storage or cookies, posts with `Origin: null`, and can't load module scripts or call its own site.
 - Rate limits per actor, client and IP, with bounded keys ([06 API](06-api.md#rate-limits)), and a cap on the request bodies one actor has in
-  flight at once. As built (M10-A): per API
+  flight at once. Per API
   policy, counted per replica, an IPv6 /64 as one network, `429` with `Retry-After` and the IETF `RateLimit` headers.
   M10-B: a token counts against its actor and client only on an API that accepts it (anything else counts against
   the network, so a shared preview token sent to the Authoring API can't lock out its creator), read and preview tokens
@@ -1733,14 +1715,14 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 - **The event log is the audit trail** ([10 Platform](10-platform.md#event-log)). Every operation that changes
   something writes events with its actor (user, client id and name) and the changeset. Each
   event references the versions it created. Refusals are recorded too (as `operation.refused`, rate-limited), so
-  attempts to get around a rule are visible. As built (M3): writes' events carry the actor and its client; tokens
+  attempts to get around a rule are visible. Writes' events carry the actor and its client; tokens
   write `token.created` and `token.revoked` (audit class, never the secret); refusals
   write `operation.refused`: the policy's, and the rules' in handlers (a grant's limit, four-eyes, a missing step-up; every `refused` problem), a run's chunks included,
   with the operation, the reason, and the entry and changeset the call names. They are limited so nobody can fill the log
   (`RefusalLimit`, per process): the same refusal once a minute, and 30 a minute for an actor; the `aronia.operation.executions` metric counts every one.
-  A call without a valid token is no refusal of an operation, and writes nothing. As built (M7): connections write `authorization.created` and `authorization.revoked`, and an
+  A call without a valid token is no refusal of an operation, and writes nothing. Connections write `authorization.created` and `authorization.revoked`, and an
   OAuth client's writes carry it as the actor's client. An event's actor is the user, the client and the assistant's mark: the IP address, the token, the
-  session and the connection aren't recorded. As built (M8-A): `user.invited`,
+  session and the connection aren't recorded. `user.invited`,
   `user.joined` (an invitation accepted), `user.provisioned` (just in time), `user.rolesChanged` (assigned or from a
   provider), `user.disabled`, `user.enabled`, `user.recovered` and `user.deleted` (M11-A2 adds `user.preferencesChanged`, M15-B `user.invitationRevoked`, and
   handed links `user.invited`'s `delivery` and `user.recoveryLinkMade`); a sign-in itself writes no event. M8-B1 adds
@@ -1792,6 +1774,8 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 
 | Threat | Handled by |
 |---|---|
+| A stranger fills a form with spam, or sends it again and again (issue 829) | The site checks the origin; the CMS checks a hidden input and every registered `IFormSpamCheck`, under the `forms` rate limit counted per visitor's network from `Aronia-Visitor-Address`; suspected spam gets the ordinary answer |
+| An answer or visitor address leaks through a problem, log, job, event or database error (issue 829) | The endpoint is not an operation; answers never go outside `forms_submissions`; failing checks and store errors log only type names, and store failures give a generic problem |
 | A prompt-injected agent publishes or deletes | Scopes, per-client agent changesets, confirm tokens, environment policy, person-only approvals, "content is data" instructions |
 | An agent works around a refusal (other ref spelling, env, token) | Refusals are checked on the server against the actor and the resource, not the spelling. Attempts are audited. |
 | Draft content leaks to the public | Separate Query API, preview tokens only, `private, no-store` for previews |
@@ -1799,14 +1783,14 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 | Script on a public page acts as an editor, when the site and the admin share a host name (M19) | Documented, not prevented: another host name or a site-only host separates them ([above](#a-site-and-the-admin-on-one-host-name)); step-up for approvals |
 | SSRF through webhooks, imports or CIMD | Connect-time address checks, pinning, no private redirects |
 | Token theft | Short-lived reference tokens, rotation with reuse detection, prefixes for secret scanning, connection revocation |
-| A malicious OAuth client or a client id that points inward (as built, M7) | CIMD fetched through the SSRF guard, exact redirect matching, the client's host and loopback warnings on the consent page, tokens bound to one resource, a code or refresh token reused revokes the connection |
-| A user takes another's grants with an unverified email at the OIDC provider (as built, M7) | The email is the user id only when the ID token says `email_verified: true`; else the provider's subject. `Aronia:Identity:Oidc:TrustEmailWithoutVerification` trusts an email without the claim, per provider: turn it on only for a provider that issues verified emails alone (a single-tenant workforce directory), since anyone who can set an unverified email there could sign in as that address and inherit its grants. |
-| A mailbox taken over to recover someone's user (as built, M8-A) | Recovery links are short-lived and single use; a notice goes to the address on every recovery; recovery never silently revokes (so the owner's devices keep working and can disable the user); throttles per address and IP. The per-address limit (3 an hour) also lets anyone hold back one person's recovery for an hour by asking first; M10-A's rate limits bound how many addresses one network can do that to (the identity policy, and the per-IP recovery throttle now per network), but holding back a single address stays possible: accepted, since the per-address cap is what protects the mailbox, and a user with a passkey needs no recovery |
-| Recovery by email sidesteps an identity provider's multi-factor rules, conditional access or offboarding (as built, M8-A2) | Users linked to a provider get no recovery link and their recovery links stop working once linked, unless `Aronia:Identity:Recovery:AllowLinkedUsers`; a user removed at the provider can't get a new passkey here by email (passkeys registered before, and existing connections, still need `users.disable`) |
+| A malicious OAuth client or a client id that points inward | CIMD fetched through the SSRF guard, exact redirect matching, the client's host and loopback warnings on the consent page, tokens bound to one resource, a code or refresh token reused revokes the connection |
+| A user takes another's grants with an unverified email at the OIDC provider | The email is the user id only when the ID token says `email_verified: true`; else the provider's subject. `Aronia:Identity:Oidc:TrustEmailWithoutVerification` trusts an email without the claim, per provider: turn it on only for a provider that issues verified emails alone (a single-tenant workforce directory), since anyone who can set an unverified email there could sign in as that address and inherit its grants. |
+| A mailbox taken over to recover someone's user | Recovery links are short-lived and single use; a notice goes to the address on every recovery; recovery never silently revokes (so the owner's devices keep working and can disable the user); throttles per address and IP. The per-address limit (3 an hour) also lets anyone hold back one person's recovery for an hour by asking first; M10-A's rate limits bound how many addresses one network can do that to (the identity policy, and the per-IP recovery throttle now per network), but holding back a single address stays possible: accepted, since the per-address cap is what protects the mailbox, and a user with a passkey needs no recovery |
+| Recovery by email sidesteps an identity provider's multi-factor rules, conditional access or offboarding | Users linked to a provider get no recovery link and their recovery links stop working once linked, unless `Aronia:Identity:Recovery:AllowLinkedUsers`; a user removed at the provider can't get a new passkey here by email (passkeys registered before, and existing connections, still need `users.disable`) |
 | A recovery request reveals whether an address is a user (by its answer, timing or a mail failure; as built, M8-A2) | The request only records the address and queues the job, the same work for every address; the job looks it up and mails outside the request |
-| An identity provider's subject posing as an email address (as built, M8-A) | Users are keyed by a trusted email or a subject that isn't email-shaped; such a sign-in is refused |
-| One provider's subject signing in as another provider's user with the same id (as built, M8-A2) | Existing users are found only by a linked login or a trusted email, never by a bare subject; a new subject-keyed user whose id is taken is refused; the profile is updated only from a linked provider |
-| Per-IP throttles defeated or turned on everyone behind a proxy (as built, M8-A2) | The client address comes from `X-Forwarded-For` only from the proxies named in `Aronia:ForwardedHeaders` (documented above and in the template) |
+| An identity provider's subject posing as an email address | Users are keyed by a trusted email or a subject that isn't email-shaped; such a sign-in is refused |
+| One provider's subject signing in as another provider's user with the same id | Existing users are found only by a linked login or a trusted email, never by a bare subject; a new subject-keyed user whose id is taken is refused; the profile is updated only from a linked provider |
+| Per-IP throttles defeated or turned on everyone behind a proxy | The client address comes from `X-Forwarded-For` only from the proxies named in `Aronia:ForwardedHeaders` (documented above and in the template) |
 | Floods of requests, or of made-up tokens, exhausting a replica or storage (M10-A) | Rate limits per API, per actor and client for valid tokens and per network otherwise ([06](06-api.md#rate-limits)); a token is looked up only while its network has requests left; the key table is bounded (exact keys up to a cap, then shared counters by hash); per-flow security throttles stay in Postgres across replicas. M10-B: a token counts against its user only where it is accepted; a network prefix (IPv4 /24, IPv6 /48) is limited as a whole before its networks get keys, so one party's addresses can't crowd others into the shared counters; loopback isn't exempt outside development or with forwarding headers. JSON bodies an actor has in flight are capped together (`BodyBytesPerActor`) |
 | A sync source used to reach inside, or to plant other bytes (M10-B) | Sources are configured on the target's host only (never named in a request); fetched through `SafeHttp` (public addresses only outside development unless the source allows private networks, no redirects, a timeout covering the whole read); a fall-through file is kept only when its SHA-256 and size match the blob the sync recorded, and requests for one missing file share one fetch; a target reads a page of at most `Aronia:Sync:MaxResponseBytes`; the source token reads (`content:read`); users, tokens, identity and secrets are never in the feed, and `--scrub` keeps `[PersonalData]` values on the source |
 | A source's personal data copied into a lower environment by a token that merely reads content (M10-B2) | Outside development a source scrubs `[PersonalData]` values whatever is asked (`Aronia:Sync:RequireScrub`); with it off, only an actor holding `sync.readPersonalData`, which neither `*` nor any built-in role grants, reads them unscrubbed; scrubbing gives values that publish (the build checks, ARN0029); a scrubbed page isn't pushed over real values (M10-C1). Not guarded: pulling a scrubbed page into an environment that holds real values (the placeholders replace them; a pull is meant to bring a higher environment's content down) |
@@ -1816,7 +1800,7 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 | Anonymous searches spending the embedding provider (M10-B) | A query embedding is cached per replica (LRU); a new one counts against the `search` rate policy and the replica's query budget (a rate and a concurrency, apart from the indexer's); past either the search ranks by full text (uncached, with a warning), so cost stays bounded and search keeps answering |
 | Content sent to the embedding provider | With vector search on, the title and `[Searchable]` text of every published entry goes to the configured provider, those of entries only members read included, and so do visitors' searches; fields with a visibility and `[PersonalData]` fields never do ([10](10-platform.md#search)). Which provider may have the rest is the operator's decision |
 | An IPv6 client rotating addresses inside its /64 to get around per-IP throttles (M10-A) | Every per-IP limit and throttle keys on the network: an IPv4 address or an IPv6 /64 (recovery and password attempts too, since M10-A) |
-| A user administrator disables or deletes someone with more rights (as built, M8-A2) | `users.disable`, `users.enable` and `users.delete` need every permission the target holds, in the domain core; since M8-B1 so do `tokens.revoke` on another user's token, `connections.revoke` on another user's connection and `users.invite` of an existing user (it renames them and replaces their pending link), dry runs included |
+| A user administrator disables or deletes someone with more rights | `users.disable`, `users.enable` and `users.delete` need every permission the target holds, in the domain core; since M8-B1 so do `tokens.revoke` on another user's token, `connections.revoke` on another user's connection and `users.invite` of an existing user (it renames them and replaces their pending link), dry runs included |
 | A second identity provider vouching for an address takes over the account of someone who signs in another way (M8-B1) | A trusted email finds only a user with no sign-in method yet, unless the provider sets `LinkByEmail` (its directory's addresses are the people's); the person is told to sign in the usual way, not how; the profile changes only from a linked provider |
 | A deleted user's requests in flight leave tokens (or events naming them) behind, which a user invited again with the address would inherit (M8-B1) | Deletion takes the user's access lock exclusively and the user's writes share it; later writes find their token gone; tokens name the user row's creation time and stop working when it changes |
 | Dynamic registration flooded, or used to pose as a known app (M8-B1) | Public clients only; redirect URIs on loopback or the allow-list (checked at every authorization); per network (an IPv4 address or an IPv6 /64) 10 registrations an hour and 20 unused, 500 unused in all with one unused registration making room (M8-B2): the oldest from the network holding the most, never one with an authorization request still waiting (M8-C); unused registrations expire in a day; loopback redirects as IP literals, never mixed with web redirects; the consent page says the name isn't verified and names the host it returns to; the client's name on tokens and changesets carries that host |

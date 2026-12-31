@@ -336,7 +336,7 @@ public interface IPlatformStore
     /// Whether a run is runnable now under the same rules as <see cref="ClaimJobRunAsync"/> (a queued run that is due,
     /// or a running run whose lease has expired, and whose concurrency key is free). A read: nothing is claimed.
     /// </summary>
-    ValueTask<bool> HasRunnableJobRunAsync(TimeProvider clock, CancellationToken ct);
+    ValueTask<bool> HasRunnableJobRunAsync(TimeProvider clock, CancellationToken ct, IReadOnlyCollection<string>? jobs = null);
 
     ValueTask InsertJobRunAsync(JobRunRow run, CancellationToken ct);
 
@@ -354,7 +354,7 @@ public interface IPlatformStore
     /// run under a live lease, with <c>FOR UPDATE SKIP LOCKED</c>: it becomes running, its attempts go up by one, and it holds a lease.
     /// As for <see cref="IOperationStore.ClaimRunAsync"/>, the lease begins when the claim gets to write, and what is runnable is decided as of when it asked.
     /// </summary>
-    ValueTask<JobRunRow?> ClaimJobRunAsync(TimeProvider clock, TimeSpan lease, CancellationToken ct);
+    ValueTask<JobRunRow?> ClaimJobRunAsync(TimeProvider clock, TimeSpan lease, CancellationToken ct, IReadOnlyCollection<string>? jobs = null);
 
     /// <summary>Leases a run again from when the heartbeat gets to write (fenced by its attempts); false when the run isn't this claim's any more.</summary>
     ValueTask<bool> HeartbeatJobRunAsync(Guid id, int attempts, TimeProvider clock, TimeSpan lease, CancellationToken ct);

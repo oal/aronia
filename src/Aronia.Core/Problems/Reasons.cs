@@ -232,6 +232,9 @@ public enum NotFoundReason
 
     /// <summary>The event handler has no parked or failing event with the id (M18-A).</summary>
     HandlerFailure,
+
+    /// <summary>There is no form submission with the id that the actor may read (issue 829).</summary>
+    Submission,
 }
 
 public enum ConflictReason

@@ -1,0 +1,7 @@
+@using Aronia.Forms
+<FormView Value="_newsletter" />
+
+@code {
+    // A footer that is a component of its own renders its form in another order than one written in the layout.
+    private readonly Ref<FormEntry> _newsletter = new(SiteHost.Id("newsletter-form"));
+}

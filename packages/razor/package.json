@@ -2,10 +2,10 @@
   "name": "@aronia-cms/razor",
   "version": "0.1.0",
   "private": true,
-  "description": "The scripts of the Razor front end, each one file, which the Aronia.Razor package embeds and serves: preview (the badge, the overlay and the bridge of @aronia-cms/preview) and the statistics elements of @aronia-cms/client.",
+  "description": "The scripts of the Razor front end, each one file, which the Aronia.Razor and Aronia.Forms.Razor packages embed and serve: preview (the badge, the overlay and the bridge of @aronia-cms/preview), the statistics elements of @aronia-cms/client, and sending a form in place.",
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json --noEmit && vite build && vite build --mode statistics",
+    "build": "tsc -p tsconfig.json --noEmit && vite build && vite build --mode statistics && vite build --mode forms",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "tsc -p tsconfig.json --noEmit && vitest run --testTimeout 30000 --hookTimeout 60000"
   },

@@ -59,3 +59,6 @@ Each rule below has two or three implementations on purpose, held together by th
   change to both and to `statistics/bots.json`, which both suites run. The other files in `statistics` have one implementation, in the CMS.
 - `agent-tools/cases.json` has one implementation, `AgentTools.Contract.cs` in `Aronia.AspNetCore`, that `Aronia.Cli` compiles too. `AgentToolContractTests` is compiled into both
   suites and runs the cases on each build.
+- Forms: `tests/fixtures/forms` holds how a posted body becomes answers (`bodies.json`), the same-origin rule (`origin.json`), the answers and the sent cookie
+  (`answers.json`) and the visitor message texts (`messages.json`). `Aronia.Forms`'s `FormSubmissionBodies`, `Aronia.Razor`'s `PreviewRules` and `FormMessages` run
+  them in `FormsFixtureTests`; the JavaScript front ends run the same files later. Change the cases before any copy.

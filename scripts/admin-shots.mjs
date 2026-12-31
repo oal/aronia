@@ -64,6 +64,7 @@ export const E2E_FLOWS = {
   "end-times": { fns: ["endTimesFlow"] },
   week: { fns: ["weekFlow"], news: true },
   statistics: { fns: ["statisticsFlow"] },
+  forms: { fns: ["formsFlow"] },
   redirects: { fns: ["redirectsFlow"] },
   "cross-site": { fns: ["crossSiteFlow"], phase: "cross-site", only: ["m14a"] },
   "four-eyes": { fns: ["fourEyesFlow"], phase: "four-eyes", only: ["m15b"] },
@@ -87,7 +88,7 @@ export const E2E_PARTS = {
   content: ["m14a", "m14b", "cross-site", "m20d", "m21b", "multisite"],
   people: ["m15b", "four-eyes", "redirects"],
   changesets: ["m15a", "m24", "writemode", "review-again", "stage", "kept", "end-times"],
-  fields: ["m18c", "m23", "week", "statistics", "matched"],
+  fields: ["m18c", "m23", "week", "statistics", "matched", "forms"],
 };
 
 /** Whether a run takes a flow: all of them, a part's own, or those E2E_ONLY names. */
@@ -9439,6 +9440,339 @@ export async function statisticsFlow({ browser, host, storageState, out, dev }) 
     await b.context.close();
   }
   ok(`Statistics is axe and CSP clean in English and Norwegian, light and dark, from 320 px up; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
+ * Forms (13-admin.md#forms) on a real host with the package on: a form made through the API and submissions posted
+ * through the endpoint (two normal, one spam), then on a desktop and a phone: the list with counts, the inbox opened on
+ * unhandled, one submission read (its answers as text and never as links), handled with Undo, the filters, the CSV
+ * export as a file, spam moved out of the spam folder, one deleted through its dry run, and the counts after it.
+ * Screenshots in artifacts/admin-shots/forms/.
+ */
+export async function formsFlow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot, until } = flowKit({ browser, host, out, asDev, written });
+  const site = "main";
+  const openAsOla = (options = {}) => open({ storageState, ...options });
+  const textOf = (locator) => locator.evaluate((el) => el.textContent ?? "");
+  const { secret: submitToken } = await asDev("POST", "tokens", { kind: "service", name: "Website forms", scopes: ["forms:submit"] });
+  const makeForm = async (title) => {
+    const made = await asDev("POST", "entries", {
+      type: "form",
+      site,
+      locale: "en",
+      target: "shared",
+      fields: {
+        title,
+        submitText: "Send",
+        successMessage: "Thank you for your message. We reply by email.",
+        inputs: [
+          { key: "name", type: "formShortTextInput", fields: { label: "Your name", required: true, name: "name" } },
+          { key: "email", type: "formEmailInput", fields: { label: "Email", required: true, name: "email" } },
+          { key: "message", type: "formLongTextInput", fields: { label: "Message", required: true, name: "message" } },
+        ],
+      },
+    });
+    const id = made.entry.id;
+    await asDev("POST", `entries/${id}/publish`, { locales: ["en"] });
+    return id;
+  };
+  const submit = async (form, name, email, message, spam = false) => {
+    const id = randomUUID();
+    const response = await fetch(`${host}/api/authoring/v1/forms/submit`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${submitToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id,
+        form,
+        site,
+        locale: "en",
+        page: "/contact",
+        answers: { name, email, message },
+        ...(spam ? { hidden: "a bot filled this in" } : {}),
+      }),
+    });
+    const body = await response.json().catch(() => null);
+    if (response.status !== 200 || body?.status !== "sent") fail(`a form submission answered ${response.status} ${JSON.stringify(body)}`);
+    return id;
+  };
+
+  // ---- Desktop ----
+  const title = "Contact us";
+  const form = await makeForm(title);
+  const firstId = await submit(form, "Ada Lovelace", "ada@example.com", "Hello! We would like to visit on Sunday.");
+  const secondId = await submit(form, "Grace Hopper", "grace@example.com", "Hello <b>not HTML</b> at https://example.com/info");
+  const thirdId = await submit(form, "Ola Nordmann", "ola@example.com", "Hei! Når er biblioteket åpent i påsken?");
+  const fourthId = await submit(form, "Mina Sørensen", "mina@example.com", "Can you send the spring programme by post?");
+  const fifthId = await submit(form, "Tobias Lind", "tobias@example.com", "Please call me back.\nI am free after 15:00.");
+  const longLine = "This is a very long question about opening hours, group visits, the reading room and what the library offers on Sundays. ".repeat(5).trim();
+  const sixthId = await submit(form, "Long Question", "long@example.com", `${longLine}\nAnd a second line of the message.`);
+  const spamId = await submit(form, "Promo", "promo@example.com", "Buy cheap tickets now!", true);
+  const a = await openAsOla({ device: "desktop" });
+  await a.page.goto(`${host}/admin/forms`);
+  const formRow = a.page.locator(`[data-testid="form-row"][data-form="${form}"]`);
+  await formRow.waitFor({ timeout: 15_000 });
+  if (!(await textOf(formRow.getByTestId("forms-unhandled"))).includes("6 unhandled")) fail(`the list doesn't show 6 unhandled: ${await formRow.innerText()}`);
+  if (!(await textOf(formRow.getByTestId("forms-submissions"))).includes("6 submissions")) fail(`the list doesn't show 6 submissions: ${await formRow.innerText()}`);
+  if (!(await textOf(formRow.getByTestId("forms-spam"))).includes("1 in spam")) fail(`the list doesn't show 1 in spam: ${await formRow.innerText()}`);
+  if (!((await formRow.getByRole("link", { name: "Edit form: Contact us" }).getAttribute("href")) ?? "").endsWith(`/admin/entries/${form}`)) fail("the form has no link to the ordinary editor");
+  await check(a.page, a.errors, "Forms, the list (en, light, desktop)", { strict: true });
+  await shoot(a.page, "forms-en-light-desktop", { fullPage: true });
+  ok("the Forms section lists the form with its counts and a link to the editor");
+
+  await formRow.getByTestId(`form-open-${form}`).click();
+  await a.page.getByTestId("forms-submission-list").waitFor({ timeout: 15_000 });
+  await until("the inbox doesn't show the six unhandled submissions newest first", async () => {
+    const rowIds = await a.page.getByTestId("submission-row").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-submission")));
+    return JSON.stringify(rowIds) === JSON.stringify([sixthId, fifthId, fourthId, thirdId, secondId, firstId]);
+  });
+  const longRowText = await a.page.getByTestId(`open-${sixthId}`).innerText();
+  for (const expected of ["Long Question", "long@example.com", "This is a very long question about opening hours"]) if (!longRowText.includes(expected)) fail(`the long submission's row doesn't show "${expected}": ${longRowText}`);
+  const cutStyle = await a.page.getByTestId(`open-${sixthId}`).locator(".forms-row-rest").evaluate((el) => getComputedStyle(el).textOverflow);
+  if (cutStyle !== "ellipsis") fail(`the long submission's row isn't cut with an ellipsis: ${cutStyle}`);
+  const multiRowText = await a.page.getByTestId(`open-${fifthId}`).innerText();
+  for (const expected of ["Tobias Lind", "tobias@example.com", "Please call me back."]) if (!multiRowText.includes(expected)) fail(`the multi-line submission's row doesn't show "${expected}": ${multiRowText}`);
+  const graceRowText = await a.page.getByTestId(`open-${secondId}`).innerText();
+  for (const expected of ["Grace Hopper", "grace@example.com", "Hello <b>not HTML</b> at https://example.com/info"]) if (!graceRowText.includes(expected)) fail(`the inbox row doesn't show "${expected}": ${graceRowText}`);
+  await check(a.page, a.errors, "Forms, the inbox (en, light, desktop)", { strict: true });
+  await shoot(a.page, "inbox-en-light-desktop", { fullPage: true });
+
+  // Read one: its answers as text, never markup or a link; no answer in the address or storage.
+  await a.page.getByTestId(`open-${secondId}`).click();
+  const detail = a.page.getByTestId("submission-detail");
+  await detail.waitFor({ timeout: 15_000 });
+  await detail.getByTestId("submission-actions").waitFor({ timeout: 15_000 });
+  const cutRow = await a.page.getByTestId(`open-${sixthId}`).locator(".forms-row-rest").evaluate((el) => ({ over: el.scrollWidth > el.clientWidth, style: getComputedStyle(el).textOverflow }));
+  if (!cutRow.over || cutRow.style !== "ellipsis") fail(`the long submission's row isn't cut with an ellipsis beside the submission: ${JSON.stringify(cutRow)}`);
+  const detailText = await detail.innerText();
+  for (const expected of ["Grace Hopper", "grace@example.com", "Hello <b>not HTML</b> at https://example.com/info"]) if (!detailText.includes(expected)) fail(`the submission doesn't show "${expected}": ${detailText}`);
+  if ((await detail.locator(".forms-answer-value b, .forms-answer-value img, .forms-answer-value script").count()) > 0) fail("an answer became markup");
+  if ((await detail.locator(".forms-answer-value a").count()) > 0) fail("an address in an answer became a link");
+  const kept = await a.page.evaluate(() => [location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage)].join("\n"));
+  for (const secret of ["grace@example.com", "Hello <b>not HTML</b>"]) if (kept.includes(secret)) fail(`the answer "${secret}" is in the address or browser storage`);
+  const [listWidth, detailWidth] = await a.page.evaluate(() => [
+    document.querySelector(".forms-inbox-list")?.getBoundingClientRect().width ?? 0,
+    document.querySelector(".forms-detail")?.getBoundingClientRect().width ?? 0,
+  ]);
+  if (Math.abs(listWidth - detailWidth) > 80) fail(`the list (${Math.round(listWidth)} px) and the submission (${Math.round(detailWidth)} px) aren't about equal width`);
+  await check(a.page, a.errors, "Forms, one submission (en, light, desktop)", { strict: true });
+  await shoot(a.page, "submission-en-light-desktop");
+  // The multi-line one in full, reached with Previous, to check lines stay text.
+  await detail.getByTestId("submission-previous").click();
+  await until("the previous submission didn't open", async () => (await a.page.getByTestId("submission-detail").getByTestId("submission-answers").innerText().catch(() => "")).includes("Hei!"));
+  await detail.getByTestId("submission-previous").click();
+  await until("the second previous submission didn't open", async () => (await a.page.getByTestId("submission-detail").getByTestId("submission-answers").innerText().catch(() => "")).includes("Can you send the spring programme"));
+  await detail.getByTestId("submission-previous").click();
+  await until("the multi-line submission didn't open", async () => (await a.page.getByTestId("submission-detail").getByTestId("submission-answers").innerText().catch(() => "")).includes("I am free after 15:00."));
+  await shoot(a.page, "submission-multiline-en-light-desktop");
+  await a.page.getByTestId("submission-close").click();
+  await a.page.getByTestId(`open-${secondId}`).click();
+  await detail.getByTestId("submission-handle").waitFor({ timeout: 15_000 });
+
+  // Mark as handled: the next unhandled opens, Undo brings the row back, then it is handled again.
+  await detail.getByTestId("submission-handle").click();
+  await a.page.getByTestId("toast").getByText("Marked as handled.").waitFor({ timeout: 10_000 });
+  await until("the handled row stayed in the unhandled list", async () => (await a.page.getByTestId(`open-${secondId}`).count()) === 0);
+  if ((await a.page.getByTestId("forms-tab-inbox-count").innerText()) !== "5") fail(`the inbox count after handling is ${await a.page.getByTestId("forms-tab-inbox-count").innerText()}`);
+  await a.page.getByTestId("toast").getByRole("button", { name: "Undo" }).click();
+  await a.page.getByTestId(`open-${secondId}`).waitFor({ timeout: 15_000 });
+  await a.page.getByTestId(`open-${secondId}`).click();
+  const again = a.page.getByTestId("submission-detail");
+  await again.getByTestId("submission-handle").click();
+  await until("the handled row stayed in the unhandled list after handling again", async () => (await a.page.getByTestId(`open-${secondId}`).count()) === 0);
+  await a.page.getByTestId("submission-close").click();
+  await a.page.getByTestId("forms-filter-all").click();
+  const handledRow = a.page.locator(`[data-testid="submission-row"][data-submission="${secondId}"]`);
+  await handledRow.waitFor({ timeout: 15_000 });
+  if (!(await handledRow.innerText()).includes("Handled by Ola Nordmann")) fail(`the handled row doesn't say who handled it: ${await handledRow.innerText()}`);
+  if ((await handledRow.locator(".forms-row-dot").count()) !== 0) fail("a handled row has the unhandled dot");
+  await a.page.getByTestId("forms-filter-unhandled").click();
+  await a.page.getByTestId(`open-${firstId}`).waitFor({ timeout: 15_000 });
+  ok("a submission was read as text, handled, undone and handled again, and the filter shows it as handled by Ola");
+
+  // Export as CSV: a file of its own, with the answers, and no spam.
+  const [download] = await Promise.all([a.page.waitForEvent("download"), a.page.getByTestId("forms-export").click()]);
+  const csvPath = await download.path();
+  const csv = readFileSync(csvPath, "utf8");
+  for (const expected of ["\uFEFFreceived,locale,name,email,message", "Ada Lovelace", "Grace Hopper", "https://example.com/info", "Please call me back."]) if (!csv.includes(expected)) fail(`the CSV doesn't hold "${expected}": ${csv.slice(0, 400)}`);
+  if (csv.includes("Buy cheap tickets now!")) fail("the CSV of the inbox includes spam");
+  if (!download.suggestedFilename().endsWith(".csv")) fail(`the exported file isn't named .csv: ${download.suggestedFilename()}`);
+  ok("the inbox exported as a CSV file with the answers and without spam");
+
+  // The spam folder: one spam, moved out with Not spam, and back in the inbox.
+  await a.page.getByTestId("forms-tab-spam").click();
+  await a.page.getByTestId(`not-spam-${spamId}`).waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "Forms, spam (en, light, desktop)", { strict: true });
+  await shoot(a.page, "spam-en-light-desktop", { fullPage: true });
+  await a.page.getByTestId(`not-spam-${spamId}`).click();
+  await a.page.getByText("Moved out of spam.").waitFor({ timeout: 10_000 });
+  await until("the submission stayed in spam after Not spam", async () => (await a.page.getByTestId(`not-spam-${spamId}`).count()) === 0);
+  if ((await a.page.getByTestId("forms-tab-spam-count").innerText()) !== "0") fail("the spam count didn't drop after Not spam");
+  await a.page.getByTestId("forms-tab-inbox").click();
+  await a.page.getByTestId(`open-${spamId}`).waitFor({ timeout: 15_000 });
+
+  // Delete one from its opened submission: the dry run's count in the dialog, then the call with its confirm token.
+  await a.page.getByTestId(`open-${firstId}`).click();
+  const toDelete = a.page.getByTestId("submission-detail");
+  await toDelete.getByTestId("submission-delete").waitFor({ timeout: 15_000 });
+  await toDelete.getByTestId("submission-delete").click();
+  const deleteDialog = a.page.getByTestId("delete-submission-dialog");
+  await deleteDialog.getByText("This permanently deletes 1 submission. It can't be undone.").waitFor({ timeout: 15_000 });
+  await deleteDialog.getByTestId("delete-submission-confirm").click();
+  await a.page.getByText("Submission deleted.").waitFor({ timeout: 10_000 });
+  await until("the deleted submission stayed in the inbox", async () => (await a.page.getByTestId(`open-${firstId}`).count()) === 0);
+  ok("spam was moved back to the inbox and a submission was deleted through its dry run");
+
+  // Recipients, in the same form page.
+  await a.page.getByTestId("forms-tab-recipients").click();
+  await a.page.getByRole("textbox", { name: "Email addresses" }).waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "Forms, recipients (en, light, desktop)", { strict: true });
+  await shoot(a.page, "recipients-en-light-desktop", { fullPage: true });
+
+  // Back to the list: the counts followed every change, without a reload.
+  await a.page.getByRole("link", { name: "Forms" }).first().click();
+  await formRow.waitFor({ timeout: 15_000 });
+  if (!(await textOf(formRow.getByTestId("forms-unhandled"))).includes("5 unhandled")) fail(`the list's unhandled count isn't 5: ${await formRow.innerText()}`);
+  await shoot(a.page, "forms-after-en-light-desktop", { fullPage: true });
+  await a.context.close();
+
+  // Norwegian and dark, inside the whole admin too.
+  for (const variant of [
+    { lang: "nb", theme: "dark", label: "nb-dark" },
+    { lang: "nb", theme: "light", label: "nb-light" },
+    { lang: "en", theme: "dark", label: "en-dark" },
+  ]) {
+    const other = await openAsOla({ lang: variant.lang, theme: variant.theme, device: "desktop" });
+    await other.page.goto(`${host}/admin/forms`);
+    await other.page.getByTestId("forms-list").waitFor({ timeout: 15_000 });
+    await other.page.mouse.move(1, 1);
+    await noSidewaysScroll(other.page, `Forms (${variant.label}, desktop)`);
+    await check(other.page, other.errors, `Forms (${variant.label}, desktop)`, { strict: true });
+    await shoot(other.page, `forms-${variant.label}-desktop`, { fullPage: true });
+    await other.page.locator(`[data-testid="form-row"][data-form="${form}"]`).getByTestId(`form-open-${form}`).click();
+    await other.page.getByTestId("forms-submission-list").waitFor({ timeout: 15_000 });
+    await other.page.mouse.move(1, 1);
+    await check(other.page, other.errors, `Forms, the inbox (${variant.label}, desktop)`, { strict: true });
+    await shoot(other.page, `inbox-${variant.label}-desktop`, { fullPage: true });
+    await other.context.close();
+  }
+
+  // ---- Phone ----
+  const phoneTitle = "Support form";
+  const phoneForm = await makeForm(phoneTitle);
+  const phoneFirst = await submit(phoneForm, "Phone One", "phone.one@example.com", "A question from a phone.");
+  const phoneSecond = await submit(phoneForm, "Phone Two", "phone.two@example.com", "Another question from a phone.");
+  const phoneSpam = await submit(phoneForm, "Phone Spam", "phone.spam@example.com", "Phone spam!", true);
+  const b = await openAsOla({ device: "phone" });
+  await b.page.goto(`${host}/admin/forms`);
+  const phoneRow = b.page.locator(`[data-testid="form-row"][data-form="${phoneForm}"]`);
+  await phoneRow.waitFor({ timeout: 15_000 });
+  await noSidewaysScroll(b.page, "Forms, the list (en, light, phone)");
+  await check(b.page, b.errors, "Forms, the list (en, light, phone)", { strict: true });
+  await shoot(b.page, "forms-en-light-phone", { fullPage: true });
+  await phoneRow.getByTestId(`form-open-${phoneForm}`).click();
+  await b.page.getByTestId("forms-submission-list").waitFor({ timeout: 15_000 });
+  await noSidewaysScroll(b.page, "Forms, the inbox (en, light, phone)");
+  await check(b.page, b.errors, "Forms, the inbox (en, light, phone)", { strict: true });
+  await shoot(b.page, "inbox-en-light-phone", { fullPage: true });
+  await b.page.getByTestId(`open-${phoneSecond}`).click();
+  const phoneDialog = b.page.getByRole("dialog");
+  const phoneDetail = phoneDialog.getByTestId("submission-detail");
+  await phoneDetail.waitFor({ timeout: 15_000 });
+  await phoneDetail.getByTestId("submission-actions").waitFor({ timeout: 15_000 });
+  const phoneText = await phoneDetail.innerText();
+  for (const expected of ["Phone Two", "phone.two@example.com", "Another question from a phone."]) if (!phoneText.includes(expected)) fail(`the phone's submission doesn't show "${expected}": ${phoneText}`);
+  const phoneKept = await b.page.evaluate(() => [location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage)].join("\n"));
+  for (const secret of ["phone.two@example.com", "Another question from a phone."]) if (phoneKept.includes(secret)) fail(`the answer "${secret}" is in the address or browser storage on the phone`);
+  await check(b.page, b.errors, "Forms, one submission (en, light, phone)", { strict: true });
+  await shoot(b.page, "submission-en-light-phone");
+  await phoneDetail.getByTestId("submission-handle").click();
+  await b.page.getByTestId("toast").getByText("Marked as handled.").waitFor({ timeout: 10_000 });
+  await b.page.getByTestId("toast").getByRole("button", { name: "Undo" }).click();
+  await until("the phone's handled row didn't come back on Undo", async () => (await b.page.getByTestId(`open-${phoneSecond}`).count()) > 0);
+  await b.page.getByTestId("submission-close").click();
+  await b.page.getByTestId(`open-${phoneSecond}`).click();
+  const phoneAgain = b.page.getByRole("dialog").getByTestId("submission-detail");
+  await phoneAgain.getByTestId("submission-handle").waitFor({ timeout: 15_000 });
+  await phoneAgain.getByTestId("submission-handle").click();
+  await until("the phone's handled row stayed in the unhandled list", async () => (await b.page.getByTestId(`open-${phoneSecond}`).count()) === 0);
+  await b.page.getByTestId("submission-close").click();
+  const [phoneDownload] = await Promise.all([b.page.waitForEvent("download"), b.page.getByTestId("forms-export").click()]);
+  const phoneCsv = readFileSync(await phoneDownload.path(), "utf8");
+  for (const expected of ["Phone One", "Phone Two"]) if (!phoneCsv.includes(expected)) fail(`the phone's CSV doesn't hold "${expected}"`);
+  if (phoneCsv.includes("Phone Spam")) fail("the phone's CSV of the inbox includes spam");
+  await b.page.getByTestId("forms-tab-spam").click();
+  await b.page.getByTestId(`not-spam-${phoneSpam}`).waitFor({ timeout: 15_000 });
+  await b.page.getByTestId(`not-spam-${phoneSpam}`).click();
+  await b.page.getByText("Moved out of spam.").waitFor({ timeout: 10_000 });
+  await b.page.getByTestId("forms-tab-inbox").click();
+  await b.page.getByTestId(`open-${phoneSpam}`).waitFor({ timeout: 15_000 });
+  await b.page.getByTestId(`open-${phoneFirst}`).click();
+  const phoneToDelete = b.page.getByRole("dialog").getByTestId("submission-detail");
+  await phoneToDelete.getByTestId("submission-delete").waitFor({ timeout: 15_000 });
+  await phoneToDelete.getByTestId("submission-delete").click();
+  const phoneDelete = b.page.getByTestId("delete-submission-dialog");
+  await phoneDelete.getByText("This permanently deletes 1 submission. It can't be undone.").waitFor({ timeout: 15_000 });
+  await phoneDelete.getByTestId("delete-submission-confirm").click();
+  await b.page.getByText("Submission deleted.").waitFor({ timeout: 10_000 });
+  await until("the phone's deleted submission stayed in the inbox", async () => (await b.page.getByTestId(`open-${phoneFirst}`).count()) === 0);
+  await noSidewaysScroll(b.page, "Forms, the inbox after deleting (en, light, phone)");
+  await b.context.close();
+
+  // ---- The form itself, in two languages ----
+  const inputs = (name, topic, choices) => [
+    { key: "name", type: "formShortTextInput", fields: { label: name, required: true, name: "name" } },
+    { key: "topic", type: "formChoiceInput", fields: { label: topic, required: true, name: "topic", options: choices.map((label, i) => ({ key: `o${i + 1}`, type: "formOption", fields: { label } })) } },
+  ];
+  const signUp = await asDev("POST", "entries", {
+    type: "form",
+    site,
+    locale: "en",
+    fields: { title: "Sign up", submitText: "Send", successMessage: "Thank you. We have your place.", inputs: inputs("Your name", "Which evening?", ["Tuesday", "Thursday"]) },
+  });
+  const twoLanguages = signUp.entry.id;
+  await asDev("POST", `entries/${twoLanguages}/locales`, {
+    locale: "nb",
+    from: "en",
+    fields: { title: "Meld deg på", submitText: "Send inn", successMessage: "Takk. Du har fått plass.", inputs: inputs("Navnet ditt", "Hvilken kveld?", ["Tirsdag", "Torsdag"]) },
+  });
+  await asDev("POST", `entries/${twoLanguages}/publish`, {});
+  const inputsOf = async (locale) => (await asDev("GET", `entries/${twoLanguages}?locale=${locale}`)).fields.inputs;
+  const c = await openAsOla({ device: "desktop" });
+  await c.page.goto(`${host}/admin/entries/${twoLanguages}?locale=en&mode=edit`);
+  const inputList = c.page.locator('[data-path="inputs"]');
+  await inputList.waitFor({ timeout: 15_000 });
+  await inputList.getByRole("button", { name: "Add a component" }).last().click();
+  await c.page.getByRole("menuitem", { name: "Phone" }).click();
+  // The last card: an input's options are cards of their own, inside its card.
+  const added = inputList.locator(".item-card").last();
+  await added.locator('[data-path^="inputs"][data-path$=".label"] input').waitFor({ timeout: 10_000 });
+  await added.locator('[data-path$=".label"] input').fill("Phone number");
+  await added.locator('[data-path$=".label"] input').press("Tab");
+  await until("the new input isn't in both languages, with its label only in English", async () => {
+    const [en, nb] = [await inputsOf("en"), await inputsOf("nb")];
+    return en.length === 3 && nb.length === 3 && nb[2].key === en[2].key && en[2].fields.label === "Phone number" && !nb[2].fields.label && nb[0].fields.label === "Navnet ditt";
+  });
+  await check(c.page, c.errors, "A form in the editor (en, light, desktop)", { strict: true });
+  await shoot(c.page, "form-editor-en-light-desktop");
+  await c.page.goto(`${host}/admin/entries/${twoLanguages}?locale=nb&mode=edit`);
+  const hint = c.page.getByTestId("matched-hint").filter({ hasText: "Phone number" }).first();
+  await hint.waitFor({ timeout: 15_000 });
+  await hint.scrollIntoViewIfNeeded();
+  await check(c.page, c.errors, "A form's Norwegian texts in the editor (en, light, desktop)", { strict: true });
+  await shoot(c.page, "form-editor-in-norwegian-en-light-desktop");
+  const norwegian = c.page.locator('[data-path="inputs"] .item-card').last().locator('[data-path$=".label"] input');
+  await norwegian.fill("Telefonnummer");
+  await norwegian.press("Tab");
+  await until("the Norwegian label wasn't saved, or changed the English one", async () => (await inputsOf("nb"))[2].fields.label === "Telefonnummer" && (await inputsOf("en"))[2].fields.label === "Phone number");
+  await asDev("POST", `entries/${twoLanguages}/publish`, {});
+  await c.context.close();
+  ok("an input added in English came to the Norwegian form with the English label as a hint, and both were published");
+
+  ok(`Forms works on a desktop and a phone; ${written.length} screenshots in ${out}`);
   return written;
 }
 

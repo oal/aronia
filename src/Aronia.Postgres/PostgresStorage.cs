@@ -508,6 +508,10 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
 
     private PostgresStatisticsStore? _statistics;
 
+    public IFormsStore Forms => _forms ??= new PostgresFormsStore(connection, transaction, _writes);
+
+    private PostgresFormsStore? _forms;
+
     public async ValueTask CommitAsync(CancellationToken cancellationToken)
     {
         // Released by a rollback: the transaction object may be another request's now.
