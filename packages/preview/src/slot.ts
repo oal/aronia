@@ -259,8 +259,10 @@ function markReload(win: Window): void {
 /** Whether a `beforeunload` event cancelled its navigation: a handler prevented it or asked the person to stay. */
 function cancelled(event: Event): boolean {
   if (event.defaultPrevented) return true;
+  // A plain `Event`'s `returnValue` is a boolean (`true` when not cancelled): only a `BeforeUnloadEvent`'s non-empty
+  // string asks the person to stay.
   const returnValue = (event as BeforeUnloadEvent).returnValue;
-  return typeof returnValue === "string" ? returnValue.length > 0 : returnValue === true;
+  return typeof returnValue === "string" && returnValue.length > 0;
 }
 
 /**

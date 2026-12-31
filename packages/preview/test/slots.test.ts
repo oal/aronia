@@ -384,6 +384,37 @@ describe("a preview reload under way when an edit starts", () => {
     await w.happyDOM.close();
   });
 
+  it("keeps the reload marker for a plain Event whose boolean returnValue is true, as Chromium's Event is", async () => {
+    vi.useFakeTimers();
+    const { w, doc, stops, replaced } = reloadingFrame();
+    const { FakeSource } = fakeSource();
+    let refreshes = 0;
+    const stop = startPreviewBridge({
+      refresh: () => {
+        refreshes++;
+        reloadPreview(doc);
+      },
+      debounceMs: 0,
+      document: doc,
+      EventSource: FakeSource,
+    });
+    reloadPreview(doc);
+    expect(replaced).toHaveLength(1);
+    // A plain Event's returnValue is true when it wasn't cancelled; only a cancelled beforeunload means the page stays.
+    const event = new w.Event("beforeunload");
+    (event as { returnValue?: unknown }).returnValue = true;
+    w.dispatchEvent(event);
+    await Promise.resolve();
+    const release = holdRefreshes(doc);
+    expect(stops).toHaveBeenCalledTimes(1);
+    release();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(refreshes).toBe(1);
+    expect(replaced).toHaveLength(2);
+    stop();
+    await w.happyDOM.close();
+  });
+
   it("clears a reload marker when beforeunload cancels the navigation", async () => {
     const cases: { name: string; early: boolean; cancel: (event: { readonly defaultPrevented: boolean; preventDefault(): void; returnValue?: unknown }) => void }[] = [
       { name: "preventDefault, before the bridge's listener", early: true, cancel: (event) => event.preventDefault() },
