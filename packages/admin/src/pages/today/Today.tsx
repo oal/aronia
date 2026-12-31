@@ -2,10 +2,10 @@
 // its thing on the stage. First what was sent back to them, then the reviews that wait for them, what they asked others to look at, what they were
 // writing, and below that what goes on around them: changesets in progress, scheduled and published lately, and what the
 // statistics found. A section without anything isn't drawn, and a changeset is in one of them only.
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
-import { mayRun, useAccess, useAdminClient, useAnyPreview, useIsMe, useSessionInfo, useSite, useWorkingIn } from "../../app.js";
+import { mayRun, useAccess, useAdminClient, useAnyPreview, useApp, useIsMe, useSessionInfo, useSite, useWorkingIn } from "../../app.js";
 import { nobodyCan, whoCan } from "../../components/Approvers.js";
 import { ChangesetSites } from "../../components/ChangesetSites.js";
 import { useStaged } from "../../components/frame.js";
@@ -21,9 +21,11 @@ import { askForCaret } from "../../editor/caret.js";
 import { useContentModel } from "../content/ContentLayout.js";
 import { NewPage, useNewPage } from "../content/NewPage.js";
 import type { FormModel } from "../../model/form.js";
+import { allFailed, failedTakedown } from "../../model/endTime.js";
+import { formatHere } from "../changeset/zones.js";
 import { useToSharedDraft } from "../content/scope.js";
 import { useFindings, WorthALook } from "../statistics/WorthALook.js";
-import { useChangesets, useKept, useMine, useMyEntries, useRows, type Listed, type Waiting } from "./reads.js";
+import { useChangesets, useFailedTakedowns, useKept, useMine, useMyEntries, useRows, type Listed, type Waiting } from "./reads.js";
 
 type Unfinished = { kind: "entry"; entry: Entry } | { kind: "changeset"; item: Changeset };
 const timeOf = (row: Unfinished) => (row.kind === "entry" ? row.entry.updatedAt : row.item.updatedAt);
@@ -41,6 +43,7 @@ export function Today({ shown, waiting, onPick }: { shown: boolean; waiting: Wai
   const { sorted } = mine;
   const drafts = useMyEntries("draft", shown);
   const edits = useMyEntries("changed", shown);
+  const takedowns = useFailedTakedowns(shown);
   const others = useChangesets("progress", { finished: false }, shown, 20);
   const scheduled = useChangesets("scheduled", { state: "scheduled", sort: "publishAt" }, shown);
   const published = useChangesets("published", { state: "published" }, shown);
@@ -75,10 +78,11 @@ export function Today({ shown, waiting, onPick }: { shown: boolean; waiting: Wai
     next: () => writing.behind.forEach((i) => lists[i]?.next()),
   };
 
-  const all = [writingList, others, scheduled, published];
+  const failedHere = takedowns.items.filter((e) => scope === null || e.site === null || e.site === scope);
+  const all = [writingList, takedowns, others, scheduled, published];
   const reading = settling || all.some((l) => l.pending) || findings.pending;
   const failed = all.some((l) => l.error) || Boolean(waiting.list.error ?? mine.owned.error ?? mine.authored.error);
-  const nothing = !reading && !failed && waiting.items.length + sorted.returned.length + sorted.withEditor.length + writing.items.length + progress.length + scheduled.items.length + published.items.length + findings.items.length === 0 && !all.some((l) => l.more);
+  const nothing = !reading && !failed && waiting.items.length + failedHere.length + sorted.returned.length + sorted.withEditor.length + writing.items.length + progress.length + scheduled.items.length + published.items.length + findings.items.length === 0 && !all.some((l) => l.more);
 
   if (access.data === undefined && access.isError)
     return (
@@ -95,6 +99,9 @@ export function Today({ shown, waiting, onPick }: { shown: boolean; waiting: Wai
   return (
     <div className="today" data-testid="today">
       {nothing ? <FirstDay model={model} onPick={onPick} /> : null}
+      <Section id="takedowns" title={t("today.takedowns")} list={{ ...takedowns, items: failedHere }}>
+        {(entry) => <TakedownRow key={entry.id} entry={entry} />}
+      </Section>
       <Section id="returned" title={t("today.returnedToYou")} list={{ ...mine.owned, items: sorted.returned, more: false, error: null }} quiet>
         {(row) => <ReturnedRow key={row.item.id} row={row} />}
       </Section>
@@ -370,6 +377,45 @@ function EntryRow({ entry }: { entry: Entry }) {
           <RelativeTime value={entry.lastEdit?.at ?? entry.updatedAt} />
           {where ? <span>{where}</span> : null}
           {changeset !== null ? <span>{t("today.leaves")}</span> : null}
+        </RowText>
+      </Link>
+    </li>
+  );
+}
+
+/** A page that should be off the site by now: it opens where the note over the bar says why and what to do. */
+function TakedownRow({ entry }: { entry: Entry }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const { changeset } = useWorkingIn();
+  const toSharedDraft = useToSharedDraft();
+  const pick = (event: MouseEvent) => {
+    if (!(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) && changeset !== null) toSharedDraft();
+  };
+  // A list has the entry in one language: where the one that failed is another, each is asked.
+  const others = entry.publishUntilFailed ? [] : entry.locales.filter((l) => l !== entry.locale);
+  const { api } = useApp();
+  const elsewhere = useQuery({
+    queryKey: ["entries", "today", "takedown-in", entry.id, others.join(), entry.updatedAt],
+    enabled: others.length > 0,
+    queryFn: async () => {
+      const reads = await Promise.all(others.map((locale) => api.call("entries.get", { entry: entry.id, locale }).then(({ sys }) => ({ ...sys, locale }), () => null)));
+      return allFailed(reads.flatMap((read) => (read === null ? [] : [read])))[0] ?? null;
+    },
+  }).data;
+  const failed = entry.publishUntilFailed ? { locale: entry.locale, at: entry.publishUntil ?? null, problem: entry.publishUntilFailed } : (elsewhere ?? null);
+  const refused = failedTakedown(failed?.problem);
+  const reason = refused?.kind === "entries" ? (`today.stillLive.${refused.blockers[0]!.how}` as const) : refused?.kind === "breaks" ? ("today.stillLive.breaks" as const) : null;
+  const locale = failed?.locale ?? entry.locale;
+  const name = entry.title ?? t("entry.untitled");
+  return (
+    <li className="today-row">
+      <Link to="/entries/$id" params={{ id: entry.id }} search={locale ? { locale } : {}} className="today-link" activeOptions={{ includeSearch: false }} activeProps={{ "aria-current": "page" }} onClick={pick} data-testid="today-takedown">
+        <Face icon="alert" />
+        <RowText title={elsewhere?.locale ? t("sent.titleIn", { title: name, language: i18n.languageName(elsewhere.locale, true) }) : name}>
+          <span>{failed?.at ? t("today.stillLive.at", { when: formatHere(failed.at, i18n.lang) }) : t("today.stillLive")}</span>
+          {reason === null ? null : <span>{t(reason)}</span>}
+          <span>{t("today.stillLive.again")}</span>
         </RowText>
       </Link>
     </li>

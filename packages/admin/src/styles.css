@@ -10168,6 +10168,7 @@ tr[data-chosen] {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
+  align-items: start;
 }
 .schedule-zone {
   grid-column: 1 / -1;
@@ -10212,6 +10213,58 @@ select.input.native-select {
 }
 .publish-dialog .dialog-body > * {
   margin: 0;
+}
+/* When it is taken off the site: under its tick, and beside when it goes live. */
+.end-fields,
+.end-when,
+.end-problem:not(:empty) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.end-when,
+.end-languages {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.end-when > legend,
+.end-languages > legend {
+  padding: 0;
+}
+.end-when p,
+.end-time p {
+  margin: 0;
+}
+.end-problem:empty {
+  display: none;
+}
+.end-languages > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+.end-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.end-time,
+.review-end {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+.end-time + .end-time,
+.review-end + .review-end {
+  margin-top: var(--space-3);
+}
+.end-failed > .icon {
+  color: var(--danger);
+}
+.update-part {
+  display: contents;
 }
 .publish-group {
   display: grid;

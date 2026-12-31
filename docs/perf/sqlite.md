@@ -110,6 +110,18 @@ A page of 50 through the Query API, 40 000 pages, p50 in ms:
 | `ancestor`, a section, sorted by a field | 3.8 | 8.4 |
 | Sorted by title (no index, on Postgres neither) | 114 | 106 |
 
+## Text filters
+
+`TextFilterBenchmark` (`ARONIA_PERF=1 ARONIA_TEST_STORAGE=sqlite`, Release, median of 5 runs, milliseconds) reads
+5 000, 20 000 and 100 000 landing pages of about 8 KB (150-character summary); both filters scan the type with no
+index. The last column is the old exact `startsWith` statement; the folded one and `containsText` fold in process.
+
+| Entries | containsText none | rare | common | common + count | rare, title | rare, title + count | startsWith rare | startsWith common | old startsWith |
+|---|---|---|---|---|---|---|---|---|---|
+| 5,000 | 50 | 64 | 4 | 85 | 69 | 127 | 57 | 3 | 28 |
+| 20,000 | 237 | 241 | 2 | 159 | 144 | 260 | 134 | 1 | 86 |
+| 100,000 | 678 | 639 | 1 | 912 | 1 087 | 2 074 | 638 | 1 | 399 |
+
 ## Search
 
 40 000 pages of 200 words, p50 in ms, with excerpts (`ARONIA_PERF=1` on `SearchTests.Search_benchmark`):

@@ -81,12 +81,12 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
                 op = IsNull(arguments, 1) ? "exists" : "eq";
                 break;
             case "Where" when method.Parameters.Length == 3:
-                // Is: EqualTo, NotEqualTo, GreaterThan, AtLeast, LessThan, AtMost, StartingWith. A comparison the build
-                // doesn't know is only checked for [Filterable].
+                // Is: EqualTo, NotEqualTo, GreaterThan, AtLeast, LessThan, AtMost, StartingWith, ContainingText. A comparison
+                // the build doesn't know is only checked for [Filterable].
                 var comparison = arguments.TryGetValue(1, out var c) && c.Value.ConstantValue is { HasValue: true, Value: int value } ? value : -1;
                 op = comparison is 0 or 1 && IsNull(arguments, 2) ? "exists" : comparison switch
                 {
-                    0 => "eq", 1 => "ne", 2 => "gt", 3 => "gte", 4 => "lt", 5 => "lte", 6 => "startsWith", _ => null,
+                    0 => "eq", 1 => "ne", 2 => "gt", 3 => "gte", 4 => "lt", 5 => "lte", 6 => "startsWith", 7 => "containsText", _ => null,
                 };
                 break;
             case "WhereIn":
@@ -235,7 +235,7 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
     /// <summary>The operators a field kind takes, as <c>QueryPlan.OperatorsOf</c> has them.</summary>
     private static string[] OperatorsOf(string kind) => kind switch
     {
-        "text" or "slug" => Scalar.Concat(new[] { "startsWith", "match" }).ToArray(),
+        "text" or "slug" => Scalar.Concat(new[] { "startsWith", "containsText", "match" }).ToArray(),
         "decimal" => new[] { "eq", "ne", "in", "nin", "exists" },
         "number" or "date" or "time" or "instant" or "enum" => Scalar,
         "boolean" => new[] { "eq", "ne", "exists" },

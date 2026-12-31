@@ -255,6 +255,33 @@ public sealed class ListingRangeTests
         Assert.Contains("SET LOCAL jit = off", counts[0], StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A text filter that reads the type's documents runs without JIT in its whole-statement form, as a merged page
+    /// already does: the fold's estimate can reach <c>jit_above_cost</c> at size.
+    /// </summary>
+    [Fact]
+    public async Task A_text_filter_listing_is_read_without_jit()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres' JIT.");
+        await using var host = await Hosts.StartAsync();
+        var schema = host.Services.GetRequiredService<QueryEngine>().Schema;
+        var store = host.Services.GetRequiredService<IStorage>().Query;
+        var database = new NpgsqlConnectionStringBuilder(host.ConnectionString).Database
+            ?? throw new InvalidOperationException("The test connection string names no database.");
+        var types = schema.Types.Where(t => t.CanBeEntry).ToList();
+        var where = QueryParser.ParseWhere(new JsonObject
+        {
+            ["summary"] = new JsonObject { ["containsText"] = "hello" },
+        }, [schema.FindType("landingPage")!]);
+        // Not site-scoped, so the listing is one statement over all matches instead of index ranges.
+        var query = new DocumentQuery(ReadSource.Published, "main", ["en"], ["landingPage"], where,
+            QueryParser.ParseSort("-publishedAt", types), null, Limit);
+        Assert.Null(query.RangeTypes);
+        var sent = await PagesSentAsync(database, async () => await store.QueryDocumentsAsync(query, Ct));
+        Assert.Single(sent);
+        Assert.StartsWith("SELECT set_config('jit', 'off', true)", sent[0], StringComparison.Ordinal);
+    }
+
     private static async Task<List<string>> PagesSentAsync(string database, Func<Task> run)
     {
         var sent = new ConcurrentQueue<string>();

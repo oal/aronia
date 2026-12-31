@@ -326,6 +326,8 @@ export function typeList(type: string): Json[] {
 }
 
 export interface LibraryOptions {
+  /** A page that should be off the site by now, and isn't: a live page under it. */
+  stillLive?: boolean;
   /**
    * The second site (events.example.org, without a preview address) beside the library's: the site switcher shows, and
    * Ola reads both, so the tab starts on All sites.
@@ -399,6 +401,7 @@ const operations = [
   "entries.update",
   "entries.move",
   "entries.unpublish",
+  "entries.setPublishUntil",
   "entries.delete",
   "entries.restore",
   "entries.duplicate",
@@ -427,6 +430,15 @@ export const brokenFavicon = "data:image/png;base64,bm90IGFuIGltYWdl";
 
 /** The library's origin (sites.list's `origin` for `main`). */
 export const libraryOrigin = "https://library.example.com";
+
+/** What `stillLive` lists. */
+const stillLive: Json = {
+  id: ids.oldExhibition, type: "landingPage", locale: "en", title: "Winter exhibition", status: "published", site: "main", url: "/winter-exhibition", locales: ["en"], parent: ids.home, updatedAt: ago(60 * 30), publishUntil: ago(90),
+  publishUntilFailed: {
+    title: "The page still has live children", status: 422, code: "validation", reason: "liveChildren", detail: "1 published page(s) sit under it.",
+    errors: [{ pointer: "/children/0", code: "liveChildren", message: "It is a live child in 'en'", target: ids.about, locale: "en" }],
+  },
+};
 
 /** The library as the fake host answers it. */
 export function libraryHost(options: LibraryOptions = {}): Handler {
@@ -528,6 +540,7 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
     }
     if (path === `${BASE}/entries`) {
       if (options.empty) return ok({ items: [], next: null });
+      if (q.get("publishUntilFailed") === "true") return ok({ items: options.stillLive ? [stillLive] : [], next: null });
       if (q.get("editedBy") === "me") {
         // entries.find's `status`: `draft` isn't on the site, `changed` is, with edits.
         const status = q.get("status") === "draft" ? "unpublished" : q.get("status");

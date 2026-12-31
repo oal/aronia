@@ -450,7 +450,7 @@ internal static class Publishing
             $"Published content requires '{entryId}': {string.Join("; ", broken.Select(b => $"'{b.Row.FieldPath}' of '{b.Row.FromEntryId}' ({b.Doc.Locale})").Distinct())}.",
             "Change or unpublish those entries first. Required references can't point to an entry that isn't live.",
             [.. broken.Select((b, i) => new ProblemError($"/referrers/{i}", "referenced",
-                $"'{b.Row.FieldPath}' of entry '{b.Row.FromEntryId}' requires it in '{b.Doc.Locale}'"))]);
+                $"'{b.Row.FieldPath}' of entry '{b.Row.FromEntryId}' requires it in '{b.Doc.Locale}'") { Target = b.Row.FromEntryId, Locale = b.Doc.Locale })]);
     }
 
     /// <summary>
@@ -615,7 +615,7 @@ internal static class Publishing
                 throw Fail.Validation(ValidationReason.LiveChildren, "The page still has live children",
                     $"{children.Count} published page(s) sit under '{before.Entry.Id}' in '{key.Locale}' ({string.Join(", ", children)}).",
                     "Unpublish or move its children first.",
-                    [.. children.Select((c, i) => new ProblemError($"/children/{i}", "liveChildren", $"Entry '{c}' is a live child in '{key.Locale}'"))]);
+                    [.. children.Select((c, i) => new ProblemError($"/children/{i}", "liveChildren", $"Entry '{c}' is a live child in '{key.Locale}'") { Target = c, Locale = key.Locale })]);
             }
         }
     }

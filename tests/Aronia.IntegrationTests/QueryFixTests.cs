@@ -113,7 +113,7 @@ public sealed class QueryFixTests
             ("where[summary]=Hello there", true), ("where[summary][ne]=Hello there", false), ("where[summary][in]=Hello there,x", true), ("where[summary][nin]=x", true),
             ("where[summary][gt]=A", true), ("where[summary][gte]=Hello there", true), ("where[summary][lt]=A", false), ("where[summary][lte]=Z", true),
             ("where[summary][exists]=true", true), ("where[summary][exists]=false", false), ("where[summary][startsWith]=Hel", true), ("where[summary][match]=hello", true),
-            ("where[summary][match]=goodbye", false),
+            ("where[summary][match]=goodbye", false), ("where[summary][containsText]=hello", true), ("where[summary][containsText]=goodbye", false),
             ("where[readingMinutes]=5", true), ("where[readingMinutes][gt]=4", true), ("where[readingMinutes][lte]=4", false), ("where[readingMinutes][in]=1,5", true),
             ("where[readingMinutes][nin]=5", false), ("where[readingMinutes][exists]=true", true),
             ("where[featured]=true", true), ("where[featured][ne]=true", false), ("where[featured][exists]=true", true),
@@ -121,7 +121,8 @@ public sealed class QueryFixTests
             ("where[price]=12.5", true), ("where[price][ne]=12.50", false), ("where[price][in]=1,12.5", true), ("where[price][exists]=true", true),
             ("where[status]=published", true), ("where[status][in]=draft,inReview", false), ("where[status][gte]=inReview", true),
             ("where[keywords][contains]=cms", true), ("where[keywords][contains]=cms,headless", true), ("where[keywords][contains]=nope", false), ("where[keywords][exists]=true", true),
-            ("where[alias]=full-page", true), ("where[alias][startsWith]=full", true), ("where[alias][exists]=false", false),
+            ("where[alias]=full-page", true), ("where[alias][startsWith]=full", true), ("where[alias][containsText]=PAGE", true), ("where[alias][containsText]=missing", false),
+            ("where[alias][exists]=false", false),
         };
         foreach (var (query, matches) in cases)
         {
