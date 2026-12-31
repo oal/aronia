@@ -195,6 +195,25 @@ public sealed class AssistantWriterProperties
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
+
+    /// <summary>
+    /// A reduced version of the program CsCheck found for seed 2FDNCPcvDrHb: an end time set on a language that isn't live is still kept
+    /// for the entry's next publish of it, so publishing the changeset validates the entry's other live language too.
+    /// </summary>
+    [Fact]
+    public async Task The_assistant_is_not_held_back_by_its_persons_own_leases_handles_seed_2FDNCPcvDrHb()
+    {
+        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true, assistant: true);
+        var runner = new ProgramRunner(host, blockingLeases: true, assistantWriter: true);
+        Command[] program =
+        [
+            new Set(null, 1, 2, "heading", "Norsk"),
+            new DirectUntil(0, 1, 600),
+            new SetPublishUntil(1, 1, 2, 600),
+            new PublishChangeset(1),
+        ];
+        await runner.RunAsync(program);
+    }
 }
 
 /// <summary>

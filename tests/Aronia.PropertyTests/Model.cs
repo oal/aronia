@@ -1125,7 +1125,10 @@ public sealed class NoteModel
             // Rule 8 guards publishing and setting an end time (and moves, which a note doesn't have); an entry the
             // changeset only holds without changing its published fields doesn't gain a conflict.
             var changesetPublish = ChangesetPending(entry, slot, beforeDue);
-            var changesetTime = Enumerable.Range(0, 3).Any(p => trial.Entries[entry].Parts[p].Published is not null && Entries[entry].Parts[p].PublishUntilIn.ContainsKey(slot));
+            // A time the changeset sets or clears is kept on a part that isn't live too, while any part of the entry is
+            // live, so it counts as setting an end time whatever part it names.
+            var changesetTime = Enumerable.Range(0, 3).Any(p => Entries[entry].Parts[p].PublishUntilIn.ContainsKey(slot))
+                && Enumerable.Range(0, 3).Any(p => trial.Entries[entry].Parts[p].Published is not null);
             if ((changesetPublish.Count > 0 || changesetTime) && trial.PublishUntilConflictProblem(entry) is { } conflict)
             {
                 AddCount(conflict);
