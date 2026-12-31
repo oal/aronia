@@ -6375,6 +6375,10 @@ export interface FormsGetSubmissionResult {
   handledAt: string | null;
   successMessage: string;
   successPage: string | null;
+  emailFailure: {
+    reason: string;
+    recipients: number | null;
+  } | null;
 }
 
 export type FormsListInput = { [key: string]: JsonValue };
@@ -6390,7 +6394,9 @@ export interface FormsListResult {
     submissions: number | null;
     unhandled: number | null;
     spam: number | null;
+    hasRecipients: boolean;
   })[];
+  emailSender: boolean;
 }
 
 export interface FormsListSubmissionsInput {
@@ -6419,8 +6425,14 @@ export interface FormsListSubmissionsResult {
       name: string | null;
     } | null;
     handledAt: string | null;
+    emailFailure: {
+      reason: string;
+      recipients: number | null;
+    } | null;
   })[];
   next: string | null;
+  emailSender: boolean;
+  hasRecipients: boolean;
 }
 
 export interface FormsSetHandledInput {

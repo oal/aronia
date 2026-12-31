@@ -86,6 +86,36 @@ public sealed record FormSpamChanges(IReadOnlyList<Guid> Changed, IReadOnlyList<
 /// <summary>A form's recipients as kept beside its submissions.</summary>
 public sealed record FormRecipientsRow(Guid FormId, string Site, IReadOnlyList<string> Recipients);
 
+/// <summary>The result of storing a submission: the row stored (or the one there first) and whether this call stored it.</summary>
+public sealed record FormSubmissionStoreResult(FormSubmissionRow Submission, bool IsNew);
+
+/// <summary>
+/// A submission's passing on: whether it was passed on already, whether passing on was suppressed (it came in while the
+/// database was restored), the first email input's key for reply-to, which recipients were sent to (hashes, never
+/// addresses), and a failure that ended it.
+/// </summary>
+public sealed record FormEmailState(bool PassedOn, bool Suppressed, string? ReplyToKey, IReadOnlyList<string> SentHashes,
+    string? FailureReason, int? FailureRecipients, bool Done);
+
+/// <summary>
+/// Why a form's email failed for good: our own reason code, never the mail server's text. The number of recipients is
+/// left out for a reader whose access does not cover the whole form.
+/// </summary>
+public sealed record FormEmailFailure(string Reason, int? Recipients);
+
+/// <summary>The reason codes stored when a form's email could not be sent.</summary>
+public static class FormEmailFailureReasons
+{
+    /// <summary>The host has no email sender configured.</summary>
+    public const string NoSender = "noEmailSender";
+
+    /// <summary>The email sender failed or refused the message.</summary>
+    public const string SendFailed = "sendFailed";
+
+    /// <summary>Sending the message took longer than the time limit.</summary>
+    public const string TimedOut = "sendTimedOut";
+}
+
 /// <summary>
 /// The forms package's submissions, recipients and their own tables, on the operation's own session. Its tables are
 /// made by the package at startup (<see cref="EnsureAsync"/>), never by a system migration, so a host without the
@@ -107,6 +137,41 @@ public interface IFormsStore
     /// whose earlier submission is past its time is stored anew.
     /// </summary>
     ValueTask<FormSubmissionRow> StoreAsync(FormSubmissionRow submission, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// As <see cref="StoreAsync"/>, also saying whether this call stored it: only the call that did may pass it on.
+    /// </summary>
+    ValueTask<FormSubmissionStoreResult> StoreOnceAsync(FormSubmissionRow submission, CancellationToken cancellationToken);
+
+    /// <summary>A submission's passing-on state, or null when nothing was recorded for it yet.</summary>
+    ValueTask<FormEmailState?> GetEmailStateAsync(Guid submissionId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Claims the one passing on of a submission: true for the first caller, false when it passed on already or was
+    /// suppressed. In the caller's transaction, so a rollback releases the claim.
+    /// </summary>
+    ValueTask<bool> TryClaimPassOnAsync(Guid submissionId, CancellationToken cancellationToken);
+
+    /// <summary>Marks that a submission is never passed on (it came in while the database was restored).</summary>
+    ValueTask SuppressPassOnAsync(Guid submissionId, CancellationToken cancellationToken);
+
+    /// <summary>Remembers the key of the form's first email input, so reply-to survives the input being removed later.</summary>
+    ValueTask SetReplyToKeyAsync(Guid submissionId, string? replyToKey, CancellationToken cancellationToken);
+
+    /// <summary>Remembers that one recipient (by its address's hash) got the submission's email.</summary>
+    ValueTask RecordEmailSentAsync(Guid submissionId, string recipientHash, CancellationToken cancellationToken);
+
+    /// <summary>Marks the email done, clears the delivered hashes and any recorded failure: every recipient got it.</summary>
+    ValueTask FinishEmailAsync(Guid submissionId, CancellationToken cancellationToken);
+
+    /// <summary>Records that the submission's email failed for good, with our reason code and how many recipients missed it.</summary>
+    ValueTask RecordEmailFailureAsync(Guid submissionId, string reason, int recipients, CancellationToken cancellationToken);
+
+    /// <summary>The submissions among these whose email failed for good, by id.</summary>
+    ValueTask<IReadOnlyDictionary<Guid, FormEmailFailure>> GetEmailFailuresAsync(IReadOnlyCollection<Guid> submissionIds, CancellationToken cancellationToken);
+
+    /// <summary>The forms that have at least one recipient.</summary>
+    ValueTask<IReadOnlyList<Guid>> FormsWithRecipientsAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// A form's submissions still within their time, narrowed to one site and one form, optionally by spam or handled

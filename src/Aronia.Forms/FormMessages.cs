@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Aronia.Hosting;
@@ -68,6 +69,20 @@ public sealed record FormMessages
     /// <summary>The message for a text with NUL or an unpaired surrogate.</summary>
     public string InvalidCharacters { get; init; } = "This text has characters that can't be used.";
 
+    /// <summary>The subject of the email to a form's recipients; <c>{0}</c> is the form's title.</summary>
+    public string EmailSubject { get; init; } = "New submission: {0}";
+
+    /// <summary>The first line of the email to a form's recipients; <c>{0}</c> is the form's title.</summary>
+    public string EmailIntro { get; init; } = "Someone has sent the form \"{0}\".";
+
+    /// <summary>The line with the time it was sent; <c>{0}</c> is the date and time.</summary>
+    public string EmailSent { get; init; } = "Sent: {0}";
+
+    /// <summary>The line with the link to the inbox; <c>{0}</c> is the link.</summary>
+    public string EmailLink { get; init; } = "Open it in the admin: {0}";
+
+    /// <summary>The value written for a ticked checkbox in the email to a form's recipients.</summary>
+    public string EmailCheckboxYes { get; init; } = "Yes";
     /// <summary>The heading of the summary of problems above a form.</summary>
     public string ErrorSummary { get; init; } = "There are problems with your answers.";
 
@@ -116,6 +131,11 @@ public sealed record FormMessages
         Preview = "Forhåndsvisning: ingenting sendes eller lagres.",
         RequiredIndicator = "Må fylles ut",
         CannotSend = "Skjemaet kunne ikke sendes. Sjekk siden og prøv igjen.",
+        EmailSubject = "Ny innsending: {0}",
+        EmailIntro = "Noen har sendt inn skjemaet «{0}».",
+        EmailSent = "Sendt: {0}",
+        EmailLink = "Åpne den i administrasjonen: {0}",
+        EmailCheckboxYes = "Ja",
     };
 
     /// <summary>Replaces only the literal <c>{0}</c> and <c>{1}</c> placeholders, leaving other braces and extra placeholders alone.</summary>
@@ -173,6 +193,11 @@ public sealed record FormMessages
         yield return (nameof(Preview), Preview, 0);
         yield return (nameof(RequiredIndicator), RequiredIndicator, 0);
         yield return (nameof(CannotSend), CannotSend, 0);
+        yield return (nameof(EmailSubject), EmailSubject, 1);
+        yield return (nameof(EmailIntro), EmailIntro, 1);
+        yield return (nameof(EmailSent), EmailSent, 1);
+        yield return (nameof(EmailLink), EmailLink, 1);
+        yield return (nameof(EmailCheckboxYes), EmailCheckboxYes, 0);
     }
 
     /// <summary>The first placeholder in a template that the message doesn't accept, or null.</summary>
@@ -216,6 +241,12 @@ public sealed class FormsOptions
 
     /// <summary>The most days a form may keep its submissions (default 365, at most 3650): a form asking for more gets this.</summary>
     public int MaxRetentionDays { get; set; } = 365;
+
+    /// <summary>
+    /// Send only a link to the inbox, with no answers and no reply-to, so answers never leave the CMS by email
+    /// (default false). Needs <c>Aronia:Admin:Origin</c>; the host doesn't start without it.
+    /// </summary>
+    public bool EmailLinkOnly { get; set; }
 
     /// <summary>How long suspected spam is kept, unless the form's own time is shorter.</summary>
     public const int SpamRetentionDays = FormSubmissionRetention.SpamDays;
@@ -293,6 +324,23 @@ internal sealed class FormsOptionsValidator : IValidateOptions<FormsOptions>
             failures.Add($"{FormsOptions.Section}:DefaultRetentionDays ({options.DefaultRetentionDays}) is above MaxRetentionDays ({options.MaxRetentionDays}).");
         }
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+}
+
+/// <summary>
+/// Refuses the link-only setting without an admin origin, since the link to the inbox needs one.
+/// </summary>
+internal sealed class FormsEmailOptionsValidator(IConfiguration configuration) : IValidateOptions<FormsOptions>
+{
+    public ValidateOptionsResult Validate(string? name, FormsOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.EmailLinkOnly && string.IsNullOrWhiteSpace(configuration["Aronia:Admin:Origin"]))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{FormsOptions.Section}:EmailLinkOnly is on, but Aronia:Admin:Origin isn't set. Set Aronia:Admin:Origin to the origin people open the admin at, such as https://cms.example.com.");
+        }
+        return ValidateOptionsResult.Success;
     }
 }
 

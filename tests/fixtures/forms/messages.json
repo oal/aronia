@@ -27,7 +27,12 @@
     "tryAgain": "Something went wrong. Your answers are still here. Please try again.",
     "preview": "Preview: nothing is sent or stored.",
     "requiredIndicator": "Required",
-    "cannotSend": "The form could not be sent. Please check the page and try again."
+    "cannotSend": "The form could not be sent. Please check the page and try again.",
+    "emailSubject": "New submission: {0}",
+    "emailIntro": "Someone has sent the form \"{0}\".",
+    "emailSent": "Sent: {0}",
+    "emailLink": "Open it in the admin: {0}",
+    "emailCheckboxYes": "Yes"
   },
   "nb": {
     "required": "Dette feltet er obligatorisk.",
@@ -56,6 +61,11 @@
     "tryAgain": "Noe gikk galt. Svarene dine er fortsatt her. Prøv igjen.",
     "preview": "Forhåndsvisning: ingenting sendes eller lagres.",
     "requiredIndicator": "Må fylles ut",
-    "cannotSend": "Skjemaet kunne ikke sendes. Sjekk siden og prøv igjen."
+    "cannotSend": "Skjemaet kunne ikke sendes. Sjekk siden og prøv igjen.",
+    "emailSubject": "Ny innsending: {0}",
+    "emailIntro": "Noen har sendt inn skjemaet «{0}».",
+    "emailSent": "Sendt: {0}",
+    "emailLink": "Åpne den i administrasjonen: {0}",
+    "emailCheckboxYes": "Ja"
   }
 }

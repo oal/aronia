@@ -61,7 +61,19 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
                 position integer NOT NULL,
                 email text NOT NULL,
                 PRIMARY KEY (form_id, position)
-            )
+            );
+            CREATE TABLE IF NOT EXISTS forms_submission_emails (
+                submission_id uuid PRIMARY KEY,
+                sent_hashes text NOT NULL DEFAULT '',
+                failure_reason text,
+                failure_recipients integer,
+                suppressed boolean NOT NULL DEFAULT false,
+                passed_on boolean NOT NULL DEFAULT false,
+                reply_to_key text,
+                done boolean NOT NULL DEFAULT false
+            );
+            ALTER TABLE forms_submission_emails ADD COLUMN IF NOT EXISTS reply_to_key text;
+            ALTER TABLE forms_submission_emails ADD COLUMN IF NOT EXISTS done boolean NOT NULL DEFAULT false
             """, ct).ConfigureAwait(false);
 
     public ValueTask<FormSubmissionRow?> GetAsync(Guid id, DateTimeOffset now, CancellationToken ct) =>
@@ -71,43 +83,132 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
         ids.Count == 0 ? [] : await ListAsync($"SELECT {LightColumns} FROM forms_submissions WHERE id = ANY($1::uuid[]) AND delete_at > $2 ORDER BY id",
             MapLight, ct, Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
 
-    public async ValueTask<FormSubmissionRow> StoreAsync(FormSubmissionRow submission, CancellationToken ct)
+    public async ValueTask<FormSubmissionRow> StoreAsync(FormSubmissionRow submission, CancellationToken ct) =>
+        (await StoreOnceAsync(submission, ct).ConfigureAwait(false)).Submission;
+
+    public async ValueTask<FormSubmissionStoreResult> StoreOnceAsync(FormSubmissionRow submission, CancellationToken ct)
     {
         // A repeat of an id still within its time leaves the row alone; one past its time is replaced. The returned row
-        // is always the one stored (or the one there first), so two posts at once get the same result.
+        // is always the one stored (or the one there first), so two posts at once get the same result, and only the
+        // call that stored it gets IsNew.
         for (var attempt = 0; attempt < 3; attempt++)
         {
-            var stored = await SingleAsync(
+            var inserted = await SingleAsync(
                 $"""
-                INSERT INTO forms_submissions AS s ({InsertColumns})
+                INSERT INTO forms_submissions ({InsertColumns})
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-                ON CONFLICT (id) DO UPDATE SET
-                    site_id = EXCLUDED.site_id, locale = EXCLUDED.locale, form_id = EXCLUDED.form_id, form_title = EXCLUDED.form_title,
-                    answers = EXCLUDED.answers, received_at = EXCLUDED.received_at, delete_at = EXCLUDED.delete_at, normal_delete_at = EXCLUDED.normal_delete_at,
-                    spam = EXCLUDED.spam, handled_by = EXCLUDED.handled_by, handled_at = EXCLUDED.handled_at, success_message = EXCLUDED.success_message,
-                    success_page = EXCLUDED.success_page
-                WHERE s.delete_at <= EXCLUDED.received_at
+                ON CONFLICT (id) DO NOTHING
                 RETURNING {Columns}
                 """,
-                Map, ct,
-                Sql.Uuid(submission.Id), Sql.Text(submission.Site), Sql.Text(submission.Locale), Sql.Uuid(submission.FormId), Sql.Text(submission.FormTitle),
-                Sql.Jsonb(FormSubmissionJson.Serialize(submission.Answers)), Sql.Time(submission.ReceivedAt), Sql.Time(submission.DeleteAt), Sql.Time(submission.NormalDeleteAt),
-                Sql.Bool(submission.Spam), Sql.Text(submission.HandledBy), Sql.Time(submission.HandledAt), Sql.Text(submission.SuccessMessage), Sql.Text(submission.SuccessPage))
-                .ConfigureAwait(false);
-            if (stored is not null)
+                Map, ct, ParametersOf(submission)).ConfigureAwait(false);
+            if (inserted is not null)
             {
-                return stored;
+                return new FormSubmissionStoreResult(inserted, true);
+            }
+            var replaced = await SingleAsync(
+                $"""
+                UPDATE forms_submissions SET
+                    site_id = $2, locale = $3, form_id = $4, form_title = $5,
+                    answers = $6, received_at = $7, delete_at = $8, normal_delete_at = $9,
+                    spam = $10, handled_by = $11, handled_at = $12, success_message = $13, success_page = $14
+                WHERE id = $1 AND delete_at <= $15
+                RETURNING {Columns}
+                """,
+                Map, ct, ParametersOf(submission).Append(Sql.Time(submission.ReceivedAt)).ToArray()).ConfigureAwait(false);
+            if (replaced is not null)
+            {
+                await ExecuteAsync("DELETE FROM forms_submission_emails WHERE submission_id = $1", ct, Sql.Uuid(submission.Id)).ConfigureAwait(false);
+                return new FormSubmissionStoreResult(replaced, true);
             }
             var existing = await SingleAsync($"SELECT {Columns} FROM forms_submissions WHERE id = $1 AND delete_at > $2", Map, ct,
                 Sql.Uuid(submission.Id), Sql.Time(submission.ReceivedAt)).ConfigureAwait(false);
             if (existing is not null)
             {
-                return existing;
+                return new FormSubmissionStoreResult(existing, false);
             }
             // The earlier row went away between the conflict and the read: try the insert again.
         }
         throw new InvalidOperationException("A form submission with this id could not be stored or read.");
     }
+
+    private static NpgsqlParameter[] ParametersOf(FormSubmissionRow submission) =>
+    [
+        Sql.Uuid(submission.Id), Sql.Text(submission.Site), Sql.Text(submission.Locale), Sql.Uuid(submission.FormId), Sql.Text(submission.FormTitle),
+        Sql.Jsonb(FormSubmissionJson.Serialize(submission.Answers)), Sql.Time(submission.ReceivedAt), Sql.Time(submission.DeleteAt), Sql.Time(submission.NormalDeleteAt),
+        Sql.Bool(submission.Spam), Sql.Text(submission.HandledBy), Sql.Time(submission.HandledAt), Sql.Text(submission.SuccessMessage), Sql.Text(submission.SuccessPage),
+    ];
+
+    public async ValueTask<FormEmailState?> GetEmailStateAsync(Guid submissionId, CancellationToken ct) =>
+        await SingleAsync(
+            "SELECT passed_on, suppressed, reply_to_key, sent_hashes, failure_reason, failure_recipients, done FROM forms_submission_emails WHERE submission_id = $1",
+            r => new FormEmailState(r.GetBoolean(0), r.GetBoolean(1), r.GetText(2),
+                r.GetString(3).Length == 0 ? [] : r.GetString(3).Split(',', StringSplitOptions.RemoveEmptyEntries),
+                r.GetText(4), r.IsDBNull(5) ? null : r.GetInt32(5), r.GetBoolean(6)),
+            ct, Sql.Uuid(submissionId)).ConfigureAwait(false);
+
+    public async ValueTask<bool> TryClaimPassOnAsync(Guid submissionId, CancellationToken ct) =>
+        (await ListAsync(
+            """
+            INSERT INTO forms_submission_emails (submission_id, passed_on) VALUES ($1, true)
+            ON CONFLICT (submission_id) DO UPDATE SET passed_on = true
+            WHERE forms_submission_emails.passed_on = false AND forms_submission_emails.suppressed = false
+            RETURNING submission_id
+            """, r => r.GetGuid(0), ct, Sql.Uuid(submissionId)).ConfigureAwait(false)).Count == 1;
+
+    public async ValueTask SuppressPassOnAsync(Guid submissionId, CancellationToken ct) =>
+        await ExecuteAsync(
+            """
+            INSERT INTO forms_submission_emails (submission_id, suppressed) VALUES ($1, true)
+            ON CONFLICT (submission_id) DO UPDATE SET suppressed = true
+            WHERE forms_submission_emails.passed_on = false
+            """, ct, Sql.Uuid(submissionId)).ConfigureAwait(false);
+
+    public async ValueTask SetReplyToKeyAsync(Guid submissionId, string? replyToKey, CancellationToken ct) =>
+        await ExecuteAsync(
+            """
+            INSERT INTO forms_submission_emails (submission_id, reply_to_key)
+            SELECT id, $2::text FROM (SELECT id FROM forms_submissions WHERE id = $1 FOR KEY SHARE) s
+            ON CONFLICT (submission_id) DO UPDATE SET reply_to_key = coalesce(forms_submission_emails.reply_to_key, EXCLUDED.reply_to_key)
+            """, ct, Sql.Uuid(submissionId), Sql.Text(replyToKey)).ConfigureAwait(false);
+
+    public async ValueTask RecordEmailSentAsync(Guid submissionId, string recipientHash, CancellationToken ct) =>
+        await ExecuteAsync(
+            """
+            INSERT INTO forms_submission_emails (submission_id, sent_hashes)
+            SELECT id, $2::text FROM (SELECT id FROM forms_submissions WHERE id = $1 FOR KEY SHARE) s
+            ON CONFLICT (submission_id) DO UPDATE SET
+                sent_hashes = CASE
+                    WHEN forms_submission_emails.sent_hashes = '' THEN $2
+                    WHEN (',' || forms_submission_emails.sent_hashes || ',') LIKE ('%,' || $2 || ',%') THEN forms_submission_emails.sent_hashes
+                    ELSE forms_submission_emails.sent_hashes || ',' || $2 END,
+                failure_reason = NULL,
+                failure_recipients = NULL
+            """, ct, Sql.Uuid(submissionId), Sql.Text(recipientHash)).ConfigureAwait(false);
+
+    public async ValueTask FinishEmailAsync(Guid submissionId, CancellationToken ct) =>
+        await ExecuteAsync(
+            "UPDATE forms_submission_emails SET sent_hashes = '', failure_reason = NULL, failure_recipients = NULL, done = true WHERE submission_id = $1",
+            ct, Sql.Uuid(submissionId)).ConfigureAwait(false);
+
+    public async ValueTask RecordEmailFailureAsync(Guid submissionId, string reason, int recipients, CancellationToken ct) =>
+        await ExecuteAsync(
+            """
+            INSERT INTO forms_submission_emails (submission_id, failure_reason, failure_recipients)
+            SELECT id, $2::text, $3::integer FROM (SELECT id FROM forms_submissions WHERE id = $1 FOR KEY SHARE) s
+            ON CONFLICT (submission_id) DO UPDATE SET failure_reason = $2, failure_recipients = $3
+            """, ct, Sql.Uuid(submissionId), Sql.Text(reason), Sql.Int(recipients)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyDictionary<Guid, FormEmailFailure>> GetEmailFailuresAsync(IReadOnlyCollection<Guid> submissionIds,
+        CancellationToken ct) =>
+        submissionIds.Count == 0
+            ? new Dictionary<Guid, FormEmailFailure>()
+            : (await ListAsync(
+                "SELECT submission_id, failure_reason, failure_recipients FROM forms_submission_emails WHERE submission_id = ANY($1::uuid[]) AND failure_reason IS NOT NULL",
+                r => (Id: r.GetGuid(0), Failure: new FormEmailFailure(r.GetString(1), r.IsDBNull(2) ? null : r.GetInt32(2))), ct,
+                Sql.UuidArray(submissionIds)).ConfigureAwait(false)).ToDictionary(r => r.Id, r => r.Failure);
+
+    public async ValueTask<IReadOnlyList<Guid>> FormsWithRecipientsAsync(CancellationToken ct) =>
+        await ListAsync("SELECT DISTINCT form_id FROM forms_recipients", r => r.GetGuid(0), ct).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<FormSubmissionRow>> ListAsync(string site, Guid formId, bool? spam, bool? handled,
         DateTimeOffset now, FormSubmissionPosition? after, FormSubmissionPosition? until, int limit, FormSubmissionOrder order,
@@ -237,8 +338,13 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
     }
 
     public async ValueTask<IReadOnlyList<Guid>> DeleteAsync(string site, Guid formId, IReadOnlyCollection<Guid> ids,
-        DateTimeOffset now, CancellationToken ct) =>
-        ids.Count == 0 ? [] : await ListAsync(
+        DateTimeOffset now, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+        var removed = await ListAsync(
             """
             WITH old AS (
                 SELECT id FROM forms_submissions
@@ -249,6 +355,12 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
             DELETE FROM forms_submissions s USING old WHERE s.id = old.id RETURNING s.id
             """,
             r => r.GetGuid(0), ct, Sql.Text(site), Sql.Uuid(formId), Sql.UuidArray(ids), Sql.Time(now)).ConfigureAwait(false);
+        if (removed.Count > 0)
+        {
+            await ExecuteAsync("DELETE FROM forms_submission_emails WHERE submission_id = ANY($1::uuid[])", ct, Sql.UuidArray(removed)).ConfigureAwait(false);
+        }
+        return removed;
+    }
 
     public async ValueTask<FormRecipientsRow?> GetRecipientsAsync(Guid formId, CancellationToken ct)
     {
@@ -277,14 +389,26 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
             "DELETE FROM forms_recipients WHERE NOT EXISTS (SELECT 1 FROM entries e WHERE e.id = form_id)",
             ct).ConfigureAwait(false);
 
-    public async ValueTask<int> PruneAsync(DateTimeOffset now, int batch, CancellationToken ct) =>
-        batch <= 0 ? 0 : await ExecuteAsync(
+    public async ValueTask<int> PruneAsync(DateTimeOffset now, int batch, CancellationToken ct)
+    {
+        if (batch <= 0)
+        {
+            return 0;
+        }
+        var removed = await ListAsync(
             """
             DELETE FROM forms_submissions WHERE id IN (
-                SELECT id FROM forms_submissions WHERE delete_at <= $1 ORDER BY delete_at, id LIMIT $2
-            )
+                SELECT id FROM forms_submissions WHERE delete_at <= $1 ORDER BY delete_at, id LIMIT $2 FOR UPDATE SKIP LOCKED
+            ) AND delete_at <= $1
+            RETURNING id
             """,
-            ct, Sql.Time(now), Sql.Int(batch)).ConfigureAwait(false);
+            r => r.GetGuid(0), ct, Sql.Time(now), Sql.Int(batch)).ConfigureAwait(false);
+        if (removed.Count > 0)
+        {
+            await ExecuteAsync("DELETE FROM forms_submission_emails WHERE submission_id = ANY($1::uuid[])", ct, Sql.UuidArray(removed)).ConfigureAwait(false);
+        }
+        return removed.Count;
+    }
 
     public async ValueTask<int> ClearHandledByAsync(string userId, CancellationToken ct) =>
         await ExecuteAsync("UPDATE forms_submissions SET handled_by = NULL WHERE handled_by = $1", ct, Sql.Text(userId)).ConfigureAwait(false);
