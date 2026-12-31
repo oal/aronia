@@ -6,6 +6,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using SQLitePCL;
 using Microsoft.Extensions.Logging;
+using Aronia.Content;
 
 namespace Aronia.Sqlite;
 
@@ -156,6 +157,18 @@ internal sealed class SqliteDb : IDisposable
         {
             throwIfOver?.Invoke();
             return SearchSql.Matches(text ?? "", config, query);
+        }, isDeterministic: true);
+        // The asked text arrives folded; the stored text is folded here, ordinally (SQLite's own comparisons
+        // on text are byte order too, but length() and lower() count characters and ASCII alone).
+        connection.CreateFunction("text_starts", (string? text, string? folded) =>
+        {
+            throwIfOver?.Invoke();
+            return text is null || folded is null ? (bool?)null : TextFold.Of(text).StartsWith(folded, StringComparison.Ordinal);
+        }, isDeterministic: true);
+        connection.CreateFunction("text_contains", (string? text, string? folded) =>
+        {
+            throwIfOver?.Invoke();
+            return text is null || folded is null ? (bool?)null : TextFold.Of(text).Contains(folded, StringComparison.Ordinal);
         }, isDeterministic: true);
         connection.CreateFunction("time_text", (string? text) => text is null ? null : Sql.TimeText(Sql.ReadTime(text)), isDeterministic: true);
     }

@@ -504,13 +504,11 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 - **Filtering** (`where`) uses bracket syntax that works with curl:
   `where[publishedOn][gte]=2027-01-01&where[author]=0195…&where[or][0][type]=article`.
   - Operators: `eq`, `ne`, `in`, `nin`, `gt`, `gte`, `lt`, `lte`, `exists`, `contains` (lists and references),
-    `startsWith`, `match` (full text).
+    `startsWith`, `containsText` (text and slugs), `match` (full text).
   - Allowed on system fields (`id`, `type`, `parent`, `ancestor`, `folder`, `publishedAt`, `updatedAt`, `locale`) and on
-    fields marked `[Filterable]`. A content field with a system field's name stands in for it: filtering by that name
-    needs the field to be `[Filterable]` in every queried type, and the refusal's hint leaves the shadowed system field
-    out.
-  - Filtering on anything else is a `usage` error naming the allowed fields. Silently ignoring unknown query
-    parameters hides typos.
+    `[Filterable]` fields; a content field named like a system field stands in for it and must be `[Filterable]` in
+    every queried type (the refusal's hint leaves the shadowed system field out).
+  - Anything else is a `usage` error naming the allowed fields; unknown query parameters are never ignored.
 - **Sorting** (`sort=-publishedOn,title`): a name sorts by the content field when that field is `[Sortable]` in every
   queried type, otherwise by the system field of that name (so `title` sorts by the entry's title when a type's own
   `title` field isn't `[Sortable]`). The id is always the final tie-breaker. The system `title` sort and every
@@ -1623,8 +1621,8 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   queried type (a content-field filter needs `type`); values are typed by the field (`usage`/`badInput` otherwise). A text
   holding U+0000, and a number with more than 131072 digits before the decimal point or 16383 after it, are `badInput`
   too, on either storage: Postgres can't hold them.
-  Operators by kind: text and slugs `eq ne in nin gt gte lt lte exists startsWith`; numbers, dates, times, instants and
-  enums the same without `startsWith`; decimals and booleans `eq ne (in nin) exists`; references and assets
+  Operators by kind: text and slugs `eq ne in nin gt gte lt lte exists startsWith containsText match`; numbers, dates,
+  times, instants and enums the same without those three; decimals and booleans `eq ne (in nin) exists`; references and assets
   `eq ne in nin exists` (by id); reference lists and lists `contains` (every value given) and `exists`. System fields:
   `id` (the entry's own; `eq ne in nin`, so `where[id][in]=…` reads a set of entries by id, up to 100), `type`,
   `locale` (`eq ne in nin`), `parent` (and `exists`), `ancestor` (`eq`, through the placements' tree paths;
@@ -1632,18 +1630,19 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   layers' moves put in a cycle is in no tree, so nothing matches below it), `publishedAt`, `updatedAt`, `createdAt`,
   `firstPublishedAt` (comparisons). `folder` is `notSupported` until the library has folders. `match` takes
   web-search syntax (at most 256 characters, as `q`; longer is `usage`/`badInput`) on a `[Filterable]` text or slug field, in the document locale's text-search configuration
-  (computed per row, so it also matches drafts in a preview). Content `instant` values are normalised to the stored UTC
-  form before comparing. A field or operator that isn't allowed is `notFilterable`, naming the filterable fields.
+  (computed per row, so it also matches drafts in a preview). `startsWith` and `containsText` compare
+  `NFC(simple case fold(NFC(x)))` (Unicode 16.0.0): case and normalization ignore, accents stay distinct, `%`, `_` and
+  `\` are ordinary, missing never matches. `containsText` takes 1–256 characters (null, empty, non-string, NUL and
+  several values are `usage`/`badInput`) and refuses lists of text (`notFilterable`); both scan the type, up to tens
+  of thousands. `instant` values compare as stored UTC. A disallowed field or operator is `notFilterable`, naming
+  filterable fields.
   `search` takes the same `where`: content fields must be `[Filterable]` in the searched types (with `type`; system
   fields alone without one), a field a reader isn't admitted to is `fieldHidden`, and a filter on a field with a
   visibility makes the answer private as in a listing.
 - **`sort`** takes up to four keys: `[Sortable]` fields (not decimals or references) and `publishedAt`, `updatedAt`,
   `createdAt`, `firstPublishedAt`, `title`. A name is the content field when that field is `[Sortable]` in every
-  queried type; otherwise it is the system field with that name, if there is one; otherwise it is refused. So a type
-  whose own `title` field isn't `[Sortable]` sorts `title` by the entry's title, and if that field later becomes
-  `[Sortable]`, `sort=title` sorts by the field. The entry id, ascending, always breaks ties. Missing values sort last
-  ascending and first descending, and a field that is `null` or empty text counts as missing for `title` and every
-  `[Sortable]` text field (`nullif(sort_keys ->> 'field', '!!')` on Postgres and SQLite, the key indexes' expression);
+  queried type; otherwise the system field with that name, if any; otherwise refused. Missing values sort last
+  ascending and first descending; `null` or empty text counts as missing for `title` and every `[Sortable]` text field (`nullif(sort_keys ->> 'field', '!!')` on Postgres and SQLite, the key indexes' expression);
   other content fields are read as `NULLIF(doc->'fields'->'key', 'null')`, the expression their value indexes
   are built on. Both directions are served by the indexes.
 - **Paging** is keyset: `next` is an opaque cursor, encrypted and authenticated (AES-GCM, with keys derived from `Aronia:Query:CursorKey`, the same on
