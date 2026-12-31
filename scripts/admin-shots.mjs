@@ -5524,13 +5524,18 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
 async function reviewAct(page, testId) {
   const button = page.locator(`.bar button[data-testid="${testId}"]:enabled`);
   const item = page.locator(`[role="menuitem"][data-testid="${testId}"]:not([aria-disabled="true"])`);
+  const clicked = (target) => target.click({ timeout: 2_000 }).then(() => true, () => false);
   await page.getByTestId("compare").waitFor({ timeout: 20_000 });
   await page.waitForLoadState("networkidle").catch(() => {});
   for (const deadline = Date.now() + 15_000; Date.now() < deadline; await page.waitForTimeout(250)) {
-    if (await button.count()) return button.click();
+    // An answer that arrives now can move the action from the menu to the bar or back, so a click that finds nothing looks again.
+    if (await button.count()) {
+      if (await clicked(button)) return;
+      continue;
+    }
     if (!(await page.getByTestId("review-more").count())) continue;
-    await page.getByTestId("review-more").click();
-    if (await item.waitFor({ timeout: 1_000 }).then(() => true, () => false)) return item.click();
+    if (!(await clicked(page.getByTestId("review-more")))) continue;
+    if ((await item.waitFor({ timeout: 1_000 }).then(() => true, () => false)) && (await clicked(item))) return;
     await page.keyboard.press("Escape");
   }
   fail(`the review doesn't offer ${testId}; its bar says: ${await page.locator(".bar").innerText().catch(() => "")}`);
@@ -11530,9 +11535,11 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
   for (const touch of [false, true]) {
     const where = touch ? "phone, touch" : "desktop";
     const { context, page, errors } = await open(long, touch ? { device: "phone" } : { viewport: { width: 1440, height: 900 } });
+    // The fields above the text can fill a phone's screen; a tap on a paragraph out of view scrolls to it, which is no move.
+    const first = page.locator('.rt[data-path="body"] .ProseMirror > *').first();
+    await first.evaluate((el) => el.scrollIntoView({ block: "center" }));
     const before = await measured(page);
     want(touch ? before.tools === null : before.tools?.bottom === before.bar, `${where}: the strip of tools is at ${JSON.stringify(before)} before the caret is in a text`);
-    const first = page.locator('.rt[data-path="body"] .ProseMirror > *').first();
     await (touch ? first.tap() : first.click());
     await tool(page, "Bold").waitFor();
     const during = await measured(page);

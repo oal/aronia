@@ -336,7 +336,7 @@ public sealed class QueryFixTests
                 var (had, has) = (JsonNode.Parse(all[id].DocumentJson!)!, JsonNode.Parse(cut[id].DocumentJson!)!);
                 Assert.Equal(["sys", "fields"], has.AsObject().Select(p => p.Key).OrderDescending(StringComparer.Ordinal));
                 Assert.Equal(["title", "url"], has["sys"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
-                Assert.Equal(["alt", "blob"], has["fields"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
+                Assert.Equal(["alt", "blob", "decorative"], has["fields"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
                 Assert.True(JsonNode.DeepEquals(had["sys"]!["title"], has["sys"]!["title"]));
                 Assert.True(JsonNode.DeepEquals(had["sys"]!["url"], has["sys"]!["url"]));
                 Assert.True(JsonNode.DeepEquals(had["fields"]!["alt"], has["fields"]!["alt"]));
