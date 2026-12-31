@@ -242,11 +242,40 @@ internal static class PlanCommands
         {
             if ((string?)step!["outcome"] != "unchanged")
             {
-                text.Append($"\n  {step["index"]}: {step["action"]} {step["entry"]} {step["outcome"]}");
+                text.Append($"\n  {step["index"]}: {step["action"]}");
+                if ((string?)step["type"] is { Length: > 0 } type)
+                {
+                    text.Append($" {OneLine(type)}");
+                }
+                if ((string?)step["title"] is { Length: > 0 } title)
+                {
+                    text.Append($" '{StepTitle(title)}'");
+                }
+                if ((string?)step["key"] is { Length: > 0 } key)
+                {
+                    text.Append($" ({OneLine(key)})");
+                }
+                text.Append($" {step["entry"]} {step["outcome"]}");
             }
         }
         return text.ToString();
     }
+
+    /// <summary>A step's title on one line, safe for a terminal and cut to 80 characters.</summary>
+    private static string StepTitle(string title)
+    {
+        var safe = OneLine(title);
+        if (safe.Length <= 80)
+        {
+            return safe;
+        }
+        var cut = char.IsHighSurrogate(safe[78]) ? 78 : 79;
+        return string.Concat(safe.AsSpan(0, cut), "…");
+    }
+
+    /// <summary>Text with line breaks folded to spaces, safe for a terminal.</summary>
+    private static string OneLine(string text) =>
+        TerminalText.Safe(text.Replace("\r\n", " ", StringComparison.Ordinal).Replace('\r', ' ').Replace('\n', ' '));
 
     private static Command Seed(CliContext context, Func<CliOutput> output)
     {

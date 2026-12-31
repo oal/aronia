@@ -92,7 +92,7 @@ export function useSinceReview(loaded: LoadedDiff, rows: readonly ReviewRow[], s
   return useMemo(() => {
     const { since } = loaded;
     if (!on || !since) return null;
-    const changed = new Set(rows.filter((r) => r.diff === null || changedSince(r.diff)).map((r) => r.id));
+    const changed = new Set(rows.filter((r) => !r.unreadable && (r.diff === null || changedSince(r.diff))).map((r) => r.id));
     const mine = isMe(since.by);
     const elsewhere = search.entry !== undefined && rows.some((r) => r.id === search.entry) && !changed.has(search.entry);
     const show = changed.size === 0 ? "all" : (search.show ?? (mine && !elsewhere ? "changed" : "all"));

@@ -2,18 +2,18 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { systemHost } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { EventsPage, type EventFilters } from "./Events.js";
-import { SystemLayout } from "./System.js";
+import { SystemSection } from "./System.js";
 
 function Page({ filters = {} }: { filters?: EventFilters }) {
   return (
     <StoryRouter path="/system/events" outlet={<EventsPage filters={filters} />}>
-      <SystemLayout />
+      <SystemSection />
     </StoryRouter>
   );
 }
 
 /**
- * The event log (events.list): newest first, with filters in the address, a type picker from events.types, actors
+ * The event log (events.list): newest first, with filters in the panel and the address, a type picker from events.types, actors
  * with their client, links to entries and changesets by short id, payloads on demand and more pages.
  */
 const meta = {

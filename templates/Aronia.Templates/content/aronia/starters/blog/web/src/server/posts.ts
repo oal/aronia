@@ -9,16 +9,23 @@ export type PostCard = Selected<Schema, "post", typeof cardFields>;
 /** Which posts: `where` takes the model's [Filterable] fields, here one of these. */
 export type PostFilter = { category: string } | { tags: { contains: string } };
 
-/** Posts, newest first; `after` is the `next` of the page before. */
-export async function newestPosts(client: AroniaClient<Schema>, { where, limit, after }: { where?: PostFilter; limit: number; after?: string | undefined }) {
-  const { items, next } = await client.entries("post", {
+/**
+ * Posts, newest first, starting at `offset`. `count` asks for the total as well (one more query), which a list needs
+ * to know how many pages it has; "Read next" doesn't.
+ */
+export async function newestPosts(
+  client: AroniaClient<Schema>,
+  { where, limit, offset = 0, count = false }: { where?: PostFilter; limit: number; offset?: number; count?: boolean },
+) {
+  const { items, total } = await client.entries("post", {
     sort: ["-publishedOn"],
     select: cardFields,
     limit,
+    offset,
+    ...(count ? { count: "exact" as const } : {}),
     ...(where ? { where } : {}),
-    ...(after ? { cursor: after } : {}),
   });
-  return { items, next };
+  return { items, total: total ?? 0 };
 }
 
 /** The 50 most used tags, in alphabetical order, each with how many posts have it. One query counts them all. */

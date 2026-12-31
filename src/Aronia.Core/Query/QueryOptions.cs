@@ -20,7 +20,7 @@ public sealed class QueryOptions
     public const int DefaultMaxOffset = 10_000;
 
     /// <summary>
-    /// The most entries a listing may skip (<c>Aronia:Query:MaxOffset</c>, default 10 000; zero allows only 0, turning offset off).
+    /// The most entries a listing or a search may skip (<c>Aronia:Query:MaxOffset</c>, default 10 000; zero allows only 0, turning offset off).
     /// More is <c>usage</c>/<c>badInput</c>, from REST, a batch, GraphQL and typed reads alike.
     /// </summary>
     public int MaxOffset { get; set; } = DefaultMaxOffset;

@@ -81,6 +81,20 @@ export function useLeaveQuestion(kind: "leave" | "switch"): { ask: (forms: reado
   return { ask, cancel, dialog };
 }
 
+/** What Back closes before it leaves: the innermost of what covers the editor (the asset picker). */
+const covering: (() => void)[] = [];
+
+/** While the caller shows, Back closes it, and the form's page stays. Its leave check asks (below), so the browser's history has no step of its own for this. */
+export function useClosesOnBack(close: () => void) {
+  const latest = useRef(close);
+  latest.current = close;
+  useEffect(() => {
+    const own = () => latest.current();
+    covering.push(own);
+    return () => void covering.splice(covering.indexOf(own), 1);
+  }, []);
+}
+
 /**
  * The leave check of an open form: before navigating away (the router's blocker, and the browser's own prompt on
  * unload) and before the working-in switch moves the tab's edits elsewhere (`useWorkingIn().guard`). Returns the two
@@ -137,6 +151,11 @@ export function useLeaveCheck(saving: FormSaving, target: EditorTarget, passed =
   };
   useBlocker({
     shouldBlockFn: async (to) => {
+      const over = to.action === "BACK" ? covering.at(-1) : undefined;
+      if (over) {
+        over();
+        return true;
+      }
       const stays = await blocks(to);
       if (stays) onStay?.();
       return stays;

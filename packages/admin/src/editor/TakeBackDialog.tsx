@@ -14,6 +14,7 @@ import type { FormModel } from "../model/form.js";
 import { labelOf } from "../pages/changeset/ChangesetEntries.js";
 import { NotAsItIsNotice, WiderReadersText } from "../pages/changeset/EditsGo.js";
 import { isOffSchedule, type Named, type View } from "../pages/changeset/takeOut.js";
+import { entryName } from "../pages/review/entries.js";
 import { TakeBack, type Change, type Going, type Look } from "./takeBack.js";
 
 /** What is asked to be taken back, and the open form it is written in. */
@@ -58,7 +59,7 @@ export function TakeBackDialog({ changeset, entry, title, neverLive, saved, mode
   // The answer to the newest question is the one that counts.
   const asked = useRef(0);
   const live = useRef(true);
-  const names = (list: readonly Named[]) => i18n.list(list.map((n) => n.title ?? t("entry.untitled")));
+  const names = (list: readonly Named[]) => i18n.list(list.map((n) => entryName(n, model, t)));
 
   const check = async (ticked: ReadonlySet<string> | null) => {
     const mine = ++asked.current;
@@ -189,7 +190,7 @@ export function TakeBackDialog({ changeset, entry, title, neverLive, saved, mode
 /** The other entries of the request to tick, and what there is to say of those that go. */
 function WhatGoes({ look, ticked, entry, model, busy, names, onTick }: { look: Look; ticked: ReadonlySet<string>; entry: string; model: FormModel; busy: boolean; names: (list: readonly Named[]) => string; onTick: (ticked: ReadonlySet<string>) => void }) {
   const { t } = useI18n();
-  const others = look.view.entries.filter((e) => e.id !== entry);
+  const others = look.view.entries.filter((e) => e.id !== entry && !e.unreadable);
   const said = look.going.filter((g) => g.notAsItIs.leftOut.length + g.notAsItIs.fields.length + g.leased.length + g.undecided.length > 0 || g.readers !== null);
   const labels = ({ held }: Going, fields: readonly string[]) => fields.map((key) => labelOf(model, held.type, key, builtInLabel(t)));
   return (
@@ -199,7 +200,7 @@ function WhatGoes({ look, ticked, entry, model, busy, names, onTick }: { look: L
           <legend>{t("takeBack.others")}</legend>
           {others.map((e) => (
             <CheckboxField key={e.id} isSelected={ticked.has(e.id)} isDisabled={busy} onChange={(on) => onTick(new Set(on ? [...ticked, e.id] : [...ticked].filter((id) => id !== e.id)))}>
-              {e.title ?? t("entry.untitled")}
+              {entryName(e, model, t)}
             </CheckboxField>
           ))}
         </fieldset>

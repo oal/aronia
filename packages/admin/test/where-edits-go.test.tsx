@@ -50,9 +50,13 @@ interface Options {
   problems?: boolean;
   /** The languages the page has drafts in there. */
   drafts?: (string | null)[];
+  /** Who can approve the request, where the core says. */
+  approvers?: { names: string[]; count: number; you: boolean };
+  /** The person may approve, somewhere. */
+  reviews?: boolean;
 }
 
-function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, onlyShared = false, closed = false, problems = false, change, changeLocale = null, someoneElse = false, drafts = change ? [] : [null] }: Options = {}) {
+function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, onlyShared = false, closed = false, problems = false, change, changeLocale = null, someoneElse = false, drafts = change ? [] : [null], approvers, reviews = false }: Options = {}) {
   const now = { fails: false, hangs: false, state, returned, entries: onlyShared ? [] : [INSIDE], asked: state !== "open" || returned, moved, onlyShared, live };
   const me: Json = { kind: "user", id: "ola@example.com", client: ADMIN_CLIENT, name: "Ola Nordmann" };
   const kari: Json = { kind: "user", id: "kari@example.com", client: ADMIN_CLIENT, name: "Kari Nordmann" };
@@ -62,7 +66,7 @@ function host({ state = "in_review", returned = false, live = true, may = operat
     id: SENT, title: "Summer news", description: null, kind: "standard", state: now.state, owner: requester, publishAt: now.state === "scheduled" ? "2030-12-02T08:00:00Z" : null, version: 1, contentHash: "h",
     createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-12-01T09:00:00Z", publishedAt: null, reviewRequestedAt: now.asked ? "2026-12-01T09:00:00Z" : null, failure: null, conflicts: 0,
     entries: now.entries.map((id) => ({ id, type: "note", title: NAMES[id]!, created, parts: drafts.map((locale) => ({ locale, revision: 2, changedFields: ["heading"], conflicts: [] })), changes: change ? [{ kind: change, locale: changeLocale }] : [] })),
-    review: { requested: now.asked ? { by: requester, at: "2026-12-01T09:00:00Z", contentHash: "h", comment: null } : null, approvals: [], rejected: now.returned ? { by: kari, at: "2026-12-02T09:00:00Z", contentHash: "h", comment: "Shorter." } : null, approved: false, approvalStale: false, approvalPath: "", history: [], authors: [] },
+    review: { requested: now.asked ? { by: requester, at: "2026-12-01T09:00:00Z", contentHash: "h", comment: null } : null, approvals: [], rejected: now.returned ? { by: kari, at: "2026-12-02T09:00:00Z", contentHash: "h", comment: "Shorter." } : null, approved: false, approvalStale: false, approvalPath: "", history: [], authors: [], ...(approvers ? { approvers } : {}) },
   });
   const saved: { entry: string; layer: string | null }[] = [];
   const texts = new Map<string, string>();
@@ -90,7 +94,7 @@ function host({ state = "in_review", returned = false, live = true, may = operat
     const path = url.pathname.slice(BASE.length);
     // Nothing that is only asked comes back any more: the tab is closing.
     if (now.hangs && call.method === "GET") return new Promise<never>(() => {});
-    if (path === "/access") return { status: 200, body: accessOf({ operations: may, approve: false, publishDirectly: false }) };
+    if (path === "/access") return { status: 200, body: accessOf({ operations: may, approve: reviews, publishDirectly: false }) };
     if (path === "/schema") return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
     if (path === `/changesets/${OTHER}`) return { status: 200, body: other() };
     if (path === `/changesets/${GONE}`) return missing("changeset");
@@ -158,7 +162,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("a changeset that was sent for approval", () => {
+describe("a request that was sent for approval", () => {
   for (const [name, options] of [["waits", { state: "in_review" }], ["is approved", { state: "approved" }], ["is scheduled", { state: "scheduled" }], ["was sent back", { state: "open", returned: true }]] as const) {
     it(`never gets a page the person opens and types in while it ${name}`, async () => {
       sessionStorage.setItem(KEY, SENT);
@@ -166,7 +170,7 @@ describe("a changeset that was sent for approval", () => {
       const { router } = renderAt(`/admin/entries/${OUTSIDE}?mode=edit`, fake);
       const left = await screen.findByTestId("working-left");
       expect(within(left).getByRole("link").getAttribute("href")).toContain(`/changesets/${SENT}`);
-      expect(left.textContent).toContain("What you write next goes to the shared draft");
+      expect(left.textContent).toContain("What you write next goes to the draft");
       await waitFor(() => expect(layerOf(router)).toBeUndefined());
       expect((router.state.location.search as { mode?: string }).mode).toBe("edit");
       expect(sessionStorage.getItem(KEY)).toBeNull();
@@ -221,6 +225,42 @@ describe("asking for approval of the changeset one works in", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("names who can approve it, in the dialog and in the note, each time it is read", async () => {
+    const { fake } = host({ state: "open", approvers: { names: ["Kari Nord", "Ola Berg"], count: 3, you: false } });
+    renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
+    await heading();
+    fireEvent.click(await screen.findByRole("button", { name: /^Ask for approval/ }));
+    expect((await screen.findByTestId("approvers")).textContent).toBe("Kari Nord, Ola Berg, or 1 other can approve this.");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(await screen.findByTestId("request-review-confirm"));
+    const note = await screen.findByTestId("approval-note");
+    expect(note.textContent).toContain("Kari Nord, Ola Berg, or 1 other can approve this. You can go on editing meanwhile.");
+    expect(note.textContent).not.toContain("An editor decides");
+  });
+
+  it.each([true, false])("asks for a review only of who can approve this one (%s)", async (you) => {
+    const { fake } = host({ someoneElse: true, reviews: true, approvers: { names: ["Kari Nord"], count: 1, you } });
+    renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=browse`, fake);
+    await waitFor(() => expect(screen.getByTestId("approval-review").textContent).toBe(you ? "Review it" : "See the review"));
+    cleanup();
+    sessionStorage.clear();
+    renderAt(`/admin/entries/${INSIDE}?mode=browse`, fake);
+    const sent = await screen.findByTestId("sent-note");
+    await waitFor(() => expect(within(sent).queryByRole("link", { name: "Review it" }) !== null).toBe(you));
+  });
+
+  it("says in the shared draft too who can approve what was sent", async () => {
+    const { fake } = host({ approvers: { names: ["Kari Nord"], count: 1, you: false } });
+    renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
+    await waitFor(() => expect(screen.getByTestId("sent-note").textContent).toContain("Kari Nord can approve this."));
+  });
+
+  it("names nobody to someone who can approve it themselves", async () => {
+    const { fake } = host({ approvers: { names: ["Kari Nord"], count: 1, you: true } });
+    renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
+    expect((await screen.findByTestId("approval-note")).textContent).not.toContain("Kari Nord");
+  });
+
   it("shows what stops it before anybody is asked, with a link to the field", async () => {
     const { fake } = host({ state: "open", may: [...operations, "changesets.validate"], problems: true });
     renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
@@ -237,7 +277,7 @@ describe("asking for approval of the changeset one works in", () => {
 describe("taking back what was asked", () => {
   const may = [...operations, "entries.whereUsed", "changesets.removeEntry", "changesets.abandon"];
 
-  it("puts the page back in the shared draft and abandons the empty request", async () => {
+  it("puts the page back in the draft and abandons the empty request", async () => {
     const { fake, now } = host({ may, moved: true, live: false });
     const { router } = renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=browse`, fake);
     fireEvent.click(await screen.findByTestId("approval-take-back"));
@@ -247,7 +287,7 @@ describe("taking back what was asked", () => {
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(confirm);
     await waitFor(() => expect(layerOf(router)).toBeUndefined());
-    expect((await screen.findByTestId("toast")).textContent).toContain("Opening hours is back in the shared draft.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Opening hours is back in the draft.");
     expect((await heading()).value).toBe("Opening hours");
     const done = fake.calls.filter((c) => c.method === "POST" && !c.path.includes("dryRun") && c.path.includes(SENT));
     expect(done.map((c) => [c.path.split(SENT)[1], c.confirmToken])).toEqual([[`/entries/${INSIDE}/remove`, "remove"], ["/abandon", "abandon"]]);
@@ -278,7 +318,7 @@ describe("taking back what was asked", () => {
   });
 });
 
-describe("the history of a page that was in a changeset", () => {
+describe("the history of a page that was in a request", () => {
   it("names the changesets by their titles, linked where the person may read them", async () => {
     renderAt(`/admin/entries/${OUTSIDE}?mode=edit`, host({ may: [...operations, "entries.versions", "entries.events"] }).fake);
     await heading();
@@ -287,14 +327,14 @@ describe("the history of a page that was in a changeset", () => {
     await waitFor(() => expect(within(list).getAllByRole("link", { name: "Summer news" })).toHaveLength(2));
     const rows = within(list).getAllByRole("listitem").map((li) => li.textContent);
     expect(rows[0]).toContain("Moved into Summer news");
-    expect(rows[1]).toContain("Moved out of a changeset");
+    expect(rows[1]).toContain("Moved out of a request");
     expect(rows[2]).toContain("in Summer news");
     expect(rows[2]).toContain("Before the summer");
     expect(list.textContent).not.toMatch(/[0-9a-f]{8}-/);
   });
 });
 
-describe("a page whose changes are in a changeset", () => {
+describe("a page whose changes are in a request", () => {
   it("says when they go live, with the way to see them, and not that there is nothing", async () => {
     const { fake } = host({ state: "scheduled" });
     renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
@@ -344,7 +384,7 @@ describe("a request sent while a page that isn't in it is open there", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
-  it("lets the page go on in the shared draft once it is read again, with nothing typed", async () => {
+  it("lets the page go on in the draft once it is read again, with nothing typed", async () => {
     const { now, saved, router, field } = await openOutside();
     Object.assign(now, { state: "in_review", asked: true });
     lookAgain();
@@ -356,7 +396,7 @@ describe("a request sent while a page that isn't in it is open there", () => {
     expect(screen.queryByTestId("leave-dialog")).toBeNull();
   });
 
-  it("asks nothing when the person leaves at once: what they typed is in the shared draft", async () => {
+  it("asks nothing when the person leaves at once: what they typed is in the draft", async () => {
     const { now, saved, router, field } = await openOutside();
     Object.assign(now, { state: "in_review", asked: true });
     fireEvent.change(field, { target: { value: "Careers with us" } });
@@ -467,7 +507,7 @@ describe("a new page made while the tab works in a request that was sent", () =>
 
   it("isn't made before the person knows, when the request was sent with the dialog open", async () => {
     const { made, now, step, create } = await newUnder(INSIDE, { created: true, state: "open" });
-    await waitFor(() => expect(step.textContent).toContain("in the changeset you work in"));
+    await waitFor(() => expect(step.textContent).toContain("in the request you work in"));
     Object.assign(now, { state: "in_review", asked: true });
     create();
     await screen.findByTestId("joins-sent");
@@ -614,7 +654,7 @@ describe("where a never published entry is", () => {
   });
 });
 
-describe("a page whose text moves into a request while it is open in the shared draft", () => {
+describe("a page whose text moves into a request while it is open in the draft", () => {
   const openShared = async () => {
     const all = host({ onlyShared: true, live: false, state: "open" });
     const { router } = renderAt(`/admin/entries/${INSIDE}?mode=edit`, all.fake);
@@ -694,11 +734,11 @@ describe("a page that only another changeset has, opened while the tab works in 
     expect(await axeViolations()).toEqual([]);
   });
 
-  it("opens in the shared draft where only that has it", async () => {
+  it("opens in the draft where only that has it", async () => {
     sessionStorage.setItem(KEY, OTHER);
     const { fake, saved } = host({ onlyShared: true, live: false });
     const { router } = renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
-    expect((await screen.findByTestId("editor-carried", {}, { timeout: 5000 })).textContent).toContain("This page is only in the shared draft");
+    expect((await screen.findByTestId("editor-carried", {}, { timeout: 5000 })).textContent).toContain("This page is only in the draft");
     expect(layerOf(router)).toBeUndefined();
     expect(sessionStorage.getItem(KEY)).toBeNull();
     fireEvent.change(await heading(), { target: { value: "Opening hours in May" } });
@@ -717,7 +757,7 @@ describe("a page that only another changeset has, opened while the tab works in 
   });
 });
 
-it("says once, with its name, that a changeset that couldn't be read was sent meanwhile", async () => {
+it("says once, with its name, that a request that couldn't be read was sent meanwhile", async () => {
   sessionStorage.setItem(KEY, SENT);
   const first = host({ state: "open" });
   renderAt(`/admin/entries/${OUTSIDE}?changeset=${SENT}&mode=edit`, first.fake);
@@ -752,7 +792,7 @@ describe("closing the tab right after typing in a page that was never on the sit
   };
 
   it.each([
-    ["the shared draft", null, { onlyShared: true, state: "open" }],
+    ["the draft", null, { onlyShared: true, state: "open" }],
     ["an open changeset", SENT, { created: true, state: "open" }],
     ["a request it is in", SENT, { created: true, state: "in_review" }],
   ] as const)("writes at once in %s, before anything else answers", async (_, layer, options) => {

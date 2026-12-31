@@ -631,10 +631,10 @@ relations.
   and the mounted pages, published or drafted in any layer, are below it. Reference prefixes of a merged
   entry take their anchor from its highest layer. Above `Aronia:Query:OverlayLimit` overlapping entries (default 200)
   the rest read as their highest layer has them and the response carries an `overlayLimited` warning
-  ([06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search), ADR 0013). `preview.createToken`
+  ([06](06-api.md#preview-stacks-batch-and-search), ADR 0013). `preview.createToken`
   needs `content.read` and an open (not published or abandoned) changeset for each layer it names, takes at most ten
   changesets, lasts an hour by default and at most 24 hours, and never outlives the token that created it. See
-  [06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search).
+  [06](06-api.md#preview-stacks-batch-and-search).
 
 ### As built (M2-B)
 

@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { libraryHost } from "../../../testing/fixtures.js";
+import { userEvent, within } from "storybook/test";
+import { ids, libraryHost } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { useContentModel } from "./ContentLayout.js";
 import { NewPage } from "./NewPage.js";
@@ -25,3 +26,15 @@ type Story = StoryObj<typeof meta>;
 
 export const InThePanel: Story = {};
 export const OnTheWelcomePage: Story = { args: { variant: "primary" } };
+
+/** An author of one section: the pages to place a new one under are theirs, their section first. */
+export const InTheirSection: Story = {
+  parameters: { fakeHost: libraryHost({ limitedTo: ids.news }) },
+  play: async () => {
+    const page = within(document.body);
+    await userEvent.click(await page.findByTestId("new-page"));
+    await userEvent.click(await page.findByRole("radio", { name: /News story|Nyhetssak/ }));
+    await userEvent.click(page.getByRole("button", { name: /Next|Neste/ }));
+    await page.findByTestId("create-parent");
+  },
+};

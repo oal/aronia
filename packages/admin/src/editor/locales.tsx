@@ -18,6 +18,10 @@ export interface LocaleStatus {
   locale: string;
   /** The variant's status in the form's layer; null when the entry has no variant there, `unknown` when it can't be read. */
   status: string | null;
+  /** When it alone is taken off the site, where that is known. */
+  ends?: string | null;
+  /** Why it is still on the site after its end time, where that is known. */
+  failed?: Sys["publishUntilFailed"];
 }
 
 /** The locales the entry's site has (the entry's own first when it has no site), in the site's order. */
@@ -42,18 +46,18 @@ export function useLocaleStatuses(target: EditorTarget, sys: Sys, locales: reado
       Promise.all(
         existing.map((locale) =>
           locale === target.locale
-            ? Promise.resolve({ locale, status: sys.status as string | null })
+            ? Promise.resolve<LocaleStatus>({ locale, status: sys.status })
             : api
                 .call("entries.get", { entry: target.entry, locale, changeset: target.changeset })
-                .then((e) => ({ locale, status: e.sys.status as string | null }))
-                .catch(() => ({ locale, status: "unknown" })),
+                .then((e): LocaleStatus => ({ locale, status: e.sys.status, ends: e.sys.publishUntilLocale ?? null, failed: e.sys.publishUntilFailed ?? null }))
+                .catch((): LocaleStatus => ({ locale, status: "unknown" })),
         ),
       ),
   });
   return locales.map((locale) => {
     if (!existing.includes(locale)) return { locale, status: null };
     if (locale === target.locale) return { locale, status: sys.status };
-    return { locale, status: statuses.data?.find((s) => s.locale === locale)?.status ?? "unknown" };
+    return statuses.data?.find((s) => s.locale === locale) ?? { locale, status: "unknown" };
   });
 }
 

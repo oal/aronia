@@ -531,6 +531,7 @@ internal static partial class AuthoringEndpoints
             Examples = [.. m.Examples.Select(e => new OperationExampleView(e.Summary, JsonNode.Parse(e.Input)!.AsObject()))],
             Reasons = [.. m.Reasons.Concat(ReasonCatalog.Common).Distinct().Select(Reason)],
             McpTool = m.McpTool is { } tool ? new OperationMcpTool(tool.Name, McpToolRules.Title(tool), tool.Description ?? m.Summary, McpToolRules.Annotations(m), tool.Assistant) : null,
+            File = operation.AnswersWithFile,
         };
     }
 

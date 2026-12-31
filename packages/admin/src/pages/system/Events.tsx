@@ -1,20 +1,19 @@
-// System › Events (docs/spec/13-admin.md#system): the event log, newest first, a page at a time, with filters kept in
-// the address (`/admin/system/events?type=entry.*&actor=me`). The type picker comes from events.types, actors are named
+// System › Events (docs/spec/13-admin.md#system): the event log, newest first, a page at a time, with its filters in the panel
+// and in the address (`/admin/system/events?type=entry.*&actor=me`). The type picker comes from events.types, actors are named
 // with their client, entries and changesets link by their short id, and a payload opens on demand.
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { Button as AriaButton } from "react-aria-components";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useAccess, useAdminClient, useApp } from "../../app.js";
-import { Icon } from "../../components/icons.js";
-import { Loading, ProblemNotice } from "../../components/Problem.js";
-import { Badge, Button, EmptyState, RelativeTime, SelectField, TextInputField, type Option } from "../../components/ui.js";
-import { useDocumentTitle, useI18n, type I18n } from "../../i18n/i18n.js";
+import { DocumentPage, EmptyDocument, Read } from "../../components/DocumentPage.js";
+import { ListFiltersButton, ListPanel } from "../../components/ListPanel.js";
+import { Badge, Button, RelativeTime, SelectField, TextInputField, type Option } from "../../components/ui.js";
+import { useI18n, type I18n } from "../../i18n/i18n.js";
 import type { MessageKey, PlainKey } from "../../i18n/types.js";
 import { actorWithClient } from "../../model/review.js";
 import { EVENT_FILTER_KEYS as FILTER_KEYS, eventsInput, type EventFilters } from "./eventFilters.js";
-import { NoTabAccess } from "./System.js";
+import { NoTabAccess, useSystemTrail } from "./System.js";
 import { groupEvents, type EventType } from "./Webhooks.js";
 
 export type { EventFilters } from "./eventFilters.js";
@@ -64,10 +63,9 @@ export function EventsPage({ filters }: { filters: EventFilters }) {
   const { api } = useApp();
   const access = useAccess();
   const navigate = useNavigate();
-  useDocumentTitle(t("system.tab.events"));
+  const trail = useSystemTrail("events");
   const [draft, setDraft] = useState<EventFilters>(filters);
   useEffect(() => setDraft(filters), [filters.type, filters.actor, filters.client, filters.entry, filters.changeset, filters.since]);
-  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const typesQuery = useQuery({
     queryKey: ["events.types"],
@@ -91,90 +89,66 @@ export function EventsPage({ filters }: { filters: EventFilters }) {
     setDraft({});
     set({});
   };
-  const filtered = FILTER_KEYS.some((key) => filters[key] !== undefined);
-  if (access.data !== undefined && !access.data.permissions.includes("audit.read")) return <NoTabAccess />;
+  const active = FILTER_KEYS.filter((key) => filters[key] !== undefined).length;
+  if (access.data !== undefined && !access.data.permissions.includes("audit.read")) return <NoTabAccess page="events" />;
 
   return (
-    <section className="system-tab" aria-labelledby="events-heading">
-      <h2 id="events-heading" className="section-title">
-        {t("system.tab.events")}
-      </h2>
-      <p className="section-text">{t("events.lede")}</p>
-      <AriaButton className="filters-toggle" aria-expanded={filtersOpen} aria-controls="event-filters" onPress={() => setFiltersOpen((open) => !open)}>
-        <Icon name="filter" />
-        <span>{t("events.filters")}</span>
-        {filtered ? (
-          <span className="filters-count">
-            <span aria-hidden="true">{FILTER_KEYS.filter((key) => filters[key] !== undefined).length}</span>
-            <span className="visually-hidden">{t("changesets.filtersActive", { count: FILTER_KEYS.filter((key) => filters[key] !== undefined).length })}</span>
-          </span>
-        ) : null}
-        <Icon name="chevronDown" className="filters-chevron" />
-      </AriaButton>
-      <form
-        id="event-filters"
-        className="filters"
-        aria-label={t("events.filters")}
-        data-testid="event-filters"
-        data-open={filtersOpen ? "" : undefined}
-        onSubmit={(e) => {
-          e.preventDefault();
-          apply();
-        }}
-      >
-        <SelectField
-          label={t("events.filter.type")}
-          value={filters.type ?? "any"}
-          options={eventTypeOptions(types, filters.type, i18n)}
-          onChange={(type) => {
-            const next = { ...draft, type: type === "any" ? undefined : type };
-            setDraft(next);
-            set(next);
+    <DocumentPage title={t("system.tab.events")} trail={trail} lede={t("events.lede")} tools={<ListFiltersButton active={active} search={false} />}>
+      <ListPanel name={t("system.tab.events")} active={active} onClear={clear} count={events.data === undefined ? null : t(events.hasNextPage ? "events.countMore" : "events.count", { count: items.length })}>
+        <form
+          className="panel-filters"
+          aria-label={t("events.filters")}
+          data-testid="event-filters"
+          onSubmit={(e) => {
+            e.preventDefault();
+            apply();
           }}
-        />
-        <TextInputField label={t("events.filter.actor")} value={draft.actor ?? ""} placeholder={t("events.filter.actorPlaceholder")} onChange={(actor) => setDraft({ ...draft, actor: actor.length > 0 ? actor : undefined })} />
-        <TextInputField label={t("events.filter.client")} value={draft.client ?? ""} onChange={(client) => setDraft({ ...draft, client: client.length > 0 ? client : undefined })} />
-        <TextInputField label={t("events.filter.entry")} value={draft.entry ?? ""} onChange={(entry) => setDraft({ ...draft, entry: entry.length > 0 ? entry : undefined })} />
-        <TextInputField label={t("events.filter.changeset")} value={draft.changeset ?? ""} onChange={(changeset) => setDraft({ ...draft, changeset: changeset.length > 0 ? changeset : undefined })} />
-        <TextInputField label={t("events.filter.since")} value={draft.since ?? ""} placeholder="2026-01-01T00:00:00Z" onChange={(since) => setDraft({ ...draft, since: since.length > 0 ? since : undefined })} />
-        <div className="filters-actions">
-          <Button type="submit" variant="primary" size="sm" data-testid="events-apply">
+        >
+          <SelectField
+            label={t("events.filter.type")}
+            value={filters.type ?? "any"}
+            options={eventTypeOptions(types, filters.type, i18n)}
+            onChange={(type) => {
+              const next = { ...draft, type: type === "any" ? undefined : type };
+              setDraft(next);
+              set(next);
+            }}
+          />
+          <TextInputField label={t("events.filter.actor")} value={draft.actor ?? ""} placeholder={t("events.filter.actorPlaceholder")} onChange={(actor) => setDraft({ ...draft, actor: actor.length > 0 ? actor : undefined })} />
+          <TextInputField label={t("events.filter.client")} value={draft.client ?? ""} onChange={(client) => setDraft({ ...draft, client: client.length > 0 ? client : undefined })} />
+          <TextInputField label={t("events.filter.entry")} value={draft.entry ?? ""} onChange={(entry) => setDraft({ ...draft, entry: entry.length > 0 ? entry : undefined })} />
+          <TextInputField label={t("events.filter.changeset")} value={draft.changeset ?? ""} onChange={(changeset) => setDraft({ ...draft, changeset: changeset.length > 0 ? changeset : undefined })} />
+          <TextInputField label={t("events.filter.since")} value={draft.since ?? ""} placeholder="2026-01-01T00:00:00Z" onChange={(since) => setDraft({ ...draft, since: since.length > 0 ? since : undefined })} />
+          <Button type="submit" size="sm" data-testid="events-apply">
             {t("events.filter.apply")}
           </Button>
-          {filtered ? (
-            <Button variant="quiet" size="sm" onPress={clear} data-testid="events-clear">
-              {t("events.filter.clear")}
-            </Button>
-          ) : null}
-        </div>
-      </form>
-      {events.isPending ? (
-        <Loading label={t("common.loading")} />
-      ) : events.isError ? (
-        <ProblemNotice error={events.error} />
-      ) : items.length === 0 ? (
-        <div className="card">
-          <EmptyState icon="history" title={filtered ? t("events.emptyFiltered") : t("events.empty")}>
-            {filtered ? t("events.emptyText") : undefined}
-          </EmptyState>
-        </div>
-      ) : (
-        <>
-          <ul className="handler-list" data-testid="event-list" aria-label={t("events.caption")}>
-            {items.map((event) => (
-              <EventCard key={event.id} event={event} types={byName} />
-            ))}
-          </ul>
-          {events.hasNextPage ? (
-            <div className="load-more">
-              <Button onPress={() => void events.fetchNextPage()} isDisabled={events.isFetchingNextPage} data-testid="events-more">
-                {events.isFetchingNextPage ? t("common.loading") : t("events.more")}
-              </Button>
-            </div>
-          ) : null}
-        </>
-      )}
-    </section>
+        </form>
+      </ListPanel>
+      <Read query={events}>
+        {() =>
+          items.length === 0 ? (
+            <EmptyDocument icon="history" title={t(active > 0 ? "events.emptyFiltered" : "events.empty")}>
+              {active > 0 ? t("events.emptyText") : undefined}
+            </EmptyDocument>
+          ) : (
+            <>
+              <ul className="handler-list" data-testid="event-list" aria-label={t("events.caption")}>
+                {items.map((event) => (
+                  <EventCard key={event.id} event={event} types={byName} />
+                ))}
+              </ul>
+              {events.hasNextPage ? (
+                <div className="load-more">
+                  <Button onPress={() => void events.fetchNextPage()} isDisabled={events.isFetchingNextPage} data-testid="events-more">
+                    {events.isFetchingNextPage ? t("common.loading") : t("events.more")}
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          )
+        }
+      </Read>
+    </DocumentPage>
   );
 }
 
@@ -187,7 +161,7 @@ export function EventCard({ event, types }: { event: Event; types: ReadonlyMap<s
   const retentionKey: MessageKey | undefined = RETENTION_KEYS[event.retention];
   return (
     <li className="card" data-event={event.type} data-testid="event-item">
-      <div className="section-head-row">
+      <div className="document-part-head">
         <div>
           <span className="cell-title" data-testid="event-type">
             {typeLabel(event.type, types, i18n.lang)}

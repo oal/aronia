@@ -174,7 +174,7 @@ internal static class ChangesetAccess
 
     /// <summary>
     /// A stored result as the actor gets it: its <c>changeset</c> is null when it names one they don't see; and when the run's
-    /// own changeset is one they don't see, it keeps its counts and drops the changeset and its entries' ids and keys.
+    /// own changeset is one they don't see, it keeps its counts and drops the changeset and its entries' ids, keys, types and titles.
     /// </summary>
     public static JsonNode? ShownResult(Actor actor, JsonNode? stored, IReadOnlySet<Guid> unseen, bool ownUnseen = false)
     {
@@ -210,9 +210,9 @@ internal static class ChangesetAccess
     }
 
     /// <summary>
-    /// A stored result of a run whose own changeset the actor doesn't see: booleans, counts, codes and outcomes stay; the
-    /// changeset, warnings' messages and entry ids, skipped reasons, asset identifiers and a nested run's result and problem
-    /// leave out anything that names entries or the changeset.
+    /// A stored result of a run whose own changeset the actor doesn't see: booleans, counts, codes and step outcomes stay;
+    /// the changeset, warnings' messages, entry ids, keys, types and titles, skipped reasons, asset identifiers and a nested
+    /// run's result and problem leave out anything that names entries or the changeset.
     /// </summary>
     private static JsonObject RedactOwnRunResult(Actor actor, JsonObject stored, IReadOnlySet<Guid> unseen)
     {
@@ -228,6 +228,13 @@ internal static class ChangesetAccess
             {
                 HideEntryId(step);
                 HideIdAndSlug(step);
+                foreach (var key in new[] { "type", "title" })
+                {
+                    if (step.ContainsKey(key))
+                    {
+                        step[key] = null;
+                    }
+                }
                 if (step["assets"] is JsonArray stepAssets)
                 {
                     RedactAssets(stepAssets);
@@ -406,12 +413,16 @@ internal static class ChangesetAccess
     /// may anyone who may change content in one of its sites. A changeset of shared entries alone takes a grant without a
     /// site limit, as those entries do. One without entries takes no more than the operation itself.
     /// </summary>
-    public static async ValueTask<bool> MayRenameAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct)
+    public static ValueTask<bool> MayRenameAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct) =>
+        MayWorkAsync(ctx, changeset, typeof(UpdateChangeset), ct);
+
+    /// <summary>Whether the actor may work with a changeset they see (<see cref="MayRenameAsync"/>'s rule), and may call <paramref name="input"/>'s operation.</summary>
+    public static async ValueTask<bool> MayWorkAsync(OperationContext ctx, ChangesetRow changeset, Type input, CancellationToken ct)
     {
         var actor = ctx.Actor;
         // Asking the executor's policy for the operation itself covers its scope and permission, and anything a host
         // policy adds: a person who can't call changesets.update isn't shown as able to rename.
-        var operation = OperationContext.DescriptorOf(typeof(UpdateChangeset));
+        var operation = OperationContext.DescriptorOf(input);
         if (OperationExecutor.AgentRefusal(actor, operation) is not null ||
             await ctx.Policy.AuthorizeAsync(actor, operation, IOperationPolicy.NoInput, ct).ConfigureAwait(false) is not null)
         {

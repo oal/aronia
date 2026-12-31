@@ -580,6 +580,15 @@ public sealed record EntryFindQuery(Guid? Changeset, int Limit)
     /// <summary><c>ILIKE</c> patterns, one of which the title of a published document, or a draft document of the shared or the changeset's layer, must match. Null for any title.</summary>
     public IReadOnlyCollection<string>? TitlePatterns { get; init; }
 
+    /// <summary>One title must match every one of <see cref="TitlePatterns"/>, not only one of them.</summary>
+    public bool EveryPattern { get; init; }
+
+    /// <summary>
+    /// With <see cref="TitlePatterns"/>: also the entries whose documents in the layer match this text as <c>entries.search</c> matches it,
+    /// in one of these locales. Null for titles only.
+    /// </summary>
+    public (string Text, IReadOnlyList<string> Locales)? Words { get; init; }
+
     /// <summary><c>draft</c>, <c>published</c>, <c>changed</c> or <c>scheduled</c> (in <see cref="Locale"/> when given, else in any locale).</summary>
     public string? Status { get; init; }
 
@@ -602,6 +611,12 @@ public sealed record EntryFindQuery(Guid? Changeset, int Limit)
 
     /// <summary>Only entries whose end-time takedown failed (true), or only those whose takedown hasn't failed (false).</summary>
     public bool? PublishUntilFailed { get; init; }
+
+    /// <summary>
+    /// Only the pages right under these pages of this site, where the layer has them, as <c>sites.tree</c> does: placed or drafted there,
+    /// and with <see cref="Changeset"/> where its creates and moves put them. With <c>Deep</c>, those pages themselves and every page under them.
+    /// </summary>
+    public (string Site, IReadOnlyList<Guid> Pages, bool Deep)? Under { get; init; }
 
     /// <summary><c>createdAt</c>, <c>updatedAt</c> (the last edit) or <c>title</c>.</summary>
     public string Sort { get; init; } = EntrySorts.CreatedAt;

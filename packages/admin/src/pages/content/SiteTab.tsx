@@ -9,7 +9,7 @@ import { useStaged, type Staged } from "../../components/frame.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { SiteSwitcher } from "../../components/SiteSwitcher.js";
 import { useI18n } from "../../i18n/i18n.js";
-import { allowedIn, type FormModel } from "../../model/form.js";
+import type { FormModel } from "../../model/form.js";
 import { mayRead } from "../../model/rights.js";
 import { AlsoOnSite } from "./AlsoOnSite.js";
 import { useContentModel } from "./ContentLayout.js";
@@ -26,8 +26,7 @@ export const SiteTab = memo(function SiteTab({ shown, onPick }: { shown: boolean
   const { model, error } = useContentModel();
   const { site, allSites, ready } = useSite();
   const loaded = model !== null && site !== null && ready;
-  const mayPick =
-    loaded && mayRun(access.data, "sites.tree") && [...model.types.values()].some((type) => type.tree && allowedIn(type, site) && mayRead(access.data, site, type.key));
+  const mayPick = loaded && mayRun(access.data, "sites.tree") && mayRead(access.data, site);
   return (
     <>
       {/* The switcher stays one element whatever is chosen or loading, so choosing a site keeps the focus on it. */}
@@ -43,7 +42,7 @@ export const SiteTab = memo(function SiteTab({ shown, onPick }: { shown: boolean
         )
       ) : (
         <>
-          {allSites || !hasTree(model) ? null : !mayPick ? (
+          {allSites || !hasTree(model, site) ? null : !mayPick ? (
             <p className="side-panel-note" data-testid="tree-no-rights">
               {t("content.tree.noRights")}
             </p>

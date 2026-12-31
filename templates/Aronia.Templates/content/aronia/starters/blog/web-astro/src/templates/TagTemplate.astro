@@ -13,4 +13,4 @@ const editable = editableFor(Astro.locals.aronia.preview);
   <p class="meta">Tagged</p>
   <h1 {...editable(entry, "label")}>{entry.fields.label}</h1>
 </header>
-<PostPages where={{ tags: { contains: entry.id } }} />
+<PostPages />

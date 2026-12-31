@@ -88,7 +88,7 @@ export function TypeScale() {
             <tr key={t.name}>
               <td style={{ ...cell, ...mono }}>--{t.name}</td>
               <td style={{ ...cell, ...mono }}>{t.value}</td>
-              <td style={{ ...cell, fontFamily: "var(--font)", fontSize: 18, fontWeight: `var(--${t.name})` as CSSProperties["fontWeight"] }}>Edits go to the shared draft</td>
+              <td style={{ ...cell, fontFamily: "var(--font)", fontSize: 18, fontWeight: `var(--${t.name})` as CSSProperties["fontWeight"] }}>Edits go to the draft</td>
             </tr>
           ))}
       </Table>

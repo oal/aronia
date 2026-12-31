@@ -22,7 +22,7 @@ internal static class SearchSql
     public static string VisibilityFilter(string column, string seen) => $" AND ({column} = ANY({seen}) OR visibility_admits({column}, {seen}))";
 
     /// <summary>The most matches a search ranks (docs/spec/06-api.md#search).</summary>
-    public const int MaxCandidates = 1000;
+    public const int MaxCandidates = SearchQuery.MaxRanked;
 
     private const string Simple = "'simple'::regconfig";
 
@@ -91,10 +91,10 @@ internal static class SearchSql
         var vector = query.Mode == SearchMode.Fts || ranking is null ? null : Nearest(query, site, locale, types, visibility, where, Param, ranking.Value);
         var vectorRelation = vector?.Relation;
         // h: the ranked hits (entry_id, site_id, locale, type, visibility, doc, head, priority, rank).
-        var from = query.Mode switch
+        var fromBody = query.Mode switch
         {
-            SearchMode.Fts => $"{fts} h",
-            SearchMode.Semantic => $"(SELECT v.entry_id, v.site_id, v.locale, v.type, v.visibility, v.doc, v.head, v.priority, (1 - v.distance)::real AS rank FROM {vectorRelation} v) h",
+            SearchMode.Fts => $"{fts}",
+            SearchMode.Semantic => $"(SELECT v.entry_id, v.site_id, v.locale, v.type, v.visibility, v.doc, v.head, v.priority, (1 - v.distance)::real AS rank FROM {vectorRelation} v)",
             // Reciprocal rank fusion: each list's rank r (1 first) contributes 1 / (60 + r); a hit in one list only gets one term.
             _ => $"""
                 (SELECT coalesce(f.entry_id, v.entry_id) AS entry_id, CASE WHEN f.entry_id IS NULL THEN v.site_id ELSE f.site_id END AS site_id,
@@ -102,9 +102,23 @@ internal static class SearchSql
                         (coalesce(1.0 / (60 + f.r), 0) + coalesce(1.0 / (60 + v.r), 0))::real AS rank
                  FROM (SELECT x.*, row_number() OVER (ORDER BY x.rank DESC, x.entry_id) AS r FROM {fts} x) f
                  FULL JOIN (SELECT y.*, row_number() OVER (ORDER BY y.distance, y.entry_id) AS r FROM {vectorRelation} y) v
-                   ON f.entry_id = v.entry_id AND f.locale = v.locale AND coalesce(f.site_id, '') = coalesce(v.site_id, '')) h
+                   ON f.entry_id = v.entry_id AND f.locale = v.locale AND coalesce(f.site_id, '') = coalesce(v.site_id, ''))
                 """,
         };
+        // A vector search's page and its count share the ranked list when it is materialized: counting never ranks twice.
+        var materialized = query.Count && query.Mode != SearchMode.Fts;
+        var withParts = new List<string>();
+        if (vector is { Cte.Length: > 0 })
+        {
+            withParts.Add(vector.Cte);
+        }
+        if (materialized)
+        {
+            withParts.Add($"h AS MATERIALIZED ({fromBody})");
+        }
+        var with = withParts.Count > 0 ? $"WITH {string.Join(",\n", withParts)}\n" : "";
+        var from = materialized ? "h" : $"{fromBody} h";
+        var totalExpr = materialized ? "(SELECT count(*) FROM h)" : "NULL::bigint";
         var keyset = "true";
         if (query.After is { } after)
         {
@@ -113,28 +127,29 @@ internal static class SearchSql
             keyset = $"(h.rank < {rank} OR (h.rank = {rank} AND h.entry_id > {id}))";
         }
         var limit = Param(Sql.Int(query.Limit + 1));
-        var with = vector is { Cte.Length: > 0 } ? $"WITH {vector.Cte}\n" : "";
+        var offsetSql = query.Offset > 0 ? $" OFFSET {query.Offset}" : "";
         var shortExpr = vector?.Short;
         var crowdedExpr = vector?.Crowded;
+        var shortValue = shortExpr ?? "false";
+        var crowdedValue = crowdedExpr ?? "false";
         if (!query.Snippet)
         {
             var cutDocument = DocumentCutSql.Text("h", "h.type", query.Cut, p => Param(p));
-            if (shortExpr is null)
+            if (vector is null)
             {
-                return (with + $"SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, {cutDocument}, h.rank::text FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}", parameters);
+                return (with + $"SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, {cutDocument}, h.rank::text FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}{offsetSql}", parameters);
             }
-            // The approximate statement always returns its final metadata row (entry_id null), so the flags that the
-            // HNSW scan came back short or grouped too few documents are there for an empty page too and don't depend on
-            // any list's rows.
+            // A vector statement always returns its final metadata row (entry_id null): whether the HNSW scan was short or
+            // crowded (false for the exact statement), and the ranked count when counted.
             return ($"""
-                {with}SELECT u.entry_id, u.site_id, u.locale, u.type, u.visibility, u.doc, u.rank::text, u.approx_crowded, u.approx_short
+                {with}SELECT u.entry_id, u.site_id, u.locale, u.type, u.visibility, u.doc, u.rank::text, u.approx_crowded, u.approx_short, u.total
                 FROM (
-                    (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, {cutDocument} AS doc, h.rank, {shortExpr} AS approx_short, {crowdedExpr} AS approx_crowded, false AS is_meta
+                    (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, {cutDocument} AS doc, h.rank, {shortValue} AS approx_short, {crowdedValue} AS approx_crowded, NULL::bigint AS total, false AS is_meta
                      FROM {from} WHERE {keyset}
-                     ORDER BY h.rank DESC, h.entry_id LIMIT {limit})
+                     ORDER BY h.rank DESC, h.entry_id LIMIT {limit}{offsetSql})
                     UNION ALL
-                    SELECT NULL::uuid, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text AS doc, NULL::real, {shortExpr}, {crowdedExpr}, true
-                ) u(entry_id, site_id, locale, type, visibility, doc, rank, approx_short, approx_crowded, is_meta)
+                    SELECT NULL::uuid, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text AS doc, NULL::real, {shortValue}, {crowdedValue}, {totalExpr}, true
+                ) u(entry_id, site_id, locale, type, visibility, doc, rank, approx_short, approx_crowded, total, is_meta)
                 ORDER BY u.is_meta, u.rank DESC NULLS LAST, u.entry_id
                 """, parameters);
         }
@@ -147,27 +162,29 @@ internal static class SearchSql
         // for that is cut to its searchable fields unless the returned document has them.
         var document = DocumentCutSql.Text("d", "d.type", query.Cut, p => Param(p));
         var snippetCut = query.Cut is null ? null : SnippetCut(query.Fields, query.Cut);
-        var snippetDocument = snippetCut is null ? "NULL" : $"CASE WHEN k.text IS NULL AND d.n <= {shown} THEN {DocumentCutSql.Text("d", "d.type", snippetCut, p => Param(p), nullForUnlisted: true)} END";
+        // row_number() numbers the rows before OFFSET: a page's position is its number minus what it skipped.
+        var position = query.Offset > 0 ? $"d.n - {query.Offset}" : "d.n";
+        var snippetDocument = snippetCut is null ? "NULL" : $"CASE WHEN k.text IS NULL AND {position} <= {shown} THEN {DocumentCutSql.Text("d", "d.type", snippetCut, p => Param(p), nullForUnlisted: true)} END";
         // OFFSET 0 keeps the text a row of its own, made once per hit: without it the planner copies its expression into
         // each of its uses (the headline, the prefix's words, the tags), and unpacking or building it is much of the work.
-        if (shortExpr is null)
+        if (vector is null)
         {
             var sql = $"""
                 SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}, d.rank::text,
                        CASE WHEN s.src IS NULL THEN NULL ELSE ts_headline({config}, s.src, {ts.Headline}, {options}) END,
                        CASE WHEN k.text IS NOT NULL THEN k.tags ELSE NULL END,
                        {snippetDocument}, k.outline, CASE WHEN k.outline <> '{SnippetSource.NoOutline}' THEN k.text END,
-                       (d.n <= {shown} AND k.text IS NULL)
+                       ({position} <= {shown} AND k.text IS NULL)
                 FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.head, h.priority, h.rank, row_number() OVER (ORDER BY h.rank DESC, h.entry_id) AS n
-                      FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}) d
-                LEFT JOIN LATERAL {Kept("d", Param(Sql.Text(SearchSections.Stamp(query.Fields))))} k ON d.priority = 0 AND d.n <= {shown}
-                CROSS JOIN LATERAL (SELECT CASE WHEN d.n <= {shown} THEN k.text END AS src OFFSET 0) s
+                      FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}{offsetSql}) d
+                LEFT JOIN LATERAL {Kept("d", Param(Sql.Text(SearchSections.Stamp(query.Fields))))} k ON d.priority = 0 AND {position} <= {shown}
+                CROSS JOIN LATERAL (SELECT CASE WHEN {position} <= {shown} THEN k.text END AS src OFFSET 0) s
                 ORDER BY d.rank DESC, d.entry_id
                 """;
             return (with + sql, parameters);
         }
         return ($"""
-            {with}SELECT u.entry_id, u.site_id, u.locale, u.type, u.visibility, u.doc, u.rank::text, u.headline, u.tags, u.snippet_document, u.outline, u.text, u.fallback, u.approx_crowded, u.approx_short
+            {with}SELECT u.entry_id, u.site_id, u.locale, u.type, u.visibility, u.doc, u.rank::text, u.headline, u.tags, u.snippet_document, u.outline, u.text, u.fallback, u.approx_crowded, u.approx_short, u.total
             FROM (
                 (SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document} AS doc, d.rank,
                         CASE WHEN s.src IS NULL THEN NULL ELSE ts_headline({config}, s.src, {ts.Headline}, {options}) END AS headline,
@@ -175,20 +192,50 @@ internal static class SearchSql
                         {snippetDocument} AS snippet_document,
                         k.outline,
                         CASE WHEN k.outline <> '{SnippetSource.NoOutline}' THEN k.text END AS text,
-                        (d.n <= {shown} AND k.text IS NULL) AS fallback,
-                        {shortExpr} AS approx_short,
-                        {crowdedExpr} AS approx_crowded,
+                        ({position} <= {shown} AND k.text IS NULL) AS fallback,
+                        {shortValue} AS approx_short,
+                        {crowdedValue} AS approx_crowded,
+                        NULL::bigint AS total,
                         false AS is_meta,
                         d.n AS ord
                  FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.head, h.priority, h.rank, row_number() OVER (ORDER BY h.rank DESC, h.entry_id) AS n
-                       FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}) d
-                 LEFT JOIN LATERAL {Kept("d", Param(Sql.Text(SearchSections.Stamp(query.Fields))))} k ON d.priority = 0 AND d.n <= {shown}
-                 CROSS JOIN LATERAL (SELECT CASE WHEN d.n <= {shown} THEN k.text END AS src OFFSET 0) s)
+                       FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}{offsetSql}) d
+                 LEFT JOIN LATERAL {Kept("d", Param(Sql.Text(SearchSections.Stamp(query.Fields))))} k ON d.priority = 0 AND {position} <= {shown}
+                 CROSS JOIN LATERAL (SELECT CASE WHEN {position} <= {shown} THEN k.text END AS src OFFSET 0) s)
                 UNION ALL
-                SELECT NULL::uuid, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::real, NULL::text, NULL::text[], NULL::text, NULL::text, NULL::text, NULL::boolean, {shortExpr}, {crowdedExpr}, true, 0::bigint
-            ) u(entry_id, site_id, locale, type, visibility, doc, rank, headline, tags, snippet_document, outline, text, fallback, approx_short, approx_crowded, is_meta, ord)
+                SELECT NULL::uuid, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::real, NULL::text, NULL::text[], NULL::text, NULL::text, NULL::text, NULL::boolean, {shortValue}, {crowdedValue}, {totalExpr}, true, 0::bigint
+            ) u(entry_id, site_id, locale, type, visibility, doc, rank, headline, tags, snippet_document, outline, text, fallback, approx_short, approx_crowded, total, is_meta, ord)
             ORDER BY u.is_meta, u.ord
             """, parameters);
+    }
+
+    /// <summary>
+    /// How many matches a counted full-text search has, up to <see cref="SearchQuery.MaxRanked"/> + 1 (so 1 000 and more
+    /// can be told apart): the same candidate select that ranks it, with one more match.
+    /// </summary>
+    public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) CompileCount(SearchQuery query)
+    {
+        if (query.Mode != SearchMode.Fts)
+        {
+            throw new InvalidOperationException("A vector search counts the documents it ranked, not its matches.");
+        }
+        var parameters = new List<NpgsqlParameter>();
+        string Param(NpgsqlParameter p)
+        {
+            parameters.Add(p);
+            return Sql.ParameterName(parameters.Count);
+        }
+        var site = Param(Sql.Text(query.SiteId));
+        var locale = Param(Sql.Text(query.Locale));
+        var ts = TsQuery(query, locale, Param, source: "s.src", keptText: "k.text", keptWords: "k.words");
+        var types = query.Types is { Count: > 0 } list ? " AND d.type IN (" + string.Join(", ", list.Select(t => "'" + t.Replace("'", "''", StringComparison.Ordinal) + "'")) + ")" : "";
+        var visibility = query.Visibility is { } seen ? VisibilityFilter("d.visibility", Param(Sql.TextArray(seen))) : "";
+        var candidates = Param(Sql.Int(SearchQuery.MaxRanked + 1));
+        var where = query.Where is null ? null : QuerySql.CompileWhere(query.Where, query.Source, query.SiteId, parameters);
+        var matches = query.Source is PublishedSource && where is null
+            ? CutFirstCandidates(query, site, locale, ts, types, visibility, candidates)
+            : JoinedCandidates(query, site, locale, ts, types, visibility, where, candidates);
+        return ($"SELECT count(*) FROM ({matches}) c", parameters);
     }
 
     /// <summary>
@@ -337,15 +384,22 @@ internal static class SearchSql
     /// would rank the whole site; the rest aren't returned.
     /// </summary>
     /// <remarks>
-    /// Two statements choose the same candidates. <see cref="Joined"/> joins every match with its document and then cuts, so
-    /// Postgres may start from whichever side it thinks is smaller. <see cref="CutFirst"/> takes the matches newest first and looks
+    /// Two statements choose the same candidates. <see cref="JoinedCandidates"/> joins every match with its document and then cuts, so
+    /// Postgres may start from whichever side it thinks is smaller. <see cref="CutFirstCandidates"/> takes the matches newest first and looks
     /// them up only until the cut is full. A published search without <c>where</c> cuts first, with types or without. A <c>where</c>
     /// may admit a handful of documents that its field's index finds at once, so it is joined.
     /// </remarks>
     private static string FullText(SearchQuery query, string site, string locale, Ts ts, string types, string visibility, string? where, string candidates) =>
         query.Source is PublishedSource && where is null
-            ? $"({CutFirst(query, site, locale, ts, types, visibility, candidates)})"
-            : $"({Joined(query, site, locale, ts, types, visibility, where, candidates)})";
+            ? $"""
+                (SELECT c.entry_id, c.site_id, c.locale, c.type, c.visibility, c.doc, c.head, c.priority, {Over(ts.Rank, "x.tsv", "x.words")} AS rank
+                 FROM ({CutFirstCandidates(query, site, locale, ts, types, visibility, candidates)}) c
+                 CROSS JOIN LATERAL (SELECT s.tsv, s.words FROM search_documents s WHERE s.ctid = c.at OFFSET 0) x)
+                """
+            : $"""
+                (SELECT c.entry_id, c.site_id, c.locale, c.type, c.visibility, c.doc, c.head, c.priority, {Over(ts.Rank, "c.v", "c.w")} AS rank
+                 FROM ({JoinedCandidates(query, site, locale, ts, types, visibility, where, candidates)}) c)
+                """;
 
     /// <summary>
     /// The published matches in the order they are cut in, each looked up in the documents until <see cref="MaxCandidates"/> of
@@ -355,19 +409,17 @@ internal static class SearchSql
     /// their keys and <c>ctid</c> alone, and the vectors of those kept are read afterwards: sorted with them, a word most documents
     /// have would write every one of their vectors to disk.
     /// </summary>
-    private static string CutFirst(SearchQuery query, string site, string locale, Ts ts, string types, string visibility, string candidates) => $"""
-        SELECT c.entry_id, c.site_id, c.locale, c.type, c.visibility, c.doc, c.head, c.priority, {Over(ts.Rank, "x.tsv", "x.words")} AS rank FROM (
-            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.priority, m.at
-            FROM (SELECT s.ctid AS at, s.entry_id, s.site_id, s.locale FROM search_documents s
-                  WHERE (s.site_id = {site} OR s.site_id IS NULL) AND s.locale = {locale}{types.Replace("d.type", "s.type", StringComparison.Ordinal)} AND {Over(ts.Where, "s.tsv", "s.words")}
-                  ORDER BY s.entry_id DESC OFFSET 0) m
-            CROSS JOIN LATERAL (SELECT pd.*, 0::bigint AS priority FROM published_documents pd
-                  WHERE pd.entry_id = m.entry_id AND pd.locale = m.locale AND pd.site_id IS NOT DISTINCT FROM m.site_id OFFSET 0) d
-            WHERE true{types}{visibility}
-            ORDER BY m.entry_id DESC
-            LIMIT {candidates}) c
-        CROSS JOIN LATERAL (SELECT s.tsv, s.words FROM search_documents s WHERE s.ctid = c.at OFFSET 0) x
-    """;
+    private static string CutFirstCandidates(SearchQuery query, string site, string locale, Ts ts, string types, string visibility, string candidates) => $"""
+        SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.priority, m.at
+        FROM (SELECT s.ctid AS at, s.entry_id, s.site_id, s.locale FROM search_documents s
+              WHERE (s.site_id = {site} OR s.site_id IS NULL) AND s.locale = {locale}{types.Replace("d.type", "s.type", StringComparison.Ordinal)} AND {Over(ts.Where, "s.tsv", "s.words")}
+              ORDER BY s.entry_id DESC OFFSET 0) m
+        CROSS JOIN LATERAL (SELECT pd.*, 0::bigint AS priority FROM published_documents pd
+              WHERE pd.entry_id = m.entry_id AND pd.locale = m.locale AND pd.site_id IS NOT DISTINCT FROM m.site_id OFFSET 0) d
+        WHERE true{types}{visibility}
+        ORDER BY m.entry_id DESC
+        LIMIT {candidates}
+        """;
 
     /// <summary>
     /// The matches joined with their documents, then cut. Published documents are matched through their search document; a preview
@@ -375,7 +427,7 @@ internal static class SearchSql
     /// <see cref="StackMatchBatch"/> and only for matches), and the published and draft matches are cut together. A drafted
     /// document that has no vector in the temp table is excluded explicitly, never matched as empty text.
     /// </summary>
-    private static string Joined(SearchQuery query, string site, string locale, Ts ts, string types, string visibility, string? where, string candidates)
+    private static string JoinedCandidates(SearchQuery query, string site, string locale, Ts ts, string types, string visibility, string? where, string candidates)
     {
         var draftJoin = query.Source is StackSource
             ? """
@@ -391,14 +443,13 @@ internal static class SearchSql
             : query.Source is PublishedSource ? "s.words" : "(CASE WHEN d.priority = 0 THEN s.words ELSE m.w END)";
         var join = query.Source is PublishedSource ? "JOIN" : "LEFT JOIN";
         return $"""
-            SELECT c.entry_id, c.site_id, c.locale, c.type, c.visibility, c.doc, c.head, c.priority, {Over(ts.Rank, "c.v", "c.w")} AS rank FROM (
-                SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.priority, {vector} AS v, {words} AS w
-                FROM {QuerySql.Relation(query.Source)} d
-                {join} search_documents s ON d.priority = 0 AND s.site_id IS NOT DISTINCT FROM d.site_id AND s.entry_id = d.entry_id AND s.locale = d.locale
-                {draftJoin}
-                WHERE (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{(where is null ? "" : " AND " + where)}{draftGuard} AND {Over(ts.Where, vector, words)}
-                ORDER BY d.entry_id DESC
-                LIMIT {candidates}) c
+            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.priority, {vector} AS v, {words} AS w
+            FROM {QuerySql.Relation(query.Source)} d
+            {join} search_documents s ON d.priority = 0 AND s.site_id IS NOT DISTINCT FROM d.site_id AND s.entry_id = d.entry_id AND s.locale = d.locale
+            {draftJoin}
+            WHERE (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{(where is null ? "" : " AND " + where)}{draftGuard} AND {Over(ts.Where, vector, words)}
+            ORDER BY d.entry_id DESC
+            LIMIT {candidates}
             """;
     }
 

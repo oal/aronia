@@ -73,6 +73,49 @@ public sealed class SiteTests
     }
 
     [Fact]
+    public async Task A_list_is_in_numbered_pages()
+    {
+        await using var host = await AroniaTestHost.StartAsync<StarterModel>(cms => cms.AddSite<MainSite>().AddRazorSite<App>());
+        var home = await PublishAsync(host, new FrontPage { Name = "Test blog" }, "home");
+        var kitchen = await PublishAsync(host, new Category { Heading = "Kitchen" }, "kitchen", home);
+        for (var n = 1; n <= 8; n++)
+        {
+            await PublishAsync(host, new Post { Heading = $"Post {n}", Summary = "It rises.", PublishedOn = new(2027, 1, n), Category = kitchen }, $"post-{n}");
+        }
+
+        var first = await GetAsync(host, "/");
+        Assert.Equal(7, Occurrences(first, "<article class=\"post"));
+        Assert.Contains("<a href=\"/posts/post-2\">Post 2</a>", first, StringComparison.Ordinal);
+        Assert.DoesNotContain("<a href=\"/posts/post-1\">Post 1</a>", first, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Pages\"", first, StringComparison.Ordinal);
+
+        var second = await GetAsync(host, "/?page=2");
+        Assert.Equal(1, Occurrences(second, "<article class=\"post"));
+        Assert.Contains("<a href=\"/posts/post-1\">Post 1</a>", second, StringComparison.Ordinal);
+
+        // The last ?page= counts, whether it makes the page valid or not.
+        var repeated = await GetAsync(host, "/?page=3&page=2");
+        Assert.Equal(1, Occurrences(repeated, "<article class=\"post"));
+        Assert.Contains("<a href=\"/posts/post-1\">Post 1</a>", repeated, StringComparison.Ordinal);
+
+        foreach (var bad in new[] { "/?page=0", "/?page=-1", "/?page=abc", "/?page=", "/?page=+2", "/?page=2.0", "/?page=02", "/?page=3", "/?page=2&page=3" })
+        {
+            Assert.Equal(404, await StatusAsync(host, bad));
+        }
+
+        // Page 1112 is the last page offset 10 000 reaches (offset 9 997 here, 9 999 without a lead), so its 404 read the
+        // list; 1113 is over it and is refused before the list query.
+        var within = await AnswerAsync(host, "/?page=1112");
+        Assert.Equal(404, within.Status);
+        Assert.Contains("l:main:post:en", within.CacheTag, StringComparison.Ordinal);
+        Assert.Equal(404, await StatusAsync(host, "/?page=1113"));
+
+        var category = await GetAsync(host, "/kitchen");
+        Assert.Equal(8, Occurrences(category, "<article class=\"post"));
+        Assert.DoesNotContain("aria-label=\"Pages\"", category, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_post_is_rendered_by_its_template()
     {
         await using var host = await AroniaTestHost.StartAsync<StarterModel>(cms => cms.AddSite<MainSite>().AddRazorSite<App>());
@@ -122,6 +165,31 @@ public sealed class SiteTests
     {
         using var visitor = new HttpClient(host.CreateHandler()) { BaseAddress = new Uri("http://localhost/") };
         return await visitor.GetStringAsync(new Uri(path, UriKind.Relative), Ct);
+    }
+
+    private static async Task<int> StatusAsync(AroniaTestHost host, string path)
+    {
+        using var visitor = new HttpClient(host.CreateHandler()) { BaseAddress = new Uri("http://localhost/") };
+        using var response = await visitor.GetAsync(new Uri(path, UriKind.Relative), Ct);
+        return (int)response.StatusCode;
+    }
+
+    private static async Task<(int Status, string CacheTag)> AnswerAsync(AroniaTestHost host, string path)
+    {
+        using var visitor = new HttpClient(host.CreateHandler()) { BaseAddress = new Uri("http://localhost/") };
+        using var response = await visitor.GetAsync(new Uri(path, UriKind.Relative), Ct);
+        var tag = response.Headers.TryGetValues("Cache-Tag", out var values) ? string.Join(",", values) : "";
+        return ((int)response.StatusCode, tag);
+    }
+
+    private static int Occurrences(string text, string value)
+    {
+        var count = 0;
+        for (var at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = text.IndexOf(value, at + value.Length, StringComparison.Ordinal))
+        {
+            count++;
+        }
+        return count;
     }
 //#endif
 }

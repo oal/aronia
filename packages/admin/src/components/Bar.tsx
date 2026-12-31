@@ -13,6 +13,8 @@ import { WorkingInSwitch } from "./WorkingIn.js";
 export interface BarProps {
   ref?: Ref<HTMLElement>;
   crumbs: readonly Crumb[];
+  /** Nothing on the page goes to a draft: no switch for where edits go. */
+  plain?: boolean;
   panelOpen: boolean;
   onTogglePanel: () => void;
   toggleRef?: Ref<HTMLButtonElement>;
@@ -25,7 +27,7 @@ export interface BarProps {
   slotRef: (place: BarPlace) => Ref<HTMLDivElement>;
 }
 
-export function Bar({ ref, crumbs, panelOpen, onTogglePanel, toggleRef, waits = null, waiting = null, onSize, slotRef }: BarProps) {
+export function Bar({ ref, crumbs, plain = false, panelOpen, onTogglePanel, toggleRef, waits = null, waiting = null, onSize, slotRef }: BarProps) {
   const { t } = useI18n();
   const words = useWaitsWords(waits);
   const marked = waits !== null && !panelOpen;
@@ -34,7 +36,7 @@ export function Bar({ ref, crumbs, panelOpen, onTogglePanel, toggleRef, waits = 
   useBarHeight(bar, onSize);
   const name = [t("panel.label"), ...(waiting === null ? [] : [t("today.tab", { count: waiting })]), ...(marked && words !== null ? [words] : [])].join(". ");
   return (
-    <section ref={bar} className="bar" aria-label={t("bar.label")} data-testid="bar">
+    <section ref={bar} className="bar" data-plain={plain ? "" : undefined} aria-label={t("bar.label")} data-testid="bar">
       {/* The name stays and the state is aria-expanded's; the tooltip says what a press does. */}
       <button
         ref={toggleRef}
@@ -61,7 +63,7 @@ export function Bar({ ref, crumbs, panelOpen, onTogglePanel, toggleRef, waits = 
       <div className="bar-end">
         <div className="bar-layer">
           <div className="bar-slot bar-save" ref={slotRef("state")} />
-          <WorkingInSwitch />
+          {plain ? null : <WorkingInSwitch />}
         </div>
         <div className="bar-slot bar-action" ref={slotRef("action")} />
       </div>
@@ -80,9 +82,11 @@ function useBarHeight(bar: { readonly current: HTMLElement | null }, onSize: ((s
     if (!el) return;
     const root = document.documentElement;
     const modes = el.querySelector(".bar-modes");
+    const action = el.querySelector(".bar-action");
     const measure = () => {
       // Not laid out (the bar is hidden, or there is no layout at all): as with room for everything.
-      const size = el.clientWidth === 0 ? "wide" : barSize(el.clientWidth / (Number.parseFloat(getComputedStyle(root).fontSize) || 16), window.innerHeight <= LOW_WINDOW);
+      const rem = el.clientWidth / (Number.parseFloat(getComputedStyle(root).fontSize) || 16);
+      const size = el.clientWidth === 0 ? "wide" : barSize(rem, window.innerHeight <= LOW_WINDOW, Number(action?.querySelector<HTMLElement>("[data-bar-row]")?.dataset["barRow"] ?? ONE_ROW));
       told.current?.(size);
       // Modes that say they are many (a review's steps and views) take their own row earlier.
       el.dataset["size"] = size === "medium" && modes?.querySelector("[data-bar-row]") ? "rows" : size;
@@ -94,6 +98,7 @@ function useBarHeight(bar: { readonly current: HTMLElement | null }, onSize: ((s
     observer?.observe(el, { box: "border-box" });
     // What a page puts there comes after the bar.
     if (modes) observer?.observe(modes);
+    if (action) observer?.observe(action);
     // A window that only gets lower doesn't change the bar's own size.
     window.addEventListener("resize", measure);
     return () => {
@@ -108,14 +113,17 @@ function useBarHeight(bar: { readonly current: HTMLElement | null }, onSize: ((s
  * How the bar lays itself out, by how much text fits in it (its width in rem, so larger text counts as a narrower window):
  * all in words; the quieter buttons as icons; the page's modes on a row of their own; then one line with the rest in its
  * "…" menu: with the modes (a small tablet, and a phone on its side, which has no height for two rows), with one button for
- * them (a phone), and that button on a second row (the narrowest). With very large text the main action has its own row.
+ * them (a phone), and that button on a second row (the narrowest, and earlier when the main action's word is long: `rowsBelow`). With very large text the main action has its own row.
  */
-export function barSize(rem: number, low = false): BarSize {
+export function barSize(rem: number, low = false, rowsBelow = ONE_ROW): BarSize {
   if (rem >= 88) return "wide";
   if (rem >= 70) return "medium";
   if (rem > 51.25 && !low) return "rows";
-  return rem >= 38 ? "small" : rem >= 23 ? "phone" : rem >= 18 ? "narrow" : "tight";
+  return rem >= 38 ? "small" : rem >= rowsBelow ? "phone" : rem >= 18 ? "narrow" : "tight";
 }
+
+/** From here a phone's bar is one row, unless its main action says that it needs more. */
+const ONE_ROW = 23;
 
 /** A window this low is a phone's on its side. */
 const LOW_WINDOW = 480;
@@ -132,7 +140,7 @@ function Steps({ crumbs }: { crumbs: readonly Crumb[] }) {
           return (
             <li key={i} className="crumb">
               {crumb.to && !last ? (
-                <Link to={crumb.to} className="crumb-link">
+                <Link to={crumb.to} search={crumb.search ?? {}} className="crumb-link">
                   <Icon name="arrowLeft" className="crumb-back" />
                   <span className="crumb-label">{crumb.label}</span>
                 </Link>

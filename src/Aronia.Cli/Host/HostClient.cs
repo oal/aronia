@@ -58,7 +58,7 @@ internal sealed class HostClient : IDisposable
         RetryingAsync(() => SendOnceAsync(method, path, body, headers, cancellationToken), cancellationToken);
 
     /// <summary>A request sent again once, with a new token, when its token isn't valid on the host and <see cref="SignInAgain"/> gets another.</summary>
-    private async Task<HostResponse> RetryingAsync(Func<Task<HostResponse>> send, CancellationToken cancellationToken)
+    private async Task<T> RetryingAsync<T>(Func<Task<T>> send, CancellationToken cancellationToken)
     {
         var token = Token;
         try
@@ -75,7 +75,8 @@ internal sealed class HostClient : IDisposable
         return await send().ConfigureAwait(false);
     }
 
-    private async Task<HostResponse> SendOnceAsync(HttpMethod method, string path, JsonNode? body, IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken)
+    /// <summary>Checks that a path stays on the host signed in to, and builds the request with the token, headers and JSON body.</summary>
+    private HttpRequestMessage BuildRequest(HttpMethod method, string path, JsonNode? body, IReadOnlyDictionary<string, string>? headers)
     {
         var url = new Uri(BaseUrl, path.TrimStart('/'));
         if (!CatalogPaths.IsOnHost(BaseUrl, url))
@@ -85,7 +86,7 @@ internal sealed class HostClient : IDisposable
                 $"Refused to send a request to {url.GetLeftPart(UriPartial.Path)}: it isn't on {BaseUrl.GetLeftPart(UriPartial.Path)}.",
                 Hint: $"A path from the host's catalog or a response pointed elsewhere. Check the environment's URL in aronia.json, and run {Invocation.Prefix} doctor."));
         }
-        using var request = new HttpRequestMessage(method, url);
+        var request = new HttpRequestMessage(method, url);
         if (Token is not null)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
@@ -98,6 +99,13 @@ internal sealed class HostClient : IDisposable
         {
             request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         }
+        return request;
+    }
+
+    private async Task<HostResponse> SendOnceAsync(HttpMethod method, string path, JsonNode? body, IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken)
+    {
+        using var request = BuildRequest(method, path, body, headers);
+        var url = request.RequestUri!;
         HttpResponseMessage response;
         try
         {
@@ -152,6 +160,44 @@ internal sealed class HostClient : IDisposable
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
         }
         return await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Calls an operation that answers with a file, keeping any media type: the response with its headers read and its
+    /// body not, for the caller to stream and dispose. Signs in again once on <c>invalidToken</c>, and a non-success
+    /// response becomes a <see cref="CliProblemException"/> (its body read and the response disposed first).
+    /// </summary>
+    public Task<HttpResponseMessage> OpenFileAsync(HttpMethod method, string path, JsonNode? body, IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken) =>
+        RetryingAsync(() => OpenFileOnceAsync(method, path, body, headers, cancellationToken), cancellationToken);
+
+    private async Task<HttpResponseMessage> OpenFileOnceAsync(HttpMethod method, string path, JsonNode? body, IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken)
+    {
+        using var request = BuildRequest(method, path, body, headers);
+        request.Headers.Accept.Clear();
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*"));
+        var url = request.RequestUri!;
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException e)
+        {
+            throw Unreachable(url, e.Message);
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw Unreachable(url, "the request timed out");
+        }
+        if (!response.IsSuccessStatusCode)
+        {
+            using (response)
+            {
+                var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                throw new CliProblemException(FromServerProblem((int)response.StatusCode, text, method, url));
+            }
+        }
+        return response;
     }
 
     /// <summary>

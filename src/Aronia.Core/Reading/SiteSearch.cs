@@ -9,12 +9,26 @@ namespace Aronia.Reading;
 /// <summary>A page of search results, best match first.</summary>
 /// <param name="Items">The hits.</param>
 /// <param name="Next">What <see cref="SiteSearch{T}.After"/> takes to read the next page of the same search, or null on the last one.</param>
-public sealed record SearchPage<T>(IReadOnlyList<SearchHit<T>> Items, string? Next) where T : class;
+public sealed record SearchPage<T>(IReadOnlyList<SearchHit<T>> Items, string? Next) where T : class
+{
+    /// <summary>The number of hits a reader can page through, with <see cref="SiteSearch{T}.WithTotal"/>; null without it.</summary>
+    public int? Total { get; init; }
+
+    /// <summary>What <see cref="Total"/> counts, with <see cref="SiteSearch{T}.WithTotal"/>; null without it.</summary>
+    public SearchTotalKind? TotalKind { get; init; }
+}
 
 /// <summary>A page of a projected search's results (<see cref="SiteSearch{T}.Select{TResult}"/>), best match first.</summary>
 /// <param name="Items">The hits.</param>
 /// <param name="Next">What <see cref="SiteSearch{T, TResult}.After"/> takes to read the next page of the same search, or null on the last one.</param>
-public sealed record SearchValuePage<TResult>(IReadOnlyList<SearchValue<TResult>> Items, string? Next);
+public sealed record SearchValuePage<TResult>(IReadOnlyList<SearchValue<TResult>> Items, string? Next)
+{
+    /// <summary>The number of hits a reader can page through, with <see cref="SiteSearch{T, TResult}.WithTotal"/>; null without it.</summary>
+    public int? Total { get; init; }
+
+    /// <summary>What <see cref="Total"/> counts, with <see cref="SiteSearch{T, TResult}.WithTotal"/>; null without it.</summary>
+    public SearchTotalKind? TotalKind { get; init; }
+}
 
 /// <summary>What matched in a search result, with <see cref="SiteSearch{T}.WithSnippets"/>.</summary>
 public abstract class SearchMatch
@@ -84,7 +98,9 @@ public sealed class SiteSearch<T> where T : class
     private bool _prefix;
     private bool _snippets;
     private int? _limit;
+    private int? _offset;
     private string? _cursor;
+    private bool _total;
 
     internal SiteSearch(SiteReader reader, IReadOnlyList<ContentTypeSchema> types, string text)
     {
@@ -187,6 +203,26 @@ public sealed class SiteSearch<T> where T : class
         return this;
     }
 
+    /// <summary>
+    /// How many ranked hits to skip before the page (default 0), for numbered pages with <see cref="Take"/>: at most the Query API's
+    /// largest offset (10 000, <c>Aronia:Query:MaxOffset</c>). Not with <see cref="After"/>: the engine refuses both together.
+    /// </summary>
+    public SiteSearch<T> Skip(int count)
+    {
+        _offset = count;
+        return this;
+    }
+
+    /// <summary>
+    /// Counts the hits a reader can page through into <see cref="SearchPage{T}.Total"/> and their kind into
+    /// <see cref="SearchPage{T}.TotalKind"/> (the Query API's <c>count=exact</c>: one more query for full text).
+    /// </summary>
+    public SiteSearch<T> WithTotal()
+    {
+        _total = true;
+        return this;
+    }
+
     /// <summary>Reads from where an earlier page ended: its <see cref="SearchPage{T}.Next"/>; null or empty reads the first page.</summary>
     public SiteSearch<T> After(string? cursor)
     {
@@ -214,10 +250,12 @@ public sealed class SiteSearch<T> where T : class
     /// refused with the engine's <c>usage</c> problem.
     /// </summary>
     public Task<SearchPage<T>> ToPageAsync(CancellationToken cancellationToken = default) =>
-        ReadAsync(request => _reader.SearchAsync<T>(request, _types, _include, cancellationToken), new SearchPage<T>([], null));
+        ReadAsync(request => _reader.SearchAsync<T>(request, _types, _include, cancellationToken),
+            new SearchPage<T>([], null) { Total = _total ? 0 : null, TotalKind = _total ? SearchTotalKind.Exact : null });
 
     internal Task<SearchValuePage<TResult>> ProjectedPageAsync<TResult>(TypedProjection<T, TResult> projection, CancellationToken cancellationToken) =>
-        ReadAsync(request => _reader.SearchProjectedAsync(request, _types, _include, projection, cancellationToken), new SearchValuePage<TResult>([], null));
+        ReadAsync(request => _reader.SearchProjectedAsync(request, _types, _include, projection, cancellationToken),
+            new SearchValuePage<TResult>([], null) { Total = _total ? 0 : null, TotalKind = _total ? SearchTotalKind.Exact : null });
 
     private async Task<TPage> ReadAsync<TPage>(Func<SearchRequest, Task<TPage>> read, TPage nothing)
     {
@@ -236,7 +274,9 @@ public sealed class SiteSearch<T> where T : class
             Prefix = _prefix,
             Snippet = _snippets,
             Limit = _limit,
+            Offset = _offset,
             Cursor = _cursor,
+            Count = _total,
         };
         try
         {
@@ -352,6 +392,20 @@ public sealed class SiteSearch<T, TResult> where T : class
     public SiteSearch<T, TResult> Take(int count)
     {
         _search.Take(count);
+        return this;
+    }
+
+    /// <summary>How many ranked hits to skip before the page, as <see cref="SiteSearch{T}.Skip"/>.</summary>
+    public SiteSearch<T, TResult> Skip(int count)
+    {
+        _search.Skip(count);
+        return this;
+    }
+
+    /// <summary>Counts the hits into <see cref="SearchValuePage{TResult}.Total"/> and their kind, as <see cref="SiteSearch{T}.WithTotal"/>.</summary>
+    public SiteSearch<T, TResult> WithTotal()
+    {
+        _search.WithTotal();
         return this;
     }
 
