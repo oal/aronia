@@ -199,6 +199,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         // What the write is compared with: what its layer shows.
         MatchedWrites.Context? matched = null;
         var current = loaded.CurrentFields(locale);
+        IReadOnlyList<string> seeded = [];
         // A variant the write creates, or a never-published one starting again, starts its matched lists with the items
         // another language has and empty texts (rule 10, as entries.addLocale without from does).
         if (type.HasMatchedList && type.HasVariants && locale is not null)
@@ -210,7 +211,14 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             };
             if (MatchedWrites.StartsFresh(loaded.Variant(locale)))
             {
+                var shown = (JsonObject)current.DeepClone();
                 matched.SeedNewVariant(locale, current);
+                seeded = [.. type.Variant.Fields.Select(f => f.Key).Where(key => !JsonNode.DeepEquals(shown[key], current[key]))];
+            }
+            // Reading a language that starts again shows its lists empty, so a list given whole says nothing about the items it starts with.
+            if (!ctx.MatchedCarryDisabled && originalLoaded.Variant(locale) is { } before && MatchedWrites.StartsFresh(before))
+            {
+                op = MatchedWrites.KeepUnseenItems(type, op, current);
             }
         }
 
@@ -423,6 +431,11 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             foreach (var schema in new[] { type.Invariant, type.Variant })
             {
                 var fields = outcome.ChangedFields.Where(f => schema.FindField(f) is not null).ToList();
+                if (!schema.IsInvariant && fields.Count > 0)
+                {
+                    // The items the language starts with are a change too: a write from an older revision conflicts with them.
+                    fields = [.. fields.Union(seeded, StringComparer.Ordinal)];
+                }
                 var part = schema.IsInvariant ? working.Invariant : working.Variant(locale);
                 var beforeFork = schema.IsInvariant ? originalLoaded.Invariant : originalLoaded.Variant(locale);
                 var forkChanged = part is { Draft: not null } && loaded.AllParts.FirstOrDefault(p => p.Locale == part.Locale)?.Draft is null

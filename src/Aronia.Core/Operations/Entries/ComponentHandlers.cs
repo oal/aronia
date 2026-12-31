@@ -202,6 +202,12 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
         {
             foreach (var locale in components.Keys.Where(l => l != writerLocale).Order(StringComparer.Ordinal))
             {
+                // A language that read the old shared entry in another language has no text of its own there: the new entry
+                // gets no variant for it either, so it reads the same language as before.
+                if ((string?)components[locale].Component["sys"]?["locale"] is { } readIn && readIn != locale && components.ContainsKey(readIn))
+                {
+                    continue;
+                }
                 var fieldsAll = components[locale].Component["fields"] as JsonObject ?? new JsonObject();
                 var localized = new JsonObject();
                 foreach (var field in componentType.Variant.Fields)

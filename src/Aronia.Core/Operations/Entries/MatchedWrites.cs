@@ -285,6 +285,40 @@ internal static class MatchedWrites
         return draft is null || (draft.ChangedFields.Count == 0 && draft.Conflicts.Count == 0);
     }
 
+    /// <summary>
+    /// A patch of a language that starts again (<see cref="StartsFresh"/>), whose matched lists were read as empty: a
+    /// matched list the patch gives whole keeps the items of <paramref name="start"/> it doesn't name, before its own, and
+    /// one it unsets stays as it starts. Without this, sending back what a read returned would remove every item in
+    /// every language.
+    /// </summary>
+    public static UpdateEntry KeepUnseenItems(ContentTypeSchema type, UpdateEntry op, JsonObject start)
+    {
+        FieldSchema? Matched(string path) => UpdateEntryHandler.FindField(type, path) is { } field && field.IsMatchedList(MatchedContext.Entry) ? field : null;
+
+        if (op.Set?.Any(p => Matched(p.Key) is not null) == true)
+        {
+            var set = (JsonObject)op.Set.DeepClone();
+            foreach (var path in op.Set.Select(p => p.Key))
+            {
+                if (Matched(path) is not { } field || (set[path] is not null && set[path] is not JsonArray))
+                {
+                    continue;
+                }
+                var given = set[path] as JsonArray ?? [];
+                var keys = given.OfType<JsonObject>().Select(i => i["key"]?.ToString()).OfType<string>().ToHashSet(StringComparer.Ordinal);
+                set[path] = new JsonArray([
+                    .. (start[field.Key] as JsonArray ?? []).Where(i => i?["key"]?.ToString() is not { } key || !keys.Contains(key)).Select(i => i?.DeepClone()),
+                    .. given.Select(i => i?.DeepClone())]);
+            }
+            op = op with { Set = set };
+        }
+        if (op.Unset?.Any(path => Matched(path) is not null) == true)
+        {
+            op = op with { Unset = [.. op.Unset.Where(path => Matched(path) is null)] };
+        }
+        return op;
+    }
+
     /// <summary>Whether the changeset takes the language down (unpublishes it, or deletes the entry).</summary>
     private static bool TakenDown(IReadOnlyList<ChangeRow> changes, Guid entryId, string locale) =>
         changes.Any(c => c.EntryId == entryId &&
@@ -938,10 +972,10 @@ internal static class MatchedWrites
         return (publish, skipped);
     }
 
-    /// <summary>The warning a publish gives for a carried-only draft whose language is not live then: the draft is kept and the language left out.</summary>
+    /// <summary>The warning a publish gives for a carried-only draft whose language is not live then: the language is left out.</summary>
     public static WriteWarning SkippedLanguageWarning(PartState part) =>
         new("languageNotLive", "/fields",
-            $"The draft in '{part.Locale}' exists only because a matched list carried changes to it, and '{part.Locale}' is not live at the moment of publishing; the draft is kept and the language is left out.");
+            $"The draft in '{part.Locale}' exists only because a matched list carried changes to it, and '{part.Locale}' is not live at the moment of publishing; the language is left out.");
 
     /// <summary>Notes the warning for each carried-only language a publish leaves out; called only for what is being published.</summary>
     public static void WarnSkipped(OperationContext ctx, IEnumerable<EntryOutcome> outcomes)

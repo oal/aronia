@@ -393,7 +393,7 @@ public sealed class MatchedListPublishingTests
         Assert.False(await LiveAsync(host, id, "nb"));
         Assert.Contains(published["warnings"]!.AsArray(), w =>
             (string?)w!["code"] == "languageNotLive" && ((string?)w["message"] ?? "").Contains("'nb'", StringComparison.Ordinal) &&
-            ((string?)w["message"] ?? "").Contains("the draft is kept", StringComparison.Ordinal));
+            ((string?)w["message"] ?? "").Contains("the language is left out", StringComparison.Ordinal));
         // The carried-only nb draft is kept.
         Assert.Contains((await DraftsAsync(host, id)).OfType<JsonObject>(), d => (string?)d["locale"] == "nb" && d["changeset"] is null);
     }
@@ -1166,7 +1166,7 @@ public sealed class MatchedListPublishingTests
             .Expect(HttpStatusCode.OK).Json;
         Assert.Contains(published["warnings"]!.AsArray(), w =>
             (string?)w!["code"] == "languageNotLive" &&
-            ((string?)w["message"] ?? "").Contains("the draft is kept", StringComparison.Ordinal));
+            ((string?)w["message"] ?? "").Contains("the language is left out", StringComparison.Ordinal));
         Assert.False(await LiveAsync(host, id, "nb"));
         // Nothing was published, so the carried-only draft's item is in no shared draft.
         Assert.Equal(["a"], Keys(await EntryAsync(host, id, "nb")));

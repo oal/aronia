@@ -959,14 +959,15 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   gives writer shape and invariants. Unknown fields stay in each existing language, and go to a new item only when
   invariant. A write changing no key, item or invariant carries nothing; it warns `textsLost` and
   `matchedListKeys`. Loss is compared by key: a text gone from the node with the same key and type is
-  lost, as are a cleared plain object's texts and a replaced shared reference's, but not a removed whole item's. It copies only by reuse and leaves other fields and references per language alone.
+  lost, as are a cleared plain object's texts and a replaced shared reference's, but not a removed whole item's. It copies no text except by reuse and leaves other fields and references alone.
   Every write path carries:
   `entries.update`, `entries.replacePart` (and a new variant), `entries.addLocale` when its values change items,
   restore, conflict resolution, discarding one language, `components.extract`, `components.inline`, plans and copies. `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` change no other
   language. A new language without `from`, or a never-published one with no draft changes, starts lists from
   the default language or the first, keeping keys, types, shared references and invariant values, defaulting other
-  fields and skipping languages the changeset takes down. One language asks for no other. A write compares the list its patch
-  applied to, not the defaults shown. A key used twice in another language's part refuses with
+  fields and skipping languages the changeset takes down. An entry with one language asks for no other. A write compares the list its patch
+  applied to, not the defaults shown, but a list given whole in a language that starts again keeps the items it wasn't
+  shown. A key used twice in another language's part refuses with
   `validation`/`fieldInvalid`, naming language and key.
   - **Lists sent without keys.** A matched list sent without keys reuses stored keys by position and type when lengths
     and types match and named keys match those positions, none elsewhere, warning `matchedListKeys` at the
@@ -1011,8 +1012,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     made. An edit lease on a carried-to language never refuses it; it warns
     `leasedBy` naming it, and its holder saving an older base gets `conflict`/`fieldConflict`.
     A language taken down by the same publish gets the carry as carried-only, so it stays down; a skipped
-    carried-only draft gives nothing to shared drafts by itself, and the published languages' difference reaches every
-    language left out.
+    carried-only draft gives nothing to shared drafts by itself.
     `changesets.updateScheduled` keeps a merged draft carried only when both drafts are. Sync writes every language as
     the source has it and does not carry. A changeset with an untranslated language stops with `requiredMissing`; the
     fix is `changesets.removeEntry` with `parts` naming it. A carried-only draft publishes its
