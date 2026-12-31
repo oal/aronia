@@ -1,5 +1,7 @@
 import { Link, useLoaderData } from "@tanstack/react-router";
+import { useLocale } from "../locale";
 import { pageLinks } from "../paging";
+import { wordsOf } from "../words";
 import { PostList } from "./PostList";
 
 /**
@@ -8,15 +10,16 @@ import { PostList } from "./PostList";
  */
 export function PostPages() {
   const { items, page, pages, lead } = useLoaderData({ from: "/$" }).beside.posts;
-  if (items.length === 0) return <p className="wrap muted empty">Nothing here yet.</p>;
+  const words = wordsOf(useLocale());
+  if (items.length === 0) return <p className="wrap muted empty">{words.nothingHere}</p>;
   return (
     <>
       <PostList posts={items} lead={lead} />
       {pages > 1 && (
-        <nav className="wrap pager" aria-label="Pages">
+        <nav className="wrap pager" aria-label={words.pages}>
           {page > 1 && (
             <Link className="prev" rel="prev" from="/$" to="." search={page === 2 ? {} : { page: String(page - 1) }} activeOptions={{ exact: true }}>
-              Previous
+              {words.previous}
             </Link>
           )}
           <ol>
@@ -38,7 +41,7 @@ export function PostPages() {
           </ol>
           {page < pages && (
             <Link className="next" rel="next" from="/$" to="." search={{ page: String(page + 1) }} activeOptions={{ exact: true }}>
-              Next
+              {words.next}
             </Link>
           )}
         </nav>

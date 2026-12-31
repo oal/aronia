@@ -1,16 +1,20 @@
 @* Search, at /search?q=: a page of the app's own rather than an entry (BlogEndpoints maps it), kept out of search engines. *@
 @inherits SiteComponent
 
-<PageHead Title="Search" NoIndex />
+@{
+    var words = Words.Of(Request.Locale);
+}
+
+<PageHead Title="@words.Search" NoIndex />
 <header class="wrap intro">
-    <h1>Search</h1>
+    <h1>@words.Search</h1>
     <form action="/search" role="search">
-        <input type="search" name="q" value="@Query" maxlength="@MaxLength" aria-label="Search posts" />
-        <button>Search</button>
+        <input type="search" name="q" value="@Query" maxlength="@MaxLength" aria-label="@words.SearchPosts" />
+        <button>@words.Search</button>
     </form>
     @if (_posts is not null)
     {
-        <p role="status">@(_more ? $"The {_posts.Count} best matches." : _posts.Count switch { 0 => "Nothing matches that. Try another word, or a tag.", 1 => "1 post found.", var n => $"{n} posts found." })</p>
+        <p role="status">@(_more ? words.SearchBestMatches(_posts.Count) : words.SearchFound(_posts.Count))</p>
     }
 </header>
 @* Counts what people search for, how much they find and what they open, for the CMS's statistics. *@

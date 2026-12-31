@@ -956,6 +956,99 @@ expect_pager() {
   [[ "$got" == "$2" ]] || { echo "  pager of $1: $got" >&2; fail "the pager isn't $2"; }
 }
 
+# add_second_language PROJECT FRONTEND PLAN: give the generated blog the locales en, nb and de, an nb block of words,
+# and a plan with two posts in nb. The run then checks that a second language's words show and that a locale without a
+# block gets English.
+add_second_language() {
+  local project="$1" frontend="$2" plan="$3"
+  node - "$project" "$frontend" "$plan" <<'NODE'
+const fs = require("fs");
+const path = require("path");
+const [project, frontend, plan] = process.argv.slice(2);
+function replace(file, before, after) {
+  const full = path.join(project, file);
+  const text = fs.readFileSync(full, "utf8");
+  if (!text.includes(before)) throw new Error(`${file} does not contain ${JSON.stringify(before)}`);
+  fs.writeFileSync(full, text.replace(before, after));
+}
+replace(
+  "Acme.Blog.Model/StarterModel.cs",
+  '[Site("main", "en")]',
+  '[Site("main", "en", "nb", "de", UrlStrategy = UrlStrategy.LocalePrefixExceptDefault)]',
+);
+if (frontend === "razor") {
+  replace(
+    "Acme.Blog.Cms/Words.cs",
+    '        ["en"] = English,\n',
+    '        ["en"] = English,\n' +
+      '        ["nb"] = English with\n' +
+      '        {\n' +
+      '            PageNotFound = "Fant ikke siden",\n' +
+      '            NotFoundLead = "Ingenting er publisert på denne adressen. Prøv ",\n' +
+      '            NewestPosts = "de nyeste innleggene",\n' +
+      '            NotFoundOr = " eller et ",\n' +
+      '            SearchLink = "søk",\n' +
+      '            Minutes = count => $"{count} min lesetid",\n' +
+      '            ReadNext = "Les videre",\n' +
+      '            Tagged = "Merket",\n' +
+      '            Tags = "Emneord",\n' +
+      '            MadeWith = name => $"{name} er laget med Aronia.",\n' +
+      '            Main = "Hovedmeny",\n' +
+      '            Search = "Søk",\n' +
+      '            Feed = "Straum",\n' +
+      '        },\n',
+  );
+} else {
+  replace(
+    "web/src/words.ts",
+    'const languages: Record<string, Words> = {\n  en,\n};\n',
+    'const languages: Record<string, Words> = {\n' +
+      '  en,\n' +
+      '  nb: {\n' +
+      '    ...en,\n' +
+      '    pageNotFound: "Fant ikke siden",\n' +
+      '    notFoundLead: "Ingenting er publisert på denne adressen. Prøv ",\n' +
+      '    newestPosts: "de nyeste innleggene",\n' +
+      '    notFoundOr: " eller et ",\n' +
+      '    searchLink: "søk",\n' +
+      '    minutes: (count) => `${count} min lesetid`,\n' +
+      '    readNext: "Les videre",\n' +
+      '    tagged: "Merket",\n' +
+      '    tags: "Emneord",\n' +
+      '    madeWith: (name) => `${name} er laget med Aronia.`,\n' +
+      '    main: "Hovedmeny",\n' +
+      '    search: "Søk",\n' +
+      '    feed: "Straum",\n' +
+      '  },\n' +
+      '};\n',
+  );
+}
+fs.writeFileSync(
+  plan,
+  'version: 1\n' +
+    'namespace: 5d0f7a3e-2c81-4b6a-9e47-8b1f6c3d2a95\n' +
+    'changeset:\n' +
+    '  title: Second language for the blog\n' +
+    'publish: true\n' +
+    'steps:\n' +
+    '  - set: { $key: loaf }\n' +
+    '    locale: nb\n' +
+    '    fields:\n' +
+    '      slug: the-loaf-that-survives-a-busy-week\n' +
+    '      heading: Loafen som holder en travel uke\n' +
+    '      summary: En surdeig som venter på deg.\n' +
+    '      body: { $markdown: "@texts/loaf.md" }\n' +
+    '  - set: { $key: pumpkin }\n' +
+    '    locale: nb\n' +
+    '    fields:\n' +
+    '      slug: three-soups-from-one-pumpkin\n' +
+    '      heading: Tre supper av ett gresskar\n' +
+    '      summary: Stek det én gang, og bruk det hele uken.\n' +
+    '      body: { $markdown: "@texts/pumpkin.md" }\n',
+);
+NODE
+}
+
 pass_blog() {
   local frontend="$1" site="$WEB"
   [[ "$frontend" == razor ]] && site="$CMS"
@@ -1186,11 +1279,55 @@ fs.writeFileSync(out, yaml);
     ASTRO_PROD_PID=""
     free_after "the blog's servers" "$ASTRO_PROD_PORT" "$((ASTRO_PROD_PORT + 1))"
   fi
+  # A second language: add the locales, an nb block of words and two nb posts, then run the blog again and check
+  # that its pages use the new words and that a locale without a block falls back to English.
+  step "The blog ($frontend) with a second language"
+  stop_pid "the blog's dev server" "$DEV_PID"
+  DEV_PID=""
+  free_after "the blog's dev server" "$CMS_PORT" "$WEB_PORT"
+  local second_language="$project/seed/second-language.yaml"
+  add_second_language "$project" "$frontend" "$second_language"
+  build_in "$project" "$WORK/build-blog-model-nb.log" Acme.Blog.Model -nologo || { tail -40 "$WORK/build-blog-model-nb.log" >&2; fail "the blog's model with a second language didn't build"; }
+  if [[ "$frontend" != razor ]]; then
+    (cd "$project" && dotnet aronia codegen) >"$WORK/codegen-blog-nb.log" 2>&1 || { cat "$WORK/codegen-blog-nb.log" >&2; fail "codegen failed for the blog with a second language"; }
+  fi
+  build_in "$project" "$WORK/build-blog-nb.log" Acme.Blog.slnx -nologo -p:AroniaVerifyManifest=true || { tail -40 "$WORK/build-blog-nb.log" >&2; fail "the blog with a second language didn't build"; }
+  (cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10255)) --text) >"$WORK/dev-blog-nb.log" 2>&1 &
+  DEV_PID=$!
+  for _ in $(seq 1 1500); do
+    code=0
+    curl -fsS --max-time 60 -o "$WORK/blog-nb.html" "$site/" 2>/dev/null || code=$?
+    [[ $code != 28 ]] || fail "the $frontend blog's second-language host took more than a minute"
+    if [[ $code == 0 ]] && grep -q "The loaf that survives" "$WORK/blog-nb.html"; then break; fi
+    kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev-blog-nb.log" >&2; fail "aronia dev exited (blog, second language)"; }
+    sleep 0.2
+  done
+  expect_status 200 "$site/" "$WORK/blog-nb.html"
+  if ! (cd "$project" && dotnet aronia apply "$second_language") >"$WORK/blog-second-language-apply.json" 2>"$WORK/blog-second-language-apply.log"; then
+    confirm="$(json '$.error.details.confirmToken' <"$WORK/blog-second-language-apply.json")" || true
+    [[ -n "$confirm" && "$confirm" != "null" && "$confirm" != "undefined" ]] || { cat "$WORK/blog-second-language-apply.json" "$WORK/blog-second-language-apply.log" >&2; fail "the second language's posts weren't applied, and no confirm token was given"; }
+    (cd "$project" && dotnet aronia apply "$second_language" --confirm "$confirm") >"$WORK/blog-second-language-apply.json" 2>"$WORK/blog-second-language-apply.log" || { cat "$WORK/blog-second-language-apply.json" "$WORK/blog-second-language-apply.log" >&2; fail "the second language's posts weren't applied"; }
+  fi
+  expect_status 404 "$site/nb/no-such-page" "$WORK/blog-missing-nb.html"
+  expect_contains "$WORK/blog-missing-nb.html" 'lang="nb"' "the 404 page's document is in the address's language"
+  expect_contains "$WORK/blog-missing-nb.html" "<h1>Fant ikke siden</h1>" "the 404 page has the second language's words"
+  expect_status 404 "$site/de/no-such-page" "$WORK/blog-missing-de.html"
+  expect_contains "$WORK/blog-missing-de.html" "<h1>Page not found</h1>" "a language without a words block falls back to English"
+  expect_status 200 "$site/nb/posts/the-loaf-that-survives-a-busy-week" "$WORK/blog-post-nb.html"
+  expect_contains "$WORK/blog-post-nb.html" 'lang="nb"' "a post's document is in the page's language"
+  perl -0pe 's/<script\b.*?<\/script>//gs; s/<!-- -->//g' "$WORK/blog-post-nb.html" >"$WORK/blog-post-nb-text.html"
+  expect_contains "$WORK/blog-post-nb-text.html" "min lesetid" "a post's minutes are in the page's language"
+  expect_contains "$WORK/blog-post-nb-text.html" "Les videre" "its next posts are in the page's language"
+  expect_contains "$WORK/blog-post-nb-text.html" "Merket" "its tags are in the page's language"
+  expect_contains "$WORK/blog-post-nb-text.html" "Hovedmeny" "the menu's label is in the page's language"
+  expect_contains "$WORK/blog-post-nb-text.html" "er laget med Aronia." "the footer is in the page's language"
+  ok "a second language's words show on its pages, and a language without a block falls back to English"
   if [[ -n "${ARONIA_E2E_TPL_HOLD:-}" ]]; then echo "  (holding the blog at $site until $ARONIA_E2E_TPL_HOLD is gone)"; while [[ -e "$ARONIA_E2E_TPL_HOLD" ]]; do sleep 1; done; fi
   stop_pid "the blog's dev server" "$DEV_PID"
   DEV_PID=""
   free_after "the blog's dev server" "$CMS_PORT" "$WEB_PORT"
   ! grep -qE "(^| )(fail|crit): " "$WORK/dev-blog.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/dev-blog.log" | head -40 >&2; fail "the host logged errors (blog)"; }
+  ! grep -qE "(^| )(fail|crit): " "$WORK/dev-blog-nb.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/dev-blog-nb.log" | head -40 >&2; fail "the host logged errors (blog, second language)"; }
   front_end_log_clean "at the end"
   ok "nothing failed in the host's log or the front end's"
   only_a_file "$project/Acme.Blog.Cms"

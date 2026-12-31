@@ -3,6 +3,7 @@ import { PageTemplate, AroniaPreview, AroniaStatistics, pageHead, seoHead } from
 import type { Schema } from "../aronia.gen";
 import { resolvePage } from "../server/page";
 import { templates } from "../templates";
+import { wordsOf } from "../words";
 
 /**
  * Every address that is an entry's (docs/spec/07-frontend.md#routing-one-catch-all-route): resolve the path through the Query
@@ -21,7 +22,7 @@ export const Route = createFileRoute("/$")({
     // An older page of a list (components/PostPages.tsx) is no copy of the first: its canonical URL and title name its page.
     const current = beside.posts.page;
     const own = pageHead<Schema>(templates, page);
-    const title = current > 1 && own.title ? `${own.title}, page ${current}` : undefined;
+    const title = current > 1 && own.title ? wordsOf(page.entry.locale).pageTitle(own.title, current) : undefined;
     const canonical = current > 1 ? `?page=${current}` : own.canonical;
     return seoHead(page, {
       ...own,

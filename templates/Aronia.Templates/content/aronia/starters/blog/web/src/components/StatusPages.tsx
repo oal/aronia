@@ -1,16 +1,22 @@
 import { AroniaStatistics } from "@aronia-cms/tanstack-start";
 import type { ErrorComponentProps } from "@tanstack/react-router";
+import { useLocale } from "../locale";
+import { wordsOf } from "../words";
 
 /** A path nothing is published at (404). */
 export function NotFoundPage() {
+  const words = wordsOf(useLocale());
   return (
     <article className="text intro">
       {/* React moves <title> and <meta> into the head. */}
-      <title>Page not found</title>
+      <title>{words.pageNotFound}</title>
       <meta name="robots" content="noindex" />
-      <h1>Page not found</h1>
+      <h1>{words.pageNotFound}</h1>
       <p>
-        Nothing is published at this address. Try the <a href="/">newest posts</a> or a <a href="/search">search</a>.
+        {words.notFoundLead}
+        <a href="/">{words.newestPosts}</a>
+        {words.notFoundOr}
+        <a href="/search">{words.searchLink}</a>.
       </p>
       <AroniaStatistics missing />
     </article>
@@ -18,12 +24,13 @@ export function NotFoundPage() {
 }
 
 export function ErrorPage({ error }: ErrorComponentProps) {
+  const words = wordsOf(useLocale());
   return (
     <article className="text intro">
-      <title>Something went wrong</title>
+      <title>{words.errorTitle}</title>
       <meta name="robots" content="noindex" />
-      <h1>Something went wrong</h1>
-      <p>The page couldn't be loaded. Please try again later.</p>
+      <h1>{words.errorTitle}</h1>
+      <p>{words.errorText}</p>
       {/* The details name the CMS host, so they are shown in development only. */}
       {import.meta.env.DEV && error instanceof Error && <pre>{error.message}</pre>}
     </article>

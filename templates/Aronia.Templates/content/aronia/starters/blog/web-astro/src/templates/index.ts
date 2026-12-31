@@ -2,6 +2,7 @@ import { defineTemplates } from "@aronia-cms/astro";
 import { shareImageOf } from "@aronia-cms/client";
 import type { Schema } from "../aronia.gen";
 import { presets, type pageSelect } from "../blog";
+import { wordsOf } from "../words";
 import CategoryTemplate from "./CategoryTemplate.astro";
 import FrontPageTemplate from "./FrontPageTemplate.astro";
 import PageTemplate from "./PageTemplate.astro";
@@ -16,7 +17,7 @@ import TagTemplate from "./TagTemplate.astro";
 export const templates = defineTemplates<Schema, typeof pageSelect>()({
   frontPage: { component: FrontPageTemplate, head: ({ fields }) => ({ description: fields.intro }) },
   category: { component: CategoryTemplate, head: ({ fields }) => ({ description: fields.intro }) },
-  tag: { component: TagTemplate, head: ({ fields }) => ({ description: `Posts tagged ${fields.label}.` }) },
+  tag: { component: TagTemplate, head: (entry) => ({ description: wordsOf(entry.locale).postsTagged(entry.fields.label) }) },
   page: { component: PageTemplate, head: ({ fields }) => ({ description: fields.summary }) },
   post: {
     component: PostTemplate,

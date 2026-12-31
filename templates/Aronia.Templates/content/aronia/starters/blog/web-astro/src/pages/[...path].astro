@@ -9,6 +9,7 @@ import { pageSelect, readPosts } from "../blog";
 import Layout from "../layouts/Layout.astro";
 import { shell } from "../shell";
 import { templates } from "../templates";
+import { wordsOf } from "../words";
 
 const result = await resolvePage(Astro, { select: pageSelect, shell });
 if (result.kind !== "page") return result.response;
@@ -20,7 +21,7 @@ if (posts !== undefined) Astro.locals.posts = posts;
 // An older page of a list (src/blog.ts readPosts) is no copy of the first: its canonical URL and title name its page.
 const current = posts?.page ?? 1;
 const own = pageHead<Schema, typeof pageSelect>(templates, page);
-const title = current > 1 && own.title ? `${own.title}, page ${current}` : undefined;
+const title = current > 1 && own.title ? wordsOf(page.entry.locale).pageTitle(own.title, current) : undefined;
 const head = seoHead(page, {
   ...own,
   ...(title ? { title } : {}),

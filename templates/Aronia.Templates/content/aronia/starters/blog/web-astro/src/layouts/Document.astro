@@ -3,6 +3,7 @@
 import type { AroniaHead } from "@aronia-cms/astro";
 import SeoHead from "@aronia-cms/astro/SeoHead.astro";
 import "../styles/site.css";
+import { localeOf, wordsOf } from "../words";
 
 interface Props {
   /** For a page that isn't an entry: { title, noIndex }. */
@@ -10,14 +11,16 @@ interface Props {
 }
 
 const head = { title: null, description: null, noIndex: false, canonical: null, alternates: [], ...Astro.props.head };
+const locale = localeOf(Astro.locals.aronia?.page, Astro.url.pathname);
+const words = wordsOf(locale);
 ---
 <!doctype html>
-<html lang="en">
+<html lang={locale}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <link rel="alternate" type="application/rss+xml" title="Posts" href="/feed.xml" />
+    <link rel="alternate" type="application/rss+xml" title={words.posts} href="/feed.xml" />
     <SeoHead head={head} />
     <slot name="head" />
   </head>

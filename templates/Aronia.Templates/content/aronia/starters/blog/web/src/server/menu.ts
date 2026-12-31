@@ -4,7 +4,7 @@ import { withRequest } from "@aronia-cms/tanstack-start/server";
 import { cms } from "./cms";
 
 export interface Menu {
-  name: string;
+  name: string | null;
   home: string;
   pages: { id: string; title: string | null; url: string }[];
 }
@@ -22,7 +22,7 @@ export const readMenu = createServerFn({ method: "GET" }).handler(
       );
       const [front, ...pages] = items;
       return {
-        name: front?.sys.title ?? "Blog",
+        name: front?.sys.title ?? null,
         home: front?.sys.url ?? "/",
         pages: pages.map(({ id, sys }) => ({ id, title: sys.title, url: sys.url ?? "/" })),
       };
