@@ -1,0 +1,14 @@
+---
+import Form from "@aronia-cms/forms/astro";
+import { FORM } from "../form.ts";
+
+const path = Astro.url.pathname;
+---
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Two forms</title></head>
+  <body>
+    <h1>Two forms</h1>
+    <div id="first"><Form value={FORM} locale="en" page={path} /></div>
+    <div id="second"><Form value={FORM} locale="en" page={path} /></div>
+  </body>
+</html>
