@@ -41,7 +41,8 @@ public sealed class OperationCatalog
                 throw new InvalidOperationException(
                     $"Aronia: '{op.Name}' has the HTTP path '{http.Path}'. An operation's path is relative to the API's base: segments of letters, digits, -._~ and {{name}} placeholders.");
             }
-            if (!Json.TryGetTypeInfo(op.InputType, out _) || !Json.TryGetTypeInfo(op.ResultType, out _))
+            // Making a contract is work for the JIT, and a start needs only a few: Aronia's own are checked by a test, a module's here.
+            if (op.InputType.Assembly != typeof(OperationCatalog).Assembly && (!Json.TryGetTypeInfo(op.InputType, out _) || !Json.TryGetTypeInfo(op.ResultType, out _)))
             {
                 throw new InvalidOperationException(
                     $"Aronia: '{op.Name}' has no JSON contract for {op.InputType.Name} or {op.ResultType.Name}. Add both to the JsonSerializerContext registered with its catalog.");
