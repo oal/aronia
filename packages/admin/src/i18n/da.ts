@@ -2952,7 +2952,7 @@ export const da: Catalog = {
   "forms.live": "Live",
   "forms.notLive": "Ikke udgivet",
   "forms.deleted": "Slettet",
-  "forms.deletedNote": "Denne formular blev slettet. Indsendelser kan stadig læses, indtil deres opbevaringsperiode udløber. Modtagerne fjernes efter den sidste, så en gendannet formular skal have sine modtagere igen.",
+  "forms.deletedNote": "Denne formular blev slettet. Indsendelser kan stadig læses, indtil deres opbevaringsperiode udløber. Modtagerne fjernes efter den sidste, så en formular, der gendannes derefter, skal have sine modtagere igen.",
   "forms.editFor": "Rediger formular: {title}",
   "forms.edit": "Rediger formular",
   "forms.unhandledLabel": { one: "ubehandlet", other: "ubehandlede" },

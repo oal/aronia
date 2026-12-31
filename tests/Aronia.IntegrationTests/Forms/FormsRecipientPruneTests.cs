@@ -243,6 +243,70 @@ public sealed class FormsRecipientPruneTests
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE id = $1 AND lifecycle = 'active'", Guid.Parse(form)));
     }
 
+    [Fact]
+    public async Task The_delete_checks_every_form_it_is_given_again()
+    {
+        // What was a candidate when the forms were listed may have changed before their locks were had.
+        await using var host = await FormsSubmissions.StartAsync();
+        var restored = await FormsSubmissions.CreateFormAsync(host);
+        var submitted = await FormsSubmissions.CreateFormAsync(host);
+        var deletedAgain = await FormsSubmissions.CreateFormAsync(host);
+        var prunable = await FormsSubmissions.CreateFormAsync(host);
+        string[] forms = [restored, submitted, deletedAgain, prunable];
+        foreach (var form in forms)
+        {
+            await SetRecipientsAsync(host, form, "someone@example.com");
+            await DeleteFormAsync(host, form);
+        }
+        host.Clock.Advance(TimeSpan.FromHours(25));
+        var deletedBefore = host.Clock.GetUtcNow() - TimeSpan.FromHours(24);
+        var storage = host.Services.GetRequiredService<IStorage>();
+        IReadOnlyList<Guid> listed;
+        await using (var read = await storage.BeginReadAsync(Ct))
+        {
+            listed = await read.Forms.ListPrunableRecipientFormsAsync(deletedBefore, 10, Ct);
+        }
+        Assert.Equal(forms.Select(Guid.Parse).Order(), listed.Order());
+
+        (await host.Authoring.PostJson($"entries/{restored}/restore")).Expect(HttpStatusCode.OK);
+        await StoreSubmissionAsync(host, submitted, expiresInDays: 1);
+        (await host.Authoring.PostJson($"entries/{deletedAgain}/restore")).Expect(HttpStatusCode.OK);
+        await DeleteFormAsync(host, deletedAgain);
+        await using (var write = await storage.BeginAsync(Ct))
+        {
+            Assert.Equal(1, await write.Forms.DeletePrunableRecipientsAsync(listed, deletedBefore, Ct));
+            await write.CommitAsync(Ct);
+        }
+        Assert.Equal(1, await RecipientsAsync(host, restored));
+        Assert.Equal(1, await RecipientsAsync(host, submitted));
+        Assert.Equal(1, await RecipientsAsync(host, deletedAgain));
+        Assert.Equal(0, await RecipientsAsync(host, prunable));
+    }
+
+    [Fact]
+    public async Task Prune_goes_on_until_every_batch_is_done()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        // More than two batches of 1,000, written straight to the tables: deleted long ago, with no event left.
+        const int forms = 2_001;
+        var json = $"[\"{string.Join("\",\"", Enumerable.Range(0, forms).Select(_ => Guid.CreateVersion7()))}\"]";
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            await db.ExecuteAsync(db.Of(
+                $"INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by) SELECT v::uuid, 'form', 'main', 'deleted', now(), '{{}}' FROM jsonb_array_elements_text('{json}') v",
+                $"INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by) SELECT value, 'form', 'main', 'deleted', '2026-01-01T00:00:00.000000Z', '{{}}' FROM json_each('{json}')"));
+            await db.ExecuteAsync(db.Of(
+                $"INSERT INTO aronia.forms_recipients (form_id, site_id, position, email) SELECT v::uuid, 'main', 0, 'someone@example.com' FROM jsonb_array_elements_text('{json}') v",
+                $"INSERT INTO forms_recipients (form_id, site_id, position, email) SELECT value, 'main', 0, 'someone@example.com' FROM json_each('{json}')"));
+        }
+
+        await RunPruneAsync(host);
+
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_recipients"));
+        var result = await Database.ScalarTextAsync(host, "SELECT result::text FROM aronia.job_runs WHERE job = 'forms.prune' ORDER BY created_at DESC LIMIT 1");
+        Assert.Equal(forms, (int?)JsonNode.Parse(result!)!["recipients"]);
+    }
+
     private static long EntryLockKey(AroniaTestHost host, string form) =>
         PostgresContentStore.EntryLockKey($"aronia:{new NpgsqlConnectionStringBuilder(host.ConnectionString).SearchPath?.Split(',')[0] ?? "aronia"}:", Guid.Parse(form));
 

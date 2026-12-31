@@ -2937,7 +2937,7 @@ export const nb: Catalog = {
   "forms.live": "Publisert",
   "forms.notLive": "Ikke publisert",
   "forms.deleted": "Slettet",
-  "forms.deletedNote": "Skjemaet er slettet. Innsendinger forblir lesbare til oppbevaringstiden utløper. Mottakerne fjernes etter den siste, så et gjenopprettet skjema må få mottakerne på nytt.",
+  "forms.deletedNote": "Skjemaet er slettet. Innsendinger forblir lesbare til oppbevaringstiden utløper. Mottakerne fjernes etter den siste, så et skjema som gjenopprettes etter det, må få mottakerne på nytt.",
   "forms.editFor": "Rediger skjema: {title}",
   "forms.edit": "Rediger skjema",
   "forms.unhandledLabel": { one: "ubehandlet", other: "ubehandlede" },

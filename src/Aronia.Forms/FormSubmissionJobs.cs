@@ -42,7 +42,7 @@ internal sealed class FormsPruneJob : IJob
     {
         Destructive = true,
         RunsWhenRestored = true,
-        Description = "Remove form submissions past their time.",
+        Description = "Remove form submissions past their time, and the recipients of deleted forms with none left.",
         Timeout = TimeSpan.FromMinutes(10),
     };
 
