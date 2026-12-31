@@ -411,11 +411,17 @@ public sealed class ChatClientTests
     public async Task An_errors_body_is_read_for_a_moment_and_only_its_start()
     {
         // One that never ends: the status is told all the same, after the idle timeout (ten seconds at most).
-        var stalled = new OpenAIChatClient(new HttpClient(new FailingHandler(new StallingStream("upstream busy"u8.ToArray()))), new Uri("https://models.example.com/v1/"), "model-a", null, 4000, null)
+        var stalledBody = new StallingStream("upstream busy"u8.ToArray());
+        var clock = new FakeTimeProvider();
+        var stalled = new OpenAIChatClient(new HttpClient(new FailingHandler(stalledBody)), new Uri("https://models.example.com/v1/"), "model-a", null, 4000, null)
         {
             IdleTimeout = TimeSpan.FromMilliseconds(300),
+            Clock = clock,
         };
-        var failure = await Assert.ThrowsAsync<ModelProviderException>(() => ReadAsync(stalled).WaitAsync(TimeSpan.FromSeconds(8), TestContext.Current.CancellationToken));
+        var reading = ReadAsync(stalled);
+        await stalledBody.Stalled.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        clock.Advance(TimeSpan.FromMilliseconds(300));
+        var failure = await Assert.ThrowsAsync<ModelProviderException>(() => reading.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, failure.Status);
         Assert.Contains("upstream busy", failure.Message, StringComparison.Ordinal);
 
@@ -482,7 +488,9 @@ public sealed class ChatClientTests
 
     private sealed class StallingStream(byte[] first) : Stream
     {
+        private readonly TaskCompletionSource _stalled = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int sent;
+        public Task Stalled => _stalled.Task;
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
@@ -503,6 +511,7 @@ public sealed class ChatClientTests
                 sent += n;
                 return n;
             }
+            _stalled.TrySetResult();
             await Task.Delay(Timeout.Infinite, cancellationToken);
             return 0;
         }
@@ -590,14 +599,20 @@ public sealed class ChatClientTests
             : new OpenAIChatClient(http, endpoint, "model-o", "key-o", tokens, null) { IdleTimeout = TimeSpan.FromMilliseconds(idle), StreamTimeout = TimeSpan.FromMilliseconds(whole), Clock = clock ?? TimeProvider.System };
     }
 
-    /// <summary>Waits until the client is reading the body, failing if it ends first.</summary>
+    /// <summary>Waits until the client is reading the body, failing if it ends first or doesn't read within five seconds.</summary>
     private static async Task WaitForReadAsync(DrippingStream body, Task reading)
     {
         var waiting = body.WaitForRead();
-        if (await Task.WhenAny(waiting, reading) == reading)
+        var done = await Task.WhenAny(waiting, reading, Task.Delay(TimeSpan.FromSeconds(5), Ct));
+        if (done == reading)
         {
             var ended = await Assert.ThrowsAsync<ModelProviderException>(() => reading);
             Assert.Fail($"The stream ended before its whole limit, with {ended.Kind}.");
+        }
+        if (done != waiting)
+        {
+            Ct.ThrowIfCancellationRequested();
+            Assert.Fail("The client didn't read the stream within 5 seconds.");
         }
         await waiting;
     }

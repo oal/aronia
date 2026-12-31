@@ -294,8 +294,9 @@ public abstract class HttpChatClient : IChatClient
     /// <summary>The start of an error's body, or what came of it in time: <c>HttpClient.Timeout</c> covers only the headers.</summary>
     private async Task<string> ErrorTextAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        limit.CancelAfter(IdleTimeout < ErrorTimeout ? IdleTimeout : ErrorTimeout);
+        var timeout = IdleTimeout < ErrorTimeout ? IdleTimeout : ErrorTimeout;
+        using var deadline = new CancellationTokenSource(timeout, Clock);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         var buffer = new byte[MaxErrorBytes];
         var length = 0;
         try
@@ -337,7 +338,7 @@ public abstract class HttpChatClient : IChatClient
     /// </summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(90);
 
-    /// <summary>The clock the stream deadlines run on.</summary>
+    /// <summary>The clock the stream and error-body deadlines run on.</summary>
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
     /// <summary>A stream's idle deadline, restarted whenever anything arrives.</summary>
