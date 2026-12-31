@@ -1171,7 +1171,7 @@ export function changesetHost(id: string, options: ChangesetOptions & LibraryOpt
     }
     if (path === `${BASE}/changesets/${id}/schedule`) return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_schedule" }, body: { changeset: changesetView(id, { state: "scheduled" }), warnings: [] } } : ok({ changeset: changesetView(id, { state: "scheduled" }), warnings: [] });
     if (options.removeRefused && path.startsWith(`${BASE}/changesets/${id}/entries/`) && path.endsWith("/remove") && !path.includes(ids.springHours)) {
-      return problemOf(422, "validation", "draftedChildren", `1 page(s) created in the changeset sit under it (${ids.springHours}).`, "Remove those pages from the changeset first (changesets.removeEntry), or move them under another page.", {
+      return problemOf(422, "validation", "draftedChildren", `1 page(s) sit under it in the changeset (${ids.springHours}).`, "Remove those pages from the changeset first (changesets.removeEntry), or move them under another page.", {
         children: [ids.springHours],
         errors: [{ pointer: "/children/0", code: "draftedChildren", message: `Entry '${ids.springHours}' is drafted under it` }],
       });

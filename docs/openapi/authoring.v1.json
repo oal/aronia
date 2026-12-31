@@ -1131,7 +1131,7 @@
     "/changesets/{changeset}/entries/{entry}/remove": {
       "post": {
         "operationId": "changesets.removeEntry",
-        "summary": "Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. With move, they are moved into the shared draft and nothing is lost; without it they are thrown away, and an entry created in the changeset is removed entirely, which is refused while other drafts in it refer to the entry (referenced) or pages created in it are drafted under it (draftedChildren).",
+        "summary": "Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. With move, they are moved into the shared draft and nothing is lost; without it they are thrown away, and an entry created in the changeset is removed entirely, which is refused while other drafts in it refer to the entry (referenced) or pages created in the changeset or moved there by environment sync are drafted under it (draftedChildren).",
         "tags": [
           "changesets"
         ],
@@ -62856,7 +62856,7 @@
           {
             "code": "validation",
             "reason": "draftedChildren",
-            "description": "Pages created in the changeset are drafted under the page being removed from it.",
+            "description": "Pages created in the changeset or moved there by environment sync are drafted under the page being removed from it.",
             "hint": "Remove those pages from the changeset first, or move them elsewhere."
           },
           {

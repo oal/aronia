@@ -1521,6 +1521,7 @@ internal static class SyncApplier
             {
                 PlanApplyResult applied;
                 ctx.DepthCheckedByPublish = true;
+                ctx.MovesUnderCreatedParents = true;
                 ctx.KeepsDeletedReferences = true;
                 // An entry live at the source with no published language is created without a language: its invariant part
                 // alone, with no variant drafted (its create handler skips the default language's empty draft).
@@ -1535,6 +1536,7 @@ internal static class SyncApplier
                 finally
                 {
                     ctx.DepthCheckedByPublish = false;
+                    ctx.MovesUnderCreatedParents = false;
                     ctx.KeepsDeletedReferences = false;
                     ctx.CreatedWithoutLanguage = null;
                 }
@@ -2279,6 +2281,7 @@ internal static class SyncApplier
     private static List<PlanStep> Steps(OperationContext ctx, List<SyncItem> items, IReadOnlyDictionary<Guid, Accepted> accepted)
     {
         var steps = new List<PlanStep>();
+        var moves = new List<PlanStep>();
         foreach (var item in items)
         {
             var existing = accepted.GetValueOrDefault(item.Entry)?.Here;
@@ -2342,9 +2345,10 @@ internal static class SyncApplier
             // gets the source's place, also when it wasn't live before (its drafted place is where it is here).
             if (existing is not null && type.IsTreePage && hereParent != item.Parent && (!type.HasVariants || variants.Count > 0))
             {
-                steps.Add(new PlanStep { Move = JsonValue.Create(item.Entry.ToString()), Parent = item.Parent is { } to ? JsonValue.Create(to.ToString()) : null });
+                moves.Add(new PlanStep { Move = JsonValue.Create(item.Entry.ToString()), Parent = item.Parent is { } to ? JsonValue.Create(to.ToString()) : null });
             }
         }
-        return steps;
+        // Moves go last in the page: a parent and a page moved under it are created or changed before any move runs.
+        return [.. steps, .. moves];
     }
 }

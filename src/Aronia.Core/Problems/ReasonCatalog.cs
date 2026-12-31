@@ -201,7 +201,7 @@ public static class ReasonCatalog
             "Add the language to the referenced entry (entries.addLocale), or point the reference to an entry that has it; the variant needn't be published."),
         Info(ValidationReason.Referenced, "Published content requires the entry, so it can't be unpublished or deleted.", "Remove the references first (entries.whereUsed lists them)."),
         Info(ValidationReason.LiveChildren, "A page with live children can't stop being live in their locale.", "Unpublish or move the children first."),
-        Info(ValidationReason.DraftedChildren, "Pages created in the changeset are drafted under the page being removed from it.", "Remove those pages from the changeset first, or move them elsewhere."),
+        Info(ValidationReason.DraftedChildren, "Pages created in the changeset or moved there by environment sync are drafted under the page being removed from it.", "Remove those pages from the changeset first, or move them elsewhere."),
         Info(ValidationReason.CreatedInChangeset, "What is moved out of the changeset refers to, or is under, entries that exist only there.", "Move the entries in 'entries' out first (changesets.removeEntry with move)."),
         Info(ValidationReason.VisibilityLeftOut, "The entry has a narrower visibility in the changeset, which can't go along into the shared draft.", "Set it outside the changeset first (entries.setVisibility), then move the entry out."),
         Info(ValidationReason.NotUnique, "Another live entry of the type has the value ([Unique]).", "Choose another value."),

@@ -276,7 +276,7 @@ public sealed record AddChangesetEntry : IOperation<ChangesetView>, IValidatable
 }
 
 [Operation("changesets.removeEntry", Effect = Effect.Write, Scope = Scopes.ContentWrite,
-    Summary = "Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. With move, they are moved into the shared draft and nothing is lost; without it they are thrown away, and an entry created in the changeset is removed entirely, which is refused while other drafts in it refer to the entry (referenced) or pages created in it are drafted under it (draftedChildren).")]
+    Summary = "Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. With move, they are moved into the shared draft and nothing is lost; without it they are thrown away, and an entry created in the changeset is removed entirely, which is refused while other drafts in it refer to the entry (referenced) or pages created in the changeset or moved there by environment sync are drafted under it (draftedChildren).")]
 [HttpEndpoint("POST", "changesets/{changeset}/entries/{entry}/remove")]
 [OperationExample("Move an entry's work back into the shared draft", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "move": true }""")]
 [OperationExample("Throw away what a changeset has of an entry", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
