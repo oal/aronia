@@ -131,49 +131,62 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         {
             return new Dictionary<Guid, EntryInputs>();
         }
+        var idValues = ids.ToArray();
+        NpgsqlParameter Ids() => Sql.UuidArray(idValues);
         string Columns(string columns, string row) =>
             string.Join(", ", columns.Split(", ").Select(c => c == "data" && onlyKeys is not null ? OnlyKeys($"{row}.data", "$2") : $"{row}.{c}"));
-        NpgsqlParameter[] Values() => onlyKeys is null ? [Sql.UuidArray(ids)] : [Sql.UuidArray(ids), Sql.TextArray(onlyKeys)];
-        var entries = await ListAsync($"SELECT {EntryColumns} FROM entries WHERE id = ANY($1)", MapEntry, ct, Sql.UuidArray(ids)).ConfigureAwait(false);
-        var parts = (await ListAsync($"SELECT {PartColumns} FROM parts WHERE entry_id = ANY($1) ORDER BY entry_id, locale COLLATE \"C\"", MapPart, ct, Sql.UuidArray(ids)).ConfigureAwait(false))
-            .ToLookup(p => p.EntryId);
+        NpgsqlParameter[] Values() => onlyKeys is null ? [Ids()] : [Ids(), Sql.TextArray(onlyKeys)];
         var layers = only is null ? "" : $" AND (d.changeset_id IS NULL OR d.changeset_id = ${(onlyKeys is null ? 2 : 3)})";
-        var drafts = (await ListAsync($"SELECT {Columns(DraftColumns, "d")} FROM drafts d WHERE entry_id = ANY($1){layers} ORDER BY entry_id, changeset_id NULLS FIRST, locale COLLATE \"C\"", MapDraft, ct,
-            only is { } read ? [.. Values(), Sql.Uuid(read.Changeset)] : Values()).ConfigureAwait(false)).ToLookup(d => d.EntryId);
-        var versions = (await ListAsync(
-            $"SELECT {Columns(VersionColumns, "v")} FROM versions v WHERE id IN (SELECT published_version_id FROM parts WHERE entry_id = ANY($1) AND published_version_id IS NOT NULL)",
-            MapVersion, ct, Values()).ConfigureAwait(false)).ToLookup(v => v.EntryId);
-        var last = (await ListAsync(
-            // Chosen first, so that only the last version's data is read and cut, however long the history is.
-            $"SELECT {Columns(VersionColumns, "v")} FROM (SELECT DISTINCT ON (v.entry_id, v.locale) v.* FROM versions v " +
-            "JOIN parts p ON p.entry_id = v.entry_id AND p.locale = v.locale " +
-            "WHERE p.entry_id = ANY($1) AND p.published_version_id IS NULL AND p.first_published_at IS NOT NULL AND v.kind = 'published' " +
-            "ORDER BY v.entry_id, v.locale, v.number DESC) v",
-            MapVersion, ct, Values()).ConfigureAwait(false)).ToLookup(v => v.EntryId);
-        // Placements and drafted places in one read: a tree page has one or the other.
-        var places = await ListAsync(
-            $"SELECT {PlacementColumns}, false FROM placements WHERE entry_id = ANY($1) " +
-            "UNION ALL SELECT entry_id, parent_id, sort_key, NULL, NULL, NULL, true FROM draft_places WHERE entry_id = ANY($1)",
-            r => r.GetBoolean(6) ? (object)new DraftPlaceRow(r.GetGuid(0), r.GetUuid(1), r.GetText(2)) : MapPlacement(r),
-            ct, Sql.UuidArray(ids)).ConfigureAwait(false);
+        var entries = new List<EntryRow>();
+        var partRows = new List<PartRow>();
+        var draftRows = new List<DraftRow>();
+        var versionRows = new List<VersionRow>();
+        var lastRows = new List<VersionRow>();
         var placements = new Dictionary<Guid, PlacementRow>();
         var drafted = new Dictionary<Guid, DraftPlaceRow>();
-        foreach (var place in places)
+        var changeRows = new List<ChangeRow>();
+        // One round trip for all of them: every list, tree and search page in the admin reads its entries here.
+        await ReadBatchAsync(ct,
+        [
+            ($"SELECT {EntryColumns} FROM entries WHERE id = ANY($1)", [Ids()]),
+            ($"SELECT {PartColumns} FROM parts WHERE entry_id = ANY($1) ORDER BY entry_id, locale COLLATE \"C\"", [Ids()]),
+            ($"SELECT {Columns(DraftColumns, "d")} FROM drafts d WHERE entry_id = ANY($1){layers} ORDER BY entry_id, changeset_id NULLS FIRST, locale COLLATE \"C\"",
+                only is { } read ? [.. Values(), Sql.Uuid(read.Changeset)] : Values()),
+            ($"SELECT {Columns(VersionColumns, "v")} FROM versions v WHERE id IN (SELECT published_version_id FROM parts WHERE entry_id = ANY($1) AND published_version_id IS NOT NULL)",
+                Values()),
+            // Chosen first, so that only the last version's data is read and cut, however long the history is.
+            ($"SELECT {Columns(VersionColumns, "v")} FROM (SELECT DISTINCT ON (v.entry_id, v.locale) v.* FROM versions v " +
+                "JOIN parts p ON p.entry_id = v.entry_id AND p.locale = v.locale " +
+                "WHERE p.entry_id = ANY($1) AND p.published_version_id IS NULL AND p.first_published_at IS NOT NULL AND v.kind = 'published' " +
+                "ORDER BY v.entry_id, v.locale, v.number DESC) v", Values()),
+            // Placements and drafted places in one read: a tree page has one or the other.
+            ($"SELECT {PlacementColumns}, false FROM placements WHERE entry_id = ANY($1) " +
+                "UNION ALL SELECT entry_id, parent_id, sort_key, NULL, NULL, NULL, true FROM draft_places WHERE entry_id = ANY($1)", [Ids()]),
+            ($"SELECT {string.Join(", ", ChangeColumns.Split(", ").Select(c => "c." + c))} FROM changes c JOIN changesets s ON s.id = c.changeset_id " +
+                "WHERE c.entry_id = ANY($1) AND s.state NOT IN ('published', 'abandoned') ORDER BY c.entry_id, c.changeset_id, c.kind, c.locale COLLATE \"C\" NULLS FIRST", [Ids()]),
+        ],
+        async (r, statement) =>
         {
-            if (place is PlacementRow placement)
+            while (await r.ReadAsync(ct).ConfigureAwait(false))
             {
-                placements.Add(placement.EntryId, placement);
+                switch (statement)
+                {
+                    case 0: entries.Add(MapEntry(r)); break;
+                    case 1: partRows.Add(MapPart(r)); break;
+                    case 2: draftRows.Add(MapDraft(r)); break;
+                    case 3: versionRows.Add(MapVersion(r)); break;
+                    case 4: lastRows.Add(MapVersion(r)); break;
+                    case 5 when r.GetBoolean(6): drafted.Add(r.GetGuid(0), new DraftPlaceRow(r.GetGuid(0), r.GetUuid(1), r.GetText(2))); break;
+                    case 5: placements.Add(r.GetGuid(0), MapPlacement(r)); break;
+                    case 6: changeRows.Add(MapChange(r)); break;
+                }
             }
-            else
-            {
-                var draft = (DraftPlaceRow)place;
-                drafted.Add(draft.EntryId, draft);
-            }
-        }
-        var changes = (await ListAsync(
-            $"SELECT {string.Join(", ", ChangeColumns.Split(", ").Select(c => "c." + c))} FROM changes c JOIN changesets s ON s.id = c.changeset_id " +
-            "WHERE c.entry_id = ANY($1) AND s.state NOT IN ('published', 'abandoned') ORDER BY c.entry_id, c.changeset_id, c.kind, c.locale COLLATE \"C\" NULLS FIRST",
-            MapChange, ct, Sql.UuidArray(ids)).ConfigureAwait(false)).ToLookup(c => c.EntryId);
+        }).ConfigureAwait(false);
+        var parts = partRows.ToLookup(p => p.EntryId);
+        var drafts = draftRows.ToLookup(d => d.EntryId);
+        var versions = versionRows.ToLookup(v => v.EntryId);
+        var last = lastRows.ToLookup(v => v.EntryId);
+        var changes = changeRows.ToLookup(c => c.EntryId);
         return entries.ToDictionary(e => e.Id, e => new EntryInputs(e, Rows(parts, e.Id), Rows(drafts, e.Id), Rows(versions, e.Id), Rows(last, e.Id),
             placements.GetValueOrDefault(e.Id), Rows(changes, e.Id)) { Place = drafted.GetValueOrDefault(e.Id) });
     }
