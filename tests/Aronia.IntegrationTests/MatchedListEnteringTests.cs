@@ -1696,4 +1696,44 @@ public sealed class MatchedListEnteringTests
         }
         Assert.Contains(texts, t => t.Contains("A de", StringComparison.Ordinal) && t.Contains("changed", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task UpdateScheduled_treats_an_option_moved_out_of_an_item_the_shared_drafts_removed_alike_in_every_language()
+    {
+        static JsonObject[] Items(string locale) =>
+        [
+            Input("a", "A " + locale, options: new JsonArray(Option("o1", "O1 " + locale))),
+            Input("b", "B " + locale, options: new JsonArray(Option("o2", "O2 " + locale))),
+        ];
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "Form", Items("en"));
+        (await AddLocaleAsync(host, id, "nb", Fields("Skjema", Items("nb")), "en")).Expect(HttpStatusCode.Created);
+        (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "Moves an option");
+        (await PatchAsync(host, id, "en", new JsonObject
+        {
+            ["inputs"] = new JsonArray(Input("a", "A en"), Input("b", "B en", options: new JsonArray(Option("o2", "O2 en"), Option("o1", "O1 en")))),
+        }, changeset)).Expect(HttpStatusCode.OK);
+        Assert.Equal(["o2", "o1"], Options(await EntryAsync(host, id, "nb", changeset)));
+        await ScheduleAsync(host, changeset);
+        (await PatchAsync(host, id, "en", new JsonObject(), ops: Op("remove", "a"))).Expect(HttpStatusCode.OK);
+
+        var updated = (await host.Authoring.PostJson($"changesets/{changeset}/update-scheduled")).Expect(HttpStatusCode.OK).Json;
+
+        var en = await EntryAsync(host, id, "en", changeset);
+        var nb = await EntryAsync(host, id, "nb", changeset);
+        Assert.Equal(["b"], Keys(en));
+        Assert.Equal(["b"], Keys(nb));
+        Assert.Equal(Options(en), Options(nb));
+        if (Options(nb).Contains("o1"))
+        {
+            Assert.Equal("O1 nb", (string?)FieldsOf(InputAt(nb, "b"))["options"]!.AsArray().Single(o => (string?)o!["key"] == "o1")!["fields"]!["text"]);
+        }
+        else
+        {
+            Assert.Contains(updated["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
+        }
+
+        static List<string?> Options(JsonNode entry) => [.. FieldsOf(InputAt(entry, "b"))["options"]!.AsArray().Select(o => (string?)o!["key"])];
+    }
 }
