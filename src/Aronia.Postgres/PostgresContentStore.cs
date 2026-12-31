@@ -569,7 +569,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
 
     private const string PartColumns =
         "entry_id, locale, published_version_id, published_at, first_published_at, revision, field_revisions, created_at, updated_at, published_revision, published_field_revisions, " +
-        "publish_until, publish_until_failure, publish_until_retry_at, publish_until_attempts";
+        "publish_until, publish_until_failure, publish_until_retry_at, publish_until_attempts, created_revision";
 
     private static PartRow MapPart(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetTimeOrNull(3), r.GetTimeOrNull(4), r.GetInt64(5), r.GetObject(6), r.GetTime(7), r.GetTime(8))
@@ -580,6 +580,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             PublishUntilFailure = r.IsDBNull(12) ? null : r.GetObject(12),
             PublishUntilRetryAt = r.GetTimeOrNull(13),
             PublishUntilAttempts = r.GetInt32(14),
+            CreatedRevision = r.GetInt64(15),
         };
 
     public async ValueTask<IReadOnlyList<PartRow>> GetPartsAsync(Guid entryId, CancellationToken ct) =>
@@ -758,12 +759,12 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         TouchFindKeys(part.EntryId);
         await WriteAsync(
             "INSERT INTO parts (entry_id, locale, published_version_id, published_at, first_published_at, revision, field_revisions, created_at, updated_at, " +
-            "published_revision, published_field_revisions, publish_until, publish_until_failure, publish_until_retry_at, publish_until_attempts) " +
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+            "published_revision, published_field_revisions, publish_until, publish_until_failure, publish_until_retry_at, publish_until_attempts, created_revision) " +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
             ct, Sql.Uuid(part.EntryId), Sql.Text(part.Locale), Sql.Uuid(part.PublishedVersionId), Sql.Time(part.PublishedAt),
             Sql.Time(part.FirstPublishedAt), Sql.Long(part.Revision), Sql.Jsonb(part.FieldRevisions), Sql.Time(part.CreatedAt), Sql.Time(part.UpdatedAt),
             Sql.Long(part.PublishedRevision), Sql.Jsonb(part.PublishedFieldRevisions), Sql.Time(part.PublishUntil), Sql.NullableJsonb(part.PublishUntilFailure),
-            Sql.Time(part.PublishUntilRetryAt), Sql.Int(part.PublishUntilAttempts)).ConfigureAwait(false);
+            Sql.Time(part.PublishUntilRetryAt), Sql.Int(part.PublishUntilAttempts), Sql.Long(part.CreatedRevision)).ConfigureAwait(false);
     }
 
     public async ValueTask UpdatePartAsync(PartRow part, CancellationToken ct)

@@ -1116,7 +1116,7 @@ public sealed class MatchedListTests(ITestOutputHelper output)
         Assert.Equal(["a"], Keys(nb));
         Assert.Equal((null, "inv-a"), ((string?)Fields(InputAt(nb, "a"))["label"], (string?)Fields(InputAt(nb, "a"))["name"]));
 
-        // A matched list the same write gives stays the write's, not the seeded one, in a dry run and for real.
+        // A matched list the same write gives keeps the seeded items it doesn't name, in a dry run and for real.
         var explicitId = await CreateFormAsync(host, Input("a", "A en", "inv-a"));
         var explicitRevision = (long)(await EntryAsync(host, explicitId, "en"))["sys"]!["revision"]!;
         var explicitBody = new JsonObject
@@ -1127,17 +1127,17 @@ public sealed class MatchedListTests(ITestOutputHelper output)
         };
         var explicitDry = (await host.Authoring.PutJson($"entries/{explicitId}/parts/nb?dryRun=true", (JsonObject)explicitBody.DeepClone()))
             .Expect(HttpStatusCode.OK).Json;
-        Assert.Equal(["x"], Keys(explicitDry["entry"]!));
+        Assert.Equal(["a", "x"], Keys(explicitDry["entry"]!));
         Assert.Equal(("X nb", "inv-x"), ((string?)Fields(InputAt(explicitDry["entry"]!, "x"))["label"], (string?)Fields(InputAt(explicitDry["entry"]!, "x"))["name"]));
         Assert.Equal(["a"], Keys(await EntryAsync(host, explicitId, "en")));
         (await host.Authoring.PutJson($"entries/{explicitId}/parts/nb", explicitBody)).Expect(HttpStatusCode.OK);
         var explicitNb = await EntryAsync(host, explicitId, "nb");
-        Assert.Equal(["x"], Keys(explicitNb));
+        Assert.Equal(["a", "x"], Keys(explicitNb));
         Assert.Equal(("X nb", "inv-x"), ((string?)Fields(InputAt(explicitNb, "x"))["label"], (string?)Fields(InputAt(explicitNb, "x"))["name"]));
     }
 
     [Fact]
-    public async Task Rule_10_updating_a_new_variant_seeds_its_matched_lists_and_a_given_list_wins()
+    public async Task Rule_10_updating_a_new_variant_seeds_its_matched_lists_and_a_given_list_keeps_the_items_it_was_not_shown()
     {
         await using var host = await Hosts.StartAsync();
         var id = await CreateFormAsync(host,
@@ -1159,7 +1159,7 @@ public sealed class MatchedListTests(ITestOutputHelper output)
             ["inputs"] = new JsonArray(Input("x", "X nb", "inv-x")),
         })).Expect(HttpStatusCode.OK);
         var explicitNb = await EntryAsync(host, explicitId, "nb");
-        Assert.Equal(["x"], Keys(explicitNb));
+        Assert.Equal(["a", "x"], Keys(explicitNb));
         Assert.Equal(("X nb", "inv-x"), ((string?)Fields(InputAt(explicitNb, "x"))["label"], (string?)Fields(InputAt(explicitNb, "x"))["name"]));
     }
 

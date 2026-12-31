@@ -14,10 +14,14 @@ namespace Aronia.Operations.Entries;
 /// </summary>
 internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWriteResult>
 {
-    public ValueTask<EntryWriteResult> Handle(AddLocale op, OperationContext ctx, CancellationToken ct) => AddAsync(op, ctx, ct);
+    public ValueTask<EntryWriteResult> Handle(AddLocale op, OperationContext ctx, CancellationToken ct) => AddAsync(op, ctx, ct, keepUnseenItems: true);
 
-    /// <summary>Adds a variant; <paramref name="stored"/> is the source's fields when its values are copied from another entry.</summary>
-    internal static async ValueTask<EntryWriteResult> AddAsync(AddLocale op, OperationContext ctx, CancellationToken ct, JsonObject? stored = null)
+    /// <summary>
+    /// Adds a variant; <paramref name="stored"/> is the source's fields when its values are copied from another entry.
+    /// <paramref name="keepUnseenItems"/> is the operation's rule for a matched list given whole: it keeps the items
+    /// the new language starts with (or copies from <c>from</c>) that it doesn't name.
+    /// </summary>
+    internal static async ValueTask<EntryWriteResult> AddAsync(AddLocale op, OperationContext ctx, CancellationToken ct, JsonObject? stored = null, bool keepUnseenItems = false)
     {
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id).ConfigureAwait(false);
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
@@ -91,12 +95,15 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
             EntryWrites.CheckFieldWrites(ctx, type, held, view, copied.Select(f => f.Key));
         }
         var beforeNew = type.Upgrade(view);
-        var outcome = await EntryWrites.PatchAsync(ctx, loaded, beforeNew, op.Fields, null, rights, ct, stored).ConfigureAwait(false);
+        var given = keepUnseenItems && type.HasMatchedList && type.HasVariants && op.Fields is not null
+            ? MatchedWrites.KeepUnseenItems(ctx.Schema, type, op.Fields, beforeNew)
+            : op.Fields;
+        var outcome = await EntryWrites.PatchAsync(ctx, loaded, beforeNew, given, null, rights, ct, stored).ConfigureAwait(false);
 
         // What the new language carries to the entry's other languages, when its values change matched items.
         var carryPlan = type.HasMatchedList
             ? (matched ?? new MatchedWrites.Context(ctx.Schema, loaded, target, changesetChanges))
-                .Plan(locale, beforeNew, outcome.Snapshot, op.Fields?.Select(p => EntryWrites.TopField(p.Key)).ToHashSet(StringComparer.Ordinal))
+                .Plan(locale, beforeNew, outcome.Snapshot, given?.Select(p => EntryWrites.TopField(p.Key)).ToHashSet(StringComparer.Ordinal))
             : MatchedWrites.CarryPlan.None;
 
         var variantFields = type.Variant.Fields.Select(f => f.Key).ToList();
@@ -108,9 +115,9 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
             PartRow row;
             if (existing is null)
             {
-                row = target.Layer is null
+                row = (target.Layer is null
                     ? new PartRow(loaded.Entry.Id, locale, null, null, null, revision, CreateEntryHandler.Revisions(variantFields, revision), ctx.Now, ctx.Now)
-                    : new PartRow(loaded.Entry.Id, locale, null, null, null, 0, [], ctx.Now, ctx.Now);
+                    : new PartRow(loaded.Entry.Id, locale, null, null, null, 0, [], ctx.Now, ctx.Now)) with { CreatedRevision = revision };
             }
             else
             {

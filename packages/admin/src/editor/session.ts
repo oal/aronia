@@ -230,8 +230,13 @@ function cloneJson<T extends JsonValue>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-/** The restoreTexts map a write's undo carries: each other language changed, to the version its texts come from or null. */
-function restoreTextsOf(result: unknown): { [locale: string]: string | null } | null {
+/** What a write's undo carries for restoreTexts: each changed language's version, and the revision of the write undone. */
+interface RestoredTexts {
+  restoreTexts: { [locale: string]: string | null };
+  undoneRevision: number | null;
+}
+
+function restoredTextsOf(result: unknown): RestoredTexts | null {
   if (typeof result !== "object" || result === null) return null;
   const undo = (result as { undo?: unknown }).undo;
   if (typeof undo !== "object" || undo === null) return null;
@@ -243,7 +248,8 @@ function restoreTextsOf(result: unknown): { [locale: string]: string | null } | 
   for (const [locale, value] of Object.entries(restore as { [key: string]: unknown })) {
     if (typeof value === "string" || value === null) out[locale] = value;
   }
-  return out;
+  const revision = (input as { undoneRevision?: unknown }).undoneRevision;
+  return { restoreTexts: out, undoneRevision: typeof revision === "number" && Number.isFinite(revision) ? revision : null };
 }
 
 /** Whether a change (or a write the form makes of it) puts a tracked removal's item or value back. */
@@ -278,6 +284,7 @@ interface TrackedRemoval {
   beforeKey: string | null;
   afterKey: string | null;
   restoreTexts: { [locale: string]: string | null } | null;
+  undoneRevision: number | null;
   settled: boolean;
   /** Its item stood in a change that wasn't sent, so taking it out only changed that one. */
   folded: boolean;
@@ -653,6 +660,7 @@ export class EditorSession {
       beforeKey,
       afterKey,
       restoreTexts: null,
+      undoneRevision: null,
       settled: false,
       folded: this.buffer.holdsUnsent(path),
       missing: [],
@@ -702,7 +710,9 @@ export class EditorSession {
     for (const removal of new Set([...(this.removal === null ? [] : [this.removal]), ...this.reversing.keys()])) {
       // Its removal may still wait: an earlier change of the same item says nothing about it.
       if (removal.settled || this.buffer.pending.some((c) => isRemovalAt(c, removal.path)) || !batch.changes.some((c) => this.takesOut(c, removal))) continue;
-      removal.restoreTexts = restoreTextsOf(result) ?? {};
+      const restored = restoredTextsOf(result);
+      removal.restoreTexts = restored?.restoreTexts ?? {};
+      removal.undoneRevision = restored?.undoneRevision ?? null;
       removal.settled = true;
     }
     for (const [path, removal] of this.restores) {
@@ -1425,7 +1435,10 @@ export class EditorSession {
     // An ordinary request is cancelled as its tab closes.
     const options = { idempotencyKey, ...(this.leaving ? { keepalive: true } : {}) };
     const restored = [...this.restores.values()].find((r) => batch.changes.some((c) => putsBack(c, r)));
-    const restoring = restored === undefined ? {} : { restoreTexts: restored.restoreTexts ?? {} };
+    const restoring = restored === undefined ? {} : {
+      restoreTexts: restored.restoreTexts ?? {},
+      ...(restored.undoneRevision === null ? {} : { undoneRevision: restored.undoneRevision }),
+    };
     return this.missing && locale !== null
       ? this.api.call("entries.addLocale", { entry, locale, ...layer, fields: patch.set ?? {} }, options)
       : this.api.call("entries.update", { entry, locale, ...layer, ...patch, ...restoring, baseRevision: batch.baseRevision }, options);

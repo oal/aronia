@@ -1401,7 +1401,7 @@ public sealed class MatchedListEnteringTests
         {
             ["title"] = "Formular",
             ["inputs"] = new JsonArray(Input("a", "A de", "de-name")),
-            ["ordinary"] = new JsonArray(Input("y", "Y de")),
+            ["ordinary"] = new JsonArray(Input("x", "X de", "en-name"), Input("y", "Y de")),
         })).Expect(HttpStatusCode.Created);
         (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("de") })).Expect(HttpStatusCode.OK);
         (await AddLocaleAsync(host, id, "nb", new JsonObject

@@ -1537,10 +1537,12 @@ internal static class Publisher
             // The draft that was published goes away; every other draft of the part is rebased onto the new version.
             await ctx.Content.DeleteDraftAsync(entry.Id, publishedPart.Locale, changesetId, ct).ConfigureAwait(false);
             var hasShared = false;
+            DraftRow? shared = null;
             foreach (var draft in drafts.Where(d => d.Locale == publishedPart.Locale && d.ChangesetId != changesetId))
             {
                 hasShared |= draft.ChangesetId is null;
-                row = await RebaseAsync(ctx, publishedPart, row, draft, oldBase ??= beforePart.BaseFields, newBase, version.Id, Revision, ct).ConfigureAwait(false);
+                (row, var rebased) = await RebaseAsync(ctx, publishedPart, row, draft, oldBase ??= beforePart.BaseFields, newBase, version.Id, Revision, ct).ConfigureAwait(false);
+                shared = draft.ChangesetId is null ? rebased : shared;
             }
             if (changesetId is not null && !hasShared && publishedChanged.Count > 0)
             {
@@ -1553,7 +1555,8 @@ internal static class Publisher
             await ctx.Content.InsertVersionReferencesAsync(
                 EntryWrites.VersionReferences(entry.Id, publishedPart.Locale, version.Id, outcome.VersionReferences(ctx.Schema, publishedPart.Schema, version)), ct).ConfigureAwait(false);
             await ctx.Content.SetPublishedReferencesAsync(entry.Id, publishedPart.Locale, version.Id, version.Id, beforePart.Base?.Id, ct).ConfigureAwait(false);
-            after = after.WithPart(publishedPart with { Part = row, Published = version });
+            // A matched list may still be carried into the shared draft: into the one the rebase left, with its conflict markers.
+            after = after.WithPart(publishedPart with { Part = row, Published = version, SharedInChangeset = shared });
 
             var changed = publishedChanged;
             changes.AddRange(beforePart.Published is null
@@ -1808,9 +1811,9 @@ internal static class Publisher
     /// <summary>
     /// Rebases one draft of a published part onto the new version: fields the publish set to the draft's value leave
     /// the draft, fields it changed to something else get conflict markers, and fields whose view changed take a new
-    /// revision (on the part for the shared draft, on the draft for a changeset's). Returns the part row.
+    /// revision (on the part for the shared draft, on the draft for a changeset's). Returns the part row, and the draft when it stays.
     /// </summary>
-    private static async ValueTask<PartRow> RebaseAsync(OperationContext ctx, PartState part, PartRow row, DraftRow draft, JsonObject oldBase, JsonObject newBase,
+    private static async ValueTask<(PartRow Row, DraftRow? Draft)> RebaseAsync(OperationContext ctx, PartState part, PartRow row, DraftRow draft, JsonObject oldBase, JsonObject newBase,
         Guid versionId, Func<ValueTask<long>> revision, CancellationToken ct)
     {
         var schema = part.Schema;
@@ -1825,8 +1828,9 @@ internal static class Publisher
             if (draft.ChangesetId is null && draft.ChangedFields.Count == 0)
             {
                 await ctx.Content.DeleteDraftAsync(draft.EntryId, draft.Locale, null, ct).ConfigureAwait(false);
+                return (row, null);
             }
-            return row;
+            return (row, draft);
         }
 
         var rev = await revision().ConfigureAwait(false);
@@ -1867,7 +1871,7 @@ internal static class Publisher
         ctx.Emit(EventTypes.EntryDraftRebased, draft.EntryId, draft.ChangesetId,
             new DraftRebasedPayload(part.IsInvariant ? null : part.Locale, rebased.Revision, outcome.Dropped, outcome.Conflicted, outcome.ViewChanged),
             AroniaJson.Context.DraftRebasedPayload);
-        return row;
+        return (row, draft.ChangesetId is null && rebased.ChangedFields.Count == 0 ? null : rebased);
     }
 
     /// <summary>

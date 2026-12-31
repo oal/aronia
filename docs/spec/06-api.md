@@ -787,7 +787,7 @@ the first one's id and number at the top for single-part entries, the locales th
   and new ones appended (so an insert elsewhere, or a move, reports it).
 - `sideEffects` shows what hooks changed: always empty, since hooks (`IBeforeSave<T>`,
   [10](10-platform.md#modules)) are not built yet.
-- `undo` is an operation call that reverses this one. For matched lists, `restoreTexts` maps each changed language to the version holding its texts (or null if none was lost), carrying no text. A gone version brings items back empty, warned `textsNotRestored`; `textsKept` names a language changed since.
+- `undo` is an operation call that reverses this one. For matched lists, `restoreTexts` maps each changed language to its version, or null if none was lost; `undoneRevision` is the undone write's revision. It carries no text. A gone version restores items empty (`textsNotRestored`); `textsKept` keeps a language's changes.
 - `leasedBy` comes on every result that carries `warnings` (entry writes, `changesets.addEntry`,
   `changesets.removeEntry`, `drafts.discard` and `plans.apply`) when the write met someone else's edit lease
   ([13](13-admin.md#edit-leases)): one on the whole part, or a claim on a field it changes. `entries.replacePart` and a

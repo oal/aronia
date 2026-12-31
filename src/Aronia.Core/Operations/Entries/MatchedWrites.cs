@@ -61,8 +61,8 @@ internal static class MatchedWrites
         /// <summary>In a changeset with restore texts: the languages that may receive the carried items (those with a draft in the layer).</summary>
         public IReadOnlySet<string>? AllowedLocales { get; set; }
 
-        /// <summary>The revision the write was based on, to tell whether another language changed since.</summary>
-        public long? BaseRevision { get; set; }
+        /// <summary>The revision of the write being undone, to tell whether another language changed since.</summary>
+        public long? UndoneRevision { get; set; }
 
         private ContentTypeSchema Type => Loaded.Type;
 
@@ -148,7 +148,7 @@ internal static class MatchedWrites
                     JsonArray? restoredList = RestoredFields is not null && RestoredFields.TryGetValue(locale, out var restoredFields) &&
                         restoredFields.TryGetPropertyValue(field.Key, out var restoredValue)
                         ? restoredValue as JsonArray : null;
-                    if (restoredList is not null && BaseRevision is { } baseRevision && part.FieldRevision(field.Key) > baseRevision)
+                    if (restoredList is not null && UndoneRevision is { } undone && part.FieldRevision(field.Key) > undone)
                     {
                         Operation?.Warn(new WriteWarning("textsKept", "/fields/" + field.Key,
                             $"The matched list '{field.Key}' in '{locale}' changed since the write being undone; those changes are kept and the texts that come back are put in beside them.") { Locales = [locale] });
@@ -324,37 +324,47 @@ internal static class MatchedWrites
 
     /// <summary>
     /// A patch of a language that starts again (<see cref="StartsFresh"/>), whose matched lists were read as empty: a
-    /// matched list the patch gives whole keeps the items of <paramref name="start"/> it doesn't name, before its own, and
-    /// one it unsets stays as it starts. Without this, sending back what a read returned would remove every item in
-    /// every language.
+    /// matched list the patch gives whole keeps the items of <paramref name="start"/> it doesn't name, at every level,
+    /// before its own, and one it unsets stays as it starts. Without this, sending back what a read returned would
+    /// remove every item in every language.
     /// </summary>
-    public static UpdateEntry KeepUnseenItems(ContentTypeSchema type, UpdateEntry op, JsonObject start)
+    public static UpdateEntry KeepUnseenItems(ContentSchema schema, ContentTypeSchema type, UpdateEntry op, JsonObject start)
     {
-        FieldSchema? Matched(string path) => UpdateEntryHandler.FindField(type, path) is { } field && field.IsMatchedList(MatchedContext.Entry) ? field : null;
-
-        if (op.Set?.Any(p => Matched(p.Key) is not null) == true)
+        if (op.Set is not null)
         {
-            var set = (JsonObject)op.Set.DeepClone();
-            foreach (var path in op.Set.Select(p => p.Key))
-            {
-                if (Matched(path) is not { } field || (set[path] is not null && set[path] is not JsonArray))
-                {
-                    continue;
-                }
-                var given = set[path] as JsonArray ?? [];
-                var keys = given.OfType<JsonObject>().Select(i => i["key"]?.ToString()).OfType<string>().ToHashSet(StringComparer.Ordinal);
-                set[path] = new JsonArray([
-                    .. (start[field.Key] as JsonArray ?? []).Where(i => i?["key"]?.ToString() is not { } key || !keys.Contains(key)).Select(i => i?.DeepClone()),
-                    .. given.Select(i => i?.DeepClone())]);
-            }
-            op = op with { Set = set };
+            op = op with { Set = KeepUnseenItems(schema, type, op.Set, start) };
         }
-        if (op.Unset?.Any(path => Matched(path) is not null) == true)
+        if (op.Unset?.Any(path => MatchedList(type, path) is not null) == true)
         {
-            op = op with { Unset = [.. op.Unset.Where(path => Matched(path) is null)] };
+            op = op with { Unset = [.. op.Unset.Where(path => MatchedList(type, path) is null)] };
         }
         return op;
     }
+
+    /// <summary>
+    /// The same for a set of fields, as <c>entries.addLocale</c> gives them: a matched list given whole keeps the
+    /// items of <paramref name="start"/> it doesn't name, at every level, before its own.
+    /// </summary>
+    public static JsonObject KeepUnseenItems(ContentSchema schema, ContentTypeSchema type, JsonObject set, JsonObject start)
+    {
+        if (!set.Any(p => MatchedList(type, p.Key) is not null))
+        {
+            return set;
+        }
+        var kept = (JsonObject)set.DeepClone();
+        foreach (var path in set.Select(p => p.Key))
+        {
+            if (MatchedList(type, path) is not { } field || (kept[path] is not null && kept[path] is not JsonArray))
+            {
+                continue;
+            }
+            kept[path] = MatchedLists.KeepUnseen(schema, field, MatchedContext.Entry, start[field.Key] as JsonArray, kept[path] as JsonArray);
+        }
+        return kept;
+    }
+
+    private static FieldSchema? MatchedList(ContentTypeSchema type, string path) =>
+        UpdateEntryHandler.FindField(type, path) is { } field && field.IsMatchedList(MatchedContext.Entry) ? field : null;
 
     /// <summary>Whether the changeset takes the language down (unpublishes it, or deletes the entry).</summary>
     private static bool TakenDown(IReadOnlyList<ChangeRow> changes, Guid entryId, string locale) =>
@@ -1148,11 +1158,25 @@ internal static class MatchedWrites
             return after;
         }
         var published = outcome.Published.Where(p => !p.After.IsInvariant && p.After.Published is not null).ToList();
-        var publishedLocales = published.Select(p => p.After.Locale).ToHashSet(StringComparer.Ordinal);
+        // Each field's list changes from the published parts. A language whose own list changed is rebased onto it;
+        // a language whose list didn't change (left out, or published with no change to that field) receives the
+        // other languages' changes in its shared draft.
+        var diffs = fields.ToDictionary(
+            field => field.Key,
+            field => published
+                .Select(p =>
+                {
+                    var oldVersion = p.Before.Published ?? p.Before.LastPublished;
+                    var oldList = (oldVersion is null ? null : p.Before.Schema.Upgrade(oldVersion.Data))?[field.Key] as JsonArray;
+                    var newList = (p.After.Published is null ? null : p.After.Schema.Upgrade(p.After.Published.Data))?[field.Key] as JsonArray;
+                    return (Part: p, Old: oldList, New: newList);
+                })
+                .Where(d => !JsonNode.DeepEquals(d.Old, d.New) &&
+                    MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, d.Old, d.New, d.Old).Changed)
+                .ToList());
         // A language left out is carried to even when this publish takes it down: its shared draft gets the change
         // as a carried-only draft, so it does not bring the language back.
         var candidates = outcome.Before.Variants.Keys.Union(outcome.After.Variants.Keys, StringComparer.Ordinal)
-            .Where(locale => !publishedLocales.Contains(locale))
             .Order(StringComparer.Ordinal)
             .ToList();
         foreach (var locale in candidates)
@@ -1178,17 +1202,14 @@ internal static class MatchedWrites
 
             foreach (var field in fields)
             {
-                foreach (var (beforePart, afterPart) in published)
+                var fieldDiffs = diffs[field.Key];
+                if (fieldDiffs.Count == 0 || fieldDiffs.Any(d => d.Part.After.Locale == locale))
                 {
-                    var oldVersion = beforePart.Published ?? beforePart.LastPublished;
-                    var oldList = (oldVersion is null ? null : beforePart.Schema.Upgrade(oldVersion.Data))?[field.Key] as JsonArray;
-                    var newList = (afterPart.Published is null ? null : afterPart.Schema.Upgrade(afterPart.Published.Data))?[field.Key] as JsonArray;
-                    if (JsonNode.DeepEquals(oldList, newList) ||
-                        !MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, oldList, newList, oldList).Changed)
-                    {
-                        continue;
-                    }
-                    var carried = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, oldList, newList, afterFields[field.Key] as JsonArray);
+                    continue;
+                }
+                foreach (var diff in fieldDiffs)
+                {
+                    var carried = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, diff.Old, diff.New, afterFields[field.Key] as JsonArray);
                     if (!carried.Changed)
                     {
                         continue;

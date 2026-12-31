@@ -115,6 +115,30 @@ describe("Undo of a removed matched-list item", () => {
     expect(patches.at(-1)?.otherLocales).toBeUndefined();
     expect(typeof patches.at(-1)?.restoreTexts?.nb).toBe("string");
   });
+  it("sends the original undoneRevision even when a later write makes the undo's baseRevision newer", async () => {
+    const fake = open();
+    fireEvent.click(await screen.findByRole("button", { name: /Remove Item: Tickets/ }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
+    await waitFor(() => expect(fake.calls.some((c) => c.method === "PATCH")).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Remove Item: Tickets/ })).toBeNull());
+    // Another write moves the form's revision on before Undo is clicked.
+    const first = screen.getByDisplayValue("Your name");
+    fireEvent.change(first, { target: { value: "Your name later" } });
+    fireEvent.blur(first);
+    await waitFor(() => expect(fake.calls.filter((c) => c.method === "PATCH").length).toBeGreaterThan(1));
+    const undo = await screen.findByTestId<HTMLButtonElement>("field-surface-undo");
+    await waitFor(() => expect(undo.disabled).toBe(false));
+    fireEvent.click(undo);
+    await waitFor(() => expect(screen.getByDisplayValue("Tickets")).toBeTruthy());
+    const patches = fake.calls.filter((c) => c.method === "PATCH")
+      .map((c) => c.body as { baseRevision?: number; undoneRevision?: number; ops?: { op: string; path: string }[] });
+    const undoPatch = patches.at(-1)!;
+    expect(undoPatch.ops).toContainEqual(expect.objectContaining({ op: "insert", path: "items" }));
+    expect(undoPatch.undoneRevision).toBe(2);
+    expect(undoPatch.baseRevision).toBe(3);
+    expect(undoPatch.baseRevision).toBeGreaterThan(undoPatch.undoneRevision!);
+  });
+
   it("keeps text typed in another item after the removal when Undo runs", async () => {
     const fake = open();
     fireEvent.click(await screen.findByRole("button", { name: /Remove Item: Tickets/ }));

@@ -601,6 +601,44 @@ public sealed class AlignListTests
     }
 
     [Fact]
+    public async Task Align_works_when_a_language_has_an_unpublished_draft_with_conflict_markers()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await FormWithLanguagesAsync(host,
+            [Input("a", "A en"), Input("c", "C en")],
+            [Input("a", "A nb"), Input("b", "B nb")], field: "ordinary");
+        (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+
+        // A conflict marker on nb's ordinary list: its shared draft and a changeset both edit the field.
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "nb", ["target"] = "shared", ["set"] = new JsonObject { ["ordinary[k:a].label"] = "Shared nb" },
+        })).Expect(HttpStatusCode.OK);
+        var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Published nb" }))
+            .Expect(HttpStatusCode.Created).Json["id"]!;
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "nb", ["changeset"] = changeset, ["set"] = new JsonObject { ["ordinary[k:a].label"] = "Changeset nb" },
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Contains((await EntryAsync(host, id, "nb"))["sys"]!["conflicts"]!.AsArray(), m => (string?)m!["field"] == "ordinary");
+
+        // Aligning from en merges nb's items and writes nb's draft without losing the conflict marker.
+        var result = (await AlignAsync(host, id, "ordinary", "en")).Expect(HttpStatusCode.OK).Json;
+        var en = await EntryAsync(host, id, "en");
+        var nb = await EntryAsync(host, id, "nb");
+        Assert.Equal(["a", "c", "b"], Keys(en, "ordinary"));
+        Assert.Equal(["a", "c", "b"], Keys(nb, "ordinary"));
+        Assert.Equal("A en", Label(en, "a", "ordinary"));
+        Assert.Equal("C en", Label(en, "c", "ordinary"));
+        Assert.Equal("Shared nb", Label(nb, "a", "ordinary"));
+        Assert.Equal("B nb", Label(nb, "b", "ordinary"));
+        Assert.Null(Label(nb, "c", "ordinary"));
+        Assert.Equal(["en", "nb"], result["checkpoints"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
+        Assert.Contains(nb["sys"]!["conflicts"]!.AsArray(), m => (string?)m!["field"] == "ordinary");
+    }
+
+    [Fact]
     public async Task Align_checkpoints_a_replaced_invariant_value_and_restoreVersion_brings_it_back_on_a_field_without_matched()
     {
         await using var host = await Hosts.StartAsync();
