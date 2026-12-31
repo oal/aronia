@@ -250,6 +250,41 @@ public sealed class SearchTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task A_preview_stack_document_too_deep_to_parse_is_still_found_by_its_title()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var entry = Guid.Parse("00000000-0000-7000-8000-000000000123");
+        var deep = """{"type":"doc","content":[""" + string.Concat(Enumerable.Repeat("""{"type":"blockquote","content":[""", 1100))
+            + string.Concat(Enumerable.Repeat("]}", 1100)) + "]}";
+        var document = "{\"id\":\"" + entry + "\",\"type\":\"article\",\"locale\":\"en\",\"sys\":{\"title\":\"Zebradeeptitle\"},\"fields\":{\"body\":" + deep + "}}";
+        var rules = SearchRules.Of("article", new SearchField("summary", "B", false));
+        var stack = new StackSource([StackSource.SharedLayer]);
+        var query = new SearchQuery(stack, "docs", "en", ["article"], "Zebradeeptitle", null, 10, rules);
+        List<Guid> found;
+        await using (var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct))
+        {
+            PreviewStack.Open(session.Db, stack);
+            try
+            {
+                // The stack's own document view is replaced by one real deep document: a too-deep document
+                // can't be stored through draft_documents' generated head, but the preview read must keep it.
+                session.Db.Execute("DROP VIEW temp.stack_own_documents");
+                var stored = document.Replace("'", "''", StringComparison.Ordinal);
+                session.Db.Execute(
+                    "CREATE TEMP VIEW stack_own_documents AS " +
+                    "SELECT 'docs' AS site_id, '" + entry + "' AS entry_id, 'en' AS locale, 'article' AS type, 'public' AS visibility, " +
+                    "NULL AS sort_keys, '" + stored + "' AS doc, NULL AS published_at, '{\"sys\":{\"title\":\"Zebradeeptitle\"}}' AS head, 1 AS priority");
+                found = [.. SearchSql.Page(session.Db, query).Items.Select(h => h.EntryId)];
+            }
+            finally
+            {
+                PreviewStack.Close(session.Db);
+            }
+        }
+        Assert.Equal([entry], found);
+    }
+
+    [Fact]
     public async Task A_preview_stack_finds_its_drafts_as_they_are_and_not_what_they_replace()
     {
         await using var host = await SqliteHost.StartAsync();

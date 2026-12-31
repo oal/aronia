@@ -3,8 +3,8 @@ using Aronia.Schema;
 
 namespace Aronia.Query;
 
-/// <summary>A searchable field's key, weight (<c>A</c>–<c>D</c>) and whether it is rich text (its text blocks are indexed).</summary>
-public sealed record SearchField(string Key, string Weight, bool RichText);
+/// <summary>A searchable field's key, weight (<c>A</c>–<c>D</c>), whether it is rich text (its text blocks are indexed) and whether it is a reference (the target's title is indexed).</summary>
+public sealed record SearchField(string Key, string Weight, bool RichText, bool Reference = false);
 
 /// <summary>How a field that holds nested searchable fields is entered while a document is read.</summary>
 public enum SearchChildKind
@@ -72,8 +72,14 @@ public sealed class SearchRuleSet
     /// <summary>The searchable fields declared directly on this set (not those of its components or objects).</summary>
     public IReadOnlyList<SearchField> Fields { get; }
 
-    /// <summary>Whether this set, or a component/object it can hold, has a searchable field.</summary>
+    /// <summary>Whether this set, or a component/object it can hold, has a searchable field (text or a reference).</summary>
     public bool HasSearchable { get; internal set; }
+
+    /// <summary>Whether this set, or a component/object it can hold, has a searchable text field.</summary>
+    public bool HasText { get; internal set; }
+
+    /// <summary>Whether this set, or a component/object it can hold, has a searchable reference field.</summary>
+    public bool HasReferences { get; internal set; }
 
     /// <summary>Whether this set, or a component/object it can hold, has a searchable rich-text field.</summary>
     public bool HasRichText { get; internal set; }
@@ -91,17 +97,31 @@ public sealed class SearchRules
     private readonly IReadOnlyDictionary<string, SearchRuleSet> _objects;
 
     public SearchRules(IReadOnlyDictionary<string, SearchRuleSet> entryTypes, IReadOnlyDictionary<string, SearchRuleSet>? components = null,
-        IReadOnlyDictionary<string, SearchRuleSet>? objects = null)
+        IReadOnlyDictionary<string, SearchRuleSet>? objects = null, ContentSchema? schema = null)
     {
-        EntryTypes = entryTypes;
-        _components = components ?? new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal);
-        _objects = objects ?? new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal);
+        // Each set is copied: the flags below are worked out here, and a caller's set (or a cached one) must not change.
+        EntryTypes = entryTypes.ToDictionary(p => p.Key, p => Copy(p.Value), StringComparer.Ordinal);
+        _components = (components ?? new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal))
+            .ToDictionary(p => p.Key, p => Copy(p.Value), StringComparer.Ordinal);
+        _objects = (objects ?? new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal))
+            .ToDictionary(p => p.Key, p => Copy(p.Value), StringComparer.Ordinal);
+        Schema = schema;
         foreach (var set in AllSets())
         {
-            set.HasSearchable = Searches(set, new HashSet<SearchRuleSet>(), richText: false);
-            set.HasRichText = Searches(set, new HashSet<SearchRuleSet>(), richText: true);
+            set.HasText = Searches(set, new HashSet<SearchRuleSet>(), richText: false, references: false);
+            set.HasReferences = Searches(set, new HashSet<SearchRuleSet>(), richText: false, references: true);
+            set.HasSearchable = set.HasText || set.HasReferences;
+            set.HasRichText = Searches(set, new HashSet<SearchRuleSet>(), richText: true, references: false);
         }
     }
+
+    private static SearchRuleSet Copy(SearchRuleSet set) => new(set.Key, set.Rules);
+
+    /// <summary>The content schema the rules were built from, when they were; null for rules made from fields alone.</summary>
+    public ContentSchema? Schema { get; }
+
+    /// <summary>Whether any entry type has a searchable reference field, at any depth.</summary>
+    public bool HasAnyReferences => EntryTypes.Values.Any(t => t.HasReferences);
 
     public IReadOnlyDictionary<string, SearchRuleSet> EntryTypes { get; }
 
@@ -114,7 +134,22 @@ public sealed class SearchRules
     /// <summary>The rules with one searchable field removed from a type's own fields (for a snippet test of another field set).</summary>
     public SearchRules WithoutField(string type, string key) => new(
         EntryTypes.ToDictionary(p => p.Key, p => p.Key == type ? new SearchRuleSet(p.Key, [.. p.Value.Rules.Where(r => r.Key != key)]) : p.Value, StringComparer.Ordinal),
-        _components, _objects);
+        _components, _objects, Schema);
+
+    /// <summary>The rules with every searchable reference field removed: what vector search embeds, since it never sends referenced titles to a provider.</summary>
+    public SearchRules WithoutReferences => _withoutReferences ??= new SearchRules(
+        EntryTypes.ToDictionary(p => p.Key, p => Without(p.Value), StringComparer.Ordinal),
+        _components.ToDictionary(p => p.Key, p => Without(p.Value), StringComparer.Ordinal),
+        _objects.ToDictionary(p => p.Key, p => Without(p.Value), StringComparer.Ordinal),
+        Schema);
+
+    private SearchRules? _withoutReferences;
+
+    private static SearchRuleSet Without(SearchRuleSet set) =>
+        new(set.Key, [.. set.Rules.Where(r => r.Field is not { Reference: true })]);
+
+    /// <summary>Whether an entry type has a searchable reference field, its own or one inside its components or objects.</summary>
+    public bool HasReferences(string type) => EntryType(type)?.HasReferences == true;
 
     /// <summary>Whether an entry type has a searchable rich-text field, its own or one inside its components or objects.</summary>
     public bool HasRichText(string type) => EntryType(type)?.HasRichText == true;
@@ -122,8 +157,24 @@ public sealed class SearchRules
     /// <summary>The entry type's top-level field keys that hold searchable text (its own or nested): what a document cut for snippets keeps.</summary>
     public IReadOnlyList<string> RootKeys(string type) =>
         EntryType(type) is { } root
-            ? [.. root.Rules.Where(r => r.Field is not null || (r.Child is { } child && Targets(child).Any(t => t.HasSearchable))).Select(r => r.Key)]
+            ? [.. root.Rules.Where(r => r.Field is { Reference: false } || (r.Child is { } child && Targets(child).Any(t => t.HasText))).Select(r => r.Key)]
             : [];
+
+    /// <summary>The entry type's top-level field keys that hold searchable references (its own or nested): what a document cut for indexing keeps.</summary>
+    public IReadOnlyList<string> ReferenceRootKeys(string type) =>
+        EntryType(type) is { } root
+            ? [.. root.Rules.Where(r => r.Field is { Reference: true } || (r.Child is { } child && Targets(child).Any(t => t.HasReferences))).Select(r => r.Key)]
+            : [];
+
+    /// <summary>The entry type's top-level field keys a search index read keeps: text and references.</summary>
+    public IReadOnlyList<string> IndexRootKeys(string type) =>
+        [.. RootKeys(type).Concat(ReferenceRootKeys(type)).Distinct(StringComparer.Ordinal)];
+
+    /// <summary>The locales a reference is resolved in when reading <paramref name="locale"/>, from the model's schema when there is one.</summary>
+    public IReadOnlyList<string> ReadingChain(string? siteId, string locale) => Schema?.ReadingChain(siteId, locale) ?? [locale];
+
+    /// <summary>Whether a type key is an asset type (whose title is never indexed as a reference).</summary>
+    public bool IsAsset(string type) => Schema?.FindTypeOrAlias(type)?.Kind == ContentTypeKind.Asset;
 
     /// <summary>The rule sets a child field leads to.</summary>
     public IEnumerable<SearchRuleSet> Targets(SearchChild child) => child.Kind switch
@@ -144,7 +195,7 @@ public sealed class SearchRules
         }
     }
 
-    private bool Searches(SearchRuleSet set, HashSet<SearchRuleSet> seen, bool richText)
+    private bool Searches(SearchRuleSet set, HashSet<SearchRuleSet> seen, bool richText, bool references)
     {
         if (!seen.Add(set))
         {
@@ -152,11 +203,11 @@ public sealed class SearchRules
         }
         foreach (var rule in set.Rules)
         {
-            if (rule.Field is { } field && (!richText || field.RichText))
+            if (rule.Field is { } field && field.Reference == references && (!richText || field.RichText))
             {
                 return true;
             }
-            if (rule.Child is { } child && Targets(child).Any(t => Searches(t, seen, richText)))
+            if (rule.Child is { } child && Targets(child).Any(t => Searches(t, seen, richText, references)))
             {
                 return true;
             }
@@ -228,7 +279,7 @@ public sealed class SearchRules
         {
             entries[type.Key] = BuildSet(type, nested: false, personal);
         }
-        return new SearchRules(entries, components, objects);
+        return new SearchRules(entries, components, objects, schema);
 
         static SearchRuleSet BuildSet(IFieldSet set, bool nested, bool personal)
         {
@@ -244,9 +295,10 @@ public sealed class SearchRules
                     || (!personal && (field.PersonalData || (ownLevel && set is ContentTypeSchema owner2 && owner2.IsPersonal(field.Key))));
                 SearchField? searchable = null;
                 if (field.Manifest.Searchable is { } weight && !hidden
-                    && (ownLevel || field.Kind is FieldKind.Text or FieldKind.Slug or FieldKind.RichText))
+                    && (ownLevel || field.Kind is FieldKind.Text or FieldKind.Slug or FieldKind.RichText or FieldKind.Ref or FieldKind.Refs))
                 {
-                    searchable = new SearchField(field.Key, weight, field.Kind == FieldKind.RichText);
+                    var reference = field.Kind is FieldKind.Ref or FieldKind.Refs;
+                    searchable = new SearchField(field.Key, weight, !reference && field.Kind == FieldKind.RichText, reference);
                 }
                 SearchChild? child = null;
                 if (!branchHidden)

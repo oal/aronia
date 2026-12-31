@@ -174,7 +174,7 @@ public sealed partial class VectorIndexer
     private async Task IndexAsync(IReadOnlyCollection<Guid> entries, IReadOnlyList<PublishedText> rows, bool sweep, CancellationToken cancellationToken)
     {
         var schema = _registry.View.StoredSchema;
-        var fields = QueryEngine.SearchFields(schema, personal: false);
+        var fields = QueryEngine.SearchFields(schema, personal: false).WithoutReferences;
         var pending = new List<(PublishedText Row, int Chunk, string Text, byte[] Hash, string Hex)>();
         foreach (var row in rows)
         {
