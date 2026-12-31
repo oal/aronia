@@ -11807,11 +11807,15 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
       await until(async () => `words typed after a pause are gone: ${(await read()).heading}`, async () => (await read()).heading === `Ladles ${tag} one two`);
       // Somewhat down the page, with the wheel: it is there again once the page has moved.
       await page.keyboard.press("Enter");
-      const box = await frame.boundingBox();
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.wheel(0, 250);
       const scrolled = () => h1.evaluate((el) => Math.round(el.ownerDocument.defaultView.scrollY));
-      await until("the page didn't scroll", async () => (await scrolled()) > 100);
+      await until("the page didn't scroll", async () => {
+        const box = await frame.boundingBox();
+        if (box !== null) {
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await page.mouse.wheel(0, 250);
+        }
+        return (await scrolled()) > 100;
+      });
       const down = await scrolled();
       await follows(`ladles-${tag}-one-two`, "done in the heading");
       let now;
