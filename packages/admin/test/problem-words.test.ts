@@ -36,6 +36,19 @@ describe("a change that would break a scheduled request", () => {
     expect(said.request).toBeNull();
   });
 
+  it("says why when only its approval wouldn't count any more", () => {
+    const facts = { changeset: { id: "0195f3b0", title: "Summer", publishAt: "2026-06-01T08:00:00Z" }, cause: { code: "conflict", reason: "approvalStale" }, errors: [{ pointer: "/scheduled/0195f3b0", code: "approvalStale", message: "Its approval would be stale." }] };
+    expect(describeProblem(refusal(facts), en).message).toMatch(/After this change it couldn't be published\. It goes live after an end time, so its approval wouldn't count any more\.$/);
+    expect(describeProblem(refusal(facts), nb)).toMatchObject({ message: expect.stringMatching(/så godkjenningen ville ikke lenger gjelde\.$/), hint: "Gi innholdet en senere sluttid, eller fjern planleggingen av den forespørselen." });
+    expect(describeProblem(refusal({ cause: facts.cause }), en).message).toContain("its approval wouldn't count any more");
+  });
+
+  it("names an address that is taken in the reader's language", () => {
+    const taken = { pointer: "/fields/slug", code: "routeTaken", message: "'/news/spring' is taken" };
+    expect(errorText(taken, nb)).toBe("Adressen /news/spring er allerede i bruk.");
+    expect(errorText(taken, en, { key: "slug", label: "Address name" })).toBe("The address /news/spring is already in use.");
+  });
+
   it("is told in words among other errors too", () => {
     const error = { pointer: "/scheduled/0195f3b0", code: "requiredMissing", message: "The changeset 'Summer' (0195f3b0) would fail." };
     expect(errorText({ pointer: "/fields/slug", code: "fieldConflict", message: "Changed on both sides" }, nb)).toBe("Endret begge steder");

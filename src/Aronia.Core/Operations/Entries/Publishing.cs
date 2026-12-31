@@ -196,7 +196,7 @@ internal static class Publishing
     /// The pictures the published parts show that have no description for people who can't see them (<c>pictureWithoutText</c>), as they
     /// will be read where the part will be live. A reminder: nothing is refused for it. It is for whoever decides, so only a dry run and
     /// a validation say it. A use with a text of its own beside the picture (<see cref="HasOwnText"/>) needs none, and one whose picture
-    /// won't be live is <c>refNotLive</c>'s to say.
+    /// won't be live is <c>refNotLive</c>'s to say. Pictures that were live in the entry before aren't told of again.
     /// </summary>
     public static async ValueTask WarnPicturesWithoutTextAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
     {
@@ -205,16 +205,22 @@ internal static class Publishing
             return;
         }
         var shown = new List<(Guid Entry, DocumentKey Key, ReferenceOccurrence Ref)>();
+        var newlyLive = outcomes.Where(o => LiveKeys(ctx.Schema, o.Before).Count == 0).Select(o => o.After.Entry.Id).ToHashSet();
         foreach (var outcome in outcomes.Where(o => o.Plan.Publish.Count > 0 && ctx.Actor.ReadsSite(o.After.Entry.SiteId)))
         {
             var after = outcome.After;
             var published = outcome.Plan.Publish.Select(p => p.IsInvariant ? null : p.Locale).ToHashSet();
+            var liveBefore = LiveKeys(ctx.Schema, outcome.Before);
             foreach (var key in state.LiveKeys(after).Where(k => published.Contains(null) || published.Contains(k.Locale)))
             {
+                // What the page showed there before was told of then.
+                var before = liveBefore.Contains(key)
+                    ? ValueWalker.References(ctx.Schema, after.Type, after.Type.Upgrade(PublishedValues(outcome.Before, key.Locale))).Select(r => r.Target).Where(t => !newlyLive.Contains(t)).ToHashSet()
+                    : [];
                 shown.AddRange(ValueWalker.Fields(ctx.Schema, after.Type, after.Type.Upgrade(PublishedValues(after, key.Locale)))
                     .Where(site => !site.Retired && site.Field.Kind is FieldKind.Asset or FieldKind.Refs && !HasOwnText(site))
                     .SelectMany(ValueWalker.References)
-                    .Where(r => r.TargetType is { } type && HasPictureText(ctx.Schema.FindTypeOrAlias(type)))
+                    .Where(r => !before.Contains(r.Target) && r.TargetType is { } type && HasPictureText(ctx.Schema.FindTypeOrAlias(type)))
                     .Select(r => (after.Entry.Id, key, r)));
             }
         }

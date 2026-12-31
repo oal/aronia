@@ -65,6 +65,36 @@ public sealed class PictureWithoutTextTests : IDisposable
     }
 
     [Fact]
+    public async Task A_validation_judges_a_new_picture_that_goes_along_and_only_what_goes_live_is_asked()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var sha = (string)(await MediaTests.UploadAsync(host, MediaTests.Jpeg(64, 48), "Ridge.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
+        var picture = await Entries.CreateAsync(host, new JsonObject { ["type"] = "image", ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha } } });
+        var article = await Entries.CreateAsync(host, Entries.Article("walk", "Walk", author, parent: root, extra: new JsonObject { ["hero"] = picture }));
+        List<(string?, string?, string?, string)> expected = [(article, "/fields/hero", picture, "en")];
+
+        // Alone, the picture isn't on the site, which is refNotLive's to say.
+        Assert.Empty(Without(await PostAsync(host, $"entries/{article}/validate")));
+        var together = await PostAsync(host, $"entries/{article}/validate", new JsonObject { ["with"] = new JsonArray(picture) });
+        Assert.True((bool)together["valid"]!);
+        Assert.Equal(expected, Without(together));
+        Assert.DoesNotContain(together["warnings"]!.AsArray(), w => (string?)w!["code"] == "refNotLive");
+
+        // One that isn't there is a problem of its own, and a version can't be named.
+        var gone = Guid.NewGuid().ToString();
+        var missing = await PostAsync(host, $"entries/{article}/validate", new JsonObject { ["with"] = new JsonArray(gone) });
+        Assert.Equal((false, gone), ((bool)missing["valid"]!, (string?)missing["problems"]![0]!["entry"]));
+        (await host.Authoring.PostJson($"entries/{article}/validate", new JsonObject { ["with"] = new JsonArray($"{picture}@{Guid.NewGuid()}") })).Expect(HttpStatusCode.BadRequest);
+
+        // Live with the picture, an edit of the English text alone says nothing of it.
+        await PostAsync(host, $"entries/{article}/publish", new JsonObject { ["with"] = new JsonArray(picture) });
+        (await host.Authoring.PatchJson($"entries/{article}?locale=en", new JsonObject { ["set"] = new JsonObject { ["heading"] = "A longer walk" } })).Expect(HttpStatusCode.OK);
+        Assert.Empty(Without(await PostAsync(host, $"entries/{article}/publish?dryRun=true")));
+        Assert.Empty(Without(await PostAsync(host, $"entries/{article}/validate")));
+    }
+
+    [Fact]
     public async Task A_changeset_says_it_when_it_is_validated_and_in_the_dry_runs()
     {
         await using var host = await StartAsync();

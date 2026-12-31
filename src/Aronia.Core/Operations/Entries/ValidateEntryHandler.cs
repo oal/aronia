@@ -14,17 +14,24 @@ internal sealed class ValidateEntryHandler : IOperationHandler<ValidateEntry, En
     public async ValueTask<EntryValidation> Handle(ValidateEntry op, OperationContext ctx, CancellationToken ct)
     {
         EntryLoader.RefuseVersion(op.Entry);
-        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct).ConfigureAwait(false);
-        List<PartState> parts = [.. loaded.AllParts.Where(p => p.HasPending)];
-        if (parts.Count == 0)
+        var found = new List<ChangesetProblem>();
+        List<LoadedEntry> entries = [await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct).ConfigureAwait(false)];
+        List<Guid> with = [.. (op.With ?? []).Select(e => e.Id).Where(id => id != op.Entry.Id).Distinct()];
+        if (with.Count > 0)
+        {
+            var others = await EntryLoader.LoadSharedAsync(ctx, with, ct, lockEntries: false).ConfigureAwait(false);
+            entries.AddRange(with.Where(others.ContainsKey).Select(id => others[id]));
+            found.AddRange(with.Where(id => !others.ContainsKey(id)).Select(id => new ChangesetProblem(id, EntryLoader.NoEntry(id).Problem)));
+        }
+        List<EntryPlan> plans = [.. entries.Select(e => new EntryPlan(e) { Publish = [.. e.AllParts.Where(p => p.HasPending)] }).Where(p => p.Publish.Count > 0)];
+        if (plans.Count == 0 && found.Count == 0)
         {
             return new EntryValidation(true, null);
         }
 
-        var found = new List<ChangesetProblem>();
         try
         {
-            var outcomes = Publisher.Prepare(ctx, [new EntryPlan(loaded) { Publish = parts }], null);
+            var outcomes = Publisher.Prepare(ctx, plans, null);
             var baseline = new FutureState(ctx);
             var state = baseline.Clone();
             await Publisher.ValidateAsync(ctx, state, outcomes, null, ct, found).ConfigureAwait(false);

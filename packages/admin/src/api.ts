@@ -347,12 +347,16 @@ function explainBroken(reason: string | null | undefined, facts: { readonly [key
   const { t, lang } = i18n;
   const title = t("reason.breaksScheduled");
   const broken = brokenRequest(reason, facts);
-  if (broken === null) return { title, message: t("reason.breaksScheduled.unseen"), hint: t("reason.breaksScheduled.unseen.hint") };
+  // Nothing is wrong in it: it only goes live after an end time its approval didn't know of. Its one error is the core's sentence.
+  const cause = facts?.["cause"] as { reason?: unknown } | null | undefined;
+  const stale = cause?.reason === "approvalStale";
+  const why = stale ? ` ${t("reason.breaksScheduled.stale")}` : "";
+  if (broken === null) return { title, message: t("reason.breaksScheduled.unseen") + why, hint: t("reason.breaksScheduled.unseen.hint") };
   const request = broken.title ?? t("end.refused.someRequest");
   return {
     title,
-    message: broken.publishAt === null ? t("reason.breaksScheduled.text", { request }) : t("reason.breaksScheduled.at", { request, when: formatHere(broken.publishAt, lang) }),
-    hint: t("reason.breaksScheduled.hint"),
+    message: (broken.publishAt === null ? t("reason.breaksScheduled.text", { request }) : t("reason.breaksScheduled.at", { request, when: formatHere(broken.publishAt, lang) })) + why,
+    hint: t(stale ? "reason.breaksScheduled.stale.hint" : "reason.breaksScheduled.hint"),
   };
 }
 
@@ -380,6 +384,10 @@ export function errorText(
 ): string {
   if (error.pointer !== undefined && isAboutScheduled(error.pointer)) return i18n.t("reason.breaksScheduled.error");
   if (error.code === "fieldConflict") return i18n.t("problem.field.both");
+  if (error.code === "routeTaken") {
+    const path = /^'(.+)' is /.exec(error.message)?.[1];
+    if (path !== undefined) return i18n.t("reason.routeTaken.error", { path });
+  }
   if (error.code === "addressReserved") return i18n.t("reason.addressReserved.error");
   if (error.reason === "draftLeased") return i18n.t("refused.leased");
   if (error.code === "badUpload") return i18n.t("reason.badUpload.text");

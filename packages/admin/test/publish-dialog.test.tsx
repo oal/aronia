@@ -1170,6 +1170,28 @@ describe("links and answers", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  // The dry run of someone who may not publish is refused before the core looks at the writing, and says nothing of the pictures.
+  it("reminds somebody who may not publish of a new picture, which goes along", async () => {
+    const denied = problem(403, "forbidden", "missingPermission", "You may not publish this.", "Ask for the right.");
+    const warning = (code: string): Json => ({ code, path: "/fields/hero", message: "The core's words.", entry: HERE, target: PICTURE, locales: ["en"], count: null, entries: null });
+    const fake = host({
+      access: { operations: [...operations, "entries.validate"] },
+      rows: [...rows, { id: PICTURE, type: "image", title: "ridge.jpg", status: "unpublished", by: ola, minutes: 2, site: null }],
+      first: (call) => {
+        if (/^\/entries\/[^/]+\/publish$/.test(pathOf(call))) return denied;
+        if (!/^\/entries\/[^/]+\/validate$/.test(pathOf(call))) return undefined;
+        const along = ((call.body as { with?: string[] } | null)?.with ?? []).includes(PICTURE);
+        const warnings = !pathOf(call).includes(HERE) ? [] : [warning(along ? "pictureWithoutText" : "refNotLive")];
+        return { status: 200, body: { valid: true, problem: null, problems: [], problemCount: 0, warnings } };
+      },
+    });
+    const dialog = await open(fake);
+    const note = await within(dialog).findByTestId("without-text");
+    await waitFor(() => expect(note.textContent).toContain("ridge.jpg in Planning a spring garden"));
+    expect(row(dialog, PICTURE)).toBeTruthy();
+    expect((await button(dialog, "Ask for approval")).hasAttribute("disabled")).toBe(false);
+  });
+
   it("a refusal about none of the entries stands above them", async () => {
     const fake = host({ first: (call) => (isDry(call) && pathOf(call) === `/entries/${HERE}/publish` ? problem(422, "validation", "breaksScheduled", "The changeset 'Launch' (0195f3b0-0000-7000-8000-0000000000c9), scheduled for 2026-12-08 08:00 UTC, would fail.", "Unschedule it first.", { changeset: { id: "0195f3b0-0000-7000-8000-0000000000c9", title: "Launch", publishAt: "2026-12-08T08:00:00Z" }, cause: { code: "validation", reason: "requiredMissing" }, errors: [{ pointer: "/scheduled/0195f3b0-0000-7000-8000-0000000000c9", code: "requiredMissing", message: "'heading' is required to publish" }, { pointer: "/fields/heading", code: "requiredMissing", message: "'heading' is required to publish.", entry: MINE }] }) : undefined) });
     const dialog = await open(fake);

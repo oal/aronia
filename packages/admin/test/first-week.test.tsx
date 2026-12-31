@@ -315,11 +315,17 @@ describe("a picture's description is saved as the form's own text is", () => {
     await waitFor(() => expect(bar()).toBe("saved"));
   });
 
-  it("isn't an edit in a language it has no description in", async () => {
-    const live = (locale: string, texts: { [locale: string]: string }) => {
+  describe("in a language it has no description in", () => {
+    /** The page and its picture are live, but for the picture's shared drafts. */
+    const live = (locale: string, texts: { [locale: string]: string }, drafts: Json[] = []) => {
       const { fake } = host(texts, (call, state) => {
         const path = pathOf(call);
         const at = new URL(call.path, "https://cms.example.com").searchParams.get("locale") ?? "en";
+        if (path === `${BASE}/access`) {
+          const mine = bodyOf(editorHost(), call.path);
+          return { status: 200, body: { ...mine, operations: [...(mine["operations"] as string[]), "drafts.list"] } };
+        }
+        if (path === `${BASE}/entries/${image}/drafts`) return { status: 200, body: { entry: image, items: drafts, changes: [] } };
         if (call.method !== "GET" || (path !== `${BASE}/entries/${image}` && path !== `${BASE}/entries/${ids.gardenTalk}`)) return undefined;
         if (path === `${BASE}/entries/${image}`) return { status: 200, body: { id: image, type: "image", locale: at, sys: { site: null, version: null, revision: state.revision, status: texts[at] === undefined ? "unpublished" : "published", title: "Apple trees", url: null, locales: Object.keys(texts), createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-02T08:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] }, fields: { alt: texts[at] ?? null } } };
         const body = bodyOf(editorHost(), call.path);
@@ -327,11 +333,26 @@ describe("a picture's description is saved as the form's own text is", () => {
       });
       renderAt(`/admin/entries/${ids.gardenTalk}?locale=${locale}&mode=edit`, fake);
     };
-    live("nb", { en: "Apple trees" });
-    const text = await box();
-    expect(screen.queryByTestId("editor-publish")).toBeNull();
-    fireEvent.change(text, { target: { value: "Epletrær" } });
-    expect(await screen.findByTestId("editor-publish")).toBeTruthy();
+    const draft = (over: Obj): Json => ({ changeset: null, locale: null, revision: 2, changedFields: ["blob"], conflicts: 0, updatedBy: people.ola, updatedAt: "2026-11-02T08:00:00Z", ...over });
+
+    it("isn't an edit when all of it is on the site", async () => {
+      live("nb", { en: "Apple trees" }, [draft({ changedFields: [] }), draft({ changeset: { id: "c", title: "Spring", kind: "named", state: "open", owner: people.ola } })]);
+      const text = await box();
+      await screen.findByTestId("editor-nothing");
+      await new Promise((r) => setTimeout(r, 100));
+      expect(screen.queryByTestId("editor-publish")).toBeNull();
+      fireEvent.change(text, { target: { value: "Epletrær" } });
+      expect(await screen.findByTestId("editor-publish")).toBeTruthy();
+    });
+
+    it.each([
+      ["was never published", [draft({}), draft({ locale: "en", changedFields: ["alt"] })]],
+      ["has another focal point since", [draft({ changedFields: ["focalPoint"] })]],
+    ])("is an edit when it %s", async (_, drafts) => {
+      live("nb", { en: "Apple trees" }, drafts);
+      await box();
+      expect(await screen.findByTestId("editor-publish")).toBeTruthy();
+    });
   });
 
   it.each([true, false])("goes out with the page that uses the picture, unless the edit is someone else's (own: %s)", async (own) => {

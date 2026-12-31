@@ -3,7 +3,7 @@
 // (a conflict's two sides, a field without an editor). Each is a `FieldEditorProps` component the registry names; none
 // decides a content rule: a value that isn't a value yet (half a number, unparsed JSON, a slug with a character it can't
 // hold) waits in the input, said so, and is sent once it is one.
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import type { BlockNode, RichText as RichTextValue } from "@aronia-cms/richtext";
 import { ComponentBox, FieldValue, JsonView, ReferenceAddresses, useReferenceAddresses, type Titles } from "../components/FieldDiff.js";
@@ -236,8 +236,34 @@ export function BooleanEditor(p: FieldEditorProps) {
   );
 }
 
+/**
+ * What a date input shows and does. A year is typed digit by digit, and 2 is a year to the browser: one before 1000 waits here,
+ * unsaved, until the field is left.
+ */
+function useTypedYear(p: FieldEditorProps, value: string, read: (text: string) => string | null) {
+  const [typed, setTyped] = useState<string | null>(null);
+  useUnfinished(typed !== null);
+  return {
+    value: typed ?? value,
+    onChange: (e: ChangeEvent<HTMLInputElement>) => {
+      const text = e.target.value;
+      const early = /^0\d{3}-/.test(text);
+      setTyped(early ? text : null);
+      if (!early) p.onChange(read(text));
+    },
+    onBlur: () => {
+      if (typed !== null) {
+        p.onChange(read(typed));
+        setTyped(null);
+      }
+      p.onBlur?.();
+    },
+  };
+}
+
 export function DateEditor(p: FieldEditorProps) {
-  return <input {...inputProps(p)} className="input input-date" type="date" value={textOf(p.value)} onChange={(e) => p.onChange(e.target.value.length > 0 ? e.target.value : null)} />;
+  const typed = useTypedYear(p, textOf(p.value), (text) => (text.length > 0 ? text : null));
+  return <input {...inputProps(p)} {...typed} className="input input-date" type="date" />;
 }
 
 /** A time of day, stored as HH:mm:ss. */
@@ -284,6 +310,7 @@ export function InstantEditor(p: FieldEditorProps) {
   const { t } = useI18n();
   const zoneId = useId();
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const typed = useTypedYear(p, toLocalInput(p.value), fromLocalInput);
   return (
     <>
       <input
@@ -291,8 +318,7 @@ export function InstantEditor(p: FieldEditorProps) {
         aria-describedby={described(p.describedBy, zoneId)}
         className="input input-date"
         type="datetime-local"
-        value={toLocalInput(p.value)}
-        onChange={(e) => p.onChange(fromLocalInput(e.target.value))}
+        {...typed}
       />
       <p className="field-hint" id={zoneId}>
         {t("editor.instant.zone", { zone })}

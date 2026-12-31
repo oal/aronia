@@ -238,7 +238,10 @@ class Asker {
       // Refused for the right to publish, before the core looked at the writing: that is asked about by itself, or it would only
       // stop the request once the entries have moved into its changeset.
       const isRefused = (entry: string) => (whole || errors.some((e) => e.entry === entry && isRight(e))) && !errors.some((e) => e.entry === entry && !isRight(e));
-      const looked = await fewAtATime(entries.filter(isRefused), (e) => this.#validate(e));
+      const asked = entries.filter(isRefused);
+      const looked = await fewAtATime(asked, (e) => this.#validate(e));
+      // A picture that goes along is judged as the site has it then, which one entry's own validation can't say.
+      const described = asked.length > 0 && entries.length > 1 ? await this.#withoutText(entries) : looked.flatMap((l) => l.withoutText);
       // What is ticked goes along.
       const found = looked.flatMap((l) => l.errors).filter((e) => !isNeed(e) || !entries.includes(e.target!));
       const unseen = looked.flatMap((l) => l.notLive).filter((r) => !entries.includes(r.target) && !refs.some((known) => known.entry === r.entry && known.target === r.target));
@@ -270,7 +273,7 @@ class Asker {
           ];
         }),
       );
-      return { kind: "answered", input, parts, brought: [], withoutText: [...bare, ...looked.flatMap((l) => l.withoutText).filter((r) => !entries.includes(r.target) && !bare.some((known) => known.entry === r.entry && known.target === r.target))], token: null, refused: null, revisions };
+      return { kind: "answered", input, parts, brought: [], withoutText: [...bare, ...described.filter((r) => !bare.some((known) => known.entry === r.entry && known.target === r.target))], token: null, refused: null, revisions };
     } catch (error) {
       return { kind: "failed", error };
     }
@@ -294,6 +297,18 @@ class Asker {
     } catch (error) {
       if (mayPass(error)) throw error;
       return { errors: [], notLive: [], withoutText: [] };
+    }
+  }
+
+  /** The pictures without a description where all of these go live together (entries.validate, `with` the others). */
+  async #withoutText(entries: readonly string[]): Promise<NotLive[]> {
+    if (!mayRun(this.#access, "entries.validate")) return [];
+    try {
+      const { entry, with: others } = inputOf(entries, null);
+      return withoutTextIn((await this.#api.call("entries.validate", { entry, with: others })).warnings).items.filter((r) => entries.includes(r.entry));
+    } catch (error) {
+      if (mayPass(error)) throw error;
+      return [];
     }
   }
 
