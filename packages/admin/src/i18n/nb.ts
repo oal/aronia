@@ -848,6 +848,7 @@ export const nb: Catalog = {
   "editor.ref.choose": "Velg …",
   "editor.ref.change": "Bytt …",
   "editor.ref.pickTitle": "Velg for {label}",
+  "editor.ref.missingLanguages": "Oppføringen ble valgt, men disse språkene kunne ikke legges til: {languages}. Du kan legge til språk senere i språkmenyen.",
   "editor.refs.add": "Legg til …",
   "editor.link.kind": "Hva {label} lenker til",
   "editor.link.none": "Ingenting",
@@ -1305,6 +1306,10 @@ export const nb: Catalog = {
 
   // picker.create
   "picker.create.fields": "Feltene til den nye {type}",
+  "picker.create.languages": "Språk",
+  "picker.create.getsLanguages": "Den får disse språkene: {languages}.",
+  "picker.create.chooseLanguage": "Velg minst ett språk.",
+  "picker.create.missingLanguages": "Kunne ikke legge til {languages}. Oppføringen ble likevel opprettet; du kan legge til språk senere i språkmenyen.",
   // The Content section (M14-A)
   "content.index.pages": "Sider",
   "content.index.newKeyed": "Opprett {type}",
@@ -1778,6 +1783,12 @@ export const nb: Catalog = {
   "publish.now": "Publiser",
   "publish.publishing": "Publiserer …",
   "publish.mustPublishFirst": "Den viser til {entry}, som ikke er publisert. Publiser den først, eller legg den til i samme forespørsel.",
+  "publish.targetLanguage.row": "Trenger {target} på {language}.",
+  "publish.targetLanguage.add": "Legg til {language} i {target}",
+  "publish.targetLanguage.adding": "Legger til …",
+  "publish.targetLanguage.added": "{language} ble lagt til i {target}.",
+  "publish.targetLanguage.open": "Åpne {target} på {language}",
+  "publish.targetLanguage.noPermission": "Du kan ikke legge til {language} i {target}: tilgangen din dekker det ikke.",
   "publish.approval.title": "Dette må godkjennes før det publiseres",
   "publish.approval.askText": "Be om godkjenning. Når den er godkjent slik den er, kan den publiseres.",
   "publish.approval.waiting": "Den venter på godkjenning.",

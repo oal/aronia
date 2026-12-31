@@ -27,6 +27,8 @@ export interface Picked {
   title: string | null;
   status: string;
   url?: string | null;
+  /** Languages the new entry did not get, when adding one failed; it is still picked. */
+  missingLanguages?: readonly string[] | undefined;
 }
 
 export function EntryPicker({
@@ -42,6 +44,7 @@ export function EntryPicker({
   reference,
   mayCreate = true,
   start = "search",
+  languages,
 }: {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
@@ -61,6 +64,8 @@ export function EntryPicker({
   mayCreate?: boolean;
   /** Where it opens: at the search, or at Create new for a caller with a search of its own (the link picker). */
   start?: "search" | "create";
+  /** For a [RequiresTargetLanguage] reference: every language the opened entry has, the edited one first. */
+  languages?: readonly string[] | undefined;
 }) {
   // Once Create new has made the entry, the dialog closes only through Done, which picks it.
   const [created, setCreated] = useState(false);
@@ -82,6 +87,7 @@ export function EntryPicker({
               reference={reference}
               mayCreate={mayCreate}
               start={start}
+              languages={languages}
               onClose={close}
               onCreated={() => setCreated(true)}
               onPick={(entry) => {
@@ -115,6 +121,7 @@ function PickerBody({
   reference,
   mayCreate,
   start,
+  languages,
   onClose,
   onCreated,
   onPick,
@@ -128,6 +135,7 @@ function PickerBody({
   reference: ReferenceScope | undefined;
   mayCreate: boolean;
   start: "search" | "create";
+  languages: readonly string[] | undefined;
   onClose: () => void;
   onCreated: () => void;
   onPick: (entry: Picked) => void;
@@ -135,7 +143,9 @@ function PickerBody({
   const { t } = useI18n();
   const access = useAccessIn(changeset);
   const { sites, ready } = useSite();
-  const [step, setStep] = useState<{ kind: "search" } | { kind: "create" } | { kind: "form"; entry: Entry; type: TypeDef; changeset: string | null }>({ kind: start });
+  const [step, setStep] = useState<
+    { kind: "search" } | { kind: "create" } | { kind: "form"; entry: Entry; type: TypeDef; changeset: string | null; missingLanguages: readonly string[] }
+  >({ kind: start });
   const creatable = mayCreate ? creatableTypes(model, targets, access.data, reference, sites, ready) : [];
   const heading = (
     <Heading slot="title" className="dialog-title">
@@ -149,10 +159,11 @@ function PickerBody({
         <CreateStep
           types={creatable}
           reference={reference}
+          languages={languages}
           onBack={() => (start === "create" ? onClose() : setStep({ kind: "search" }))}
-          onCreated={(entry, type, changeset) => {
+          onCreated={(entry, type, changeset, missingLanguages) => {
             onCreated();
-            setStep({ kind: "form", entry, type, changeset });
+            setStep({ kind: "form", entry, type, changeset, missingLanguages });
           }}
         />
       </>
@@ -162,7 +173,7 @@ function PickerBody({
     return (
       <>
         {heading}
-        <CreatedForm entry={step.entry} type={step.type} changeset={step.changeset} onDone={onPick} />
+        <CreatedForm entry={step.entry} type={step.type} changeset={step.changeset} missingLanguages={step.missingLanguages} onDone={onPick} />
       </>
     );
   }

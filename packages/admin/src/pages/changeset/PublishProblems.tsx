@@ -3,12 +3,12 @@
 // the form, in its locale and layer), and for a required reference that isn't live, the entry that must publish first.
 // The errors are the core's; nothing here decides what is allowed.
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { isAroniaError, type ProblemError, type ProblemFix } from "@aronia-cms/client";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
-import { aboutFields, brokenRequest, cyclePages, describeProblem, errorHint, errorsToShow, errorText } from "../../api.js";
-import { useApp } from "../../app.js";
+import { aboutFields, brokenRequest, cyclePages, describeAdding, describeProblem, errorHint, errorsToShow, errorText } from "../../api.js";
+import { mayRun, useAccess, useApp } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { Button, Notice } from "../../components/ui.js";
@@ -18,6 +18,7 @@ import { useI18n } from "../../i18n/i18n.js";
 import { sameReaders, widerReaders, WiderReadersText, type WiderReaders } from "./EditsGo.js";
 import { humanizeKey } from "../../model/diff.js";
 import { fieldLabel, readForm, type FormModel } from "../../model/form.js";
+import { rightsFor, writes } from "../../model/rights.js";
 import { mayPass } from "../../editor/publish/sharedMove.js";
 import type { FieldName } from "../../model/problems.js";
 
@@ -174,6 +175,7 @@ export function ProblemList({ errors, changeset, entry, inRow = false }: { error
         const known = about ? titles.get(about) : undefined;
         const field = fieldOf(model, known?.type, e.pointer, t);
         const target = e.target ? titles.get(e.target) : undefined;
+        const targetTitle = target?.title ?? untitled;
         return (
           <li key={i} className="problem-entry" data-code={e.code}>
             <div className="problem-summary">
@@ -187,25 +189,96 @@ export function ProblemList({ errors, changeset, entry, inRow = false }: { error
                   {inRow && field ? field.label : `${known?.title ?? untitled}${field ? ` · ${field.label}` : ""}`}
                 </Link>
               ) : null}
-              {e.locale ? <span className="chip">{i18n.languageName(e.locale)}</span> : null}
+              {e.locale && e.code !== "targetLanguageMissing" ? <span className="chip">{i18n.languageName(e.locale)}</span> : null}
               {e.code === "requiredRefNotLive" && e.target ? (
                 <span>
                   {i18n.rich("publish.mustPublishFirst", {
                     entry: (
                       <Link to="/entries/$id" params={{ id: e.target }} search={changeset ? { changeset } : {}} className="text-link">
-                        {target?.title ?? untitled}
+                        {targetTitle}
                       </Link>
                     ),
                   })}
                 </span>
+              ) : e.code === "targetLanguageMissing" && e.target && e.locale ? (
+                <span>{t("publish.targetLanguage.row", { target: targetTitle, language: i18n.languageName(e.locale) })}</span>
               ) : (
                 <span>{errorText(e, i18n, field?.own ?? null)}</span>
               )}
             </div>
+            {e.code === "targetLanguageMissing" && e.target && e.locale ? (
+              <TargetLanguageFix target={e.target} locale={e.locale} changeset={changeset} targetTitle={targetTitle} />
+            ) : null}
             {errorHint(e) ? <p className="notice-hint">{errorHint(e)}</p> : null}
           </li>
         );
       })}
     </ul>
+  );
+}
+
+/**
+ * The button that adds a missing language to a referenced entry, from the publish refusal: it reads the target entry's
+ * rights for that language from the core (`sys.rights`), adds the language in the same layer (entries.addLocale, empty,
+ * so a matched list keeps its items with empty texts) and then offers to open the entry there. Someone whose rights
+ * don't cover that language gets the reason and no button.
+ */
+function TargetLanguageFix({ target, locale, changeset, targetTitle }: { target: string; locale: string; changeset: string | null; targetTitle: string }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const { api } = useApp();
+  const access = useAccess().data;
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [added, setAdded] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const read = useQuery({
+    queryKey: ["target-language", target, locale, changeset],
+    queryFn: () => api.call("entries.get", { entry: target, locale, ...(changeset ? { changeset } : {}) }),
+    retry: false,
+    staleTime: 60_000,
+  });
+  const language = i18n.languageName(locale);
+  const open = () =>
+    void navigate({ to: "/entries/$id", params: { id: target }, search: { locale, ...(changeset ? { changeset } : {}) } });
+  if (added) {
+    return (
+      <Notice tone="success" testId={`language-added-${locale}`}>
+        <p>{t("publish.targetLanguage.added", { language, target: targetTitle })}</p>
+        <Button size="sm" onPress={open} data-testid={`open-language-${locale}`}>
+          {t("publish.targetLanguage.open", { language, target: targetTitle })}
+        </Button>
+      </Notice>
+    );
+  }
+  if (read.isError) return <ProblemNotice error={read.error} />;
+  if (!read.data) return null;
+  const mayAdd = mayRun(access, "entries.addLocale") && writes(rightsFor(access, read.data.sys.site, read.data.type, read.data.sys.rights));
+  if (!mayAdd) {
+    return (
+      <p className="field-hint" data-testid={`add-language-no-permission-${locale}`}>
+        {t("publish.targetLanguage.noPermission", { language, target: targetTitle })}
+      </p>
+    );
+  }
+  const add = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.call("entries.addLocale", { entry: target, locale, ...(changeset ? { changeset } : { target: "shared" }) });
+      setAdded(true);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="target-language-fix" data-testid={`target-language-fix-${locale}`}>
+      <Button size="sm" onPress={() => void add()} isDisabled={busy} data-testid={`add-language-${locale}`}>
+        {busy ? t("publish.targetLanguage.adding") : t("publish.targetLanguage.add", { language, target: targetTitle })}
+      </Button>
+      {error ? <ProblemNotice problem={describeAdding(error, i18n)} /> : null}
+    </div>
   );
 }

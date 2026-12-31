@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { AroniaError } from "@aronia-cms/client";
+import type { Call } from "../../../testing/fakeHost.js";
 import { changesetHost, changesets, ids } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { PublishProblems } from "./PublishProblems.js";
@@ -73,7 +74,18 @@ const incomplete = new AroniaError({
   errors: [{ pointer: "/fields/inputs/0/fields/label", code: "requiredMissing", message: "Label is required to publish in 'nb'.", entry: ids.gardenTalk, locale: "nb" }],
 });
 
-const errors = { loop, invalid, route: routeTaken, reserved, incomplete };
+const targetLanguage = new AroniaError({
+  title: "The entry can't be published",
+  status: 422,
+  code: "validation",
+  reason: "targetLanguageMissing",
+  detail: `'/fields/form' of '${ids.gardenTalk}' points to '${ids.springHours}', which has no 'nb' variant.`,
+  hint: "Add the language to the referenced entry with entries.addLocale. The variant doesn't have to be published.",
+  fix: { operation: "entries.addLocale", input: { entry: ids.springHours, locale: "nb" } },
+  errors: [{ pointer: "/fields/form", code: "targetLanguageMissing", message: `'/fields/form' points to '${ids.springHours}', which has no 'nb' variant`, entry: ids.gardenTalk, locale: "nb", target: ids.springHours }],
+});
+
+const errors = { loop, invalid, route: routeTaken, reserved, incomplete, targetLanguage };
 
 function Problems({ which }: { which: keyof typeof errors }) {
   return (
@@ -111,3 +123,34 @@ export const ReservedAddress: Story = { args: { which: "reserved" } };
 
 /** An incomplete language stops a matched list's request: the core's fix offers to take that language out. */
 export const IncompleteLanguage: Story = { args: { which: "incomplete" } };
+
+/** A page needs a form in a language it lacks: the refusal names the form and offers to add the language to it. */
+export const TargetLanguageMissing: Story = {
+  args: { which: "targetLanguage" },
+  parameters: {
+    fakeHost: (call: Call) => {
+      const path = new URL(call.path, "https://cms.example.com").pathname;
+      if (path === `/api/authoring/v1/entries/${ids.gardenTalk}`) {
+        return {
+          status: 200,
+          body: {
+            id: ids.gardenTalk, type: "eventPage", locale: "en",
+            sys: { site: "main", version: null, revision: 2, status: "changed", title: "Garden talk in April", url: "/garden-talk-in-april", locales: ["en", "nb"], createdAt: "2026-11-29T09:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] },
+            fields: {},
+          },
+        };
+      }
+      if (path === `/api/authoring/v1/entries/${ids.springHours}`) {
+        return {
+          status: 200,
+          body: {
+            id: ids.springHours, type: "form", locale: "en",
+            sys: { site: "main", version: null, revision: 2, status: "unpublished", title: "Contact form", url: null, locales: ["en"], createdAt: "2026-11-29T09:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] },
+            fields: {},
+          },
+        };
+      }
+      return changesetHost(changesets.newsletter)(call);
+    },
+  },
+};

@@ -860,6 +860,7 @@ export const en = {
   "editor.ref.choose": "Choose…",
   "editor.ref.change": "Change…",
   "editor.ref.pickTitle": "Choose for {label}",
+  "editor.ref.missingLanguages": "The entry was chosen, but these languages couldn't be added: {languages}. You can add languages later in its language menu.",
   "editor.refs.add": "Add…",
   "editor.link.kind": "What {label} links to",
   "editor.link.none": "Nothing",
@@ -1317,6 +1318,10 @@ export const en = {
 
   // picker.create
   "picker.create.fields": "The new {type}'s fields",
+  "picker.create.languages": "Languages",
+  "picker.create.getsLanguages": "It gets these languages: {languages}.",
+  "picker.create.chooseLanguage": "Choose at least one language.",
+  "picker.create.missingLanguages": "Couldn't add {languages}. The entry was still created; you can add languages later in its language menu.",
   // The Content section (M14-A)
   "content.index.pages": "Pages",
   "content.index.newKeyed": "New {type}",
@@ -1791,6 +1796,12 @@ export const en = {
   "publish.now": "Publish",
   "publish.publishing": "Publishing…",
   "publish.mustPublishFirst": "It refers to {entry}, which isn't published. Publish that first, or add it to the same request.",
+  "publish.targetLanguage.row": "Needs {target} in {language}.",
+  "publish.targetLanguage.add": "Add {language} to {target}",
+  "publish.targetLanguage.adding": "Adding…",
+  "publish.targetLanguage.added": "{language} was added to {target}.",
+  "publish.targetLanguage.open": "Open {target} in {language}",
+  "publish.targetLanguage.noPermission": "You can't add {language} to {target}: your access doesn't cover it.",
   "publish.approval.title": "Publishing this needs approval",
   "publish.approval.askText": "Ask for approval. Once it is approved as it is, it can be published.",
   "publish.approval.waiting": "It is waiting for approval.",
