@@ -1,10 +1,12 @@
 ---
-// A date as a reader writes it: 12 December 2026. Change "en-GB" with the blog's language.
+// A date as a reader writes it: 12 December 2026.
 interface Props {
   value: string | null; // a draft may not have one yet
+  locale: string;
 }
 
-const { value } = Astro.props;
-const text = value && new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const { value, locale } = Astro.props;
+// In English the day comes first here; for 1 February to be February 1, use en-US.
+const text = value && new Date(value).toLocaleDateString(locale === "en" ? "en-GB" : locale, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 ---
 {value && <time datetime={value}>{text}</time>}

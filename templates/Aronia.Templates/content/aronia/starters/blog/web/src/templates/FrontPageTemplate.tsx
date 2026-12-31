@@ -7,8 +7,10 @@ import { TagCloud } from "../components/TagCloud";
 /** The front page. `editable(…)` is what a click in the admin's preview pane opens. */
 export function FrontPageTemplate({ entry }: TemplateProps<Schema, "frontPage">) {
   const { name, heading, intro } = entry.fields;
-  const { tags } = useLoaderData({ from: "/$" }).beside;
+  const data = useLoaderData({ from: "/$" });
   const editable = useEditable();
+  if (data.kind !== "page") return null;
+  const { tags } = data.beside;
   return (
     <>
       <header className="wrap intro">

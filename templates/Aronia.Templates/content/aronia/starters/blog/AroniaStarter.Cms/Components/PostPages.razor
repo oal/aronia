@@ -3,19 +3,23 @@
 @inherits SiteComponent
 @inject NavigationManager Navigation
 
+@{
+    var words = Words.Of(Request.Locale);
+}
+
 @if (_page.Items.Count == 0)
 {
-    <p class="wrap muted empty">Nothing here yet.</p>
+    <p class="wrap muted empty">@words.NothingHere</p>
 }
 else
 {
     <PostList Posts="_page.Items" Lead="IsLead" />
     @if (_pages > 1)
     {
-        <nav class="wrap pager" aria-label="Pages">
+        <nav class="wrap pager" aria-label="@words.Pages">
             @if (_pageNumber > 1)
             {
-                <a class="prev" rel="prev" href="@Href(_pageNumber - 1)">Previous</a>
+                <a class="prev" rel="prev" href="@Href(_pageNumber - 1)">@words.Previous</a>
             }
             <ol>
                 @foreach (var link in Paging.PageLinks(_pageNumber, _pages))
@@ -38,7 +42,7 @@ else
             </ol>
             @if (_pageNumber < _pages)
             {
-                <a class="next" rel="next" href="@Href(_pageNumber + 1)">Next</a>
+                <a class="next" rel="next" href="@Href(_pageNumber + 1)">@words.Next</a>
             }
         </nav>
     }
@@ -68,7 +72,7 @@ else
     public static string? Title(SiteRequest request, string title)
     {
         var page = PageOf(request);
-        return page is > 1 ? $"{title}, page {page.Value}" : null;
+        return page is > 1 ? Words.Of(request.Locale).PageTitle(title, page.Value) : null;
     }
 
     private static int? PageOf(SiteRequest request) => Paging.PageNumber(PageValue(request));

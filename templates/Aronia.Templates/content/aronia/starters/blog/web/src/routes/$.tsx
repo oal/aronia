@@ -1,8 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { PageTemplate, AroniaPreview, AroniaStatistics, pageHead, seoHead } from "@aronia-cms/tanstack-start";
 import type { Schema } from "../aronia.gen";
+import { SearchPage } from "../components/SearchPage";
 import { resolvePage } from "../server/page";
 import { templates } from "../templates";
+import { wordsOf } from "../words";
 
 /**
  * Every address that is an entry's (docs/spec/07-frontend.md#routing-one-catch-all-route): resolve the path through the Query
@@ -11,17 +13,23 @@ import { templates } from "../templates";
 export const Route = createFileRoute("/$")({
   // ?page= is a list's page number. Being in loaderDeps is what makes a new one load a new page. It is checked on the
   // server, where a list is known from another page (a page that isn't a list ignores it).
-  validateSearch: ({ page }: Record<string, unknown>): { page?: string } => (typeof page === "string" ? { page } : {}),
-  loaderDeps: ({ search }) => ({ page: search.page }),
-  loader: ({ location, deps }) => resolvePage({ data: { path: location.pathname, page: deps.page } }),
+  validateSearch: ({ page, q }: Record<string, unknown>): { page?: string; q?: string } => ({
+    ...(typeof page === "string" ? { page } : {}),
+    ...(typeof q === "string" ? { q } : {}),
+  }),
+  loaderDeps: ({ search }) => ({ page: search.page, q: search.q?.trim() }),
+  loader: ({ location, deps }) => resolvePage({ data: { path: location.pathname, page: deps.page, q: deps.q } }),
   head: ({ loaderData }) => {
     if (!loaderData) return {};
+    if (loaderData.kind === "search") {
+      return { meta: [{ title: wordsOf(loaderData.locale).search }, { name: "robots", content: "noindex" }] };
+    }
     const { page, site, preview, beside } = loaderData;
     const siteName = page.entry.type === "frontPage" ? page.entry.fields.name : null; // search engines read it on the front page
     // An older page of a list (components/PostPages.tsx) is no copy of the first: its canonical URL and title name its page.
     const current = beside.posts.page;
     const own = pageHead<Schema>(templates, page);
-    const title = current > 1 && own.title ? `${own.title}, page ${current}` : undefined;
+    const title = current > 1 && own.title ? wordsOf(page.route.locale).pageTitle(own.title, current) : undefined;
     const canonical = current > 1 ? `?page=${current}` : own.canonical;
     return seoHead(page, {
       ...own,
@@ -36,7 +44,16 @@ export const Route = createFileRoute("/$")({
 });
 
 function CatchAll() {
-  const { page, preview } = Route.useLoaderData();
+  const { q = "" } = Route.useLoaderDeps();
+  const data = Route.useLoaderData();
+  if (data.kind === "search") {
+    return (
+      <AroniaPreview session={data.preview}>
+        <SearchPage q={q} posts={data.posts} more={data.more} tags={data.tags} preview={data.preview} locale={data.locale} />
+      </AroniaPreview>
+    );
+  }
+  const { page, preview } = data;
   return (
     <AroniaPreview session={preview}>
       <AroniaStatistics page={page} preview={preview} />
