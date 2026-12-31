@@ -1123,12 +1123,25 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   await b.context.close();
   ok("two browsers changing one field: the second showed both values, and Keep mine wrote it");
 
-  // 7. A conflict with Kari's change (the screenshot): she rewrites the summary; Ola, not having seen it, does too.
-  await asKari("PATCH", `entries/${article}`, { locale: "en", set: { summary: "Kari's summary: prune apples and pears from November to March." } });
+  // 7. A conflict with Kari's change (the screenshot): Ola types while her save waits at the network, and Kari rewrites the summary.
+  let releaseSummary = () => {};
+  const summaryHeld = new Promise((resolve) => (releaseSummary = resolve));
+  let holdingSummary = true;
+  await a.page.route(`**/api/authoring/v1/entries/${article}*`, async (route) => {
+    if (holdingSummary && route.request().method() === "PATCH") {
+      holdingSummary = false;
+      await summaryHeld;
+    }
+    await route.continue();
+  });
   await a.page.locator('[data-path="summary"] textarea').fill("Ola's summary: prune while the trees rest.");
   await a.page.locator('[data-path="heading"] input').focus();
+  await a.page.waitForFunction(() => document.querySelector('[data-testid="save-state"]')?.getAttribute("data-state") === "saving", null, { timeout: 5_000 });
+  await asKari("PATCH", `entries/${article}`, { locale: "en", set: { summary: "Kari's summary: prune apples and pears from November to March." } });
+  releaseSummary();
   const conflictSummary = a.page.locator('[data-path="summary"] [data-testid="field-conflict"]');
   await conflictSummary.waitFor({ timeout: 15_000 });
+  await a.page.unroute(`**/api/authoring/v1/entries/${article}*`);
   await a.page.locator('[data-path="summary"]').scrollIntoViewIfNeeded();
   await check(a.page, a.errors, "conflict (en, light, desktop)");
   await shoot(a.page, "conflict-en-light-desktop", a.page.locator('[data-path="summary"]'));
