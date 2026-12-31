@@ -1522,6 +1522,7 @@ internal static class SyncApplier
                 PlanApplyResult applied;
                 ctx.DepthCheckedByPublish = true;
                 ctx.MovesUnderCreatedParents = true;
+                ctx.KeepsDeletedReferences = true;
                 try
                 {
                     applied = await PlanExecutor.ApplyAsync(ctx, plan, ChangesetKinds.Sync, ct).ConfigureAwait(false);
@@ -1530,6 +1531,7 @@ internal static class SyncApplier
                 {
                     ctx.DepthCheckedByPublish = false;
                     ctx.MovesUnderCreatedParents = false;
+                    ctx.KeepsDeletedReferences = false;
                 }
                 appliedSteps = applied.Steps;
                 changeset = applied.Changeset ?? changeset;
