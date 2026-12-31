@@ -465,37 +465,37 @@ problems show on their fields as they come back.
 
 ### Publishing
 
-- **From the shared draft**, Publish… opens a dialog about the entry it came from, ticked. The person's other unpublished edits and then
-  others', with their names, are listed under it, unticked: the site's own edits and those of entries that belong to no site, not an entry
-  whose shared draft moved into a changeset. One dry run of `entries.publish` for everything ticked says what each
-  would publish or its problems, each linked to its field.
-- **A ticked entry with a problem stops the publish** until it is unticked. The
-  other rows say nothing meanwhile, since a refused dry run doesn't tell.
-- **A matched list publishes ready languages**: ready ones ticked, the others named with the core's reason. Another tab showing a changed language reads and reloads once no edit is open or unsaved.
+- **From the shared draft**, Publish… opens a dialog about the open entry, which is ticked. The person's other unpublished edits, then
+  others' with their names, are listed under it, unticked: the site's own and those without a site, but none whose shared draft moved into a changeset. One dry run of `entries.publish` for everything ticked says what each would publish, or its problems, linked.
+- **A ticked entry with a problem stops the publish** until it is unticked.
+- **The person chooses the languages.** Only the open one is ticked. Each says who edited it, or why it can't go. A lease only warns.
+  Shared fields go with any language, and alone when only they changed.
+- **A matched list's languages enter a changeset together.** The dialog names them, with what is missing in any that isn't ready. A save in any of them since the check stops the move.
+- **Another tab showing a changed language** reads it again, and reloads its page once nothing is open or unsaved.
 - **What is ticked goes live together or not at all** ([06](06-api.md#publishing-entries-together)).
-- **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says it solves this, else the row says why not.
-- **A picture or file a ticked entry needs, and that isn't live, is ticked with it** and stands under it; it follows when unticked,
-  as does a published picture described anew in the open form, with no edits of its own.
-  Any other entry it refers to is named, to tick, or with what to do.
+- **An entry that needs another one live** names it. **Tick both** is offered when a second dry run says it solves this, else the row says why.
+- **A picture or file a ticked entry needs is ticked with it when not live.** It follows when unticked.
+  So does a published picture described anew there. Any other entry it refers to is named, with what to do.
 - **What will be missing on the site is said above the buttons**: each reference that won't be live. A changeset's review and
   publish dialog and Check for problems do too, and name pictures without a description.
-- **Right before anything goes out**, what is typed is saved, or it stops. If an entry changed since the
-  dry run, nothing goes out and the dialog shows it as it is now.
-- **Schedule…** and **Ask for approval…** are in the same dialog: they move what is ticked into a changeset of its own, named after the entry, then
-  schedule or ask for its review, naming who can approve it. Others' leases and what would stop it (`entries.validate`) are shown first, also to those who may not publish.
-- **A step that fails keeps what was made** and says where it stopped and what is in the changeset; **Try again** goes on; an empty one is abandoned.
-- **Where the policy needs approval** for direct publishes, asking for it is the dialog's main action and the bar's button says so.
-- **Afterwards** a message says what went live, or which changeset it waits in. What went live has a link to its page on the site, as the entry's "…" menu does.
-- **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
+- **Right before anything goes out**, what is typed is saved, or it stops. If something ticked changed since the
+  dry run, it stops and shows it as it is now. A change in a language that stays a draft doesn't stop it.
+- **Schedule…** and **Ask for approval…** move what is ticked, by language, into a changeset named after the entry, then
+  schedule it or ask for its review, naming who can approve it. Others' leases and what would stop it are shown first.
+  Shared fields that can't be read go along, and the dialog says so.
+- **A step that fails keeps what was made**, says where it stopped, and **Try again** goes on. An empty changeset is abandoned.
+- **Where the policy needs approval**, asking for it is the main action, in the dialog and the bar.
+- **Afterwards** a message says what went live, or which changeset it waits in. It names the languages when some stay drafts, and links to the live page.
+- **In a changeset**, [the changeset](#changesets) publishes.
 - **When it is taken off the site** ([03](03-content-model.md#publish-until)) is chosen beside when it goes live, off by default, for the whole entry or
-  chosen languages. Before the first publish both are one scheduled changeset. The words say it is taken off the site, not deleted.
-  - Details say the end time, with **Change…** and **Cancel the end time…**. Where that needs approval, it goes into a changeset as publishing does, and they say so. An approved changeset needs approval again.
-  - A review says it as a change of its own, which can be taken out.
+  chosen languages. Before the first publish, one scheduled changeset has both times.
+  - Details say the end time, with **Change…** and **Cancel the end time…**. Where that needs approval, it goes into a changeset, and they say so. An approved changeset needs approval again.
+  - A review has it as a change of its own, which can be taken out. A list has it in the row.
   - A refusal names what is in the way, with links, and what to do.
   - One that failed at its time is first in Today for those who may end it, and over the bar: why, and that it is tried again.
 - **Unpublish, Delete, Restore and Duplicate** run their dry run first. Any operation that asks for confirmation
   (`confirmationRequired`) shows what its dry run showed and confirms with its token.
-- **A missing target language** has a button per target and language: it adds it in that layer, or in the shared draft when the target is only there, says it has no text yet and offers to open it. Without the right (`sys.rights`), or the language on its site, it says why instead.
+- **A missing target language** has a button per target and language. It adds the language in that layer, or in the shared draft when the target is only there, and offers to open it. Without the right (`sys.rights`), or the language on its site, it says why instead.
 
 ### Visibility (M20)
 

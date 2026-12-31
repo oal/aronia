@@ -24,9 +24,20 @@ internal sealed class ValidateEntryHandler : IOperationHandler<ValidateEntry, En
             found.AddRange(with.Where(id => !others.ContainsKey(id)).Select(id => new ChangesetProblem(id, EntryLoader.NoEntry(id).Problem)));
         }
         var plans = new List<EntryPlan>();
-        foreach (var entry in entries)
+        for (var i = 0; i < entries.Count; i++)
         {
-            var (parts, skipped) = MatchedWrites.SplitForPublish(entry, entry.AllParts.Where(p => p.HasPending), ctx.Now);
+            var entry = entries[i];
+            // The first entry's parts are chosen as its publish chooses them; the others keep all their pending parts.
+            List<PartState> parts;
+            List<PartState> skipped;
+            if (i == 0)
+            {
+                parts = PublishEntryHandler.ChooseParts(op.Locales, op.Invariant, ctx, entry, out skipped);
+            }
+            else
+            {
+                (parts, skipped) = MatchedWrites.SplitForPublish(entry, entry.AllParts.Where(p => p.HasPending), ctx.Now);
+            }
             foreach (var part in skipped)
             {
                 ctx.Warn(MatchedWrites.SkippedLanguageWarning(part));

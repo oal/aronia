@@ -162,13 +162,15 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
       if (refused[entry]) return lost.length === 0 ? refused[entry] : ({ ...refused[entry], body: { ...((refused[entry] as { body: object }).body), warnings: lost } } as Answer);
       const nothing = same.includes(entry);
       const path = address(entry);
+      const asked = (call.body as { locales?: string[] } | null)?.locales ?? [];
+      const locales = asked.length > 0 ? asked : ["en"];
       return {
         status: 200,
         body: {
           entry: entryBody(entry), draft: null, unchanged: nothing, dryRun: isDry(call), undo: null, links: { preview: null, admin: null, live: null },
           changes: nothing ? [] : [{ path: "summary", before: "Old", after: "New" }],
           warnings: nothing ? [{ code: "nothingToPublish", path: null, message: "Nothing to publish.", count: null, entries: null }] : lost,
-          published: nothing ? null : { version: "v2", number: 2, routes: path === undefined ? [] : [{ site: "main", locale: "en", path }], parts: [{ locale: "en", version: "v2", number: 2 }], locales: ["en"] },
+          published: nothing ? null : { version: "v2", number: 2, routes: path === undefined ? [] : [{ site: "main", locale: "en", path }], parts: locales.map((locale) => ({ locale, version: "v2", number: 2 })), locales },
         },
         ...token(call, `publish-${entry}`),
       };
@@ -1342,7 +1344,8 @@ describe("languages missing in several places", () => {
     const m2 = JSON.parse(JSON.stringify(manifest)) as { types: { fields: Json[] }[] };
     m2.types[0]!.fields.push({ key: "items", kind: "components", label: "Items", localized: true, matched: true, components: [] });
     let added = false;
-    const fake = host({ access: withLocale, first: (call) => {
+    const nb = { changeset: null, locale: "nb", revision: 3, changedFields: ["items"], conflicts: 0, updatedBy: ola, updatedAt: "2026-11-29T09:00:00Z" };
+    const fake = host({ access: withLocale, drafts: { [HERE]: [nb] }, first: (call) => {
       const path = pathOf(call);
       if (path === "/schema") return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: m2 as unknown as Json } };
       if (path === `/entries/${HERE}` && call.method === "GET") return { status: 200, body: { id: HERE, type: "article", locale: "en", sys: { site: "main", version: null, revision: 3, status: "changed", title: "Planning a spring garden", url: null, locales: ["en", "nb"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] }, fields: { slug: "a", heading: "Planning a spring garden", summary: "New" } } };
@@ -1355,5 +1358,6 @@ describe("languages missing in several places", () => {
     expect(left.textContent).toBe("It uses an entry that has no text in this language yet.");
     fireEvent.click(await within(dialog).findByRole("button", { name: "Add Norwegian Bokmål to Ingrid Berg" }));
     await waitFor(() => expect(within(dialog).queryByTestId("publish-language-left-out-nb")).toBeNull());
+    expect(within(within(dialog).getByTestId("publish-language-nb")).getByRole<HTMLInputElement>("checkbox").disabled).toBe(false);
   });
 });
