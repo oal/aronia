@@ -163,6 +163,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         var mayStayOut = false;
         MatchedWrites.EnteringPlan? enteringPlan = null;
         var carriedOnlyEntering = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var liveEntered = new HashSet<string>(StringComparer.Ordinal);
         if (target.Changeset is not null && type.HasMatchedList && type.HasVariants && locale is not null
             && !ctx.MatchedCarryDisabled
             && touched.Any(p => !p.IsInvariant && p.Locale == locale)
@@ -336,6 +337,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                         foreach (var language in liveStep.Entering)
                         {
                             enteredFromPublished.Add(language);
+                            liveEntered.Add(language);
                         }
                         loaded = liveStep.Loaded;
                         // The carry plan must read the entry after the live languages entered.
@@ -364,7 +366,6 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             };
             carryPlan = carryContext.Plan(locale, writerBefore, outcome.Snapshot, touchedFieldKeys);
         }
-
         if (enteringPlan is not null && enteredFromPublished.Count > 0)
         {
             enteringPlan = new MatchedWrites.EnteringPlan(enteringPlan.Loaded, [.. enteringPlan.Writes.Select(w =>
@@ -402,7 +403,16 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                         [.. carry.ChangedFields], carry.LostTexts ? [.. carry.ChangedFields] : [], [], carriedOnly);
                 }
             }
-            MatchedWrites.WarnLost(ctx, enteringPlan.Writes);
+            // A live language that entered only to receive the carry and ends where it was stays out of the changeset.
+            foreach (var language in liveEntered.ToList())
+            {
+                if (otherWrites.TryGetValue(language, out var other) &&
+                    type.Variant.ChangedFields(other.After, originalLoaded.CurrentFields(language)).Count == 0)
+                {
+                    otherWrites.Remove(language);
+                }
+            }
+            MatchedWrites.WarnLost(ctx, [.. enteringPlan.Writes.Where(w => w.Locale == locale || otherWrites.ContainsKey(w.Locale))]);
         }
         if (enteringPlan is not null || otherWrites.Count > 0)
         {

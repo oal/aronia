@@ -1408,6 +1408,16 @@ internal static class MatchedListPublishingPrograms
     /// <summary>Programs whose changeset publish took a live item away that nobody had removed.</summary>
     public static PubCommand[][] LiveItems() =>
     [
+        // Seed 04MekvAVeya4: a live language enters by carry and ends where it was.
+        [
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Insert, "b", null),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Label, "b", "Alpha"),
+            new PubFork(MatchedListPublishingModel.En, Move: true, Others: [MatchedListPublishingModel.Nb]),
+            new PubFork(MatchedListPublishingModel.De, Move: true),
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Move, "a", "Beta"),
+            new PubRemove(MatchedListPublishingModel.Nb),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Remove, "b", "Delta"),
+        ],
         // An item published in one language only, then both languages enter the changeset by a write.
         [
             new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Insert, "b", "B nb"),
