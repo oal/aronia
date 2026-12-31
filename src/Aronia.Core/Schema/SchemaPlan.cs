@@ -1892,7 +1892,8 @@ public static class SchemaPlanner
     /// </summary>
     private static string AlignHint(bool fromPackage) =>
         "Ask the plan with the new model before deploying (dotnet Site.dll schema check, or schema.plan on a host running it): it names the entries whose languages differ. " +
-        "Align each entry's languages with entries.alignList (choosing the language whose items and order to keep), publish them, then apply the plan again" +
+        "Align each entry's languages with entries.alignList (choosing the language whose items and order to keep) where the plan says they differ: first in the shared drafts, and once those are published in each changeset it names (with 'changeset'). " +
+        "A language that can't publish because a new item lacks a required text needs the text, or the item removed from every language. Then apply the plan again" +
         (fromPackage ? ", or go back to the package's earlier version." : ".");
 
     /// <summary>

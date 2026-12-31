@@ -13,7 +13,7 @@ namespace Aronia.Core.Tests;
 /// components, recursive components, invariant values holding lists, shared components, moves and swaps), key settling
 /// for whole lists written without nested keys, and that its steps grow linearly with the list's size.
 /// </summary>
-public sealed class MatchedListsTests
+public sealed partial class MatchedListsTests
 {
     private static readonly ContentSchema Schema = ContentSchema.Parse("""
         {

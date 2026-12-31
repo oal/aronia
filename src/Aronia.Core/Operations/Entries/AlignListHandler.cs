@@ -115,6 +115,13 @@ internal sealed class AlignListHandler : IOperationHandler<AlignList, EntryWrite
                     "Give the item another key, or remove the item in that language that holds it.",
                     [new ProblemError(duplicate.Pointer, "fieldInvalid", $"The key '{duplicate.Key}' is already used in '{alignment.Locale}'")]);
             }
+            if (FindTooDeep(ctx.Schema, field, after) is { } deep)
+            {
+                throw Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid",
+                    $"Aligning '{field.Key}' would nest components more than {ValueNormalizer.MaxComponentDepth} levels deep in '{alignment.Locale}': the languages hold the same item at different levels.",
+                    "Move the item to the same place in every language, or remove it in one of them, then align again.",
+                    [new ProblemError(deep, "fieldInvalid", $"Components nest more than {ValueNormalizer.MaxComponentDepth} levels deep in '{alignment.Locale}'")]);
+            }
             EntryWrites.CheckFieldWrites(ctx, type, original.CurrentFields, after, [field.Key]);
             plans.Add((alignment, original, after));
         }
@@ -148,6 +155,8 @@ internal sealed class AlignListHandler : IOperationHandler<AlignList, EntryWrite
                 writes.Add(new DraftCompletion.PartWrite(part, after, [field.Key], [field.Key])
                 {
                     RowFields = [field.Key],
+                    // As a carry's: a language taken down stays down when the others publish, unless its draft was written.
+                    CarriedOnly = original.Draft is { ChangedFields.Count: > 0 } ? original.Draft.CarriedOnly : true,
                 });
             }
             return new DraftCompletion.Plan(loaded, loaded.CurrentParent, writes, Carry: null, DraftLocale: from);
@@ -178,9 +187,34 @@ internal sealed class AlignListHandler : IOperationHandler<AlignList, EntryWrite
         };
     }
 
+    /// <summary>The pointer of a field that holds components deeper than a write allows, which merging two languages' items can make.</summary>
+    private static string? FindTooDeep(ContentSchema schema, FieldSchema field, JsonObject values)
+    {
+        foreach (var site in ValueWalker.Fields(schema, new ValueWalker.OneField(field), values))
+        {
+            var holds = site.Field.Kind switch
+            {
+                FieldKind.Component => site.Value is JsonObject,
+                FieldKind.Components => site.Value is JsonArray { Count: > 0 },
+                FieldKind.RichText => site.Value is JsonObject doc && ValueWalker.RichTextComponents(doc, "").Any(),
+                _ => false,
+            };
+            var depth = 0;
+            for (var around = holds ? site.Around : null; around is not null; around = around.Around)
+            {
+                depth += around.Field.Kind is FieldKind.Component or FieldKind.Components or FieldKind.RichText ? 1 : 0;
+            }
+            if (depth >= ValueNormalizer.MaxComponentDepth)
+            {
+                return site.Pointer;
+            }
+        }
+        return null;
+    }
+
     /// <summary>
-    /// baseRevision is checked as a patch's: it may be older than the view as long as the matched list did not change
-    /// in any language written since, and a base written in another layer is refused.
+    /// baseRevision is checked as a patch's: it may be older than the view as long as the list did not change in the
+    /// language named by <c>from</c> since, and a base written in another layer is refused.
     /// </summary>
     private static async ValueTask CheckBaseRevisionAsync(OperationContext ctx, AlignList op, LoadedEntry loaded, ResolvedTarget target,
         FieldSchema field, IReadOnlyList<MatchedLists.Alignment> alignments, IReadOnlyDictionary<string, JsonArray?> before, CancellationToken ct)
@@ -197,18 +231,23 @@ internal sealed class AlignListHandler : IOperationHandler<AlignList, EntryWrite
                 $"The base revision {baseRevision} is newer than the entry's revision in {BaseRevisions.View(ctx, target)}, {revision}.", hint, fix: fix);
         }
         var changed = alignments.Where(a => a.Changed).ToList();
+        if (changed.Count == 0)
+        {
+            return;
+        }
+        if (baseRevision != revision
+            && await ctx.Session.Events.IsRevisionOfAnotherLayerAsync(loaded.Entry.Id, baseRevision, target.Layer, ct).ConfigureAwait(false))
+        {
+            var (hint, fix) = BaseRevisions.Reread(ctx, loaded, op.From, target, "send that sys.revision as baseRevision");
+            throw Fail.Conflict(ConflictReason.RevisionMismatch,
+                $"The base revision {baseRevision} was read in another view, not in {BaseRevisions.View(ctx, target)}, which is at revision {revision}.", hint, fix: fix);
+        }
         // The base read is one view (the from language): another language's list may have a newer revision
-        // without making that read stale, since aligning merges their items by key.
-        var conflicts = changed.Where(a => a.Locale == op.From && loaded.FieldRevision(field.Key, a.Locale) > baseRevision).ToList();
+        // without making that read stale, since aligning merges their items by key. The from list itself counts
+        // also when aligning leaves it as it is, since the other languages follow it.
+        var conflicts = alignments.Where(a => a.Locale == op.From && loaded.FieldRevision(field.Key, a.Locale) > baseRevision).ToList();
         if (conflicts.Count == 0)
         {
-            if (baseRevision != revision && changed.Count > 0
-                && await ctx.Session.Events.IsRevisionOfAnotherLayerAsync(loaded.Entry.Id, baseRevision, target.Layer, ct).ConfigureAwait(false))
-            {
-                var (hint, fix) = BaseRevisions.Reread(ctx, loaded, op.From, target, "send that sys.revision as baseRevision");
-                throw Fail.Conflict(ConflictReason.RevisionMismatch,
-                    $"The base revision {baseRevision} was read in another view, not in {BaseRevisions.View(ctx, target)}, which is at revision {revision}.", hint, fix: fix);
-            }
             return;
         }
         var details = new JsonArray();

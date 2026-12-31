@@ -12,7 +12,7 @@ namespace Aronia.IntegrationTests;
 /// one matched list and layer, keeping each language's texts, checkpointing what is lost, and the schema plan's
 /// refusal when languages differ.
 /// </summary>
-public sealed class AlignListTests
+public sealed partial class AlignListTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

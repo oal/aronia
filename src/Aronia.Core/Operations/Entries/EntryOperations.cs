@@ -375,7 +375,7 @@ public sealed record AddLocale : IOperation<EntryWriteResult>, IValidatableOpera
     }
 }
 
-[Operation("entries.alignList", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
+[Operation("entries.alignList", Effect = Effect.Write, Scope = Scopes.ContentWrite,
     Summary = "Align the languages of one localized component list of an entry, with or without [Matched]: keep the items and order of the language named in 'from' first, then put items only other languages have after them, keeping each language's own texts. Invariant values follow 'from'. Without [Matched] it aligns as if the attribute were on; to turn [Matched] on, ask the plan with the new model first (dotnet Site.dll schema check, or schema.plan on a host running it) to name the entries, run entries.alignList for each, publish them, then deploy the model with [Matched]. Every changed language is checkpointed first, and the result names each version (checkpoints) for entries.restoreVersion. Writes drafts only (the shared draft or a changeset's); publish them to make them live.")]
 [HttpEndpoint("POST", "entries/{entry}/align-list")]
 [OperationExample("Align a form's inputs from Norwegian", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "field": "inputs", "from": "nb" }""")]

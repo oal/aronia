@@ -466,7 +466,7 @@ internal static class SchemaAnalysis
     private static async ValueTask<SchemaStep> AnalyzeMatchedListsAsync(OperationContext ctx, SchemaPlan plan, SchemaStep step, ContentSchema code, CancellationToken ct)
     {
         var changesets = await UnfinishedChangesetsAsync(ctx, ct).ConfigureAwait(false);
-        var mismatched = new HashSet<Guid>();
+        var mismatched = new Dictionary<Guid, List<string>>();
         foreach (var (typeKey, fieldKey) in step.MatchedLists.Distinct())
         {
             var stored = StoredKey(plan, typeKey);
@@ -476,7 +476,7 @@ internal static class SchemaAnalysis
             {
                 continue;
             }
-            var before = ctx.Schema;
+            var running = ctx.Schema;
             ctx.Schema = code;
             try
             {
@@ -496,9 +496,10 @@ internal static class SchemaAnalysis
                             continue;
                         }
                         var changes = changesets.Count == 0 ? [] : await ctx.Content.GetEntryChangesAsync(id, ct).ConfigureAwait(false);
-                        if (await LanguagesDifferAsync(ctx, code, input, typeKey, field, changesets, changes, ct).ConfigureAwait(false))
+                        var places = DifferingPlaces(ctx, code, input, typeKey, field, changesets, changes);
+                        if (places.Count > 0)
                         {
-                            mismatched.Add(id);
+                            mismatched[id] = mismatched.TryGetValue(id, out var before) ? [.. before.Union(places, StringComparer.Ordinal)] : places;
                         }
                     }
                     if (ids.Count < Page)
@@ -510,7 +511,7 @@ internal static class SchemaAnalysis
             }
             finally
             {
-                ctx.Schema = before;
+                ctx.Schema = running;
             }
         }
         if (mismatched.Count == 0)
@@ -518,12 +519,12 @@ internal static class SchemaAnalysis
             return step;
         }
         var known = step.Affected.ToHashSet();
-        var added = mismatched.Where(id => !known.Contains(id)).Order().ToList();
+        var added = mismatched.Keys.Where(id => !known.Contains(id)).Order().ToList();
         var entries = step.Affected.Concat(added).Order().ToList();
         var count = Math.Max(step.AffectedCount.GetValueOrDefault(), step.Affected.Count) + added.Count;
         var result = step with { Affected = [.. entries.Take(Sample)], AffectedCount = count };
         var more = count > Named ? $" and {count - Named} more" : "";
-        var named = string.Join(", ", result.Affected.Take(Named));
+        var named = string.Join(", ", result.Affected.Take(Named).Select(id => mismatched.TryGetValue(id, out var places) ? $"{id} ({Places(places)})" : id.ToString()));
         return Refused(result,
             $"{count} {(count == 1 ? "entry has" : "entries have")} languages whose matched lists differ in their items, order or invariant values: {named}{more}; align them with entries.alignList first");
     }
@@ -544,14 +545,19 @@ internal static class SchemaAnalysis
         }
     }
 
+    /// <summary>Where one entry's languages differ, at most <see cref="Named"/> places of it.</summary>
+    private static string Places(List<string> places) =>
+        string.Join(", ", places.Take(Named)) + (places.Count > Named ? $" and {places.Count - Named} more" : "");
+
     /// <summary>
-    /// Whether any of an entry's languages differ in the matched list, in published state, in the shared drafts or in
-    /// an unfinished changeset's drafts. A changeset's languages it unpublishes or deletes are skipped, by the same rule
+    /// The places where an entry's languages differ in the matched list: <c>published</c>, <c>shared drafts</c> and each
+    /// unfinished changeset, or one for a deleted entry, which is aligned once it is restored. A changeset's languages it unpublishes or deletes are skipped, by the same rule
     /// as <see cref="MatchedWrites.AvailableLocales"/>. Reads with <paramref name="code"/> (its history included).
     /// </summary>
-    private static async ValueTask<bool> LanguagesDifferAsync(OperationContext ctx, ContentSchema code, EntryInputs input, string typeKey,
-        FieldSchema field, IReadOnlyList<ChangesetRow> changesets, IReadOnlyList<ChangeRow> changes, CancellationToken ct)
+    private static List<string> DifferingPlaces(OperationContext ctx, ContentSchema code, EntryInputs input, string typeKey,
+        FieldSchema field, IReadOnlyList<ChangesetRow> changesets, IReadOnlyList<ChangeRow> changes)
     {
+        var places = new List<string>();
         var entry = input with { Entry = input.Entry with { Type = typeKey } };
         bool Differs(LoadedEntry loaded, ResolvedTarget target)
         {
@@ -576,16 +582,17 @@ internal static class SchemaAnalysis
             }
             return false;
         }
+        var deleted = input.Entry.Lifecycle == "deleted";
         if (input.Entry.CreatedIn is null)
         {
             // Published state alone: no drafts.
             if (Differs(EntryLoader.Load(ctx, entry with { Drafts = [] }, null), ResolvedTarget.Shared))
             {
-                return true;
+                places.Add("published");
             }
             if (input.Drafts.Any(d => d.ChangesetId is null) && Differs(EntryLoader.Load(ctx, entry, null), ResolvedTarget.Shared))
             {
-                return true;
+                places.Add(deleted ? "deleted, restore it to align it" : "shared drafts");
             }
         }
         foreach (var changeset in changesets)
@@ -600,10 +607,10 @@ internal static class SchemaAnalysis
             }
             if (Differs(EntryLoader.Load(ctx, entry, changeset.Id), new ResolvedTarget(changeset)))
             {
-                return true;
+                places.Add($"changeset {changeset.Id}");
             }
         }
-        return false;
+        return places;
     }
 
     /// <summary>The steps of a plan that remove a field's values (a type's, a component's, a plain object's or a removed component type's) and weren't judged to remove any.</summary>

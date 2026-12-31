@@ -929,7 +929,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   its own fields' localization doesn't apply there. A standalone component type follows `[Localized]`/`[Invariant]`
   like an entry type, so a shared component entry has an invariant part and variants, and an entry that uses it gets
   the first live variant in the reading chain of the locale being read.
-- **Matched lists.** A localized `Components<T>` field marked `[Matched]` is a **matched list**: each keeps it in its
+- **Matched lists.** A localized `Components<T>` field marked `[Matched]` is a **matched list**: each language has it in its
   variant with the same item keys and order. An `[Invariant]` field on a component or plain object in or reachable from
   a list is an **invariant item field**: the same in every language and carried like a move
   (`fields[].matchedInvariant`, unlike standalone `localized: false`); other item fields are per language. Component and
@@ -944,13 +944,13 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   `entries.alignList`. Becoming localized and matched at once stays `unsupported`. A new matched field or an
   `[Invariant]` on a component only in ordinary lists is allowed; replacing a plain object field of the same class or a
   matched field starts empty. Turning either off changes no data.
-- **Aligning a list.** `entries.alignList` aligns an entry's languages in one localized component list field and layer
-  (shared or a changeset's), matched or not (unmarked aligns as if matched), writing drafts only. `from` keeps its items
-  and order first; items only other languages have follow in site language order. Keys pair by key and shape, keeping
-  paired texts; invariant values follow `from`, or the first language holding an item only others have. With no shared
-  keys, others follow `from`, texts empty. Changed languages are checkpointed first; `checkpoints` names each version
-  for `entries.restoreVersion`; losses warn `textsLost`. Rights, grants, leases, claims and dry run match
-  `entries.update`.
+- **Aligning a list.** `entries.alignList` aligns an entry's languages in one localized component list and layer
+  (shared or a changeset's), an unmarked one as if matched, writing drafts only. `from` keeps its items and order first;
+  items only other languages have follow in site language order. Keys pair by key and shape, keeping paired texts;
+  invariant values follow `from`, or the first language holding an item only others have. A language taken down stays
+  down when the others publish. Items nesting too deep refuse. Changed languages are checkpointed first;
+  `checkpoints` names each version for `entries.restoreVersion`; losses warn `textsLost`. Rights, grants, leases, claims
+  and dry run match `entries.update`.
 - **Matched lists on write.** A keyed node (item, single component, shared reference) pairs by key wherever it stands;
   place pairs only keyless values. Other types, or shared and embedded, pair no texts. The other field is built from the
   writer's: paired nodes keep their texts, unpaired get defaults, invariant values follow it. A missing plain object

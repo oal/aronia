@@ -2004,30 +2004,96 @@ public static class MatchedLists
     {
         ArgumentNullException.ThrowIfNull(schema);
         ArgumentNullException.ThrowIfNull(field);
-        var source = languages.FirstOrDefault(l => l.Locale == from);
-        if (source.Locale is null)
+        if (languages.All(l => l.Locale != from))
         {
             throw new ArgumentException($"The languages have no '{from}' to align from.", nameof(languages));
         }
-        // The chosen language's items and order first, then the others in the order given.
-        var ordered = new List<(string Locale, JsonArray? List)> { source };
-        ordered.AddRange(languages.Where(l => l.Locale != from));
-        JsonArray union = (JsonArray)(source.List?.DeepClone() ?? new JsonArray());
-        foreach (var (_, list) in ordered.Skip(1))
+        // The chosen language's items and order first, then the others in the order given. An item that replaces another
+        // shape under its key can leave a nested item of the replaced one in place elsewhere, with items the union
+        // didn't have, so the pass is repeated until no list changes: later passes only add items by key.
+        var keyed = WithKeys(schema, field, [.. languages.Select(l => l.List)]);
+        var current = keyed;
+        for (var pass = 0; pass < AlignPasses; pass++)
         {
-            union = Carry(schema, field, context, null, union, list).List;
+            var first = languages.Select((l, i) => (l.Locale, Index: i)).First(l => l.Locale == from).Index;
+            var union = (JsonArray)current[first].DeepClone();
+            for (var i = 0; i < current.Count; i++)
+            {
+                if (i != first)
+                {
+                    union = Carry(schema, field, context, null, union, current[i]).List;
+                }
+            }
+            var next = current.Select(list => Carry(schema, field, context, null, union, list)).ToList();
+            current = [.. next.Select(c => c.List)];
+            if (!next.Any(c => c.Changed))
+            {
+                break;
+            }
         }
         var result = new List<Alignment>();
-        foreach (var (locale, list) in languages)
+        for (var i = 0; i < languages.Count; i++)
         {
-            JsonArray before = list ?? [];
-            var aligned = Carry(schema, field, context, null, union, before).List;
-            var changed = !SameNode(before, aligned);
-            var lostTexts = changed && FindLostTexts(schema, field, context, before, aligned);
-            var lostInvariant = changed && FindLostInvariantValues(schema, field, context, before, aligned);
+            var (locale, list) = languages[i];
+            var aligned = current[i];
+            var changed = !SameNode(list ?? [], aligned);
+            var lostTexts = changed && FindLostTexts(schema, field, context, keyed[i], aligned);
+            var lostInvariant = changed && FindLostInvariantValues(schema, field, context, keyed[i], aligned);
             result.Add(new Alignment(locale, aligned, changed, lostTexts, lostInvariant));
         }
         return result;
+    }
+
+    /// <summary>How often aligning is repeated at most; two or three passes settle what languages can hold.</summary>
+    private const int AlignPasses = 16;
+
+    /// <summary>
+    /// Copies of the languages' lists where every item has a key: writes give each one, and one stored without gets the
+    /// same new key in every language that has an item of its type in the same place, so they pair as they stand.
+    /// </summary>
+    private static List<JsonArray> WithKeys(ContentSchema schema, FieldSchema field, IReadOnlyList<JsonArray?> lists)
+    {
+        var copies = lists.Select(l => (JsonArray)(l?.DeepClone() ?? new JsonArray())).ToList();
+        var taken = copies.SelectMany(l => IndexItems(schema, field, MatchedContext.Entry, l).Keys).ToHashSet(StringComparer.Ordinal);
+        var given = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var copy in copies)
+        {
+            Give(field, copy, field.Key);
+        }
+        return copies;
+
+        void Give(FieldSchema at, JsonNode? value, string place)
+        {
+            switch (at.Kind)
+            {
+                case FieldKind.Components or FieldKind.Objects when value is JsonArray list:
+                    for (var i = 0; i < list.Count; i++)
+                    {
+                        if (list[i] is JsonObject item) GiveItem(at, item, $"{place}/{i}");
+                    }
+                    break;
+                case FieldKind.Component when value is JsonObject component:
+                    GiveItem(at, component, place);
+                    break;
+                case FieldKind.Object when at.Object is { } objectSchema && value is JsonObject plain:
+                    GiveFields(objectSchema, plain, place);
+                    break;
+            }
+        }
+        void GiveItem(FieldSchema at, JsonObject item, string place)
+        {
+            if (Text(item["key"]) is not { } key)
+            {
+                var id = $"{place}/{TypeOf(item)}";
+                if (!given.TryGetValue(id, out var made)) given[id] = made = NewKey(taken);
+                item["key"] = key = made;
+            }
+            if (!Shared(item) && ItemSet(schema, at, item) is { } set && item["fields"] is JsonObject fields) GiveFields(set, fields, key);
+        }
+        void GiveFields(IFieldSet set, JsonObject fields, string place)
+        {
+            foreach (var (inner, value) in FieldValues(set, fields)) Give(inner, value, $"{place}/{inner.Key}");
+        }
     }
 
     /// <summary>
