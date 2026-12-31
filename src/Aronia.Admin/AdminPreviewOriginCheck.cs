@@ -13,7 +13,7 @@ namespace Aronia.Admin;
 
 /// <summary>
 /// Warns at startup, per site, when a site's preview is served from the admin's own origin
-/// (docs/spec/09-security.md#the-admin): the preview frame's sandbox allows scripts and same-origin access, which keeps a site
+/// (docs/spec/09-security.md#a-site-and-the-admin-on-one-host-name): the preview frame's sandbox allows scripts and same-origin access, which keeps a site
 /// apart from the admin only while it lives on another origin. On the admin's origin, the site's scripts could act as the
 /// admin page. A site the host renders itself (<c>AddRazorSite</c>) may share the admin's address on purpose: that is warned
 /// about outside development only, since every script on its pages then runs where the admin does, in a preview or not.

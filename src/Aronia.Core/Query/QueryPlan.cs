@@ -468,7 +468,7 @@ public sealed record SearchQuery(
     public Predicate? Where { get; init; }
 }
 
-/// <summary>How a search finds and ranks its hits (docs/spec/06-api.md#search).</summary>
+/// <summary>How a search finds and ranks its hits (docs/spec/06-api.md#as-built-m4-b-preview-stacks-batch-and-search).</summary>
 public enum SearchMode
 {
     /// <summary>Full text: <c>search_documents</c>, ranked by <c>ts_rank_cd</c>.</summary>
@@ -1057,7 +1057,7 @@ public static class QueryParser
 }
 
 /// <summary>
-/// A search hit's snippet (docs/spec/06-api.md#search): storage marks each match in the excerpt between two private-use
+/// A search hit's snippet (docs/spec/06-api.md#as-built-m4-b-preview-stacks-batch-and-search): storage marks each match in the excerpt between two private-use
 /// characters (removed from the text before it is excerpted, so a document can't fake a match); the Query API returns
 /// the plain text with the matches as UTF-16 offsets, <c>{ "text", "matches": [{ "start", "end" }] }</c>.
 /// </summary>

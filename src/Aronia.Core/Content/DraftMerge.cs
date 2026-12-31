@@ -22,7 +22,7 @@ public sealed record MergeOutcome(JsonObject Fields, IReadOnlyList<string> Chang
     IReadOnlyList<string> Taken, IReadOnlyList<string> Conflicted, IReadOnlyList<string> Unresolved, IReadOnlyList<string> UnresolvedMoved);
 
 /// <summary>
-/// Merges a changeset's draft of a part into its shared draft (docs/spec/03-content-model.md#changesets): both change fields over the same
+/// Merges a changeset's draft of a part into its shared draft (docs/spec/03-content-model.md#three-kinds-of-state-per-part): both change fields over the same
 /// published version, so a field that one of them changed is that one's, and a field that both changed to different values gets a conflict
 /// marker. No marker that holds a changeset's value is dropped. Pure functions.
 /// </summary>

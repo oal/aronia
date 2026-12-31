@@ -88,7 +88,7 @@ public sealed class QueryOptions
     /// most this, or what is left of <see cref="StatementTimeout"/> if that is less. It covers every search whose
     /// approximate scan comes back short or groups its chunks into fewer documents than wanted while more matching
     /// chunks exist. When it runs out, the search returns what the approximate HNSW scan found (for hybrid, fused with
-    /// full text), uncached, with a warning (docs/spec/06-api.md#search). Zero never ranks exactly: those searches are
+    /// full text), uncached, with a warning (docs/spec/06-api.md#as-built-m4-b-preview-stacks-batch-and-search). Zero never ranks exactly: those searches are
     /// answered that way too.
     /// </summary>
     public TimeSpan ExactSearchTimeout { get; set; } = DefaultExactSearchTimeout;

@@ -34,8 +34,6 @@ export const BLOCK_NODES = ["paragraph", "heading", "bulletList", "orderedList",
 /** Every mark of the format, in the schema's order (a text node's marks come back in this order). */
 export const MARKS = ["link", "bold", "italic", "underline", "strike", "code", "subscript", "superscript"] as const;
 
-export type MarkName = (typeof MARKS)[number];
-
 /**
  * Node types whose attributes have defaults the stored document may leave out: the editor remembers which attributes
  * a loaded node had (`storedAttrs`), so one it didn't have stays left out while it holds its default.

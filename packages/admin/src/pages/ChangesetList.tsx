@@ -168,7 +168,7 @@ export function ChangesetList({ filters }: { filters: ChangesetFilters }) {
           <ChangesetTable items={items} />
           {query.hasNextPage ? (
             <div className="load-more">
-              <Button onPress={() => void query.fetchNextPage()} isDisabled={query.isFetchingNextPage}>
+              <Button onPress={() => void query.fetchNextPage()} isPending={query.isFetchingNextPage}>
                 {query.isFetchingNextPage ? t("common.loading") : t("changesets.more")}
               </Button>
             </div>

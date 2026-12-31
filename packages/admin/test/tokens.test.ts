@@ -79,7 +79,6 @@ const TEXT: [string, string][] = [
   ["text", "info-soft"],
   ["text", "added"],
   ["text", "removed"],
-  ["text-2", "cs-shared-soft"],
   // The bar: its text, what is chosen on it, and where edits go in a changeset and in one that is closed.
   ["bar-ink", "bar"],
   ["bar-dim", "bar"],

@@ -41,20 +41,18 @@ export function useStatisticsSite() {
 }
 
 /** A change from the period before, in words as well as with an arrow. `days`: also what it is compared with. */
-export function Change({ change, count, before, days }: { change: number | null; count: number; before: boolean | null; days?: Days }) {
+export function Change({ change, count, before }: { change: number | null; count: number; before: boolean | null }) {
   const { t, percent } = useI18n();
   const said = changeOf(change, count, before);
   if (said === null) return null;
-  const from = days ? ` ${t("stats.change.from", { count: days })}` : "";
   if (said.kind === "new") return <span className="stats-change">{t("stats.change.new")}</span>;
   if (said.kind === "early") return <span className="stats-change stats-change-early">{t("stats.change.early")}</span>;
-  if (said.kind === "none") return <span className="stats-change">{`${t("stats.change.none")}${from}`}</span>;
+  if (said.kind === "none") return <span className="stats-change">{t("stats.change.none")}</span>;
   return (
     <span className="stats-change">
       <Icon name={said.kind === "up" ? "arrowUp" : "arrowDown"} />
       <span aria-hidden="true">{percent(said.by)}</span>
       <span className="visually-hidden">{t(said.kind === "up" ? "stats.change.up" : "stats.change.down", { percent: percent(said.by) })}</span>
-      {from}
     </span>
   );
 }

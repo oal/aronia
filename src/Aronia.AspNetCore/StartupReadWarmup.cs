@@ -8,7 +8,7 @@ namespace Aronia.AspNetCore;
 
 /// <summary>
 /// Reads one page through the query engine before the host reports ready, so what compiling the read path costs
-/// (docs/spec/02-architecture.md#startup) is paid at startup instead of by the first visitor. Only on a host that maps
+/// (docs/spec/02-architecture.md#processes-and-roles) is paid at startup instead of by the first visitor. Only on a host that maps
 /// the site or the Query API (<see cref="AroniaHostingExtensions.MapAronia"/>, <see cref="AroniaHostingExtensions.MapAroniaQuery"/>).
 /// It changes nothing: no cache, no statistics, no rate limit, no write; a site-only host's read-only user is enough.
 /// A miss (no site or no page yet), a pending schema plan or a failing read is fine, and the read has a short time limit.

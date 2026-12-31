@@ -34,3 +34,23 @@ export function eventsInput(filters: EventFilters): AuthoringInput<"events.list"
     ...(filters.since ? { since: filters.since } : {}),
   };
 }
+
+/** The day an instant falls on in the browser's time zone, as a date field takes it; empty for none, or for what isn't a time. */
+export function dayOf(since: string | undefined): string {
+  const at = new Date(since ?? "");
+  if (Number.isNaN(at.getTime())) return "";
+  const pad = (n: number, length: number) => String(n).padStart(length, "0");
+  return `${pad(at.getFullYear(), 4)}-${pad(at.getMonth() + 1, 2)}-${pad(at.getDate(), 2)}`;
+}
+
+/** The start of a day in the browser's time zone, as the instant `events.list` takes (`2026-12-05T23:00:00Z`). */
+export function startOfDay(day: string): string | undefined {
+  const at = new Date(`${day}T00:00:00`);
+  return Number.isNaN(at.getTime()) ? undefined : at.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/** Whether the filter names a time within its day (a link made elsewhere), which a date field can't show. */
+export function withinDay(since: string | undefined): boolean {
+  const day = dayOf(since);
+  return since !== undefined && day !== "" && Date.parse(since) !== Date.parse(startOfDay(day) ?? "");
+}

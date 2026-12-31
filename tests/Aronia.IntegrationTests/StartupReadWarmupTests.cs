@@ -25,7 +25,7 @@ using Aronia.Testing;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// The startup read warm-up (docs/spec/02-architecture.md#startup): one read of the site's root through the query engine
+/// The startup read warm-up (docs/spec/02-architecture.md#processes-and-roles): one read of the site's root through the query engine
 /// before the host reports ready, only where pages or the Query API are served, and never a reason for a start to fail.
 /// </summary>
 public sealed class StartupReadWarmupTests
