@@ -11,14 +11,14 @@ import { ToggleButton, ToggleButtonGroup } from "react-aria-components";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useSite, useApp, useWorkingIn } from "../../app.js";
 import { AddToChangesetButton, SharedOnlyChip, sharedOnly } from "../../components/sharedDraft.js";
-import { AssetThumb } from "../../components/assets.js";
+import { AssetThumb, kindsText } from "../../components/assets.js";
 import { BarSlot, ShellContext } from "../../components/frame.js";
 import { Icon } from "../../components/icons.js";
 import { ListFiltersButton, ListPanel, NothingMatches, PanelChoice, PanelSearch } from "../../components/ListPanel.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Button, CheckboxField, EmptyState, EntryStatusBadge, Notice, PageHeader, RelativeTime, SelectField, type Option } from "../../components/ui.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
-import { assetTypes, fileFormat, sizeText, type MediaKind } from "../../model/assets.js";
+import { acceptOf, assetTypes, fileFormat, mediaKindsOf, sizeText, type MediaKind } from "../../model/assets.js";
 import type { CreationPlace } from "../../model/create.js";
 import { typeLabel, type FormModel } from "../../model/form.js";
 import { actorName } from "../../model/review.js";
@@ -98,7 +98,10 @@ function hasFiles(event: DragEvent): boolean {
 }
 
 function Library({ model, search }: { model: FormModel; search: AssetSearch }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
+  const types = assetTypes(model).map((type) => type.key);
+  const kinds = kindsText(model, types, i18n);
   const navigate = useNavigate();
   const { changeset, checking } = useWorkingIn();
   const locale = useSiteLocale();
@@ -107,8 +110,8 @@ function Library({ model, search }: { model: FormModel; search: AssetSearch }) {
   return (
     <AssetList
       model={model}
-      types={assetTypes(model).map((type) => type.key)}
-      lede={changeset ? t("assets.ledeChangeset") : upload ? t("assets.lede") : t("assets.ledeRead")}
+      types={types}
+      lede={changeset ? t("assets.ledeChangeset") : t(upload ? "assets.lede" : "assets.ledeRead", { kinds: kinds.charAt(0).toLocaleUpperCase(i18n.lang) + kinds.slice(1) })}
       search={search}
       onSearch={(next) => void navigate({ to: "/assets", search: next, replace: true })}
       place={{ from: "typeList", site: allSites ? null : site, locale }}
@@ -221,12 +224,10 @@ export function AssetList({
   };
 
   const typeOptions: Option<string>[] = [{ id: "any", label: t("assets.filter.anyType") }, ...types.map((key) => ({ id: key, label: typeLabel(model, key) }))];
+  const media = mediaKindsOf(model, types);
   const mediaOptions: Option<MediaKind | "any">[] = [
     { id: "any", label: t("assets.filter.anyMedia") },
-    { id: "image", label: t("assets.media.image") },
-    { id: "video", label: t("assets.media.video") },
-    { id: "audio", label: t("assets.media.audio") },
-    { id: "document", label: t("assets.media.document") },
+    ...media.map((kind) => ({ id: kind, label: t(`assets.media.${kind}`) })),
   ];
   const statusOptions: Option<AssetStatus | "any" | "deleted">[] = [
     { id: "any", label: t("content.filter.anyStatus") },
@@ -236,7 +237,6 @@ export function AssetList({
     // A deleted asset can't be chosen.
     ...(choice ? [] : [{ id: "deleted" as const, label: t("content.filter.deleted") }]),
   ];
-  const onlyImages = types.every((key) => model.types.get(key)?.assetKind === "image");
   const shows: Shows = {
     model,
     changeset,
@@ -282,7 +282,7 @@ export function AssetList({
         alone={choice !== undefined}
       >
         <PanelSearch label={t("assets.search")} value={search.q ?? ""} onChange={(q) => set({ ...search, q: q || undefined })} testId="asset-search" />
-        {choice && onlyImages ? null : (
+        {media.length < 2 ? null : (
           <PanelChoice label={t("assets.filter.media")} value={search.media ?? "any"} options={mediaOptions} onChange={(media) => set({ ...search, media: media === "any" ? undefined : media })} />
         )}
         {types.length > 1 ? (
@@ -322,7 +322,7 @@ export function AssetList({
             tabIndex={-1}
             aria-hidden="true"
             data-testid="asset-file-input"
-            {...(choice && onlyImages ? { accept: "image/*" } : {})}
+            {...(choice ? acceptOf(model, types) : {})}
             onChange={(e) => {
               const files = Array.from(e.target.files ?? []);
               e.target.value = "";

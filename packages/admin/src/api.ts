@@ -224,6 +224,7 @@ const REASON_TITLES: { readonly [reason: string]: PlainKey } = {
   createdInChangeset: "reason.createdInChangeset",
   visibilityLeftOut: "reason.visibilityLeftOut",
   treeCycle: "reason.treeCycle",
+  schemaPending: "reason.schemaPending",
 };
 
 /**
@@ -238,6 +239,7 @@ const REASON_TEXTS: { readonly [reason: string]: { message: PlainKey; hint: Plai
   createdInChangeset: { message: "reason.createdInChangeset.text", hint: "reason.createdInChangeset.hint" },
   visibilityLeftOut: { message: "reason.visibilityLeftOut.text", hint: "reason.visibilityLeftOut.hint" },
   draftedChildren: { message: "reason.draftedChildren.text", hint: "reason.draftedChildren.hint" },
+  schemaPending: { message: "reason.schemaPending.text", hint: "reason.schemaPending.hint" },
 };
 
 /**
@@ -329,6 +331,7 @@ export function errorText(
 ): string {
   if (error.code === "addressReserved") return i18n.t("reason.addressReserved.error");
   if (error.reason === "draftLeased") return i18n.t("refused.leased");
+  if (error.code === "badUpload") return i18n.t("reason.badUpload.text");
   const title = error.title?.[i18n.lang];
   if (title) return title;
   if (field === null) return error.message;
@@ -349,7 +352,9 @@ function fromProblem(error: AroniaError, i18n: Pick<I18n, "t">): ProblemView {
   const stepUp = typeof error.extensions["stepUp"] === "string" ? error.extensions["stepUp"] : null;
   const key = error.reason !== null ? REASON_TITLES[error.reason] : undefined;
   const text = error.reason !== null ? REASON_TEXTS[error.reason] : undefined;
-  const explained = explainProblem(error.reason, error.extensions, i18n);
+  // A file of a kind the asset type doesn't take: the error's own words are its media type alone.
+  const wrongFile = error.fieldErrors.some((e) => e.code === "badUpload");
+  const explained = wrongFile ? { title: i18n.t("reason.badUpload"), message: i18n.t("reason.badUpload.text"), hint: i18n.t("reason.badUpload.hint") } : explainProblem(error.reason, error.extensions, i18n);
   return {
     title: explained ? explained.title : key ? i18n.t(key) : error.title,
     message: explained ? explained.message : text ? i18n.t(text.message) : (error.detail ?? error.title),

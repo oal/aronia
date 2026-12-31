@@ -82,9 +82,11 @@ function useBarHeight(bar: { readonly current: HTMLElement | null }, onSize: ((s
     if (!el) return;
     const root = document.documentElement;
     const modes = el.querySelector(".bar-modes");
+    const action = el.querySelector(".bar-action");
     const measure = () => {
       // Not laid out (the bar is hidden, or there is no layout at all): as with room for everything.
-      const size = el.clientWidth === 0 ? "wide" : barSize(el.clientWidth / (Number.parseFloat(getComputedStyle(root).fontSize) || 16), window.innerHeight <= LOW_WINDOW);
+      const rem = el.clientWidth / (Number.parseFloat(getComputedStyle(root).fontSize) || 16);
+      const size = el.clientWidth === 0 ? "wide" : barSize(rem, window.innerHeight <= LOW_WINDOW, Number(action?.querySelector<HTMLElement>("[data-bar-row]")?.dataset["barRow"] ?? ONE_ROW));
       told.current?.(size);
       // Modes that say they are many (a review's steps and views) take their own row earlier.
       el.dataset["size"] = size === "medium" && modes?.querySelector("[data-bar-row]") ? "rows" : size;
@@ -96,6 +98,7 @@ function useBarHeight(bar: { readonly current: HTMLElement | null }, onSize: ((s
     observer?.observe(el, { box: "border-box" });
     // What a page puts there comes after the bar.
     if (modes) observer?.observe(modes);
+    if (action) observer?.observe(action);
     // A window that only gets lower doesn't change the bar's own size.
     window.addEventListener("resize", measure);
     return () => {
@@ -110,14 +113,17 @@ function useBarHeight(bar: { readonly current: HTMLElement | null }, onSize: ((s
  * How the bar lays itself out, by how much text fits in it (its width in rem, so larger text counts as a narrower window):
  * all in words; the quieter buttons as icons; the page's modes on a row of their own; then one line with the rest in its
  * "…" menu: with the modes (a small tablet, and a phone on its side, which has no height for two rows), with one button for
- * them (a phone), and that button on a second row (the narrowest). With very large text the main action has its own row.
+ * them (a phone), and that button on a second row (the narrowest, and earlier when the main action's word is long: `rowsBelow`). With very large text the main action has its own row.
  */
-export function barSize(rem: number, low = false): BarSize {
+export function barSize(rem: number, low = false, rowsBelow = ONE_ROW): BarSize {
   if (rem >= 88) return "wide";
   if (rem >= 70) return "medium";
   if (rem > 51.25 && !low) return "rows";
-  return rem >= 38 ? "small" : rem >= 23 ? "phone" : rem >= 18 ? "narrow" : "tight";
+  return rem >= 38 ? "small" : rem >= rowsBelow ? "phone" : rem >= 18 ? "narrow" : "tight";
 }
+
+/** From here a phone's bar is one row, unless its main action says that it needs more. */
+const ONE_ROW = 23;
 
 /** A window this low is a phone's on its side. */
 const LOW_WINDOW = 480;

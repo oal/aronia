@@ -1,10 +1,11 @@
-// The step-up round trip, shared by every page the core asks for one (docs/spec/09-security.md#approvals): approving, a
-// destructive job, and People. What the person was doing is kept in this tab under a random nonce, as theirs
+// The step-up round trip, shared by every page the core asks for one (docs/spec/09-security.md#approvals): approving a
+// request or a schema plan, a destructive job, People, and passkeys. What the person was doing is kept in this tab under a random nonce, as theirs
 // (model/intents.ts), and the return URL carries the nonce alone, so a link this tab never made does nothing. Whether a
 // step-up is needed is the core's to say.
-import { useEffect, useRef } from "react";
+import { useContext, useEffect, useRef } from "react";
 import { isAroniaError } from "@aronia-cms/client";
 import { useSessionInfo } from "./app.js";
+import { ShellContext } from "./components/frame.js";
 
 /** The step-up page a refusal names, when a step-up is what it asks for; else null. */
 export function stepUpLink(error: unknown): string | null {
@@ -30,9 +31,11 @@ export function stepUpWithResume(stepUp: string, nonce: string, origin: string, 
 
 /**
  * Runs `act` once with the address's `resume` nonce and who is signed in, as soon as the page is `ready` for it and the
- * session has said who that is: taking what was kept clears it, so taking it earlier would lose it for its own person.
+ * session has said who that is: taking what was kept clears it, so taking it earlier would lose it for its own person. `act`
+ * says whether something was kept: when nothing was (too old, somebody else's), the frame says that nothing was done.
  */
-export function useResume(resume: string | null, ready: boolean, act: (nonce: string, user: string) => void) {
+export function useResume(resume: string | null, ready: boolean, act: (nonce: string, user: string) => boolean) {
+  const { lapsed } = useContext(ShellContext);
   const user = useSessionInfo()?.user.id ?? null;
   const done = useRef(false);
   const latest = useRef(act);
@@ -40,6 +43,6 @@ export function useResume(resume: string | null, ready: boolean, act: (nonce: st
   useEffect(() => {
     if (resume === null || user === null || !ready || done.current) return;
     done.current = true;
-    latest.current(resume, user);
-  }, [resume, user, ready]);
+    if (!latest.current(resume, user)) lapsed();
+  }, [resume, user, ready, lapsed]);
 }

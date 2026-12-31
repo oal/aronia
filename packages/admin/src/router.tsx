@@ -322,12 +322,14 @@ const person = createRoute({
   },
 });
 
+/** `?resume=<nonce>`: back from the step-up page, approve the plan this tab asked to approve. */
 const schemaPlan = createRoute({
   getParentRoute: () => root,
   path: "/schema/plans/$hash",
+  validateSearch: (search: Record<string, unknown>): { resume?: string } => (typeof search["resume"] === "string" ? { resume: search["resume"] } : {}),
   component: function SchemaPlanRoute() {
     const { hash } = schemaPlan.useParams();
-    return <SchemaPlan hash={hash} />;
+    return <SchemaPlan key={hash} hash={hash} resume={schemaPlan.useSearch().resume ?? null} />;
   },
 });
 
@@ -407,7 +409,15 @@ const settings = createRoute({ getParentRoute: () => root, path: "/settings", co
 
 const general = createRoute({ getParentRoute: () => settings, path: "/", component: GeneralSettings });
 
-const passkeys = createRoute({ getParentRoute: () => settings, path: "/passkeys", component: Passkeys });
+/** `?resume=<nonce>`: back from the step-up page, open what this tab was adding or removing. */
+const passkeys = createRoute({
+  getParentRoute: () => settings,
+  path: "/passkeys",
+  validateSearch: (search: Record<string, unknown>): { resume?: string } => (typeof search["resume"] === "string" ? { resume: search["resume"] } : {}),
+  component: function PasskeysRoute() {
+    return <Passkeys resume={passkeys.useSearch().resume ?? null} />;
+  },
+});
 
 const connections = createRoute({ getParentRoute: () => settings, path: "/connections", component: Connections });
 

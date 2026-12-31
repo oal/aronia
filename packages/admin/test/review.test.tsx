@@ -346,7 +346,7 @@ describe("the changeset review page", () => {
     const fake = host();
     renderAt(`/admin/changesets/${ID}?resume=${other.nonce}`, fake);
     expect(await screen.findByTestId("compare-approve")).toBeTruthy();
-    await new Promise((r) => setTimeout(r, 50));
+    expect((await screen.findByTestId("toast")).textContent).toContain("Nothing was done. Start again.");
     expect(fake.calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(0);
 
     const stale = saveIntent(OLA, ID, "sha256:one", "", Date.now() - INTENT_LIFETIME_MS - 1);

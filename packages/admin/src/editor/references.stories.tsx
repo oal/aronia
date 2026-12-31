@@ -1,7 +1,7 @@
 // Covers: AssetPicker.tsx, references.tsx (the reference editors builtins.ts registers, through the scratch form)
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import type { Json } from "../../testing/fakeHost.js";
+import { problem, type Json } from "../../testing/fakeHost.js";
 import { FieldStates, SAMPLE_ID, ScratchForm, formHost, statesHost, type FieldStatesProps, type Scratch } from "../../testing/editorStory.js";
 import { ids } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
@@ -60,6 +60,29 @@ export const Link = story({ label: "Sign-up link", field: { kind: "link", nullab
 export const InternalLink = story({ label: "Read more", field: { kind: "link", nullable: true }, value: { kind: "internal", ref: { id: ids.hours, type: "landingPage", sys: { title: "Opening hours" } }, anchor: "spring" }, problem: "Read more points at a page that isn't published.", types: targets });
 
 export const Asset = story({ label: "Image", field: { kind: "asset", targets: ["image"], nullable: true }, value: blossom, problem: "Image needs alt text.", types: targets });
+
+/** The host of a field whose chosen entry was deleted: it isn't found, and its events say why. */
+function goneHost(props: FieldStatesProps, deleted = true) {
+  return statesHost(props, (call) => {
+    const path = new URL(call.path, "https://cms.example.com").pathname;
+    const at = `/api/authoring/v1/entries/${(props.value as { id: string }).id}`;
+    if (path === at) return problem(404, "not_found", "entry", "There is no entry.", "Check the id.");
+    if (path !== `${at}/events`) return undefined;
+    return deleted
+      ? { status: 200, body: { items: [{ id: "0195f3b0-0000-7000-8000-00000000e001", type: "entry.deleted", changeset: null, actor: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, at: "2026-11-29T09:00:00Z", payload: {} }], next: null } }
+      : problem(404, "not_found", "entry", "There is no entry.", "Check the id.");
+  });
+}
+
+const untitled = (value: Json): Json => ({ ...(value as { [key: string]: Json }), sys: { title: null } });
+const gonePicture: FieldStatesProps = { ...Asset.args!, value: untitled(blossom) } as FieldStatesProps;
+const goneSpeaker: FieldStatesProps = { ...Reference.args!, value: untitled(ingrid) } as FieldStatesProps;
+
+/** The chosen picture was deleted: the field says so, and choosing another is the way on. */
+export const DeletedPicture: Story = { args: gonePicture, parameters: { fakeHost: goneHost(gonePicture) } };
+export const DeletedReference: Story = { args: goneSpeaker, parameters: { fakeHost: goneHost(goneSpeaker) } };
+/** The core doesn't say it is there: deleted long ago, or not the person's to read. */
+export const PictureOutOfSight: Story = { args: gonePicture, parameters: { fakeHost: goneHost(gonePicture, false) } };
 
 /** A picture whose use has a text of its own: that one comes first, and a line says so. */
 export const PictureWithItsOwnText: Story = {

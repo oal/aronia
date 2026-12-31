@@ -226,6 +226,14 @@ describe("jobs", () => {
     expect(screen.queryByTestId("job-queued")).toBeNull();
   });
 
+  it("says that nothing was run when what it kept is too old", async () => {
+    const intent = saveRunIntent(OLA, "versions.prune", "", Date.now() - 16 * 60_000);
+    const host = fakeHost(systemHost());
+    renderAt(`/system/jobs?resume=${intent.nonce}`, host);
+    expect((await screen.findByTestId("toast")).textContent).toContain("Nothing was done. Start again.");
+    expect(host.calls.filter((c) => c.path.endsWith("/run"))).toEqual([]);
+  });
+
   it("waits for a session that loads late, then runs it for its own person", async () => {
     const intent = saveRunIntent(OLA, "versions.prune", "");
     let signIn = () => {};

@@ -662,7 +662,8 @@ address begins at that page through the site's settings (articles under the jour
 - **In a changeset** the move, and every other action in the tree, is recorded there.
 
 **Unpublish, delete, restore and duplicate** show their dry run first: the side effects, the warnings, how much the page was read, and how many unpublished pages under a
-deleted one the tree would hide.
+deleted one the tree would hide. Unpublish and delete first say where the entry is used (`entries.whereUsed`), with links, and what happens there. The core leaves out uses in
+places the person can't read without saying so, so the dialog never says that nothing uses the entry, only that nothing they can see does.
 
 ### Lists
 
@@ -704,6 +705,7 @@ The library is **Media** (Filer) wherever a person reads its name, at `/admin/as
 - **The picker** in a field is the library over the editor, which stays as it was. A press chooses an asset, and **Use picture** in its bar, a double press or Enter puts it in the field. A single file uploaded there is
   used at once, unless another is chosen. Nothing is written after Cancel, Escape or Back, which close it. The picture's `alt` is written beside it there, with how many places it goes to,
   and is part of the form's saving. A use's own text field comes first.
+- **A chosen asset or entry that was deleted** is said to be, in its field, with choosing another as the way on. The core answers one the person can't read alike, so the field says "deleted" only when the entry's events do.
 - **An asset without a title goes by its file's name** everywhere.
 
 ## Changesets
@@ -866,9 +868,8 @@ typed and chosen; never a link or a confirm token) in the tab's `sessionStorage`
 `stepUp` link, returning to `/admin/people?resume=<nonce>`. From there it opens the same dialog, filled in, over the page it belongs to, with a notice that nothing
 has been done yet: the person finishes it. A deletion's dry run can already be refused so; the dialog then still says what
 goes, and Delete leads to the step-up page. The nonce works once, in this tab, for 15 minutes, and leaves the address at once.
-The round trip is shared with approving and destructive jobs, which act on the way back; People doesn't. For
-all three, what is kept is the person's own: it names their user, so somebody else who signs in on the tab
-gets nothing (no form filled in, nothing approved or run) and it is dropped, and signing out forgets it.
+Adding and removing a passkey reopen their dialog the same way. Approving a request or a schema plan and running a
+destructive job act on the way back. What is kept names its user, so somebody else who signs in on the tab gets nothing, and signing out forgets it.
 
 `roles.manage` is never taken from the last person who can give roles back (`refused`/`lastRoleManager`, [09](09-security.md#effective-rights)).
 
@@ -925,13 +926,8 @@ answers. *New webhook…*, *Send test* and a job's *Run now* are in the bar.
   it; a destructive job's dialog is an alert dialog saying it removes what can't be brought back, and sends
   `allowDestructive: true`. Restored mode and a host without the scheduler (`schedulerOn`, the worker role) are notices
   from `jobs.list`'s `restored` and `schedulerOn`.
-- **Step-up for a destructive run is the core's rule, not the admin's**: `jobs.run` of a destructive job from a
-  session-bound token (`Actor.SessionId`: the admin's) needs a step-up within `Aronia:Approvals:StepUpWindow`, as
-  approving does, and refuses with `stepUpRequired` and `stepUp` (the step-up page, returning to
-  `/admin/system/jobs`). A token without a session (the CLI's, a service's, an agent's) isn't asked: it has no session
-  to step up, and `allowDestructive` stays its confirmation; a session can't mint one to get past this (`tokens.create`,
-  `clients.create` and `clients.rotateSecret` from a session need the step-up, returning to `/admin/settings/connections`;
-  the admin makes neither today). The admin keeps what to run (job and input) in the tab's
+- **Step-up for a destructive run is the core's rule, not the admin's** ([09](09-security.md#approvals)). A token without a session
+  (the CLI's, a service's, an agent's) isn't asked: it has none to step up, and `allowDestructive` stays its confirmation. The admin keeps what to run (job and input) in the tab's
   `sessionStorage` under a nonce, sends the person to the step-up page with `?resume=<nonce>` on the way back, and runs
   it once, if the nonce is this tab's, the same person's and under 15 minutes old. Signing out forgets it.
 - **Event handlers** (`/admin/system/handlers`): a card per handler (declared or not) with its state (up to date,

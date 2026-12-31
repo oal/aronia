@@ -4298,6 +4298,28 @@ select.input {
   gap: var(--space-3);
   min-width: 0;
 }
+/* A chosen picture, file or entry that was deleted: its place, saying so, with the ways on under it. */
+.asset-gone-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 72px;
+  border: 1px dashed var(--control-border);
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
+}
+.asset-gone-mark .icon {
+  width: 24px;
+  height: 24px;
+}
+.ref-gone {
+  border-style: dashed;
+}
+.ref-gone > .icon {
+  flex: none;
+  color: var(--attn);
+}
 .asset-chosen:has(> .picture-text) {
   flex-wrap: wrap;
 }
@@ -9241,6 +9263,29 @@ tr[data-deleted] .cell-title {
 .move-confirm .dialog-body {
   display: grid;
   gap: var(--space-3);
+}
+/* Where an entry is used, in the dialog that deletes or unpublishes it. */
+.uses-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.uses-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .uses-list .text-link {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 .entry-action-warnings {
   margin: 0;

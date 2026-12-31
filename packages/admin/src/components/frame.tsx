@@ -90,9 +90,11 @@ export interface ShellControls {
   panel: PagePanel;
   /** Finds these words everywhere: Find takes them, with the focus. */
   findText: (text: string) => void;
+  /** Back from confirming who they are with nothing kept to go on with: the frame says that nothing was done. */
+  lapsed: () => void;
 }
 
-export const ShellContext = createContext<ShellControls>({ barSize: "wide", setStaged: () => {}, setStagedTitle: () => {}, setCrumbs: () => {}, setPlain: () => {}, slots: NO_SLOTS, panel: NO_PANEL, findText: () => {} });
+export const ShellContext = createContext<ShellControls>({ barSize: "wide", setStaged: () => {}, setStagedTitle: () => {}, setCrumbs: () => {}, setPlain: () => {}, slots: NO_SLOTS, panel: NO_PANEL, findText: () => {}, lapsed: () => {} });
 
 /** The entry on the stage, and apart from it its title, which changes with every keystroke: only what shows it is drawn again. */
 export const StagedContext = createContext<Staged | null>(null);
