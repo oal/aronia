@@ -199,6 +199,82 @@ public sealed class SearchStackCapTests
         Assert.Equal(1000, fillers.Count);
         Assert.DoesNotContain("01990000-0000-7000-8000-000000000001", fillers);
         Assert.Contains("01990000-0000-7000-8000-000000001005", fillers);
+        // Counting the matches finds the 1,001st, so it says there are more than 1,000; an offset past them is empty.
+        var counted = await engine.SearchAsync(scope, new SearchRequest { Q = "filler", Type = "article", Where = where, Limit = 50, Count = true }, Ct);
+        Assert.Equal(("moreThan", 1000L), ((string?)counted.Body!["totalKind"], (long?)counted.Body["total"]));
+        var past = await engine.SearchAsync(scope, new SearchRequest { Q = "filler", Type = "article", Where = where, Limit = 50, Offset = 1000, Count = true }, Ct);
+        Assert.Empty(Ids(past.Body!));
+        Assert.Null(past.Body!["next"]);
+        Assert.Equal(("moreThan", 1000L), ((string?)past.Body["totalKind"], (long?)past.Body["total"]));
+    }
+
+    /// <summary>
+    /// Published and draft matches share the newest 1,000 cap and its count: exactly 1,000 together are exact, and one
+    /// more match makes it moreThan.
+    /// </summary>
+    [Fact]
+    public async Task A_preview_stack_counts_published_and_draft_matches_on_both_sides_of_the_cap()
+    {
+        await using var host = await Hosts.StartAsync();
+        const string seed = """'{"kind":"system","id":"seed"}'""";
+        await SeedTinyDraftsAsync(host, 500);
+        await Database.ExecuteAsync(host, TestDb.Either($$"""
+            INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by)
+            SELECT ('01981000-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid, 'article', 'docs', 'active', '2026-01-01T00:00:00.000000Z', {{seed}}::jsonb
+            FROM generate_series(1, 500) n;
+            INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            SELECT 'docs', ('01981000-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid, 'en', 'article',
+                jsonb_build_object('id', '01981000-0000-7000-8000-' || lpad(n::text, 12, '0'), 'type', 'article', 'locale', 'en',
+                    'sys', jsonb_build_object('title', 'Published Draft ' || n, 'url', '/en/pub-draft-' || n),
+                    'fields', jsonb_build_object('heading', 'Published Draft ' || n, 'summary', 'draft', 'publishedOn', '2027-01-01')),
+                'seed', '2026-01-01T00:00:00.000000Z', 'etag-pub-draft-' || n
+            FROM generate_series(1, 500) n;
+            """, $$"""
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by)
+            SELECT printf('01981000-0000-7000-8000-%012d', i), 'article', 'docs', 'active', '2026-01-01T00:00:00.000000Z', {{seed}} FROM n;
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            SELECT 'docs', printf('01981000-0000-7000-8000-%012d', i), 'en', 'article',
+                json_object('id', printf('01981000-0000-7000-8000-%012d', i), 'type', 'article', 'locale', 'en',
+                    'sys', json_object('title', 'Published Draft ' || i, 'url', '/en/pub-draft-' || i),
+                    'fields', json_object('heading', 'Published Draft ' || i, 'summary', 'draft', 'publishedOn', '2027-01-01')),
+                'seed', '2026-01-01T00:00:00.000000Z', 'etag-pub-draft-' || i FROM n;
+            """));
+        await host.Services.GetRequiredService<SearchIndexer>().RebuildAsync(Ct);
+        var engine = host.Services.GetRequiredService<QueryEngine>();
+        var scope = new ReadScope(new StackSource([StackSource.SharedLayer]), engine.Schema.FindSite("docs")!, Reader.Anonymous);
+        async Task<(int Items, long? Total, string? Kind)> CountAsync()
+        {
+            var result = await engine.SearchAsync(scope, new SearchRequest { Q = "draft", Type = "article", Limit = 50, Count = true }, Ct);
+            Assert.Null(result.Problem);
+            Assert.Equal(50, Ids(result.Body!).Count);
+            return (50, (long?)result.Body!["total"], (string?)result.Body["totalKind"]);
+        }
+        Assert.Equal((50, 1000L, "exact"), await CountAsync());
+
+        // One more published match takes it over the cap.
+        await Database.ExecuteAsync(host, TestDb.Either($$"""
+            INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by)
+            VALUES ('01981000-0000-7000-8000-000000000501'::uuid, 'article', 'docs', 'active', '2026-01-01T00:00:00.000000Z', {{seed}}::jsonb);
+            INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            VALUES ('docs', '01981000-0000-7000-8000-000000000501'::uuid, 'en', 'article',
+                jsonb_build_object('id', '01981000-0000-7000-8000-000000000501', 'type', 'article', 'locale', 'en',
+                    'sys', jsonb_build_object('title', 'Published Draft 501', 'url', '/en/pub-draft-501'),
+                    'fields', jsonb_build_object('heading', 'Published Draft 501', 'summary', 'draft', 'publishedOn', '2027-01-01')),
+                'seed', '2026-01-01T00:00:00.000000Z', 'etag-pub-draft-501');
+            """, $$"""
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by)
+            VALUES ('01981000-0000-7000-8000-000000000501', 'article', 'docs', 'active', '2026-01-01T00:00:00.000000Z', {{seed}});
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            VALUES ('docs', '01981000-0000-7000-8000-000000000501', 'en', 'article',
+                json_object('id', '01981000-0000-7000-8000-000000000501', 'type', 'article', 'locale', 'en',
+                    'sys', json_object('title', 'Published Draft 501', 'url', '/en/pub-draft-501'),
+                    'fields', json_object('heading', 'Published Draft 501', 'summary', 'draft', 'publishedOn', '2027-01-01')),
+                'seed', '2026-01-01T00:00:00.000000Z', 'etag-pub-draft-501');
+            """));
+        await host.Services.GetRequiredService<SearchIndexer>().RebuildAsync(Ct);
+        Assert.Equal((50, 1000L, "moreThan"), await CountAsync());
     }
 
     [Fact]
@@ -274,6 +350,8 @@ public sealed class SearchStackCapTests
         Assert.Equal(1000, ids.Count);
         Assert.Contains("019d0000-0000-7000-8000-000000000001", ids);
         Assert.DoesNotContain("00000000-0000-7000-8000-000000000002", ids);
+        var counted = await engine.SearchAsync(scope, new SearchRequest { Q = "matchword", Type = "article", Limit = 50, Count = true }, Ct);
+        Assert.Equal(("moreThan", 1000L), ((string?)counted.Body!["totalKind"], (long?)counted.Body["total"]));
     }
 
     [Fact]

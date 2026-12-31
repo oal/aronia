@@ -14,7 +14,7 @@ namespace Aronia.Sqlite;
 internal static class SearchSql
 {
     /// <summary>The most matches a search ranks (docs/spec/06-api.md#search), the newest: a word most documents have costs no more to rank.</summary>
-    public const int MaxCandidates = 1000;
+    public const int MaxCandidates = SearchQuery.MaxRanked;
 
     private static string Config(SqliteDb db, string locale) =>
         db.List("SELECT fts_config FROM locales WHERE code = $1", r => r.GetString(0), Sql.Text(locale)).FirstOrDefault() ?? SearchText.Simple;
@@ -49,21 +49,28 @@ internal static class SearchSql
         var terms = new SearchTerms(config, query.Prefix is { } prefix ? prefix.Head : query.Text, query.Prefix?.Word);
         if (terms.IsEmpty)
         {
-            return new DocumentPage([], null);
+            return new DocumentPage([], query.Count ? 0 : null);
         }
         var hits = Published(db, query, terms);
         if (query.Source is StackSource)
         {
             hits.AddRange(Drafted(db, query, terms, config));
-            hits = [.. hits.OrderByDescending(h => Sql.Id(h.Entry), StringComparer.Ordinal).Take(MaxCandidates)];
         }
+        // The newest 1,000 are ranked; a counted search reads one more to tell exactly 1,000 from more.
+        hits = [.. hits.OrderByDescending(h => Sql.Id(h.Entry), StringComparer.Ordinal)];
+        var moreThan = query.Count && hits.Count > MaxCandidates;
+        if (hits.Count > MaxCandidates)
+        {
+            hits.RemoveRange(MaxCandidates, hits.Count - MaxCandidates);
+        }
+        long? total = query.Count ? hits.Count : null;
         var after = query.After is { } position ? (position.Values[0] ?? "0", position.EntryId) : ((string, Guid)?)null;
         var documents = PreviewStack.Documents(query.Source);
         var cut = query.Cut;
-        var pageHits = Best(hits, after).Take(query.Limit + 1).ToList();
+        var pageHits = Best(hits, after).Skip(query.Offset).Take(query.Limit + 1).ToList();
         if (pageHits.Count == 0)
         {
-            return new DocumentPage([], null);
+            return new DocumentPage([], total) { MoreThanTotal = moreThan };
         }
         string?[] Key(int index) => [Sql.Id(pageHits[index].Entry), pageHits[index].Locale, pageHits[index].Site];
         var parameters = new Parameters();
@@ -87,7 +94,7 @@ internal static class SearchSql
         }
         if (!query.Snippet)
         {
-            return new DocumentPage(ranked, null);
+            return new DocumentPage(ranked, total) { MoreThanTotal = moreThan };
         }
         // The hit past the page only says there is another: it needs no snippet.
         var shown = Math.Min(pageHits.Count, query.Limit);
@@ -154,7 +161,7 @@ internal static class SearchSql
             var source = sources[i]!;
             ranked[i] = ranked[i] with { Snippet = terms.Excerpt(source.Text, 30, 12), SnippetSource = source };
         }
-        return new DocumentPage(ranked, null);
+        return new DocumentPage(ranked, total) { MoreThanTotal = moreThan };
     }
 
     /// <summary>
@@ -181,7 +188,7 @@ internal static class SearchSql
             CROSS JOIN search_documents s ON s.id = m.id
             CROSS JOIN published_documents d ON coalesce(d.site_id, '') = coalesce(s.site_id, '') AND d.entry_id = s.entry_id AND d.locale = s.locale
             WHERE {Readable(query, p)}{where}{(query.Source is StackSource ? " AND " + PreviewStack.Untouched : "")}
-            LIMIT {MaxCandidates}
+            LIMIT {(query.Count ? MaxCandidates + 1 : MaxCandidates)}
             """,
             r =>
             {

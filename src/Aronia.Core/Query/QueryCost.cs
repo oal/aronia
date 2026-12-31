@@ -21,6 +21,9 @@ public static class QueryCost
     /// <summary>What a search costs beside its page: it ranks up to a thousand matches however few it returns.</summary>
     public const int Search = 1_000;
 
+    /// <summary>What a search's total costs (a search's <c>count=exact</c>, or GraphQL's <c>totalCount</c> or <c>totalKind</c>): full text may read the match again.</summary>
+    public const int SearchCount = 1_000;
+
     /// <summary>What a page of a tree costs beside its items: the walk may step over pages hidden from the reader (<see cref="QueryOptions.TreeBudget"/>).</summary>
     public const int Tree = 500;
 

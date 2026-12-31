@@ -172,8 +172,8 @@ token or a group may read. There is no HTTP client for .NET.
 - **A reader trusts the groups it is given**: the caller has checked the visitor. It checks a preview token as the Query API does.
 - **An instance holds what its visitor may read.** A field or computed value that `[Visibility]` hides is `null` or an empty list. `[RequiresPermission]` and `[PersonalData]` hide nothing from visitors ([04](04-schema.md#computed-values-rules)).
 - **`[Include]` names the references to read whole**, at most three deep. Reading one that wasn't included throws and names the include to add; one that isn't live is `null`.
-  A component view's includes apply wherever it is, except inside an included entry.
-- **Numbered pages:** `Skip(count).Take(size).WithTotal()` reads by offset and sets `Total`; `Skip` refuses `After` and offsets over `Aronia:Query:MaxOffset`; cursors suit load more and exports.
+  A component view's includes apply except inside an included entry.
+- **Numbered pages:** `Skip(count).Take(size).WithTotal()` reads by offset, sets `Total` (searches too; `TotalKind`: `exact`, `moreThan` or `ranked`); `Skip` refuses `After` and offsets over `Aronia:Query:MaxOffset`.
 - **The query offers only what the engine supports.** A refused filter or sort is a build error.
 - **Several reads may run at once** on one reader. `ResolveAsync` sets the locale of the reads after it, so it is awaited first. Each read holds one connection and
   never waits for a second while it does, so a small pool makes reads slower and can't deadlock them.
