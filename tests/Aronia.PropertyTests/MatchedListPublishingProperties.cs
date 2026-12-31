@@ -228,6 +228,12 @@ internal sealed class MatchedListPublishingModel
         return [];
     }
 
+    private bool IsUntouched(int locale) =>
+        _published[locale] is null && _lastPublished[locale] is null &&
+        (_changeset[locale] ?? _shared[locale]).Count == 0;
+
+    private List<PubItem> EffectiveBase(int locale) => IsUntouched(locale) ? [] : BaseItems(locale);
+
     private static List<PubItem> Copy(IEnumerable<PubItem> items) => [.. items.Select(i => i.Copy())];
 
     private static List<PubItem> Carry(List<PubItem> before, List<PubItem> after, List<PubItem> other, out List<string> lost)
@@ -725,7 +731,7 @@ internal sealed class MatchedListPublishingModel
             .Distinct().OrderBy(l => Locales[l], StringComparer.Ordinal).ToList();
         void CarryInto(int source, IEnumerable<int> targetList)
         {
-            var sourceBase = BaseItems(source);
+            var sourceBase = EffectiveBase(source);
             var sourceCurrent = Copy(_changeset[source]!);
             if (!StructureChanged(sourceBase, sourceCurrent))
             {
@@ -770,26 +776,37 @@ internal sealed class MatchedListPublishingModel
                 .Distinct().OrderBy(l => Locales[l], StringComparer.Ordinal).ToList();
             CarryInto(source, targets);
         }
-        // Last, every language in the changeset has the same items: when published versions differ so that the
-        // differences above leave entering and existing drafts apart, the changeset's existing draft wins.
-        if (existing.Count > 0)
+        // Last, untouched never-published entering drafts take the language already there, or a live one,
+        // while items that differ only because published versions differ stay different.
+        int? alignSource = null;
+        foreach (var l in existing.Concat(entering))
         {
-            foreach (var locale in entering)
+            if (!IsUntouched(l))
             {
-                AlignInto(locale, existing[0]);
+                alignSource = l;
+                break;
             }
         }
-        else if (entering.Count > 1)
+        if (alignSource is null)
         {
-            for (var i = 1; i < entering.Count; i++)
+            for (var l = 0; l < 3; l++)
             {
-                AlignInto(entering[i], entering[0]);
+                if (_changeset[l] is null && _live[l] && !_unpublishedInChangeset.Contains(l))
+                {
+                    alignSource = l;
+                    break;
+                }
             }
+        }
+        foreach (var locale in entering.Where(l => alignSource is not null && l != alignSource && IsUntouched(l)))
+        {
+            AlignInto(locale, alignSource!.Value);
         }
         void AlignInto(int locale, int source)
         {
             var before = Copy(_changeset[locale]!);
-            var after = Carry(BaseItems(locale), _changeset[source]!, before, out var lost);
+            var sourceItems = _changeset[source] ?? _published[source] ?? _lastPublished[source] ?? [];
+            var after = Carry(EffectiveBase(locale), sourceItems, before, out var lost);
             if (SameItems(before, after))
             {
                 return;
@@ -1122,6 +1139,8 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
     private readonly Dictionary<string, string> _versionContents = new(StringComparer.Ordinal);
     private string? _entry;
     private string _changeset = "";
+    private readonly Dictionary<int, JsonObject?> _publishedViews = [];
+    private readonly HashSet<string> _removedKeys = new(StringComparer.Ordinal);
 
     public IReadOnlyDictionary<string, int> Reasons => _reasons;
 
@@ -1145,11 +1164,16 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
     public async Task RunAsync(IReadOnlyList<PubCommand> program)
     {
         var model = new MatchedListPublishingModel();
+        _publishedViews.Clear();
+        _removedKeys.Clear();
         await SetupAsync();
+        await RefreshPublishedAsync();
         await CheckViewsAsync(model, "setup");
         for (var index = 0; index < program.Count; index++)
         {
             var command = program[index];
+            var mayPublish = command is PubPublish or PubUnpublish or PubEnd or PubPublishChangeset or PubUpdateScheduled or PubPublishWith;
+            var beforePublished = mayPublish ? new Dictionary<int, JsonObject?>(_publishedViews) : null;
             var outcome = model.Execute(command);
             try
             {
@@ -1166,17 +1190,29 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
                         throw new PropertyFailure($"Step {index} ({command}): text '{text}' taken from {Locale(locale)} is in no checkpoint or published version.");
                     }
                 }
-                if (outcome.PublishedTogether.Count > 1)
+                if (command is PubWrite { Write: PubWriteKind.Remove } remove && outcome.Reason is null)
                 {
-                    var shapes = new List<(string Locale, string Shape)>();
-                    foreach (var locale in outcome.PublishedTogether.OrderBy(l => Locale(l), StringComparer.Ordinal))
+                    _removedKeys.Add(remove.Key);
+                }
+                if (mayPublish)
+                {
+                    await RefreshPublishedAsync();
+                    for (var locale = 0; locale < 3; locale++)
                     {
-                        var read = await ReadPublishedAsync(locale);
-                        shapes.Add((Locale(locale), MatchedListInvariant.Shape(read)));
+                        if (beforePublished![locale] is null || _publishedViews[locale] is null)
+                        {
+                            continue;
+                        }
+                        var oldKeys = ItemKeys(beforePublished[locale]);
+                        var newKeys = ItemKeys(_publishedViews[locale]);
+                        foreach (var gone in oldKeys.Where(k => !newKeys.Contains(k) && !_removedKeys.Contains(k)))
+                        {
+                            throw new PropertyFailure($"Step {index} ({command}): live item '{gone}' disappeared from '{Locale(locale)}' without a command removing it.");
+                        }
                     }
-                    if (shapes.Any(x => x.Shape != shapes[0].Shape))
+                    if (beforePublished is not null)
                     {
-                        throw new PropertyFailure($"Step {index} ({command}): live languages published together differ: {string.Join(" | ", shapes.Select(x => $"{x.Locale}: {x.Shape}"))}.");
+                        await CheckPublishedTogetherAsync(outcome, beforePublished, index, command);
                     }
                 }
                 await CheckViewsAsync(model, $"step {index} ({command})");
@@ -1500,9 +1536,105 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
             CheckItems(read, model.ChangesetView(locale), $"{where} changeset {Locale(locale)}");
             shapes.Add((Locale(locale), MatchedListInvariant.Shape(read)));
         }
-        if (shapes.Any(k => k.Shape != shapes[0].Shape))
+        for (var i = 0; i < shapes.Count; i++)
         {
-            throw new PropertyFailure($"{where}: changeset languages differ in items or invariant values: {string.Join(" | ", shapes.Select(k => $"{k.Locale}: {k.Shape}"))}.");
+            for (var j = i + 1; j < shapes.Count; j++)
+            {
+                if (shapes[i].Shape != shapes[j].Shape && BaseShape(shapes[i].Locale) == BaseShape(shapes[j].Locale))
+                {
+                    throw new PropertyFailure($"{where}: changeset languages differ in items or invariant values while their published versions agree: {shapes[i].Locale}: {shapes[i].Shape} | {shapes[j].Locale}: {shapes[j].Shape}");
+                }
+            }
+        }
+    }
+
+    private static List<string> ItemKeys(JsonObject? view) =>
+        view?["fields"]?["inputs"] is JsonArray inputs
+            ? [.. inputs.OfType<JsonObject>().Select(i => (string?)i["key"]).Where(k => k is not null).Select(k => k!)]
+            : [];
+
+    private async Task RefreshPublishedAsync()
+    {
+        for (var locale = 0; locale < 3; locale++)
+        {
+            _publishedViews[locale] = await TryReadPublishedAsync(locale);
+        }
+    }
+
+    private async Task<JsonObject?> TryReadPublishedAsync(int locale)
+    {
+        var code = Locale(locale);
+        var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, $"entries/{_entry}/versions?locale={code}&kind=published&limit=1", null);
+        if (status != HttpStatusCode.OK)
+        {
+            throw new PropertyFailure($"Reading published versions of {code} answered {(int)status}: {text}");
+        }
+        if (json?["items"] is not JsonArray items || items.Count == 0)
+        {
+            return null;
+        }
+        var id = (string)items[0]!["id"]!;
+        var (versionStatus, versionJson, versionText) = await SendAsync(host.Authoring, HttpMethod.Get, $"entries/{_entry}/versions/{id}", null);
+        if (versionStatus != HttpStatusCode.OK)
+        {
+            throw new PropertyFailure($"Reading published version {id} answered {(int)versionStatus}: {versionText}");
+        }
+        return versionJson!.AsObject();
+    }
+
+    private string BaseShape(string locale)
+    {
+        var index = Array.IndexOf(MatchedListPublishingModel.Locales, locale);
+        if (index >= 0 && _publishedViews.TryGetValue(index, out var own) && own is not null)
+        {
+            return MatchedListInvariant.Shape(own);
+        }
+        for (var l = 0; l < 3; l++)
+        {
+            if (_publishedViews.TryGetValue(l, out var live) && live is not null)
+            {
+                return MatchedListInvariant.Shape(live);
+            }
+        }
+        return "";
+    }
+
+    private async Task CheckPublishedTogetherAsync(PubOutcome outcome, Dictionary<int, JsonObject?> before, int step, PubCommand command)
+    {
+        if (outcome.PublishedTogether.Count <= 1)
+        {
+            return;
+        }
+        var afterShapes = outcome.PublishedTogether.ToDictionary(l => l,
+            l => _publishedViews[l] is { } view ? MatchedListInvariant.Shape(view) : null);
+        string BeforeBaseShape(int locale)
+        {
+            if (before[locale] is { } own)
+            {
+                return MatchedListInvariant.Shape(own);
+            }
+            for (var l = 0; l < 3; l++)
+            {
+                if (before[l] is { } live)
+                {
+                    return MatchedListInvariant.Shape(live);
+                }
+            }
+            return "";
+        }
+        foreach (var a in outcome.PublishedTogether)
+        {
+            foreach (var b in outcome.PublishedTogether)
+            {
+                if (a >= b || before[a] is null && before[b] is null)
+                {
+                    continue;
+                }
+                if (BeforeBaseShape(a) == BeforeBaseShape(b) && afterShapes[a] != afterShapes[b])
+                {
+                    throw new PropertyFailure($"Step {step} ({command}): live languages published together from equal published versions differ: {Locale(a)}: {afterShapes[a]} | {Locale(b)}: {afterShapes[b]}");
+                }
+            }
         }
     }
 

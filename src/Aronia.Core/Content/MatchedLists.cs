@@ -1136,20 +1136,6 @@ public static class MatchedLists
             }
             return normalized;
         }
-        JsonObject NormalizeSingle(FieldSchema singleField, MatchedContext singleContext, JsonObject component)
-        {
-            var normalized = new JsonObject { ["key"] = component["key"]?.DeepClone(), ["type"] = TypeOf(component) };
-            if (Shared(component))
-            {
-                normalized["ref"] = component["ref"]?.DeepClone() ?? component["sys"]?["ref"]?.DeepClone();
-                return normalized;
-            }
-            if (ItemSet(schema, singleField, component) is { } set && component["fields"] is JsonObject fields)
-            {
-                normalized["fields"] = NormalizeFields(set, singleField.ChildContext(singleContext), fields);
-            }
-            return normalized;
-        }
         JsonArray NormalizeList(FieldSchema listField, MatchedContext listContext, JsonArray? list)
         {
             var normalized = new JsonArray();
@@ -1181,7 +1167,7 @@ public static class MatchedLists
                 }
                 else if (inner.Kind == FieldKind.Component && value is JsonObject component)
                 {
-                    normalized[inner.Key] = NormalizeSingle(inner, fieldsContext, component);
+                    normalized[inner.Key] = NormalizeItem(inner, fieldsContext, component);
                 }
                 else if (inner.Kind == FieldKind.Object && inner.Object is { } objectSchema && value is JsonObject plain)
                 {

@@ -484,6 +484,19 @@ internal static class MatchedWrites
             baseFields[locale] = BaseFieldsFor(ctx, loaded, part);
             current[locale] = (JsonObject)part.CurrentFields.DeepClone();
         }
+        bool Untouched(PartState p) => p.Published is null && p.LastPublished is null &&
+            fields.Any(f => p.Draft?.ChangedFields.Contains(f.Key, StringComparer.Ordinal) != true);
+        foreach (var locale in enteringSet.Concat(existingSet).Concat(targets).Distinct(StringComparer.Ordinal))
+        {
+            if (loaded.Variant(locale) is not { } part || !Untouched(part))
+            {
+                continue;
+            }
+            foreach (var field in fields.Where(f => part.Draft?.ChangedFields.Contains(f.Key, StringComparer.Ordinal) != true))
+            {
+                baseFields[locale][field.Key] = part.BaseFields[field.Key]?.DeepClone();
+            }
+        }
         var pending = new Dictionary<string, ReconcileWrite>(StringComparer.Ordinal);
         void Note(string locale, JsonObject before, List<string> changed, List<string> lostFields)
         {
@@ -555,13 +568,13 @@ internal static class MatchedWrites
         }
         // Last, every language in the changeset has the same items: when published versions differ so that the
         // differences above leave entering and existing drafts apart, the changeset's existing draft wins.
-        void AlignTo(string locale, string source)
+        void AlignTo(string locale, string source, IReadOnlyCollection<FieldSchema>? onlyFields = null)
         {
             var before = current[locale];
             var after = (JsonObject)before.DeepClone();
             var changed = new List<string>();
             var lostFields = new List<string>();
-            foreach (var field in fields)
+            foreach (var field in onlyFields ?? fields)
             {
                 var oldList = baseFields[locale][field.Key] as JsonArray;
                 var newList = current[source][field.Key] as JsonArray;
@@ -587,19 +600,13 @@ internal static class MatchedWrites
                 Note(locale, before, changed, lostFields);
             }
         }
-        if (existingSet.Count > 0)
+        var alignSource = existingSet.Concat(enteringSet).FirstOrDefault(l => !Untouched(loaded.Variant(l)!))
+            ?? targets.FirstOrDefault(l => loaded.Variant(l) is { Draft: null, Published: not null });
+        foreach (var locale in enteringSet.Where(l => alignSource is not null && l != alignSource && Untouched(loaded.Variant(l)!)))
         {
-            foreach (var locale in enteringSet)
-            {
-                AlignTo(locale, existingSet[0]);
-            }
-        }
-        else if (enteringSet.Count > 1)
-        {
-            for (var i = 1; i < enteringSet.Count; i++)
-            {
-                AlignTo(enteringSet[i], enteringSet[0]);
-            }
+            var untouchedFields = fields.Where(f =>
+                loaded.Variant(locale)!.Draft?.ChangedFields.Contains(f.Key, StringComparer.Ordinal) != true).ToList();
+            AlignTo(locale, alignSource!, untouchedFields);
         }
         // Shared values and order that the changeset's drafts replaced in entering drafts are warned and kept in
         // a checkpoint.
@@ -613,7 +620,9 @@ internal static class MatchedWrites
             {
                 var lost = MatchedLists.ChangedInvariantKeys(ctx.Schema, field, MatchedContext.Entry,
                     write.Before[field.Key] as JsonArray, write.After[field.Key] as JsonArray);
-                foreach (var item in lost)
+                var own = MatchedLists.ChangedInvariantKeys(ctx.Schema, field, MatchedContext.Entry,
+                    baseFields[write.Locale][field.Key] as JsonArray, write.Before[field.Key] as JsonArray);
+                foreach (var item in lost.Where(k => own.Contains(k, StringComparer.Ordinal)))
                 {
                     if (!write.LostItems.Contains((field.Key, item)))
                     {
@@ -991,7 +1000,8 @@ internal static class MatchedWrites
 
     /// <summary>Where the texts a write removed or replaced are still held.</summary>
     private static string Where(PartState? part) =>
-        part is { Draft: not null } ? "a checkpoint in the entry's history"
+        part is { Draft.ChangedFields.Count: 0, Published: not null } ? "the published version"
+        : part is { Draft: not null } ? "a checkpoint in the entry's history"
         : part is { Base: not null } ? "the published version"
         : part is { SharedDraft: not null } ? "the shared draft"
         : "the entry's history";

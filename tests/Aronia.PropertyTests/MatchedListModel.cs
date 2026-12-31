@@ -837,6 +837,11 @@ internal sealed class MatchedModel
         return new FieldsModel { Inputs = [] };
     }
 
+    private bool IsUntouched(int locale) =>
+        !_published[locale] && (Changeset[locale] ?? SharedView(locale)).Inputs.Count == 0;
+
+    private FieldsModel EffectiveBaseFor(int locale) => IsUntouched(locale) ? new FieldsModel { Inputs = [] } : BaseItemsFor(locale);
+
     private static List<string> ChangedFieldsOf(FieldsModel before, FieldsModel after)
     {
         var changed = new List<string>();
@@ -912,7 +917,7 @@ internal sealed class MatchedModel
             // First: each language already in the changeset, in the site's order, into every entering draft.
             foreach (var source in existing)
             {
-                var sourceBase = BaseItemsFor(source);
+                var sourceBase = EffectiveBaseFor(source);
                 var sourceCurrent = Changeset[source]!;
                 if (!HasCarriage(sourceBase.Inputs, sourceCurrent.Inputs))
                 {
@@ -933,7 +938,7 @@ internal sealed class MatchedModel
             // Then: each entering language, in the site's order, into the other entering drafts, the existing drafts and live languages without one.
             foreach (var source in entering)
             {
-                var sourceBase = BaseItemsFor(source);
+                var sourceBase = EffectiveBaseFor(source);
                 var sourceCurrent = views[source];
                 if (!HasCarriage(sourceBase.Inputs, sourceCurrent.Inputs))
                 {
@@ -970,16 +975,35 @@ internal sealed class MatchedModel
                     return outcome;
                 }
             }
-            // Last, every language in the changeset has the same items: when published versions differ so that the
-            // differences above leave entering and existing drafts apart, the changeset's existing draft wins.
-            var existingSide = existing.Count > 0 ? existing[0] : (entering.Count > 1 ? entering[0] : -1);
-            if (existingSide >= 0)
+            // Last, untouched never-published entering drafts take the language already there, or a live one,
+            // while items that differ only because published versions differ stay different.
+            int? alignSource = null;
+            foreach (var l in existing.Concat(entering).OrderBy(l => LocaleCodes[l], StringComparer.Ordinal))
             {
-                foreach (var target in entering.Where(l => l != existingSide).ToList())
+                if (!IsUntouched(l))
+                {
+                    alignSource = l;
+                    break;
+                }
+            }
+            if (alignSource is null)
+            {
+                for (var l = 0; l < LocaleCodes.Length; l++)
+                {
+                    if (_published[l] && Changeset[l] is null && !entering.Contains(l))
+                    {
+                        alignSource = l;
+                        break;
+                    }
+                }
+            }
+            if (alignSource is { } sourceSide)
+            {
+                foreach (var target in entering.Where(l => l != sourceSide && IsUntouched(l)).ToList())
                 {
                     var before = views[target];
                     var after = before.Clone();
-                    after.Inputs = CarryInputs(BaseItemsFor(target).Inputs, views[existingSide].Inputs, before.Inputs);
+                    after.Inputs = CarryInputs(new List<InputModel>(), views[sourceSide].Inputs, before.Inputs);
                     if (!SameInputs(before.Inputs, after.Inputs))
                     {
                         views[target] = after;

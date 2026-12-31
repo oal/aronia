@@ -932,71 +932,71 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   A `[Invariant]` field of a component or plain object in a list or reachable from a component type is an **invariant
   item field**, the same in every language and carried like a move (`fields[].matchedInvariant`, unlike
   standalone `localized: false`). Every other item field is per language. Component and plain-object lists
-  inside a matched item are matched too; a single component or plain object stays in it, and rich-text components are not matched. A shared component is the same entry in every language. It walks four
+  inside a matched item are matched too; a single component or plain object stays in it, and rich-text components are not matched. It walks four
   contexts: entry fields, embedded, matched items and invariant values. A field is matched with `[Matched]` on the entry, or without `[Invariant]` in a matched item, where it is invariant only there.
-  `[Invariant]` on a nested list (a list of plain objects included), single component or plain object inside a matched
-  item makes the whole value the same in every language, texts too, and further `[Matched]` or `[Invariant]` inside
-  adds nothing.
+  `[Invariant]` on a nested list, single component or plain object in a matched item makes the whole value the same in
+  every language, texts too; further marks inside add nothing.
 
   `[Matched]` is allowed on a localized `Components<T>` field of a type whose entries have languages: a page, entry,
   asset or localized standalone component. Only embedded, it is `ARN0046`, as is a non-localized field or a type
   without languages: a list in a matched item is already matched, and one in an ordinary item has no counterpart
   elsewhere. A standalone embedded component keeps it for its own entries. A type used in a matched item anywhere is
   not warned about in an ordinary list; a site's own type reachable from a component or in a list but never in a
-  matched item warns `ARN0047`, but no build or site reports it about a package's type. A plain
+  matched item warns `ARN0047`, but no build or site reports a package's type. A plain
   object field held only by an entry, page or asset, in no list and unreachable from components, is `ARN0021`. Turning `[Matched]` on in an applied manifest is an `unsupported` schema
   plan step: existing languages may differ and `entries.alignList` is not built; becoming localized and matched in
   one deploy is also refused, hinting to stay invariant or use a new field. Turning an item field's
-  `[Invariant]` on is refused only when matched lists in both models reach it, directly or through nested lists.
+  `[Invariant]` on is refused only when matched lists in both models reach it, directly or nested.
   A new matched field, a newly allowed component type in a matched list, and an `[Invariant]` on a component held
   only by ordinary lists are allowed; replacing a plain object field of the same class or a matched field starts
   empty. Turning either off is an `alterField` step that changes no stored data; its hint says to remove it, move
   content to a new field or revert the package.
 - **Matched lists on write.** A keyed node (list item, single component or shared reference) pairs with the node of
-  the same key in the other language's field, wherever it stands; place pairs only keyless values (plain objects,
-  single values). Other types, or shared and embedded, pair no texts. The other field is built from the writer's new
+  the same key in the other language's field, wherever it stands; place pairs only keyless values. Other types, or shared and embedded, pair no texts. The other field is built from the writer's new
   field: a paired node keeps its per-language texts, one without a pair is new with default texts, and invariant
   values follow the writer. A plain object missing in another language stays missing unless set or cleared; setting it
   gives writer shape and invariants. Unknown fields stay in each existing language, and go to a new item only when
   invariant. A write changing no key, item or invariant carries nothing; it warns `textsLost` and
   `matchedListKeys`. Loss is compared afterwards by key: a text gone from the node with the same key and type is
-  lost, as are a cleared plain object's texts and a replaced shared reference's, but not a removed whole item's. It copies no text except by reuse and leaves other fields, texts and references per language alone.
+  lost, as are a cleared plain object's texts and a replaced shared reference's, but not a removed whole item's. It copies no text except by reuse and leaves other fields and references per language alone.
   Every write path carries:
   `entries.update`, `entries.replacePart` (also creating a variant), `entries.addLocale` when its values change items,
-  restore, conflict resolution, discarding one language, `components.extract`, `components.inline`, plans and copying
-  paths. `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` change no other
+  restore, conflict resolution, discarding one language, `components.extract`, `components.inline`, plans and copies. `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` change no other
   language. A new language without `from` starts lists from the default language or the first, keeping
   keys, types, shared references and invariant values, defaulting other fields and skipping languages the changeset
   takes down. An entry with one language asks for no other. A write compares the list its patch
   applied to, not the defaults shown. A key used twice in another language's part refuses with
   `validation`/`fieldInvalid`, naming language and key.
   - **Lists sent without keys.** A matched list sent without keys reuses stored keys by position and type when lengths
-    and types match and named keys match those positions, none named elsewhere, warning `matchedListKeys` at the
+    and types match and named keys match those positions, none elsewhere, warning `matchedListKeys` at the
     field's pointer. Otherwise named keys stay, other items get new keys, and it warns when an item leaves the field.
     Nested matched lists compare with the item of that key, or its position when the outer list paired, wherever it
-    stood. A keyless single component or plain object keeps its key. Unmatched lists reuse keys by position
+    stood. A keyless single component or object keeps its key. Unmatched lists reuse keys by position
     without warning. Stored keys are unique.
   - **Layers and revisions.** Shared drafts carry into other languages' shared drafts. In a changeset, a live other
     language forks from its published version; one unpublished or deleted by it, or only in shared drafts, is skipped
     until it publishes. A language that enters a changeset, by `changesets.addEntry` (`move`, `discardShared`),
     `changesets.updateScheduled` or a write, is reconciled with the languages already there. One entering from the
     shared draft brings every language with a shared draft, whatever parts or locales named; one from the published
-    version brings nobody, has an empty difference and only receives. Rights and leases are checked for
-    each first; a refusal and the warning name them. A language's difference is from its draft's base to its list;
-    a never-published one uses a live language's published list as its base, or empty when none is live. Every
-    language with a difference is carried, in the site's language order: first each existing draft into the entering
-    ones, then each entering one into the rest. Afterwards every language in the changeset has the same items,
-    order and invariant values; the changeset's value wins a conflict, with the shared value checkpointed and a
-    `textsLost` warning naming the item. A write then applies and carries as any other write there, from the
-    saved drafts. Live languages outside the changeset get a difference as from any write there. A carry is one edit:
-    one revision, one approval drop; shared carries drop none.
-  - **Parts and results.** Each changed part is a draft edit emitting its own `entry.draftSaved` in that layer, named
+    version brings nobody, has an empty difference and only receives. Rights and leases are checked first; a
+    refusal and the warning name them. A language's difference is from its draft's base to its list; a never-published
+    one uses a live language's published list as its base, or empty when none is live. An untouched list (never
+    published, field not in its changed fields) carries nothing, only receives. Every language
+    with a difference is carried, in the site's language order: first each existing draft into the entering ones, then
+    each entering one into the rest. Afterwards every language in the changeset has the same items, order and
+    invariant values, except differences only between published versions (one published alone), which stay until
+    shared drafts publish; those already hold the pending item. An item that is live only goes away when someone
+    removed it. The changeset's value wins a conflict, with the shared value checkpointed and a `textsLost` warning
+    naming the item. A write then applies and carries as any other write there, from the saved drafts. Live languages
+    outside get a difference as from any write there. A carry is one edit: one revision, one approval
+    drop; shared carries drop none.
+  - **Parts and results.** Each changed part is a draft edit emitting `entry.draftSaved`, named
     in `otherLocales` with revision and changed fields. A carry leaves conflict markers; a stale edit gets
     `conflict`/`fieldConflict` naming the field.
   - **Removal wins, with a checkpoint.** Removing or replacing an item or component discards another language's texts
     in it unless an added or moved item takes them by key and type. Replacing a component, plain object or shared reference
-    loses texts; removing its whole item does not. Checkpoints keep each losing language's texts first, with reason
-    `autosave`, author and time, even in one autosave interval, unless the latest holds them; no draft before a
+    loses texts; removing the whole item does not. Checkpoints keep each losing language's texts first, with reason
+    `autosave`, author and time, unless the latest holds them; no draft before a
     changeset fork means none, the published version holding them. `textsLost` at the field's pointer names each losing
     language and where its texts are.
   - **Leases and grants.** A lease on another language warns `leasedBy`, or refuses with `draftLeased` under blocking
@@ -1005,7 +1005,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     language-limited grant edits covered texts; changing another language refuses whole before any save, naming
     every language left out; dry run agrees.
   - **Publishing.** Each language publishes by itself. A new item's required text is empty elsewhere, so it
-    can't publish until written; live content stays. After publishing some languages, the old-to-new item change applies by key to shared drafts of languages left out, on every publish path;
+    can't publish until written; live content stays. After publishing some languages, the old-to-new item change applies by key to shared drafts of languages left out;
     other changesets' drafts stay untouched. It asks no grant of a language it carries to: the change was allowed when
     made. An edit lease on a carried-to language never refuses it; it warns
     `leasedBy` naming it, and its holder saving an older base gets `conflict`/`fieldConflict`.
@@ -1016,7 +1016,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     the source has it and does not carry. A changeset with an untranslated language stops with `requiredMissing`; the
     fix is `changesets.removeEntry` with `parts` naming it. A carried-only draft publishes its
     language only while it is live at the publish moment (a scheduled one's time); else it is kept,
-    the language left out, and `languageNotLive` warns only for the target, never another scheduled changeset checked. A written draft publishes as today, and a never-live one may come in
+    the language left out, and `languageNotLive` warns only for the target, never another scheduled changeset. A written draft publishes as today, and a never-live one may come in
     on first publish.
   - **Restore and discard.** Restoring a version returns its tree, then every node added since (key absent anywhere in
     the part) with current values, keys matched over the whole field, singles and plain objects too. An added node goes into its current container by its key; if gone or a single
