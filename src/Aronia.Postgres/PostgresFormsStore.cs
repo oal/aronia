@@ -398,7 +398,7 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
         var removed = await ListAsync(
             """
             DELETE FROM forms_submissions WHERE id IN (
-                SELECT id FROM forms_submissions WHERE delete_at <= $1 ORDER BY delete_at, id LIMIT $2
+                SELECT id FROM forms_submissions WHERE delete_at <= $1 ORDER BY delete_at, id LIMIT $2 FOR UPDATE SKIP LOCKED
             ) AND delete_at <= $1
             RETURNING id
             """,

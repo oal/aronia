@@ -493,9 +493,10 @@ public sealed class FormsEmailTests
         {
             ["input"] = new JsonObject { ["submission"] = id.ToString() },
         })).Expect(System.Net.HttpStatusCode.Accepted);
-        Assert.Equal(1, await RunJobsAsync(host));
+        // The run by hand, and the one it queued.
+        Assert.Equal(2, await RunJobsAsync(host));
         Assert.Empty(sender.Sent);
-        var result = await Database.ScalarTextAsync(host, "SELECT result::text FROM aronia.job_runs WHERE job = 'forms.email' ORDER BY created_at DESC LIMIT 1");
+        var result = await Database.ScalarTextAsync(host, "SELECT result::text FROM aronia.job_runs WHERE job = 'forms.email' AND result::text LIKE '%skipped%' ORDER BY created_at DESC LIMIT 1");
         Assert.Equal("notPassedOn", (string?)JsonNode.Parse(result!)!["skipped"]);
     }
 
@@ -1131,8 +1132,7 @@ public sealed class FormsEmailTests
     {
         var sender = new ScriptedEmailSender();
         await using var host = await FormsSubmissions.StartAsync(
-            configure: cms => cms.Services.AddSingleton<IEmailSender>(sender),
-            forms: options => options.EmailAttemptLimit = TimeSpan.FromSeconds(1));
+            configure: cms => cms.Services.AddSingleton<IEmailSender>(sender));
         using var root = FormsSubmissions.Root(host);
         var token = await FormsSubmissions.TokenAsync(host);
         var form = await FormsSubmissions.CreateFormAsync(host, ContactInputs());
@@ -1141,7 +1141,7 @@ public sealed class FormsEmailTests
         var id = await SubmitAsync(host, root, token, form, ContactAnswers());
         sender.OnSend = (_, _) =>
         {
-            host.Clock.Advance(TimeSpan.FromSeconds(2));
+            host.Clock.Advance(TimeSpan.FromMinutes(5));
             return ValueTask.CompletedTask;
         };
 
@@ -1326,7 +1326,7 @@ public sealed class FormsEmailTests
     public async Task Not_spam_beside_the_prune_keeps_the_submission()
     {
         Assert.SkipWhen(SqliteTestStorage.Selected,
-            "SQLite has one writer, so prune cannot run between its read and delete; Postgres checks the time again on the outer delete.");
+            "SQLite has one writer, so prune cannot run between its read and delete; on Postgres prune passes over a row that somebody else has locked.");
         var sender = new ScriptedEmailSender();
         await using var host = await FormsSubmissions.StartAsync(configure: cms => cms.Services.AddSingleton<IEmailSender>(sender));
         using var root = FormsSubmissions.Root(host);
@@ -1336,24 +1336,18 @@ public sealed class FormsEmailTests
         var id = await SubmitAsync(host, root, token, form, ContactAnswers(), hidden: "bot");
         var due = host.Clock.GetUtcNow().AddDays(7);
         var storage = host.Services.GetRequiredService<Aronia.Storage.IStorage>();
-        Task<int> pruning;
         await using (var a = await storage.BeginAsync(Ct))
         {
             var changes = await a.Forms.MarkSpamAsync("main", Guid.Parse(form), [id], false, due.AddSeconds(-1), Ct);
             Assert.Single(changes.LeftSpam);
             Assert.True(await a.Forms.TryClaimPassOnAsync(id, Ct));
-            pruning = Task.Run(async () =>
+            await using (var b = await storage.BeginAsync(Ct))
             {
-                await using var b = await storage.BeginAsync(Ct);
-                var n = await b.Forms.PruneAsync(due, 100, Ct);
+                Assert.Equal(0, await b.Forms.PruneAsync(due, 100, Ct));
                 await b.CommitAsync(Ct);
-                return n;
-            }, Ct);
-            await Task.Delay(1500, Ct);
-            Assert.False(pruning.IsCompleted);
+            }
             await a.CommitAsync(Ct);
         }
-        Assert.Equal(0, await pruning);
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_submissions WHERE id = $1", id));
     }
 

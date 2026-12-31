@@ -248,12 +248,6 @@ public sealed class FormsOptions
     /// </summary>
     public bool EmailLinkOnly { get; set; }
 
-    /// <summary>
-    /// How long one attempt of the email job may spend sending before it stops and retries or records a
-    /// timeout (default 5 minutes, well under the job's own 15 minute timeout).
-    /// </summary>
-    public TimeSpan EmailAttemptLimit { get; set; } = TimeSpan.FromMinutes(5);
-
     /// <summary>How long suspected spam is kept, unless the form's own time is shorter.</summary>
     public const int SpamRetentionDays = FormSubmissionRetention.SpamDays;
 
@@ -328,10 +322,6 @@ internal sealed class FormsOptionsValidator : IValidateOptions<FormsOptions>
         if (options.DefaultRetentionDays > options.MaxRetentionDays)
         {
             failures.Add($"{FormsOptions.Section}:DefaultRetentionDays ({options.DefaultRetentionDays}) is above MaxRetentionDays ({options.MaxRetentionDays}).");
-        }
-        if (options.EmailAttemptLimit <= TimeSpan.Zero)
-        {
-            failures.Add($"{FormsOptions.Section}:EmailAttemptLimit is {options.EmailAttemptLimit}; use a positive time.");
         }
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }

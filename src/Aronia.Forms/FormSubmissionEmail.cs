@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Aronia.Email;
 using Aronia.Hosting;
@@ -32,8 +33,11 @@ internal sealed partial class FormSubmissionEmailJob(
 {
     public const string JobName = "forms.email";
 
-    /// <summary>The most one recipient's send may take. Internal so tests can make it short.</summary>
-    internal static TimeSpan SendTimeout { get; set; } = TimeSpan.FromSeconds(30);
+    /// <summary>The most one recipient's send may take.</summary>
+    private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long one attempt may spend sending, well below the job's own timeout.</summary>
+    private static readonly TimeSpan AttemptLimit = TimeSpan.FromMinutes(5);
 
     /// <summary>A slow mail server stops being tried after this many timeouts in a row in one attempt.</summary>
     internal const int MaxConsecutiveTimeouts = 3;
@@ -59,6 +63,13 @@ internal sealed partial class FormSubmissionEmailJob(
             return Skipped("missingInput");
         }
         var id = input.Submission;
+        if (context.Run.Trigger == JobRunTriggers.Manual)
+        {
+            // A run started by hand has the job's own concurrency key: queue one with the submission's, so it never sends beside a retry.
+            var queued = await context.Services.GetRequiredService<IJobQueue>().QueueAsync<FormSubmissionEmailJob, FormSubmissionEmailInput>(
+                input, new JobQueueOptions { ConcurrencyKey = ConcurrencyKey(id) }, cancellationToken).ConfigureAwait(false);
+            return new JsonObject { ["queued"] = queued.Run.ToString() };
+        }
         var now = context.Clock.GetUtcNow();
         FormSubmissionRow? row;
         FormEmailState? state;
@@ -89,7 +100,13 @@ internal sealed partial class FormSubmissionEmailJob(
         }
         if (recipients is null || recipients.Recipients.Count == 0)
         {
-            // Recipients are read when the job runs. A form with none gets no email.
+            // Recipients are read when the job runs. A form with none gets no email, and nobody is left who missed it.
+            if (state.FailureReason is not null || state.SentHashes.Count > 0)
+            {
+                await using var write = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+                await write.Forms.FinishEmailAsync(id, cancellationToken).ConfigureAwait(false);
+                await write.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
             return Skipped("noRecipients");
         }
         if (environment is not null && !await environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false))
@@ -112,8 +129,7 @@ internal sealed partial class FormSubmissionEmailJob(
             .Where(recipient => !deliveredHashes.Contains(HashAddress(id, recipient)))
             .ToList();
         var alreadySent = recipients.Recipients.Count - pending.Count;
-        var attemptLimit = options.EmailAttemptLimit > TimeSpan.Zero ? options.EmailAttemptLimit : TimeSpan.FromMinutes(5);
-        var deadline = context.Clock.GetUtcNow() + attemptLimit;
+        var deadline = context.Clock.GetUtcNow() + AttemptLimit;
         var sent = 0;
         var failed = 0;
         var timedOut = 0;
@@ -345,7 +361,7 @@ internal sealed partial class FormSubmissionEmailJob(
             {
                 result.Append(' ');
             }
-            else if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.Format)
+            else if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.Format || c is '\u200C' or '\u200D')
             {
                 result.Append(c);
             }
@@ -366,7 +382,7 @@ internal sealed partial class FormSubmissionEmailJob(
     private async ValueTask<(string? Reason, string? ErrorType)> TrySendAsync(IEmailSender sender, EmailMessage message, TimeProvider clock,
         CancellationToken cancellationToken)
     {
-        using var timeout = new CancellationTokenSource(SendTimeout > TimeSpan.Zero ? SendTimeout : TimeSpan.FromSeconds(30), clock);
+        using var timeout = new CancellationTokenSource(SendTimeout, clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         try
         {
