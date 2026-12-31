@@ -91,7 +91,7 @@ internal sealed class EntryOutcome(EntryPlan plan, LoadedEntry after, IReadOnlyL
     /// <summary>
     /// Finds the references of the entry's documents in <paramref name="live"/>, and gives those of the published parts whose target's type
     /// must be read (<see cref="FieldValues.DoubtfulTargets(ContentSchema, IFieldSet, JsonObject)"/>). They look through one copy
-    /// (<see cref="LoadedEntry.ToLookThrough"/>), which is kept for the entry's own validation (<see cref="Looked"/>) and let go after it.
+    /// (<see cref="LoadedEntry.ToLookThrough"/>), which is kept for the field rules (<see cref="Looked"/>) until <see cref="LetGo"/>.
     /// </summary>
     public IReadOnlyList<Guid> FindReferences(OperationContext ctx, IReadOnlyList<DocumentKey> live)
     {
@@ -107,6 +107,9 @@ internal sealed class EntryOutcome(EntryPlan plan, LoadedEntry after, IReadOnlyL
         }
         return [.. Published.SelectMany(p => FieldValues.DoubtfulTargets(ctx.Schema, p.After.Schema, Looked(p.After.Locale)))];
     }
+
+    /// <summary>What the field rules say of its published parts, when they could be checked as its references were found.</summary>
+    public IReadOnlyList<(PartState Part, FieldIssue Issue)>? Issues { get; set; }
 
     private LoadedEntry? _copy;
 
@@ -302,7 +305,19 @@ internal static class Publisher
         }
 
         var judged = outcomes.Where(o => !o.Plan.OnlyReroutes).ToList();
-        var doubtful = judged.SelectMany(o => o.FindReferences(ctx, state.LiveKeys(o.After))).ToList();
+        var doubtful = new List<Guid>();
+        foreach (var outcome in judged)
+        {
+            var targets = outcome.FindReferences(ctx, state.LiveKeys(outcome.After));
+            outcome.Issues = null;
+            if (targets.Count == 0)
+            {
+                // Nothing to read before its fields are checked: they are while its values are open, which then aren't held.
+                outcome.Issues = FieldIssues(ctx, state, outcome);
+                outcome.LetGo();
+            }
+            doubtful.AddRange(targets);
+        }
         await state.PrefetchTargetTypesAsync(doubtful, ct).ConfigureAwait(false);
 
         await Publishing.PrefetchReferrersAsync(ctx, state, judged, ct).ConfigureAwait(false);
@@ -409,14 +424,7 @@ internal static class Publisher
 
         // Field rules on every published part's merged result: exactly the fields each draft changed, over what is
         // published now.
-        var issues = parts
-            .SelectMany(p =>
-            {
-                // The version made of it, in the part's shape.
-                var fields = outcome.Looked(p.Locale);
-                return FieldValues.Check(p.Schema, fields, ctx.Schema, ctx.Patterns, targetType: state.TargetType).Concat(RichTextNodes(ctx, p, fields)).Concat(RetiredTexts(p, fields)).Select(i => (Part: p, Issue: i));
-            })
-            .ToList();
+        var issues = outcome.Issues ?? FieldIssues(ctx, state, outcome);
         if (issues.Count > 0)
         {
             var reason = issues.Any(i => i.Issue.Code == "requiredMissing") ? ValidationReason.RequiredMissing : ValidationReason.FieldInvalid;
@@ -475,6 +483,14 @@ internal static class Publisher
         // And after every core check: the host's own publish checks, once for each language this publish makes live.
         ctx.Validators.Validate(state, outcome, validationScope, ct);
     }
+
+    /// <summary>What the field rules say of the versions the publish makes of an entry's parts.</summary>
+    private static IReadOnlyList<(PartState Part, FieldIssue Issue)> FieldIssues(OperationContext ctx, FutureState state, EntryOutcome outcome) =>
+        [.. outcome.Plan.Publish.SelectMany(p =>
+        {
+            var fields = outcome.Looked(p.Locale);
+            return FieldValues.Check(p.Schema, fields, ctx.Schema, ctx.Patterns, targetType: state.TargetType).Concat(RichTextNodes(ctx, p, fields)).Concat(RetiredTexts(p, fields)).Select(i => (p, i));
+        })];
 
     /// <summary>
     /// The texts in a part's retired fields that their indexes can't hold. Nobody can shorten one, so what is published already may be again:
@@ -1471,11 +1487,11 @@ internal static class Publisher
             {
                 version = version with { ParentVersionIds = [.. version.ParentVersionIds, checkpoint.Id] };
             }
-            await ctx.Content.InsertVersionAsync(version, ct).ConfigureAwait(false);
-
             // The version's values are in the part's shape already (Prepare made them so), and the old ones are copied only for a draft to rebase.
-            // Copies are looked through (LoadedEntry.ToLookThrough): the version, and the changes told of below, last until the whole publish is written.
+            // A copy is written and looked through (LoadedEntry.ToLookThrough): the version, and the changes told of below, last until the whole
+            // publish is written, and SQLite looks inside what it writes.
             var newBase = (JsonObject)version.Data.DeepClone();
+            await ctx.Content.InsertVersionAsync(version with { Data = newBase }, ct).ConfigureAwait(false);
             var publishedChanged = publishedPart.Schema.ChangedFrom(newBase, beforePart.BaseStored);
             JsonObject? oldBase = null;
             var row = publishedPart.Part;
