@@ -9,7 +9,7 @@ import { redirectsInput } from "../src/pages/content/Redirects.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { redirectIds, redirectsHost, type RedirectsOptions } from "../testing/redirectFixtures.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
-import { axeViolations, fakeHost, renderAt, servicesFor, type Call, type Handler, type Json } from "./harness.js";
+import { axeViolations, fakeHost, renderAt, servicesFor, type Answer, type Call, type Handler, type Json } from "./harness.js";
 
 afterEach(() => {
   cleanup();
@@ -200,6 +200,40 @@ describe("looking an address up", () => {
     fireEvent.click(publish);
     await waitFor(() => expect(host.calls.filter((c) => c.path.startsWith(`${BASE}/entries/${redirectIds.summer}/publish`) && !c.path.includes("dryRun") && c.confirmToken === "ct_publish")).toHaveLength(1));
     await waitFor(() => expect(within(screen.getByTestId("address-trace")).getByRole("heading").textContent).toBe("Leads to News"));
+  });
+
+  it("in a type with languages, publishes the language of its row and leaves the others as drafts", async () => {
+    const { host } = open("?q=summer", {}, (inner) => (call) => {
+      const answer = inner(call) as Answer | undefined;
+      const path = call.path.split("?")[0]!.slice(BASE.length);
+      const body = answer?.body as { [key: string]: Json };
+      if (path === "/schema") {
+        const manifest = body["manifest"] as { types: { key: string; [key: string]: Json }[] };
+        return { ...answer!, body: { ...body, manifest: { ...manifest, types: manifest.types.map((type) => (type.key === "redirect" ? { ...type, fields: (type["fields"] as { [key: string]: Json }[]).map((field) => (field["key"] === "to" ? { ...field, localized: true } : field)) } : type)) } } };
+      }
+      if (path === "/redirects") {
+        const items = body["items"] as { entry: { [key: string]: Json } }[];
+        return { ...answer!, body: { ...body, items: items.map((item) => ({ ...item, entry: { ...item.entry, locale: "nb", locales: ["en", "nb"] } })) } };
+      }
+      if (path === `/entries/${redirectIds.summer}/drafts`) {
+        const draft = (locale: string): Json => ({ changeset: null, locale, revision: 2, changedFields: ["from"], conflicts: 0, updatedBy: null, updatedAt: "2026-05-04T08:00:00Z" });
+        return { status: 200, body: { entry: redirectIds.summer, items: [draft("en"), draft("nb")], changes: [] } };
+      }
+      if (path === `/entries/${redirectIds.summer}/publish`) {
+        const locales = (call.body as { locales: string[] }).locales;
+        return { ...answer!, body: { ...body, published: { version: "v2", number: 2, routes: [], parts: locales.map((locale) => ({ locale, version: "v2", number: 2 })), locales } } };
+      }
+      return answer;
+    });
+    fireEvent.click(within(await rowOf("/summer-reading-2025")).getByRole("button", { name: "Publish the redirect from /summer-reading-2025" }));
+    const dialog = await screen.findByRole("dialog");
+    const ticked = (locale: string) => within(within(dialog).getByTestId(`publish-language-${locale}`)).getByRole<HTMLInputElement>("checkbox").checked;
+    await waitFor(() => expect(["en", "nb"].map(ticked)).toEqual([false, true]));
+    const publish = within(dialog).getByTestId<HTMLButtonElement>("publish-confirm");
+    await waitFor(() => expect(publish.disabled).toBe(false));
+    fireEvent.click(publish);
+    const sent = () => host.calls.filter((c) => c.path === `${BASE}/entries/${redirectIds.summer}/publish`);
+    await waitFor(() => expect(sent().map((c) => (c.body as { locales?: Json }).locales)).toEqual([["nb"]]));
   });
 
   it("shows the core's refusal of an address", async () => {

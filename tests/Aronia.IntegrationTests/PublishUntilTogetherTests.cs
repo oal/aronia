@@ -79,6 +79,52 @@ public sealed class PublishUntilTogetherTests
     }
 
     [Fact]
+    public async Task A_with_entry_publishes_all_its_pending_parts_and_gets_no_end_time_from_the_first()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject
+        {
+            ["locale"] = "nb",
+            ["fields"] = new JsonObject { ["heading"] = "Hjem", ["slug"] = "home" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+
+        // Two siblings: the first is published in both languages, the second never published, with drafts in all parts.
+        var first = await Entries.CreateAndPublishAsync(host, Entries.Article("first", "First", author, parent: root));
+        (await host.Authoring.PostJson($"entries/{first}/locales", new JsonObject
+        {
+            ["locale"] = "nb",
+            ["fields"] = new JsonObject { ["heading"] = "Første", ["slug"] = "first" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{first}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        var second = await Entries.CreateAsync(host, Entries.Article("second", "Second", author, parent: root));
+        (await host.Authoring.PostJson($"entries/{second}/locales", new JsonObject
+        {
+            ["locale"] = "nb",
+            ["fields"] = new JsonObject { ["heading"] = "Andre", ["slug"] = "second" },
+        })).Expect(HttpStatusCode.Created);
+
+        var until = At(host, 2);
+        (await host.Authoring.PostJson($"entries/{first}/publish", new JsonObject
+        {
+            ["locales"] = new JsonArray("en"),
+            ["with"] = new JsonArray(second),
+            ["publishUntil"] = until,
+            ["publishUntilLocales"] = new JsonArray("nb"),
+        })).Expect(HttpStatusCode.OK);
+
+        Assert.Equal(3, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND published_version_id IS NOT NULL", Guid.Parse(second)));
+        Assert.True(await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.published_documents WHERE entry_id = $1 AND locale = 'nb'", Guid.Parse(second)) > 0);
+        Assert.Null(await UntilAsync(host, second));
+        Assert.Null(await UntilAsync(host, second, "en"));
+        Assert.Null(await UntilAsync(host, second, "nb"));
+        Assert.Equal(Time(until), await UntilAsync(host, first, "nb"));
+    }
+
+    [Fact]
     public async Task An_end_time_that_stops_a_joint_publish_is_said_about_its_entry_and_nothing_is_published()
     {
         await using var host = await Hosts.StartAsync();
