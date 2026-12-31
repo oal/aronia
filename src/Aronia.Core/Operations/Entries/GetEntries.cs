@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Aronia.Content;
 using Aronia.Operations.Changesets;
+using Aronia.Problems;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
@@ -10,6 +11,7 @@ namespace Aronia.Operations.Entries;
     Summary = "Read many entries whole, each in every locale it has, as the shared draft has them: what an export reads. Each read is what entries.get returns, except that a reference names only its target's id and type (no title or URL), and leases, conflicts and rights are left out. An entry that isn't there is left out; those the answer had no room for come back in rest.")]
 [HttpEndpoint("POST", "entries/get-many")]
 [OperationExample("Two entries in all their locales", """{ "entries": ["0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f91"] }""")]
+[OperationReasons(UsageReason.BadInput)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record GetEntries : IOperation<EntryReads>
 {
