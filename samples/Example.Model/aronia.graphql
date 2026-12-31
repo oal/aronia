@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:85a51fbd5dd32ebb658c6e4c7222e3fc5e7992b9f76dc9e96a4b4aa9845c8eb5). The model build writes it; don't edit it by hand.
+# manifest (sha256:029d881ca0bf81ea97defec122d3c6f0c4276f013ab52d1df070eee9966ea64f). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -236,9 +236,6 @@ type ImagePresets {
   thumb: String
 }
 
-"Components of the interface IChecklistItem."
-union IChecklistItem = ChecklistItem
-
 "Components of the interface ISection."
 union Section = Hero | Quote
 
@@ -395,57 +392,6 @@ type AuthorConnection {
   pageInfo: PageInfo!
   "With it selected, the listing counts every match."
   totalCount: Int
-}
-
-"Checklist: the entry type 'checklist'."
-type Checklist implements Entry {
-  id: ID!
-  locale: String
-  sys: Sys!
-  title: String
-  items: [IChecklistItem!]!
-}
-
-input ChecklistWhere {
-  and: [ChecklistWhere!]
-  or: [ChecklistWhere!]
-  not: ChecklistWhere
-  id: EntryIdFilter
-  publishedAt: DateTimeFilter
-  updatedAt: DateTimeFilter
-  createdAt: DateTimeFilter
-  firstPublishedAt: DateTimeFilter
-  locale: StringFilter
-  parent: IdFilter
-  ancestor: IdFilter
-}
-
-enum ChecklistSort {
-  publishedAt_ASC
-  publishedAt_DESC
-  updatedAt_ASC
-  updatedAt_DESC
-  createdAt_ASC
-  createdAt_DESC
-  firstPublishedAt_ASC
-  firstPublishedAt_DESC
-  title_ASC
-  title_DESC
-}
-
-"A page of 'checklist' entries."
-type ChecklistConnection {
-  nodes: [Checklist!]!
-  pageInfo: PageInfo!
-  "With it selected, the listing counts every match."
-  totalCount: Int
-}
-
-"ChecklistItem: the component type 'checklistItem'."
-type ChecklistItem {
-  key: String
-  text: String
-  shortName: String
 }
 
 "DocPage: the page type 'docPage'."
@@ -788,7 +734,6 @@ type TagConnection {
 enum EntryType {
   article
   author
-  checklist
   docPage
   image
   landingPage
@@ -928,35 +873,33 @@ type Query {
   "One entry, in a locale of the site (or the first locale of its chain where it is live)."
   entry(id: ID!, site: String, locale: String): Entry
   "Entries of several types (or of any type), filtered and sorted on the fields every entry has, paged."
-  entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String): EntryConnection
+  entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String, offset: Int): EntryConnection
   "Search over the [Searchable] fields, best first: full text, or with vector search by meaning or both (mode), filtered on the fields every entry has (across types: the system fields)."
   search(site: String, locale: String, q: String!, types: [EntryType!], where: EntryWhere, mode: SearchMode, prefix: Boolean, first: Int, after: String): SearchConnection
   "A page of a navigation tree: a page and its descendants (depth levels below it, every level by default, at most 64) in depth-first pre-order, paged."
   tree(site: String, root: ID, depth: Int, locale: String, first: Int, after: String): TreeConnection
   "A listing of 'article' entries, filtered, sorted and paged."
-  articles(site: String, locale: String, where: ArticleWhere, sort: [ArticleSort!], first: Int, after: String): ArticleConnection
+  articles(site: String, locale: String, where: ArticleWhere, sort: [ArticleSort!], first: Int, after: String, offset: Int): ArticleConnection
   "How many of the 'article' entries a listing with the same where has for each value of a field, the largest counts first."
   articleCounts(site: String, locale: String, by: ArticleCountBy!, where: ArticleWhere, first: Int): ValueCounts
   "A listing of 'author' entries, filtered, sorted and paged."
-  authors(site: String, locale: String, where: AuthorWhere, sort: [AuthorSort!], first: Int, after: String): AuthorConnection
-  "A listing of 'checklist' entries, filtered, sorted and paged."
-  checklists(site: String, locale: String, where: ChecklistWhere, sort: [ChecklistSort!], first: Int, after: String): ChecklistConnection
+  authors(site: String, locale: String, where: AuthorWhere, sort: [AuthorSort!], first: Int, after: String, offset: Int): AuthorConnection
   "A listing of 'docPage' entries, filtered, sorted and paged."
-  docPages(site: String, locale: String, where: DocPageWhere, sort: [DocPageSort!], first: Int, after: String): DocPageConnection
+  docPages(site: String, locale: String, where: DocPageWhere, sort: [DocPageSort!], first: Int, after: String, offset: Int): DocPageConnection
   "How many of the 'docPage' entries a listing with the same where has for each value of a field, the largest counts first."
   docPageCounts(site: String, locale: String, by: DocPageCountBy!, where: DocPageWhere, first: Int): ValueCounts
   "A listing of 'image' entries, filtered, sorted and paged."
-  images(site: String, locale: String, where: ImageWhere, sort: [ImageSort!], first: Int, after: String): ImageConnection
+  images(site: String, locale: String, where: ImageWhere, sort: [ImageSort!], first: Int, after: String, offset: Int): ImageConnection
   "A listing of 'landingPage' entries, filtered, sorted and paged."
-  landingPages(site: String, locale: String, where: LandingPageWhere, sort: [LandingPageSort!], first: Int, after: String): LandingPageConnection
+  landingPages(site: String, locale: String, where: LandingPageWhere, sort: [LandingPageSort!], first: Int, after: String, offset: Int): LandingPageConnection
   "The site's 'menu'."
   menu(site: String, key: String!, locale: String): Menu
   "A listing of 'newsPage' entries, filtered, sorted and paged."
-  newsPages(site: String, locale: String, where: NewsPageWhere, sort: [NewsPageSort!], first: Int, after: String): NewsPageConnection
+  newsPages(site: String, locale: String, where: NewsPageWhere, sort: [NewsPageSort!], first: Int, after: String, offset: Int): NewsPageConnection
   "A listing of 'redirect' entries, filtered, sorted and paged."
-  redirects(site: String, locale: String, where: RedirectEntryWhere, sort: [RedirectEntrySort!], first: Int, after: String): RedirectEntryConnection
+  redirects(site: String, locale: String, where: RedirectEntryWhere, sort: [RedirectEntrySort!], first: Int, after: String, offset: Int): RedirectEntryConnection
   "The site's 'siteSettings'."
   siteSettings(site: String, locale: String): SiteSettings
   "A listing of 'tag' entries, filtered, sorted and paged."
-  tags(site: String, locale: String, where: TagWhere, sort: [TagSort!], first: Int, after: String): TagConnection
+  tags(site: String, locale: String, where: TagWhere, sort: [TagSort!], first: Int, after: String, offset: Int): TagConnection
 }

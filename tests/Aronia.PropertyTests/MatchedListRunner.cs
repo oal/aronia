@@ -109,10 +109,8 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
 
     private async Task<MatchedOutcome> SendWriteAsync(int step, string id, MatchedCommand command, MatchedModel model)
     {
-        // These commands read the writer's view to build their body: it is the view before the write.
-        var bodyBefore = command is ResendKeys or WholeListWithPath or OuterOpKeylessNested ? Request(command, model) : null;
         var outcome = model.Execute(command, blockingLeases, limitedActor);
-        var body = bodyBefore ?? Request(command, model);
+        var body = Request(command, model);
         var baseRevision = BaseRevision(step, command);
         if (baseRevision is { } revision)
         {
@@ -545,13 +543,18 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
         {
             throw new PropertyFailure($"shared languages differ in item keys: {string.Join(", ", sharedKeys.Select(k => $"{MatchedModel.LocaleCode(k.Locale)} [{string.Join(", ", k.Keys)}]"))}.");
         }
-        var changesetKeys = new List<(int Locale, List<string?> Keys)>();
-        foreach (var locale in new[] { MatchedModel.En, MatchedModel.De })
+        var drafted = await ChangesetDraftedLocalesAsync(id);
+        var shapes = new List<(int Locale, string Shape)>();
+        foreach (var locale in new[] { MatchedModel.En, MatchedModel.Nb, MatchedModel.De, MatchedModel.Fr })
         {
             var expected = model.View(true, locale);
-            if (expected is null)
+            if (expected is null && !drafted.Contains(locale))
             {
                 continue;
+            }
+            if (expected is null)
+            {
+                throw new PropertyFailure($"changeset has a '{MatchedModel.LocaleCode(locale)}' draft that the model does not have.");
             }
             var url = $"entries/{id}?locale={MatchedModel.LocaleCode(locale)}&changeset={_changeset}";
             var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, url, null);
@@ -561,16 +564,38 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
             }
             revisions["changeset:" + MatchedModel.LocaleCode(locale)] = (long)json!["sys"]!["revision"]!;
             CheckFields(json!, expected, $"changeset {MatchedModel.LocaleCode(locale)}");
-            if (locale != MatchedModel.De)
+            if (drafted.Contains(locale))
             {
-                changesetKeys.Add((locale, [.. json!["fields"]!["inputs"]!.AsArray().Select(i => (string?)i!["key"])]));
+                shapes.Add((locale, MatchedListInvariant.Shape(json)));
             }
         }
-        if (changesetKeys.Count > 1 && changesetKeys.Any(k => !k.Keys.SequenceEqual(changesetKeys[0].Keys)))
+        if (shapes.Any(k => k.Shape != shapes[0].Shape))
         {
-            throw new PropertyFailure($"changeset languages differ in item keys: {string.Join(", ", changesetKeys.Select(k => $"{MatchedModel.LocaleCode(k.Locale)} [{string.Join(", ", k.Keys)}]"))}.");
+            throw new PropertyFailure($"changeset languages differ in items or invariant values: {string.Join(" | ", shapes.Select(k => $"{MatchedModel.LocaleCode(k.Locale)}: {k.Shape}"))}.");
         }
         return revisions;
+    }
+
+    private async Task<HashSet<int>> ChangesetDraftedLocalesAsync(string id)
+    {
+        var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, $"entries/{id}/drafts", null);
+        if ((int)status != 200)
+        {
+            throw new PropertyFailure($"Reading drafts answered {(int)status}: {text}");
+        }
+        var result = new HashSet<int>();
+        foreach (var item in json?["items"]?.AsArray().OfType<JsonObject>() ?? [])
+        {
+            if ((string?)item["changeset"]?["id"] == _changeset && (string?)item["locale"] is { } locale)
+            {
+                var index = Array.IndexOf(MatchedModel.LocaleCodes, locale);
+                if (index >= 0)
+                {
+                    result.Add(index);
+                }
+            }
+        }
+        return result;
     }
 
     private async Task CheckAutosaveAsync(int step, string id, MatchedCommand command, MatchedOutcome outcome, MatchedModel model)

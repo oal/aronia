@@ -90,6 +90,13 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             .SelectMany(e => e.Parts.Select(p => new ChangesetUpdateScheduledTaken(e.EntryId, p.Part.IsInvariant ? null : p.Part.Locale, p.Taken, p.Replaced)))
             .ToList();
 
+        // The rights and edit leases of every language taken in are checked before anything is written.
+        foreach (var group in plan.Entries.Where(g => g.Loaded.Type.HasMatchedList && g.Loaded.Type.HasVariants))
+        {
+            var locales = group.Parts.Where(p => !p.Part.IsInvariant).Select(p => p.Part.Locale).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            await MatchedWrites.RequireEnteringAsync(ctx, group.Loaded, changeset.Id, locales, sharedLayer: true, ct).ConfigureAwait(false);
+        }
+
         // Taking content in is an edit: record the author (and drop an approval after the write when it was reopened as
         // approved). The new content changes the hash, so where approval is required the changeset leaves the schedule.
         changeset = await ChangesetRules.ForWriteAsync(ctx, changeset, ct).ConfigureAwait(false);
@@ -227,7 +234,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
 
     private sealed record TakePlan(List<EntryTakes> Entries, List<ConflictInfo> Conflicts, List<WriteWarning> Warnings);
 
-    /// <summary>Overlays differing shared draft fields (shared wins), for the changeset's drafted parts or named locales; existing conflict markers refuse.</summary>
+    /// <summary>Overlays differing shared draft fields (shared wins), for the changeset's drafted parts or named locales; existing conflict markers refuse. For an entry with a matched list and languages, taking in one language's shared draft takes in every language's shared draft together.</summary>
     private static async ValueTask<TakePlan> PlanTakesAsync(OperationContext ctx, IReadOnlyDictionary<Guid, LoadedEntry> loaded, IReadOnlyList<Guid> selected,
         IReadOnlyList<ChangeRow> changes, IReadOnlyList<string>? locales, bool entriesNamed, CancellationToken ct)
     {
@@ -251,12 +258,23 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
         {
             var entry = loaded[id];
             var requested = RequestedLocales(ctx, entry, locales, strict: entriesNamed);
-            var takes = new List<PartTake>();
-            var invariantTaken = false;
+            var candidates = new List<(PartState Part, DraftRow Shared, ChangeRow? Down)>();
             foreach (var part in entry.AllParts.OrderBy(p => p.Locale, StringComparer.Ordinal))
             {
                 if (part.SharedInChangeset is not { } shared || (shared.ChangedFields.Count == 0 && shared.Conflicts.Count == 0))
                     continue;
+                var down = changes.FirstOrDefault(c => c.EntryId == id &&
+                    (c.Kind == ChangeKinds.Delete || (c.Kind == ChangeKinds.Unpublish && (c.Locale is null || c.Locale == part.Locale))));
+                candidates.Add((part, shared, down));
+            }
+            // Rule 1: when one language's shared draft is taken in, every language with a shared draft is too.
+            var bringsLanguages = !ctx.MatchedCarryDisabled && entry.Type.HasMatchedList && entry.Type.HasVariants &&
+                candidates.Any(c => c.Down is null && !c.Part.IsInvariant && IsAllowed(c.Part, requested));
+            var takes = new List<PartTake>();
+            var companions = new List<string>();
+            var invariantTaken = false;
+            foreach (var (part, shared, down) in candidates)
+            {
                 var locale = part.IsInvariant ? null : part.Locale;
                 var allowed = IsAllowed(part, requested);
                 var draft = part.Draft;
@@ -271,8 +289,6 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                     continue;
 
                 // A shared draft of an entry the changeset takes down: skipped with a warning unless asked for.
-                var down = changes.FirstOrDefault(c => c.EntryId == id &&
-                    (c.Kind == ChangeKinds.Delete || (c.Kind == ChangeKinds.Unpublish && (c.Locale is null || c.Locale == part.Locale))));
                 if (down is not null)
                 {
                     var wholeDown = down.Kind == ChangeKinds.Delete || down.Locale is null;
@@ -292,7 +308,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                     continue;
                 }
 
-                if (!allowed)
+                if (!allowed && !(bringsLanguages && !part.IsInvariant))
                 {
                     if (!MayShow(ctx, entry))
                     {
@@ -306,6 +322,10 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                         plan.Warnings.Add(new WriteWarning("localeLeftOut", null, message + " Name it in 'locales' to take it in."));
                     }
                     continue;
+                }
+                if (!allowed && !part.IsInvariant)
+                {
+                    companions.Add(part.Locale);
                 }
 
                 bool Marked(DraftRow? source, string detail)
@@ -342,6 +362,11 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 var replaced = draft is null ? [] : taken.Where(f => draft.ChangedFields.Contains(f, StringComparer.Ordinal)).ToList();
                 takes.Add(new PartTake(part, mergedRaw, bases, viewChanged, taken, replaced, [.. unknownChanged]));
                 invariantTaken |= part.IsInvariant;
+            }
+            if (companions.Count > 0)
+            {
+                var asked = requested?.Where(l => l != "invariant").Order(StringComparer.Ordinal).ToList();
+                MatchedWrites.WarnEntering(ctx, companions, asked is { Count: > 0 } ? asked : null);
             }
             if (takes.Count > 0)
             {
@@ -391,6 +416,9 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
         foreach (var group in plan.Entries)
         {
             var loaded = group.Loaded;
+            var takenIn = group.Parts.Where(p => !p.Part.IsInvariant).Select(p => p.Part.Locale).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            var existing = group.Loaded.Variants.Values.Where(p => p.Draft is not null)
+                .Select(p => p.Locale).Where(l => !takenIn.Contains(l, StringComparer.Ordinal)).Order(StringComparer.Ordinal).ToList();
             // The shared drafts thrown away take a revision of their own, before the changeset's: a revision belongs to one
             // layer, and an entry's events are in the order of its revisions.
             var discardRevision = await ctx.Content.NextRevisionAsync(group.EntryId, ct).ConfigureAwait(false);
@@ -436,7 +464,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                         new CheckpointSavedPayload(part.IsInvariant ? null : part.Locale, checkpoint.Id, checkpoint.Number, checkpoint.Reason!, checkpoint.Note),
                         AroniaJson.Context.CheckpointSavedPayload);
                 }
-                await DraftDiscards.DiscardSharedAsync(ctx, part, shared, discardRevision, ct, alignMatched: true).ConfigureAwait(false);
+                await DraftDiscards.DiscardSharedAsync(ctx, part, shared, discardRevision, ct).ConfigureAwait(false);
             }
             // Events of the changeset's drafts after the shared drafts' events, in revision order.
             if (forked.Count > 0)
@@ -449,12 +477,12 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 var saved = await DraftCompletion.SavePartAsync(ctx, target, loaded.CurrentParent, draftRevision, write, ct).ConfigureAwait(false);
                 loaded = loaded.WithPart(saved);
             }
-            // Languages taken into this changeset are the source: their differences carry to the changeset's other
-            // drafted languages, keeping the matched lists alike.
-            var takenIn = group.Parts.Where(p => !p.Part.IsInvariant).Select(p => p.Part.Locale).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            // Rule 3: carry the drafts already in the changeset into the entering ones, then the entering ones'
+            // difference into the other drafts and live languages without one.
             if (takenIn.Count > 0)
             {
-                loaded = (await MatchedWrites.ReconcileChangesetAsync(ctx, target, loaded, takenIn, draftRevision, loaded.CurrentParent, ct).ConfigureAwait(false)).Loaded;
+                loaded = (await MatchedWrites.ReconcileEnteringAsync(ctx, target, loaded, takenIn, existing, draftRevision,
+                    loaded.CurrentParent, ct).ConfigureAwait(false)).Loaded;
             }
 
             var entryChanges = await ctx.Content.GetEntryChangesAsync(group.EntryId, ct).ConfigureAwait(false);

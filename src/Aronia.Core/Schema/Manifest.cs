@@ -340,7 +340,7 @@ public sealed record ManifestField
     /// <summary>Queries may sort on it (<c>[Sortable]</c>): an expression index exists for it.</summary>
     public bool Sortable { get; init; }
 
-    /// <summary>The full-text weight (<c>A</c>–<c>D</c>) when the field is part of the search document (<c>[Searchable]</c>).</summary>
+    /// <summary>The full-text weight (<c>A</c>–<c>D</c>) when the field is part of the search document (<c>[Searchable]</c>): its text, or the published titles of the entries a reference leads to.</summary>
     public string? Searchable { get; init; }
 
     /// <summary>The field holds personal data (<c>[PersonalData]</c>): <c>sync pull --scrub</c> replaces its values (M10-B).</summary>

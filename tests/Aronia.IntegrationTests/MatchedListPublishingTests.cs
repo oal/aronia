@@ -323,7 +323,7 @@ public sealed class MatchedListPublishingTests
     }
 
     [Fact]
-    public async Task Rule_2_a_language_entering_a_changeset_alone_is_aligned_with_its_other_languages()
+    public async Task Rule_1_a_write_from_shared_carries_the_changesets_difference_into_the_entering_draft()
     {
         await using var host = await Hosts.StartAsync();
         var id = await CreateAsync(host, "Form", Input("a", "A en"));
@@ -351,7 +351,7 @@ public sealed class MatchedListPublishingTests
     }
 
     [Fact]
-    public async Task Rule_2_addEntry_of_one_shared_draft_language_aligns_it_with_the_changesets_other_languages()
+    public async Task Rule_1_addEntry_of_one_shared_draft_language_carries_the_changesets_difference_into_it()
     {
         await using var host = await Hosts.StartAsync();
         var id = await CreateAsync(host, "Form", Input("a", "A en"));
@@ -654,7 +654,7 @@ public sealed class MatchedListPublishingTests
     }
 
     [Fact]
-    public async Task UpdateScheduled_aligns_a_matched_list_where_the_changeset_has_one_language()
+    public async Task UpdateScheduled_takes_in_every_language_with_a_shared_draft_together()
     {
         await using var host = await Hosts.StartAsync();
         var id = await PublishedTwoLanguageFormAsync(host);
@@ -668,20 +668,21 @@ public sealed class MatchedListPublishingTests
         var result = (await UpdateScheduledAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
         Assert.True((bool)result["updated"]!);
         Assert.Contains(result["warnings"]!.AsArray(), w =>
-            (string?)w!["code"] == "localeLeftOut" && ((string?)w["message"] ?? "").Contains("'nb'", StringComparison.Ordinal));
+            (string?)w!["code"] == "languagesEntered" && ((string?)w["message"] ?? "").Contains("'nb'", StringComparison.Ordinal));
+        Assert.DoesNotContain(result["warnings"]!.AsArray(), w => (string?)w!["code"] == "localeLeftOut");
 
         var en = await EntryAsync(host, id, "en", changeset);
-        var nbShared = await EntryAsync(host, id, "nb");
+        var nb = await EntryAsync(host, id, "nb", changeset);
         Assert.Equal(["c", "a"], Keys(en));
-        Assert.Equal(["c", "a"], Keys(nbShared));
+        Assert.Equal(["c", "a"], Keys(nb));
         Assert.Equal("A en", (string?)FieldsOf(InputAt(en, "a"))["label"]);
         Assert.Equal("C en", (string?)FieldsOf(InputAt(en, "c"))["label"]);
-        Assert.Equal("A nb", (string?)FieldsOf(InputAt(nbShared, "a"))["label"]);
-        Assert.Equal("C nb", (string?)FieldsOf(InputAt(nbShared, "c"))["label"]);
+        Assert.Equal("A nb", (string?)FieldsOf(InputAt(nb, "a"))["label"]);
+        Assert.Equal("C nb", (string?)FieldsOf(InputAt(nb, "c"))["label"]);
     }
 
     [Fact]
-    public async Task UpdateScheduled_aligns_a_matched_list_where_the_changeset_has_both_languages()
+    public async Task UpdateScheduled_keeps_both_drafted_languages_alike()
     {
         await using var host = await Hosts.StartAsync();
         var id = await PublishedTwoLanguageFormAsync(host);
@@ -1167,37 +1168,353 @@ public sealed class MatchedListPublishingTests
     }
 
     [Fact]
-    public async Task Moving_one_language_into_a_changeset_keeps_the_shared_drafts_aligned()
+    public async Task Moving_a_shared_draft_into_a_changeset_moves_every_shared_draft_together()
     {
         await using var host = await Hosts.StartAsync();
         var setup = await FormWithBothPublishedAsync(host, Input("a", "A en"));
         var id = (string)setup["id"]!;
         (await PatchAsync(host, id, "en", new JsonObject(), ops: new JsonArray(
             new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("x", "X en") }))).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:x].label"] = "X nb" })).Expect(HttpStatusCode.OK);
         var changeset = await CreateChangesetAsync(host, "Move en");
 
-        (await AddEntryAsync(host, changeset, id, ["en"], move: true)).Expect(HttpStatusCode.OK);
+        var moved = (await AddEntryAsync(host, changeset, id, ["en"], move: true)).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(moved["warnings"]!.AsArray(), w =>
+            (string?)w!["code"] == "languagesEntered" && ((string?)w["message"] ?? "").Contains("'nb'", StringComparison.Ordinal));
 
-        Assert.Equal(["a", "x"], Keys(await EntryAsync(host, id, "en")));
-        Assert.Equal(["a", "x"], Keys(await EntryAsync(host, id, "nb")));
-        Assert.Equal(["a", "x"], Keys(await EntryAsync(host, id, "en", changeset)));
+        var en = await EntryAsync(host, id, "en", changeset);
+        var nb = await EntryAsync(host, id, "nb", changeset);
+        Assert.Equal(["a", "x"], Keys(en));
+        Assert.Equal(["a", "x"], Keys(nb));
+        Assert.Equal("X en", (string?)FieldsOf(InputAt(en, "x"))["label"]);
+        Assert.Equal("X nb", (string?)FieldsOf(InputAt(nb, "x"))["label"]);
+        Assert.DoesNotContain((await DraftsAsync(host, id)).OfType<JsonObject>(), d => d["changeset"] is null && (string?)d["locale"] is "en" or "nb");
     }
 
     [Fact]
-    public async Task UpdateScheduled_leaves_the_shared_drafts_aligned()
+    public async Task UpdateScheduled_takes_every_shared_draft_together()
     {
         await using var host = await Hosts.StartAsync();
         var setup = await FormWithBothPublishedAsync(host, Input("a", "A en"));
         var id = (string)setup["id"]!;
         var changeset = await CreateChangesetAsync(host, "Update shared");
         (await PatchAsync(host, id, "en", new JsonObject { ["summary"] = "Scheduled en" }, changeset)).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "nb", new JsonObject { ["summary"] = "Scheduled nb" }, changeset)).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) }))
             .Expect(HttpStatusCode.OK);
         (await PatchAsync(host, id, "en", new JsonObject(), ops: new JsonArray(
             new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("x", "X en") }))).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:x].label"] = "X nb" })).Expect(HttpStatusCode.OK);
 
-        (await UpdateScheduledAsync(host, changeset)).Expect(HttpStatusCode.OK);
-        Assert.Equal(["a", "x"], Keys(await EntryAsync(host, id, "en")));
-        Assert.Equal(["a", "x"], Keys(await EntryAsync(host, id, "nb")));
+        var result = (await UpdateScheduledAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)result["updated"]!);
+        var en = await EntryAsync(host, id, "en", changeset);
+        var nb = await EntryAsync(host, id, "nb", changeset);
+        Assert.Equal(["a", "x"], Keys(en));
+        Assert.Equal(["a", "x"], Keys(nb));
+        Assert.Equal("X en", (string?)FieldsOf(InputAt(en, "x"))["label"]);
+        Assert.Equal("X nb", (string?)FieldsOf(InputAt(nb, "x"))["label"]);
+        // Both languages moved into the changeset, so no shared draft is left behind with an empty item.
+        Assert.DoesNotContain((await DraftsAsync(host, id)).OfType<JsonObject>(), d => d["changeset"] is null);
+    }
+
+    private static async Task DiscardSharedAsync(AroniaTestHost host, string entry, string? locale = null)
+    {
+        var body = new JsonObject { ["target"] = "shared" };
+        if (locale is not null)
+        {
+            body["locale"] = locale;
+        }
+        (await host.Authoring.PostJson($"entries/{entry}/drafts/discard", body)).Expect(HttpStatusCode.OK);
+    }
+
+    private static async Task DeleteSharedDraftAsync(AroniaTestHost host, string entry, string locale)
+    {
+        var storage = host.Services.GetRequiredService<IStorage>();
+        await using var session = await storage.BeginAsync(Ct);
+        await session.Content.DeleteDraftAsync(Guid.Parse(entry), locale, null, Ct);
+        await session.CommitAsync(Ct);
+    }
+
+    /// <summary>Live en and nb with different items: en [a, b], nb [a, z], no shared drafts.</summary>
+    private static async Task<string> LiveFormWithDifferentItemsAsync(AroniaTestHost host)
+    {
+        var id = await CreateAsync(host, "Form", Input("a", "A en"), Input("b", "B en"));
+        (await AddLocaleAsync(host, id, "nb", Fields("Skjema", Input("a", "A nb"), Input("b", "B nb")), "en"))
+            .Expect(HttpStatusCode.Created);
+        (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "nb", new JsonObject(), ops: new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "b" },
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("z", "Z nb") }))).Expect(HttpStatusCode.OK);
+        (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        await DeleteSharedDraftAsync(host, id, "en");
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "en")));
+        Assert.Equal(["a", "z"], Keys(await EntryAsync(host, id, "nb")));
+        return id;
+    }
+
+    [Fact]
+    public async Task Rule_1_addEntry_from_shared_brings_every_language_with_a_shared_draft()
+    {
+        await using var host = await Hosts.StartAsync();
+        var setup = await FormWithBothPublishedAsync(host, Input("a", "A en"));
+        var id = (string)setup["id"]!;
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].label"] = "A en 2" })).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:a].label"] = "A nb 2" })).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "Add en from shared");
+
+        var added = (await AddEntryAsync(host, changeset, id, ["en"])).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(added["warnings"]!.AsArray(), w =>
+            (string?)w!["code"] == "languagesEntered" && ((string?)w["message"] ?? "").Contains("'nb'", StringComparison.Ordinal));
+        Assert.Equal("A en 2", (string?)FieldsOf(InputAt(await EntryAsync(host, id, "en", changeset), "a"))["label"]);
+        Assert.Equal("A nb 2", (string?)FieldsOf(InputAt(await EntryAsync(host, id, "nb", changeset), "a"))["label"]);
+    }
+
+    [Fact]
+    public async Task Rule_1_a_limited_actor_adding_one_shared_draft_is_refused_naming_the_languages_that_come_along()
+    {
+        const string Limited = "limited@example.com";
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            [$"Aronia:Access:Grants:{Limited}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{Limited}:Locales:0"] = "en",
+        });
+        var setup = await FormWithBothPublishedAsync(host, Input("a", "A en"));
+        var id = (string)setup["id"]!;
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].label"] = "A en 2" })).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:a].label"] = "A nb 2" })).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "Limited add");
+        using var limited = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Limited, "Limited",
+            ["content:read", "content:write"], Ct));
+
+        foreach (var dry in new[] { true, false })
+        {
+            var refused = (await limited.PostJson($"changesets/{changeset}/entries" + (dry ? "?dryRun=true" : ""), new JsonObject
+            {
+                ["entry"] = id, ["from"] = "shared", ["parts"] = new JsonArray("en"),
+            })).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+            Assert.Contains("'nb'", (string?)refused["detail"]);
+            Assert.Contains("matched list", (string?)refused["detail"]);
+        }
+        Assert.Equal(0, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id = $2", Guid.Parse(id), Guid.Parse(changeset)));
+        Assert.Equal("A nb 2", (string?)FieldsOf(InputAt(await EntryAsync(host, id, "nb"), "a"))["label"]);
+
+        (await AddEntryAsync(host, changeset, id, ["en"])).Expect(HttpStatusCode.OK);
+        Assert.Equal("A nb 2", (string?)FieldsOf(InputAt(await EntryAsync(host, id, "nb", changeset), "a"))["label"]);
+    }
+
+    [Fact]
+    public async Task Rule_2_adding_a_language_with_only_a_title_change_or_from_published_leaves_another_live_language_alone()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await LiveFormWithDifferentItemsAsync(host);
+        (await PatchAsync(host, id, "en", new JsonObject { ["title"] = "Edited form" })).Expect(HttpStatusCode.OK);
+
+        var first = await CreateChangesetAsync(host, "Title change only");
+        var added = (await AddEntryAsync(host, first, id, ["en"])).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain(added["warnings"]!.AsArray(), w => (string?)w!["code"] == "languagesEntered");
+        Assert.Equal(["a", "z"], Keys(await EntryAsync(host, id, "nb")));
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "en", first)));
+        Assert.Equal(0, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id = $2 AND locale = 'nb'", Guid.Parse(id), Guid.Parse(first)));
+
+        var second = await CreateChangesetAsync(host, "From published");
+        (await AddEntryAsync(host, second, id, ["en"], from: "published")).Expect(HttpStatusCode.OK);
+        Assert.Equal(["a", "z"], Keys(await EntryAsync(host, id, "nb")));
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "en", second)));
+        Assert.Equal(0, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id = $2 AND locale = 'nb'", Guid.Parse(id), Guid.Parse(second)));
+    }
+
+    [Fact]
+    public async Task Rule_3_a_write_to_an_unpublished_shared_language_and_addEntry_give_the_same_result()
+    {
+        async Task<(string EnKeys, string NbKeys, string? EnA, string? NbA, string? NbX)> RunAsync(bool useAddEntry)
+        {
+            await using var host = await Hosts.StartAsync();
+            var id = await CreateAsync(host, "Form", Input("a", "A en"));
+            (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
+            (await AddLocaleAsync(host, id, "nb", Fields("Skjema", Input("a", "A nb"), Input("x", "X nb"))))
+                .Expect(HttpStatusCode.Created);
+            await DeleteSharedDraftAsync(host, id, "en");
+            Assert.Equal(["a"], Keys(await EntryAsync(host, id, "en")));
+            Assert.Equal(["a", "x"], Keys(await EntryAsync(host, id, "nb")));
+            var changeset = await CreateChangesetAsync(host, useAddEntry ? "Add nb" : "Write nb");
+            if (useAddEntry)
+            {
+                (await PatchAsync(host, id, "nb", new JsonObject { ["title"] = "Edited nb" })).Expect(HttpStatusCode.OK);
+                (await AddEntryAsync(host, changeset, id, ["nb"])).Expect(HttpStatusCode.OK);
+            }
+            else
+            {
+                (await PatchAsync(host, id, "nb", new JsonObject { ["title"] = "Edited nb" }, changeset)).Expect(HttpStatusCode.OK);
+            }
+            var en = await EntryAsync(host, id, "en", changeset);
+            var nb = await EntryAsync(host, id, "nb", changeset);
+            return (string.Join(",", Keys(en)), string.Join(",", Keys(nb)), (string?)FieldsOf(InputAt(en, "a"))["label"], (string?)FieldsOf(InputAt(nb, "a"))["label"],
+                (string?)FieldsOf(InputAt(nb, "x"))["label"]);
+        }
+
+        var written = await RunAsync(false);
+        var added = await RunAsync(true);
+        Assert.Equal(written, added);
+        Assert.Equal("a,x", written.EnKeys);
+        Assert.Equal("a,x", written.NbKeys);
+        Assert.Equal("A en", written.EnA);
+        Assert.Equal("A nb", written.NbA);
+        Assert.Equal("X nb", written.NbX);
+    }
+
+    [Fact]
+    public async Task Rule_3_carries_each_sides_item_difference_into_the_other_when_a_shared_language_enters()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "Form", Input("a", "A en"));
+        (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
+        (await AddLocaleAsync(host, id, "nb", Fields("Skjema", Input("a", "A nb")))).Expect(HttpStatusCode.Created);
+        await DeleteSharedDraftAsync(host, id, "en");
+
+        var changeset = await CreateChangesetAsync(host, "Both add");
+        (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en") }))).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "nb", new JsonObject(), ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("x", "X nb") }))).Expect(HttpStatusCode.OK);
+
+        var added = (await AddEntryAsync(host, changeset, id, ["nb"])).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain(added["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
+        var en = await EntryAsync(host, id, "en", changeset);
+        var nb = await EntryAsync(host, id, "nb", changeset);
+        Assert.Equal(["a", "b", "x"], Keys(en));
+        Assert.Equal(["a", "b", "x"], Keys(nb));
+        Assert.Equal("A en", (string?)FieldsOf(InputAt(en, "a"))["label"]);
+        Assert.Equal("B en", (string?)FieldsOf(InputAt(en, "b"))["label"]);
+        Assert.Null((string?)FieldsOf(InputAt(en, "x"))["label"]);
+        Assert.Equal("A nb", (string?)FieldsOf(InputAt(nb, "a"))["label"]);
+        Assert.Equal("X nb", (string?)FieldsOf(InputAt(nb, "x"))["label"]);
+        Assert.Null((string?)FieldsOf(InputAt(nb, "b"))["label"]);
+    }
+
+    [Fact]
+    public async Task Rule_1_a_changeset_write_from_shared_carries_its_item_change_into_the_languages_that_come_along()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "Form", Input("a", "A en"));
+        (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
+        (await AddLocaleAsync(host, id, "nb", Fields("Skjema", Input("a", "A nb")))).Expect(HttpStatusCode.Created);
+        await DeleteSharedDraftAsync(host, id, "en");
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].label"] = "A en 2" })).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "Write nb from shared");
+
+        var written = (await PatchAsync(host, id, "nb", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("x", "X nb") }))).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(written["warnings"]!.AsArray(), w =>
+            (string?)w!["code"] == "languagesEntered" && ((string?)w["message"] ?? "").Contains("'en'", StringComparison.Ordinal));
+        var en = await EntryAsync(host, id, "en", changeset);
+        var nb = await EntryAsync(host, id, "nb", changeset);
+        Assert.Equal(["a", "x"], Keys(en));
+        Assert.Equal(["a", "x"], Keys(nb));
+        Assert.Equal("A en 2", (string?)FieldsOf(InputAt(en, "a"))["label"]);
+        Assert.Null((string?)FieldsOf(InputAt(en, "x"))["label"]);
+        Assert.Equal("A nb", (string?)FieldsOf(InputAt(nb, "a"))["label"]);
+        Assert.Equal("X nb", (string?)FieldsOf(InputAt(nb, "x"))["label"]);
+    }
+
+    [Fact]
+    public async Task A_carried_only_changeset_draft_that_loses_its_changes_stays_carried_only()
+    {
+        await using var host = await Hosts.StartAsync();
+        var setup = await FormWithBothPublishedAsync(host, Input("a", "A en"));
+        var id = (string)setup["id"]!;
+        var changeset = await CreateChangesetAsync(host, "Add and remove b");
+        (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en") }))).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{id}/unpublish", new JsonObject
+        {
+            ["target"] = "shared", ["locales"] = new JsonArray("nb"),
+        })).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "en", new JsonObject { ["summary"] = "Edited en" }, changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "b" }))).Expect(HttpStatusCode.OK);
+
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id = $2 AND locale = 'nb' AND carried_only",
+            Guid.Parse(id), Guid.Parse(changeset)));
+        var published = (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(published["warnings"]!.AsArray(), w =>
+            (string?)w!["code"] == "languageNotLive" && ((string?)w["message"] ?? "").Contains("'nb'", StringComparison.Ordinal));
+        Assert.False(await LiveAsync(host, id, "nb"));
+        Assert.True(await LiveAsync(host, id, "en"));
+    }
+
+    [Fact]
+    public async Task Discarding_a_carried_shared_draft_clears_carried_only()
+    {
+        await using var host = await Hosts.StartAsync();
+        var setup = await FormWithBothPublishedAsync(host, Input("a", "A en"));
+        var id = (string)setup["id"]!;
+        (await host.Authoring.PostJson($"entries/{id}/unpublish", new JsonObject
+        {
+            ["target"] = "shared", ["locales"] = new JsonArray("nb"),
+        })).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "en", new JsonObject(), ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en") }))).Expect(HttpStatusCode.OK);
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id IS NULL AND locale = 'nb' AND carried_only", Guid.Parse(id)));
+
+        await DiscardSharedAsync(host, id);
+        Assert.Equal(0, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id IS NULL AND locale = 'nb' AND carried_only", Guid.Parse(id)));
+    }
+
+    [Fact]
+    public async Task Validate_leaves_out_a_carried_only_language_when_the_worker_has_not_run_yet()
+    {
+        await using var host = await Hosts.StartAsync();
+        var setup = await FormWithBothPublishedAsync(host, Input("a", "A en"));
+        var id = (string)setup["id"]!;
+        (await SetUntilAsync(host, id, At(host, TimeSpan.FromHours(1)), ["nb"])).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].name"] = "inv-a2" })).Expect(HttpStatusCode.OK);
+
+        var validation = (await host.Authoring.PostJson($"entries/{id}/validate")).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)validation["valid"]!, validation.ToJsonString());
+        Assert.Contains(validation["warnings"]!.AsArray(), w =>
+            (string?)w!["code"] == "languageNotLive" && ((string?)w["message"] ?? "").Contains("'nb'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Rule_3_carrying_a_removal_into_an_entering_draft_checkpoints_and_warns()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "Form", Input("a", "A en"), Input("b", "B en"));
+        (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
+        (await AddLocaleAsync(host, id, "nb", Fields("Skjema", Input("a", "A nb"), Input("b", "B nb"))))
+            .Expect(HttpStatusCode.Created);
+        await DeleteSharedDraftAsync(host, id, "en");
+        var changeset = await CreateChangesetAsync(host, "Remove b then enter nb");
+        (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "b" }))).Expect(HttpStatusCode.OK);
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "nb")));
+
+        var added = (await AddEntryAsync(host, changeset, id, ["nb"])).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(added["warnings"]!.AsArray(), w =>
+            (string?)w!["code"] == "textsLost" && ((string?)w["message"] ?? "").Contains("'nb'", StringComparison.Ordinal));
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "en", changeset)));
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "nb", changeset)));
+
+        var checkpoints = (await host.Authoring.GetJson($"entries/{id}/versions?locale=nb&kind=checkpoint&changeset={changeset}"))
+            .Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var found = false;
+        foreach (var checkpoint in checkpoints.OfType<JsonObject>())
+        {
+            var read = (await host.Authoring.GetJson($"entries/{id}/versions/{checkpoint["id"]}"))
+                .Expect(HttpStatusCode.OK).Json.ToJsonString();
+            if (read.Contains("B nb", StringComparison.Ordinal))
+            {
+                found = true;
+                break;
+            }
+        }
+        Assert.True(found, "a changeset checkpoint of nb holds its removed text");
     }
 }

@@ -272,7 +272,7 @@ public sealed class MatchedListTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task Rule_4_a_language_the_changeset_takes_down_or_one_only_in_the_shared_drafts_is_skipped()
+    public async Task Rule_4_a_language_the_changeset_takes_down_is_skipped_and_a_write_from_shared_brings_shared_draft_languages()
     {
         await using var host = await Hosts.StartAsync();
         // Taken down: a published nb with an unpublish recorded in the changeset.
@@ -286,15 +286,16 @@ public sealed class MatchedListTests(ITestOutputHelper output)
         Assert.Empty(written["otherLocales"]!.AsArray());
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id = $2 AND locale = 'nb'", Guid.Parse(id), Guid.Parse(changeset)));
 
-        // Only in the shared drafts: never published, with an nb shared draft; a changeset skips it.
+        // Only in the shared drafts: never published, with an nb shared draft; a write from the shared draft brings it along.
         var draft = await CreateFormAsync(host, Input("a", "A en", "inv-a"));
         (await AddLocaleAsync(host, draft, "nb", "en", new JsonObject { ["title"] = "Skjema" })).Expect(HttpStatusCode.Created);
         var draftChangeset = await Cs.CreateAsync(host, "Draft");
         var draftWritten = (await PatchAsync(host, draft, "en", new JsonObject { ["summary"] = "Only en" }, draftChangeset,
             ops: new JsonArray(new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en", "inv-b") }))).Expect(HttpStatusCode.OK).Json;
-        Assert.Empty(draftWritten["otherLocales"]!.AsArray());
+        Assert.Contains(draftWritten["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
         Assert.Equal(["a"], Keys(await EntryAsync(host, draft, "nb")));
-        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id = $2 AND locale = 'nb'", Guid.Parse(draft), Guid.Parse(draftChangeset)));
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, draft, "nb", draftChangeset)));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id = $2 AND locale = 'nb'", Guid.Parse(draft), Guid.Parse(draftChangeset)));
     }
 
     [Fact]

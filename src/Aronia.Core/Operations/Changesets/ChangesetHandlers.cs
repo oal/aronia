@@ -240,15 +240,45 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
         ChangesetRules.EnsureWritable(changeset);
         changeset = await ChangesetRules.ForWriteAsync(ctx, changeset, ct).ConfigureAwait(false);
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: true, ct, layer: changeset.Id).ConfigureAwait(false);
-        var parts = ChangesetViews.ResolveParts(ctx, loaded, op.Parts, p => p.Published is not null || p.SharedDraft is not null || p.Draft is not null);
+        var requested = ChangesetViews.ResolveParts(ctx, loaded, op.Parts, p => p.Published is not null || p.SharedDraft is not null || p.Draft is not null);
         var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
         // Move: from the shared draft, which is checkpointed (its work stays in the history) and then discarded.
         var move = op.Move == true;
         var from = move ? Forking.FromShared : op.From;
         var discard = move || op.DiscardShared == true;
 
-        CheckBaseRevision(op, parts);
+        string ForkSource(PartState part) => from ?? (part.Published is not null ? Forking.FromPublished : Forking.FromShared);
 
+        // Rule 1: when one language's shared draft enters, every language with a shared draft enters together,
+        // whatever 'parts' named. Their shared drafts are already alike, so nothing is aligned afterwards.
+        var parts = requested.ToList();
+        var asked = requested.Where(p => p.Draft is null && ForkSource(p) == Forking.FromShared && MatchedWrites.HasSharedDraft(p) && !p.IsInvariant)
+            .Select(p => p.Locale).ToList();
+        List<string> companions = [];
+        if (asked.Count > 0 && !ctx.MatchedCarryDisabled)
+        {
+            var present = parts.Select(p => p.Locale).ToHashSet(StringComparer.Ordinal);
+            companions = [.. MatchedWrites.ComingAlong(loaded, changes, asked).Where(l => !present.Contains(l))];
+            foreach (var locale in companions)
+            {
+                parts.Add(loaded.Variant(locale)!);
+            }
+        }
+
+        CheckBaseRevision(op, requested);
+
+        // The rights and edit leases of every language that enters are checked before anything is written.
+        if (loaded.Type.HasMatchedList && loaded.Type.HasVariants)
+        {
+            var forkedLocales = parts.Where(p => p.Draft is null && !p.IsInvariant).Select(p => p.Locale).ToList();
+            await MatchedWrites.RequireEnteringAsync(ctx, loaded, changeset.Id, forkedLocales, sharedLayer: discard, ct).ConfigureAwait(false);
+        }
+        if (companions.Count > 0)
+        {
+            MatchedWrites.WarnEntering(ctx, companions, asked);
+        }
+
+        var existing = loaded.Variants.Values.Where(p => p.Draft is not null).Select(p => p.Locale).Order(StringComparer.Ordinal).ToList();
         // The shared drafts thrown away take a revision of their own, before the changeset's: a revision belongs to one layer,
         // and an entry's events are in the order of their revisions (IEventStore.IsRevisionOfAnotherLayerAsync).
         long? discarded = discard && parts.Any(p => p.Draft is null && p.SharedDraft is not null)
@@ -256,6 +286,7 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
             : null;
         long? revision = null;
         var forked = new List<string?>();
+        var entering = new List<string>();
         foreach (var part in parts)
         {
             Forking.EnsureNotTakenDown(part, changes);
@@ -264,10 +295,15 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
                 continue;
             }
             revision ??= await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
-            var state = Forking.Fork(ctx, part, from, revision.Value, out _);
+            var source = companions.Contains(part.Locale, StringComparer.Ordinal) ? Forking.FromShared : ForkSource(part);
+            var state = Forking.Fork(ctx, part, source, revision.Value, out _);
             await Forking.WriteForkAsync(ctx, state, ct).ConfigureAwait(false);
             loaded = loaded.WithPart(state);
             forked.Add(part.IsInvariant ? null : part.Locale);
+            if (!part.IsInvariant)
+            {
+                entering.Add(part.Locale);
+            }
 
             if (discard && part.SharedDraft is { } shared)
             {
@@ -276,18 +312,18 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
                     await Checkpoints.WriteAsync(ctx, part with { Layer = null, Draft = shared, SharedInChangeset = null }, CheckpointReasons.Discard,
                         $"Moved into the changeset {changeset.Id}", loaded.SharedParent, ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false);
                 }
-                await DraftDiscards.DiscardSharedAsync(ctx, part, shared, discarded!.Value, ct, alignMatched: true).ConfigureAwait(false);
+                await DraftDiscards.DiscardSharedAsync(ctx, part, shared, discarded!.Value, ct).ConfigureAwait(false);
             }
         }
 
-        if (forked.Any(l => l is not null))
+        if (entering.Count > 0)
         {
-            // A draft entering the changeset is an edit: carry its difference from its base into the changeset's
-            // other drafted languages, and align it only with what those drafts changed.
-            var entering = forked.Where(l => l is not null).Select(l => l!).Distinct(StringComparer.Ordinal).ToList();
+            // Rule 3: carry the drafts already in the changeset into the entering ones, then the entering ones'
+            // difference into the other drafts and live languages without one.
             var alignedRevision = revision ?? await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
-            loaded = (await MatchedWrites.ReconcileChangesetAsync(ctx, new ResolvedTarget(changeset), loaded, entering, alignedRevision,
-                loaded.CurrentParent, ct, includePublished: true).ConfigureAwait(false)).Loaded;
+            loaded = (await MatchedWrites.ReconcileEnteringAsync(ctx, new ResolvedTarget(changeset), loaded, entering,
+                existing.Where(l => !entering.Contains(l, StringComparer.Ordinal)).ToList(), alignedRevision,
+                loaded.CurrentParent, ct).ConfigureAwait(false)).Loaded;
         }
 
         if (forked.Count > 0)
@@ -370,7 +406,11 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
             }
             await DraftDiscards.PurgeCreatedAsync(ctx, entryId, changeset.Id, ct).ConfigureAwait(false);
             await DraftProjection.SyncDroppedAsync(ctx, loaded, ct).ConfigureAwait(false);
-            ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id, new ChangesetEntryPayload(entryId, [null], null), AroniaJson.Context.ChangesetEntryPayload);
+            await DiscardPendingBaseAsync(ctx, changeset, entryId, ct).ConfigureAwait(false);
+            if (!ctx.SuppressChangesetEntryRemoved)
+            {
+                ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id, new ChangesetEntryPayload(entryId, [null], null), AroniaJson.Context.ChangesetEntryPayload);
+            }
             return await ViewAsync(ctx, changeset, ct).ConfigureAwait(false);
         }
 
@@ -384,11 +424,68 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
             // Its structural changes go too (a move, an unpublish): the entry where the changeset has it (ADR 0033).
             await EntryLimits.RequireAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false);
             await ctx.Content.DeleteChangesAsync(changeset.Id, entryId, null, ct).ConfigureAwait(false);
+            await DiscardPendingBaseAsync(ctx, changeset, entryId, ct).ConfigureAwait(false);
         }
         await DraftProjection.RefreshAsync(ctx, entryId, ct).ConfigureAwait(false);
-        ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id,
-            new ChangesetEntryPayload(entryId, [.. parts.Select(p => p.IsInvariant ? null : p.Locale)], null), AroniaJson.Context.ChangesetEntryPayload);
+        if (!ctx.SuppressChangesetEntryRemoved)
+        {
+            ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id,
+                new ChangesetEntryPayload(entryId, [.. parts.Select(p => p.IsInvariant ? null : p.Locale)], null), AroniaJson.Context.ChangesetEntryPayload);
+        }
         return await ViewAsync(ctx, changeset, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Removes a closed set of entries from a changeset in one go: entries created in it are purged, others lose
+    /// their drafts and recorded changes. References among the set don't refuse it, since every referrer in the
+    /// set goes too. Callers take the changeset lock (and placement locks for created pages) before any write.
+    /// </summary>
+    internal static async ValueTask RemoveManyAsync(OperationContext ctx, ChangesetRow changeset, IReadOnlyCollection<Guid> entries, bool notify, CancellationToken ct)
+    {
+        var ordered = entries.Distinct().Order().ToList();
+        if (ordered.Count == 0)
+        {
+            return;
+        }
+        await ctx.Content.LockEntriesAsync(ordered, ct).ConfigureAwait(false);
+        foreach (var entryId in ordered)
+        {
+            var loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(entryId), lockEntry: false, ct, includeDeleted: true, layer: changeset.Id).ConfigureAwait(false);
+            if (loaded.Entry.CreatedIn == changeset.Id)
+            {
+                await DraftDiscards.PurgeCreatedAsync(ctx, entryId, changeset.Id, ct).ConfigureAwait(false);
+                await DraftProjection.SyncDroppedAsync(ctx, loaded, ct).ConfigureAwait(false);
+                await DiscardPendingBaseAsync(ctx, changeset, entryId, ct).ConfigureAwait(false);
+                if (notify && !ctx.SuppressChangesetEntryRemoved)
+                {
+                    ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id, new ChangesetEntryPayload(entryId, [null], null), AroniaJson.Context.ChangesetEntryPayload);
+                }
+                continue;
+            }
+            var parts = loaded.AllParts.Where(p => p.Draft is not null).ToList();
+            foreach (var part in parts)
+            {
+                await DraftDiscards.DiscardInChangesetAsync(ctx, entryId, part.Locale, changeset.Id, ct).ConfigureAwait(false);
+            }
+            await EntryLimits.RequireAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false);
+            await ctx.Content.DeleteChangesAsync(changeset.Id, entryId, null, ct).ConfigureAwait(false);
+            await DiscardPendingBaseAsync(ctx, changeset, entryId, ct).ConfigureAwait(false);
+            await DraftProjection.RefreshAsync(ctx, entryId, ct).ConfigureAwait(false);
+            if (notify && !ctx.SuppressChangesetEntryRemoved)
+            {
+                ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id,
+                    new ChangesetEntryPayload(entryId, [.. parts.Select(p => p.IsInvariant ? null : p.Locale)], null), AroniaJson.Context.ChangesetEntryPayload);
+            }
+        }
+    }
+
+    /// <summary>What sync wrote of an entry goes when the whole entry leaves its changeset.</summary>
+    private static async ValueTask DiscardPendingBaseAsync(OperationContext ctx, ChangesetRow changeset, Guid entryId, CancellationToken ct)
+    {
+        if (changeset.Kind == ChangesetKinds.Sync)
+        {
+            await Aronia.Sync.SyncApplier.DiscardPendingAsync(ctx, changeset.Id, ct, entryId).ConfigureAwait(false);
+        }
     }
 
     /// <summary>The changeset as the removal left it, all of it read again: not for a sync, which removes many entries as steps and reads none of the views.</summary>
@@ -413,6 +510,29 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
         return [.. drafted.Where(c => !moves.TryGetValue(c, out var parent) || parent == entryId)
             .Concat(moves.Where(m => m.Value == entryId && m.Key != entryId).Select(m => m.Key))
             .Distinct().Order()];
+    }
+}
+
+/// <summary>
+/// An internal step of sync: removes a closed set of entries from a changeset together, under
+/// <c>changesets.removeEntry</c>'s descriptor and policy.
+/// </summary>
+internal sealed record RemoveChangesetEntries : IOperation<ChangesetView>
+{
+    public required Guid Changeset { get; init; }
+
+    public required IReadOnlyList<Guid> Entries { get; init; }
+}
+
+internal sealed class RemoveChangesetEntriesHandler : IOperationHandler<RemoveChangesetEntries, ChangesetView>
+{
+    public async ValueTask<ChangesetView> Handle(RemoveChangesetEntries op, OperationContext ctx, CancellationToken ct)
+    {
+        var changeset = await ChangesetRules.LockAsync(ctx, op.Changeset, exclusive: false, ct).ConfigureAwait(false);
+        ChangesetRules.EnsureWritable(changeset);
+        changeset = await ChangesetRules.ForWriteAsync(ctx, changeset, ct).ConfigureAwait(false);
+        await RemoveChangesetEntryHandler.RemoveManyAsync(ctx, changeset, op.Entries, notify: true, ct).ConfigureAwait(false);
+        return null!;
     }
 }
 
@@ -663,6 +783,10 @@ internal static class ChangesetAbandoning
         };
         await ctx.Content.UpdateChangesetAsync(abandoned, ct).ConfigureAwait(false);
         ChangesetRules.EmitTransition(ctx, EventTypes.ChangesetAbandoned, abandoned);
+        if (abandoned.Kind == ChangesetKinds.Sync)
+        {
+            await Aronia.Sync.SyncApplier.DiscardPendingAsync(ctx, abandoned.Id, ct).ConfigureAwait(false);
+        }
         return abandoned;
     }
 }

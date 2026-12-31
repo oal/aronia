@@ -6329,6 +6329,36 @@ export interface EnvironmentAdoptResult {
   } | null;
 }
 
+export interface EventsListInput {
+  type?: string | null;
+  actor?: string | null;
+  client?: string | null;
+  entry?: string | null;
+  changeset?: string | null;
+  since?: string | null;
+  limit?: number | null;
+  cursor?: string | null;
+}
+
+export interface EventsListResult {
+  items: ({
+    id: string;
+    type: string;
+    retention: "draft" | "audit";
+    entry: string | null;
+    changeset: string | null;
+    actor: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    at: string;
+    payload: { [key: string]: JsonValue };
+  })[];
+  next: string | null;
+}
+
 export type EventsTypesInput = { [key: string]: never };
 
 export interface EventsTypesResult {
@@ -8934,7 +8964,7 @@ export interface AuthoringOperations {
   "access.mine": { input: AccessMineInput; result: AccessMineResult };
   /** Abandon a changeset: its drafts are discarded and entries created in it removed, which can't be undone. Nothing published changes. A scheduled changeset must be unscheduled first. Confirmed with the token from a dry run. */
   "changesets.abandon": { input: ChangesetsAbandonInput; result: ChangesetsAbandonResult };
-  /** Fork an entry's parts into a changeset, from the published version (the default) or from the shared draft. With discardShared, the shared draft is moved into the changeset; move does that and keeps a checkpoint of the shared draft first, in one transaction. */
+  /** Fork an entry's parts into a changeset, from the published version (the default) or from the shared draft. With discardShared, the shared draft is moved into the changeset; move does that and keeps a checkpoint of the shared draft first, in one transaction. For an entry with a matched list and languages, a language entering a changeset is reconciled with the languages already there: from the shared draft it brings every language with a shared draft, whatever parts named, and from the published version it brings nobody but receives their matched-list changes; the result's warnings name the languages that came along. */
   "changesets.addEntry": { input: ChangesetsAddEntryInput; result: ChangesetsAddEntryResult };
   /** Approve a changeset as it is (bound to its content hash): only a person, in a first-party session on the host's pages with a recent step-up (a passkey, or the identity provider's multi-factor sign-in); tokens with API scopes alone can't. Any edit afterwards drops the approval. With four-eyes on, nobody who wrote to it can. */
   "changesets.approve": { input: ChangesetsApproveInput; result: ChangesetsApproveResult };
@@ -8962,7 +8992,7 @@ export interface AuthoringOperations {
   "changesets.unschedule": { input: ChangesetsUnscheduleInput; result: ChangesetsUnscheduleResult };
   /** Change a changeset's title or description. With version, refused when the changeset changed since. */
   "changesets.update": { input: ChangesetsUpdateInput; result: ChangesetsUpdateResult };
-  /** Take the shared drafts of a scheduled changeset's entries in again where they differ (no write time is compared) and schedule it for the same time, in one transaction. Shared changed fields win over the changeset's, also fields the running model doesn't have; other fields of the changeset stay. By default only the parts the changeset already has are taken in; locales names the parts to take, including new ones and invariant. Existing conflict markers still refuse. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. The result names, per entry and part, the fields taken in and those that replaced a changed value of the changeset's. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt. */
+  /** Take the shared drafts of a scheduled changeset's entries in again where they differ (no write time is compared) and schedule it for the same time, in one transaction. Shared changed fields win over the changeset's, also fields the running model doesn't have; other fields of the changeset stay. By default only the parts the changeset already has are taken in; locales names the parts to take, including new ones and invariant. For an entry with a matched list and languages, taking in one language's shared draft takes in every language's shared draft together, whatever locales named; the result's warnings name the languages that came along. Existing conflict markers still refuse. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. The result names, per entry and part, the fields taken in and those that replaced a changed value of the changeset's. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt. */
   "changesets.updateScheduled": { input: ChangesetsUpdateScheduledInput; result: ChangesetsUpdateScheduledResult };
   /** Validate the changeset's whole future published state now, as publishing would: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets. */
   "changesets.validate": { input: ChangesetsValidateInput; result: ChangesetsValidateResult };
@@ -9016,7 +9046,7 @@ export interface AuthoringOperations {
   "entries.move": { input: EntriesMoveInput; result: EntriesMoveResult };
   /** Publish an entry's shared drafts (the invariant part and the chosen variants) atomically, after validating the result: required fields, constraints, required references, publishing order and routes. Publishing applies exactly the fields the drafts changed. 'with' publishes more entries in the same transaction, judged together. */
   "entries.publish": { input: EntriesPublishInput; result: EntriesPublishResult };
-  /** Replace one part of an entry's draft whole: the invariant part ('invariant') or a locale's variant. Fields left out go back to their defaults. Needs the exact current revision; sending back what entries.get returned changes nothing. */
+  /** Replace one part of an entry's draft whole: the invariant part ('invariant') or a locale's variant. Fields left out go back to their defaults. Needs the exact current revision; sending back what entries.get returned changes nothing. For an entry with a matched list and languages, a changeset replace enters and reconciles the written language, and every language with a shared draft when it starts from one, before the write; the result's warnings name the languages that came along. */
   "entries.replacePart": { input: EntriesReplacePartInput; result: EntriesReplacePartResult };
   /** Restore a deleted entry, with its drafts. It stays unpublished until it is published again. */
   "entries.restore": { input: EntriesRestoreInput; result: EntriesRestoreResult };
@@ -9032,7 +9062,7 @@ export interface AuthoringOperations {
   "entries.singleton": { input: EntriesSingletonInput; result: EntriesSingletonResult };
   /** Unpublish an entry, or some of its variants. Refused while published content requires it (a required reference), or while a tree page has live children. The content stays as a shared draft. */
   "entries.unpublish": { input: EntriesUnpublishInput; result: EntriesUnpublishResult };
-  /** Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since. */
+  /** Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since. For an entry with a matched list and languages, a changeset write enters and reconciles the written language, and every language with a shared draft when it starts from one, before the write; the result's warnings name the languages that came along. */
   "entries.update": { input: EntriesUpdateInput; result: EntriesUpdateResult };
   /** Validate what publishing an entry's shared drafts now would put on the site, as entries.publish would, for anyone who may read the entry: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets. It says nothing of who may publish it. */
   "entries.validate": { input: EntriesValidateInput; result: EntriesValidateResult };
@@ -9042,6 +9072,8 @@ export interface AuthoringOperations {
   "entries.whereUsed": { input: EntriesWhereUsedInput; result: EntriesWhereUsedResult };
   /** Make a database restored from another environment this environment's: stamp it with this host's name and kind and a new id, and turn outbound work on (jobs, webhooks, email, embeddings). Outside production, webhooks made through the API are disabled (they pointed at the other environment), deliveries not sent are dropped, queued job runs fail, recovery requests are cleared, and the credentials that came with the copy are revoked (every token, connection and session but the caller's own, and service client secrets; keepCredentials keeps them), which needs the confirm token from a dry run that shows the counts; a production host only re-stamps the database (its webhooks, jobs and credentials are its own). A database that is this environment's already is left as it is. */
   "environment.adopt": { input: EnvironmentAdoptInput; result: EnvironmentAdoptResult };
+  /** The event log, newest first, a page at a time: what happened on the host (content, changesets, users, tokens, schema, sync, refusals, …), with who did it (and their display name), when and its payload. Filter by type (an exact name, prefix.* or *), actor (an id or me), client, entry, changeset, or since a time. A reader limited to some sites sees only events of changesets and entries they may read. */
+  "events.list": { input: EventsListInput; result: EventsListResult };
   /** List every event type: its retention class, the document a webhook delivery of it carries with include: document (published, draft or none), whether it is about an entry (where and select are allowed only on webhooks whose events all are), and its label in English and Norwegian. */
   "events.types": { input: EventsTypesInput; result: EventsTypesResult };
   /** List the trusted GraphQL documents, newest first, each checked against the current schema: valid is false (with the problem) for one a schema change broke, which the Query API refuses until a front end registers a fixed one. */
@@ -9251,6 +9283,7 @@ export const AUTHORING_ROUTES = {
   "entries.versions": { method: "GET", path: "entries/{entry}/versions", params: ["entry"], status: 200, dryRun: false, file: false },
   "entries.whereUsed": { method: "GET", path: "entries/{entry}/references", params: ["entry"], status: 200, dryRun: false, file: false },
   "environment.adopt": { method: "POST", path: "environment/adopt", params: [], status: 200, dryRun: true, file: false },
+  "events.list": { method: "GET", path: "events", params: [], status: 200, dryRun: false, file: false },
   "events.types": { method: "GET", path: "events/types", params: [], status: 200, dryRun: false, file: false },
   "graphql.listDocuments": { method: "GET", path: "graphql/documents", params: [], status: 200, dryRun: false, file: false },
   "graphql.registerDocuments": { method: "POST", path: "graphql/documents", params: [], status: 200, dryRun: true, file: false },

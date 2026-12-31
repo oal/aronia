@@ -337,6 +337,7 @@ internal sealed class MatchedModel
     private readonly Dictionary<(bool Changeset, int Locale), Dictionary<string, int>> _stamps = [];
     private readonly Dictionary<(bool Changeset, int Locale), int> _leases = [];
     private readonly HashSet<(bool Changeset, int Locale)> _drafts = [(false, De)];
+    private readonly bool[] _sharedShell = new bool[4];
     private readonly bool[] _published = [true, true, false, false];
     private readonly List<Dictionary<string, (FieldsModel Fields, Dictionary<string, int> Stamps)>> _history = [];
     private int _tick;
@@ -388,6 +389,8 @@ internal sealed class MatchedModel
 
     public bool SharedExists(int locale) => Shared[locale] is not null || Published[locale].Inputs.Count > 0;
 
+    private bool HasSharedChanges(int locale) => _drafts.Contains((false, locale)) && !_sharedShell[locale];
+
     public FieldsModel SharedView(int locale) => (Shared[locale] ?? Published[locale]).Clone();
 
     /// <summary>The view API reads in a layer and locale; null for a taken-down variant or a changeset-only-drafted language not yet forked.</summary>
@@ -405,7 +408,7 @@ internal sealed class MatchedModel
         {
             return (Changeset[En] ?? Published[En]).Clone();
         }
-        return Changeset[De]?.Clone();
+        return Changeset[locale]?.Clone();
     }
 
     /// <summary>The state a write to this layer/locale starts from. A changeset write to de forks its shared draft.</summary>
@@ -439,9 +442,12 @@ internal sealed class MatchedModel
             }
         }
         result["changeset:en"] = (model.View(true, En)!, new Dictionary<string, int>(stamps(true, En), StringComparer.Ordinal));
-        if (model.Changeset[De] is not null)
+        foreach (var locale in new[] { De, Fr })
         {
-            result["changeset:de"] = (model.View(true, De)!, new Dictionary<string, int>(stamps(true, De), StringComparer.Ordinal));
+            if (model.Changeset[locale] is not null)
+            {
+                result["changeset:" + LocaleCodes[locale]] = (model.View(true, locale)!, new Dictionary<string, int>(stamps(true, locale), StringComparer.Ordinal));
+            }
         }
         return result;
     }
@@ -473,10 +479,18 @@ internal sealed class MatchedModel
         if (changeset || !_published[locale] || !SameView(after, Published[locale]))
         {
             _drafts.Add((changeset, locale));
+            if (!changeset)
+            {
+                _sharedShell[locale] = !_published[locale] && SameView(after, Published[locale]);
+            }
         }
         else
         {
             _drafts.Remove((changeset, locale));
+            if (!changeset)
+            {
+                _sharedShell[locale] = false;
+            }
         }
     }
 
@@ -519,6 +533,7 @@ internal sealed class MatchedModel
             source = SharedView(En);
             Shared[Fr] = new FieldsModel { Title = null, Summary = null, Inputs = [.. source.Inputs.Select(NewFrom)] };
             _drafts.Add((false, Fr));
+            _sharedShell[Fr] = SameView(Shared[Fr]!, Published[Fr]);
             outcome.Unchanged = false;
             return outcome;
         }
@@ -527,8 +542,14 @@ internal sealed class MatchedModel
             source = SharedView(En);
             Shared[Fr] = new FieldsModel { Title = "Formular", Summary = null, Inputs = [.. source.Inputs.Select(NewFrom)] };
             _drafts.Add((false, Fr));
+            _sharedShell[Fr] = SameView(Shared[Fr]!, Published[Fr]);
             outcome.Unchanged = false;
             return outcome;
+        }
+
+        if (command.Changeset)
+        {
+            return RunChangesetWrite(command, blockingLeases, limitedActor);
         }
 
         var replaceExisting = command is ReplacePartCommand;
@@ -600,13 +621,113 @@ internal sealed class MatchedModel
             }
         }
 
-        var carries = HasCarriage(writerBefore.Inputs, writerAfter.Inputs);
-        var candidates = CarriageCandidates(command.Changeset, command.Locale, carries);
-
-        // What carrying would change in each candidate language, before checking leases or grants.
-        var carried = new List<(int Locale, FieldsModel Before, FieldsModel After, List<string> Lost)>();
-        if (carries)
+        // Rule 1: a write to a language that starts from its shared draft brings every language with a shared draft
+        // into the changeset together. Rule 3: first carry the changeset's other drafts' difference from their base
+        // into every entering draft, then the entering drafts' difference (led by the written one) into the other
+        // entering drafts, the existing drafts and live languages without a draft.
+        var entering = new List<int>();
+        var companions = new List<int>();
+        if (command.Changeset && Changeset[command.Locale] is null && !_published[command.Locale] && _drafts.Contains((false, command.Locale)))
         {
+            entering.Add(command.Locale);
+            companions = [.. Enumerable.Range(0, LocaleCodes.Length)
+                .Where(l => l != command.Locale && l != TakenDownChangesetLocale && Changeset[l] is null && HasSharedChanges(l))
+                .Order()];
+            entering.AddRange(companions);
+        }
+        var existing = Enumerable.Range(0, LocaleCodes.Length)
+            .Where(l => Changeset[l] is not null && l != command.Locale && !entering.Contains(l))
+            .Order().ToList();
+        var carries = HasCarriage(writerBefore.Inputs, writerAfter.Inputs);
+        var carried = new List<(int Locale, FieldsModel Before, FieldsModel After, List<string> Lost)>();
+        var enteredViews = new Dictionary<int, FieldsModel>();
+        if (entering.Count > 0)
+        {
+            if (existing.Count > 0)
+            {
+                var existingSource = existing[0];
+                var existingBase = _published[existingSource] ? Published[existingSource] : new FieldsModel { Inputs = [] };
+                var existingCurrent = Changeset[existingSource]!;
+                if (HasCarriage(existingBase.Inputs, existingCurrent.Inputs))
+                {
+                    foreach (var l in entering)
+                    {
+                        if (l == command.Locale)
+                        {
+                            writerAfter.Inputs = CarryInputs(existingBase.Inputs, existingCurrent.Inputs, writerAfter.Inputs);
+                        }
+                        else
+                        {
+                            var view = SharedView(l);
+                            view.Inputs = CarryInputs(existingBase.Inputs, existingCurrent.Inputs, view.Inputs);
+                            enteredViews[l] = view;
+                        }
+                    }
+                }
+            }
+            var sourceBase = _published[command.Locale] ? Published[command.Locale] : new FieldsModel { Inputs = [] };
+            var sourceCurrent = writerAfter;
+            var targets = new List<int>();
+            targets.AddRange(companions);
+            targets.AddRange(existing);
+            targets.AddRange(Enumerable.Range(0, LocaleCodes.Length)
+                .Where(l => l != TakenDownChangesetLocale && _published[l] && Changeset[l] is null && !entering.Contains(l)));
+            foreach (var l in targets.Distinct().Order())
+            {
+                var before = entering.Contains(l)
+                    ? (enteredViews.TryGetValue(l, out var entered) ? entered.Clone() : SharedView(l))
+                    : Changeset[l]?.Clone() ?? SharedView(l);
+                var after = before.Clone();
+                after.Inputs = CarryInputs(sourceBase.Inputs, sourceCurrent.Inputs, before.Inputs);
+                if (SameInputs(before.Inputs, after.Inputs))
+                {
+                    if (entering.Contains(l) && l != command.Locale)
+                    {
+                        enteredViews[l] = before;
+                    }
+                    continue;
+                }
+                carried.Add((l, before, after, LostTexts(before.Inputs, after.Inputs, isOther: true)));
+                if (entering.Contains(l) && l != command.Locale)
+                {
+                    enteredViews[l] = after;
+                }
+            }
+        }
+        else if (carries)
+        {
+            var candidates = CarriageCandidates(command.Changeset, command.Locale, carries);
+            if (command.Changeset)
+            {
+                // A live language outside the changeset that this write reaches enters from its published
+                // version: it first receives the changeset's existing differences, then the write's difference.
+                var liveTargets = Enumerable.Range(0, LocaleCodes.Length)
+                    .Where(l => l != command.Locale && l != TakenDownChangesetLocale && _published[l] && Changeset[l] is null)
+                    .OrderBy(l => LocaleCodes[l], StringComparer.Ordinal).ToList();
+                var existingSources = Enumerable.Range(0, LocaleCodes.Length)
+                    .Where(l => Changeset[l] is not null)
+                    .OrderBy(l => LocaleCodes[l], StringComparer.Ordinal).ToList();
+                foreach (var liveTarget in liveTargets)
+                {
+                    var view = Published[liveTarget].Clone();
+                    foreach (var existingLocale in existingSources)
+                    {
+                        var sourceBase = BaseItemsFor(existingLocale);
+                        var sourceCurrent = Changeset[existingLocale]!;
+                        if (HasCarriage(sourceBase.Inputs, sourceCurrent.Inputs))
+                        {
+                            view.Inputs = CarryInputs(sourceBase.Inputs, sourceCurrent.Inputs, view.Inputs);
+                        }
+                    }
+                    view.Inputs = CarryInputs(writerBefore.Inputs, writerAfter.Inputs, view.Inputs);
+                    if (SameInputs(Published[liveTarget].Inputs, view.Inputs))
+                    {
+                        continue;
+                    }
+                    carried.Add((liveTarget, Published[liveTarget].Clone(), view, LostTexts(Published[liveTarget].Inputs, view.Inputs, isOther: true)));
+                }
+                candidates = [.. candidates.Where(l => !liveTargets.Contains(l))];
+            }
             foreach (var locale in candidates)
             {
                 var before = command.Changeset ? View(true, locale) ?? WriterView(true, locale) : SharedView(locale);
@@ -632,7 +753,7 @@ internal sealed class MatchedModel
         {
             // In a changeset, changing items or an invariant value needs the right to change every language the
             // entry has, also ones rule 4 does not write to yet. A limited writer has only en.
-            List<int> refused = command.Changeset && carries
+            List<int> refused = command.Changeset && (carries || entering.Count > 0)
                 ? [.. Enumerable.Range(0, LocaleCodes.Length)
                     .Where(l => l != command.Locale && (SharedExists(l) || _published[l] || Changeset[l] is not null))
                     .OrderBy(l => LocaleCodes[l], StringComparer.Ordinal)]
@@ -644,7 +765,12 @@ internal sealed class MatchedModel
                 return outcome;
             }
         }
-        var carriedLeased = carried.Count(c => _leases.TryGetValue((command.Changeset, c.Locale), out var owner) && owner != command.Actor);
+        var leaseChecked = carried.Select(c => c.Locale).ToHashSet();
+        foreach (var l in entering.Where(l => l != command.Locale))
+        {
+            leaseChecked.Add(l);
+        }
+        var carriedLeased = leaseChecked.Count(l => _leases.TryGetValue((command.Changeset, l), out var owner) && owner != command.Actor);
         if (blockingLeases && carriedLeased > 0)
         {
             outcome.Reason = "draftLeased";
@@ -683,39 +809,339 @@ internal sealed class MatchedModel
             }
             outcome.OtherLocales.Add(LocaleCodes[locale]);
         }
-        if (forkFromSharedDe)
+        foreach (var locale in companions.Where(l => carried.All(c => c.Locale != l)))
         {
-            AlignEnteringDe(outcome, command.Actor, blockingLeases);
+            var view = enteredViews.TryGetValue(locale, out var entered) ? entered : SharedView(locale);
+            Store(true, locale, view);
+            UpdateDraft(true, locale, view);
+            Stamps(true, locale)["inputs"] = stamp;
+            outcome.OtherLocales.Add(LocaleCodes[locale]);
         }
         outcome.OtherLocales.Sort(StringComparer.Ordinal);
         return outcome;
     }
 
-    /// <summary>
-    /// A changeset write that forks de from the shared drafts aligns it with the changeset's en: en's items and
-    /// invariants, with de's own texts by key.
-    /// </summary>
-    private void AlignEnteringDe(MatchedOutcome outcome, int actor, bool blockingLeases)
+    private FieldsModel BaseItemsFor(int locale)
     {
-        if (Changeset[De] is not { } target || View(true, En) is not { } source)
+        if (_published[locale])
         {
-            return;
+            return Published[locale].Clone();
         }
-        var aligned = CarryInputs(target.Inputs, source.Inputs, target.Inputs);
-        var sourceKeys = source.Inputs.SelectMany(i => i.Keys()).ToHashSet(StringComparer.Ordinal);
-        foreach (var item in target.Inputs)
+        for (var l = 0; l < LocaleCodes.Length; l++)
         {
-            if (!sourceKeys.Contains(item.Key) && aligned.All(i => i.Key != item.Key))
+            if (_published[l])
             {
-                aligned.Add(item.Clone());
+                return Published[l].Clone();
             }
         }
-        if (!SameInputs(target.Inputs, aligned))
+        return new FieldsModel { Inputs = [] };
+    }
+
+    private static List<string> ChangedFieldsOf(FieldsModel before, FieldsModel after)
+    {
+        var changed = new List<string>();
+        if (before.Title != after.Title)
         {
-            var updated = target.Clone();
-            updated.Inputs = aligned;
-            Store(true, De, updated);
+            changed.Add("title");
         }
+        if (before.Summary != after.Summary)
+        {
+            changed.Add("summary");
+        }
+        if (!SameInputs(before.Inputs, after.Inputs))
+        {
+            changed.Add("inputs");
+        }
+        return changed;
+    }
+
+    private MatchedOutcome RunChangesetWrite(MatchedCommand command, bool blockingLeases, bool limitedActor)
+    {
+        var outcome = new MatchedOutcome();
+        var locale = command.Locale;
+        if (locale == TakenDownChangesetLocale)
+        {
+            outcome.Reason = "badInput";
+            return outcome;
+        }
+        var enters = Changeset[locale] is null;
+        var writerHadDraft = Pending(true, locale);
+        var viewBefore = (Changeset[locale] ?? Published[locale]).Clone();
+        var entering = new List<int>();
+        var companions = new List<int>();
+        var existing = new List<int>();
+        var views = new Dictionary<int, FieldsModel>();
+        var originalViews = new Dictionary<int, FieldsModel>();
+        var carried = new List<(int Locale, FieldsModel Before, FieldsModel After, List<string> Lost)>();
+        var writerBefore = (Changeset[locale] ?? WriterView(true, locale)).Clone();
+        FieldsModel writerAfter;
+        List<string> changedFields;
+        if (enters)
+        {
+            entering.Add(locale);
+            if (!_published[locale] && HasSharedChanges(locale))
+            {
+                companions = [.. Enumerable.Range(0, LocaleCodes.Length)
+                    .Where(l => l != locale && l != TakenDownChangesetLocale && Changeset[l] is null && HasSharedChanges(l))
+                    .OrderBy(l => LocaleCodes[l], StringComparer.Ordinal)];
+                entering.AddRange(companions);
+            }
+            existing = [.. Enumerable.Range(0, LocaleCodes.Length)
+                .Where(l => l != locale && Changeset[l] is not null)
+                .OrderBy(l => LocaleCodes[l], StringComparer.Ordinal)];
+            var liveUndrafted = Enumerable.Range(0, LocaleCodes.Length)
+                .Where(l => l != TakenDownChangesetLocale && _published[l] && Changeset[l] is null && !entering.Contains(l))
+                .OrderBy(l => LocaleCodes[l], StringComparer.Ordinal).ToList();
+            foreach (var l in entering)
+            {
+                views[l] = l == locale ? writerBefore.Clone() : SharedView(l);
+            }
+            foreach (var l in existing)
+            {
+                views[l] = Changeset[l]!.Clone();
+            }
+            foreach (var l in liveUndrafted)
+            {
+                views[l] = Published[l].Clone();
+            }
+            foreach (var l in views.Keys)
+            {
+                originalViews[l] = views[l].Clone();
+            }
+            var written = new HashSet<int>();
+            // First: each language already in the changeset, in the site's order, into every entering draft.
+            foreach (var source in existing)
+            {
+                var sourceBase = BaseItemsFor(source);
+                var sourceCurrent = Changeset[source]!;
+                if (!HasCarriage(sourceBase.Inputs, sourceCurrent.Inputs))
+                {
+                    continue;
+                }
+                foreach (var target in entering)
+                {
+                    var before = views[target];
+                    var after = before.Clone();
+                    after.Inputs = CarryInputs(sourceBase.Inputs, sourceCurrent.Inputs, before.Inputs);
+                    if (!SameInputs(before.Inputs, after.Inputs))
+                    {
+                        views[target] = after;
+                        written.Add(target);
+                    }
+                }
+            }
+            // Then: each entering language, in the site's order, into the other entering drafts, the existing drafts and live languages without one.
+            foreach (var source in entering)
+            {
+                var sourceBase = BaseItemsFor(source);
+                var sourceCurrent = views[source];
+                if (!HasCarriage(sourceBase.Inputs, sourceCurrent.Inputs))
+                {
+                    continue;
+                }
+                var targets = entering.Where(l => l != source).Concat(existing).Concat(liveUndrafted)
+                    .Distinct().OrderBy(l => LocaleCodes[l], StringComparer.Ordinal).ToList();
+                foreach (var target in targets)
+                {
+                    var before = views[target];
+                    var after = before.Clone();
+                    after.Inputs = CarryInputs(sourceBase.Inputs, sourceCurrent.Inputs, before.Inputs);
+                    if (!SameInputs(before.Inputs, after.Inputs))
+                    {
+                        views[target] = after;
+                        written.Add(target);
+                    }
+                }
+            }
+            // The write comes after: its entering rights and leases are checked before the patch is applied.
+            var earlyLeased = entering.Count(l => _leases.TryGetValue((true, l), out var owner) && owner != command.Actor);
+            if (blockingLeases && earlyLeased > 0)
+            {
+                outcome.Reason = "draftLeased";
+                return outcome;
+            }
+            if (command.Actor == 2 && limitedActor)
+            {
+                var refusedEarly = entering.Where(l => l != En).OrderBy(l => LocaleCodes[l], StringComparer.Ordinal).ToList();
+                if (refusedEarly.Count > 0)
+                {
+                    outcome.Reason = "missingPermission";
+                    outcome.RefusedLocales = [.. refusedEarly.Select(l => LocaleCodes[l]).Order(StringComparer.Ordinal)];
+                    return outcome;
+                }
+            }
+            // Last, every language in the changeset has the same items: when published versions differ so that the
+            // differences above leave entering and existing drafts apart, the changeset's existing draft wins.
+            var existingSide = existing.Count > 0 ? existing[0] : (entering.Count > 1 ? entering[0] : -1);
+            if (existingSide >= 0)
+            {
+                foreach (var target in entering.Where(l => l != existingSide).ToList())
+                {
+                    var before = views[target];
+                    var after = before.Clone();
+                    after.Inputs = CarryInputs(BaseItemsFor(target).Inputs, views[existingSide].Inputs, before.Inputs);
+                    if (!SameInputs(before.Inputs, after.Inputs))
+                    {
+                        views[target] = after;
+                        written.Add(target);
+                    }
+                }
+            }
+            // The write comes after: apply it to the reconciled written draft, then carry it as any write in the changeset.
+            var writerStart = views[locale];
+            writerAfter = writerStart.Clone();
+            var reason = Apply(writerAfter, command);
+            if (command is MoveOptionCase or ResendKeys or MoveOptionToNewChild or MoveExtraToNewInput)
+            {
+                _lastWriterInputs = InputsJson(writerAfter.Inputs);
+            }
+            if (reason is not null)
+            {
+                outcome.Reason = reason;
+                return outcome;
+            }
+            if (HasCarriage(writerStart.Inputs, writerAfter.Inputs))
+            {
+                var targets = entering.Where(l => l != locale).Concat(existing).Concat(liveUndrafted)
+                    .Distinct().OrderBy(l => LocaleCodes[l], StringComparer.Ordinal).ToList();
+                foreach (var target in targets)
+                {
+                    var before = views[target];
+                    var after = before.Clone();
+                    after.Inputs = CarryInputs(writerStart.Inputs, writerAfter.Inputs, before.Inputs);
+                    if (!SameInputs(before.Inputs, after.Inputs))
+                    {
+                        views[target] = after;
+                        written.Add(target);
+                    }
+                }
+            }
+            foreach (var target in views.Keys.Where(l => l != locale).OrderBy(l => LocaleCodes[l], StringComparer.Ordinal))
+            {
+                var original = originalViews[target];
+                var final = views[target];
+                if (!companions.Contains(target) && !written.Contains(target) && SameInputs(original.Inputs, final.Inputs))
+                {
+                    continue;
+                }
+                carried.Add((target, original, final, LostTexts(original.Inputs, final.Inputs, isOther: true)));
+            }
+            changedFields = ChangedFieldsOf(viewBefore, writerAfter);
+        }
+        else
+        {
+            writerAfter = writerBefore.Clone();
+            var reason = Apply(writerAfter, command);
+            if (command is MoveOptionCase or ResendKeys or MoveOptionToNewChild or MoveExtraToNewInput)
+            {
+                _lastWriterInputs = InputsJson(writerAfter.Inputs);
+            }
+            if (reason is not null)
+            {
+                outcome.Reason = reason;
+                return outcome;
+            }
+            changedFields = ChangedFieldsOf(writerBefore, writerAfter);
+            if (changedFields.Count == 0)
+            {
+                outcome.Unchanged = true;
+                return outcome;
+            }
+            var carries = HasCarriage(writerBefore.Inputs, writerAfter.Inputs);
+            if (carries)
+            {
+                var candidates = CarriageCandidates(true, locale, carries);
+                foreach (var target in candidates)
+                {
+                    var before = Changeset[target] ?? Published[target];
+                    var after = before.Clone();
+                    after.Inputs = CarryInputs(writerBefore.Inputs, writerAfter.Inputs, before.Inputs);
+                    if (SameInputs(before.Inputs, after.Inputs))
+                    {
+                        continue;
+                    }
+                    carried.Add((target, before, after, LostTexts(before.Inputs, after.Inputs, isOther: true)));
+                }
+            }
+        }
+        // A stale base conflicts when one of the fields this patch changes was written after the base snapshot.
+        if (command.BaseAgo > 0 && locale == En)
+        {
+            var currentStep = _history.Count - 1;
+            var baseStep = Math.Max(0, currentStep - command.BaseAgo);
+            var key = "changeset:" + LocaleCodes[locale];
+            if (_stamps.TryGetValue((true, locale), out var stamps)
+                && _history[baseStep].TryGetValue(key, out var baseView)
+                && changedFields.Any(f => stamps.GetValueOrDefault(f) > baseView.Stamps.GetValueOrDefault(f)))
+            {
+                outcome.Reason = "fieldConflict";
+                return outcome;
+            }
+        }
+        var writerLeased = _leases.TryGetValue((true, locale), out var writerOwner) && writerOwner != command.Actor;
+        if (blockingLeases && writerLeased)
+        {
+            outcome.Reason = "draftLeased";
+            return outcome;
+        }
+        if (command.Actor == 2 && limitedActor)
+        {
+            List<int> refused = HasCarriage(writerBefore.Inputs, writerAfter.Inputs)
+                ? [.. Enumerable.Range(0, LocaleCodes.Length)
+                    .Where(l => l != locale && (SharedExists(l) || _published[l] || Changeset[l] is not null))
+                    .OrderBy(l => LocaleCodes[l], StringComparer.Ordinal)]
+                : [.. carried.Select(c => c.Locale)];
+            if (refused.Count > 0)
+            {
+                outcome.Reason = "missingPermission";
+                outcome.RefusedLocales = [.. refused.Select(l => LocaleCodes[l]).Order(StringComparer.Ordinal)];
+                return outcome;
+            }
+        }
+        var leaseChecked = carried.Select(c => c.Locale).ToHashSet();
+        foreach (var l in companions)
+        {
+            leaseChecked.Add(l);
+        }
+        var carriedLeased = leaseChecked.Count(l => _leases.TryGetValue((true, l), out var owner) && owner != command.Actor);
+        if (blockingLeases && carriedLeased > 0)
+        {
+            outcome.Reason = "draftLeased";
+            return outcome;
+        }
+        outcome.LeasedBy = (writerLeased ? 1 : 0) + carriedLeased;
+
+        var writerLost = LostTexts(writerBefore, writerAfter);
+        if (writerHadDraft)
+        {
+            writerLost = [.. writerLost.Union(ChangedTexts(writerBefore, writerAfter))];
+        }
+        if (writerLost.Count > 0 && writerHadDraft)
+        {
+            outcome.Lost.Add(new LostTexts(true, locale, writerLost));
+        }
+        Store(true, locale, writerAfter);
+        UpdateDraft(true, locale, writerAfter);
+        var stamp = _tick + 1;
+        foreach (var field in changedFields)
+        {
+            Stamps(true, locale)[field] = stamp;
+        }
+        foreach (var (target, before, after, lost) in carried)
+        {
+            var hadDraft = Pending(true, target);
+            Store(true, target, after);
+            UpdateDraft(true, target, after);
+            Stamps(true, target)["inputs"] = stamp;
+            var allLost = hadDraft ? [.. lost.Union(ChangedTexts(before, after))] : lost;
+            if (allLost.Count > 0 && hadDraft)
+            {
+                outcome.Lost.Add(new LostTexts(true, target, allLost));
+            }
+            outcome.OtherLocales.Add(LocaleCodes[target]);
+        }
+        outcome.OtherLocales.Sort(StringComparer.Ordinal);
+        return outcome;
     }
 
     private void RunLease(LeaseCommand command, MatchedOutcome outcome)
@@ -744,13 +1170,16 @@ internal sealed class MatchedModel
             return [.. Enumerable.Range(0, LocaleCodes.Length).Where(l => l != writer && SharedExists(l)).OrderBy(l => LocaleCodes[l], StringComparer.Ordinal)];
         }
         var list = new List<int>();
-        if (writer != En)
+        for (var l = 0; l < LocaleCodes.Length; l++)
         {
-            list.Add(En);
-        }
-        if (writer != De && Changeset[De] is not null)
-        {
-            list.Add(De);
+            if (l == writer || l == TakenDownChangesetLocale)
+            {
+                continue;
+            }
+            if (Changeset[l] is not null || _published[l])
+            {
+                list.Add(l);
+            }
         }
         return [.. list.OrderBy(l => LocaleCodes[l], StringComparer.Ordinal)];
     }

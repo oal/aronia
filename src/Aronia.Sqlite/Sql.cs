@@ -342,6 +342,12 @@ internal static class Sql
 
     public static Guid[] GetGuids(this SqliteDataReader reader, int ordinal) => [.. reader.GetTexts(ordinal).Select(Guid.Parse)];
 
+    /// <summary>
+    /// A column's UTF-8 bytes as SQLite has them, without copying. The span is valid only until the reader moves to the next
+    /// row, and the same column must not also be read as a string.
+    /// </summary>
+    public static ReadOnlySpan<byte> GetUtf8(this SqliteDataReader reader, int ordinal) => SQLitePCL.raw.sqlite3_column_blob(reader.Handle!, ordinal);
+
     public static byte[] GetBytes(this SqliteDataReader reader, int ordinal) => reader.GetFieldValue<byte[]>(ordinal);
 
     public static ActorRef GetActor(this SqliteDataReader reader, int ordinal) =>

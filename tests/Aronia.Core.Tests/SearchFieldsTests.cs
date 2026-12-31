@@ -323,6 +323,249 @@ public sealed class SearchFieldsTests
         Assert.Equal(text.Weighted, CollectWeighted(document, rules, "article").Weighted);
     }
 
+    private static JsonObject RefField(string key, string target, string? weight = null, string kind = "ref") =>
+        JsonNode.Parse($$"""
+            { "key": "{{key}}", "kind": "{{kind}}", "required": false, "nullable": {{(kind == "ref" ? "true" : "false")}}, "default": {{(kind == "ref" ? "null" : "[]")}},
+              "constraints": {}, "builtIn": false, "targets": ["{{target}}"]{{(weight is null ? "" : $", \"searchable\": \"{weight}\"")}} }
+            """)!.AsObject();
+
+    private static ContentSchema ReferenceSchema()
+    {
+        var manifest = new JsonObject
+        {
+            ["formatVersion"] = 1,
+            ["hash"] = "sha256:test",
+            ["sites"] = new JsonArray(new JsonObject
+            {
+                ["id"] = "main", ["locales"] = new JsonArray("nb", "en"), ["defaultLocale"] = "en", ["urlStrategy"] = "singleLocale",
+                ["fallbacks"] = new JsonObject { ["nb"] = new JsonArray("en") },
+            }),
+            ["types"] = new JsonArray(
+                Type("article", "page",
+                    Field("slug", "slug", "\"required\": true, \"builtIn\": true"),
+                    Field("heading", "text", "\"required\": true"),
+                    Field("summary", "text", "\"searchable\": \"B\""),
+                    RefField("author", "author", "C"),
+                    RefField("tags", "tag", "D", "refs"),
+                    RefField("editor", "author"),
+                    Field("section", "component", "\"components\": [\"section\"], \"nullable\": true"),
+                    Field("thing", "object", "\"object\": \"Thing\"")),
+                Type("author", "entry",
+                    Field("name", "text", "\"required\": true"),
+                    RefField("favourite", "tag", "A")),
+                Type("tag", "entry", Field("label", "text", "\"required\": true")),
+                Type("image", "asset", Field("alt", "text")),
+                Type("section", "component",
+                    RefField("writer", "author", "B"),
+                    RefField("photo", "image", "A"))),
+            ["objects"] = new JsonArray(new JsonObject
+            {
+                ["name"] = "Thing",
+                ["fields"] = new JsonArray(RefField("editor", "author", "A")),
+            }),
+        };
+        return ContentSchema.Parse(manifest.ToJsonString());
+    }
+
+    [Fact]
+    public void References_are_rules_of_their_own_and_never_parts()
+    {
+        var schema = ReferenceSchema();
+        var rules = QueryEngine.SearchFields(schema);
+        var article = rules.EntryType("article")!;
+        Assert.True(rules.HasReferences("article"));
+        Assert.True(rules.HasAnyReferences);
+        Assert.Equal(["summary", "author", "tags", "section", "thing"], article.Rules.Select(r => r.Key));
+        Assert.True(article.Rules.Single(r => r.Key == "author").Field!.Reference);
+        Assert.True(article.Rules.Single(r => r.Key == "tags").Field!.Reference);
+        Assert.False(article.Rules.Single(r => r.Key == "summary").Field!.Reference);
+        Assert.Equal(["summary"], rules.RootKeys("article"));
+        Assert.Equal(["author", "tags", "section", "thing"], rules.ReferenceRootKeys("article"));
+        Assert.Equal(["summary", "author", "tags", "section", "thing"], rules.IndexRootKeys("article"));
+        Assert.True(rules.Components["section"].HasReferences);
+        Assert.True(rules.Objects["Thing"].HasReferences);
+
+        var without = rules.WithoutReferences;
+        Assert.False(without.HasAnyReferences);
+        Assert.Equal(["summary", "section", "thing"], without.EntryType("article")!.Rules.Select(r => r.Key));
+        Assert.False(without.Components["section"].HasSearchable);
+        Assert.Empty(without.Objects["Thing"].Rules);
+
+        var author = Guid.Parse("00000000-0000-7000-8000-000000000001");
+        var tag1 = Guid.Parse("00000000-0000-7000-8000-000000000002");
+        var tag2 = Guid.Parse("00000000-0000-7000-8000-000000000003");
+        var document = new JsonObject
+        {
+            ["sys"] = new JsonObject { ["title"] = "Own title" },
+            ["fields"] = new JsonObject
+            {
+                ["summary"] = "Own summary",
+                ["author"] = new JsonObject { ["id"] = author.ToString(), ["type"] = "author" },
+                ["tags"] = new JsonArray(new JsonObject { ["id"] = tag1.ToString(), ["type"] = "tag" }, new JsonObject { ["id"] = tag2.ToString(), ["type"] = "tag" }),
+                ["section"] = new JsonObject
+                {
+                    ["key"] = "s", ["type"] = "section",
+                    ["fields"] = new JsonObject { ["writer"] = new JsonObject { ["id"] = author.ToString(), ["type"] = "author" } },
+                },
+                ["thing"] = new JsonObject { ["editor"] = new JsonObject { ["id"] = tag1.ToString(), ["type"] = "author" } },
+            },
+        };
+        var text = Collect(document, rules, "article");
+        Assert.Equal(["summary"], text.Parts.Select(part => part.FieldKey));
+        Assert.Equal("Own summary", text.Source.Text);
+        Assert.Equal([new SearchReference(author, "C"), new SearchReference(tag1, "D"), new SearchReference(tag2, "D"),
+            new SearchReference(author, "B"), new SearchReference(tag1, "A")], text.References);
+        Assert.Contains("Own title", text.WeightedText("A"), StringComparison.Ordinal);
+        Assert.DoesNotContain("author", text.WeightedText("C"), StringComparison.Ordinal);
+
+        // Resolved titles join the weighted text, never the parts or the snippet source.
+        var resolved = new List<ReferencedTitle> { new(author, "C", "Reference title") };
+        var withTitles = text.WithReferencedTitles(resolved);
+        Assert.Equal("Own summary", withTitles.Source.Text);
+        Assert.Equal(["summary"], withTitles.Parts.Select(part => part.FieldKey));
+        Assert.Contains("Reference title", withTitles.WeightedText("C"), StringComparison.Ordinal);
+        Assert.Equal(text.References, withTitles.References);
+    }
+
+    private static ContentSchema NestedReferenceSchema(bool ownText)
+    {
+        var manifest = new JsonObject
+        {
+            ["formatVersion"] = 1,
+            ["hash"] = "sha256:test",
+            ["sites"] = new JsonArray(new JsonObject { ["id"] = "main", ["locales"] = new JsonArray("en"), ["defaultLocale"] = "en", ["urlStrategy"] = "singleLocale" }),
+            ["types"] = new JsonArray(
+                Type("article", "page",
+                    Field("slug", "slug", "\"required\": true, \"builtIn\": true"),
+                    Field("heading", "text", "\"required\": true"),
+                    ownText ? Field("summary", "text", "\"searchable\": \"B\"") : Field("summary", "text"),
+                    Field("thing", "object", "\"object\": \"Thing\"")),
+                Type("author", "entry", Field("name", "text", "\"required\": true"))),
+            ["objects"] = new JsonArray(new JsonObject
+            {
+                ["name"] = "Thing",
+                ["fields"] = new JsonArray(RefField("editor", "author", "C")),
+            }),
+        };
+        return ContentSchema.Parse(manifest.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void WithoutReferences_does_not_change_the_rules_it_is_made_from(bool personal, bool ownText)
+    {
+        var schema = NestedReferenceSchema(ownText);
+        var rules = QueryEngine.SearchFields(schema, personal);
+        string Snapshot() => $"{rules.HasAnyReferences}|{rules.EntryType("article")!.HasSearchable}|{rules.Components.Count}|{rules.Objects["Thing"].HasSearchable}|"
+            + SearchSections.Stamp(rules) + "|" + string.Join(",", rules.IndexRootKeys("article")) + "|" + rules.Objects["Thing"].Rules.Count;
+        var before = Snapshot();
+        Assert.True(rules.HasAnyReferences);
+        Assert.True(rules.EntryType("article")!.HasSearchable);
+        Assert.True(rules.Objects["Thing"].HasSearchable);
+        var without = rules.WithoutReferences;
+        Assert.Equal(before, Snapshot());
+        Assert.False(without.HasAnyReferences);
+        Assert.False(without.Objects["Thing"].HasSearchable);
+        Assert.Equal(ownText, without.EntryType("article")!.HasSearchable);
+        Assert.Equal(ownText ? ["summary"] : [], without.IndexRootKeys("article"));
+        // Building a second time still agrees, and WithoutReferences of the copy is stable.
+        Assert.Equal(before, Snapshot());
+        Assert.False(without.WithoutReferences.HasAnyReferences);
+    }
+
+    [Fact]
+    public void The_stamp_marks_reference_rules_without_changing_text_only_models()
+    {
+        var schema = ReferenceSchema();
+        var rules = QueryEngine.SearchFields(schema);
+        var without = rules.WithoutReferences;
+        Assert.NotEqual(SearchSections.Stamp(without), SearchSections.Stamp(rules));
+        // A model without references keeps its stamp exactly.
+        Assert.Equal(SearchSections.Stamp(SearchRules.Of("article", new SearchField("summary", "B", false))),
+            SearchSections.Stamp(SearchRules.Of("article", new SearchField("summary", "B", false)).WithoutReferences));
+    }
+
+    [Fact]
+    public void Referenced_titles_resolve_the_reading_chain_visibility_site_and_assets()
+    {
+        var schema = ReferenceSchema();
+        var rules = QueryEngine.SearchFields(schema);
+        var entry = Guid.Parse("00000000-0000-7000-8000-000000000010");
+        var author = Guid.Parse("00000000-0000-7000-8000-000000000001");
+        var fallbackAuthor = Guid.Parse("00000000-0000-7000-8000-000000000002");
+        var restricted = Guid.Parse("00000000-0000-7000-8000-000000000003");
+        var shared = Guid.Parse("00000000-0000-7000-8000-000000000004");
+        var siteOnly = Guid.Parse("00000000-0000-7000-8000-000000000005");
+        var image = Guid.Parse("00000000-0000-7000-8000-000000000006");
+        var titles = ReferencedTitles.ByEntry([
+            new PublishedTitleRow(author, "main", "nb", "author", "public", "Norsk forfatter"),
+            new PublishedTitleRow(author, "main", "en", "author", "public", "English author"),
+            new PublishedTitleRow(fallbackAuthor, "main", "en", "author", "public", "Fallback author"),
+            new PublishedTitleRow(restricted, "main", "nb", "author", "members", "Members author"),
+            new PublishedTitleRow(shared, null, "nb", "author", "public", "Shared author"),
+            new PublishedTitleRow(siteOnly, "main", "nb", "author", "public", "Site author"),
+            new PublishedTitleRow(image, "main", "nb", "image", "public", "Photo file name"),
+        ]);
+        IReadOnlyList<SearchReference> References(params (Guid Target, string Weight)[] list) => [.. list.Select(r => new SearchReference(r.Target, r.Weight))];
+
+        // In nb, the referrer reads nb first, then the fallback.
+        var resolved = ReferencedTitles.Resolve(entry, References((author, "C"), (fallbackAuthor, "D"), (entry, "A")), "main", "nb", "public", rules, titles);
+        Assert.Equal([new ReferencedTitle(author, "C", "Norsk forfatter"), new ReferencedTitle(fallbackAuthor, "D", "Fallback author")], resolved);
+        // In en, the same target shows its English title.
+        Assert.Equal("English author", Assert.Single(ReferencedTitles.Resolve(entry, References((author, "C")), "main", "en", "public", rules, titles)).Title);
+
+        // A restricted target is indexed for nobody unless the referrer is as restricted; members-only referrer sees it.
+        Assert.Empty(ReferencedTitles.Resolve(entry, References((restricted, "C")), "main", "nb", "public", rules, titles));
+        Assert.Equal("Members author", Assert.Single(ReferencedTitles.Resolve(entry, References((restricted, "C")), "main", "nb", "members", rules, titles)).Title);
+        Assert.Empty(ReferencedTitles.Resolve(entry, References((restricted, "C")), "main", "nb", "signedIn", rules, titles));
+
+        // A shared referrer reaches only shared targets; a site's referrer reaches its own site's and shared ones.
+        Assert.Equal("Shared author", Assert.Single(ReferencedTitles.Resolve(entry, References((siteOnly, "C"), (shared, "C")), null, "nb", "public", rules, titles)).Title);
+        Assert.Equal(2, ReferencedTitles.Resolve(entry, References((siteOnly, "C"), (shared, "C")), "main", "nb", "public", rules, titles).Count);
+
+        // An asset reached through a broad reference is skipped.
+        Assert.Empty(ReferencedTitles.Resolve(entry, References((image, "A")), "main", "nb", "public", rules, titles));
+
+        // One entry per target, at its highest weight, where it was first read.
+        var once = ReferencedTitles.Resolve(entry, References((author, "D"), (fallbackAuthor, "C"), (author, "A")), "main", "nb", "public", rules, titles);
+        Assert.Equal([new ReferencedTitle(author, "A", "Norsk forfatter"), new ReferencedTitle(fallbackAuthor, "C", "Fallback author")], once);
+    }
+
+    [Fact]
+    public void Referenced_titles_are_bounded_in_document_order_and_hashed()
+    {
+        var schema = ReferenceSchema();
+        var rules = QueryEngine.SearchFields(schema);
+        var entry = Guid.Parse("ffffffff-0000-7000-8000-000000000010");
+        var ids = Enumerable.Range(1, ReferencedTitles.TargetLimit + 2).Select(i => Guid.Parse($"00000000-0000-7000-8000-{i:D12}")).ToList();
+        var titles = ids.ToDictionary(id => id, id => (IReadOnlyList<PublishedTitleRow>)[new PublishedTitleRow(id, "main", "nb", "author", "public", "Title " + id.ToString()[^4..])]);
+        var many = ReferencedTitles.Resolve(entry, [.. ids.Select(id => new SearchReference(id, "B"))], "main", "nb", "public", rules, titles);
+        Assert.Equal(ReferencedTitles.TargetLimit, many.Count);
+        Assert.Equal(ids[0], many[0].Target);
+        Assert.Equal(ids[^3], many[^1].Target);
+
+        // Characters are bounded too, cut on a code point boundary.
+        var longId = Guid.Parse("00000000-0000-7000-8000-000000000099");
+        var longTitles = new Dictionary<Guid, IReadOnlyList<PublishedTitleRow>>
+        {
+            [longId] = [new PublishedTitleRow(longId, "main", "nb", "author", "public", new string('a', SearchTexts.ReferencedTitlesLimit - 1) + "\U0001F992tail")],
+        };
+        var bounded = Assert.Single(ReferencedTitles.Resolve(entry, [new SearchReference(longId, "C")], "main", "nb", "public", rules, longTitles));
+        Assert.Equal(new string('a', SearchTexts.ReferencedTitlesLimit - 1) + "\U0001F992", bounded.Title);
+        Assert.Equal(SearchTexts.ReferencedTitlesLimit, SearchTexts.CodePoints(bounded.Title));
+
+        // A hash of weights and titles, empty with none, and different when either changes.
+        Assert.Equal("", ReferencedTitles.Hash([]));
+        var first = ReferencedTitles.Hash([new ReferencedTitle(longId, "C", "Title")]);
+        Assert.NotEqual("", first);
+        Assert.Equal(first, ReferencedTitles.Hash([new ReferencedTitle(longId, "C", "Title")]));
+        Assert.NotEqual(first, ReferencedTitles.Hash([new ReferencedTitle(longId, "D", "Title")]));
+        Assert.NotEqual(first, ReferencedTitles.Hash([new ReferencedTitle(longId, "C", "Other")]));
+    }
+
     private static SearchDocumentText Collect(JsonObject document, SearchRules rules, string type)
     {
         using var parsed = JsonDocument.Parse(document.ToJsonString(), SearchSections.Stored);

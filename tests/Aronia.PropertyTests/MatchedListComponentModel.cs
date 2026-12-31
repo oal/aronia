@@ -152,7 +152,15 @@ internal sealed class MatchedListComponentModel
         }
         if (after is null || SameItems(before, after))
         {
-            outcome.Unchanged = true;
+            if (layer == 1 && !View(true, locale).HasDraft)
+            {
+                View(true, locale).HasDraft = true;
+                outcome.Unchanged = false;
+            }
+            else
+            {
+                outcome.Unchanged = true;
+            }
             return;
         }
         if (command.BaseAgo > 0)
@@ -322,6 +330,10 @@ internal sealed class MatchedListComponentModel
             }
             _shared[layer, l] = command.Extract;
             _stamps[layer, l] = tick;
+            if (layer == 1)
+            {
+                _views[layer, l].HasDraft = true;
+            }
         }
         foreach (var other in OtherLocales(locale))
         {
@@ -334,6 +346,10 @@ internal sealed class MatchedListComponentModel
         var view = _views[layer, locale];
         var changed = !SameItems(view.Items, after);
         view.Items = after;
+        if (layer == 1)
+        {
+            view.HasDraft = true;
+        }
         if (changed)
         {
             _stamps[layer, locale] = tick;

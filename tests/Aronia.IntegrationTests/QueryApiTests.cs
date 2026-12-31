@@ -126,6 +126,114 @@ public sealed class QueryApiTests
     }
 
     [Fact]
+    public async Task A_listing_pages_by_offset_with_the_same_order_next_and_total()
+    {
+        await using var host = await StartAsync();
+        await ListingAsync(host);
+        const string plain = "entries?site=docs&type=article&sort=-publishedOn&limit=2";
+        var full = (await host.Query.GetJson("entries?site=docs&type=article&sort=-publishedOn&limit=50&count=exact")).Expect(HttpStatusCode.OK).Json;
+        var all = Ids(full);
+        Assert.Equal(6, all.Count);
+        var tags = (await host.Query.GetJson(plain)).Expect(HttpStatusCode.OK).Header("Cache-Tag")!.Split(',');
+        var listingTags = tags.Where(t => t.StartsWith("l:", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToList();
+        Assert.NotEmpty(listingTags);
+
+        foreach (var offset in new[] { 0, 1, 2, 3, 5, 6, 100 })
+        {
+            var reply = (await host.Query.GetJson($"{plain}&offset={offset}&count=exact")).Expect(HttpStatusCode.OK);
+            var page = reply.Json;
+            Assert.Equal(6L, (long?)page["total"]);
+            Assert.Equal(all.Skip(offset).Take(2), Ids(page));
+            var pageTags = reply.Header("Cache-Tag")!.Split(',');
+            Assert.Equal(listingTags, pageTags.Where(t => t.StartsWith("l:", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+            Assert.All(Ids(page), id => Assert.Contains($"e:{id}", pageTags));
+            if (offset == 0)
+            {
+                Assert.Equal(tags.Order(StringComparer.Ordinal), pageTags.Order(StringComparer.Ordinal));
+            }
+            var next = (string?)page["next"];
+            if (offset < all.Count)
+            {
+                // The same next as a cursor walk that reaches that row gives.
+                var walked = (await host.Query.GetJson($"entries?site=docs&type=article&sort=-publishedOn&limit={offset + 2}")).Expect(HttpStatusCode.OK).Json;
+                Assert.Equal((string?)walked["next"], next);
+                if (next is null)
+                {
+                    Assert.Equal(all.Count, offset + Ids(page).Count);
+                }
+                else
+                {
+                    var following = (await host.Query.GetJson($"{plain}&cursor={Uri.EscapeDataString(next)}")).Expect(HttpStatusCode.OK).Json;
+                    Assert.Equal(all.Skip(offset + 2).Take(2), Ids(following));
+                }
+            }
+            else
+            {
+                Assert.Null(next);
+            }
+        }
+
+        // Past the end is an empty page, not a problem, with the real total when asked and none without count.
+        var past = (await host.Query.GetJson($"{plain}&offset=100")).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(Ids(past));
+        Assert.Null(past["next"]);
+        Assert.Null(past["total"]);
+        Assert.Equal(6L, (long?)((await host.Query.GetJson($"{plain}&offset=100&count=exact")).Expect(HttpStatusCode.OK).Json["total"]));
+    }
+
+    [Fact]
+    public async Task Offsets_are_checked_and_come_without_cursors()
+    {
+        await using var host = await StartAsync();
+        await ListingAsync(host);
+        var first = (await host.Query.GetJson("entries?site=docs&type=article&limit=2")).Expect(HttpStatusCode.OK).Json;
+        var cursor = Uri.EscapeDataString((string)first["next"]!);
+
+        var negative = (await host.Query.GetJson("entries?site=docs&type=article&offset=-1")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Equal("/offset", (string?)negative["errors"]![0]!["pointer"]);
+        var notWhole = (await host.Query.GetJson("entries?site=docs&type=article&offset=many")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Equal("/offset", (string?)notWhole["errors"]![0]!["pointer"]);
+        var over = (await host.Query.GetJson("entries?site=docs&type=article&offset=10001")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Equal("/offset", (string?)over["errors"]![0]!["pointer"]);
+        Assert.Contains("cursor", (string?)over["hint"], StringComparison.OrdinalIgnoreCase);
+        foreach (var offset in new[] { "0", "2" })
+        {
+            var together = (await host.Query.GetJson($"entries?site=docs&type=article&offset={offset}&cursor={cursor}")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+            Assert.Equal("/offset", (string?)together["errors"]![0]!["pointer"]);
+            Assert.Contains("cursor", (string?)together["detail"], StringComparison.OrdinalIgnoreCase);
+        }
+        // An empty cursor is absent, so it can go with an offset.
+        var emptyCursor = (await host.Query.GetJson("entries?site=docs&type=article&offset=2&limit=2&cursor=")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(2, Ids(emptyCursor).Count);
+
+        // Trees, routes, search and counts keep cursors only.
+        foreach (var path in new[] { "sites/docs/tree?offset=0", "sites/docs/routes?offset=0", "search?site=docs&q=child&offset=0", "entries/counts?site=docs&type=article&by=title&offset=0" })
+        {
+            var refused = (await host.Query.GetJson(path)).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+            Assert.Equal("/offset", (string?)refused["errors"]![0]!["pointer"]);
+        }
+    }
+
+    [Fact]
+    public async Task MaxOffset_bounds_the_page_and_zero_allows_only_the_first()
+    {
+        await using (var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Query:MaxOffset"] = "2" }))
+        {
+            await ListingAsync(host);
+            (await host.Query.GetJson("entries?site=docs&type=article&offset=2&limit=1")).Expect(HttpStatusCode.OK);
+            var refused = (await host.Query.GetJson("entries?site=docs&type=article&offset=3&limit=1")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+            Assert.Equal("/offset", (string?)refused["errors"]![0]!["pointer"]);
+            Assert.Contains("cursor", (string?)refused["hint"], StringComparison.OrdinalIgnoreCase);
+        }
+        await using (var zero = await StartAsync(new Dictionary<string, string?> { ["Aronia:Query:MaxOffset"] = "0" }))
+        {
+            await ListingAsync(zero);
+            (await zero.Query.GetJson("entries?site=docs&type=article&offset=0&limit=1")).Expect(HttpStatusCode.OK);
+            (await zero.Query.GetJson("entries?site=docs&type=article&offset=1&limit=1")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        }
+    }
+
+    [Fact]
     public async Task Sorting_by_title_uses_the_entry_title_when_a_type_has_its_own_unsortable_title_field()
     {
         await using var host = await StartAsync();

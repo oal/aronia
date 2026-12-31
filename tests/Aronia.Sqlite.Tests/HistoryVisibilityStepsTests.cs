@@ -1,5 +1,8 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.Data.Sqlite;
 using Aronia.Content;
+using Aronia.Events;
 using Aronia.Operations;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
@@ -11,7 +14,7 @@ namespace Aronia.Sqlite.Tests;
 /// A site-limited reader's history and changeset list decide each changeset once and don't read every checkpoint, counted
 /// in SQLite's virtual-machine steps at two sizes (as ManyPagesTests does).
 /// </summary>
-public sealed class HistoryVisibilityStepsTests
+public sealed class HistoryVisibilityStepsTests(ITestOutputHelper output)
 {
     private const string Marker = "SELECT 'before what is measured'";
 
@@ -122,6 +125,71 @@ public sealed class HistoryVisibilityStepsTests
         var few = await ListStepsAsync(Small, 0);
         var many = await ListStepsAsync(Small * (Times - 1), 10_000);
         Assert.True(many <= few * 3 / 2, $"{many} steps with {Small * Times} checkpoints each, {few} with {Small}");
+    }
+
+    private static SqliteParameter[] ParametersOf(string sql)
+    {
+        var count = Regex.Matches(sql, @"\$(\d+)").Select(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)).DefaultIfEmpty(0).Max();
+        return [.. Enumerable.Range(0, count).Select(_ => Sql.Text("[]"))];
+    }
+
+    [Fact]
+    public async Task Event_list_for_a_limited_reader_materializes_seen_and_scans_in_proportion()
+    {
+        const int Small = 200, Times = 4;
+        await using var host = await SqliteHost.StartAsync();
+        var audience = new ChangesetAudience(["other", ""], ActorKind.User, "other@example.com");
+        var unseen = (await host.RunAsync(new CreateChangeset { Title = "Unseen" })).Id;
+        await host.RunAsync(new UpdateEntry { Entry = new EntryRef(host.Home), Changeset = unseen, Set = new JsonObject { ["summary"] = "Changed" } });
+
+        async Task<(IReadOnlyList<EventListRow> Rows, int Steps, string Sql, List<string> Plan)> ReadAsync()
+        {
+            await using var read = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+            ManyPagesTests.Steps(read.Db);
+            read.Db.List(Marker, r => r.GetString(0));
+            var rows = await read.Content.ListEventsAsync(new EventListFilter { Audience = audience }, null, 10, Ct);
+            var statements = ManyPagesTests.Steps(read.Db);
+            var sql = statements.Keys.Single(s => !s.StartsWith("EXPLAIN", StringComparison.Ordinal)
+                && s.Contains("SELECT ev.position", StringComparison.Ordinal) && s.Contains("ev.retention", StringComparison.Ordinal));
+            var plan = read.Db.List("EXPLAIN QUERY PLAN " + sql, r => r.GetString(3), ParametersOf(sql));
+            return (rows, statements.Values.Sum(), sql, plan);
+        }
+
+        await InsertHistoryAsync(host, unseen, host.Home, Small, numberBase: 1000, idBase: 0);
+        var few = await ReadAsync();
+        Assert.DoesNotContain(few.Rows, e => e.ChangesetId == unseen || e.EntryId == host.Home);
+        Assert.Contains("MATERIALIZE seen", string.Join("\n", few.Plan), StringComparison.Ordinal);
+
+        await InsertHistoryAsync(host, unseen, host.Home, Small * (Times - 1), numberBase: 1000 + Small, idBase: 10_000);
+        var many = await ReadAsync();
+        output.WriteLine($"SQLite limited reader: {few.Rows.Count} rows in {few.Steps} steps for {Small} hidden events, {many.Rows.Count} rows in {many.Steps} steps for {Small * Times}");
+        Assert.Equal(few.Rows.Count, many.Rows.Count);
+        Assert.DoesNotContain(many.Rows, e => e.ChangesetId == unseen || e.EntryId == host.Home);
+        Assert.True(many.Steps <= 8 * few.Steps, $"{many.Steps} steps for {Small * Times} events, {few.Steps} for {Small}");
+    }
+
+    [Fact]
+    public async Task Event_list_uses_the_changeset_and_client_indexes()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var changeset = (await host.RunAsync(new CreateChangeset { Title = "Indexed" })).Id;
+        await host.RunAsync(new UpdateEntry { Entry = new EntryRef(host.Home), Changeset = changeset, Set = new JsonObject { ["summary"] = "Changed" } });
+
+        async Task<List<string>> PlanAsync(EventListFilter filter, string marker)
+        {
+            await using var read = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+            ManyPagesTests.Steps(read.Db);
+            await read.Content.ListEventsAsync(filter, null, 10, Ct);
+            var sql = ManyPagesTests.Steps(read.Db).Keys.Single(s => s.Contains("SELECT ev.position", StringComparison.Ordinal) && s.Contains(marker, StringComparison.Ordinal));
+            return read.Db.List("EXPLAIN QUERY PLAN " + sql, r => r.GetString(3), ParametersOf(sql));
+        }
+
+        var changesetPlan = await PlanAsync(new EventListFilter { Changeset = changeset }, "ev.changeset_id =");
+        output.WriteLine("SQLite changeset filter plan:\n" + string.Join("\n", changesetPlan));
+        Assert.Contains("events_changeset", string.Join("\n", changesetPlan), StringComparison.Ordinal);
+        var clientPlan = await PlanAsync(new EventListFilter { Client = "aronia-assistant" }, "substr(ev.actor ->> 'client'");
+        output.WriteLine("SQLite client filter plan:\n" + string.Join("\n", clientPlan));
+        Assert.Contains("events_client", string.Join("\n", clientPlan), StringComparison.Ordinal);
     }
 
     [Fact]

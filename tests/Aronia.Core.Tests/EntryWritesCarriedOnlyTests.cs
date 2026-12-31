@@ -8,7 +8,7 @@ using Aronia.Storage;
 
 namespace Aronia.Core.Tests;
 
-/// <summary>One place decides a saved draft's carried-only mark: a draft left with no changed fields is not carried-only.</summary>
+/// <summary>One place decides a saved draft's carried-only mark: a shared draft left with no changed fields is not carried-only, while a changeset's empty draft keeps the mark.</summary>
 public sealed class EntryWritesCarriedOnlyTests
 {
     private static readonly ContentSchema Schema = ContentSchema.Parse("""
@@ -30,17 +30,19 @@ public sealed class EntryWritesCarriedOnlyTests
 
     private static readonly DateTimeOffset Now = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
 
-    private static async Task<DraftRow?> SaveAsync(JsonObject view, bool carriedOnly)
+    private static async Task<DraftRow?> SaveAsync(JsonObject view, bool carriedOnly, bool changeset = false, bool publishedVersion = true)
     {
         var type = Schema.FindType("form")!;
         var entryId = Guid.NewGuid();
-        var published = new VersionRow(Guid.NewGuid(), entryId, "en", 1, VersionRow.Published, new JsonObject { ["title"] = "Same" },
-            null, Schema.Hash, [], null, Actor.System.ToRef(), Now);
+        var published = publishedVersion
+            ? new VersionRow(Guid.NewGuid(), entryId, "en", 1, VersionRow.Published, new JsonObject { ["title"] = "Same" },
+                null, Schema.Hash, [], null, Actor.System.ToRef(), Now)
+            : null;
         var part = new PartState(type.Variant,
-            new PartRow(entryId, "en", published.Id, published.CreatedAt, published.CreatedAt, 1, new JsonObject(), Now, Now),
+            new PartRow(entryId, "en", published?.Id, published?.CreatedAt, published?.CreatedAt, 1, new JsonObject(), Now, Now),
             null, published)
         {
-            Layer = Guid.NewGuid(),
+            Layer = changeset ? Guid.NewGuid() : null,
         };
         DraftRow? saved = null;
         var content = DispatchProxy.Create<IContentStore, RecordingStore>();
@@ -53,13 +55,25 @@ public sealed class EntryWritesCarriedOnlyTests
     }
 
     [Fact]
-    public async Task A_saved_draft_with_no_changed_fields_clears_carried_only()
+    public async Task A_saved_shared_draft_with_no_changed_fields_clears_carried_only()
     {
-        var saved = await SaveAsync(new JsonObject { ["title"] = "Same" }, carriedOnly: true);
+        var saved = await SaveAsync(new JsonObject { ["title"] = null }, carriedOnly: true, publishedVersion: false);
 
         Assert.NotNull(saved);
         Assert.Empty(saved!.ChangedFields);
         Assert.False(saved.CarriedOnly);
+        var published = await SaveAsync(new JsonObject { ["title"] = "Same" }, carriedOnly: true);
+        Assert.Null(published);
+    }
+
+    [Fact]
+    public async Task A_saved_changeset_draft_with_no_changed_fields_keeps_carried_only()
+    {
+        var saved = await SaveAsync(new JsonObject { ["title"] = "Same" }, carriedOnly: true, changeset: true);
+
+        Assert.NotNull(saved);
+        Assert.Empty(saved!.ChangedFields);
+        Assert.True(saved.CarriedOnly);
     }
 
     [Fact]
@@ -104,7 +118,7 @@ public sealed class EntryWritesCarriedOnlyTests
                 OnSave?.Invoke((DraftRow)args![0]!);
                 return default(ValueTask);
             }
-            if (targetMethod?.Name is nameof(IContentStore.ReplaceDraftReferencesAsync) or nameof(IContentStore.RecordBesideAsync))
+            if (targetMethod?.Name is nameof(IContentStore.ReplaceDraftReferencesAsync) or nameof(IContentStore.RecordBesideAsync) or nameof(IContentStore.DeleteDraftAsync))
             {
                 return default(ValueTask);
             }

@@ -541,8 +541,9 @@ internal static class EntryWrites
         var draft = new DraftRow(entryId, part.Locale, layer, revision, snapshot, part.IsInvariant ? parentId : null, changed, bases, conflicts, merged?.UpdatedBy ?? ctx.Actor.ToRef(), ctx.Now)
         {
             FieldRevisions = fieldRevisions,
-            // A saved draft with no changed fields has nothing of a carry left in it.
-            CarriedOnly = carriedOnly && changed.Count > 0,
+            // A shared draft with no changed fields has nothing of a carry left in it. A changeset's draft keeps
+            // the flag: an empty changeset draft of an unpublished language is still only the carry's.
+            CarriedOnly = carriedOnly && (layer is not null || changed.Count > 0),
         };
         await ctx.Content.SaveDraftAsync(draft, ct).ConfigureAwait(false);
         await ctx.Content.RecordBesideAsync(entryId, layer, revision, ct).ConfigureAwait(false);

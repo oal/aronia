@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Aronia.Cli.Content;
 using Aronia.Cli.Manifest;
 
 namespace Aronia.Cli.Plans;
@@ -13,8 +14,6 @@ namespace Aronia.Cli.Plans;
 internal sealed class PlanValues
 {
     private readonly PlanRules _rules;
-
-    private static readonly HashSet<string> ReferenceNames = new(StringComparer.Ordinal) { "$key" };
 
     public PlanValues(SchemaManifest schema) : this(new PlanRules(schema))
     {
@@ -163,7 +162,7 @@ internal sealed class PlanValues
         {
             return;
         }
-        foreach (var (name, extra) in plan.Where(p => !ReferenceNames.Contains(p.Key) && !written.ContainsKey(p.Key)))
+        foreach (var (name, extra) in plan.Where(p => ReferenceRules.KeptBesideKey(p.Key) && !written.ContainsKey(p.Key)))
         {
             written[name] = extra?.DeepClone();
         }
