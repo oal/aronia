@@ -13,9 +13,11 @@ import { wordsOf } from "../words";
 /** A post. Every reference in it has its title and URL; `beside` has the rest of what the page shows. */
 export function PostTemplate({ entry }: TemplateProps<Schema, "post">) {
   const { heading, summary, hero, body, publishedOn, category, tags, author } = entry.fields;
-  const { beside } = useLoaderData({ from: "/$" });
+  const data = useLoaderData({ from: "/$" });
   const editable = useEditable();
   const words = wordsOf(entry.locale);
+  if (data.kind !== "page") return null;
+  const { beside } = data;
   return (
     <>
       <ShareTags post={entry} />

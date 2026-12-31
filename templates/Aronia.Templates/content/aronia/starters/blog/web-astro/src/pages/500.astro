@@ -2,7 +2,8 @@
 // A page that failed. It reads nothing and has no menu, as reading may be what failed. The server's log has the error, and
 // under the dev server the page shows it too.
 import Document from "../layouts/Document.astro";
-import { localeOf, wordsOf } from "../words";
+import { requestLocale } from "../blog";
+import { wordsOf } from "../words";
 
 interface Props {
   error?: unknown;
@@ -10,7 +11,7 @@ interface Props {
 
 const { error } = Astro.props;
 const details = error instanceof Error ? error.stack : String(error);
-const words = wordsOf(localeOf(Astro.locals.aronia?.page, Astro.url.pathname));
+const words = wordsOf(await requestLocale(Astro, Astro.locals.aronia?.page));
 ---
 <Document head={{ title: words.errorTitle, noIndex: true }}>
   <main>

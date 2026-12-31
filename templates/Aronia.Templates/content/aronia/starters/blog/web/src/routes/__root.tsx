@@ -2,11 +2,11 @@ import { createRootRoute, HeadContent, Link, Scripts } from "@tanstack/react-rou
 import type { ReactNode } from "react";
 import { useLocale } from "../locale";
 import { readMenu, type Menu } from "../server/menu";
-import { localeOfPath, wordsOf, type Words } from "../words";
+import { endpointUrl, localeOfPath, wordsOf, type Words } from "../words";
 import stylesheet from "../styles/site.css?url";
 
 export const Route = createRootRoute({
-  loader: async ({ location }) => ({ ...(await readMenu()), locale: localeOfPath(location.pathname) }),
+  loader: ({ location }) => readMenu({ data: location.pathname }),
   head: ({ loaderData }) => ({
     meta: [
       { charSet: "utf-8" },
@@ -15,7 +15,12 @@ export const Route = createRootRoute({
     ],
     links: [
       { rel: "stylesheet", href: stylesheet },
-      { rel: "alternate", type: "application/rss+xml", title: wordsOf(loaderData?.locale ?? localeOfPath("/")).posts, href: "/feed.xml" },
+      {
+        rel: "alternate",
+        type: "application/rss+xml",
+        title: wordsOf(loaderData?.locale ?? localeOfPath("/")).posts,
+        href: endpointUrl(loaderData?.home, "feed.xml") ?? "/feed.xml",
+      },
     ],
   }),
   shellComponent: SiteDocument,
@@ -24,22 +29,24 @@ export const Route = createRootRoute({
 /** What is around every page. `lang` and the words follow the page's locale. */
 function SiteDocument({ children }: Readonly<{ children: ReactNode }>) {
   // Undefined on the error page when reading the menu is what failed: that page has no menu.
-  const menu: (Menu & { locale: string }) | undefined = Route.useLoaderData();
+  const menu: Menu | undefined = Route.useLoaderData();
   const locale = useLocale();
   const words = wordsOf(locale);
   const name = menu?.name ?? words.blog;
+  const searchUrl = endpointUrl(menu?.home, words.searchPath) ?? "/" + words.searchPath;
+  const feedUrl = endpointUrl(menu?.home, "feed.xml") ?? "/feed.xml";
   return (
     <html lang={locale}>
       <head>
         <HeadContent />
       </head>
       <body>
-        {menu && <SiteHeader name={name} home={menu.home} pages={menu.pages} words={words} />}
+        {menu && <SiteHeader name={name} home={menu.home} pages={menu.pages} searchUrl={searchUrl} words={words} />}
         <main>{children}</main>
         {menu && (
           <footer className="site-footer">
             <p className="wrap row muted">
-              <span>{words.madeWith(name)}</span> <a href="/feed.xml">{words.feed}</a>
+              <span>{words.madeWith(name)}</span> <a href={feedUrl}>{words.feed}</a>
             </p>
           </footer>
         )}
@@ -49,7 +56,19 @@ function SiteDocument({ children }: Readonly<{ children: ReactNode }>) {
   );
 }
 
-function SiteHeader({ name, home, pages, words }: { name: string; home: string; pages: Menu["pages"]; words: Words }) {
+function SiteHeader({
+  name,
+  home,
+  pages,
+  searchUrl,
+  words,
+}: {
+  name: string;
+  home: string;
+  pages: Menu["pages"];
+  searchUrl: string;
+  words: Words;
+}) {
   return (
     <header className="wrap row site-header">
       <Link className="brand" to={home}>
@@ -62,7 +81,7 @@ function SiteHeader({ name, home, pages, words }: { name: string; home: string; 
             {page.title}
           </Link>
         ))}
-        <Link to="/search">{words.search}</Link>
+        <Link to={searchUrl}>{words.search}</Link>
       </nav>
     </header>
   );

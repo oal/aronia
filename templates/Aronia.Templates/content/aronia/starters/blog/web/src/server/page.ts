@@ -1,11 +1,12 @@
 import type { AroniaClient, PageEntry } from "@aronia-cms/client";
-import { notFound } from "@tanstack/react-router";
+import { isNotFound, notFound } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { loadPage, pathInput, withRequest } from "@aronia-cms/tanstack-start/server";
 import type { Schema } from "../aronia.gen";
 import { maxPages, pageCount, pageNumber, sliceOf } from "../paging";
 import { cms } from "./cms";
 import { countTags, newestPosts, type CountedTag, type PostCard, type PostFilter } from "./posts";
+import { searchAt } from "./searchData";
 
 /** What a template shows beside its own entry. */
 export interface Beside {
@@ -27,13 +28,21 @@ export interface Beside {
  */
 export const resolvePage = createServerFn({ method: "GET" })
   // Checked, as it arrives over the wire when a visitor follows a link.
-  .validator((input: { path: string; page?: string | undefined }) => ({
+  .validator((input: { path: string; page?: string | undefined; q?: string | undefined }) => ({
     path: pathInput(input.path),
     page: typeof input.page === "string" ? input.page : undefined,
+    q: typeof input.q === "string" ? input.q : undefined,
   }))
-  .handler(async ({ data: { path, page } }) => {
-    const loaded = await loadPage(cms, path);
-    return { ...loaded, beside: await withRequest(cms, (client) => readBeside(client, loaded.page.entry, page)) };
+  .handler(async ({ data: { path, page, q } }) => {
+    try {
+      const loaded = await loadPage(cms, path);
+      return { kind: "page" as const, ...loaded, beside: await withRequest(cms, (client) => readBeside(client, loaded.page.entry, page)) };
+    } catch (error) {
+      if (!isNotFound(error)) throw error;
+      const search = await searchAt(cms, path, q);
+      if (search !== null) return { kind: "search" as const, ...search };
+      throw error;
+    }
   });
 
 const nothing: Beside = { posts: { items: [], page: 1, pages: 1, lead: false }, tags: [], readNext: [], bio: null, credit: null };

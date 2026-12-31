@@ -987,6 +987,7 @@ if (frontend === "razor") {
       '            NotFoundLead = "Ingenting er publisert på denne adressen. Prøv ",\n' +
       '            NewestPosts = "de nyeste innleggene",\n' +
       '            NotFoundOr = " eller et ",\n' +
+      '            SearchPath = "sok",\n' +
       '            SearchLink = "søk",\n' +
       '            Minutes = count => $"{count} min lesetid",\n' +
       '            ReadNext = "Les videre",\n' +
@@ -996,6 +997,7 @@ if (frontend === "razor") {
       '            Main = "Hovedmeny",\n' +
       '            Search = "Søk",\n' +
       '            Feed = "Straum",\n' +
+      '            SearchFound = count => count == 1 ? "1 treff." : $"{count} treff.",\n' +
       '        },\n',
   );
 } else {
@@ -1010,6 +1012,7 @@ if (frontend === "razor") {
       '    notFoundLead: "Ingenting er publisert på denne adressen. Prøv ",\n' +
       '    newestPosts: "de nyeste innleggene",\n' +
       '    notFoundOr: " eller et ",\n' +
+      '    searchPath: "sok",\n' +
       '    searchLink: "søk",\n' +
       '    minutes: (count) => `${count} min lesetid`,\n' +
       '    readNext: "Les videre",\n' +
@@ -1019,6 +1022,7 @@ if (frontend === "razor") {
       '    main: "Hovedmeny",\n' +
       '    search: "Søk",\n' +
       '    feed: "Straum",\n' +
+      '    searchFound: (count) => (count === 1 ? "1 treff." : `${count} treff.`),\n' +
       '  },\n' +
       '};\n',
   );
@@ -1031,6 +1035,34 @@ fs.writeFileSync(
     '  title: Second language for the blog\n' +
     'publish: true\n' +
     'steps:\n' +
+    '  - set: { $key: home }\n' +
+    '    locale: nb\n' +
+    '    fields:\n' +
+    '      slug: home\n' +
+    '      name: Loose Ends\n' +
+    '      heading: Helgeprosjekter, ferdige eller ikke\n' +
+    '      intro: Helst brød, hagebed, gamle stoler og lange turer.\n' +
+    '  - set: { $key: kitchen }\n' +
+    '    locale: nb\n' +
+    '    fields:\n' +
+    '      slug: kitchen\n' +
+    '      heading: Kjøkken\n' +
+    '      intro: Brød, suppe og ting som holder seg.\n' +
+    '  - set: { $key: bread }\n' +
+    '    locale: nb\n' +
+    '    fields: { slug: bread, label: Brød }\n' +
+    '  - set: { $key: winter }\n' +
+    '    locale: nb\n' +
+    '    fields: { slug: winter, label: Vinter }\n' +
+    '  - set: { $key: beginners }\n' +
+    '    locale: nb\n' +
+    '    fields: { slug: beginners, label: Nybegynner }\n' +
+    '  - set: { $key: autumn }\n' +
+    '    locale: nb\n' +
+    '    fields: { slug: autumn, label: Høst }\n' +
+    '  - set: { $key: batch-cooking }\n' +
+    '    locale: nb\n' +
+    '    fields: { slug: batch-cooking, label: Matslaging }\n' +
     '  - set: { $key: loaf }\n' +
     '    locale: nb\n' +
     '    fields:\n' +
@@ -1311,17 +1343,42 @@ fs.writeFileSync(out, yaml);
   expect_status 404 "$site/nb/no-such-page" "$WORK/blog-missing-nb.html"
   expect_contains "$WORK/blog-missing-nb.html" 'lang="nb"' "the 404 page's document is in the address's language"
   expect_contains "$WORK/blog-missing-nb.html" "<h1>Fant ikke siden</h1>" "the 404 page has the second language's words"
+  expect_contains "$WORK/blog-missing-nb.html" '<a href="/nb">de nyeste innleggene</a>' "the 404 page links to the language's front page"
+  expect_contains "$WORK/blog-missing-nb.html" '<a href="/nb/sok">søk</a>' "the 404 page links to the language's search page"
+  expect_status 404 "$site/nb/search" "$WORK/blog-missing-nb-search.html"
+  expect_status 404 "$site/en/sok" "$WORK/blog-missing-en-sok.html"
   expect_status 404 "$site/de/no-such-page" "$WORK/blog-missing-de.html"
   expect_contains "$WORK/blog-missing-de.html" "<h1>Page not found</h1>" "a language without a words block falls back to English"
   expect_status 200 "$site/nb/posts/the-loaf-that-survives-a-busy-week" "$WORK/blog-post-nb.html"
   expect_contains "$WORK/blog-post-nb.html" 'lang="nb"' "a post's document is in the page's language"
+  expect_contains "$WORK/blog-post-nb.html" 'href="/nb/sok"' "the post's header links to the language's search page"
+  grep -qE '<link[^>]*href="/nb/feed\.xml"' "$WORK/blog-post-nb.html" || fail "a Norwegian page's head doesn't link to its feed"
+  expect_contains "$WORK/blog-post-nb.html" '<a href="/nb/feed.xml">Straum</a>' "a Norwegian page's footer links to its feed"
   perl -0pe 's/<script\b.*?<\/script>//gs; s/<!-- -->//g' "$WORK/blog-post-nb.html" >"$WORK/blog-post-nb-text.html"
   expect_contains "$WORK/blog-post-nb-text.html" "min lesetid" "a post's minutes are in the page's language"
   expect_contains "$WORK/blog-post-nb-text.html" "Les videre" "its next posts are in the page's language"
   expect_contains "$WORK/blog-post-nb-text.html" "Merket" "its tags are in the page's language"
   expect_contains "$WORK/blog-post-nb-text.html" "Hovedmeny" "the menu's label is in the page's language"
   expect_contains "$WORK/blog-post-nb-text.html" "er laget med Aronia." "the footer is in the page's language"
-  ok "a second language's words show on its pages, and a language without a block falls back to English"
+  for _ in $(seq 1 300); do expect_status 200 "$site/nb/sok?q=sourdough" "$WORK/blog-search-nb.html"; grep -qF 'href="/nb/posts/the-loaf-that-survives-a-busy-week"' "$WORK/blog-search-nb.html" && break; sleep 0.2; done
+  expect_contains "$WORK/blog-search-nb.html" 'lang="nb"' "the search page's document is in its language"
+  expect_contains "$WORK/blog-search-nb.html" "<h1>Søk</h1>" "the search page has the second language's words"
+  expect_contains "$WORK/blog-search-nb.html" 'action="/nb/sok"' "the search form points to itself"
+  expect_contains "$WORK/blog-search-nb.html" 'href="/nb/posts/the-loaf-that-survives-a-busy-week"' "the second language's search finds its post"
+  expect_contains "$WORK/blog-search-nb.html" "<p role=\"status\">1 treff.</p>" "the search page counts in the second language"
+  ! grep -qF 'href="/posts/the-loaf-that-survives-a-busy-week"' "$WORK/blog-search-nb.html" || fail "the second language's search links an English post"
+  grep -qE '<link[^>]*href="/nb/feed\.xml"' "$WORK/blog-search-nb.html" || fail "the search page's head doesn't link to its feed"
+  expect_status 200 "$site/search?q=sourdough" "$WORK/blog-search-en-multi.html"
+  expect_contains "$WORK/blog-search-en-multi.html" 'action="/search"' "the default language's search keeps its address"
+  expect_contains "$WORK/blog-search-en-multi.html" 'href="/posts/the-loaf-that-survives-a-busy-week"' "the default language's search finds its post"
+  expect_status 200 "$site/nb/feed.xml" "$WORK/blog-feed-nb.xml"
+  expect_contains "$WORK/blog-feed-nb.xml" "<title>Loafen som holder en travel uke</title>" "the second language's feed has its post"
+  expect_contains "$WORK/blog-feed-nb.xml" "<link>$site/nb/posts/the-loaf-that-survives-a-busy-week</link>" "the second language's feed links its post"
+  expect_contains "$WORK/blog-feed-nb.xml" "<description>Helst brød, hagebed, gamle stoler og lange turer.</description>" "the second language's feed has its description"
+  ! grep -qF "<link>$site/posts/the-loaf-that-survives-a-busy-week</link>" "$WORK/blog-feed-nb.xml" || fail "the second language's feed has an English post"
+  expect_status 200 "$site/feed.xml" "$WORK/blog-feed-en-multi.xml"
+  expect_contains "$WORK/blog-feed-en-multi.xml" "<link>$site/posts/the-loaf-that-survives-a-busy-week</link>" "the default language's feed keeps its address"
+  ok "a second language's words and search show on its pages, its feed has its posts, and a language without a block falls back to English"
   if [[ -n "${ARONIA_E2E_TPL_HOLD:-}" ]]; then echo "  (holding the blog at $site until $ARONIA_E2E_TPL_HOLD is gone)"; while [[ -e "$ARONIA_E2E_TPL_HOLD" ]]; do sleep 1; done; fi
   stop_pid "the blog's dev server" "$DEV_PID"
   DEV_PID=""

@@ -11,6 +11,8 @@ public sealed record Words
     public required string Posts { get; init; }
     public required string Main { get; init; }
     public required string Search { get; init; }
+    /// <summary>The last part of the search page's address. Lower case: a to z, digits and hyphens, as in a slug.</summary>
+    public required string SearchPath { get; init; }
     public required string SearchLink { get; init; }
     public required string Feed { get; init; }
     public required Func<string, string> MadeWith { get; init; }
@@ -42,6 +44,7 @@ public sealed record Words
         Posts = "Posts",
         Main = "Main",
         Search = "Search",
+        SearchPath = "search",
         SearchLink = "search",
         Feed = "Feed",
         MadeWith = name => $"{name} is made with Aronia.",
@@ -72,6 +75,9 @@ public sealed record Words
     {
         ["en"] = English,
     };
+
+    /// <summary>The distinct search addresses' last parts, for a router that maps them up front.</summary>
+    public static IEnumerable<string> SearchPaths => All.Values.Select(words => words.SearchPath).Distinct(StringComparer.Ordinal);
 
     public static Words Of(string locale)
     {

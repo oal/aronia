@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as SplatRouteImport } from './routes/$'
 import { Route as FeedDotxmlRouteImport } from './routes/feed[.]xml'
 import { Route as SearchRouteImport } from './routes/search'
+import { Route as LocaleFeedDotxmlRouteImport } from './routes/$locale.feed[.]xml'
 
 const SplatRoute = SplatRouteImport.update({
   id: '/$',
@@ -28,35 +29,44 @@ const SearchRoute = SearchRouteImport.update({
   path: '/search',
   getParentRoute: () => rootRouteImport,
 } as any)
+const LocaleFeedDotxmlRoute = LocaleFeedDotxmlRouteImport.update({
+  id: '/$locale/feed.xml',
+  path: '/$locale/feed.xml',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/$': typeof SplatRoute
   '/feed.xml': typeof FeedDotxmlRoute
   '/search': typeof SearchRoute
+  '/$locale/feed.xml': typeof LocaleFeedDotxmlRoute
 }
 export interface FileRoutesByTo {
   '/$': typeof SplatRoute
   '/feed.xml': typeof FeedDotxmlRoute
   '/search': typeof SearchRoute
+  '/$locale/feed.xml': typeof LocaleFeedDotxmlRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/$': typeof SplatRoute
   '/feed.xml': typeof FeedDotxmlRoute
   '/search': typeof SearchRoute
+  '/$locale/feed.xml': typeof LocaleFeedDotxmlRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/$' | '/feed.xml' | '/search'
+  fullPaths: '/$' | '/feed.xml' | '/search' | '/$locale/feed.xml'
   fileRoutesByTo: FileRoutesByTo
-  to: '/$' | '/feed.xml' | '/search'
-  id: '__root__' | '/$' | '/feed.xml' | '/search'
+  to: '/$' | '/feed.xml' | '/search' | '/$locale/feed.xml'
+  id: '__root__' | '/$' | '/feed.xml' | '/search' | '/$locale/feed.xml'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   SplatRoute: typeof SplatRoute
   FeedDotxmlRoute: typeof FeedDotxmlRoute
   SearchRoute: typeof SearchRoute
+  LocaleFeedDotxmlRoute: typeof LocaleFeedDotxmlRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -82,6 +92,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SearchRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/$locale/feed.xml': {
+      id: '/$locale/feed.xml'
+      path: '/$locale/feed.xml'
+      fullPath: '/$locale/feed.xml'
+      preLoaderRoute: typeof LocaleFeedDotxmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -89,6 +106,7 @@ const rootRouteChildren: RootRouteChildren = {
   SplatRoute: SplatRoute,
   FeedDotxmlRoute: FeedDotxmlRoute,
   SearchRoute: SearchRoute,
+  LocaleFeedDotxmlRoute: LocaleFeedDotxmlRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -1,5 +1,6 @@
 import type { AroniaClient, Selected } from "@aronia-cms/client";
 import type { Schema } from "../aronia.gen";
+import type { Locale } from "../words";
 
 /** What a post shows in a list. Only these fields are read: `select` narrows the answer and its type. */
 export const cardFields = { heading: true, summary: true, hero: true, publishedOn: true, category: true } as const;
@@ -29,8 +30,8 @@ export async function newestPosts(
 }
 
 /** The 50 most used tags, in alphabetical order, each with how many posts have it. One query counts them all. */
-export async function countTags(client: AroniaClient<Schema>) {
-  const { items } = await client.counts("post", "tags");
+export async function countTags(client: AroniaClient<Schema>, locale?: Locale) {
+  const { items } = await client.counts("post", "tags", locale === undefined ? undefined : { locale, where: { locale } });
   return items
     .map(({ value, count }) => ({ tag: value, count }))
     .sort((a, b) => (a.tag.sys.title ?? "").localeCompare(b.tag.sys.title ?? ""));

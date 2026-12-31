@@ -1,15 +1,19 @@
 ---
 // A path nothing is published at.
 import AroniaStatistics from "@aronia-cms/astro/AroniaStatistics.astro";
+import { frontPageUrl, requestLocale } from "../blog";
 import Layout from "../layouts/Layout.astro";
-import { localeOf, wordsOf } from "../words";
+import { endpointUrl, wordsOf } from "../words";
 
-const words = wordsOf(localeOf(Astro.locals.aronia?.page, Astro.url.pathname));
+const locale = await requestLocale(Astro, null);
+const words = wordsOf(locale);
+const home = (await frontPageUrl(Astro.locals.aronia.client, locale)) ?? "/";
+const search = endpointUrl(home, words.searchPath) ?? "/" + words.searchPath;
 ---
 <Layout head={{ title: words.pageNotFound, noIndex: true }}>
   <article class="text intro">
     <h1>{words.pageNotFound}</h1>
-    <p>{words.notFoundLead}<a href="/">{words.newestPosts}</a>{words.notFoundOr}<a href="/search">{words.searchLink}</a>.</p>
+    <p>{words.notFoundLead}<a href={home}>{words.newestPosts}</a>{words.notFoundOr}<a href={search}>{words.searchLink}</a>.</p>
   </article>
   <AroniaStatistics missing />
 </Layout>

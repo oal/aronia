@@ -17,4 +17,4 @@ const editable = editableFor(Astro.locals.aronia.preview);
   {intro !== null && <p {...editable(entry, "intro")}>{intro}</p>}
 </header>
 <PostPages />
-<TagCloud />
+<TagCloud locale={entry.locale} />

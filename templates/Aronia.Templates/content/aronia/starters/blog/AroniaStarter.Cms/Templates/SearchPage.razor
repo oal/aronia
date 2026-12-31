@@ -1,5 +1,7 @@
-@* Search, at /search?q=: a page of the app's own rather than an entry (BlogEndpoints maps it), kept out of search engines. *@
+@* Search, under each language's front page, at the word each language gives it (/search, /nb/sok): a page of the app's
+   own rather than an entry (BlogEndpoints maps it), kept out of search engines. *@
 @inherits SiteComponent
+@inject NavigationManager Navigation
 
 @{
     var words = Words.Of(Request.Locale);
@@ -8,7 +10,7 @@
 <PageHead Title="@words.Search" NoIndex />
 <header class="wrap intro">
     <h1>@words.Search</h1>
-    <form action="/search" role="search">
+    <form action="@_search" role="search">
         <input type="search" name="q" value="@Query" maxlength="@MaxLength" aria-label="@words.SearchPosts" />
         <button>@words.Search</button>
     </form>
@@ -31,14 +33,26 @@
 
     private IReadOnlyList<EntryRead<Post>>? _posts;
     private bool _more;
+    private string _search = "/search";
 
     /// <summary>What to search for: the address's <c>q</c>.</summary>
     [Parameter]
     public string? Query { get; set; }
 
+    /// <summary>The address's last part, on a route of the app's own: it must be this language's word for search.</summary>
+    [Parameter]
+    public string? Address { get; set; }
+
     protected override async Task OnInitializedAsync()
     {
+        var words = Words.Of(Request.Locale);
+        if (Address is not null && !string.Equals(Address, words.SearchPath, StringComparison.OrdinalIgnoreCase))
+        {
+            Navigation.NotFound();
+            return;
+        }
         Query = Query?.Trim();
+        _search = SiteRequest.EndpointUrl(await BlogEndpoints.HomeAsync(Request), words.SearchPath) ?? _search;
         if (string.IsNullOrEmpty(Query))
         {
             return;

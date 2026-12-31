@@ -13,7 +13,7 @@
         {
             <a href="@Request.UrlOf(item.Url, item.UrlLocale)" aria-current="@(item.Id == Request.Page?.Page.Id ? "page" : null)">@item.Title</a>
         }
-        <a href="/search">@words.Search</a>
+        <a href="@(SiteRequest.EndpointUrl(_home, words.SearchPath) ?? "/" + words.SearchPath)">@words.Search</a>
     </nav>
 </header>
 <main>

@@ -9,8 +9,10 @@ import { PostList } from "./PostList";
  * positive number without leading zeros, or a page past the end, is the site's 404 page (server/page.ts).
  */
 export function PostPages() {
-  const { items, page, pages, lead } = useLoaderData({ from: "/$" }).beside.posts;
+  const data = useLoaderData({ from: "/$" });
   const words = wordsOf(useLocale());
+  if (data.kind !== "page") return null;
+  const { items, page, pages, lead } = data.beside.posts;
   if (items.length === 0) return <p className="wrap muted empty">{words.nothingHere}</p>;
   return (
     <>
