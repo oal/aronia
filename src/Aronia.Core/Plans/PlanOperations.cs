@@ -445,6 +445,7 @@ internal static class PlanExecutor
             var inputs = new Dictionary<Guid, EntryInputs>();
             var missing = new List<Guid>();
             var asked = new HashSet<Guid>();
+            var keys = EntryLoader.SummaryKeys(ctx.Schema);
             foreach (var step in steps)
             {
                 if (!asked.Add(step.Entry))
@@ -453,7 +454,8 @@ internal static class PlanExecutor
                 }
                 if (ctx.PlanEntries?.TryGetInputs(step.Entry, out var held) == true)
                 {
-                    inputs[step.Entry] = held;
+                    // Whole documents: a title is read from as little of them as one read from storage is.
+                    inputs[step.Entry] = PlanEntries.Cut(held, keys);
                 }
                 else
                 {
