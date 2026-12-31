@@ -898,10 +898,9 @@ Playwright fixtures:
   - **A pull** (`sync.pull`, `content:publish`) is one step a call, each in one transaction. The source is read before the
     transaction opens (`IOperationPreparer`), so no connection, lock or SQLite writer waits for it; the transaction takes the
     source's lock, and when another pull or a reset moved things on meanwhile, the step reads again from there (a few times at
-    most, then `conflict`/`concurrentChange`). While the source's feed has
-    more, read the next page from the cursor the target keeps (`sync_sources`: the source environment, the cursor, the
-    pending sync changeset, whether the feed was read to its end) and write it into the source's sync changeset (kind
-    `sync`) as a plan, so every write goes through the operations' handlers: an upsert by id of the default locale's
+    most, then `conflict`/`concurrentChange`). While more follows, read from the cursor (`sync_sources` keeps source, cursor, pending changeset and
+    `caught_up`: true when the last sync read the feed to its end for its sync changeset, kept after publish, else false) and
+    write it to the sync changeset (kind `sync`) as a plan, so every write goes through the operations' handlers: an upsert by id of the default locale's
     values with the invariant part's, a set per other published variant, an unpublish of each variant published here
     that isn't published there (variants aren't deleted: there is no such operation, and the values stay as a draft), a
     move when a page's parent changed, an unpublish or delete for what isn't live there. A page may move under a
