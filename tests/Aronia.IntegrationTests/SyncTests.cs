@@ -111,6 +111,10 @@ public sealed class SyncTests : IDisposable
     private static async Task<string?> CursorAsync(AroniaTestHost target) =>
         (string?)(await target.Authoring.GetJson("sync/sources")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().FirstOrDefault()?["cursor"];
 
+    private static async Task<JsonObject?> SyncSourceAsync(AroniaTestHost target, string name = "prod") =>
+        (await target.Authoring.GetJson("sync/sources")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray()
+            .SingleOrDefault(i => (string?)i!["name"] == name) as JsonObject;
+
     private static bool Shows(IReadOnlyList<SyncItem> items, string entry, Func<SyncItem, bool>? state = null) =>
         items.LastOrDefault(i => i.Entry == Guid.Parse(entry)) is { } item && (state ?? (i => i.Live))(item);
 
@@ -190,6 +194,164 @@ public sealed class SyncTests : IDisposable
         await WaitForFeedAsync(source, items => Shows(items, article, i => !i.Live), await CursorAsync(target));
         await PullAsync(target);
         (await target.Query.GetJson($"entries/{article}?site=docs&locale=en")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+    }
+
+    [Fact]
+    public async Task A_published_pull_reports_caught_up_with_the_same_cursor()
+    {
+        await using var source = await SourceAsync();
+        var author = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
+        await WaitForFeedAsync(source, items => Shows(items, author));
+        await using var target = await TargetAsync(source);
+
+        var steps = await PullAsync(target);
+        Assert.Equal("published", (string?)steps[^1]["step"]);
+        var cursor = (string?)steps[^1]["cursor"];
+        Assert.NotNull(cursor);
+        var row = await SyncSourceAsync(target);
+        Assert.NotNull(row);
+        Assert.Equal(cursor, (string?)row["cursor"]);
+        Assert.Null((string?)row["pendingChangeset"]);
+        Assert.True((bool)row["caughtUp"]!);
+
+        var again = await PullAsync(target);
+        Assert.Equal("upToDate", (string?)again[^1]["step"]);
+        Assert.Equal(cursor, (string?)again[^1]["cursor"]);
+        var settled = await SyncSourceAsync(target);
+        Assert.Equal(cursor, (string?)settled!["cursor"]);
+        Assert.True((bool)settled["caughtUp"]!);
+    }
+
+    [Fact]
+    public async Task A_published_push_reports_caught_up()
+    {
+        await using var source = await SourceAsync();
+        var author = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
+        await WaitForFeedAsync(source, items => Shows(items, author));
+        await using var target = await TargetAsync(source);
+
+        var changes = await source.ExecuteAsync(new GetSyncChanges());
+        Assert.False(changes.More);
+        Assert.Equal("pushed", (await target.ExecuteAsync(new SyncPush { Changes = changes })).Step);
+        var finished = await target.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true });
+        Assert.Equal("published", finished.Step);
+
+        var row = await SyncSourceAsync(target, SyncDirections.PushKey(changes.Environment));
+        Assert.NotNull(row);
+        Assert.Equal(changes.Next, (string?)row["cursor"]);
+        Assert.Null((string?)row["pendingChangeset"]);
+        Assert.True((bool)row["caughtUp"]!);
+    }
+
+    [Theory]
+    [InlineData("abandoned")]
+    [InlineData("failed")]
+    public async Task An_abandoned_or_failed_sync_changeset_reports_not_caught_up(string ending)
+    {
+        await using var source = await SourceAsync();
+        var author = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
+        await WaitForFeedAsync(source, items => Shows(items, author));
+        await using var target = await TargetAsync(source, new() { ["Aronia:Approvals:Required"] = "true" });
+
+        var waiting = await PullAsync(target);
+        Assert.Equal("awaitingApproval", (string?)waiting[^1]["step"]);
+        var changeset = Guid.Parse((string)waiting[^1]["changeset"]!);
+        var pending = await SyncSourceAsync(target);
+        Assert.True((bool)pending!["caughtUp"]!);
+
+        if (ending == "abandoned")
+        {
+            await target.ExecuteConfirmedAsync(new Operations.Changesets.AbandonChangeset { Changeset = changeset });
+        }
+        else
+        {
+            await Database.ExecuteAsync(target, "UPDATE aronia.changesets SET state = 'failed' WHERE id = $1", changeset);
+        }
+        var settled = await target.ExecuteAsync(new SyncPull { Source = "prod" });
+        Assert.Equal("abandoned", settled.Step);
+        var row = await SyncSourceAsync(target);
+        Assert.NotNull(row);
+        Assert.Null((string?)row["pendingChangeset"]);
+        Assert.False((bool)row["caughtUp"]!);
+    }
+
+    [Fact]
+    public async Task A_page_with_more_reports_not_caught_up_and_the_last_page_stays_caught_up_after_publishing()
+    {
+        await using var source = await SourceAsync();
+        await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
+        await Entries.CreateAndPublishAsync(source, Entries.Author("Ola"));
+        await WaitForFeedAsync(source, items => items.Count(i => i.Live) == 2);
+        await using var target = await TargetAsync(source, new() { ["Aronia:Sync:PageSize"] = "1" });
+
+        var first = (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("pulled", (string?)first["step"]);
+        Assert.True((bool)first["more"]!);
+        var changeset = (string)first["changeset"]!;
+        var partial = await SyncSourceAsync(target);
+        Assert.Equal((string?)first["cursor"], (string?)partial!["cursor"]);
+        Assert.Equal(changeset, (string?)partial["pendingChangeset"]);
+        Assert.False((bool)partial["caughtUp"]!);
+
+        var second = (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("pulled", (string?)second["step"]);
+        Assert.True((bool)second["more"]!);
+        Assert.Equal(changeset, (string?)second["changeset"]);
+        var readToEnd = await SyncSourceAsync(target);
+        Assert.Equal((string?)second["cursor"], (string?)readToEnd!["cursor"]);
+        Assert.Equal(changeset, (string?)readToEnd["pendingChangeset"]);
+        Assert.True((bool)readToEnd["caughtUp"]!);
+
+        var published = (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("published", (string?)published["step"]);
+        Assert.False((bool)published["more"]!);
+        var done = await SyncSourceAsync(target);
+        Assert.Equal((string?)second["cursor"], (string?)done!["cursor"]);
+        Assert.Null((string?)done["pendingChangeset"]);
+        Assert.True((bool)done["caughtUp"]!);
+    }
+
+    [Fact]
+    public async Task A_sync_changeset_with_everything_set_aside_reports_not_caught_up()
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        await WaitForFeedAsync(source, items => Shows(items, root));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+
+        // The target has its own /news; the source makes another one, which can only be set aside when published.
+        var targetRoot = await Routes.EntryAtAsync(target, "/");
+        Assert.NotNull(targetRoot);
+        await Routes.PageAsync(target, "news", targetRoot);
+        var news = await Routes.PageAsync(source, "news", root);
+        await WaitForFeedAsync(source, items => Shows(items, news), await CursorAsync(target));
+
+        var steps = await PullAsync(target);
+        Assert.Contains(steps.SelectMany(s => s["conflicts"]!.AsArray()), c => (string?)c!["entry"] == news && (string?)c["reason"] == "invalid");
+        var row = await SyncSourceAsync(target);
+        Assert.NotNull(row);
+        Assert.Equal((string?)steps[^1]["cursor"], (string?)row["cursor"]);
+        Assert.Null((string?)row["pendingChangeset"]);
+        Assert.False((bool)row["caughtUp"]!);
+    }
+
+    [Fact]
+    public async Task Reset_clears_the_sync_source_state()
+    {
+        await using var source = await SourceAsync();
+        var author = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
+        await WaitForFeedAsync(source, items => Shows(items, author));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        Assert.True((bool)(await SyncSourceAsync(target))!["caughtUp"]!);
+
+        (await target.Authoring.PostJson("system/reset", null)).Expect(HttpStatusCode.OK);
+        Assert.Null(await SyncSourceAsync(target));
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        var again = await SyncSourceAsync(target);
+        Assert.NotNull(again);
+        Assert.True((bool)again["caughtUp"]!);
     }
 
     [Fact]

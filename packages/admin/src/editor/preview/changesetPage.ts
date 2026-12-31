@@ -77,12 +77,26 @@ export interface EntryPlaces {
   neverLive: boolean;
 }
 
+type PlaceAnswer = { locale: string | null } | null;
+
+/**
+ * Whether an entries.get answer is in the locale asked for. The Authoring API names the locale it read, and a host
+ * that has no page or variant in that locale may answer in a fallback language instead; that is not this locale's page.
+ */
+function inLocale(entry: PlaceAnswer, locale: string | null): boolean {
+  if (entry === null) return false;
+  if (locale === null) return true;
+  return entry.locale === locale;
+}
+
 export async function entryPlaces(api: AuthoringClient, changeset: string, entry: string, locale: string | null, takenDown: boolean, created = false): Promise<EntryPlaces | null> {
   // An entry the changeset creates has nothing published: it isn't asked for (it would only be a 404).
-  const [inChangeset, published] = await Promise.all([
+  const [readInChangeset, readPublished] = await Promise.all([
     api.call("entries.get", { entry, changeset, ...(locale ? { locale } : {}) }).catch(() => null),
     created ? Promise.resolve(null) : api.call("entries.get", { entry, ...(locale ? { locale } : {}) }).catch(() => null),
   ]);
+  const inChangeset = inLocale(readInChangeset, locale) ? readInChangeset : null;
+  const published = inLocale(readPublished, locale) ? readPublished : null;
   const site = inChangeset?.sys.site ?? published?.sys.site ?? null;
   if (site === null || site === undefined) return null;
   const at = inChangeset?.locale ?? published?.locale ?? locale ?? null;

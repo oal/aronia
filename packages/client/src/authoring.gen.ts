@@ -8529,6 +8529,7 @@ export interface SyncSourcesResult {
     } | null;
     cursor: string | null;
     pendingChangeset: string | null;
+    /** True when the last sync read this source's change feed to its end, whether its sync changeset is still waiting or has already been published; false otherwise. */
     caughtUp: boolean;
     lastSyncedAt: string | null;
     lastPublishedAt: string | null;
