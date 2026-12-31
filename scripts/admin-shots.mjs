@@ -1777,7 +1777,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
 
   // 7. Working in a changeset from the bar: the switch open, a new changeset, the frame; the editor follows it.
   const w = await open();
-  await w.page.goto(`${host}/admin/settings`);
+  await w.page.goto(`${host}/admin/assets`);
   await w.page.waitForLoadState("networkidle").catch(() => {});
   await w.page.getByTestId("working-in").click();
   const workMenu = w.page.getByRole("menu");
@@ -3948,7 +3948,8 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   await publishedPage(archive, "story-30", "An older story");
   const long = await open();
   await openTree(long.page);
-  await long.page.goto(`${host}/admin/settings`);
+  // An article isn't in the tree, so the panel keeps the tree and doesn't scroll to the page on the stage.
+  await long.page.goto(editorUrl(article));
   await panelRow(long.page, "Plant stories").getByRole("button", { name: /^Show the pages under/ }).click();
   await panelRow(long.page, "Story 30").focus();
   await long.page.keyboard.press("Control+x");
@@ -5746,20 +5747,14 @@ export async function fourEyesFlow({ browser, host, storageState, out, dev, pass
   ok("four-eyes: asking for approval and the page that waits name Nora, who can approve it, and not Ola, who wrote it");
   if (!(await changesetOf(summer)).review.authors?.some((x) => x.id === "ola@example.com")) fail("Ola isn't an author of her changeset");
   await o.page.goto(`${host}/admin/changesets/${summer}`);
-  await pressApprove(o.page);
-  const refused = await Promise.race([
-    o.page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
-    o.page.getByText("You contributed to this request").first().waitFor({ timeout: 15_000 }).then(() => "refused"),
-  ]);
-  if (refused === "step-up") {
-    await o.page.getByRole("button", { name: "Confirm with your passkey" }).click();
-    await o.page.waitForURL(new RegExp(`/admin/changesets/${summer}`), { timeout: 15_000 });
-    await o.page.getByText("You contributed to this request").first().waitFor({ timeout: 15_000 });
-  }
-  if ((await changesetOf(summer)).state !== "in_review") fail("Ola's own approval counted under four-eyes");
+  await names(o.page.getByTestId("bar"), "the bar of the author's review");
+  await o.page.getByTestId("review-more").click();
+  await o.page.getByRole("menu").getByRole("menuitem").first().waitFor({ timeout: 10_000 });
+  if (await o.page.getByTestId("compare-approve").count()) fail("the author is offered Approve under four-eyes");
+  await o.page.keyboard.press("Escape");
   await check(o.page, o.errors, "four-eyes: the author can't approve", { strict: true });
-  await shoot(o.page, "four-eyes-author-refused-en-light-desktop", { fullPage: true });
-  ok("four-eyes: Ola can't approve the changeset she wrote; the page shows the core's refusal");
+  await shoot(o.page, "four-eyes-author-waits-en-light-desktop", { fullPage: true });
+  ok("four-eyes: Ola isn't offered to approve the changeset she wrote; the bar names who can");
 
   // 2. Nora (an editor who didn't write it) signs in with her passkey and approves it; Ola publishes.
   const n = await open({ passkeys: noraPasskeys });
@@ -7441,8 +7436,11 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
       if (seen.room < 130 || seen.log < 120 || seen.cut > 1 || !seen.box) fail(`the assistant can't be used at ${width}x${height}: ${JSON.stringify(seen)}`);
       if (height === 390 || height === 256) await shoot(low.page, `low-${width}x${height}-en-light`);
     }
-    // The bar with a page's modes, save state and main action in it (no page of the admin fills them yet, so they are put there).
+    // The bar with a page's modes, save state and main action in it, beside where edits go: the list of requests has none of
+    // the three itself, so the widest ones are put there.
     await low.page.setViewportSize({ width: 1440, height: 900 });
+    await low.page.goto(`${host}/admin/changesets`);
+    await low.page.getByTestId("working-in").waitFor({ timeout: 15_000 });
     await low.page.evaluate(() => {
       const put = (slot, width, label) => {
         const el = document.createElement("button");

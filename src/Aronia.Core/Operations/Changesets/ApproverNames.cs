@@ -90,20 +90,24 @@ internal static class ApproverNames
     /// </summary>
     public static async ValueTask<Approvers?> OfAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct)
     {
-        var places = new ApprovalPlaces(ctx, [changeset]);
+        // As a list reads entries, without their texts: only a limited approver has the whole entries read and placed.
         try
         {
-            if ((await places.OfAsync(changeset.Id, ct).ConfigureAwait(false)).All.Count == 0)
+            using var _ = ctx.ReadEverySite();
+            var ids = (await ctx.Content.ListChangesetEntriesAsync(changeset.Id, null, int.MaxValue, ct).ConfigureAwait(false)).Ids;
+            var inputs = await EntryLoader.SummaryInputsAsync(ctx, ids, ct).ConfigureAwait(false);
+            var plans = await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct, ids, inputs).ConfigureAwait(false);
+            if (plans.TrueForAll(EntryLimits.Unasked))
             {
                 return null;
             }
         }
         catch (ProblemException ex) when (!Fail.IsBusy(ex))
         {
-            // It holds something that can't be placed: those without limits can still be told.
+            // It holds something that can't be read as an entry: those without limits can still be told.
         }
         var authors = ctx.Approvals.Options.FourEyes ? await ChangesetReviews.AuthorsAsync(ctx, changeset.Id, ct).ConfigureAwait(false) : [];
-        return await KnownAsync(ctx, authors, new ApprovalCoverage(ctx, changeset, places: places), ct).ConfigureAwait(false);
+        return await KnownAsync(ctx, authors, new ApprovalCoverage(ctx, changeset), ct).ConfigureAwait(false);
     }
 
     /// <summary>Who can approve it; null when where a limited approver's entries would be can't be worked out.</summary>

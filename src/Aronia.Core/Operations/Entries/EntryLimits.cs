@@ -266,7 +266,7 @@ internal static class EntryLimits
     private static bool Deletes(EntryOutcome outcome) => outcome.Plan.Lifecycle == "deleted";
 
     /// <summary>Whether a publish changes nothing its actor is asked about: an entry with nothing to publish, or whose routes alone are computed again.</summary>
-    private static bool Unasked(EntryPlan plan) =>
+    internal static bool Unasked(EntryPlan plan) =>
         plan.IsEmpty || (plan.Reroute && plan.Publish.Count == 0 && plan.Unpublish.Count == 0 && plan.Lifecycle is null && !plan.Create && plan.Move is null);
 
     /// <summary>
