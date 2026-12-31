@@ -1074,6 +1074,123 @@ public static class MatchedLists
             return false;
         }
     }
+    /// <summary>
+    /// The item keys whose shared invariant values or place in the list differ between two matched lists: what a
+    /// carry from another language replaces or reorders. Per-language texts do not count.
+    /// </summary>
+    internal static List<string> ChangedInvariantKeys(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray? before, JsonArray? after)
+    {
+        var result = new List<string>();
+        var beforeItems = new Dictionary<string, (int Index, JsonObject Value)>(StringComparer.Ordinal);
+        var afterItems = new Dictionary<string, (int Index, JsonObject Value)>(StringComparer.Ordinal);
+        var index = 0;
+        foreach (var node in before ?? [])
+        {
+            if (node is JsonObject item && Text(item["key"]) is { } key)
+            {
+                beforeItems[key] = (index, NormalizeItem(field, context, item));
+            }
+            index++;
+        }
+        index = 0;
+        foreach (var node in after ?? [])
+        {
+            if (node is JsonObject item && Text(item["key"]) is { } key)
+            {
+                afterItems[key] = (index, NormalizeItem(field, context, item));
+            }
+            index++;
+        }
+        foreach (var key in afterItems.Keys.Concat(beforeItems.Keys).Distinct(StringComparer.Ordinal))
+        {
+            if (beforeItems.TryGetValue(key, out var old) && afterItems.TryGetValue(key, out var now) && !SameNode(old.Value, now.Value))
+            {
+                result.Add(key);
+            }
+        }
+        var beforeOrder = beforeItems.Where(p => afterItems.ContainsKey(p.Key)).OrderBy(p => p.Value.Index).Select(p => p.Key).ToList();
+        var afterOrder = afterItems.Where(p => beforeItems.ContainsKey(p.Key)).OrderBy(p => p.Value.Index).Select(p => p.Key).ToList();
+        if (!beforeOrder.SequenceEqual(afterOrder, StringComparer.Ordinal))
+        {
+            for (var i = 0; i < afterOrder.Count; i++)
+            {
+                if (i >= beforeOrder.Count || beforeOrder[i] != afterOrder[i])
+                {
+                    if (!result.Contains(afterOrder[i], StringComparer.Ordinal)) result.Add(afterOrder[i]);
+                }
+            }
+        }
+        return result;
+
+        JsonObject NormalizeItem(FieldSchema listField, MatchedContext listContext, JsonObject item)
+        {
+            var normalized = new JsonObject { ["key"] = item["key"]?.DeepClone(), ["type"] = TypeOf(item) };
+            if (Shared(item))
+            {
+                normalized["ref"] = item["ref"]?.DeepClone() ?? item["sys"]?["ref"]?.DeepClone();
+                return normalized;
+            }
+            if (ItemSet(schema, listField, item) is { } set && item["fields"] is JsonObject fields)
+            {
+                normalized["fields"] = NormalizeFields(set, listField.ChildContext(listContext), fields);
+            }
+            return normalized;
+        }
+        JsonObject NormalizeSingle(FieldSchema singleField, MatchedContext singleContext, JsonObject component)
+        {
+            var normalized = new JsonObject { ["key"] = component["key"]?.DeepClone(), ["type"] = TypeOf(component) };
+            if (Shared(component))
+            {
+                normalized["ref"] = component["ref"]?.DeepClone() ?? component["sys"]?["ref"]?.DeepClone();
+                return normalized;
+            }
+            if (ItemSet(schema, singleField, component) is { } set && component["fields"] is JsonObject fields)
+            {
+                normalized["fields"] = NormalizeFields(set, singleField.ChildContext(singleContext), fields);
+            }
+            return normalized;
+        }
+        JsonArray NormalizeList(FieldSchema listField, MatchedContext listContext, JsonArray? list)
+        {
+            var normalized = new JsonArray();
+            foreach (var node in list ?? [])
+            {
+                if (node is JsonObject item)
+                {
+                    normalized.Add((JsonNode)NormalizeItem(listField, listContext, item));
+                }
+            }
+            return normalized;
+        }
+        JsonObject NormalizeFields(IFieldSet set, MatchedContext fieldsContext, JsonObject fields)
+        {
+            var normalized = new JsonObject();
+            foreach (var inner in set.Fields)
+            {
+                if (!fields.TryGetPropertyValue(inner.Key, out var value))
+                {
+                    continue;
+                }
+                if (inner.IsItemInvariant(fieldsContext))
+                {
+                    normalized[inner.Key] = value?.DeepClone();
+                }
+                else if (inner.IsMatchedList(fieldsContext))
+                {
+                    normalized[inner.Key] = NormalizeList(inner, fieldsContext, value as JsonArray);
+                }
+                else if (inner.Kind == FieldKind.Component && value is JsonObject component)
+                {
+                    normalized[inner.Key] = NormalizeSingle(inner, fieldsContext, component);
+                }
+                else if (inner.Kind == FieldKind.Object && inner.Object is { } objectSchema && value is JsonObject plain)
+                {
+                    normalized[inner.Key] = NormalizeFields(objectSchema, inner.ChildContext(fieldsContext), plain);
+                }
+            }
+            return normalized;
+        }
+    }
     private static JsonObject CopyItemExtras(JsonObject item)
     {
         var copy = new JsonObject();

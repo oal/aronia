@@ -42,6 +42,12 @@ internal static class MatchedWrites
 
         private OperationContext? Operation { get; }
 
+        /// <summary>Where the written language's texts were held before this write, when a language entering the changeset has a draft now that it didn't have before.</summary>
+        public PartState? WriterHistory { get; init; }
+
+        /// <summary>Languages that entered the changeset from their published version in this write, so their old texts are held by the published version.</summary>
+        public IReadOnlySet<string>? PublishedLanguages { get; init; }
+
         private ContentTypeSchema Type => Loaded.Type;
 
         /// <summary>
@@ -98,8 +104,9 @@ internal static class MatchedWrites
                 var probe = MatchedLists.Carry(Schema, field, MatchedContext.Entry, before, writerAfter[field.Key] as JsonArray ?? [], before);
                 if (probe.WriterLostTexts)
                 {
+                    var history = WriterHistory ?? Loaded.Variant(writerLocale);
                     Operation?.Warn(new WriteWarning("textsLost", "/fields/" + field.Key,
-                        $"Changing the matched list '{field.Key}' in '{writerLocale}' removed or replaced texts that had been written there; they are kept in {Where(Loaded.Variant(writerLocale))}."));
+                        $"Changing the matched list '{field.Key}' in '{writerLocale}' removed or replaced texts that had been written there; they are kept in {Where(history)}."));
                 }
                 writerLost |= probe.WriterLostTexts;
                 carries[field.Key] = probe.Changed;
@@ -128,8 +135,9 @@ internal static class MatchedWrites
                     changed.Add(field.Key);
                     if (carried.OtherLostTexts)
                     {
+                        var wherePart = PublishedLanguages?.Contains(locale) == true ? part with { Draft = null } : part;
                         Operation?.Warn(new WriteWarning("textsLost", "/fields/" + field.Key,
-                            $"Carrying the matched list '{field.Key}' into '{locale}' removed or replaced texts that had been written there; they are kept in {Where(part)}."));
+                            $"Carrying the matched list '{field.Key}' into '{locale}' removed or replaced texts that had been written there; they are kept in {Where(wherePart)}."));
                     }
                     lost |= carried.OtherLostTexts;
                 }
@@ -350,7 +358,7 @@ internal static class MatchedWrites
     /// Checks the actor may change each locale and write the changed fields there: the grant, then the field rights.
     /// A refusal names every language left out, before any part is written.
     /// </summary>
-    private static async ValueTask RequireRightsAsync(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<string> locales,
+    internal static async ValueTask RequireRightsAsync(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<string> locales,
         Func<string, IReadOnlyList<string>> fieldsOf, CancellationToken ct)
     {
         if (!EntryLimits.Unlimited(ctx))
@@ -393,54 +401,78 @@ internal static class MatchedWrites
             [.. ordered.Select(l => new ProblemError("/entries/" + loaded.Entry.Id, "missingPermission", $"the matched list also brings '{l}' into the changeset") { Entry = loaded.Entry.Id, Locale = l })]);
     }
 
-    private static bool HasDifference(OperationContext ctx, FieldSchema field, JsonArray? oldList, JsonArray? newList) =>
+    private static bool HasDifference(ContentSchema schema, FieldSchema field, JsonArray? oldList, JsonArray? newList) =>
         !JsonNode.DeepEquals(oldList, newList) &&
-        MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, oldList, newList, oldList).Changed;
+        MatchedLists.Carry(schema, field, MatchedContext.Entry, oldList, newList, oldList).Changed;
+
+    /// <summary>Whether a write changes the items, order or invariant values of a matched field.</summary>
+    public static bool Changes(ContentSchema schema, FieldSchema field, JsonNode? before, JsonNode? after) =>
+        HasDifference(schema, field, before as JsonArray, after as JsonArray);
+
+    /// <summary>The live languages without a draft in the target layer, which get a carried-only draft when a write there has a difference for them.</summary>
+    public static List<string> LiveUndrafted(OperationContext ctx, LoadedEntry loaded, ResolvedTarget target, IReadOnlyList<ChangeRow>? changes) =>
+        [.. AvailableLocales(loaded, target, changes, excluding: null)
+            .Where(l => loaded.Variant(l) is { Draft: null })
+            .Order(StringComparer.Ordinal)];
 
     /// <summary>One draft write the reconciliation planned, before it is saved.</summary>
-    private sealed record ReconcileWrite(string Locale, PartState Part, JsonObject Before, JsonObject After,
-        List<string> ChangedFields, List<string> LostFields);
+    internal sealed record ReconcileWrite(string Locale, PartState Part, JsonObject Before, JsonObject After,
+        List<string> ChangedFields, List<string> LostFields)
+    {
+        public List<(string Field, string Item)> LostItems { get; } = [];
+    }
+
+    /// <summary>What reconciling languages that enter a changeset plans, before anything is saved.</summary>
+    internal sealed record EnteringPlan(LoadedEntry Loaded, IReadOnlyList<ReconcileWrite> Writes);
 
     /// <summary>
-    /// Rule 3: keeps a changeset's drafted matched lists alike when languages enter it from the shared drafts.
-    /// First carries the changeset's other drafted languages' own difference from their base into the entering
-    /// drafts; then carries the entering drafts' difference from their base into the other entering drafts, the
-    /// changeset's other drafted languages and the live languages without a changeset draft. Each side is alike,
-    /// so one language of each is the source. A carry with no difference in the matched lists does nothing. Texts a
-    /// carry removes or replaces are checkpointed and warned with textsLost.
+    /// Plans how the languages of a changeset are kept alike when languages enter it. Every language that enters,
+    /// from the shared draft or from the published version, is reconciled with the languages already in the changeset:
+    /// first each existing draft's difference from its base is carried into the entering drafts, then each entering
+    /// draft's difference from its base is carried into the other entering drafts, the existing drafts and the live
+    /// languages without a changeset draft. Every language with a difference is a source, in the site's order of
+    /// languages. For a never-published language the base is a live language's published list, or empty when none is
+    /// live. The changeset's own invariant values and order win, keeping the shared value in a checkpoint and warning
+    /// with textsLost naming the item. Texts that are lost are checkpointed and warned the same way. The returned
+    /// loaded entry has each changed draft's view updated in memory; nothing is saved.
     /// </summary>
-    public static async ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> ReconcileEnteringAsync(
-        OperationContext ctx, ResolvedTarget target, LoadedEntry loaded, IReadOnlyList<string> entering, IReadOnlyList<string> existing,
-        long revision, Guid? parentId, CancellationToken ct, string? sourceLocale = null)
+    internal static async ValueTask<EnteringPlan> PlanEnteringAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
+        IReadOnlyList<string> entering, IReadOnlyList<string> existing, CancellationToken ct)
     {
         var type = loaded.Type;
         if (!type.HasMatchedList || !type.HasVariants || loaded.Layer is null || target.Layer is null || ctx.MatchedCarryDisabled)
         {
-            return (loaded, []);
+            return new EnteringPlan(loaded, []);
         }
         var fields = type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)).ToList();
         if (fields.Count == 0)
         {
-            return (loaded, []);
+            return new EnteringPlan(loaded, []);
+        }
+        var siteOrder = EntryLoader.EntryLocales(ctx.Schema, loaded.Entry);
+        int Order(string locale)
+        {
+            var index = siteOrder.ToList().IndexOf(locale);
+            return index < 0 ? int.MaxValue : index;
         }
         var enteringSet = entering.Where(l => l != PartRow.Invariant && loaded.Variant(l) is { Draft: not null })
-            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            .Distinct(StringComparer.Ordinal).OrderBy(Order).ThenBy(l => l, StringComparer.Ordinal).ToList();
         if (enteringSet.Count == 0)
         {
-            return (loaded, []);
+            return new EnteringPlan(loaded, []);
         }
         var existingSet = existing.Where(l => l != PartRow.Invariant && !enteringSet.Contains(l) && loaded.Variant(l) is { Draft: not null })
-            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            .Distinct(StringComparer.Ordinal).OrderBy(Order).ThenBy(l => l, StringComparer.Ordinal).ToList();
         var changes = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
-        // The languages the entering drafts' difference goes to: the other entering drafts, the changeset's
-        // existing drafts, and the live languages without a draft (which get a carried-only draft only when
-        // there is a real difference). A language entering from the published version is none of these, so
-        // nothing is carried or aligned with it (rule 2).
+        // The changeset's existing drafts and the live languages without one are the languages that receive a
+        // difference. A language entering from the published version is entering too, and only receives.
         var targets = enteringSet
             .Concat(existingSet)
             .Concat(AvailableLocales(loaded, target, changes, excluding: null)
                 .Where(l => loaded.Variant(l) is { Draft: null }))
-            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(Order).ThenBy(l => l, StringComparer.Ordinal)
+            .ToList();
         var baseFields = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         var current = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         foreach (var locale in enteringSet.Concat(existingSet).Concat(targets).Distinct(StringComparer.Ordinal))
@@ -449,19 +481,11 @@ internal static class MatchedWrites
             {
                 continue;
             }
-            baseFields[locale] = part.BaseFields;
-            current[locale] = part.CurrentFields;
+            baseFields[locale] = BaseFieldsFor(ctx, loaded, part);
+            current[locale] = (JsonObject)part.CurrentFields.DeepClone();
         }
-        bool HasAnyDifference(string locale) =>
-            fields.Any(f => HasDifference(ctx, f, baseFields[locale][f.Key] as JsonArray, current[locale][f.Key] as JsonArray));
-        // One entering language is the source; prefer one with a real difference in the matched lists.
-        var sourceEntering = sourceLocale is not null && enteringSet.Contains(sourceLocale) && HasAnyDifference(sourceLocale)
-            ? sourceLocale
-            : enteringSet.FirstOrDefault(HasAnyDifference)
-                ?? (sourceLocale is not null && enteringSet.Contains(sourceLocale) ? sourceLocale : enteringSet[0]);
-        targets.Remove(sourceEntering);
         var pending = new Dictionary<string, ReconcileWrite>(StringComparer.Ordinal);
-        void Note(string locale, List<string> changed, List<string> lost)
+        void Note(string locale, JsonObject before, List<string> changed, List<string> lostFields)
         {
             if (changed.Count == 0)
             {
@@ -473,13 +497,12 @@ internal static class MatchedWrites
                 {
                     After = (JsonObject)current[locale].DeepClone(),
                     ChangedFields = [.. prior.ChangedFields.Concat(changed).Distinct(StringComparer.Ordinal)],
-                    LostFields = [.. prior.LostFields.Concat(lost).Distinct(StringComparer.Ordinal)],
+                    LostFields = [.. prior.LostFields.Concat(lostFields).Distinct(StringComparer.Ordinal)],
                 };
             }
             else
             {
-                var before = (JsonObject)current[locale].DeepClone();
-                pending[locale] = new ReconcileWrite(locale, loaded.Variant(locale)!, before, (JsonObject)current[locale].DeepClone(), changed, lost);
+                pending[locale] = new ReconcileWrite(locale, loaded.Variant(locale)!, (JsonObject)before.DeepClone(), (JsonObject)current[locale].DeepClone(), changed, lostFields);
             }
         }
         void CarryFrom(string sourceLocale, IEnumerable<string> toLocales)
@@ -491,12 +514,12 @@ internal static class MatchedWrites
                 var before = current[locale];
                 var after = (JsonObject)before.DeepClone();
                 var changed = new List<string>();
-                var lost = new List<string>();
+                var lostFields = new List<string>();
                 foreach (var field in fields)
                 {
                     var oldList = sourceBase[field.Key] as JsonArray;
                     var newList = sourceCurrent[field.Key] as JsonArray;
-                    if (!HasDifference(ctx, field, oldList, newList))
+                    if (!HasDifference(ctx.Schema, field, oldList, newList))
                     {
                         continue;
                     }
@@ -509,30 +532,142 @@ internal static class MatchedWrites
                     changed.Add(field.Key);
                     if (carried.OtherLostTexts)
                     {
-                        lost.Add(field.Key);
+                        lostFields.Add(field.Key);
                     }
                 }
                 if (changed.Count > 0)
                 {
                     current[locale] = after;
-                    Note(locale, changed, lost);
+                    Note(locale, before, changed, lostFields);
                 }
             }
         }
-        // First: the changeset's other drafts' own difference from their base, into every entering draft.
+        // First: each language already in the changeset, in the site's order, into every entering draft.
+        foreach (var source in existingSet)
+        {
+            CarryFrom(source, enteringSet);
+        }
+        // Then: each entering language, in the site's order, into the other entering drafts, the existing drafts
+        // and the live languages without a changeset draft.
+        foreach (var source in enteringSet)
+        {
+            CarryFrom(source, targets.Where(l => l != source));
+        }
+        // Last, every language in the changeset has the same items: when published versions differ so that the
+        // differences above leave entering and existing drafts apart, the changeset's existing draft wins.
+        void AlignTo(string locale, string source)
+        {
+            var before = current[locale];
+            var after = (JsonObject)before.DeepClone();
+            var changed = new List<string>();
+            var lostFields = new List<string>();
+            foreach (var field in fields)
+            {
+                var oldList = baseFields[locale][field.Key] as JsonArray;
+                var newList = current[source][field.Key] as JsonArray;
+                if (!HasDifference(ctx.Schema, field, oldList, newList))
+                {
+                    continue;
+                }
+                var carried = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, oldList, newList, before[field.Key] as JsonArray);
+                if (!carried.Changed)
+                {
+                    continue;
+                }
+                after[field.Key] = carried.List;
+                changed.Add(field.Key);
+                if (carried.OtherLostTexts)
+                {
+                    lostFields.Add(field.Key);
+                }
+            }
+            if (changed.Count > 0)
+            {
+                current[locale] = after;
+                Note(locale, before, changed, lostFields);
+            }
+        }
         if (existingSet.Count > 0)
         {
-            CarryFrom(existingSet[0], enteringSet);
+            foreach (var locale in enteringSet)
+            {
+                AlignTo(locale, existingSet[0]);
+            }
         }
-        // Then: the entering drafts' difference from their base, into the other entering drafts, the changeset's
-        // other drafts and the live languages without one.
-        CarryFrom(sourceEntering, targets);
+        else if (enteringSet.Count > 1)
+        {
+            for (var i = 1; i < enteringSet.Count; i++)
+            {
+                AlignTo(enteringSet[i], enteringSet[0]);
+            }
+        }
+        // Shared values and order that the changeset's drafts replaced in entering drafts are warned and kept in
+        // a checkpoint.
+        foreach (var write in pending.Values.ToList())
+        {
+            if (!enteringSet.Contains(write.Locale))
+            {
+                continue;
+            }
+            foreach (var field in fields)
+            {
+                var lost = MatchedLists.ChangedInvariantKeys(ctx.Schema, field, MatchedContext.Entry,
+                    write.Before[field.Key] as JsonArray, write.After[field.Key] as JsonArray);
+                foreach (var item in lost)
+                {
+                    if (!write.LostItems.Contains((field.Key, item)))
+                    {
+                        write.LostItems.Add((field.Key, item));
+                    }
+                }
+            }
+        }
+        var writes = pending.Values.OrderBy(w => Order(w.Locale)).ThenBy(w => w.Locale, StringComparer.Ordinal).ToList();
+        var updated = loaded;
+        foreach (var write in writes)
+        {
+            var draft = write.Part.Draft
+                ?? Forking.Fork(ctx, write.Part, Forking.FromPublished, write.Part.Part.PublishedRevision, out _).Draft!;
+            var changed = write.Part.Schema.ChangedFields(write.After, write.Part.BaseFields);
+            updated = updated.WithPart(write.Part with { Draft = draft with { Data = write.After, ChangedFields = changed } });
+        }
+        return new EnteringPlan(updated, writes);
+    }
 
-        var writes = pending.Values.OrderBy(w => w.Locale, StringComparer.Ordinal).ToList();
-        if (writes.Count == 0)
+    /// <summary>
+    /// Notes the warnings of a reconciliation plan: texts lost, and shared values or order replaced by the
+    /// changeset's drafts, naming the item.
+    /// </summary>
+    public static void WarnLost(OperationContext ctx, IEnumerable<ReconcileWrite> writes)
+    {
+        foreach (var write in writes)
+        {
+            foreach (var fieldKey in write.LostFields)
+            {
+                ctx.Warn(new WriteWarning("textsLost", "/fields/" + fieldKey,
+                    $"Carrying the matched list '{fieldKey}' into '{write.Locale}' removed or replaced texts that had been written there; they are kept in {Where(write.Part)}."));
+            }
+            foreach (var (fieldKey, item) in write.LostItems)
+            {
+                ctx.Warn(new WriteWarning("textsLost", "/fields/" + fieldKey,
+                    $"Carrying the changeset's matched list '{fieldKey}' into '{write.Locale}' replaced the shared value or order of item '{item}'; it is kept in {Where(write.Part)}."));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Saves a reconciliation plan: checks rights and leases for every language it writes, notes its warnings, and
+    /// saves each changed draft with a checkpoint when texts, shared values or order were lost.
+    /// </summary>
+    public static async ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> SaveEnteringAsync(
+        OperationContext ctx, ResolvedTarget target, EnteringPlan plan, long revision, Guid? parentId, CancellationToken ct)
+    {
+        var loaded = plan.Loaded;
+        if (plan.Writes.Count == 0)
         {
             return (loaded, []);
         }
+        var writes = plan.Writes;
         var writeLocales = writes.Select(w => w.Locale).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         await RequireRightsAsync(ctx, loaded, writeLocales,
             l => [.. writes.Where(w => w.Locale == l).SelectMany(w => w.ChangedFields).Distinct(StringComparer.Ordinal)], ct).ConfigureAwait(false);
@@ -540,22 +675,18 @@ internal static class MatchedWrites
         {
             await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, locale, target.Layer, ct).ConfigureAwait(false);
         }
+        WarnLost(ctx, writes);
         var otherLocales = new List<OtherLocale>();
         foreach (var write in writes)
         {
-            if (ComponentKeys.FindDuplicate(ctx.Schema, type.Variant, write.After) is { } duplicate)
+            if (ComponentKeys.FindDuplicate(ctx.Schema, loaded.Type.Variant, write.After) is { } duplicate)
             {
                 throw Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid",
                     $"Carrying the matched list into '{write.Locale}' would use the key '{duplicate.Key}' more than once in that language's draft.",
                     "Give the item another key, or remove the item in that language that holds it.",
                     [new ProblemError(duplicate.Pointer, "fieldInvalid", $"The key '{duplicate.Key}' is already used in '{write.Locale}'")]);
             }
-            EntryWrites.CheckFieldWrites(ctx, type, write.Before, write.After, write.ChangedFields);
-            foreach (var fieldKey in write.LostFields)
-            {
-                ctx.Warn(new WriteWarning("textsLost", "/fields/" + fieldKey,
-                    $"Carrying the matched list '{fieldKey}' into '{write.Locale}' removed or replaced texts that had been written there; they are kept in {Where(write.Part)}."));
-            }
+            EntryWrites.CheckFieldWrites(ctx, loaded.Type, write.Before, write.After, write.ChangedFields);
             var part = write.Part;
             var checkpointPart = part;
             var carriedOnly = part.Draft is { ChangedFields.Count: > 0 } ? part.Draft.CarriedOnly : true;
@@ -567,7 +698,7 @@ internal static class MatchedWrites
                 part, write.After, write.ChangedFields, write.ChangedFields)
             {
                 RowFields = write.ChangedFields,
-                CheckpointBeforeRemoval = write.LostFields.Count > 0,
+                CheckpointBeforeRemoval = write.LostFields.Count > 0 || write.LostItems.Count > 0,
                 CheckpointPart = checkpointPart,
                 CarriedOnly = carriedOnly,
             }, ct).ConfigureAwait(false);
@@ -575,6 +706,35 @@ internal static class MatchedWrites
             otherLocales.Add(new OtherLocale(write.Locale, revision, saved.Draft?.ChangedFields ?? []));
         }
         return (loaded, otherLocales);
+    }
+
+    /// <summary>
+    /// Plans and saves the reconciliation of languages entering a changeset: every entering language is reconciled
+    /// with the languages already in the changeset, as <see cref="PlanEnteringAsync"/> plans it.
+    /// </summary>
+    public static async ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> ReconcileEnteringAsync(
+        OperationContext ctx, ResolvedTarget target, LoadedEntry loaded, IReadOnlyList<string> entering, IReadOnlyList<string> existing,
+        long revision, Guid? parentId, CancellationToken ct)
+    {
+        var plan = await PlanEnteringAsync(ctx, target, loaded, entering, existing, ct).ConfigureAwait(false);
+        return await SaveEnteringAsync(ctx, target, plan, revision, parentId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The list a language's draft was based on: its published version, its last one, or for a never-published language a live language's published version, or empty when none is live.</summary>
+    private static JsonObject BaseFieldsFor(OperationContext ctx, LoadedEntry loaded, PartState part)
+    {
+        if (part.Published is not null || part.LastPublished is not null)
+        {
+            return part.BaseFields;
+        }
+        foreach (var locale in EntryLoader.EntryLocales(ctx.Schema, loaded.Entry))
+        {
+            if (loaded.Variant(locale) is { Published: not null } live)
+            {
+                return part.Schema.Upgrade(live.Published.Data);
+            }
+        }
+        return part.BaseFields;
     }
 
     /// <summary>

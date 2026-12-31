@@ -215,7 +215,7 @@ public sealed record UpdateChangeset : IOperation<ChangesetView>, IValidatableOp
 }
 
 [Operation("changesets.addEntry", Effect = Effect.Write, Scope = Scopes.ContentWrite,
-    Summary = "Fork an entry's parts into a changeset, from the published version (the default) or from the shared draft. With discardShared, the shared draft is moved into the changeset; move does that and keeps a checkpoint of the shared draft first, in one transaction. For an entry with a matched list and languages, a language's shared draft entering brings every language with a shared draft, whatever parts named; the result's warnings name the languages that came along.")]
+    Summary = "Fork an entry's parts into a changeset, from the published version (the default) or from the shared draft. With discardShared, the shared draft is moved into the changeset; move does that and keeps a checkpoint of the shared draft first, in one transaction. For an entry with a matched list and languages, a language entering a changeset is reconciled with the languages already there: from the shared draft it brings every language with a shared draft, whatever parts named, and from the published version it brings nobody but receives their matched-list changes; the result's warnings name the languages that came along.")]
 [HttpEndpoint("POST", "changesets/{changeset}/entries")]
 [OperationExample("Fork an entry from published into a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "from": "published" }""")]
 [OperationExample("Move the shared draft into a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "move": true }""")]
@@ -230,7 +230,8 @@ public sealed record AddChangesetEntry : IOperation<ChangesetView>, IValidatable
     /// <summary>
     /// The parts to fork: <c>invariant</c> and locale codes. Null forks the invariant part and every variant the entry
     /// has. For an entry with a matched list and languages, every language with a shared draft comes along when one
-    /// language's shared draft enters, whatever this names.
+    /// language's shared draft enters, whatever this names; a language entering from the published version is
+    /// reconciled with the languages already there without bringing any.
     /// </summary>
     public IReadOnlyList<string>? Parts { get; init; }
 

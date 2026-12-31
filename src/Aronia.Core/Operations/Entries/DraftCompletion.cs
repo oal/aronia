@@ -72,44 +72,28 @@ internal static class DraftCompletion
         /// plan reads them; false reads the stored entry changes.
         /// </summary>
         public bool ReadPlanChanges { get; init; }
-
-        /// <summary>Languages that entered the changeset from the shared drafts in this write (rule 1), to reconcile after the parts are saved.</summary>
-        public IReadOnlyList<string>? Entering { get; init; }
-
-        /// <summary>The changeset's other drafted languages, which stood there before this write.</summary>
-        public IReadOnlyList<string>? Existing { get; init; }
-
-        /// <summary>The entering language whose draft leads the reconciliation, when it isn't the first by name.</summary>
-        public string? EnteringSource { get; init; }
     }
 
     internal sealed record Result(LoadedEntry Loaded, long Revision, DraftInfo? Draft, IReadOnlyList<OtherLocale> OtherLocales);
 
     public static async ValueTask<Result> CompleteAsync(OperationContext ctx, ResolvedTarget target, Guid entryId,
-        Func<long, ValueTask<Plan>> planFor, CancellationToken ct)
+        Func<long, ValueTask<Plan>> planFor, CancellationToken ct, long? revision = null)
     {
-        var revision = await ctx.Content.NextRevisionAsync(entryId, ct).ConfigureAwait(false);
-        var plan = await planFor(revision).ConfigureAwait(false);
+        var rev = revision ?? await ctx.Content.NextRevisionAsync(entryId, ct).ConfigureAwait(false);
+        var plan = await planFor(rev).ConfigureAwait(false);
         var after = plan.After;
         PartState? lastSaved = null;
         foreach (var write in plan.Parts)
         {
-            var saved = await SavePartAsync(ctx, target, plan.ParentId, revision, write, ct).ConfigureAwait(false);
+            var saved = await SavePartAsync(ctx, target, plan.ParentId, rev, write, ct).ConfigureAwait(false);
             after = after.WithPart(saved);
             lastSaved = saved;
         }
 
         IReadOnlyList<OtherLocale> otherLocales = [];
-        if (plan.Entering is { Count: > 0 } entering)
-        {
-            var reconciled = await MatchedWrites.ReconcileEnteringAsync(ctx, target, after, entering, plan.Existing ?? [], revision,
-                plan.ParentId, ct, plan.EnteringSource).ConfigureAwait(false);
-            after = reconciled.Loaded;
-            otherLocales = reconciled.OtherLocales;
-        }
         if (plan.Carry is { HasWork: true } carry)
         {
-            var carried = await carry.SaveAsync(ctx, after, target, revision, plan.ParentId, ct).ConfigureAwait(false);
+            var carried = await carry.SaveAsync(ctx, after, target, rev, plan.ParentId, ct).ConfigureAwait(false);
             after = carried.Loaded;
             otherLocales = [.. otherLocales, .. carried.OtherLocales];
         }
@@ -122,14 +106,14 @@ internal static class DraftCompletion
         DraftInfo? draft;
         if (plan.SummaryFromLastSavedPart)
         {
-            draft = lastSaved?.Draft is { } saved ? new DraftInfo(revision, saved.ChangedFields, []) : null;
+            draft = lastSaved?.Draft is { } saved ? new DraftInfo(rev, saved.ChangedFields, []) : null;
         }
         else
         {
             var remaining = after.PartsFor(plan.DraftLocale).Where(p => p.Draft is not null).ToList();
-            draft = remaining.Count == 0 ? null : DraftInfo(remaining, revision);
+            draft = remaining.Count == 0 ? null : DraftInfo(remaining, rev);
         }
-        return new Result(after, revision, draft, otherLocales);
+        return new Result(after, rev, draft, otherLocales);
     }
 
     /// <summary>Saves one part's row and draft as the completion sequence does for each part, and returns the part with its draft.</summary>

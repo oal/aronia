@@ -993,7 +993,7 @@
     "/changesets/{changeset}/entries": {
       "post": {
         "operationId": "changesets.addEntry",
-        "summary": "Fork an entry's parts into a changeset, from the published version (the default) or from the shared draft. With discardShared, the shared draft is moved into the changeset; move does that and keeps a checkpoint of the shared draft first, in one transaction. For an entry with a matched list and languages, a language's shared draft entering brings every language with a shared draft, whatever parts named; the result's warnings name the languages that came along.",
+        "summary": "Fork an entry's parts into a changeset, from the published version (the default) or from the shared draft. With discardShared, the shared draft is moved into the changeset; move does that and keeps a checkpoint of the shared draft first, in one transaction. For an entry with a matched list and languages, a language entering a changeset is reconciled with the languages already there: from the shared draft it brings every language with a shared draft, whatever parts named, and from the published version it brings nobody but receives their matched-list changes; the result's warnings name the languages that came along.",
         "tags": [
           "changesets"
         ],
@@ -3388,7 +3388,7 @@
       },
       "patch": {
         "operationId": "entries.update",
-        "summary": "Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since. For an entry with a matched list and languages, a changeset write starting from the shared draft brings every language with a shared draft as well; the result's warnings name them.",
+        "summary": "Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since. For an entry with a matched list and languages, a changeset write enters and reconciles the written language, and every language with a shared draft when it starts from one, before the write; the result's warnings name the languages that came along.",
         "tags": [
           "entries"
         ],
@@ -5189,7 +5189,7 @@
     "/entries/{entry}/parts/{locale}": {
       "put": {
         "operationId": "entries.replacePart",
-        "summary": "Replace one part of an entry's draft whole: the invariant part ('invariant') or a locale's variant. Fields left out go back to their defaults. Needs the exact current revision; sending back what entries.get returned changes nothing. For an entry with a matched list and languages, a changeset replace starting from the shared draft brings every language with a shared draft as well; the result's warnings name them.",
+        "summary": "Replace one part of an entry's draft whole: the invariant part ('invariant') or a locale's variant. Fields left out go back to their defaults. Needs the exact current revision; sending back what entries.get returned changes nothing. For an entry with a matched list and languages, a changeset replace enters and reconciles the written language, and every language with a shared draft when it starts from one, before the write; the result's warnings name the languages that came along.",
         "tags": [
           "entries"
         ],

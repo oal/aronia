@@ -300,7 +300,7 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
             await Forking.WriteForkAsync(ctx, state, ct).ConfigureAwait(false);
             loaded = loaded.WithPart(state);
             forked.Add(part.IsInvariant ? null : part.Locale);
-            if (!part.IsInvariant && source == Forking.FromShared && part.SharedDraft is not null)
+            if (!part.IsInvariant)
             {
                 entering.Add(part.Locale);
             }
