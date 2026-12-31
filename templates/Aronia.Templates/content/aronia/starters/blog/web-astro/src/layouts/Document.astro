@@ -4,18 +4,20 @@ import type { AroniaHead } from "@aronia-cms/astro";
 import SeoHead from "@aronia-cms/astro/SeoHead.astro";
 import { requestLocale } from "../blog";
 import "../styles/site.css";
-import { wordsOf } from "../words";
+import { wordsOf, type Locale } from "../words";
 
 interface Props {
   /** For a page that isn't an entry: { title, noIndex }. */
   head: Partial<AroniaHead>;
   /** The current language's feed. */
   feedUrl?: string;
+  /** For the error page, which can't ask the CMS for it. */
+  locale?: Locale;
 }
 
 const head = { title: null, description: null, noIndex: false, canonical: null, alternates: [], ...Astro.props.head };
 const feedUrl = Astro.props.feedUrl ?? "/feed.xml";
-const locale = await requestLocale(Astro, Astro.locals.aronia?.page);
+const locale = Astro.props.locale ?? await requestLocale(Astro, Astro.locals.aronia?.page);
 const words = wordsOf(locale);
 ---
 <!doctype html>

@@ -101,11 +101,6 @@ export function localeOfPath(path: string): Locale {
   return (prefixed && site.locales.includes(first) ? first : site.defaultLocale) as Locale;
 }
 
-/** The locale of the page being shown: its entry's, else the address's. */
-export function localeOf(page: { entry: { locale: string } } | null | undefined, path: string): Locale {
-  return (page?.entry.locale as Locale | undefined) ?? localeOfPath(path);
-}
-
 /** The locale of a request before a page is resolved: the request host's on a site with a host per locale, else the path's. */
 export function localeOfRequest(
   site: Site,

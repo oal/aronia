@@ -1308,8 +1308,11 @@ fs.writeFileSync(out, yaml);
     for _ in $(seq 1 60); do curl -sS --max-time 3 -o /dev/null "$prod/" 2>/dev/null && break; sleep 0.5; done
     expect_status 404 "$prod/" "$WORK/blog-empty.html"
     expect_contains "$WORK/blog-empty.html" "<h1>Page not found</h1>" "before anything is published the front page is the 404 page"
-    stop_pid "the blog's production server" "$ASTRO_PROD_PID"
+    # And then a CMS that can't be reached: the error page reads nothing, so it still has its words.
     stop_pid "the blog's empty-CMS stub" "$stub"
+    expect_status 500 "$prod/about" "$WORK/blog-unreachable.html"
+    expect_contains "$WORK/blog-unreachable.html" "Something went wrong" "with the CMS out of reach the blog shows its error page"
+    stop_pid "the blog's production server" "$ASTRO_PROD_PID"
     ASTRO_PROD_PID=""
     free_after "the blog's servers" "$ASTRO_PROD_PORT" "$((ASTRO_PROD_PORT + 1))"
   fi

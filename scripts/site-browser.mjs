@@ -140,10 +140,17 @@ export async function checkSite(browser, { label, site, pages, strict = true, im
     await page.goto(site + move.from, { waitUntil: 'networkidle' });
     const before = await shell();
     expect(JSON.stringify(before) === JSON.stringify(move.before), `${label}: before the move the shell is ${JSON.stringify(before)}`);
-    await page.evaluate((to) => {
+    // The brand's link at the moment the new page shows: the shell must change with the page, not after it.
+    await page.evaluate(({ to, h1 }) => {
+      const seen = new MutationObserver(() => {
+        if (document.querySelector('h1')?.textContent !== h1) return;
+        seen.disconnect();
+        window.brandAtMove = document.querySelector('header .brand')?.getAttribute('href') ?? null;
+      });
+      seen.observe(document, { childList: true, subtree: true, characterData: true });
       history.pushState({}, '', to);
       dispatchEvent(new PopStateEvent('popstate'));
-    }, move.to);
+    }, move);
     await page.waitForFunction(
       (expected) => {
         if ((document.querySelector('h1')?.textContent ?? '') !== expected.h1) return false;
@@ -159,6 +166,8 @@ export async function checkSite(browser, { label, site, pages, strict = true, im
       { h1: move.h1, expect: move.expect },
       { timeout: 15_000 },
     );
+    const brandAtMove = await page.evaluate(() => window.brandAtMove);
+    expect(brandAtMove === move.expect.brand, `${label}: when the page changed language the shell still linked to ${brandAtMove}`);
     quiet(errors, 'moving between languages');
     ok(`${label}: a client move to another language updates the page and the shell`);
   }

@@ -6,8 +6,9 @@ import { endpointUrl, localeOfPath, wordsOf, type Words } from "../words";
 import stylesheet from "../styles/site.css?url";
 
 export const Route = createRootRoute({
+  // Read again for every page, and waited for: the next page can be in another language, and the menu changes with it.
   shouldReload: true,
-  loader: ({ location }) => readMenu({ data: location.pathname }),
+  loader: { handler: ({ location }) => readMenu({ data: location.pathname }), staleReloadMode: "blocking" },
   head: ({ loaderData }) => ({
     meta: [
       { charSet: "utf-8" },

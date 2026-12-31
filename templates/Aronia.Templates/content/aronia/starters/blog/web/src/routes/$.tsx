@@ -29,7 +29,7 @@ export const Route = createFileRoute("/$")({
     // An older page of a list (components/PostPages.tsx) is no copy of the first: its canonical URL and title name its page.
     const current = beside.posts.page;
     const own = pageHead<Schema>(templates, page);
-    const title = current > 1 && own.title ? wordsOf(page.entry.locale).pageTitle(own.title, current) : undefined;
+    const title = current > 1 && own.title ? wordsOf(page.route.locale).pageTitle(own.title, current) : undefined;
     const canonical = current > 1 ? `?page=${current}` : own.canonical;
     return seoHead(page, {
       ...own,
