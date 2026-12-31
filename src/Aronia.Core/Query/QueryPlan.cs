@@ -253,6 +253,12 @@ public sealed record DocumentQuery(
     /// <summary>The sort values of the last row of the previous page (as JSON text, null for SQL NULL) and its entry id.</summary>
     public KeysetPosition? After { get; init; }
 
+    /// <summary>How many of the matches to skip before the page (0 when none).</summary>
+    public int Offset { get; init; }
+
+    /// <summary>The most rows a shape reads to fill the page after skipping <see cref="Offset"/>: the page, the row that says there is a next, and the skipped rows.</summary>
+    public long Reach => (long)Offset + Limit + 1;
+
     /// <summary>Count every match too (<c>count=exact</c>, one more query).</summary>
     public bool Count { get; init; }
 
@@ -278,6 +284,7 @@ public sealed record DocumentQuery(
     /// many of those it does), a preview stack, named entries, a sort no index gives, more ranges than <see cref="MaxRanges"/>, a filter beyond
     /// <see cref="MaxRangeTerms"/>, or one locale with a filter over both scopes. That one statement names both scopes in one condition, so no
     /// index gives it in order and the planner reads a filter's index where a filter matches little; ranges in order would be read through for it.
+    /// On SQLite a non-null list still takes one statement for one type, one locale, site-scoped, with an offset (`QuerySql.Merges`).
     /// </summary>
     public IReadOnlyList<string>? RangeTypes
     {

@@ -536,6 +536,59 @@ describe("aroniaHandler", () => {
     expect(await get()).toBe("v2");
   });
 
+  it("forgets reads under way before purging, so a page rendered after the webhook reads the new content", async () => {
+    headers.clear();
+    cookie = undefined;
+    let content = "old";
+    let requests = 0;
+    let release!: () => void;
+    let started!: () => void;
+    const firstStarted = new Promise<void>((resolve) => (started = resolve));
+    const firstGate = new Promise<void>((resolve) => (release = resolve));
+    const fetchImpl = (async () => {
+      const n = ++requests;
+      const heading = content;
+      if (n === 1) {
+        started();
+        await firstGate;
+      }
+      return new Response(JSON.stringify({ items: [{ id: "1", type: "landingPage", locale: "en", fields: { heading } }], meta: { cacheTags: ["e:1"] } }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+    const cache = createTagCache();
+    const reader = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: fetchImpl });
+    const handler = aroniaHandler({ baseUrl: "https://cms.example.com", revalidateSecret: secret, cache, statistics: false });
+    const app = async () => {
+      let shown = "";
+      await withRequest(reader, async (c) => {
+        shown = (await c.entries("landingPage")).items[0]!.fields.heading;
+      });
+      return new Response(shown, { headers: { "Cache-Tag": headers.get("Cache-Tag") ?? "" } });
+    };
+    const get = (path: string) => handler(new Request(`https://www.example.com${path}`), app);
+    const a = get("/a");
+    await firstStarted;
+    content = "new";
+    const body = JSON.stringify({ type: "aronia.revalidate", timestamp: "", data: { tags: ["e:1"], event: { id: "e", type: "changeset.published", at: "" }, part: 1, parts: 1 } });
+    const now = Math.floor(Date.now() / 1000);
+    const revalidate = new Request("https://www.example.com/__aronia/revalidate", {
+      method: "POST",
+      body,
+      headers: { "webhook-id": "msg_1", "webhook-timestamp": String(now), "webhook-signature": await signWebhook(secret, "msg_1", now, body) },
+    });
+    expect((await handler(revalidate, app)).status).toBe(204);
+    const b = get("/b");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    release();
+    expect(await (await a).text()).toBe("old");
+    expect(await (await b).text()).toBe("new");
+    const later = await get("/b");
+    expect(await later.text()).toBe("new");
+    expect(later.headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(requests).toBe(2);
+  });
+
   it("mounts the preview routes, bypasses the cache in preview, and answers 404 for revalidation without a secret", async () => {
     const cache = createTagCache();
     const handler = aroniaHandler({ baseUrl: "https://cms.example.com", cache, revalidateSecret: "" });

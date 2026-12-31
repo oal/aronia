@@ -121,6 +121,32 @@ public sealed class ListingProperties
         await CompareAsync(host.Services.GetRequiredService<IStorage>().Query, schema, entries, new Listing("nb", ["note"], sort, null, null, 2));
     }
 
+    /// <summary>
+    /// A later locale's entry that lies between the row that fills the page and the row the offset skips to is still read: the bound is the
+    /// page's own edge (offset + limit), not the limit alone.
+    /// </summary>
+    [Fact]
+    public async Task A_later_locale_ties_with_the_row_that_fills_an_offset_page()
+    {
+        await using var host = await AroniaTestHost.StartAsync<FallbackPropertyModel>(cms => cms.AddSite<MainSite>().AddSite<FallbackChainSite>().AddSite<FallbackRedirectSite>());
+        var schema = host.Services.GetRequiredService<QueryEngine>().Schema;
+        await using var db = await TestDb.OpenAsync(host);
+        static Item Of(int id, string locale, int at) =>
+            new(Guid.Parse($"01990000-0000-7000-8000-00000000000{id}"), "note", Site, [new Variant(locale, "public", null, null, null, at, at)]);
+        var store = host.Services.GetRequiredService<IStorage>().Query;
+        var listing = new Listing("nb", ["note"], "-publishedAt", null, null, 2);
+
+        // Five nb entries at 5, 4, 3, 2 and 1, and an en entry tied with the fourth, ahead of it by id.
+        Item[] tie = [Of(5, "nb", 5), Of(4, "nb", 4), Of(3, "nb", 3), Of(2, "nb", 2), Of(6, "nb", 1), Of(1, "en", 2)];
+        await SeedAsync(db, tie);
+        await CompareAsync(store, schema, tie, listing);
+
+        // Three nb entries and an en one just after the offset page's last row: only the later locale supplies the row that says there is a next.
+        Item[] kept = [Of(5, "nb", 5), Of(4, "nb", 4), Of(3, "nb", 3), Of(1, "en", 2)];
+        await SeedAsync(db, kept);
+        await CompareAsync(store, schema, kept, listing);
+    }
+
     private static async Task CompareAsync(IQueryStore store, ContentSchema schema, Item[] entries, Listing listing)
     {
         var types = (listing.Types ?? []).Select(t => schema.FindType(t)!).ToList();
@@ -158,6 +184,31 @@ public sealed class ListingProperties
                 Assert.True(read.Count <= entries.Length, $"{name}: the pages don't end");
             }
             Assert.True(expected.SequenceEqual(read), $"{name} {listing}:\nexpected {string.Join(" ", expected)}\nread     {string.Join(" ", read)}");
+        }
+
+        // Offsets: a page equals the reference skipped to there with its total, and the cursor from its last row reads on.
+        foreach (var offset in new[] { 0, 1, 2, 5, expected.Count, expected.Count + 1 }.Distinct())
+        {
+            foreach (var (name, page) in new[] { ("merged", query), ("whole", whole) })
+            {
+                var first = await store.QueryDocumentsAsync(page with { Offset = offset, After = null, Count = true }, TestContext.Current.CancellationToken);
+                Assert.True(first.Items.Count <= listing.Limit + 1, $"{name} offset {offset}: {first.Items.Count} rows for a page of {listing.Limit}");
+                Assert.Equal((long?)expected.Count, first.Total);
+                var want = expected.Skip(offset).Take(listing.Limit).ToList();
+                var got = first.Items.Take(listing.Limit).Select(h => (h.EntryId, h.Locale)).ToList();
+                Assert.True(want.SequenceEqual(got), $"{name} offset {offset} {listing}:\nexpected {string.Join(" ", want)}\nread     {string.Join(" ", got)}");
+                Assert.True(first.Items.Count > listing.Limit == offset + listing.Limit < expected.Count,
+                    $"{name} offset {offset}: {first.Items.Count} rows, {expected.Count} matches");
+                if (first.Items.Count > listing.Limit)
+                {
+                    var last = first.Items[listing.Limit - 1];
+                    var next = await store.QueryDocumentsAsync(page with { Offset = 0, After = new(last.SortValues, last.EntryId), Count = true }, TestContext.Current.CancellationToken);
+                    Assert.Equal((long?)expected.Count, next.Total);
+                    var wantNext = expected.Skip(offset + listing.Limit).Take(listing.Limit).ToList();
+                    var gotNext = next.Items.Take(listing.Limit).Select(h => (h.EntryId, h.Locale)).ToList();
+                    Assert.True(wantNext.SequenceEqual(gotNext), $"{name} offset {offset}, then cursor {listing}:\nexpected {string.Join(" ", wantNext)}\nread     {string.Join(" ", gotNext)}");
+                }
+            }
         }
     }
 

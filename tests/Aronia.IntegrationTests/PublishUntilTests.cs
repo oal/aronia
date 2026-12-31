@@ -1983,6 +1983,29 @@ public sealed class PublishUntilTests
     }
 
     [Fact]
+    public async Task A_changeset_end_time_on_the_invariant_part_of_an_entry_with_no_live_language_is_stored_and_cancelled()
+    {
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari", "Bio"));
+        (await host.Authoring.PostJson($"entries/{author}/unpublish", new JsonObject { ["locales"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+        Assert.NotEqual(0, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1::uuid AND locale = '' AND published_version_id IS NOT NULL", Guid.Parse(author)));
+        Assert.Equal(0, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.published_documents WHERE entry_id = $1::uuid", Guid.Parse(author)));
+
+        var cs = await Cs.CreateAsync(host, "End time while no language is live");
+        var until = At(host, TimeSpan.FromHours(2));
+        (await SetUntilAsync(host, author, until, changeset: cs)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{cs}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(Parse(until), await StoredUntilAsync(host, author, ""));
+
+        var clear = await Cs.CreateAsync(host, "Clear end time while no language is live");
+        (await SetUntilAsync(host, author, null, changeset: clear)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{clear}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Null(await StoredUntilAsync(host, author, ""));
+    }
+
+    [Fact]
     public async Task Scheduling_an_extension_of_an_approved_changeset_at_its_old_end_is_allowed()
     {
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),

@@ -850,6 +850,7 @@ internal static class QueryApi
     private static readonly Parameter LocaleQuery = new("locale", "query", "string", "The locale (the site's default when left out). Entries live only in a fallback locale are served in it.");
     private static readonly Parameter SelectQuery = new("select", "query", "string", "The fields to return and references to expand: heading,author{name},sections{...hero{headline}},hero:card. Default: every field, references as stubs. At most 3 levels of expansion.");
     private static readonly Parameter LimitQuery = new("limit", "query", "integer", "Page size, 1 to 500 (default 50).");
+    private static readonly Parameter OffsetQuery = new("offset", "query", "integer", "Entries to skip before the page, 0 to 10 000 (default 0). Not with cursor.");
     private static readonly Parameter CursorQuery = new("cursor", "query", "string", "The next value of the previous page, unchanged.");
 
     private static readonly Parameter WhereQuery = new("where", "query", "object", "Filters in bracket syntax on system fields (id, type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith, containsText, match.");
@@ -899,11 +900,11 @@ internal static class QueryApi
                 var origins = context.RequestServices.GetRequiredService<SiteOrigins>();
                 await QueryEndpoints.WriteAsync(context, scope, new QueryResult(QueryEndpoints.SiteJson(scope.Site, origins.AddressOf(scope.Site.Id)), [], false)).ConfigureAwait(false);
             }),
-        new("entries.list", "entries", "List entries: { items, next } (and total with count=exact). where uses bracket syntax: where[publishedOn][gte]=2027-01-01, where[tags][contains]=…, where[or][0][type]=article.",
+        new("entries.list", "entries", "List entries: { items, next } (and total with count=exact). offset skips entries before the page, without cursor. where uses bracket syntax: where[publishedOn][gte]=2027-01-01, where[tags][contains]=…, where[or][0][type]=article.",
             [SiteQuery, new("type", "query", "string", "A content type (or several, separated by commas)."), LocaleQuery,
              WhereQuery,
              new("sort", "query", "string", "Sort keys, - for descending: -publishedOn,title. System fields (publishedAt, updatedAt, createdAt, firstPublishedAt, title) and [Sortable] fields; the id breaks ties. Default -publishedAt."),
-             LimitQuery, CursorQuery, SelectQuery, new("count", "query", "string", "exact adds total (one more query).")], "EntryList",
+             LimitQuery, OffsetQuery, CursorQuery, SelectQuery, new("count", "query", "string", "exact adds total (one more query).")], "EntryList",
             async context =>
             {
                 var scope = await QueryEndpoints.ScopeAsync(context, Query(context, "site")).ConfigureAwait(false);
@@ -919,11 +920,12 @@ internal static class QueryApi
                     Where = Where(context),
                     Sort = Query(context, "sort"),
                     Limit = Int(context, "limit"),
+                    Offset = Int(context, "offset"),
                     Cursor = Query(context, "cursor"),
                     Select = Query(context, "select"),
                     Count = count == "exact",
                 };
-                CheckKnown(context, ["site", "type", "locale", "sort", "limit", "cursor", "select", "count"], allowWhere: true);
+                CheckKnown(context, ["site", "type", "locale", "sort", "limit", "offset", "cursor", "select", "count"], allowWhere: true);
                 await QueryEndpoints.WriteAsync(context, scope, await Engine(context).EntriesAsync(scope, request, context.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
             }),
         new("entries.counts", "entries/counts", "How many entries have each value of one field: { items: [{ value, count }], more }, the largest counts first, over the entries entries.list has with the same type, locale and where. A reference's value is a stub (title and URL); a target the reader can't see, or that isn't live in the locale, is left out. An entry counts once per value, and one without a value isn't counted.",

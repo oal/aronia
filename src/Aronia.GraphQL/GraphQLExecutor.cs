@@ -887,7 +887,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 var candidates = types is null ? schema.EntryTypes : [.. types.Select(t => schema.Content.FindType(t)).OfType<ContentTypeSchema>()];
                 var select = EntrySelection(operation, Subfields(operation, nodes, "EntryConnection", "nodes"), candidates, forceFragments: true);
                 var request = ListingRequest(operation, field, types is null ? null : string.Join(",", types), select, Selects(operation, nodes, "EntryConnection", "totalCount"));
-                return new Call(key, root, nodes, site, Cost(schema, select, candidates, PageSize(request.Limit), request.Count ? QueryCost.Count : 0), select,
+                return new Call(key, root, nodes, site, Cost(schema, select, candidates, PageSize(request.Limit), (request.Count ? QueryCost.Count : 0) + _engine.OffsetCost(request.Offset, request.Cursor)), select,
                     (scope, ct) => _engine.EntriesAsync(scope, request, ct), body => ProjectConnection(operation, nodes, "EntryConnection", body));
             }
             case "search":
@@ -947,7 +947,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             var connection = schema.TypeName(listing.Key) + "Connection";
             var select = EntrySelection(operation, Subfields(operation, nodes, connection, "nodes"), [listing]);
             var request = ListingRequest(operation, field, listing.Key, select, Selects(operation, nodes, connection, "totalCount"));
-            return new Call(key, root, nodes, site, Cost(schema, select, [listing], PageSize(request.Limit), request.Count ? QueryCost.Count : 0), select,
+            return new Call(key, root, nodes, site, Cost(schema, select, [listing], PageSize(request.Limit), (request.Count ? QueryCost.Count : 0) + _engine.OffsetCost(request.Offset, request.Cursor)), select,
                 (scope, ct) => _engine.EntriesAsync(scope, request, ct), body => ProjectConnection(operation, nodes, connection, body));
         }
         if (schema.Counts(root) is { } counted)
@@ -981,6 +981,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         Where = WhereOf(operation, field),
         Sort = SortOf(operation.Argument(field, "sort")),
         Limit = operation.Int(field, "first"),
+        Offset = operation.Int(field, "offset"),
         Cursor = operation.String(field, "after"),
         Selection = select,
         Count = count,

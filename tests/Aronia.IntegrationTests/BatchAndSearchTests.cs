@@ -169,6 +169,44 @@ public sealed class BatchAndSearchTests
     }
 
     [Fact]
+    public async Task A_batch_entry_listing_takes_an_offset_like_rest_and_refuses_as_alone()
+    {
+        await using var host = await Hosts.StartAsync();
+        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        for (var i = 0; i < 5; i++)
+        {
+            await Entries.CreateAndPublishAsync(host, Entries.LandingPage($"page-{i}", $"Page {i}", site: "main", parent: root,
+                extra: new JsonObject { ["publishedOn"] = $"2027-01-0{i + 1}" }));
+        }
+        var batch = new JsonObject
+        {
+            ["list"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "landingPage", ["sort"] = "-publishedAt", ["limit"] = 2, ["offset"] = 2, ["count"] = "exact", ["select"] = "heading" } },
+            ["past"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "landingPage", ["sort"] = "-publishedAt", ["limit"] = 2, ["offset"] = 100, ["count"] = "exact" } },
+            ["negative"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "landingPage", ["offset"] = -1 } },
+            ["over"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "landingPage", ["offset"] = 10001 } },
+            ["huge"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "landingPage", ["offset"] = 300000 } },
+            ["together"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "landingPage", ["offset"] = 0, ["cursor"] = "x" } },
+            ["tree"] = new JsonObject { ["tree"] = new JsonObject { ["site"] = "main", ["offset"] = 0 } },
+        };
+        var page = (await host.Query.PostJson("batch", batch)).Expect(HttpStatusCode.OK).Json;
+        var rest = (await host.Query.GetJson("entries?site=main&type=landingPage&sort=-publishedAt&limit=2&offset=2&count=exact&select=heading")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(Canonical(rest), Canonical(page["list"]!.AsObject()));
+        var restPast = (await host.Query.GetJson("entries?site=main&type=landingPage&sort=-publishedAt&limit=2&offset=100&count=exact")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(Canonical(restPast), Canonical(page["past"]!.AsObject()));
+        foreach (var key in new[] { "negative", "over", "huge", "together", "tree" })
+        {
+            Assert.Equal(("usage", "badInput"), ((string?)page[key]!["code"], (string?)page[key]!["reason"]));
+        }
+        foreach (var key in new[] { "over", "huge" })
+        {
+            Assert.Equal("/offset", (string?)page[key]!["errors"]![0]!["pointer"]);
+            Assert.Contains("cursor", (string?)page[key]!["hint"], StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.Equal("/offset", (string?)page["together"]!["errors"]![0]!["pointer"]);
+        Assert.Equal("/tree/tree/offset", (string?)page["tree"]!["errors"]![0]!["pointer"]);
+    }
+
+    [Fact]
     public async Task Batch_limits_and_bad_sub_queries_are_typed_problems()
     {
         await using var host = await Hosts.StartAsync();

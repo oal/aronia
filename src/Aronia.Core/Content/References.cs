@@ -108,8 +108,9 @@ public static class ReferenceResolver
             throw unseen ? Missing() : Fail.Validation(ValidationReason.CrossSite, "A reference crosses sites", $"'{reference.FieldKey}' {message}.", hint,
                 [new ProblemError(reference.Pointer, "crossSite", $"'{reference.FieldKey}' {message}")]);
         }
-        if ((string?)reference.Node["type"] is { } given && given != head.Type)
+        if (ReferenceRules.TypeRefused(reference.Node, head.Type))
         {
+            var given = ReferenceRules.Type(reference.Node);
             throw unseen ? Missing() : Invalid(reference, $"says '{id}' is a '{given}', but it is a '{head.Type}'", "Leave out 'type'; it is filled in from the target.");
         }
         reference.Node["type"] = head.Type;

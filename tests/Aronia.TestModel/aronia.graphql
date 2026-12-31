@@ -1424,51 +1424,51 @@ type Query {
   "One entry, in a locale of the site (or the first locale of its chain where it is live)."
   entry(id: ID!, site: String, locale: String): Entry
   "Entries of several types (or of any type), filtered and sorted on the fields every entry has, paged."
-  entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String): EntryConnection
+  entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String, offset: Int): EntryConnection
   "Search over the [Searchable] fields, best first: full text, or with vector search by meaning or both (mode), filtered on the fields every entry has (across types: the system fields)."
   search(site: String, locale: String, q: String!, types: [EntryType!], where: EntryWhere, mode: SearchMode, prefix: Boolean, first: Int, after: String): SearchConnection
   "A page of a navigation tree: a page and its descendants (depth levels below it, every level by default, at most 64) in depth-first pre-order, paged."
   tree(site: String, root: ID, depth: Int, locale: String, first: Int, after: String): TreeConnection
   "A listing of 'article' entries, filtered, sorted and paged."
-  articles(site: String, locale: String, where: ArticleWhere, sort: [ArticleSort!], first: Int, after: String): ArticleConnection
+  articles(site: String, locale: String, where: ArticleWhere, sort: [ArticleSort!], first: Int, after: String, offset: Int): ArticleConnection
   "How many of the 'article' entries a listing with the same where has for each value of a field, the largest counts first."
   articleCounts(site: String, locale: String, by: ArticleCountBy!, where: ArticleWhere, first: Int): ValueCounts
   "A listing of 'author' entries, filtered, sorted and paged."
-  authors(site: String, locale: String, where: AuthorWhere, sort: [AuthorSort!], first: Int, after: String): AuthorConnection
+  authors(site: String, locale: String, where: AuthorWhere, sort: [AuthorSort!], first: Int, after: String, offset: Int): AuthorConnection
   "A listing of 'category' entries, filtered, sorted and paged."
-  categories(site: String, locale: String, where: CategoryWhere, sort: [CategorySort!], first: Int, after: String): CategoryConnection
+  categories(site: String, locale: String, where: CategoryWhere, sort: [CategorySort!], first: Int, after: String, offset: Int): CategoryConnection
   "A listing of 'file' entries, filtered, sorted and paged."
-  files(site: String, locale: String, where: FileWhere, sort: [FileSort!], first: Int, after: String): FileConnection
+  files(site: String, locale: String, where: FileWhere, sort: [FileSort!], first: Int, after: String, offset: Int): FileConnection
   "A listing of 'folderPage' entries, filtered, sorted and paged."
-  folderPages(site: String, locale: String, where: FolderPageWhere, sort: [FolderPageSort!], first: Int, after: String): FolderPageConnection
+  folderPages(site: String, locale: String, where: FolderPageWhere, sort: [FolderPageSort!], first: Int, after: String, offset: Int): FolderPageConnection
   "A listing of 'form' entries, filtered, sorted and paged."
-  forms(site: String, locale: String, where: FormWhere, sort: [FormSort!], first: Int, after: String): FormConnection
+  forms(site: String, locale: String, where: FormWhere, sort: [FormSort!], first: Int, after: String, offset: Int): FormConnection
   "A listing of 'image' entries, filtered, sorted and paged."
-  images(site: String, locale: String, where: ImageWhere, sort: [ImageSort!], first: Int, after: String): ImageConnection
+  images(site: String, locale: String, where: ImageWhere, sort: [ImageSort!], first: Int, after: String, offset: Int): ImageConnection
   "A listing of 'landingPage' entries, filtered, sorted and paged."
-  landingPages(site: String, locale: String, where: LandingPageWhere, sort: [LandingPageSort!], first: Int, after: String): LandingPageConnection
+  landingPages(site: String, locale: String, where: LandingPageWhere, sort: [LandingPageSort!], first: Int, after: String, offset: Int): LandingPageConnection
   "How many of the 'landingPage' entries a listing with the same where has for each value of a field, the largest counts first."
   landingPageCounts(site: String, locale: String, by: LandingPageCountBy!, where: LandingPageWhere, first: Int): ValueCounts
   "A listing of 'legalPage' entries, filtered, sorted and paged."
-  legalPages(site: String, locale: String, where: LegalPageWhere, sort: [LegalPageSort!], first: Int, after: String): LegalPageConnection
+  legalPages(site: String, locale: String, where: LegalPageWhere, sort: [LegalPageSort!], first: Int, after: String, offset: Int): LegalPageConnection
   "A listing of 'linkedNote' entries, filtered, sorted and paged."
-  linkedNotes(site: String, locale: String, where: LinkedNoteWhere, sort: [LinkedNoteSort!], first: Int, after: String): LinkedNoteConnection
+  linkedNotes(site: String, locale: String, where: LinkedNoteWhere, sort: [LinkedNoteSort!], first: Int, after: String, offset: Int): LinkedNoteConnection
   "The site's 'menu'."
   menu(site: String, key: String!, locale: String): Menu
   "A listing of 'note' entries, filtered, sorted and paged."
-  notes(site: String, locale: String, where: NoteWhere, sort: [NoteSort!], first: Int, after: String): NoteConnection
+  notes(site: String, locale: String, where: NoteWhere, sort: [NoteSort!], first: Int, after: String, offset: Int): NoteConnection
   "The site's 'panel'."
   panel(site: String, key: String!, locale: String): Panel
   "A listing of 'product' entries, filtered, sorted and paged."
-  products(site: String, locale: String, where: ProductWhere, sort: [ProductSort!], first: Int, after: String): ProductConnection
+  products(site: String, locale: String, where: ProductWhere, sort: [ProductSort!], first: Int, after: String, offset: Int): ProductConnection
   "A listing of 'redirect' entries, filtered, sorted and paged."
-  redirects(site: String, locale: String, where: RedirectEntryWhere, sort: [RedirectEntrySort!], first: Int, after: String): RedirectEntryConnection
+  redirects(site: String, locale: String, where: RedirectEntryWhere, sort: [RedirectEntrySort!], first: Int, after: String, offset: Int): RedirectEntryConnection
   "The site's 'settings'."
   settings(site: String, locale: String): Settings
   "A listing of 'starter' entries, filtered, sorted and paged."
-  starters(site: String, locale: String, where: StarterWhere, sort: [StarterSort!], first: Int, after: String): StarterConnection
+  starters(site: String, locale: String, where: StarterWhere, sort: [StarterSort!], first: Int, after: String, offset: Int): StarterConnection
   "A listing of 'story' entries, filtered, sorted and paged."
-  stories(site: String, locale: String, where: StoryWhere, sort: [StorySort!], first: Int, after: String): StoryConnection
+  stories(site: String, locale: String, where: StoryWhere, sort: [StorySort!], first: Int, after: String, offset: Int): StoryConnection
   "A listing of 'tag' entries, filtered, sorted and paged."
-  tags(site: String, locale: String, where: TagWhere, sort: [TagSort!], first: Int, after: String): TagConnection
+  tags(site: String, locale: String, where: TagWhere, sort: [TagSort!], first: Int, after: String, offset: Int): TagConnection
 }

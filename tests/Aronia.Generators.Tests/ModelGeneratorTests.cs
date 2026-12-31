@@ -573,6 +573,75 @@ public sealed class ModelGeneratorTests
     }
 
     [Fact]
+    public void Searchable_references_are_accepted_with_their_weight()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            [Entry("author")] public sealed partial record Author : IEntry
+            {
+                [Title] public required string Name { get; init; }
+            }
+            [Entry("tag")] public sealed partial record Tag : IEntry
+            {
+                [Title] public required string Label { get; init; }
+            }
+            [Entry("page")] public sealed partial record Page : IEntry
+            {
+                [Title] public required string Heading { get; init; }
+                [Searchable(SearchWeight.C)] public Ref<Author>? Author { get; init; }
+                [Searchable(SearchWeight.D)] public Refs<Tag> Tags { get; init; } = [];
+                public Components<Section> Sections { get; init; } = [];
+                public Meta? Meta { get; init; }
+            }
+            [Component("section")] public sealed partial record Section : IComponent
+            {
+                [Searchable(SearchWeight.B)] public Ref<Author>? Writer { get; init; }
+            }
+            public sealed record Meta
+            {
+                [Searchable] public Ref<Author>? Editor { get; init; }
+            }
+            """);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Id == "ARN0007");
+        Assert.Empty(run.CompileErrors);
+        var manifest = Manifest(run);
+        Assert.Equal("C", manifest.FindType("page")!.FindField("author")!.Manifest.Searchable);
+        Assert.Equal("D", manifest.FindType("page")!.FindField("tags")!.Manifest.Searchable);
+        Assert.Equal("B", manifest.FindType("section")!.FindField("writer")!.Manifest.Searchable);
+        Assert.Equal("B", manifest.Objects.Single(o => o.Name == "Meta").FindField("editor")!.Manifest.Searchable);
+    }
+
+    [Theory]
+    [InlineData("public Asset<Photo>? Target { get; init; }")]
+    [InlineData("public Ref<IAsset>? Target { get; init; }")]
+    [InlineData("public Ref<Photo>? Target { get; init; }")]
+    [InlineData("public Ref<IImage>? Target { get; init; }")]
+    [InlineData("public Refs<Photo> Target { get; init; } = [];")]
+    [InlineData("public Refs<IImage> Target { get; init; } = [];")]
+    [InlineData("public Refs<IAsset> Target { get; init; } = [];")]
+    public void An_asset_title_cannot_be_searched_as_a_reference(string field)
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), $$"""
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Asset("photo")] public sealed partial record Photo : IImage
+            {
+                [Invariant] public AssetBlob? Blob { get; init; }
+            }
+            [Entry("page")] public sealed partial record Page : IEntry
+            {
+                [Searchable] {{field}}
+            }
+            """);
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0007");
+        Assert.Contains("an asset's title is often its file name", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Warns_when_types_have_no_content_model()
     {
         var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
