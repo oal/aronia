@@ -1699,7 +1699,7 @@ describe("the @ menu", () => {
     expect(last.content.child(0).marks).toEqual([]);
   });
 
-  it("in a changeset, marks an entry that is only in the shared draft and adds it before inserting, mapping the range meanwhile", async () => {
+  it("in a request, marks an entry that is only in the draft and adds it before inserting, mapping the range meanwhile", async () => {
     const CS = "0195f3b0-1a2b-7c3d-8e4f-00000000c001";
     const add = deferred<Answer>();
     const fake = host({
@@ -1714,8 +1714,8 @@ describe("the @ menu", () => {
     type(editor, "@fresh");
     const listbox = await screen.findByRole("listbox", { name: "Link to an entry in Text" });
     const option = within(listbox).getByRole("option");
-    expect(option.querySelector('[data-testid="shared-only"]')!.textContent).toBe("Shared draft only");
-    expect(option.textContent).toContain("Choosing it adds it to the changeset");
+    expect(option.querySelector('[data-testid="shared-only"]')!.textContent).toBe("Only in the draft");
+    expect(option.textContent).toContain("Choosing it adds it to the request");
     fireEvent.click(option);
     await waitFor(() => expect(fake.calls.some((c) => c.method === "POST" && pathOf(c) === `${BASE}/changesets/${CS}/entries`)).toBe(true));
     const posted = fake.calls.find((c) => c.method === "POST" && pathOf(c) === `${BASE}/changesets/${CS}/entries`)!;

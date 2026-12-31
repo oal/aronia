@@ -6,9 +6,10 @@ import type { JsonValue } from "@aronia-cms/client";
 import { canonical, type JsonObject } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
 import type { Answer, Call, Handler, Json } from "../testing/fakeHost.js";
-import { accessOf } from "../testing/fakeHost.js";
+import { accessOf, hasWords } from "../testing/fakeHost.js";
 import {
   ago,
+  approvers,
   assetHost,
   assetIds,
   assetRows,
@@ -215,6 +216,7 @@ function changesetPages(shared: { find: (entry: string) => ListedRow | undefined
       approvalPath: `/admin/changesets/${id}`,
       history,
       authors: [{ ...author, agent: false, firstAt: ago(0) }],
+      ...(state === "open" || state === "in_review" ? { approvers } : {}),
     };
   };
 
@@ -1061,7 +1063,7 @@ export function libraryWorld(): Handler {
       const prefix = mediaType !== null && mediaType.endsWith("/*") ? mediaType.slice(0, -1) : mediaType;
       const items = [...directory.values()]
         .filter((row) => (row.type === "image" || row.type === "document") && (types.length === 0 || types.includes(row.type)))
-        .filter((row) => q.length === 0 || (row.title ?? "").toLowerCase().includes(q))
+        .filter((row) => hasWords(row.title, q))
         .filter((row) => {
           if (status === null) return true;
           if (status === "draft") return row.status === "unpublished";
@@ -1097,7 +1099,7 @@ export function libraryWorld(): Handler {
         .map((cid) => directory.get(cid))
         .filter((row): row is ListedRow => row !== undefined && !(row.type === "image" || row.type === "document"))
         .filter((row) => types.length === 0 || types.includes(row.type))
-        .filter((row) => q.length === 0 || (row.title ?? "").toLowerCase().includes(q))
+        .filter((row) => hasWords(row.title, q))
         .map((row) => ({
           id: row.id,
           type: row.type,

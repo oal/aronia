@@ -256,7 +256,7 @@ describe("a page by its address (/admin/preview)", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
-  it("leaves the changeset the tab works in for an address in the shared drafts", async () => {
+  it("leaves the changeset the tab works in for an address in the drafts", async () => {
     writeWorkingIn(CS);
     const router = open(host(), "/admin/preview?site=main&layer=shared&path=%2Fnews%2Fhello&locale=en");
     await waitFor(() => expect(location(router).pathname).toBe(`/entries/${ID}`));

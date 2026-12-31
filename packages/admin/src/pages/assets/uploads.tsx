@@ -10,9 +10,8 @@
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
-import { describeProblem } from "../../api.js";
 import { useApp, useSite } from "../../app.js";
-import { createAssetEntry } from "../../components/assets.js";
+import { createAssetEntry, describeUpload } from "../../components/assets.js";
 import { useLayerFor } from "../../components/WorkingIn.js";
 import { Icon } from "../../components/icons.js";
 import { Button, SelectField } from "../../components/ui.js";
@@ -103,7 +102,7 @@ export function useUploadQueue({
 
   const refuse = useCallback(
     (key: string, name: string, error: unknown) => {
-      const view = describeProblem(error, i18n);
+      const view = describeUpload(error, latest.current.model, latest.current.candidates, i18n);
       update(key, { state: "refused", problem: { message: view.message, hint: view.hint } });
       if (live.current) setAnnouncement(t("assets.upload.refusedAnnounce", { name, reason: view.message }));
     },
@@ -133,11 +132,14 @@ export function useUploadQueue({
           return;
         }
         update(key, { state: "creating", loaded: file.size });
-        const entry = await createAssetEntry(api, scope.model, blob, { target, changeset: await layerFor(scope.changeset, null) });
+        const changeset = await layerFor(scope.changeset, null);
+        // The queue went away while the layer was looked up: nothing is made for a page or a picker that closed.
+        if (!live.current) return;
+        const entry = await createAssetEntry(api, scope.model, blob, { target, changeset });
         const made = { id: entry.entry.id, type: target.type, title: entry.entry.sys.title ?? null };
         update(key, { state: "done", entry: made });
         if (live.current) setAnnouncement(t("assets.upload.done", { name: file.name }));
-        scope.onCreated?.(made);
+        latest.current.onCreated?.(made);
       } catch (error) {
         refuse(key, file.name, error);
       }

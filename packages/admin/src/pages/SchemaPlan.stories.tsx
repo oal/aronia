@@ -1,12 +1,15 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { planHash, schemaHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
+import { Frame } from "../components/Shell.js";
 import { SchemaPlan } from "./SchemaPlan.js";
 
 function Page() {
   return (
     <StoryRouter path={`/schema/plans/${planHash}`}>
-      <SchemaPlan hash={planHash} />
+      <Frame>
+        <SchemaPlan hash={planHash} />
+      </Frame>
     </StoryRouter>
   );
 }
@@ -16,9 +19,9 @@ function Page() {
  * safe for readers, destructive, and how many entries it touches; Approve with a step-up.
  */
 const meta = {
-  title: "Changesets/Schema plan",
+  title: "System/Schema plan",
   component: Page,
-  parameters: { fakeHost: schemaHost() },
+  parameters: { layout: "fullscreen", fakeHost: schemaHost() },
 } satisfies Meta<typeof Page>;
 
 export default meta;

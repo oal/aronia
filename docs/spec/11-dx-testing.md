@@ -42,7 +42,7 @@ Example/
   that turns non-identifier characters into `_`), and `--frontend none` leaves out `web/` and everything in
   `aronia.json` and the AppHost that names it (`codegen`, `dev.web`; the AppHost runs no `codegen --watch`).
 - **The blog (`--starter blog`), as built:** the same project with another model, seed, site and tests: posts with a photo, a
-  category, tags and an author, the front page, category and tag pages with cursor paging, a tag cloud with counts, search, an RSS feed
+  category, tags and an author, the front page, category and tag pages with numbered pages, a tag cloud with counts, search, an RSS feed
   and structured data. The menu is the site's tree. One stylesheet of some eighty lines and one font file are all its design.
   - `--frontend` works as for the minimal starter: the same blog, from one stylesheet, with TanStack Start, Astro or Razor; with `none`
     the model, the seed and a test of the model. The three are small projects to compare, and each does it its framework's own way.
@@ -376,7 +376,8 @@ One command that says what's wrong and what to run:
 Each finding has a severity and a `fix` command.
 
 `aronia doctor [--env <name>]` checks aronia.json, the manifest and whether `aronia.gen.ts` is generated
-from it, and for each environment (or the one named): reachability (the Query API serves public reads without a token),
+from it (an output at `codegen.output`, or one already at the default `src/aronia.gen.ts`; without either the `codegen`
+finding is `ok` and says the project has no codegen), and for each environment (or the one named): reachability (the Query API serves public reads without a token),
 sign-in, the server's version against the CLI's, the schema (pending steps, retired fields, and whether a loopback host
 runs the manifest here), each event consumer's lag (a warning at 1,000 events or an event older than five minutes),
 whether the host runs the worker role, the skill (current, stale or edited), and where each site is previewed (`info`

@@ -83,8 +83,8 @@ of a newer version may send ([11](11-dx-testing.md#environment-sync)); field val
 `where` are checked against the content model and the job's schema instead. Responses carry the result's `ETag` and, for a create (not its dry run), a
 `Location`, through two small result interfaces (`IVersionedResult`, `ICreatedResult`).
 
-**As built, the metadata of each operation** is declared next to it and published by `GET /operations`, the
-OpenAPI document and the MCP tools' annotations (M5-B and M7):
+**The metadata of each operation** is declared next to it and published by `GET /operations`, the
+OpenAPI document and the MCP tools' annotations:
 
 ```csharp
 [Operation("entries.update", Effect = Effect.Write, Scope = Scopes.ContentWrite, Summary = "…",
@@ -130,7 +130,7 @@ The catalog today:
 |---|---|---|
 | `entries.create` | Write | `POST /entries` (201, `Location`; a tree page takes `after` or `before`, a sibling, for its place, else it goes last; in the shared draft too, as its draft sort key, [03](03-content-model.md#entries); `publishedAt`, an imported entry's [original publish time](03-content-model.md#original-publish-time), which its first publish records, not later than now and needing `content.backdate`; issue 242: fields left out of `fields` take the type's starting content, written as this call's own input, [03](03-content-model.md#starting-content)) |
 | `entries.get` | Read | `GET /entries/{entry}` (`sys.conflicts`, the conflict markers on the drafts the read shows, `{ field, base, published, theirs, mine, at, locale }` as write results' `draft.conflicts`, with references in `theirs` and `mine` expanded to stubs as the fields are; empty when none) |
-| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries; `select` adds each summary's `fields`, [below](#finding-entries)). `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter; `publishUntilFailed` ([below](#finding-entries)) |
+| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (words, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries; `select` adds each summary's `fields`; also `parent`, `sort`, `status`, `editedBy`, `mediaType`, `publishUntilFailed`, [below](#finding-entries)) |
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
@@ -209,26 +209,27 @@ M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the
 | `system.reset` | Destructive | `POST /system/reset` (deletes all content and what names it: the sync state, so the next pull starts from the beginning, and webhook deliveries not yet sent; keeps the schema, sites, users, tokens, webhooks and files; the new event log starts with `content.reset`; allowed in `development` and `test`, refused in `staging` and `production` (`environmentPolicy`); the dry run, and a real call that stops for its confirm token, count without deleting or locking; the real call takes every sync source's lock before its table locks, so a pull in flight commits first and is cleared; in `test` every client confirms it with the dry run's token (in `development`, agents), and a database another environment stamped is refused; needs `settings.manage` and `content.delete` besides the `admin` scope, so a user's own admin-scoped token isn't enough) |
 
 Outside the catalog: `GET /meta`, `GET /operations`, `GET /operations/{name}`, `GET /openapi.json`, and
-`POST /auth/local` (the local developer identity, below). `GET /operations` shows each operation's `noAgents` flag and
-describes its MCP tool (`mcpTool: { name, title, description, annotations, assistant }`, from `[McpTool]`; the annotations
-are `McpToolRules`'s, the same both MCP servers use): the core's curated tools and modules' own; an operation with
-`noAgents: true` is not offered as a tool by either MCP server or the assistant. With `AddIdentity()`/`AddMcp()` the host also
-serves the OAuth endpoints (`/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, the sign-in and consent pages, and
-the CLI's client metadata document `/oauth/clients/aronia-cli`; since M8-B1 also `POST /oauth/register` for dynamic
-client registration, `POST /oauth/device_authorization` and the device page `/oauth/device` for the device flow, and
-the client credentials grant at `/oauth/token`) and their metadata, the pages built-in users reach by
-email (`/auth/invitation`, `/auth/recovery`, `/auth/recover`, `/auth/done`; M8-A; `/auth/recover` only queues the
-request, which the `users.recovery` job mails), the host's own pages' session ([ADR 0025](../adr/0025-the-admin-calls-the-authoring-api-with-session-bound-tokens.md):
+`POST /auth/local` (the local developer identity, below). `GET /operations` shows each operation's `noAgents` and
+`file` flags (its answer is a file, as `uploads.file`; Content-Type can't tell, since an uploaded JSON file is also
+`application/json`) and describes its MCP tool (`mcpTool: { name, title, description, annotations, assistant }`, from
+`[McpTool]`; the annotations are `McpToolRules`'s, the same both MCP servers use): the core's curated tools and modules'
+own; an operation with `noAgents: true` is not offered as a tool by either MCP server or the assistant. With
+`AddIdentity()`/`AddMcp()` the host also serves the OAuth endpoints (`/oauth/authorize`, `/oauth/token`,
+`/oauth/revoke`, the sign-in and consent pages, the CLI's client metadata document `/oauth/clients/aronia-cli`,
+`POST /oauth/register` for dynamic client registration, `POST /oauth/device_authorization` and the device page
+`/oauth/device` for the device flow, and the client credentials grant at `/oauth/token`) and their metadata, the pages
+built-in users reach by email (`/auth/invitation`, `/auth/recovery`, `/auth/recover`, `/auth/done`; `/auth/recover`
+only queues the request, which the `users.recovery` job mails), the host's own pages' session ([ADR 0025](../adr/0025-the-admin-calls-the-authoring-api-with-session-bound-tokens.md):
 `GET /auth/signin?return=` signs a person in to the host itself and returns to the path; `POST /auth/session/token`
 gives a page on the host, same origin with the session cookie, a bearer token for the Authoring API bound to the
 session, at most 15 minutes, with the user and the session's step-up; `GET /auth/step-up?return=` and its posts
 `/auth/step-up/passkey/options`, `/auth/step-up/passkey`, `/auth/step-up/local` and `GET /auth/step-up/provider/{name}`
-record a step-up on the session; the token answer carries the session's `csrf`, which `POST /auth/signout` needs
-to end the session and revoke its tokens), the review and approval UI at `/admin` with `AddAdmin()` (a static
-bundle on this API, [09 Security](09-security.md#approvals)),
-and `/mcp` ([08 Agents](08-agents.md#mcp-server), [09 Security](09-security.md#identity)); they are outside the
-catalog and the OpenAPI document. The Authoring API also accepts OAuth access tokens (`aro_`) issued for it
-(resource `{host}/api/authoring/v1`; the CLI's own client gets tokens for this resource only).
+record a step-up on the session; the token answer carries the session's `csrf`, which `POST /auth/signout` needs to
+end the session and revoke its tokens), the review and approval UI at `/admin` with `AddAdmin()` (a static bundle on
+this API, [09 Security](09-security.md#approvals)), and `/mcp` ([08 Agents](08-agents.md#mcp-server),
+[09 Security](09-security.md#identity)); they are outside the catalog and the OpenAPI document. The Authoring API also
+accepts OAuth access tokens (`aro_`) issued for it (resource `{host}/api/authoring/v1`; the CLI's own client gets
+tokens for this resource only).
 
 A changeset read (`changesets.get`, and the result of every changeset write; list items too) has its `state`, `version`,
 `contentHash`, `publishAt` (only while scheduled or failed; null otherwise), `wantedPublishAt` (only while open, in review
@@ -276,7 +277,7 @@ operation runs again in a new transaction, up to four attempts, with a short ran
 
 **The catalog stays a dispatcher, not a framework.** An operation is a record plus a handler class, plus metadata.
 The generated endpoints are ordinary ASP.NET Core minimal APIs. Any one of them can be replaced with a hand-written
-endpoint that calls the executor, for example for streaming uploads or a custom response shape. As built, an operation
+endpoint that calls the executor, for example for streaming uploads or a custom response shape. An operation
 whose input implements `IUploadInput` (`uploads.create`) keeps its generated endpoint, which, for a multipart body,
 streams the `file` part through the domain core's upload pipeline into a staging file and hands the staged upload to
 the executor with the bound input; permissions, dry runs, idempotency and events apply as for any operation. There is no RPC
@@ -289,9 +290,7 @@ Published-only tokens are built, and version overlays and `changesets.compare`.
 
 - **`preview.createToken`'s other forms** (M24-A and M24-B). `published: true` makes a token that reads what is published now, as
   a preview (`private, no-store`, stega marks, a reader admitted to every visibility, the overlay's features): it reads the published
-  source with a preview's behaviour, not a stack with no layers, and is the before side of an open changeset. *As built*:
-  the token keeps `published` in its details; `ReadScopes.AccessOf` makes it the published source with `Preview` set on the access
-  and so on the scope (`ReadScope.Preview` is the scope's own flag, no longer `Source is StackSource`); `published` beside
+  source with a preview's behaviour, not a stack with no layers, and is the before side of an open changeset. `published` beside
   `changesets` or `shared: true` is `usage`/`badInput`; like any preview it has no feed. `versions: { changeset, side }` (M24-B1;
   `side` is `before` or `after`) makes a token that reads a
   [version overlay](03-content-model.md#preview) of a published changeset: everything as published now, except the changeset's
@@ -1169,7 +1168,7 @@ Each entry gets its own version and `entry.published` event. The command line ha
 ### Finding entries
 
 `entries.find` (`GET /entries`) is the Authoring API's listing: entries as a layer has them (the shared drafts, or a
-changeset's with `changeset`), drafts included, a page at a time. *As built*:
+changeset's with `changeset`), drafts included, a page at a time:
 
 - **Statuses.** An entry's status in a locale is the one `entries.get` reports there: `unpublished` (not live: never
   published, or unpublished), `published` (live, with no draft changes in the layer) or `changed` (live, with draft
@@ -1177,7 +1176,7 @@ changeset's with `changeset`), drafts included, a page at a time. *As built*:
   changes are a draft of the invariant part or of that variant with changed fields. Each row carries `status` (its
   summary locale's) and `statuses` (`[{ locale, status }]`: each variant the entry has, published or drafted, or one
   with a null locale for a type without variants).
-- **Filters.** `type`, `site`, `q` (title text in the source document the entry's title comes from: the layer's draft document when it exists, else the published one, and the shared draft for a shared-draft entry in a changeset; a document whose title is null or empty matches nothing, and does not fall back to an older published title);
+- **Filters.** `type`, `site`, `parent` (the pages right under one, as `sites.tree` lists them in the layer; not with `deleted`), `within` (up to 50 pages of one site and everything under them; not with `parent` or `deleted`), `q` (up to 500 characters: every word somewhere in one title, in any order, or what `entries.search` finds by the same words in the layer, in any locale and without its cut at 1 000 matches; deleted entries by title alone. A title is read from the document the entry's title comes from: the layer's draft document when it exists, else the published one, and the shared draft for a shared-draft entry in a changeset; a document whose title is null or empty matches nothing, and does not fall back to an older published title);
   `locale` (entries with a variant in it, or of a type without variants whose site has it; it is also the summary's
   locale, and a locale no site has is `badInput`; it means that with every status, `scheduled` included);
   `status`: `draft` (some locale, or `locale`, is `unpublished`), `published`, `changed` (likewise), `scheduled` (a
@@ -1192,15 +1191,14 @@ changeset's with `changeset`), drafts included, a page at a time. *As built*:
   none in the view in the first it was last published in; the summary's `locale` says which), from the layer's draft
   document or the published one; a draft document that exists is the source even when its title is null, empty or only
   ignorable characters (it then has no title key). With a locale chosen a type with variants sorts by that language's
-  rules; a type without variants keeps its entry's default-locale rules (as its stored row does); without one, by the
+  rules; a type without variants keeps its entry's default-locale rules; without one, by the
   language its title is shown in. Keys compare as bytes on both storages (docs/plans/sorting.md), so nb, nn, da, sv,
   fi, de and en have their letters' order and numbers sort by value. Entries without a title there (missing, null or
   empty) come last in either direction, by id in the same direction: a draft without its title field (an
-  asset without one goes by its file's name, M14-B2; a cleared title is untitled). The entry id, in the same direction, breaks ties. The cursor
+  asset without one goes by its file's name; a cleared title is untitled). The entry id, in the same direction, breaks ties. The cursor
   (`next`) belongs to its sort and carries the key as well as the id: one passed with another sort, with an older
   key version (the tag is `title{SortKeys.Version}`, so a cursor from before #497 or another version is `badInput`),
-  or with a key that isn't one (`SortKeys.IsKey`) is `badInput`. Cursors from before M11-A still read as
-  `-createdAt`'s.
+  or with a key that isn't one (`SortKeys.IsKey`) is `badInput`.
 - **Rows** add `lastEdit: { at, by }` (the newest of the entry's drafts in the layer and its parts' published
   versions, its creation when it has neither), `scheduledAt` (when the earliest scheduled changeset that changes it
   publishes) and `deleted` (true for a deleted entry). an asset's row carries `asset` (its blob field's file as
@@ -1221,8 +1219,7 @@ changeset's with `changeset`), drafts included, a page at a time. *As built*:
   changed them, else those last published;
   `mediaType` reads the shared draft's file, and
   `q` searches the shared draft document's title for such an entry when no changeset draft document exists. A title
-  sort reads those titles first in one statement and makes their keys in C# before the page's statement, so such an
-  entry sorts by the key of the title its row shows. Once the changeset holds a draft of the entry
+  sort goes by the title such an entry's row shows. Once the changeset holds a draft of the entry
   (`changesets.addEntry`, or a write there), the row is the changeset's own and `layer` is absent. `entries.search`,
   `sites.tree` and where used summarise such entries the same way (below). The admin marks them "Shared draft only"
   with **Add to changeset** ([13](13-admin.md#changesets)). Locale and status filters still read the changeset's view
@@ -1254,11 +1251,11 @@ changeset's with `changeset`), drafts included, a page at a time. *As built*:
   part an entry has, in two views: as the shared drafts have it, and as published (its status there, its title in the
   part's locale and in the locale the entry is summarised in, the entry's last edit). For one type, with or without `status`
   (`draft`, `published`, `changed`) and `locale`, a page is an index range read in the sort's order until the page is
-  full, so its cost is the page plus the rows it steps over, not the type's entries (about 1 ms a statement and 3 ms an operation at 100 000 entries, flat from 10 000). In a changeset's view
+  full, so its cost is the page plus the rows it steps over, not the type's entries. In a changeset's view
   (`changeset`) the entries the changeset doesn't touch are read from the published view the same way, and the
   changeset's own entries (its drafts, structural changes and draft documents, and the entries made in it) are walked
   with their sort keys computed as the changeset has them, so the cost is bounded by the page plus the changeset's
-  entries (about 2–3 ms a statement with 100 entries in it, 5–11 ms with 1 000). What the keys don't hold is checked on
+  entries. What the keys don't hold is checked on
   the rows walked: `site`, `q`, `editedBy`, `mediaType`, and `locale` for a type without variants (its site's
   locales); a filter that matches few of a type's entries steps over the rest. `scheduled` starts from the scheduled
   changesets' entries, so it costs those. Newest or oldest first walks the entries' creation index (`entries_created`)

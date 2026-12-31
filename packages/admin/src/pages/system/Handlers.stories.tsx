@@ -45,7 +45,7 @@ export const ReplayAll: Story = {
   play: async () => {
     const page = within(document.body);
     await userEvent.click((await page.findAllByTestId("handler-replay-all"))[0]!);
-    await expect(await page.findByTestId("handlers-done")).toBeTruthy();
+    await expect(await page.findByTestId("document-said")).toBeTruthy();
   },
 };
 
@@ -54,7 +54,7 @@ const parked = (parkedFailures as { items: HandlerFailure[] }).items;
 /** One handler's card. */
 export const Card: StoryObj<typeof HandlerCard> = {
   render: () => (
-    <div className="card handler-card">
+    <div>
       <HandlerCard handler={handlers.mirror as unknown as Handler} parked={parked.filter((f) => f.handler === "search.mirror")} busy={null} onReplay={() => undefined} onSkip={() => undefined} onForget={() => undefined} />
     </div>
   ),

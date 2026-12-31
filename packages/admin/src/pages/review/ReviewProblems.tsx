@@ -36,6 +36,7 @@ export function conflictSearch(changeset: string, part: HeldEntry["parts"][numbe
 export function ReviewProblems({ changeset, rows, conflicts, result, error, pending }: { changeset: string; rows: readonly ReviewRow[]; conflicts: number; result: Validation | undefined; error: Error | null; pending: boolean }) {
   const { t } = useI18n();
   const nameOf = (id: string) => rows.find((r) => r.id === id)?.name ?? id;
+  const isUnreadable = (id: string) => rows.some((r) => r.id === id && r.unreadable);
   const typeOf = (id: string | null) => rows.find((r) => r.id === id)?.type;
   const inConflict = rows.flatMap((row) => {
     const parts = (row.held?.parts ?? []).filter((p) => p.conflicts.length > 0);
@@ -51,7 +52,7 @@ export function ReviewProblems({ changeset, rows, conflicts, result, error, pend
   const problem = groups.size === 0 && result !== undefined && !result.valid ? (result.problem ?? null) : null;
   const notLive = notLiveIn(result?.warnings);
   const model = useFormModel();
-  const titles = useEntryTitles(notLive.items.flatMap((item) => [item.entry, item.target]), changeset);
+  const titles = useEntryTitles(notLive.items.flatMap((item) => [item.entry, item.target]).filter((id) => !isUnreadable(id)), changeset);
   return (
     <section className="review-problems" id={PROBLEMS_ID} tabIndex={-1} aria-label={t("review.validation")}>
       {conflicts > 0 ? (
@@ -60,9 +61,13 @@ export function ReviewProblems({ changeset, rows, conflicts, result, error, pend
           <ul className="problem-list">
             {inConflict.map(({ row, count, search }) => (
               <li key={row.id}>
-                <Link to="/entries/$id" params={{ id: row.id }} search={search} className="text-link" data-testid="problem-conflict">
-                  {row.name}
-                </Link>
+                {row.unreadable ? (
+                  row.name
+                ) : (
+                  <Link to="/entries/$id" params={{ id: row.id }} search={search} className="text-link" data-testid="problem-conflict">
+                    {row.name}
+                  </Link>
+                )}
                 {count > 1 ? ` (${count})` : null}
               </li>
             ))}
@@ -85,7 +90,9 @@ export function ReviewProblems({ changeset, rows, conflicts, result, error, pend
           <ul className="problem-list validation-problems" data-testid="validation-problems">
             {[...groups].map(([entry, items]) => (
               <li key={entry ?? "other"} data-entry={entry ?? undefined}>
-                {entry ? (
+                {entry && isUnreadable(entry) ? (
+                  nameOf(entry)
+                ) : entry ? (
                   <Link to="/entries/$id" params={{ id: entry }} search={{ changeset }} className="text-link">
                     {nameOf(entry)}
                   </Link>
@@ -109,7 +116,7 @@ export function ReviewProblems({ changeset, rows, conflicts, result, error, pend
           <ProblemText problem={problem} changeset={changeset} model={model} type={undefined} />
         </Notice>
       ) : null}
-      <NotLiveNotice items={notLive.items} more={notLive.more} named={(entry) => ({ title: titles.get(entry)?.title ?? t("entry.untitled"), type: titles.get(entry)?.type ?? null })} model={model} changeset={changeset}>
+      <NotLiveNotice items={notLive.items} more={notLive.more} named={(entry) => (isUnreadable(entry) ? { title: nameOf(entry), type: typeOf(entry) ?? null } : { title: titles.get(entry)?.title ?? t("entry.untitled"), type: titles.get(entry)?.type ?? null })} model={model} changeset={changeset}>
         <p className="notice-hint">{t("notLive.addToChangeset")}</p>
       </NotLiveNotice>
     </section>

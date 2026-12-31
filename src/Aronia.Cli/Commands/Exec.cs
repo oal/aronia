@@ -63,6 +63,9 @@ internal sealed record ExecOptions(bool DryRun = false, string? Confirm = null, 
 
     /// <summary>Cancelling ends the wait for the answer to the confirmation (<c>aronia dev</c>'s seed).</summary>
     public bool InterruptiblePrompt { get; init; }
+
+    /// <summary>Takes an operation's file response instead of JSON, for commands that save or stream bytes.</summary>
+    public Func<HttpResponseMessage, CancellationToken, Task<JsonNode?>>? File { get; init; }
 }
 
 /// <summary>
@@ -139,6 +142,7 @@ internal static class Exec
         {
             IdempotencyKey = options.IdempotencyKey,
             Wait = options.Wait,
+            File = options.File,
             Progress = output.IsJson ? null : run => output.Note($"run {(string?)run["id"]}: {(string?)run["state"]} {(int?)run["progress"]?["done"] ?? 0}/{(int?)run["progress"]?["total"] ?? 0}"),
         };
 

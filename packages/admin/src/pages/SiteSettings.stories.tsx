@@ -1,25 +1,28 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { settingsHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
-import { SettingsLayout } from "./Settings.js";
+import { Frame } from "../components/Shell.js";
 import { SiteSettings } from "./SiteSettings.js";
+import { SystemSection } from "./system/System.js";
 
 function Sites() {
   return (
-    <StoryRouter path="/settings/sites" outlet={<SiteSettings />}>
-      <SettingsLayout />
+    <StoryRouter path="/system/sites" outlet={<SiteSettings />}>
+      <Frame>
+        <SystemSection />
+      </Frame>
     </StoryRouter>
   );
 }
 
 /**
- * Settings → Sites: each served site's locales, how its addresses carry the locale, and where it is public in this
+ * System › Sites: each served site's locales, how its addresses carry the locale, and where it is public in this
  * environment (origin, aliases, whether search engines may index it), read only: the host's configuration decides them.
  */
 const meta = {
-  title: "Settings/Sites",
+  title: "System/Sites",
   component: Sites,
-  parameters: { fakeHost: settingsHost({ twoSites: true }) },
+  parameters: { layout: "fullscreen", fakeHost: settingsHost({ twoSites: true }) },
 } satisfies Meta<typeof Sites>;
 
 export default meta;

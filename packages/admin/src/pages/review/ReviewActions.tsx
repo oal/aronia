@@ -7,6 +7,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { describeProblem, type ProblemView } from "../../api.js";
 import { mayRun, useAccess, useApp, useHasPreview, useWorkingIn, type ChangesetRecord } from "../../app.js";
+import { approversText } from "../../components/Approvers.js";
 import { BarMenu, type BarMenuItem, type BarMenuPage } from "../../components/BarMenu.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
@@ -153,6 +154,9 @@ export function ReviewActions({ view, lead, offers, canApprove, canReject, decis
   const second = beside === null ? null : steps[beside];
   const at = view.state === "scheduled" ? view.publishAt : null;
   const when = at ? t("changesets.publishesAt", { when: formatInZone(at, browserZone(), i18n.lang) }) : null;
+  // Who it waits for is said where Approve would be; the panel has the whole of it.
+  const approvers = lead.says === "review.bar.waiting" ? (view.review.approvers ?? null) : null;
+  const waitsFor = approvers === null || approvers.you ? null : approvers.count === 0 ? t("approvers.waitsForNobody") : approversText(approvers, i18n);
   return (
     <>
       <BarMenu testId="review-more" items={all} pages={pages} onAction={(id) => all.find((item) => item.id === id)?.act()} />
@@ -166,7 +170,7 @@ export function ReviewActions({ view, lead, offers, canApprove, canReject, decis
               </span>
             </>
           ) : (
-            t(lead.says)
+            (waitsFor ?? t(lead.says))
           )}
         </span>
       ) : null}

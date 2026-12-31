@@ -4,28 +4,31 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { ToggleButton, ToggleButtonGroup } from "react-aria-components";
 import { useApp } from "../../app.js";
 import { Bars } from "../../components/Charts.js";
+import { EmptyDocument, Read } from "../../components/DocumentPage.js";
 import { Icon } from "../../components/icons.js";
+import { PanelChoice } from "../../components/ListPanel.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
-import { Badge, Button, EmptyState, Panel } from "../../components/ui.js";
+import { Badge, Button, Panel } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
-import { DEFAULT_DAYS, SEARCH_FILTERS, type MissingSearch, type PeriodSearch, type SearchesSearch, type SearchFilter, type SearchRow } from "../../model/statistics.js";
+import { DEFAULT_DAYS, readMissingSearch, readPeriod, readSearchesSearch, SEARCH_FILTERS, type Days, type MissingSearch, type PeriodSearch, type SearchesSearch, type SearchFilter, type SearchRow } from "../../model/statistics.js";
+import { useListCount } from "../content/EntryList.js";
 import { useStatisticsActions } from "./actions.js";
 import { useOtherLanguage } from "./Finding.js";
-import { Change, Filters, keptFor, More, PartOff, useSince, useStatisticsSite } from "./parts.js";
+import { Change, keptFor, More, PartOff, useSince, useStatisticsSite } from "./parts.js";
+import { StatisticsPage } from "./StatisticsPage.js";
 
 export function StatisticsSearchesPage({ search }: { search: SearchesSearch }) {
   const { t } = useI18n();
+  const counted = useListCount();
   const { api } = useApp();
   const navigate = useNavigate();
   const { site, collecting } = useStatisticsSite();
   const languageOf = useOtherLanguage(site);
   const days = search.days ?? DEFAULT_DAYS;
   const filter = search.filter ?? null;
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const query = useInfiniteQuery({
     queryKey: ["statistics", site, "searches", days, filter],
     enabled: site !== null,
@@ -37,9 +40,47 @@ export function StatisticsSearchesPage({ search }: { search: SearchesSearch }) {
   });
   const first = query.data?.pages[0];
   const items = query.data?.pages.flatMap((p) => p.items) ?? [];
-  const choose = (next: SearchFilter | "all") => void navigate({ to: "/statistics/searches", search: { ...(search.days ? { days: search.days } : {}), ...(next === "all" ? {} : { filter: next }) }, replace: true });
+  const go = (next: SearchesSearch) => void navigate({ to: "/statistics/searches", search: next, replace: true });
+  const choose = (next: SearchFilter | "all") => go({ ...(search.days ? { days: search.days } : {}), ...(next === "all" ? {} : { filter: next }) });
   // Made, but too seldom for their words to be shown, or past a day's limit.
   const unlisted = !filter && first !== undefined && first.hidden.searches + first.other.searches > 0;
+  return (
+    <StatisticsPage
+      title={t("stats.tab.searches")}
+      filters={{
+        days,
+        onDays: (next) => go(readSearchesSearch({ ...search, days: next })),
+        active: filter ? 1 : 0,
+        onClear: () => go({}),
+        count: query.isSuccess && !query.isPlaceholderData ? counted(items.length, query.hasNextPage) : null,
+        children: <PanelChoice label={t("stats.pages.show")} value={filter ?? "all"} onChange={choose} options={(["all", ...SEARCH_FILTERS] as const).map((id) => ({ id, label: t(`stats.searches.${id}`) }))} />,
+      }}
+    >
+      <PartOff collecting={collecting} part="search" />
+      <Read query={query}>
+        {() => (
+          <div aria-busy={query.isPlaceholderData}>
+            {items.length === 0 ? (
+              <EmptyDocument icon="search" title={t(filter ? "stats.searches.empty" : unlisted ? "stats.searches.unlisted" : "stats.none.title")}>
+                {filter || unlisted ? null : t("stats.none.text")}
+              </EmptyDocument>
+            ) : (
+              // Afresh for another period: the rows that were open close.
+              <SearchTable key={days} items={items} days={search.days} term={search.term} languageOf={languageOf} />
+            )}
+            <More query={query} />
+            {first && !filter && first.hidden.searches > 0 ? <p className="stats-note stats-after">{t("stats.searches.hidden", { count: first.hidden.searches })}</p> : null}
+            {first && !filter && first.other.searches > 0 ? <p className="stats-note stats-after">{t("stats.searches.other", { count: first.other.searches })}</p> : null}
+          </div>
+        )}
+      </Read>
+    </StatisticsPage>
+  );
+}
+
+function SearchTable({ items, days, term, languageOf }: { items: readonly SearchRow[]; days: Days | undefined; /** The search the address names, open from the start. */ term: string | undefined; languageOf: (locale: string | null) => string | null }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const toggle = (key: string) =>
     setOpen((now) => {
       const next = new Set(now);
@@ -47,53 +88,30 @@ export function StatisticsSearchesPage({ search }: { search: SearchesSearch }) {
       return next;
     });
   return (
-    <>
-      <PartOff collecting={collecting} part="search" />
-      <Filters label={t("stats.pages.show")} value={filter ?? "all"} onChange={choose} options={(["all", ...SEARCH_FILTERS] as const).map((id) => ({ id, label: t(`stats.searches.${id}`) }))} />
-      {query.isPending ? (
-        <Loading label={t("common.loading")} />
-      ) : query.isError ? (
-        <ProblemNotice error={query.error} />
-      ) : (
-        <div aria-busy={query.isPlaceholderData}>
-          {items.length === 0 ? (
-            <div className="card">
-              <EmptyState icon="search" title={t(filter ? "stats.searches.empty" : unlisted ? "stats.searches.unlisted" : "stats.none.title")}>
-                {filter || unlisted ? null : t("stats.none.text")}
-              </EmptyState>
-            </div>
-          ) : (
-            <div className="table-card">
-              <table className="list stats-table stats-searches-table" aria-label={t("stats.searches.table")}>
-                <thead>
-                  <tr>
-                    <th scope="col">{t("stats.searches.search")}</th>
-                    <th scope="col" className="stats-num">
-                      {t("stats.searches.times")}
-                    </th>
-                    <th scope="col" className="stats-num">
-                      {t("stats.searches.results")}
-                    </th>
-                    <th scope="col" className="stats-num">
-                      {t("stats.searches.clicked")}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item) => {
-                    const key = `${item.locale}:${item.term}`;
-                    return <SearchRowView key={key} item={item} days={search.days} language={languageOf(item.locale)} named={item.term === search.term} open={open.has(key) !== (item.term === search.term)} onToggle={() => toggle(key)} />;
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <More query={query} />
-          {first && !filter && first.hidden.searches > 0 ? <p className="stats-note stats-after">{t("stats.searches.hidden", { count: first.hidden.searches })}</p> : null}
-          {first && !filter && first.other.searches > 0 ? <p className="stats-note stats-after">{t("stats.searches.other", { count: first.other.searches })}</p> : null}
-        </div>
-      )}
-    </>
+    <div className="table-card">
+      <table className="list stats-table stats-searches-table" aria-label={t("stats.searches.table")}>
+        <thead>
+          <tr>
+            <th scope="col">{t("stats.searches.search")}</th>
+            <th scope="col" className="stats-num">
+              {t("stats.searches.times")}
+            </th>
+            <th scope="col" className="stats-num">
+              {t("stats.searches.results")}
+            </th>
+            <th scope="col" className="stats-num">
+              {t("stats.searches.clicked")}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item) => {
+            const key = `${item.locale}:${item.term}`;
+            return <SearchRowView key={key} item={item} days={days} language={languageOf(item.locale)} named={item.term === term} open={open.has(key) !== (item.term === term)} onToggle={() => toggle(key)} />;
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -153,6 +171,7 @@ function SearchRowView({ item, days, language, named, open, onToggle }: { item: 
 
 export function StatisticsMissingPage({ search }: { search: MissingSearch }) {
   const { t, number, list } = useI18n();
+  const counted = useListCount();
   const { api } = useApp();
   const navigate = useNavigate();
   const { site, collecting } = useStatisticsSite();
@@ -171,88 +190,92 @@ export function StatisticsMissingPage({ search }: { search: MissingSearch }) {
   const first = query.data?.pages[0];
   const items = query.data?.pages.flatMap((p) => p.items) ?? [];
   const bots = by === "bots";
+  const go = (next: MissingSearch) => void navigate({ to: "/statistics/missing", search: next, replace: true });
   // Nothing in the list, with more to look through or requests for addresses that weren't kept apart, isn't nothing at all.
   const nothing = query.hasNextPage ? "stats.missing.outOfReach" : first && first.other.requests > 0 ? "stats.missing.unlisted" : "stats.missing.noneTitle";
   return (
-    <>
-      <div className="stats-lead">
-        <p className="stats-lede">{t("stats.missing.lede")}</p>
-        <ToggleButtonGroup
-          className="stats-switch"
-          aria-label={t("stats.missing.by")}
-          selectionMode="single"
-          disallowEmptySelection
-          selectedKeys={[by]}
-          onSelectionChange={(keys) => void navigate({ to: "/statistics/missing", search: { ...(search.days ? { days: search.days } : {}), ...(keys.has("bots") ? { by: "bots" as const } : {}) }, replace: true })}
-        >
-          <ToggleButton id="people">{t("stats.missing.people")}</ToggleButton>
-          <ToggleButton id="bots">{t("stats.missing.bots")}</ToggleButton>
-        </ToggleButtonGroup>
-      </div>
+    <StatisticsPage
+      title={t("stats.tab.missing")}
+      lede={t("stats.missing.lede")}
+      filters={{
+        days,
+        onDays: (next) => go(readMissingSearch({ ...search, days: next })),
+        active: bots ? 1 : 0,
+        onClear: () => go({}),
+        count: query.isSuccess ? counted(items.length, query.hasNextPage) : null,
+        children: (
+          <PanelChoice
+            label={t("stats.missing.by")}
+            value={by}
+            onChange={(next) => go(readMissingSearch({ ...search, by: next }))}
+            options={[
+              { id: "people", label: t("stats.missing.people") },
+              { id: "bots", label: t("stats.missing.bots") },
+            ]}
+          />
+        ),
+      }}
+    >
       <PartOff collecting={collecting} part={bots ? "bots" : "people"} />
-      {query.isPending ? (
-        <Loading label={t("common.loading")} />
-      ) : query.isError ? (
-        <ProblemNotice error={query.error} />
-      ) : (
-        <div>
-          {items.length === 0 ? (
-            <div className="card">
-              <EmptyState icon={nothing === "stats.missing.noneTitle" ? "check" : "link"} title={t(nothing)}>
+      <Read query={query}>
+        {() => (
+          <div>
+            {items.length === 0 ? (
+              <EmptyDocument icon={nothing === "stats.missing.noneTitle" ? "check" : "link"} title={t(nothing)}>
                 {nothing === "stats.missing.noneTitle" ? t("stats.missing.none") : null}
-              </EmptyState>
-            </div>
-          ) : (
-            <div className="table-card">
-              <table className="list stats-table stats-missing-table" aria-label={t("stats.missing.table")}>
-                <thead>
-                  <tr>
-                    <th scope="col">{t("stats.missing.address")}</th>
-                    {bots ? <th scope="col">{t("stats.missing.askedBy")}</th> : null}
-                    <th scope="col" className="stats-num">
-                      {t("stats.missing.requests")}
-                    </th>
-                    {actions.createRedirect ? (
-                      <th scope="col">
-                        <span className="visually-hidden">{t("stats.missing.actions")}</span>
+              </EmptyDocument>
+            ) : (
+              <div className="table-card">
+                <table className="list stats-table stats-missing-table" aria-label={t("stats.missing.table")}>
+                  <thead>
+                    <tr>
+                      <th scope="col">{t("stats.missing.address")}</th>
+                      {bots ? <th scope="col">{t("stats.missing.askedBy")}</th> : null}
+                      <th scope="col" className="stats-num">
+                        {t("stats.missing.requests")}
                       </th>
-                    ) : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item) => (
-                    <tr key={`${item.locale ?? ""}:${item.path}`}>
-                      <td>
-                        <code>{item.path}</code>
-                        {languageOf(item.locale) ? <span className="cell-detail">{languageOf(item.locale)}</span> : null}
-                      </td>
-                      {bots ? (
-                        <td className="cell-muted" data-label={t("stats.missing.askedBy")}>
-                          {list(item.bots.map((b) => (b.bot === "other" ? t("stats.sources.unnamed") : b.bot)))}
-                        </td>
-                      ) : null}
-                      <td className="stats-num" data-label={t("stats.missing.requests")}>
-                        {number(item.requests)}
-                      </td>
                       {actions.createRedirect ? (
-                        <td className="cell-actions">
-                          <Button size="sm" onPress={() => actions.createRedirect?.({ path: item.path, locale: item.locale })} aria-label={t("stats.action.about", { action: t("stats.action.redirect"), what: item.path })}>
-                            {t("stats.action.redirect")}
-                          </Button>
-                        </td>
+                        <th scope="col">
+                          <span className="visually-hidden">{t("stats.missing.actions")}</span>
+                        </th>
                       ) : null}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <More query={query} />
-          {first && first.other.requests > 0 ? <p className="stats-note stats-after">{t("stats.missing.other", { count: first.other.requests })}</p> : null}
-        </div>
-      )}
+                  </thead>
+                  <tbody>
+                    {items.map((item) => (
+                      <tr key={`${item.locale ?? ""}:${item.path}`}>
+                        <td>
+                          <code>{item.path}</code>
+                          {languageOf(item.locale) ? <span className="cell-detail">{languageOf(item.locale)}</span> : null}
+                        </td>
+                        {bots ? (
+                          <td className="cell-muted" data-label={t("stats.missing.askedBy")}>
+                            {list(item.bots.map((b) => (b.bot === "other" ? t("stats.sources.unnamed") : b.bot)))}
+                          </td>
+                        ) : null}
+                        <td className="stats-num" data-label={t("stats.missing.requests")}>
+                          {number(item.requests)}
+                        </td>
+                        {actions.createRedirect ? (
+                          <td className="cell-actions">
+                            <Button size="sm" onPress={() => actions.createRedirect?.({ path: item.path, locale: item.locale })} aria-label={t("stats.action.about", { action: t("stats.action.redirect"), what: item.path })}>
+                              {t("stats.action.redirect")}
+                            </Button>
+                          </td>
+                        ) : null}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <More query={query} />
+            {first && first.other.requests > 0 ? <p className="stats-note stats-after">{t("stats.missing.other", { count: first.other.requests })}</p> : null}
+          </div>
+        )}
+      </Read>
       {actions.dialogs}
-    </>
+    </StatisticsPage>
   );
 }
 
@@ -283,64 +306,71 @@ export function StatisticsSourcesPage({ search }: { search: PeriodSearch }) {
   const referrers = useQuery({ queryKey: ["statistics", site, "referrers", days], enabled: site !== null, queryFn: () => api.call("statistics.referrers", { site, days }), staleTime: 60_000 });
   const bots = useQuery({ queryKey: ["statistics", site, "bots", days], enabled: site !== null, queryFn: () => api.call("statistics.bots", { site, days }), staleTime: 60_000 });
   const { before } = useSince(collecting, "bots", bots.data?.from, days);
-  // Refused once, for both: said once.
-  if (referrers.isError && bots.isError) return <ProblemNotice error={referrers.error} />;
+  const navigate = useNavigate();
+  const go = (next: PeriodSearch) => void navigate({ to: "/statistics/sources", search: next, replace: true });
   return (
-    <div className="stats-sources">
-      <Panel id="stats-referrers" title={t("stats.sources.people")}>
-        {referrers.isError ? (
-          <ProblemNotice error={referrers.error} />
-        ) : referrers.data ? (
-          <div className="stats-pad stats-stack-tight">
-            <PartOff collecting={collecting} part="people" />
-            {referrers.data.entrances === 0 ? (
-              <p className="stats-note">{t("stats.sources.noPeople")}</p>
+    <StatisticsPage title={t("stats.tab.sources")} filters={{ days, onDays: (next) => go(readPeriod({ days: next })), onClear: () => go({}) }}>
+      {/* Refused once, for both: said once. */}
+      {referrers.isError && bots.isError ? (
+        <Read query={referrers}>{() => null}</Read>
+      ) : (
+        <div className="stats-sources">
+          <Panel id="stats-referrers" title={t("stats.sources.people")}>
+            {referrers.isError ? (
+              <ProblemNotice error={referrers.error} />
+            ) : referrers.data ? (
+              <div className="stats-pad stats-stack-tight">
+                <PartOff collecting={collecting} part="people" />
+                {referrers.data.entrances === 0 ? (
+                  <p className="stats-note">{t("stats.sources.noPeople")}</p>
+                ) : (
+                  <>
+                    <Bars
+                      tone="people"
+                      label={t("stats.sources.people")}
+                      rows={referrers.data.groups.map((g) => {
+                        const known = GROUPS[g.group];
+                        return { id: g.group, name: known ? t(known.name) : g.group, detail: known?.detail ? t(known.detail) : undefined, value: g.entrances };
+                      })}
+                    />
+                    <Hosts key={days} hosts={referrers.data.hosts} other={referrers.data.other.entrances} />
+                  </>
+                )}
+              </div>
             ) : (
-              <>
-                <Bars
-                  tone="people"
-                  label={t("stats.sources.people")}
-                  rows={referrers.data.groups.map((g) => {
-                    const known = GROUPS[g.group];
-                    return { id: g.group, name: known ? t(known.name) : g.group, detail: known?.detail ? t(known.detail) : undefined, value: g.entrances };
-                  })}
-                />
-                <Hosts hosts={referrers.data.hosts} other={referrers.data.other.entrances} />
-              </>
+              <Loading label={t("common.loading")} />
             )}
-          </div>
-        ) : (
-          <Loading label={t("common.loading")} />
-        )}
-      </Panel>
-      <Panel id="stats-bot-kinds" title={t("stats.sources.bots")}>
-        {bots.isError ? (
-          <ProblemNotice error={bots.error} />
-        ) : bots.data ? (
-          <div className="stats-pad stats-stack-tight">
-            <PartOff collecting={collecting} part="bots" />
-            {bots.data.kinds.every((k) => k.fetches === 0) ? (
-              <p className="stats-note">{t("stats.sources.noBots")}</p>
+          </Panel>
+          <Panel id="stats-bot-kinds" title={t("stats.sources.bots")}>
+            {bots.isError ? (
+              <ProblemNotice error={bots.error} />
+            ) : bots.data ? (
+              <div className="stats-pad stats-stack-tight">
+                <PartOff collecting={collecting} part="bots" />
+                {bots.data.kinds.every((k) => k.fetches === 0) ? (
+                  <p className="stats-note">{t("stats.sources.noBots")}</p>
+                ) : (
+                  <>
+                    <Bars
+                      tone="ai"
+                      label={t("stats.sources.bots")}
+                      rows={bots.data.kinds.map((k) => {
+                        const known = KINDS[k.kind];
+                        return { id: k.kind, name: known ? t(known.name) : k.kind, detail: known ? t(known.detail) : undefined, value: k.fetches };
+                      })}
+                    />
+                    <BotList kinds={bots.data.kinds} before={before} />
+                  </>
+                )}
+                <p className="stats-note">{t("stats.cdn")}</p>
+              </div>
             ) : (
-              <>
-                <Bars
-                  tone="ai"
-                  label={t("stats.sources.bots")}
-                  rows={bots.data.kinds.map((k) => {
-                    const known = KINDS[k.kind];
-                    return { id: k.kind, name: known ? t(known.name) : k.kind, detail: known ? t(known.detail) : undefined, value: k.fetches };
-                  })}
-                />
-                <BotList kinds={bots.data.kinds} before={before} />
-              </>
+              <Loading label={t("common.loading")} />
             )}
-            <p className="stats-note">{t("stats.cdn")}</p>
-          </div>
-        ) : (
-          <Loading label={t("common.loading")} />
-        )}
-      </Panel>
-    </div>
+          </Panel>
+        </div>
+      )}
+    </StatisticsPage>
   );
 }
 

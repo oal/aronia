@@ -7,7 +7,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isSafeHref } from "@aronia-cms/richtext";
-import { useAccess, useApp, useSite } from "../../app.js";
+import { useAccessIn, useApp, useSite } from "../../app.js";
 import { Icon } from "../../components/icons.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { SharedOnlyChip, sharedOnly, useAddToChangeset } from "../../components/sharedDraft.js";
@@ -227,7 +227,7 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
   const { t } = useI18n();
   const { api } = useApp();
   const ctx = useForm();
-  const access = useAccess();
+  const access = useAccessIn(ctx.changeset);
   const { sites, ready } = useSite();
   const current = words.link;
   const first = current?.kind === "external" ? current.href : "";

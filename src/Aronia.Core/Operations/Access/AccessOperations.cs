@@ -2,17 +2,26 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Aronia.Content;
 using Aronia.Operations.Changesets;
+using Aronia.Operations.Entries;
 using Aronia.Operations.Users;
+using Aronia.Problems;
 using Aronia.Schema;
 
 namespace Aronia.Operations.Access;
 
 [Operation("access.mine", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked.")]
+    Summary = "What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries, and where you may make a new one, as the shared drafts or a changeset have the pages), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked.")]
 [HttpEndpoint("GET", "access")]
 [OperationExample("What I may do", "{}")]
+[OperationReasons(NotFoundReason.Changeset)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record GetMyAccess : IOperation<AccessView>;
+public sealed record GetMyAccess : IOperation<AccessView>
+{
+    /// <summary>
+    /// The changeset you work in: where you may make a new entry (<c>create</c>) goes by its pages and site settings; the shared drafts' when left out.
+    /// </summary>
+    public Guid? Changeset { get; init; }
+}
 
 /// <summary>
 /// What an actor may do (<c>access.mine</c>, docs/spec/13-admin.md#permissions-in-the-admin). <see cref="Permissions"/>
@@ -91,6 +100,13 @@ public sealed record TypeAccess(string Type, IReadOnlyList<string> Permissions, 
     /// (docs/spec/09-security.md#grant-limits-m21), one item per such grant; empty without limits.
     /// </summary>
     public IReadOnlyList<LimitedAccess> Limited { get; init; } = [];
+
+    /// <summary>
+    /// Where the actor may make a new entry of the type here, by its limits: anywhere, or only under some pages. Left out for an actor
+    /// without limited grants, who may wherever it may run <c>entries.create</c>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CreatePlace? Create { get; init; }
 }
 
 /// <summary>
@@ -134,6 +150,7 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
     {
         var actor = ctx.Actor;
         var schema = ctx.Schema;
+        Guid? layer = op.Changeset is { } changeset ? (await ChangesetRules.GetAsync(ctx, changeset, ct).ConfigureAwait(false)).Id : null;
         var fieldPermissions = schema.Types.SelectMany(t => t.DocumentFields).SelectMany(f => f.RequiredPermissions).Distinct(StringComparer.Ordinal);
         var permissions = Permissions.BuiltIn.Concat(fieldPermissions.Order(StringComparer.Ordinal)).Where(actor.HasPermission).Distinct(StringComparer.Ordinal).ToList();
 
@@ -152,25 +169,33 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
         var approval = ctx.Approvals.Requires(new ApprovalSubject(actor, [], [], false));
 
         var sites = new List<SiteAccess>();
+        var reads = new ChainReads(ctx);
         foreach (var site in ctx.Registry.ServedSites)
         {
             var types = new List<TypeAccess>();
+            if (!actor.ReadsSite(site.Id))
+            {
+                continue;
+            }
             foreach (var type in schema.Types.Where(t => t.CanBeEntry && !t.Retired && t.AllowedIn(site.Id)))
             {
                 var why = ctx.Approvals.Requires(new ApprovalSubject(actor, [type.Key], [site.Id], false));
-                types.Add(Of(actor, type, site.Id, mayPublish && why is null, why));
+                types.Add(Of(actor, type, site.Id, mayPublish && why is null, why) with
+                {
+                    Create = await EntryLimits.CreatePlaceAsync(ctx, type, site.Id, layer, reads, ct).ConfigureAwait(false),
+                });
             }
-            if (actor.ReadsSite(site.Id))
-            {
-                sites.Add(new SiteAccess(site.Id, types));
-            }
+            sites.Add(new SiteAccess(site.Id, types));
         }
 
         var unsited = new List<TypeAccess>();
         foreach (var type in schema.Types.Where(t => t.CanBeEntry && !t.Retired && t.MayBelongToNoSite))
         {
             var why = ctx.Approvals.Requires(new ApprovalSubject(actor, [type.Key], [null], false));
-            unsited.Add(Of(actor, type, null, mayPublish && why is null, why));
+            unsited.Add(Of(actor, type, null, mayPublish && why is null, why) with
+            {
+                Create = await EntryLimits.CreatePlaceAsync(ctx, type, null, layer, reads, ct).ConfigureAwait(false),
+            });
         }
 
         UserPreferences? preferences = null;

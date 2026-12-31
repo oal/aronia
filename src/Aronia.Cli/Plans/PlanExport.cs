@@ -558,23 +558,7 @@ internal static class PlanExport
                 return new FileDownload(false, (int)response.StatusCode, HostClient.FromServerProblem((int)response.StatusCode, body, HttpMethod.Get, url));
             }
             var destination = files is null ? path : files.StagePath(path);
-            if (files is null)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            }
-            var partial = $"{destination}.{Guid.NewGuid():N}.part";
-            try
-            {
-                await using (var file = File.Create(partial))
-                {
-                    await CopyAsync(connection, asset, response, file, ct).ConfigureAwait(false);
-                }
-                File.Move(partial, destination, overwrite: true);
-            }
-            finally
-            {
-                File.Delete(partial);
-            }
+            await FileTransfer.SaveAsync(connection.Context, connection.BaseUrl, response, destination, $"the file of the asset {asset}", ct).ConfigureAwait(false);
             return new FileDownload(true, (int)response.StatusCode, null);
         }
         catch (HttpRequestException e)
@@ -582,31 +566,6 @@ internal static class PlanExport
             return new FileDownload(false, 0, new CliProblem("unavailable", "unreachable",
                 $"Can't read the file of the asset {asset} ({sha[..12]}…) from {connection.BaseUrl.GetLeftPart(UriPartial.Authority)}: {e.Message}.",
                 Hint: "Check that the host is running and that the environment's URL in aronia.json points at it."));
-        }
-    }
-
-    private static async Task CopyAsync(Connection connection, string asset, HttpResponseMessage response, FileStream file, CancellationToken ct)
-    {
-        await using var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var buffer = new byte[81920];
-        while (true)
-        {
-            idle.CancelAfter(connection.Context.DownloadIdleTimeout);
-            int read;
-            try
-            {
-                read = await body.ReadAsync(buffer, idle.Token).ConfigureAwait(false);
-            }
-            catch (Exception e) when (e is IOException or OperationCanceledException && !ct.IsCancellationRequested)
-            {
-                throw HostClient.Unreachable(connection.BaseUrl, $"the file of the asset {asset} stopped coming before its end");
-            }
-            if (read == 0)
-            {
-                return;
-            }
-            await file.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
         }
     }
 
