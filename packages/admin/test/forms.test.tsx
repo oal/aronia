@@ -11,7 +11,7 @@ import { StoryRouter } from "../testing/StoryRouter.js";
 import { EntryActionDialog } from "../src/pages/content/EntryActions.js";
 import { createI18n } from "../src/i18n/i18n.js";
 import { deletesSoon, shortTime, summaryOfRow, unhandledFirst } from "../src/model/forms.js";
-import { axeViolations, fakeHost, renderAt, sizeWindow, type FakeHost, type Handler } from "./harness.js";
+import { axeViolations, fakeHost, renderAt, sizeWindow, type Call, type FakeHost, type Handler } from "./harness.js";
 
 const BASE = "/api/authoring/v1";
 
@@ -43,6 +43,36 @@ async function openInbox() {
   await screen.findByTestId("forms-submission-list");
   expect(rows().length).toBeGreaterThan(0);
 }
+
+/** Holds the first call matching `match` until released, then lets it run. */
+function holdMatching(match: (call: Call) => boolean) {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let holding = false;
+  return {
+    hold: () => {
+      holding = true;
+    },
+    release: () => release(),
+    around: (inner: Handler): Handler => async (call) => {
+      if (holding && match(call)) {
+        holding = false;
+        await gate;
+      }
+      return inner(call);
+    },
+  };
+}
+
+const internalFailure: Handler = (call) =>
+  call.method === "POST" && call.path.includes("/forms/") && call.path.includes("/submissions/")
+    ? {
+        status: 500,
+        body: { type: "about:blank", title: "Something went wrong", status: 500, code: "internal", reason: "internal", detail: "The write failed.", hint: "Try again." },
+      }
+    : undefined;
 
 describe("the model", () => {
   it("says a list's received time shortly, and when a submission is soon deleted", () => {
@@ -320,8 +350,7 @@ describe("the inbox", () => {
     expect(facts.textContent).toContain("Received");
     expect(facts.textContent).toContain("Language");
     expect(facts.textContent).toContain("Deletes");
-    expect(facts.textContent).toContain("Handled by");
-    expect(facts.textContent).toContain("Not handled");
+    expect(facts.textContent).not.toContain("Not handled");
     expect(within(facts).getByTestId("submission-delete-at").textContent).toMatch(/in \d+ (day|days|week|weeks)/);
     expect(document.location.href).not.toContain("ada@example.com");
     expect(document.location.href).not.toContain("Ada");
@@ -531,6 +560,269 @@ describe("the inbox", () => {
     fireEvent.click(screen.getByTestId("forms-export"));
     await waitFor(() => expect(under(spam.host, `/forms/${formIds.contact}/submissions/export`).length).toBe(1));
     expect(under(spam.host, `/forms/${formIds.contact}/submissions/export`).at(-1)?.path).toContain("spam=true");
+  });
+});
+
+describe("the inbox while people work", () => {
+  it("a late handled answer does not replace the submission opened since", async () => {
+    const gate = holdMatching((call) => call.method === "POST" && call.path.includes(`/forms/${formIds.contact}/submissions/handled`));
+    openPage(`/forms/${formIds.contact}`, {}, gate.around);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    const detail = await screen.findByTestId("submission-detail");
+    await within(detail).findByTestId("submission-handle");
+    gate.hold();
+    fireEvent.click(within(detail).getByTestId("submission-handle"));
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.markup}`));
+    await within(await screen.findByTestId("submission-detail")).findByRole("heading", { level: 2, name: "Grace <b>Hopper</b>" });
+    gate.release();
+    await screen.findByText("Marked as handled.");
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    expect(within(screen.getByTestId("submission-detail")).getByRole("heading", { level: 2 }).textContent).toBe("Grace <b>Hopper</b>");
+  });
+
+  it("a late handled answer does not move on when the filter changed meanwhile", async () => {
+    const gate = holdMatching((call) => call.method === "POST" && call.path.includes(`/forms/${formIds.contact}/submissions/handled`));
+    openPage(`/forms/${formIds.contact}`, {}, gate.around);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    const detail = await screen.findByTestId("submission-detail");
+    await within(detail).findByTestId("submission-handle");
+    gate.hold();
+    fireEvent.click(within(detail).getByTestId("submission-handle"));
+    fireEvent.click(screen.getByTestId("forms-filter-all"));
+    await waitFor(() => expect(screen.queryByTestId("submission-detail")).toBeNull());
+    gate.release();
+    await screen.findByText("Marked as handled.");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(screen.queryByTestId("submission-detail")).toBeNull();
+  });
+
+  it("a late Not spam answer does not close or move focus from what the person opened since", async () => {
+    const gate = holdMatching((call) => call.method === "POST" && call.path.includes(`/forms/${formIds.contact}/submissions/spam`));
+    openPage(`/forms/${formIds.contact}/spam`, { twoSpam: true }, gate.around);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.spam}`));
+    const first = await screen.findByTestId("submission-detail");
+    await within(first).findByTestId("submission-not-spam");
+    gate.hold();
+    fireEvent.click(within(first).getByTestId("submission-not-spam"));
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.spam2}`));
+    const second = await screen.findByTestId("submission-detail");
+    await within(second).findByRole("heading", { level: 2, name: "Another Promo" });
+    gate.release();
+    await screen.findByText("Moved out of spam.");
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(second.contains(document.activeElement)).toBe(true);
+    expect(within(second).getByRole("heading", { level: 2 }).textContent).toBe("Another Promo");
+  });
+
+  it("a late delete answer does not close or move focus from what the person opened since", async () => {
+    const gate = holdMatching((call) => call.method === "POST" && call.path.includes(`/forms/${formIds.contact}/submissions/delete`) && !call.path.includes("dryRun=true"));
+    openPage(`/forms/${formIds.contact}`, {}, gate.around);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    const detail = await screen.findByTestId("submission-detail");
+    await within(detail).findByTestId("submission-delete");
+    fireEvent.click(within(detail).getByTestId("submission-delete"));
+    const dialog = await screen.findByTestId("delete-submission-dialog");
+    const confirm = within(dialog).getByTestId("delete-submission-confirm") as HTMLButtonElement;
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    gate.hold();
+    fireEvent.click(confirm);
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.markup}`));
+    const second = await screen.findByTestId("submission-detail");
+    await within(second).findByRole("heading", { level: 2, name: "Grace <b>Hopper</b>" });
+    gate.release();
+    await screen.findByText("Submission deleted.");
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    expect(within(screen.getByTestId("submission-detail")).getByRole("heading", { level: 2 }).textContent).toBe("Grace <b>Hopper</b>");
+    expect(screen.getByTestId("submission-detail").contains(document.activeElement)).toBe(true);
+  });
+
+  it("closes an open submission when the filter changes", async () => {
+    openPage(`/forms/${formIds.contact}`);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    await screen.findByTestId("submission-detail");
+    fireEvent.click(screen.getByTestId("forms-filter-handled"));
+    await waitFor(() => expect(screen.queryByTestId("submission-detail")).toBeNull());
+    await waitFor(() => expect(rows().map((row) => row.getAttribute("data-submission"))).toEqual([submissionIds.handled]));
+  });
+
+  it("the tick on a row only handles that row and keeps focus in the list", async () => {
+    openPage(`/forms/${formIds.contact}`);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`handle-${submissionIds.latest}`));
+    await screen.findByText("Marked as handled.");
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    expect(screen.queryByTestId("submission-detail")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(`open-${submissionIds.norwegian}`)));
+  });
+
+  it("on a phone the tick on a row opens nothing and keeps focus in the list", async () => {
+    width = 600;
+    openPage(`/forms/${formIds.contact}`);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`handle-${submissionIds.latest}`));
+    await screen.findByText("Marked as handled.");
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByTestId("submission-detail")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(`open-${submissionIds.norwegian}`)));
+  });
+
+  it("shows a failed write inside the open submission on a phone", async () => {
+    width = 600;
+    openPage(`/forms/${formIds.contact}`, {}, (inner) => (call) => internalFailure(call) ?? inner(call));
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByTestId("submission-handle");
+    fireEvent.click(within(dialog).getByTestId("submission-handle"));
+    expect(await within(dialog).findByText("The write failed.")).toBeTruthy();
+  });
+
+  it("shows a failed Not spam inside the open submission on a phone", async () => {
+    width = 600;
+    openPage(`/forms/${formIds.contact}/spam`, {}, (inner) => (call) => internalFailure(call) ?? inner(call));
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.spam}`));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByTestId("submission-not-spam");
+    fireEvent.click(within(dialog).getByTestId("submission-not-spam"));
+    expect(await within(dialog).findByText("The write failed.")).toBeTruthy();
+  });
+
+  it("Next fetches the next page, shows it loading, and a slow page doesn't replace what the person opens meanwhile", async () => {
+    const gate = holdMatching((call) => call.method === "GET" && call.path.includes(`/forms/${formIds.contact}/submissions`) && call.path.includes("cursor="));
+    openPage(`/forms/${formIds.contact}`, { many: true }, gate.around);
+    await openInbox();
+    expect(rows()).toHaveLength(20);
+    const last = rows()[19]!.getAttribute("data-submission")!;
+    fireEvent.click(screen.getByTestId(`open-${last}`));
+    const detail = await screen.findByTestId("submission-detail");
+    await within(detail).findByTestId("submission-next");
+    gate.hold();
+    fireEvent.click(within(detail).getByTestId("submission-next"));
+    expect(await within(detail).findByTestId("submission-next-loading")).toBeTruthy();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    await within(await screen.findByTestId("submission-detail")).findByRole("heading", { level: 2, name: "Ada Lovelace" });
+    gate.release();
+    await waitFor(() => expect(rows()).toHaveLength(26));
+    expect(within(screen.getByTestId("submission-detail")).getByRole("heading", { level: 2 }).textContent).toBe("Ada Lovelace");
+  });
+
+  it("Next and the right arrow key open the first submission of the next page", async () => {
+    openPage(`/forms/${formIds.contact}`, { many: true });
+    await openInbox();
+    const last = rows()[19]!.getAttribute("data-submission")!;
+    fireEvent.click(screen.getByTestId(`open-${last}`));
+    const detail = await screen.findByTestId("submission-detail");
+    await within(detail).findByTestId("submission-next");
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    await within(await screen.findByTestId("submission-detail")).findByRole("heading", { level: 2, name: "Visitor 15" });
+    expect(rows()).toHaveLength(26);
+  });
+
+  it("handling the last loaded row fetches the next page instead of closing and opens the next submission", async () => {
+    const gate = holdMatching((call) => call.method === "GET" && call.path.includes(`/forms/${formIds.contact}/submissions`) && call.path.includes("cursor="));
+    openPage(`/forms/${formIds.contact}`, { many: true }, gate.around);
+    await openInbox();
+    const last = rows()[19]!.getAttribute("data-submission")!;
+    fireEvent.click(screen.getByTestId(`open-${last}`));
+    const detail = await screen.findByTestId("submission-detail");
+    await within(detail).findByTestId("submission-handle");
+    gate.hold();
+    fireEvent.click(within(detail).getByTestId("submission-handle"));
+    expect(await within(detail).findByTestId("submission-next-loading")).toBeTruthy();
+    gate.release();
+    await within(await screen.findByTestId("submission-detail")).findByRole("heading", { level: 2, name: "Visitor 15" });
+    await waitFor(() => expect(rows()).toHaveLength(25));
+  });
+
+  it("handling the last loaded row doesn't let the slow next page override what is opened meanwhile", async () => {
+    const gate = holdMatching((call) => call.method === "GET" && call.path.includes(`/forms/${formIds.contact}/submissions`) && call.path.includes("cursor="));
+    openPage(`/forms/${formIds.contact}`, { many: true }, gate.around);
+    await openInbox();
+    const last = rows()[19]!.getAttribute("data-submission")!;
+    fireEvent.click(screen.getByTestId(`open-${last}`));
+    const detail = await screen.findByTestId("submission-detail");
+    await within(detail).findByTestId("submission-handle");
+    gate.hold();
+    fireEvent.click(within(detail).getByTestId("submission-handle"));
+    expect(await within(detail).findByTestId("submission-next-loading")).toBeTruthy();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    await within(await screen.findByTestId("submission-detail")).findByRole("heading", { level: 2, name: "Ada Lovelace" });
+    gate.release();
+    await waitFor(() => expect(rows()).toHaveLength(25));
+    expect(within(screen.getByTestId("submission-detail")).getByRole("heading", { level: 2 }).textContent).toBe("Ada Lovelace");
+  });
+
+  it("says someone else deleted it when delete answers changed 0", async () => {
+    openPage(`/forms/${formIds.contact}`, {}, (inner) => (call) =>
+      call.method === "POST" && call.path.includes(`/forms/${formIds.contact}/submissions/delete`) && !call.path.includes("dryRun=true")
+        ? { status: 200, body: { form: formIds.contact, submissions: [], changed: 0 } }
+        : inner(call),
+    );
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    const detail = await screen.findByTestId("submission-detail");
+    await within(detail).findByTestId("submission-delete");
+    fireEvent.click(within(detail).getByTestId("submission-delete"));
+    const dialog = await screen.findByTestId("delete-submission-dialog");
+    const confirm = within(dialog).getByTestId("delete-submission-confirm") as HTMLButtonElement;
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    fireEvent.click(confirm);
+    expect(await screen.findByText("Someone else has already deleted it.")).toBeTruthy();
+    expect(screen.queryByText("Submission deleted.")).toBeNull();
+  });
+});
+
+describe("the submission's reading", () => {
+  it("shows a checked checkbox's answer as Yes, once, and leaves the CSV alone", async () => {
+    expect(createI18n("nb").t("forms.answer.yes")).toBe("Ja");
+    openPage(`/forms/${formIds.contact}`);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    const detail = await screen.findByTestId("submission-detail");
+    const agree = await waitFor(() => {
+      const found = detail.querySelector('[data-answer-key="agree"]');
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    expect(within(agree as HTMLElement).getAllByText("I agree to the terms")).toHaveLength(1);
+    expect(within(agree as HTMLElement).getByText("Yes")).toBeTruthy();
+  });
+
+  it("shows no Handled by fact when nobody has handled it, and shows who when someone has", async () => {
+    openPage(`/forms/${formIds.contact}`);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    const detail = await screen.findByTestId("submission-detail");
+    await within(detail).findByTestId("submission-facts");
+    expect(within(detail).queryByTestId("submission-fact-handled-by")).toBeNull();
+    expect(detail.textContent).not.toContain("Not handled");
+    cleanup();
+
+    openPage(`/forms/${formIds.contact}`);
+    await openInbox();
+    fireEvent.click(screen.getByTestId("forms-filter-handled"));
+    fireEvent.click(await screen.findByTestId(`open-${submissionIds.handled}`));
+    const handled = await screen.findByTestId("submission-detail");
+    expect((await within(handled).findByTestId("submission-fact-handled-by")).textContent).toContain("Nora Berg");
+  });
+
+  it("keeps a space on both sides of the dot between facts, also when a text is cut", async () => {
+    openPage(`/forms/${formIds.contact}`);
+    await openInbox();
+    const latest = rowOf(submissionIds.latest);
+    expect(within(latest).getByTestId("row-second").textContent).toContain(" · English");
+    const empty = rowOf(submissionIds.empty);
+    expect(within(empty).getByTestId("row-second").textContent).toContain("English · Deletes");
+    for (const sep of empty.querySelectorAll(".forms-row-sep")) {
+      expect(sep.textContent).toBe(" · ");
+    }
   });
 });
 

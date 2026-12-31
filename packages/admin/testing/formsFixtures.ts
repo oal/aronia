@@ -30,6 +30,7 @@ export const submissionIds = {
   empty: "0195f3b0-4000-7000-8000-000000000009",
   soon: "0195f3b0-4000-7000-8000-00000000000a",
   short: "0195f3b0-4000-7000-8000-00000000000b",
+  spam2: "0195f3b0-4000-7000-8000-00000000000c",
 } as const;
 
 export const formsOperations = [
@@ -132,6 +133,8 @@ export interface FormsOptions extends LibraryOptions {
   emptyInbox?: boolean;
   /** More than one page of submissions in the contact form. */
   many?: boolean;
+  /** A second spam submission in the contact form. */
+  twoSpam?: boolean;
   /** forms.list fails with the core's refusal. */
   listFails?: boolean;
   /** forms.getSubmission answers not found, as when somebody else deleted the submission. */
@@ -234,6 +237,17 @@ function seedForms(options: FormsOptions): FormData[] {
       },
     ],
   };
+  if (options.twoSpam === true) {
+    contact.submissions.push({
+      id: submissionIds.spam2,
+      locale: "en",
+      minutesAgo: 60 * 98,
+      deleteInDays: 30,
+      spam: true,
+      answers: contactAnswers("Another Promo", "another.promo@example.com", "More cheap tickets!"),
+      successMessage: "Thank you for your message.",
+    });
+  }
   const volunteer: FormData = {
     id: formIds.volunteer,
     site: "main",
@@ -470,8 +484,8 @@ export function createFormsHost(options: FormsOptions = {}): Handler {
         .filter((row) => (spam === null ? true : row.spam === spam))
         .filter((row) => (handled === null ? true : row.handled === handled));
       if (cursor !== null) {
-        const at = all.findIndex((row) => row.id === cursor);
-        all = at < 0 ? [] : all.slice(at + 1);
+        const at = rows.get(cursor);
+        all = at === undefined ? [] : all.filter((row) => row.receivedAt < at.receivedAt || (row.receivedAt === at.receivedAt && row.id < at.id));
       }
       const page = all.slice(0, limit);
       const next = all.length > limit && page.length > 0 ? page[page.length - 1]!.id : null;

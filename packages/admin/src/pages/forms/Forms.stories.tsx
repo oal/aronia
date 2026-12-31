@@ -34,6 +34,7 @@ function Show({ view }: { view: View }) {
           prev={null}
           next={null}
           onOpen={() => {}}
+          onNext={() => {}}
           onClose={() => {}}
           onHandle={() => {}}
           onDelete={() => {}}

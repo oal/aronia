@@ -12691,6 +12691,8 @@ table.redirect-table th:nth-child(2) {
 }
 .forms-row-sep {
   flex: none;
+  margin-inline: 1px;
+  white-space: pre;
 }
 .forms-row-deletes {
   color: var(--attn);

@@ -71,11 +71,11 @@ public sealed class FormsOperationsTests
         string site = "main", string title = "Contact us") =>
         FormsSubmissions.CreateFormAsync(host, inputs, retentionDays, publish, site, title: title);
 
-    private static async Task<Guid> SendAsync(HttpClient root, string token, string form, JsonObject answers, bool spam = false, string site = "main")
+    private static async Task<Guid> SendAsync(HttpClient root, string token, string form, JsonObject answers, bool spam = false, string site = "main", string locale = "en")
     {
         var id = Guid.CreateVersion7();
         FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
-            FormsSubmissions.Submission(id, form, answers, site: site, hidden: spam ? "bot" : null)));
+            FormsSubmissions.Submission(id, form, answers, site: site, locale: locale, hidden: spam ? "bot" : null)));
         return id;
     }
 
@@ -1018,7 +1018,15 @@ public sealed class FormsOperationsTests
         var token = await FormsSubmissions.TokenAsync(host);
         var main = await FormAsync(host, title: "Main form");
         var other = await FormAsync(host, site: "other", title: "Other form");
-        await SendAsync(root, token, main, FormsSubmissions.GoodAnswers());
+        (await host.Authoring.PostJson($"entries/{main}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["target"] = "shared", ["fields"] = FormsSubmissions.FormFields(title: "Hovedskjema"),
+        })).Expect(HttpStatusCode.Created);
+        await FormsSubmissions.PublishFormAsync(host, main, "en", "nb");
+        var english = await SendAsync(root, token, main, FormsSubmissions.GoodAnswers("Ada", "ada@example.com"));
+        const string NorwegianSecret = "HEMMELIG-NORSK-831";
+        var norwegian = await SendAsync(root, token, main,
+            FormsSubmissions.GoodAnswers(NorwegianSecret, "norsk@example.com"), locale: "nb");
         await SendAsync(root, token, other, FormsSubmissions.GoodAnswers(), site: "other");
 
         var everything = await ListFormsAsync(host.Authoring);
@@ -1039,7 +1047,13 @@ public sealed class FormsOperationsTests
         var localeList = await ListFormsAsync(locale);
         Assert.Equal("locales", (string?)ItemOf(localeList, main)["access"]);
         Assert.Null(ItemOf(localeList, main)["submissions"]);
-        await ListSubmissionsAsync(locale, main);
+        var localeSubmissions = await ListSubmissionsAsync(locale, main);
+        var kept = Assert.Single(localeSubmissions["items"]!.AsArray());
+        Assert.Equal(english.ToString(), (string?)kept!["id"]);
+        Assert.Equal("Ada", (string?)kept["summary"]![0]!["text"]);
+        Assert.DoesNotContain(NorwegianSecret, localeSubmissions.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("norsk@example.com", localeSubmissions.ToJsonString(), StringComparison.Ordinal);
+        (await locale.GetJson($"forms/{main}/submissions/{norwegian}")).Problem(HttpStatusCode.NotFound, "not_found", "submission");
         (await locale.GetJson($"forms/{main}/submissions/export")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
         (await locale.GetJson($"forms/{main}/recipients")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
 

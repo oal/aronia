@@ -3,7 +3,7 @@
 // its own. Answers are strangers' text and are only ever shown as text.
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button as AriaButton, Dialog, Modal, ModalOverlay, Tooltip, TooltipTrigger } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
@@ -167,7 +167,7 @@ function RowAction({ icon, label, onPress, disabled, testId }: { icon: IconName;
 
 function SubmissionsView({ formId, folder, show }: { formId: string; folder: Folder; show: InboxShow }) {
   const i18n = useI18n();
-  const { t, dateTime, languageName, relative } = i18n;
+  const { t, languageName, relative } = i18n;
   const { api } = useApp();
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -180,11 +180,15 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
   const allowed = item !== null && item.access !== "none";
   const [opened, setOpened] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<SubmissionSummary | null>(null);
-  const [problem, setProblem] = useState<unknown>(null);
+  const [problem, setProblem] = useState<{ error: unknown; submission: string | null } | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [exporting, setExporting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [focusAfter, setFocusAfter] = useState<string | null>(null);
+  const [loadingNextFor, setLoadingNextFor] = useState<string | null>(null);
+  const loadingNextRef = useRef(false);
+  const nextRequest = useRef(0);
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const messages = useRef(0);
   const pending = useRef(new Set<string>());
   const headingId = `forms-${folder}-heading`;
@@ -209,31 +213,94 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
   const openedAt = opened === null ? -1 : items.findIndex((row) => row.id === opened);
   const previousId = openedAt > 0 ? (items[openedAt - 1]?.id ?? null) : null;
   const nextId = openedAt >= 0 ? (items[openedAt + 1]?.id ?? null) : null;
+  const latest = useRef({ formId, folder, show, opened, items, hasNextPage: query.hasNextPage });
+  latest.current = { formId, folder, show, opened, items, hasNextPage: query.hasNextPage };
 
+  // A different form or filter closes what was open in the old one.
   useEffect(() => {
+    setOpened(null);
+    setDeleting(null);
+    setProblem(null);
+  }, [formId, folder, show]);
+
+  useLayoutEffect(() => {
     if (focusAfter === null) return;
     const target = document.getElementById(focusAfter) ?? document.getElementById(headingId);
-    target?.focus();
+    if (focusTimer.current !== null) clearTimeout(focusTimer.current);
     setFocusAfter(null);
+    // After any dialog that is closing has given focus back.
+    focusTimer.current = setTimeout(() => {
+      focusTimer.current = null;
+      if (target?.isConnected) target.focus();
+    }, 0);
   }, [focusAfter, count, headingId]);
+  useEffect(
+    () => () => {
+      if (focusTimer.current !== null) clearTimeout(focusTimer.current);
+    },
+    [],
+  );
 
   const say = (text: string, action?: ToastMessage["action"]) => setToast({ id: ++messages.current, text, action });
+  const sameView = (started: { formId: string; folder: Folder; show: InboxShow }): boolean =>
+    latest.current.formId === started.formId && latest.current.folder === started.folder && latest.current.show === started.show;
+  const openSubmission = (id: string) => {
+    setProblem(null);
+    setOpened(id);
+  };
+  const nextLoaded = (id: string): string | null => {
+    const at = latest.current.items.findIndex((row) => row.id === id);
+    return at >= 0 ? (latest.current.items[at + 1]?.id ?? null) : null;
+  };
   const neighbourFocus = (id: string): string => {
-    const at = items.findIndex((row) => row.id === id);
-    const next = at < 0 ? undefined : (items[at + 1] ?? items[at - 1]);
+    const at = latest.current.items.findIndex((row) => row.id === id);
+    const next = at < 0 ? undefined : (latest.current.items[at + 1] ?? latest.current.items[at - 1]);
     return next ? `forms-open-${next.id}` : headingId;
   };
-  const nextAfter = (id: string): string | null => {
-    const at = items.findIndex((row) => row.id === id);
-    return at >= 0 ? (items[at + 1]?.id ?? null) : null;
+
+  /** Reads the next page when there is one; returns the first of its submissions, or null. */
+  const loadNextPage = async (afterId: string): Promise<string | null> => {
+    const request = ++nextRequest.current;
+    loadingNextRef.current = true;
+    setLoadingNextFor(afterId);
+    try {
+      const result = await query.fetchNextPage();
+      const lastPage = result.data?.pages[result.data.pages.length - 1];
+      return lastPage?.items[0]?.id ?? null;
+    } finally {
+      if (nextRequest.current === request) {
+        loadingNextRef.current = false;
+        setLoadingNextFor((now) => (now === afterId ? null : now));
+      }
+    }
   };
 
-  const markHandled = async (row: Pick<SubmissionSummary, "id" | "spam">, handled: boolean) => {
+  /** Next by a button, the arrow key, or after handling: reads more first when the list has more. */
+  const goNext = async (): Promise<void> => {
+    const id = latest.current.opened;
+    if (id === null || loadingNextRef.current) return;
+    const loaded = nextLoaded(id);
+    if (loaded !== null) {
+      openSubmission(loaded);
+      return;
+    }
+    if (!latest.current.hasNextPage) return;
+    const started = { formId: latest.current.formId, folder: latest.current.folder, show: latest.current.show };
+    try {
+      const nextPage = await loadNextPage(id);
+      if (nextPage !== null && latest.current.opened === id && sameView(started)) openSubmission(nextPage);
+    } catch (error) {
+      if (latest.current.opened === id && sameView(started)) setProblem({ error, submission: id });
+    }
+  };
+
+  const markHandled = async (row: Pick<SubmissionSummary, "id" | "spam">, handled: boolean, fromDetail: boolean) => {
     const id = row.id;
     if (pending.current.has(id)) return;
     pending.current.add(id);
     setBusyId(id);
     setProblem(null);
+    const started = { formId, folder, show };
     try {
       const result = await api.call("forms.setHandled", { form: formId, submissions: [id], handled });
       if (result.changed === 0) {
@@ -243,41 +310,62 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
         void client.invalidateQueries({ queryKey: submissionKey(formId, id) });
         return;
       }
+      const same = sameView(started);
+      const stillOpen = latest.current.opened === id;
+      const loadedNext = nextLoaded(id);
+      const hasNextPage = latest.current.hasNextPage;
       // Spam has its own count, apart from the non-spam submissions and the unhandled ones.
       const unhandledBy = row.spam ? 0 : handled ? -1 : 1;
       const leaves = folder === "inbox" && ((show === "unhandled" && handled) || (show === "handled" && !handled));
-      const next = leaves ? nextAfter(id) : null;
       if (handled) {
         const at = new Date().toISOString();
         const user = session?.user;
         const actor = user ? { kind: "user" as const, id: user.id, client: adminClient, name: user.name } : null;
         adjustFormCounts(client, formId, { unhandled: unhandledBy });
         changeSubmission(client, formId, id, { handled: true, handledBy: actor, handledAt: at });
-        say(t("forms.handled"), { label: t("forms.undo"), run: () => void markHandled(row, false) });
+        say(t("forms.handled"), { label: t("forms.undo"), run: () => void markHandled(row, false, false) });
       } else {
         adjustFormCounts(client, formId, { unhandled: unhandledBy });
         changeSubmission(client, formId, id, { handled: false, handledBy: null, handledAt: null });
         await client.invalidateQueries({ queryKey: ["forms", formId, "submissions"] });
         say(t("forms.unhandled"));
       }
-      // With a filter the row leaves, the next one opens (or the detail closes when it was the last).
-      if (leaves) {
-        if (next !== null) setOpened(next);
-        else {
+      if (!leaves) return;
+      if (fromDetail && same && stillOpen) {
+        // Only the open submission moves on, and only while it is still the one open in the same form and filter.
+        if (loadedNext !== null) {
+          openSubmission(loadedNext);
+        } else if (hasNextPage) {
+          try {
+            const nextPage = await loadNextPage(id);
+            if (nextPage !== null && latest.current.opened === id && sameView(started)) openSubmission(nextPage);
+            else if (nextPage === null && latest.current.opened === id && sameView(started)) {
+              setOpened(null);
+              setFocusAfter(headingId);
+            }
+          } catch (error) {
+            if (latest.current.opened === id && sameView(started)) setProblem({ error, submission: id });
+          }
+        } else {
           setOpened(null);
           setFocusAfter(headingId);
         }
+      } else if (!fromDetail && same) {
+        // The tick only handles its row; focus stays in the list.
+        setFocusAfter(neighbourFocus(id));
       }
     } catch (error) {
       if (isGoneSubmission(error)) {
         changeSubmission(client, formId, id, null);
-        setOpened((now) => (now === id ? null : now));
         void client.invalidateQueries({ queryKey: FORMS_KEY });
         void client.invalidateQueries({ queryKey: ["forms", formId, "submissions"] });
         say(t("forms.goneSubmission"));
-        setFocusAfter(headingId);
+        if (latest.current.opened === id && sameView(started)) {
+          setOpened(null);
+          setFocusAfter(headingId);
+        }
       } else {
-        setProblem(error);
+        setProblem({ error, submission: id });
       }
     } finally {
       pending.current.delete(id);
@@ -285,12 +373,13 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
     }
   };
 
-  const notSpam = async (row: Pick<SubmissionSummary, "id" | "handled">) => {
+  const notSpam = async (row: Pick<SubmissionSummary, "id" | "handled">, fromDetail: boolean) => {
     const id = row.id;
     if (pending.current.has(id)) return;
     pending.current.add(id);
     setBusyId(id);
     setProblem(null);
+    const started = { formId, folder, show };
     try {
       const result = await api.call("forms.setSpam", { form: formId, submissions: [id], spam: false });
       if (result.changed === 0) {
@@ -300,24 +389,32 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
         void client.invalidateQueries({ queryKey: submissionKey(formId, id) });
         return;
       }
-      adjustFormCounts(client, formId, { spam: -1, submissions: 1, unhandled: row.handled ? 0 : 1 });
+      const same = sameView(started);
+      const stillOpen = latest.current.opened === id;
       const focus = neighbourFocus(id);
+      adjustFormCounts(client, formId, { spam: -1, submissions: 1, unhandled: row.handled ? 0 : 1 });
       changeSubmission(client, formId, id, { spam: false });
-      if (opened === id) void client.invalidateQueries({ queryKey: submissionKey(formId, id) });
       void client.invalidateQueries({ queryKey: ["forms", formId, "submissions"], refetchType: "none" });
       say(t("forms.spamMoved"));
-      setOpened((now) => (now === id ? null : now));
-      setFocusAfter(focus);
+      if (!same) return;
+      if (fromDetail && stillOpen) {
+        setOpened(null);
+        setFocusAfter(focus);
+      } else if (!fromDetail) {
+        setFocusAfter(focus);
+      }
     } catch (error) {
       if (isGoneSubmission(error)) {
         changeSubmission(client, formId, id, null);
-        setOpened((now) => (now === id ? null : now));
         void client.invalidateQueries({ queryKey: FORMS_KEY });
         void client.invalidateQueries({ queryKey: ["forms", formId, "submissions"] });
         say(t("forms.goneSubmission"));
-        setFocusAfter(headingId);
+        if (latest.current.opened === id && sameView(started)) {
+          setOpened(null);
+          setFocusAfter(headingId);
+        }
       } else {
-        setProblem(error);
+        setProblem({ error, submission: id });
       }
     } finally {
       pending.current.delete(id);
@@ -334,34 +431,42 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
       say(t("forms.exported"));
     } catch (error) {
       if (isGoneEntry(error)) say(t("forms.exportGone"));
-      else setProblem(error);
+      else setProblem({ error, submission: null });
     } finally {
       setExporting(false);
     }
   };
 
   const onDeleted = (id: string, result: AuthoringResult<"forms.deleteSubmissions">) => {
-    const row = deleting ?? items.find((entry) => entry.id === id);
+    const row = deleting ?? latest.current.items.find((entry) => entry.id === id);
+    const same = latest.current.formId === formId && latest.current.folder === folder && latest.current.show === show;
+    const stillOpen = latest.current.opened === id;
     if (result.changed > 0 && row) {
       if (row.spam) adjustFormCounts(client, formId, { spam: -1 });
       else adjustFormCounts(client, formId, { submissions: -1, unhandled: row.handled ? 0 : -1 });
     }
-    const focus = neighbourFocus(id);
+    const focus = stillOpen ? neighbourFocus(id) : null;
     changeSubmission(client, formId, id, null);
     setDeleting(null);
-    setOpened((now) => (now === id ? null : now));
-    say(t("forms.deletedToast"));
-    setFocusAfter(focus);
+    say(result.changed === 0 ? t("forms.deletedAlready") : t("forms.deletedToast"));
+    if (same && stillOpen) {
+      setOpened(null);
+      setFocusAfter(focus ?? headingId);
+    }
   };
 
   const onGone = (id: string) => {
+    const same = latest.current.formId === formId && latest.current.folder === folder && latest.current.show === show;
+    const stillOpen = latest.current.opened === id;
     changeSubmission(client, formId, id, null);
     setDeleting(null);
-    setOpened((now) => (now === id ? null : now));
     void client.invalidateQueries({ queryKey: FORMS_KEY });
     void client.invalidateQueries({ queryKey: ["forms", formId, "submissions"] });
     say(t("forms.deletedAlready"));
-    setFocusAfter(headingId);
+    if (same && stillOpen) {
+      setOpened(null);
+      setFocusAfter(headingId);
+    }
   };
 
   const emptyTitle =
@@ -373,6 +478,9 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
           ? t("forms.empty.all")
           : t("forms.empty.unhandled");
 
+  const listProblem = problem !== null && (opened === null || problem.submission !== opened) ? problem.error : null;
+  const detailProblem = opened !== null && problem !== null && problem.submission === opened ? problem.error : null;
+
   const detail =
     opened === null ? null : (
       <SubmissionDetail
@@ -380,16 +488,21 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
         submissionId={opened}
         prev={previousId}
         next={nextId}
-        onOpen={(id) => setOpened(id)}
+        hasMoreNext={nextId === null && query.hasNextPage}
+        loadingNext={loadingNextFor === opened}
+        onOpen={openSubmission}
+        onNext={() => void goNext()}
         onClose={() => {
           const back = `forms-open-${opened}`;
           setOpened(null);
+          setProblem(null);
           setFocusAfter(document.getElementById(back) ? back : headingId);
         }}
-        onHandle={(view, handled) => void markHandled(view, handled)}
+        onHandle={(view, handled) => void markHandled(view, handled, true)}
         onDelete={(view) => setDeleting(view)}
-        onNotSpam={(view) => void notSpam(view)}
+        onNotSpam={(view) => void notSpam(view, true)}
         busy={busyId === opened}
+        problem={detailProblem}
       />
     );
 
@@ -429,7 +542,7 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
       <h2 id={headingId} tabIndex={-1} className="section-title forms-list-heading">
         {folder === "spam" ? t("forms.tab.spam") : t("forms.inbox.heading")}
       </h2>
-      {problem ? <ProblemNotice error={problem} /> : null}
+      {listProblem ? <ProblemNotice error={listProblem} /> : null}
       {query.isPending ? (
         <Loading label={t("common.loading")} />
       ) : query.isError ? (
@@ -463,7 +576,7 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
                   if (deletesSoon(row.deleteAt)) push(<span key="deletes" className="forms-row-deletes">{t("forms.deletesAt", { when: relative(row.deleteAt) })}</span>);
                   return (
                     <li key={row.id} className="history-item forms-row" data-testid="submission-row" data-submission={row.id} data-handled={row.handled ? "true" : "false"}>
-                      <button type="button" id={`forms-open-${row.id}`} className="history-pick forms-row-open" onClick={() => setOpened(row.id)} data-testid={`open-${row.id}`}>
+                      <button type="button" id={`forms-open-${row.id}`} className="history-pick forms-row-open" onClick={() => openSubmission(row.id)} data-testid={`open-${row.id}`}>
                         <span className="forms-row-main">
                           <span className="forms-row-head">
                             {unhandled ? <span className="forms-row-dot" aria-hidden="true" /> : null}
@@ -478,9 +591,9 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
                         </span>
                       </button>
                       {folder === "spam" ? (
-                        <RowAction icon="restore" label={t("forms.row.notSpam")} onPress={() => void notSpam(row)} disabled={busyId === row.id} testId={`not-spam-${row.id}`} />
+                        <RowAction icon="restore" label={t("forms.row.notSpam")} onPress={() => void notSpam(row, false)} disabled={busyId === row.id} testId={`not-spam-${row.id}`} />
                       ) : unhandled ? (
-                        <RowAction icon="check" label={t("forms.row.handle")} onPress={() => void markHandled(row, true)} disabled={busyId === row.id} testId={`handle-${row.id}`} />
+                        <RowAction icon="check" label={t("forms.row.handle")} onPress={() => void markHandled(row, true, false)} disabled={busyId === row.id} testId={`handle-${row.id}`} />
                       ) : null}
                     </li>
                   );

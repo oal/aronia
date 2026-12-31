@@ -17,15 +17,36 @@ export interface SubmissionDetailProps {
   submissionId: string;
   prev: string | null;
   next: string | null;
+  /** More submissions can be read from the next page when `next` is null. */
+  hasMoreNext?: boolean;
+  loadingNext?: boolean;
   onOpen: (id: string) => void;
+  onNext: () => void;
   onClose: () => void;
   onHandle: (view: SubmissionView, handled: boolean) => void;
   onDelete: (view: SubmissionView) => void;
   onNotSpam?: (view: SubmissionView) => void;
   busy?: boolean;
+  /** A failed write on this submission, shown here (also inside a phone's modal). */
+  problem?: unknown;
 }
 
-export function SubmissionDetail({ formId, submissionId, prev, next, onOpen, onClose, onHandle, onDelete, onNotSpam, busy = false }: SubmissionDetailProps) {
+export function SubmissionDetail({
+  formId,
+  submissionId,
+  prev,
+  next,
+  hasMoreNext = false,
+  loadingNext = false,
+  onOpen,
+  onNext,
+  onClose,
+  onHandle,
+  onDelete,
+  onNotSpam,
+  busy = false,
+  problem = null,
+}: SubmissionDetailProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -46,17 +67,22 @@ export function SubmissionDetail({ formId, submissionId, prev, next, onOpen, onC
       if (document.querySelector('[data-testid="delete-submission-dialog"]')) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (event.key === "ArrowLeft" && prev !== null) {
+      if (event.key === "ArrowLeft" && prev !== null && !loadingNext) {
         event.preventDefault();
         onOpen(prev);
-      } else if (event.key === "ArrowRight" && next !== null) {
-        event.preventDefault();
-        onOpen(next);
+      } else if (event.key === "ArrowRight" && !loadingNext) {
+        if (next !== null) {
+          event.preventDefault();
+          onOpen(next);
+        } else if (hasMoreNext) {
+          event.preventDefault();
+          onNext();
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [prev, next, onOpen]);
+  }, [prev, next, hasMoreNext, loadingNext, onOpen, onNext]);
   // Gone meanwhile: the lists and counts are refreshed, and the page says so rather than showing an error.
   useEffect(() => {
     if (!query.isError || !isGoneSubmission(query.error)) return;
@@ -67,6 +93,13 @@ export function SubmissionDetail({ formId, submissionId, prev, next, onOpen, onC
   const data = query.data;
   const gone = query.isError && isGoneSubmission(query.error);
   const title = data ? (data.summary[0]?.text || t("forms.noText")) : t("forms.detail.title");
+  const canNext = next !== null || hasMoreNext;
+  const goNext = () => {
+    if (loadingNext) return;
+    if (next !== null) onOpen(next);
+    else if (hasMoreNext) onNext();
+  };
+  const failed = problem !== null && problem !== undefined;
   return (
     <section className="panel forms-detail" aria-labelledby="forms-submission-title" data-testid="submission-detail">
       <header className="panel-header forms-detail-head">
@@ -103,7 +136,7 @@ export function SubmissionDetail({ formId, submissionId, prev, next, onOpen, onC
                 onPress={() => {
                   if (prev !== null) onOpen(prev);
                 }}
-                isDisabled={prev === null || busy}
+                isDisabled={prev === null || busy || loadingNext}
                 aria-keyshortcuts="ArrowLeft"
                 data-testid="submission-previous"
               >
@@ -113,10 +146,9 @@ export function SubmissionDetail({ formId, submissionId, prev, next, onOpen, onC
                 size="sm"
                 variant="quiet"
                 icon="chevronDown"
-                onPress={() => {
-                  if (next !== null) onOpen(next);
-                }}
-                isDisabled={next === null || busy}
+                onPress={goNext}
+                isPending={loadingNext}
+                isDisabled={!canNext || busy || loadingNext}
                 aria-keyshortcuts="ArrowRight"
                 data-testid="submission-next"
               >
@@ -142,6 +174,12 @@ export function SubmissionDetail({ formId, submissionId, prev, next, onOpen, onC
                 </Button>
               </span>
             </div>
+            {loadingNext ? (
+              <div data-testid="submission-next-loading">
+                <Loading label={t("forms.detail.loadingNext")} />
+              </div>
+            ) : null}
+            {failed ? <ProblemNotice error={problem} /> : null}
             <h3 className="forms-detail-section">{t("forms.detail.answers")}</h3>
             {data.answers.length === 0 ? (
               <p className="muted">{t("forms.detail.noAnswers")}</p>
@@ -151,7 +189,7 @@ export function SubmissionDetail({ formId, submissionId, prev, next, onOpen, onC
                   <div key={answer.key} className="forms-answer" data-answer-key={answer.key}>
                     <dt className="forms-answer-label">{answer.label || answer.name || answer.key}</dt>
                     <dd className="forms-answer-value">
-                      {answerLines(answer).map((line, i) => (
+                      {(answer.agreedText !== null ? [t("forms.answer.yes")] : answerLines(answer)).map((line, i) => (
                         <p key={i} className="forms-answer-text" dir="auto">
                           {line}
                         </p>
@@ -183,20 +221,18 @@ export function SubmissionDetail({ formId, submissionId, prev, next, onOpen, onC
                   {i18n.dateTime(data.deleteAt)} <span className="cell-detail">{i18n.relative(data.deleteAt)}</span>
                 </dd>
               </div>
-              <div>
-                <dt>{t("forms.detail.handledBy")}</dt>
-                <dd data-testid="submission-fact-handled-by">
-                  {data.handled && data.handledAt ? (
-                    data.handledBy ? (
+              {data.handled && data.handledAt ? (
+                <div>
+                  <dt>{t("forms.detail.handledBy")}</dt>
+                  <dd data-testid="submission-fact-handled-by">
+                    {data.handledBy ? (
                       t("forms.handledBy", { name: actorName(data.handledBy, i18n), when: i18n.dateTime(data.handledAt) })
                     ) : (
                       t("forms.handledByUnknown", { when: i18n.dateTime(data.handledAt) })
-                    )
-                  ) : (
-                    t("forms.detail.notHandled")
-                  )}
-                </dd>
-              </div>
+                    )}
+                  </dd>
+                </div>
+              ) : null}
             </dl>
           </>
         ) : null}

@@ -2668,6 +2668,8 @@ export const nb: Catalog = {
   "forms.detail.afterSending": "Etter sending",
   "forms.detail.successMessage": "Melding etter sending",
   "forms.detail.successPage": "Side etter sending",
+  "forms.detail.loadingNext": "Laster neste innsending…",
+  "forms.answer.yes": "Ja",
   "forms.delete.title": "Slette denne innsendingen?",
   "forms.delete.checking": "Sjekker hva som slettes…",
   "forms.delete.text": { one: "Dette sletter {count} innsending for godt. Det kan ikke angres.", other: "Dette sletter {count} innsendinger for godt. Det kan ikke angres." },

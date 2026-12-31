@@ -2682,6 +2682,8 @@ export const en = {
   "forms.detail.afterSending": "After sending",
   "forms.detail.successMessage": "Message after sending",
   "forms.detail.successPage": "Page after sending",
+  "forms.detail.loadingNext": "Loading the next submission…",
+  "forms.answer.yes": "Yes",
   "forms.delete.title": "Delete this submission?",
   "forms.delete.checking": "Checking what will be deleted…",
   "forms.delete.text": { one: "This permanently deletes {count} submission. It can't be undone.", other: "This permanently deletes {count} submissions. It can't be undone." },
