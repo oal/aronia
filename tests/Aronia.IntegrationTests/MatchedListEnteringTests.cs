@@ -1660,4 +1660,80 @@ public sealed class MatchedListEnteringTests
             Assert.Equal("Kept " + locale, (string?)FieldsOf(InputAt(await EntryAsync(host, id, locale, changeset), "a"))[field]);
         }
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UpdateScheduled_removes_an_item_in_a_language_where_the_changeset_changed_its_value(bool another)
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await BothLiveAsync(host, another ? ["a", "b"] : ["a"]);
+        (await AddLocaleAsync(host, id, "de", Fields("Formular", another ? [Input("a", "A de"), Input("b", "B de")] : [Input("a", "A de")]), "en")).Expect(HttpStatusCode.Created);
+        var changeset = await CreateChangesetAsync(host, "Changes a value of an item that goes");
+        // de moves into the changeset, so its shared draft starts again: b with an empty text, or no items, which is no change.
+        (await AddEntryAsync(host, changeset, id, ["de"], move: true)).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "de", new JsonObject { ["inputs[k:a].name"] = "changed" }, changeset)).Expect(HttpStatusCode.OK);
+        await ScheduleAsync(host, changeset);
+        (await PatchAsync(host, id, "en", new JsonObject(), ops: Op("remove", "a"))).Expect(HttpStatusCode.OK);
+
+        var updated = (await host.Authoring.PostJson($"changesets/{changeset}/update-scheduled")).Expect(HttpStatusCode.OK).Json;
+
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            var entry = await EntryAsync(host, id, locale, changeset);
+            Assert.Equal(another ? ["b"] : [], Keys(entry));
+            if (another)
+            {
+                Assert.Equal("B " + locale, (string?)FieldsOf(InputAt(entry, "b"))["label"]);
+            }
+        }
+        Assert.Contains(updated["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost" && ((string)w["message"]!).Contains("'de'", StringComparison.Ordinal));
+        var checkpoints = (await host.Authoring.GetJson($"entries/{id}/versions?locale=de&kind=checkpoint&changeset={changeset}")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var texts = new List<string>();
+        foreach (var checkpoint in checkpoints)
+        {
+            texts.Add((await host.Authoring.GetJson($"entries/{id}/versions/{(string)checkpoint!["id"]!}")).Expect(HttpStatusCode.OK).Json.ToJsonString());
+        }
+        Assert.Contains(texts, t => t.Contains("A de", StringComparison.Ordinal) && t.Contains("changed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task UpdateScheduled_treats_an_option_moved_out_of_an_item_the_shared_drafts_removed_alike_in_every_language()
+    {
+        static JsonObject[] Items(string locale) =>
+        [
+            Input("a", "A " + locale, options: new JsonArray(Option("o1", "O1 " + locale))),
+            Input("b", "B " + locale, options: new JsonArray(Option("o2", "O2 " + locale))),
+        ];
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "Form", Items("en"));
+        (await AddLocaleAsync(host, id, "nb", Fields("Skjema", Items("nb")), "en")).Expect(HttpStatusCode.Created);
+        (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "Moves an option");
+        (await PatchAsync(host, id, "en", new JsonObject
+        {
+            ["inputs"] = new JsonArray(Input("a", "A en"), Input("b", "B en", options: new JsonArray(Option("o2", "O2 en"), Option("o1", "O1 en")))),
+        }, changeset)).Expect(HttpStatusCode.OK);
+        Assert.Equal(["o2", "o1"], Options(await EntryAsync(host, id, "nb", changeset)));
+        await ScheduleAsync(host, changeset);
+        (await PatchAsync(host, id, "en", new JsonObject(), ops: Op("remove", "a"))).Expect(HttpStatusCode.OK);
+
+        var updated = (await host.Authoring.PostJson($"changesets/{changeset}/update-scheduled")).Expect(HttpStatusCode.OK).Json;
+
+        var en = await EntryAsync(host, id, "en", changeset);
+        var nb = await EntryAsync(host, id, "nb", changeset);
+        Assert.Equal(["b"], Keys(en));
+        Assert.Equal(["b"], Keys(nb));
+        Assert.Equal(Options(en), Options(nb));
+        if (Options(nb).Contains("o1"))
+        {
+            Assert.Equal("O1 nb", (string?)FieldsOf(InputAt(nb, "b"))["options"]!.AsArray().Single(o => (string?)o!["key"] == "o1")!["fields"]!["text"]);
+        }
+        else
+        {
+            Assert.Contains(updated["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
+        }
+
+        static List<string?> Options(JsonNode entry) => [.. FieldsOf(InputAt(entry, "b"))["options"]!.AsArray().Select(o => (string?)o!["key"])];
+    }
 }

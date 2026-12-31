@@ -202,7 +202,11 @@ public static class MatchedLists
         return kept;
     }
     /// <summary>The result of merging a shared draft's matched list into a changeset draft's list by item key.</summary>
-    internal sealed record MatchedListMerge(JsonArray List, bool Changed, bool Replaced);
+    internal sealed record MatchedListMerge(JsonArray List, bool Changed, bool Replaced)
+    {
+        /// <summary>Whether a text the changeset had written is gone from the list, with no other text in its place.</summary>
+        public bool LostTexts { get; init; }
+    }
 
     /// <summary>
     /// Merges a shared draft's matched list into a changeset draft's list, both against the base the changeset draft
@@ -226,8 +230,9 @@ public static class MatchedLists
         {
             list = (JsonArray)sharedList.DeepClone();
             state.Replaced = true;
+            state.LostTexts |= FindLostTexts(schema, field, context, changesetList, list);
         }
-        return new MatchedListMerge(list, !SameNode(changesetList, list), state.Replaced);
+        return new MatchedListMerge(list, !SameNode(changesetList, list), state.Replaced) { LostTexts = state.LostTexts };
     }
 
     private static bool RepeatsKey(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray list)
@@ -241,6 +246,8 @@ public static class MatchedLists
     private sealed class MergeState
     {
         public bool Replaced { get; set; }
+
+        public bool LostTexts { get; set; }
     }
 
     private static string Shape(JsonObject item) => (Shared(item) ? "shared:" : "embedded:") + TypeOf(item);
@@ -290,9 +297,10 @@ public static class MatchedLists
                 {
                     merged[key] = (JsonObject)changesetItem!.DeepClone();
                 }
-                else
+                else if (!SameNode(changesetItem, baseItem))
                 {
-                    state.Replaced |= !SameNode(changesetItem, baseItem);
+                    state.Replaced = true;
+                    state.LostTexts |= FindLostTexts(schema, field, context, new JsonArray(changesetItem!.DeepClone()), []);
                 }
             }
         }
@@ -376,6 +384,7 @@ public static class MatchedLists
             if (before is null || !SameNode(changeset, before))
             {
                 state.Replaced = true;
+                state.LostTexts |= FindLostTexts(schema, field, context, new JsonArray(changeset.DeepClone()), new JsonArray(shared.DeepClone()));
             }
             return (JsonObject)shared.DeepClone();
         }
@@ -465,6 +474,9 @@ public static class MatchedLists
         value = null;
     }
 
+    private static bool IsEmptyText(JsonNode? value) =>
+        value is null || value is JsonValue text && text.GetValueKind() == JsonValueKind.String && text.GetValue<string>().Length == 0;
+
     private static JsonNode? MergeValue(JsonNode? before, JsonNode? shared, JsonNode? changeset, MergeState state)
     {
         if (SameNode(shared, before))
@@ -474,6 +486,7 @@ public static class MatchedLists
         if (!SameNode(changeset, before) && !SameNode(shared, changeset))
         {
             state.Replaced = true;
+            state.LostTexts |= IsEmptyText(shared) && !IsEmptyText(changeset);
         }
         return shared?.DeepClone();
     }
@@ -1667,7 +1680,7 @@ public static class MatchedLists
             // lost when the value goes or changes (an invariant value takes the writer's fields, which lack it).
             foreach (var (key, beforeValue) in beforeFields)
             {
-                if (!UnknownFields.IsUnknown(set, key) || IsEmptyUnknown(beforeValue))
+                if (!UnknownFields.IsUnknown(set, key) || IsEmptyText(beforeValue))
                 {
                     continue;
                 }
@@ -1750,8 +1763,6 @@ public static class MatchedLists
             }
             return any;
         }
-        static bool IsEmptyUnknown(JsonNode? value) =>
-            value is null || value is JsonValue text && text.GetValueKind() == JsonValueKind.String && text.GetValue<string>().Length == 0;
         bool HasOwnedContent(FieldSchema nodeField, MatchedContext parentContext, JsonObject beforeNode)
         {
             if (Shared(beforeNode)) return false;
@@ -1768,7 +1779,7 @@ public static class MatchedLists
         {
             foreach (var (key, value) in fields)
             {
-                if (UnknownFields.IsUnknown(set, key) && !IsEmptyUnknown(value))
+                if (UnknownFields.IsUnknown(set, key) && !IsEmptyText(value))
                 {
                     return true;
                 }
