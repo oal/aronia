@@ -166,9 +166,17 @@ internal sealed class CliHarness : IDisposable
     public Func<HttpRequestMessage, HttpResponseMessage> Http { get; set; } =
         _ => throw new HttpRequestException("Connection refused");
 
-    public sealed record Result(int ExitCode, string Out, string Error)
+    public sealed record Result(int ExitCode, string Out, string Error, byte[]? RawOutput = null)
     {
+        public byte[] Raw => RawOutput ?? [];
+
         public System.Text.Json.Nodes.JsonObject Json => (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(Out)!;
+
+        public Result Ok()
+        {
+            Assert.True(ExitCode == 0, $"exit {ExitCode}\nstdout: {Out}\nstderr: {Error}");
+            return this;
+        }
     }
 
     public string Write(string relativePath, string content)
@@ -186,9 +194,16 @@ internal sealed class CliHarness : IDisposable
     /// <summary>The executable the CLI sees itself run as: a native binary on the PATH (it prints <c>aronia …</c>) unless a test says otherwise.</summary>
     public string? ProcessPath { get; set; } = "/usr/local/bin/aronia";
 
-    public CliContext Context(TextWriter output, TextWriter error, bool terminal = false, TimeSpan? devHostNotOursWait = null, TextReader? input = null) => new()
+    /// <summary>Environment variables the CLI sees, before the machine's own.</summary>
+    public Dictionary<string, string?> EnvironmentVariables { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>How long a file download may go without a byte.</summary>
+    public TimeSpan DownloadIdleTimeout { get; set; } = TimeSpan.FromMinutes(1);
+
+    public CliContext Context(TextWriter output, TextWriter error, bool terminal = false, TimeSpan? devHostNotOursWait = null, TextReader? input = null, Func<Stream>? openOutput = null) => new()
     {
         Out = output,
+        OpenOutput = openOutput ?? (() => new MemoryStream()),
         Error = error,
         IsTerminal = terminal,
         In = input ?? TextReader.Null,
@@ -197,24 +212,32 @@ internal sealed class CliHarness : IDisposable
         ProcessPath = ProcessPath,
         CreateHttpHandler = () => new StubHandler(Http),
         WatchDebounce = TimeSpan.FromMilliseconds(50),
+        DownloadIdleTimeout = DownloadIdleTimeout,
         DevHostNotOursWait = devHostNotOursWait ?? TimeSpan.FromSeconds(10),
-        GetEnvironmentVariable = name => name switch
-        {
-            "ARONIA_DEV_LOCK_DIR" => System.IO.Path.Combine(Directory, ".aronia-dev-locks"),
-            // A person types at the terminal, whoever runs the tests.
-            "ARONIA_AGENT" when input is not null => "0",
-            _ => Environment.GetEnvironmentVariable(name),
-        },
+        GetEnvironmentVariable = name => EnvironmentVariables.TryGetValue(name, out var value)
+            ? value
+            : name switch
+            {
+                "ARONIA_DEV_LOCK_DIR" => System.IO.Path.Combine(Directory, ".aronia-dev-locks"),
+                // A person types at the terminal, whoever runs the tests.
+                "ARONIA_AGENT" when input is not null => "0",
+                _ => Environment.GetEnvironmentVariable(name),
+            },
     };
 
     public async Task<Result> RunAsync(params string[] args) => await RunAsync(terminal: false, args);
 
-    public async Task<Result> RunAsync(bool terminal, params string[] args)
+    public async Task<Result> RunAsync(CancellationToken cancellationToken, params string[] args) => await RunAsync(terminal: false, cancellationToken, args);
+
+    public async Task<Result> RunAsync(bool terminal, params string[] args) => await RunAsync(terminal, TestContext.Current.CancellationToken, args);
+
+    private async Task<Result> RunAsync(bool terminal, CancellationToken cancellationToken, params string[] args)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
-        var exit = await AroniaCli.RunAsync(args, Context(output, error, terminal), TestContext.Current.CancellationToken);
-        return new Result(exit, output.ToString(), error.ToString());
+        using var raw = new MemoryStream();
+        var exit = await AroniaCli.RunAsync(args, Context(output, error, terminal, openOutput: () => raw), cancellationToken);
+        return new Result(exit, output.ToString(), error.ToString(), raw.ToArray());
     }
 
     public void Dispose()

@@ -1067,7 +1067,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         // walk of its document for a thousand rows, and overestimates what a filter, a stack's walk or a vector search's
         // exact branch reads, so the statement was compiled, for 20 ms to a second more, and nothing in it runs long
         // enough to gain.
-        string? prelude = query.Snippet || query.Where is not null || query.Source is StackSource || query.Mode != SearchMode.Fts ? "SET LOCAL jit = off" : null;
+        string? prelude = query.Snippet || query.Where is not null || query.Source is StackSource || query.Mode != SearchMode.Fts || query.Count ? "SET LOCAL jit = off" : null;
         if (query.Mode != SearchMode.Fts)
         {
             prelude = prelude is null ? SearchSql.VectorPrelude : prelude + "; " + SearchSql.VectorPrelude;
@@ -1075,7 +1075,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
         // The whole search has one deadline: SET LOCAL statement_timeout is only valid in a transaction, and with it the
         // setting ends with the transaction, never on the pooled connection.
-        await using var transaction = query.Source is StackSource || prelude is not null || _statementTimeout > TimeSpan.Zero
+        await using var transaction = query.Source is StackSource || prelude is not null || query.Count || _statementTimeout > TimeSpan.Zero
             ? await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct).ConfigureAwait(false)
             : null;
         var run = new SearchRun(connection, transaction, new SearchBudget(_statementTimeout, System.Diagnostics.Stopwatch.GetTimestamp(), SearchElapsed), prelude);
@@ -1083,21 +1083,23 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             await StackMatchDraftsAsync(run, query, stack, ct).ConfigureAwait(false);
         }
-        async Task<(List<DocumentHit> Items, List<bool> Fallback, bool? Short, bool? Crowded)> ReadHitsAsync(NpgsqlBatch batch, bool withMetadata)
+        async Task<(List<DocumentHit> Items, List<bool> Fallback, bool? Short, bool? Crowded, long? Total)> ReadHitsAsync(NpgsqlBatch batch, bool withMetadata)
         {
             var items = new List<DocumentHit>();
             var fallback = new List<bool>();
             bool? scanShort = null;
             bool? crowded = null;
+            long? total = null;
             await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
             await NextResultSetAsync(reader, ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
                 if (withMetadata && reader.IsDBNull(0))
                 {
-                    // The approximate statement's final metadata row: null entry id, crowded then short last.
-                    scanShort = reader.GetBoolean(reader.FieldCount - 1);
-                    crowded = reader.GetBoolean(reader.FieldCount - 2);
+                    // A vector statement's final metadata row: null entry id, crowded, short and total last.
+                    total = reader.IsDBNull(reader.FieldCount - 1) ? null : reader.GetInt64(reader.FieldCount - 1);
+                    scanShort = reader.GetBoolean(reader.FieldCount - 2);
+                    crowded = reader.GetBoolean(reader.FieldCount - 3);
                     continue;
                 }
                 var hit = MapHit(reader) with { SortValues = [reader.GetText(6)] };
@@ -1118,7 +1120,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 }
                 items.Add(hit);
             }
-            return (items, fallback, scanShort, crowded);
+            return (items, fallback, scanShort, crowded, total);
         }
 
         var vector = query.Mode != SearchMode.Fts;
@@ -1127,17 +1129,30 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         List<bool> fallback;
         bool scanShort;
         bool crowded;
+        long? total = null;
+        bool moreThan = false;
         await using (var batch = run.Begin(sql, parameters))
         {
             bool? shortFlag;
             bool? crowdedFlag;
-            (items, fallback, shortFlag, crowdedFlag) = await ReadHitsAsync(batch, withMetadata: vector).ConfigureAwait(false);
+            (items, fallback, shortFlag, crowdedFlag, total) = await ReadHitsAsync(batch, withMetadata: vector).ConfigureAwait(false);
             scanShort = vector
                 ? shortFlag ?? throw new InvalidOperationException("The approximate vector search did not report whether its scan came back short.")
                 : false;
             crowded = vector
                 ? crowdedFlag ?? throw new InvalidOperationException("The approximate vector search did not report whether its chunks grouped into too few documents.")
                 : false;
+        }
+        if (!vector && query.Count && !PageAnswersCount(query, items))
+        {
+            var (countSql, countParameters) = SearchSql.CompileCount(query);
+            var counted = await run.ScalarLongAsync(countSql, countParameters, ct).ConfigureAwait(false);
+            moreThan = counted > SearchQuery.MaxRanked;
+            total = Math.Min(counted, SearchQuery.MaxRanked);
+        }
+        else if (!vector && query.Count)
+        {
+            total = query.Offset + items.Count;
         }
         // When the HNSW scan came back short, or its chunks grouped into fewer documents than wanted while more matching
         // chunks exist, rank every matching document by its nearest matching chunk in a second statement of its own,
@@ -1156,7 +1171,13 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 {
                     await using (var batch = run.BeginExact(exactSql, exactParameters, exactTimeout))
                     {
-                        (items, fallback, _, _) = await ReadHitsAsync(batch, withMetadata: false).ConfigureAwait(false);
+                        var (exactItems, exactFallback, _, _, exactTotal) = await ReadHitsAsync(batch, withMetadata: true).ConfigureAwait(false);
+                        items = exactItems;
+                        fallback = exactFallback;
+                        if (exactTotal is { } counted)
+                        {
+                            total = counted;
+                        }
                     }
                     await run.RollbackToSavepointAsync(ct).ConfigureAwait(false);
                 }
@@ -1209,8 +1230,18 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             await transaction.CommitAsync(ct).ConfigureAwait(false);
         }
-        return new DocumentPage(items, null) { Approximate = approximate };
+        return new DocumentPage(items, total) { Approximate = approximate, MoreThanTotal = moreThan };
     }
+
+    /// <summary>
+    /// Whether a full-text page alone gives the exact total, so a counted search skips its count statement: no cursor, no
+    /// hit past the page, a match or no offset, and fewer than the ranked cap before the page's end.
+    /// </summary>
+    private static bool PageAnswersCount(SearchQuery query, List<DocumentHit> items) =>
+        query.After is null
+        && items.Count <= query.Limit
+        && (items.Count > 0 || query.Offset == 0)
+        && query.Offset + items.Count < SearchQuery.MaxRanked;
 
     /// <summary>The whole search's one deadline, checked before every statement; null when the timeout is off.</summary>
     private readonly record struct SearchBudget(TimeSpan Timeout, long Started, Func<TimeSpan>? Elapsed)
@@ -1361,7 +1392,9 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             null, ct).ConfigureAwait(false);
         var keys = await StackAdmittedDraftKeysAsync(run, query, stack, ct).ConfigureAwait(false);
         var matches = 0;
-        for (var at = 0; at < keys.Count && matches < SearchSql.MaxCandidates; at += StackBatch)
+        // A counted full-text search needs one match past the cap to tell exactly 1 000 from more than 1 000.
+        var cap = query.Count && query.Mode == SearchMode.Fts ? SearchQuery.MaxRanked + 1 : SearchQuery.MaxRanked;
+        for (var at = 0; at < keys.Count && matches < cap; at += StackBatch)
         {
             var batch = keys.GetRange(at, Math.Min(StackBatch, keys.Count - at));
             var textsJson = await StackDraftTextsBatchAsync(run, query, stack, batch, ct).ConfigureAwait(false);
@@ -1375,16 +1408,16 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                     matches++;
                 }
             }
-            if (matches >= SearchSql.MaxCandidates || at + batch.Count >= keys.Count)
+            if (matches >= cap || at + batch.Count >= keys.Count)
             {
                 break;
             }
             // Unread drafts have entry ids below the batch's last (smallest). Once as many matches (draft plus published)
-            // as the cap are at or above it, no unread draft can enter the newest MaxCandidates matches.
+            // as the cap are at or above it, no unread draft can enter the newest matches.
             var boundary = batch[^1].EntryId;
-            var (countSql, countParameters) = SearchSql.StackPublishedMatchCount(query, stack, boundary, SearchSql.MaxCandidates - matches);
+            var (countSql, countParameters) = SearchSql.StackPublishedMatchCount(query, stack, boundary, cap - matches);
             var countPublished = await run.ScalarLongAsync(countSql, countParameters, ct).ConfigureAwait(false);
-            if (matches + countPublished >= SearchSql.MaxCandidates)
+            if (matches + countPublished >= cap)
             {
                 break;
             }
@@ -1673,9 +1706,9 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
         await using var upsert = new NpgsqlCommand(
             $"""
-            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, title, indexed_at, snippet_text, snippet_outline, snippet_tags, snippet_words, snippet_etag, snippet_fields, referenced_titles)
+            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, title, title_words, indexed_at, snippet_text, snippet_outline, snippet_tags, snippet_words, snippet_etag, snippet_fields, referenced_titles)
             SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility,
-                   {SearchSql.WeightedVector("t", SearchSql.Config("d.locale"))}, {SearchSql.WeightedVector("t", "'simple'::regconfig")}, {SearchSql.TitleVector("d")}, $1,
+                   {SearchSql.WeightedVector("t", SearchSql.Config("d.locale"))}, {SearchSql.WeightedVector("t", "'simple'::regconfig")}, {SearchSql.TitleVector("d")}, {SearchSql.TitleWordsVector("d")}, $1,
                    coalesce(t.text, ''), coalesce(t.outline, '{SnippetSource.NoOutline}'), {SearchSql.Tags("t.text", SearchSql.Config("d.locale"))},
                    to_tsvector('simple', coalesce(t.text, '')), coalesce(t.snippet_etag, ''), $3, t.referenced_titles
             FROM published_documents d
@@ -1684,7 +1717,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
               ON t.entry_id = d.entry_id AND t.locale = d.locale AND t.site_id IS NOT DISTINCT FROM d.site_id AND t.read_etag = d.etag
             WHERE d.entry_id = ANY($2)
             ON CONFLICT ON CONSTRAINT search_documents_key DO UPDATE SET type = EXCLUDED.type, visibility = EXCLUDED.visibility, tsv = EXCLUDED.tsv, words = EXCLUDED.words,
-                title = EXCLUDED.title, indexed_at = EXCLUDED.indexed_at, snippet_text = EXCLUDED.snippet_text, snippet_outline = EXCLUDED.snippet_outline, snippet_tags = EXCLUDED.snippet_tags,
+                title = EXCLUDED.title, title_words = EXCLUDED.title_words, indexed_at = EXCLUDED.indexed_at, snippet_text = EXCLUDED.snippet_text, snippet_outline = EXCLUDED.snippet_outline, snippet_tags = EXCLUDED.snippet_tags,
                 snippet_words = EXCLUDED.snippet_words, snippet_etag = EXCLUDED.snippet_etag, snippet_fields = EXCLUDED.snippet_fields, referenced_titles = EXCLUDED.referenced_titles
             """, connection, transaction);
         upsert.Parameters.Add(Sql.Time(now));
@@ -1750,11 +1783,11 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
         await using var title = new NpgsqlCommand(
             $"""
-            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, title, indexed_at, snippet_text, snippet_outline, snippet_tags, snippet_words, snippet_etag, snippet_fields, referenced_titles)
+            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, title, title_words, indexed_at, snippet_text, snippet_outline, snippet_tags, snippet_words, snippet_etag, snippet_fields, referenced_titles)
             SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility,
                    setweight(to_tsvector({SearchSql.Config("d.locale")}, coalesce(d.head -> 'sys' ->> 'title', '')), 'A'),
                    setweight(to_tsvector('simple', coalesce(d.head -> 'sys' ->> 'title', '')), 'A'),
-                   {SearchSql.TitleVector("d")}, $1, '', '{SnippetSource.NoOutline}', NULL, NULL, '', NULL, NULL
+                   {SearchSql.TitleVector("d")}, {SearchSql.TitleWordsVector("d")}, $1, '', '{SnippetSource.NoOutline}', NULL, NULL, '', NULL, NULL
             FROM published_documents d WHERE d.entry_id = ANY($2)
             ON CONFLICT ON CONSTRAINT search_documents_key DO NOTHING
             """, connection, transaction);
@@ -1835,15 +1868,15 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
         await using var drafts = new NpgsqlCommand(
             $"""
-            INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, tsv, title, indexed_at, referenced_titles)
-            SELECT d.layer_id, d.site_id, d.entry_id, d.locale, d.type, {SearchSql.WeightedVector("t", SearchSql.Config("d.locale"))}, {SearchSql.TitleVector("d")}, $1, t.referenced_titles
+            INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, tsv, title, title_words, indexed_at, referenced_titles)
+            SELECT d.layer_id, d.site_id, d.entry_id, d.locale, d.type, {SearchSql.WeightedVector("t", SearchSql.Config("d.locale"))}, {SearchSql.TitleVector("d")}, {SearchSql.TitleWordsVector("d")}, $1, t.referenced_titles
             FROM draft_documents d
             JOIN unnest($3::uuid[], $4::uuid[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[], $12::text[])
               AS t(layer_id, entry_id, site_id, locale, read_etag, a, b, c, d, referenced_titles)
               ON t.layer_id = d.layer_id AND t.entry_id = d.entry_id AND t.locale = d.locale
                  AND t.site_id IS NOT DISTINCT FROM d.site_id AND t.read_etag = d.etag
             WHERE NOT d.tombstone AND d.entry_id = ANY($2)
-            ON CONFLICT ON CONSTRAINT draft_search_documents_key DO UPDATE SET type = EXCLUDED.type, tsv = EXCLUDED.tsv, title = EXCLUDED.title,
+            ON CONFLICT ON CONSTRAINT draft_search_documents_key DO UPDATE SET type = EXCLUDED.type, tsv = EXCLUDED.tsv, title = EXCLUDED.title, title_words = EXCLUDED.title_words,
                 indexed_at = EXCLUDED.indexed_at, referenced_titles = EXCLUDED.referenced_titles
             """, connection, transaction);
         drafts.Parameters.Add(Sql.Time(now));
@@ -1894,10 +1927,10 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     {
         await using var title = new NpgsqlCommand(
             $"""
-            INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, tsv, title, indexed_at, referenced_titles)
+            INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, tsv, title, title_words, indexed_at, referenced_titles)
             SELECT d.layer_id, d.site_id, d.entry_id, d.locale, d.type,
                    setweight(to_tsvector({SearchSql.Config("d.locale")}, coalesce(d.head -> 'sys' ->> 'title', '')), 'A'),
-                   {SearchSql.TitleVector("d")}, $1, NULL
+                   {SearchSql.TitleVector("d")}, {SearchSql.TitleWordsVector("d")}, $1, NULL
             FROM draft_documents d WHERE NOT d.tombstone AND d.entry_id = ANY($2)
             ON CONFLICT ON CONSTRAINT draft_search_documents_key DO NOTHING
             """, connection, transaction);
@@ -2163,13 +2196,15 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         var stamp = SearchSections.Stamp(fields);
         await using (var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false))
         await using (var command = new NpgsqlCommand(
-            // Or a search document has no words or no title: written by a host from before they were kept (a rolling deploy), which
-            // may also have rebuilt and recorded the configurations without them.
+            // Or a search document has no words, no title or no words of its title: written by a host from before they were kept
+            // (a rolling deploy), which may also have rebuilt and recorded the configurations without them.
             $"""
             SELECT ({fingerprint}) IS NOT DISTINCT FROM (SELECT value FROM system_keys WHERE name = 'search.fts')
                 AND NOT EXISTS (SELECT 1 FROM search_documents WHERE words IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM search_documents WHERE title IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM draft_search_documents WHERE title IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM search_documents WHERE title_words IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM draft_search_documents WHERE title_words IS NULL)
             """, connection))
         {
             command.Parameters.Add(Sql.Text(stamp));

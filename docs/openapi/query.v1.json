@@ -327,7 +327,7 @@
             "name": "offset",
             "in": "query",
             "required": false,
-            "description": "Entries to skip before the page, 0 to 10 000 (default 0). Not with cursor.",
+            "description": "Entries or search hits to skip before the page, 0 to 10 000 (default 0). Not with cursor.",
             "schema": {
               "type": "integer"
             }
@@ -1000,7 +1000,7 @@
     "/search": {
       "get": {
         "operationId": "search",
-        "summary": "Search in a locale: { items, next }, best match first. q takes web-search syntax (words, \"phrases\", or, -word) for full text; mode=semantic ranks by meaning and mode=hybrid fuses both (vector search). where filters the documents before the ranked candidates are chosen.",
+        "summary": "Search in a locale: { items, next } (and total, totalKind with count=exact), best match first. q takes web-search syntax (words, \"phrases\", or, -word) for full text; mode=semantic ranks by meaning and mode=hybrid fuses both (vector search). where filters the documents before the ranked candidates are chosen. offset skips ranked hits before the page, without cursor.",
         "parameters": [
           {
             "name": "site",
@@ -1077,10 +1077,28 @@
             }
           },
           {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Entries or search hits to skip before the page, 0 to 10 000 (default 0). Not with cursor.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
             "name": "cursor",
             "in": "query",
             "required": false,
             "description": "The next value of the previous page, unchanged.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "count",
+            "in": "query",
+            "required": false,
+            "description": "exact adds total and totalKind (a count query for full text).",
             "schema": {
               "type": "string"
             }
@@ -2332,6 +2350,18 @@
               "string",
               "null"
             ]
+          },
+          "total": {
+            "type": "integer",
+            "description": "With count=exact: how many hits a reader can page through (the full-text ranked cap when totalKind is moreThan)."
+          },
+          "totalKind": {
+            "enum": [
+              "exact",
+              "moreThan",
+              "ranked"
+            ],
+            "description": "With count=exact: exact (total is every match), moreThan (there are more matches than total, which is the ranked cap) or ranked (semantic and hybrid search: total is how many documents were ranked, not how many match)."
           },
           "meta": {
             "type": "object",

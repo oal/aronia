@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:f80aca394d2048579cfea2f595615f9feaaebcdd62a4169e0e7309f24a0f6cb6). The model build writes it; don't edit it by hand.
+# manifest (sha256:7551ac8a6cf509d31b390b61030e91e1c87acffb82ff0bd145278aea66c9cfd8). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -54,7 +54,7 @@ type Alternate {
   url: String
 }
 
-"A rich-text document (the portable AST, docs/spec/03-content-model.md#rich-text)."
+"A rich-text document (the portable AST, docs/spec/07-frontend.md#rich-text)."
 type RichText {
   json: JSON
 }
@@ -675,6 +675,7 @@ type FormInput {
   tag: Tag
   fixedTag: Tag
   fixed: [FormChoice!]!
+  fixedOptions: [FormOption!]!
   shared: Hero
 }
 
@@ -1337,6 +1338,17 @@ type SearchConnection {
   "The same results with what matched in each."
   hits: [SearchHit!]!
   pageInfo: PageInfo!
+  "With it selected, the search counts its hits."
+  totalCount: Int
+  "With it selected, the search counts its hits too; what the count means."
+  totalKind: SearchTotalKind
+}
+
+"How a search's total counts: every match, the full-text ranked cap with more matches beyond it, or the documents semantic and hybrid search ranked."
+enum SearchTotalKind {
+  EXACT
+  MORE_THAN
+  RANKED
 }
 
 "A search result and what matched in it."
@@ -1426,7 +1438,7 @@ type Query {
   "Entries of several types (or of any type), filtered and sorted on the fields every entry has, paged."
   entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String, offset: Int): EntryConnection
   "Search over the [Searchable] fields, best first: full text, or with vector search by meaning or both (mode), filtered on the fields every entry has (across types: the system fields)."
-  search(site: String, locale: String, q: String!, types: [EntryType!], where: EntryWhere, mode: SearchMode, prefix: Boolean, first: Int, after: String): SearchConnection
+  search(site: String, locale: String, q: String!, types: [EntryType!], where: EntryWhere, mode: SearchMode, prefix: Boolean, first: Int, after: String, offset: Int): SearchConnection
   "A page of a navigation tree: a page and its descendants (depth levels below it, every level by default, at most 64) in depth-first pre-order, paged."
   tree(site: String, root: ID, depth: Int, locale: String, first: Int, after: String): TreeConnection
   "A listing of 'article' entries, filtered, sorted and paged."

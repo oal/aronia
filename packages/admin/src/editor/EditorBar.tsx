@@ -213,18 +213,12 @@ export function EntryActions({
           {t("editor.save.retry")}
         </Button>
       ) : main.kind === "decide" ? (
-        <Button className="bar-fix" icon="alert" aria-label={t("bar.decide", { count: main.count })} onPress={onMain} isDisabled={busy} data-testid="editor-decide">
-          <span className="bar-long">{t("bar.decide", { count: main.count })}</span>
-          <span className="bar-short" aria-hidden="true">
-            {t("bar.decide.short", { count: main.count })}
-          </span>
+        <Button className="bar-fix" icon="alert" onPress={onMain} isDisabled={busy} data-testid="editor-decide">
+          {t("bar.decide", { count: main.count })}
         </Button>
       ) : main.kind === "fix" ? (
-        <Button className="bar-fix" icon="alert" aria-label={t("bar.fix", { count: main.count })} onPress={onMain} isDisabled={busy} data-testid="editor-problems-link">
-          <span className="bar-long">{t("bar.fix", { count: main.count })}</span>
-          <span className="bar-short" aria-hidden="true">
-            {t("bar.fix.short", { count: main.count })}
-          </span>
+        <Button className="bar-fix" icon="alert" onPress={onMain} isDisabled={busy} data-testid="editor-problems-link">
+          {t("bar.fix", { count: main.count })}
         </Button>
       ) : (
         <Button variant="primary" icon={main.icon} onPress={onMain} isDisabled={busy || (main.disabled ?? false)} data-testid="editor-publish">

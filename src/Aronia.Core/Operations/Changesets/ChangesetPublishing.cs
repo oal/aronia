@@ -35,6 +35,7 @@ internal static class ChangesetPublishing
         var inputs = read ?? await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
         // The inputs have the changes of changesets that aren't published or abandoned. A published one is planned, to validate it again, without its own.
         var byEntry = ids.Where(inputs.ContainsKey).SelectMany(id => inputs[id].Changes).Where(c => c.ChangesetId == changeset.Id).ToLookup(c => c.EntryId);
+        var judgeMoment = at ?? over?.At ?? (changeset.State == ChangesetStates.Scheduled ? changeset.PublishAt : null) ?? ctx.Now;
         var plans = new List<EntryPlan>();
         foreach (var id in ids)
         {
@@ -50,19 +51,31 @@ internal static class ChangesetPublishing
             {
                 loaded = TimelineAt(loaded, moment);
             }
-            plans.Add(Plan(loaded, changesFor));
+            plans.Add(Plan(loaded, changesFor, judgeMoment));
         }
         return plans;
     }
 
-    private static EntryPlan Plan(LoadedEntry loaded, IReadOnlyList<ChangeRow> changes)
+    private static EntryPlan Plan(LoadedEntry loaded, IReadOnlyList<ChangeRow> changes, DateTimeOffset moment)
     {
         var deleted = loaded.Entry.Lifecycle != "active";
         var delete = changes.Any(c => c.Kind == ChangeKinds.Delete);
         var restore = changes.Any(c => c.Kind == ChangeKinds.Restore);
         var create = changes.Any(c => c.Kind == ChangeKinds.Create);
         var published = loaded.AllParts.Where(p => p.Published is not null).ToList();
-        IReadOnlyList<PartState> publish = delete ? [] : [.. loaded.AllParts.Where(p => p.HasPending)];
+        var pending = delete ? [] : loaded.AllParts.Where(p => p.HasPending).ToList();
+        List<PartState> publishParts;
+        List<PartState> skipped;
+        if (delete)
+        {
+            publishParts = [];
+            skipped = [];
+        }
+        else
+        {
+            (publishParts, skipped) = MatchedWrites.SplitForPublish(loaded, pending, moment);
+        }
+        IReadOnlyList<PartState> publish = publishParts;
         IReadOnlyList<PartState> unpublish = delete
             ? published
             : changes.Any(c => c.Kind == ChangeKinds.Unpublish && c.Locale is null)
@@ -80,6 +93,7 @@ internal static class ChangesetPublishing
         {
             Publish = publish,
             Unpublish = unpublish,
+            SkippedCarried = skipped,
             Lifecycle = delete && !deleted ? "deleted" : restore && deleted ? "active" : null,
             Create = create,
             Changes = changes,
@@ -195,8 +209,10 @@ internal static class ChangesetPublishing
             await Publisher.ValidateAsync(ctx, next, outcomes, changeset.Id, ct, publishMoment: moment).ConfigureAwait(false);
             if (deciding)
             {
+                MatchedWrites.WarnSkipped(ctx, outcomes);
                 await Publisher.CheckWideningAsync(ctx, next, outcomes, ct, state).ConfigureAwait(false);
                 await Publishing.WarnReferencesNotLiveAsync(ctx, next, outcomes, ct, moment).ConfigureAwait(false);
+                await Publishing.WarnPicturesWithoutTextAsync(ctx, next, outcomes, ct).ConfigureAwait(false);
                 if (state.Entries.Count == 0 || !await ObservePlacesNowAsync(ctx, changeset, ct).ConfigureAwait(false))
                 {
                     await Publisher.ObservePlacesAsync(ctx, next, outcomes, ct).ConfigureAwait(false);
@@ -594,6 +610,7 @@ internal static class ChangesetPublishing
             throw Hinted(ex, outcomes.Count, publishing);
         }
         await Publishing.WarnReferencesNotLiveAsync(ctx, state, outcomes, ct, moment).ConfigureAwait(false);
+        await Publishing.WarnPicturesWithoutTextAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         if (problems is { Count: > 0 })
         {
             return outcomes;
@@ -659,6 +676,7 @@ internal static class ChangesetPublishing
         // scheduled publishes and plans included).
         var approved = await PublishFinalization.CheckApprovalAsync(ctx, changeset, expectedHash, ct).ConfigureAwait(false);
         var outcomes = await ValidateNowAsync(ctx, changeset, lockEntries: true, ct, publishing: true, at: changeset.State == ChangesetStates.Scheduled ? changeset.PublishAt : null).ConfigureAwait(false);
+        MatchedWrites.WarnSkipped(ctx, outcomes);
         // Grant limits: the publisher may publish every entry where the publish leaves it (ADR 0033).
         await EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
         var finalized = await PublishFinalization.FinalizeChangesetAsync(ctx, outcomes, ct, approved).ConfigureAwait(false);

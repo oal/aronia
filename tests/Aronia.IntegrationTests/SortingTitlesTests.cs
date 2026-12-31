@@ -13,7 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// Titles sort by the language's alphabet (#497, docs/plans/sorting.md): the fixture lists through a published listing, a
+/// Titles sort by the language's alphabet (#497, docs/spec/05-storage.md#sort-keys-497): the fixture lists through a published listing, a
 /// preview stack and entries.find; paging in both directions over mixed languages, ties, long titles and untitled
 /// entries; cursor keys; and the startup rebuild of missing keys.
 /// </summary>

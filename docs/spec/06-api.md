@@ -83,8 +83,8 @@ of a newer version may send ([11](11-dx-testing.md#environment-sync)); field val
 `where` are checked against the content model and the job's schema instead. Responses carry the result's `ETag` and, for a create (not its dry run), a
 `Location`, through two small result interfaces (`IVersionedResult`, `ICreatedResult`).
 
-**As built, the metadata of each operation** is declared next to it and published by `GET /operations`, the
-OpenAPI document and the MCP tools' annotations (M5-B and M7):
+**The metadata of each operation** is declared next to it and published by `GET /operations`, the
+OpenAPI document and the MCP tools' annotations:
 
 ```csharp
 [Operation("entries.update", Effect = Effect.Write, Scope = Scopes.ContentWrite, Summary = "…",
@@ -134,7 +134,7 @@ The catalog today:
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
-| `entries.validate` | Read | `POST /entries/{entry}/validate`: what stops the shared drafts from being published, without publishing or needing to; what only publishing has (approval, locks) isn't in it |
+| `entries.validate` | Read | `POST /entries/{entry}/validate`: what stops the shared drafts from being published, `with` others too; not what only publishing has (approval, locks) |
 | `entries.publish` | Publish | `POST /entries/{entry}/publish` (`locales`; `publishUntil` sets the entry's end time with the publish, [03](03-content-model.md#publish-until): later publishes keep it, and one already past is refused with `publishUntilPassed`; `with`, up to 100 more entries to publish in the same transaction, [below](#publishing-entries-together)) |
 | `entries.addLocale` | Write | `POST /entries/{entry}/locales` (201) |
 | `entries.unpublish` | Publish | `POST /entries/{entry}/unpublish` |
@@ -151,7 +151,7 @@ The catalog today:
 | `changesets.list` | Read | `GET /changesets` (with a site limit, leaves out changesets whose entries are all in sites the actor doesn't read before paging, [09](09-security.md#changesets-and-sites); `state`, `kind`, `limit`, `after`: the `next` of the page before; M10-D. `owner` and `author`, each `me` or an actor's id, and `awaitingMyReview`: in review, not written to by the caller (in any way, four-eyes or not), and the caller may approve, by the approve gate's rules: a person (a user, not an agent) whom the executor's policy lets run `changesets.approve`; empty for anyone else. `kind` must be a changeset kind. `sort=publishAt`, the changesets with a publish time (scheduled ones, and failed ones when it came; never a wanted time), soonest first, paged the same way; the default stays the most recently updated first. Each changeset's `owner` and its review's authors carry the actor's display `name`, and an agent's changeset has an empty `title`: surfaces name it from its owner and client. `finished`: `false` for the changesets still under way (every state but `published` and `abandoned`; what `aronia cs ls` lists by default), `true` for those two; not with `state`, and `true` not with `awaitingMyReview`. `authorClient`, the changesets written to through a client (`aronia-assistant`: the admin assistant's), by `author` when one is named; writes recorded before M22-B have no client). `site`: the changesets that touch an entry of the site (a draft, a structural change or a published version of one, which a published changeset leaves; checkpoints don't count, so an entry taken out of a changeset no longer ties it to the site; a published or abandoned changeset's recorded sites count too; shared entries belong to no site, so a changeset of shared entries alone matches none), refused for a site the model doesn't have; every item, and `changesets.get`, names the sites its entries belong to in `sites` (a finished changeset's recorded sites; sorted, empty for shared entries only) |
 | `changesets.update` | Write | `PATCH /changesets/{changeset}` (`title`, `description`, `version`; only in a state that takes writes: open, in review or approved, else `changesetNotOpen`; needs the actor to own it or a grant that may change content in one of its sites, else `refused`/`missingPermission`, [09](09-security.md#changesets-and-sites)) |
 | `changesets.addEntry` | Write | `POST /changesets/{changeset}/entries` (`move` moves the shared draft instead of copying it; with it, `baseRevision` is the shared draft's revision the caller read, and a shared draft written since is refused, `conflict`/`revisionMismatch`) |
-| `changesets.removeEntry` | Write | `POST /changesets/{changeset}/entries/{entry}/remove` (`move` moves the drafts into the shared draft instead of throwing them away, [03](03-content-model.md#changesets); with it, `baseRevision` is the newest revision of the changeset's drafts the caller read, and a move that lets more people read the entry needs the dry run's confirm token) |
+| `changesets.removeEntry` | Write | `POST /changesets/{changeset}/entries/{entry}/remove` (`move` moves the drafts into the shared draft instead of throwing them away, [03](03-content-model.md#changesets-planned-and-reviewable-changes); with it, `baseRevision` is the newest revision of its drafts the caller read, and a move that lets more people read the entry needs the dry run's confirm token) |
 | `changesets.diff` | Read | `GET /changesets/{changeset}/diff` (after a review, `since`: which one, and per entry what changed since its reviewer read it, [03](03-content-model.md#changeset-lifecycle)) |
 | `changesets.compare` | Read | `GET /changesets/{changeset}/compare` (what the admin's review reads, for an open or a published changeset, [below](#comparing-a-changeset-m24)) |
 | `changesets.validate` | Read | `POST /changesets/{changeset}/validate` |
@@ -218,26 +218,26 @@ M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the
 | `system.reset` | Destructive | `POST /system/reset` (deletes all content and what names it: the sync state, so the next pull starts from the beginning, and webhook deliveries not yet sent; keeps the schema, sites, users, tokens, webhooks and files; the new event log starts with `content.reset`; allowed in `development` and `test`, refused in `staging` and `production` (`environmentPolicy`); the dry run, and a real call that stops for its confirm token, count without deleting or locking; the real call takes every sync source's lock before its table locks, so a pull in flight commits first and is cleared; in `test` every client confirms it with the dry run's token (in `development`, agents), and a database another environment stamped is refused; needs `settings.manage` and `content.delete` besides the `admin` scope, so a user's own admin-scoped token isn't enough) |
 
 Outside the catalog: `GET /meta`, `GET /operations`, `GET /operations/{name}`, `GET /openapi.json`, and
-`POST /auth/local` (the local developer identity, below). `GET /operations` shows each operation's `noAgents` flag and
-describes its MCP tool (`mcpTool: { name, title, description, annotations, assistant }`, from `[McpTool]`; the annotations
-are `McpToolRules`'s, the same both MCP servers use): the core's curated tools and modules' own; an operation with
-`noAgents: true` is not offered as a tool by either MCP server or the assistant. With `AddIdentity()`/`AddMcp()` the host also
-serves the OAuth endpoints (`/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, the sign-in and consent pages, and
-the CLI's client metadata document `/oauth/clients/aronia-cli`; since M8-B1 also `POST /oauth/register` for dynamic
-client registration, `POST /oauth/device_authorization` and the device page `/oauth/device` for the device flow, and
-the client credentials grant at `/oauth/token`) and their metadata, the pages built-in users reach by
-email (`/auth/invitation`, `/auth/recovery`, `/auth/recover`, `/auth/done`; M8-A; `/auth/recover` only queues the
-request, which the `users.recovery` job mails), the host's own pages' session ([ADR 0025](../adr/0025-the-admin-calls-the-authoring-api-with-session-bound-tokens.md):
+`POST /auth/local` (the local developer identity, below). `GET /operations` shows each operation's `noAgents` and
+`file` flags (its answer is a file, as `uploads.file`; Content-Type can't tell) and describes its MCP tool (`mcpTool: { name, title, description, annotations, assistant }`, from
+`[McpTool]`; the annotations are `McpToolRules`'s, the same both MCP servers use): the core's curated tools and modules'
+own; an operation with `noAgents: true` is not offered as a tool by either MCP server or the assistant. With
+`AddIdentity()`/`AddMcp()` the host also serves the OAuth endpoints (`/oauth/authorize`, `/oauth/token`,
+`/oauth/revoke`, the sign-in and consent pages, the CLI's client metadata document `/oauth/clients/aronia-cli`,
+`POST /oauth/register` for dynamic client registration, `POST /oauth/device_authorization` and the device page
+`/oauth/device` for the device flow, and the client credentials grant at `/oauth/token`) and their metadata, the pages
+built-in users reach by email (`/auth/invitation`, `/auth/recovery`, `/auth/recover`, `/auth/done`; `/auth/recover`
+only queues the `users.recovery` job), the host's own pages' session ([ADR 0025](../adr/0025-the-admin-calls-the-authoring-api-with-session-bound-tokens.md):
 `GET /auth/signin?return=` signs a person in to the host itself and returns to the path; `POST /auth/session/token`
 gives a page on the host, same origin with the session cookie, a bearer token for the Authoring API bound to the
 session, at most 15 minutes, with the user and the session's step-up; `GET /auth/step-up?return=` and its posts
 `/auth/step-up/passkey/options`, `/auth/step-up/passkey`, `/auth/step-up/local` and `GET /auth/step-up/provider/{name}`
-record a step-up on the session; the token answer carries the session's `csrf`, which `POST /auth/signout` needs
-to end the session and revoke its tokens), the review and approval UI at `/admin` with `AddAdmin()` (a static
-bundle on this API, [09 Security](09-security.md#approvals)),
-and `/mcp` ([08 Agents](08-agents.md#mcp-server), [09 Security](09-security.md#identity)); they are outside the
-catalog and the OpenAPI document. The Authoring API also accepts OAuth access tokens (`aro_`) issued for it
-(resource `{host}/api/authoring/v1`; the CLI's own client gets tokens for this resource only).
+record a step-up on the session; the token answer carries the session's `csrf`, which `POST /auth/signout` needs to
+end the session and revoke its tokens), the review and approval UI at `/admin` with `AddAdmin()` (a static bundle on
+this API, [09 Security](09-security.md#approvals)), and `/mcp` ([08 Agents](08-agents.md#mcp-server),
+[09 Security](09-security.md#identity)); they are outside the catalog and the OpenAPI document. The Authoring API also
+accepts OAuth access tokens (`aro_`) issued for it (resource `{host}/api/authoring/v1`; the CLI's own client gets
+tokens for this resource only).
 
 A changeset read (`changesets.get`, and the result of every changeset write; list items too) has its `state`, `version`,
 `contentHash`, `publishAt` (only while scheduled or failed; null otherwise), `wantedPublishAt` (only while open, in review
@@ -285,7 +285,7 @@ operation runs again in a new transaction, up to four attempts, with a short ran
 
 **The catalog stays a dispatcher, not a framework.** An operation is a record plus a handler class, plus metadata.
 The generated endpoints are ordinary ASP.NET Core minimal APIs. Any one of them can be replaced with a hand-written
-endpoint that calls the executor, for example for streaming uploads or a custom response shape. As built, an operation
+endpoint that calls the executor, for example for streaming uploads or a custom response shape. An operation
 whose input implements `IUploadInput` (`uploads.create`) keeps its generated endpoint, which, for a multipart body,
 streams the `file` part through the domain core's upload pipeline into a staging file and hands the staged upload to
 the executor with the bound input; permissions, dry runs, idempotency and events apply as for any operation. There is no RPC
@@ -296,10 +296,10 @@ protocol of its own, and nothing stops a host from mapping its own endpoints bes
 ([13](13-admin.md#comparing-on-the-pages-m24)). The admin compares a changeset on its pages, before and after, in two preview frames.
 Published-only tokens are built, and version overlays and `changesets.compare`.
 
-- **`preview.createToken`'s other forms** (M24-A and M24-B). `published: true` makes a token that reads what is published now, as
+- **`preview.createToken`'s other forms**. `published: true` makes a token that reads what is published now, as
   a preview (`private, no-store`, stega marks, a reader admitted to every visibility, the overlay's features): it reads the published
-  source with a preview's behaviour, not a stack with no layers, and is the before side of an open changeset. *As built*:
-  `published` beside `changesets` or `shared: true` is `usage`/`badInput`; like any preview it has no feed. `versions: { changeset, side }` (M24-B1;
+  source with a preview's behaviour, not a stack with no layers, and is the before side of an open changeset. `published` beside
+  `changesets` or `shared: true` is `usage`/`badInput`; like any preview it has no feed. `versions: { changeset, side }` (
   `side` is `before` or `after`) makes a token that reads a
   [version overlay](03-content-model.md#preview) of a published changeset: everything as published now, except the changeset's
   entries, at the versions it published (`after`) or at the versions those replaced (`before`). Making the token builds and stores the
@@ -451,10 +451,10 @@ Every write refuses a version ref (`badRef`).
 It is null when the page has none there, and an entry summary's `address` is the same; `sys.url` stays the published path.
 While it is null, `sys.addressNeeds` names the empty fields it is built from.
 
-For an actor with a limited grant ([09](09-security.md#grant-limits-m21)), `entries.get` adds `sys.rights`
-(`{ variant, invariant }`: which of `content.write`, `content.publish`, `content.delete` and `changesets.approve` the
-actor holds where the entry is in the layer read, for the locale read and for the shared part), and each `sites.tree`
-item carries the same `rights`. It is advice for a UI; every call is still checked.
+For a limited grant ([09](09-security.md#grant-limits-m21)), `entries.get` adds `sys.rights`
+(`{ variant, invariant, matchedItems }`: `content.write`, `content.publish`, `content.delete` and
+`changesets.approve` at the entry in the layer read, for locale and shared, and if matched-list items may
+change); `sites.tree` items share `rights`. Core checks.
 
 Paths and URLs are built too. The executor's JSON binding (`BindInputAsync`, used by the HTTP endpoints and the remote
 MCP server; the CLI and the stdio MCP go through HTTP) replaces each one at an entry-reference position of the
@@ -473,7 +473,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 
 ### Paging, selection, filtering
 
-- **Paging** uses keyset cursors (opaque, sealed), or `offset` for numbered pages: how many entries to skip, with `limit`. Cursors suit "load more" and exports; `offset` with a total (`count=exact`, `totalCount`, `WithTotal`) suits "page 3 of 24". `offset` and `cursor` together are `usage`/`badInput`. Both order by the id last, so pages of an unchanged listing never overlap or leave a gap; entries can move between pages when content changes. `limit` defaults to 50, max 500.
+- **Paging** uses keyset cursors (opaque, sealed), or `offset` for numbered pages: how many hits to skip, with `limit`. Cursors suit "load more" and exports; `offset` with a total (`count=exact`, `totalCount`, `WithTotal`) suits "page 3 of 24". `offset` and `cursor` together are `usage`/`badInput`. Both order by the id last, so pages of an unchanged listing never overlap or leave a gap; entries can move between pages when content changes. `limit` defaults to 50, max 500. Listings and searches take `offset`; a search pages within the hits it ranked (below).
 - **Selection** (`select`): a compact projection syntax that is the same in both APIs:
 
   ```
@@ -520,7 +520,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 - **Sorting** (`sort=-publishedOn,title`): a name sorts by the content field when that field is `[Sortable]` in every
   queried type, otherwise by the system field of that name (so `title` sorts by the entry's title when a type's own
   `title` field isn't `[Sortable]`). The id is always the final tie-breaker. The system `title` sort and every
-  `[Sortable]` text field compare the stored language key (`SortKeys.Of`, docs/plans/sorting.md) as bytes
+  `[Sortable]` text field compare the stored language key (`SortKeys.Of`, ADR 0040) as bytes
   (`COLLATE "C"`/`BINARY`), so both storages give the same order: the site's language alphabet for nb, nn, da, sv, fi,
   de and en, the general order for other locales, numbers by value, and each document's key made in its own locale's
   rules. Missing, null and empty titles and text fields sort last ascending and first descending. Other `[Sortable]`
@@ -547,7 +547,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 ```
 
 - `code` is one of a small, stable set. `reason` comes from a **typed enum per code** that is documented and
-  published in the OpenAPI document, so clients can switch on it (as built: every reason with its description and
+  published in the OpenAPI document, so clients can switch on it (every reason with its description and
   hint in the `Problem` schema's `x-aronia-reasons`, and per operation in `GET /operations`). Reasons that are free strings described
   only in prose can't be switched on.
 - `hint` tells a person or an agent what to do next. `fix`, when present, is a machine-applicable next step: an
@@ -706,7 +706,7 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   The view's current revision needs no lookup; an older one is found by reading the entry's events back to it.
 - **Where a write goes:** the named `changeset`, or `target: "shared"` for the shared draft. With neither, people's
   clients write to the shared draft and agent clients write to the actor's per-client changeset (policy-configurable,
-  see [03 Content model](03-content-model.md#changesets-planned-and-reviewable-changes)). As built, `entries.create`,
+  see [03 Content model](03-content-model.md#changesets-planned-and-reviewable-changes)). `entries.create`,
   `entries.update` and `entries.addLocale` take both; `entries.get` takes `changeset` to read through one;
   `entries.unpublish`, `entries.delete` and `entries.restore` take `changeset` to record the change in it instead of
   applying it. A token carries its client's name and whether it is an agent (set when it is issued, and a service client's token takes the client's mark); the development
@@ -768,15 +768,15 @@ the first one's id and number at the top for single-part entries, the locales th
 }
 ```
 
-- `draft.changedFields` lists the top-level fields the draft changes relative to its base, which is the unit of
-  merging in v1. `otherLocales` lists each other language whose draft this write changed by carrying a matched list's
-  change to it ([03](03-content-model.md#components)): its locale, the part's new revision (the operation takes one
-  revision for every part it changes), and the fields its draft changes, empty when the carry returns the language to
-  its published version and deletes the draft. It is empty unless a carry changed another language, and every entry
-  write result carries it; `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` report it empty,
-  and a dry run gives the same as the real call. A matched-list carry warns `matchedListKeys`, and `textsLost` naming
-  each language whose texts it removed or replaced and whether a checkpoint or the published version holds them, as
-  [03](03-content-model.md#components) says.
+- `draft.changedFields` lists the top-level fields the draft changes relative to its base, the unit of merging in v1.
+  `otherLocales` lists each other language whose draft this write changed by carrying a matched list's change or
+  entering with the shared drafts ([03](03-content-model.md#components)): its locale, the part's new revision (one
+  revision for every part it changes), and the fields its draft changes, empty when a carry returns the language to
+  its published version and deletes the draft. Every entry write result carries it; `entries.create`,
+  `entries.duplicate` and `entries.addLocale` with `from` report it empty, and a dry run matches the real call. A
+  matched-list carry warns `matchedListKeys`, and `textsLost` naming each language whose texts it removed or
+  replaced, as [03](03-content-model.md#components) says. A publish leaving out a non-live
+  carried-only language warns `languageNotLive`; its carry warns `textsLost` on lost texts.
 - `changes` lists exactly what this write changed, per component by key, from the same differ as
   `changesets.diff`: list ops and a list set whole show up as the items inserted (`before` null), removed (`after`
   null) and changed inside, and the list's order (`sections#order`) unless the list is the old one with removed items
@@ -1150,18 +1150,18 @@ An optional reference to an entry that isn't live is `null` on the site, so a pu
 - **It is judged as the site is after the publish.** A target that goes live in the same publish gives no warning. One whose end time
   has passed when the changeset publishes, or is scheduled to, does, with that time in the message.
 - **Only what this publish puts live is asked**, never what was live before.
+- **`pictureWithoutText`** has the same fields: a part going live shows an image without `alt` or a text of its own.
+  Only dry runs and validations give it.
 - When the caller withholds personal data and the field of the entry the warning is about holds it, the warning stays without its `target`.
 
 ### Publishing entries together
 
-`entries.publish` takes `with`, a list of other entries to publish from the shared draft together with the one in the path. It
-is for work that only holds as a whole: a new page under a new section, or settings that require a page which isn't live.
+`entries.publish` takes `with`, a list of other entries to publish from the shared draft together with the one in the path.
 
 - **One transaction, judged together.** Each entry goes through the checks it would alone (rights, approvals, grant limits,
   fields, routes, scheduled changesets), against a site where all of them are published. A parent or a required reference in
   the list counts as live if publishing it puts it there. Either all of it goes live or none of it.
-- **One dry run, one confirm token.** The token binds to every entry named, so an edit to any of them after the dry run makes it
-  stale.
+- **One dry run, one confirm token.** An edit to any of the entries after the dry run makes the token stale.
 - **The result** describes the first entry as before. Its `with` has one item for each other entry, in the order given: `entry`,
   `type`, `changes`, `published` and `unchanged`. An entry that is the same as on the site has `published: null` and
   `unchanged: true`, and doesn't stop the others. An entry named twice counts once.
@@ -1200,7 +1200,7 @@ changeset's with `changeset`), drafts included, a page at a time:
   document or the published one; a draft document that exists is the source even when its title is null, empty or only
   ignorable characters (it then has no title key). With a locale chosen a type with variants sorts by that language's
   rules; a type without variants keeps its entry's default-locale rules; without one, by the
-  language its title is shown in. Keys compare as bytes on both storages (docs/plans/sorting.md), so nb, nn, da, sv,
+  language its title is shown in. Keys compare as bytes on both storages (ADR 0040), so nb, nn, da, sv,
   fi, de and en have their letters' order and numbers sort by value. Entries without a title there (missing, null or
   empty) come last in either direction, by id in the same direction: a draft without its title field (an
   asset without one goes by its file's name; a cleared title is untitled). The entry id, in the same direction, breaks ties. The cursor
@@ -1273,15 +1273,15 @@ changeset's with `changeset`), drafts included, a page at a time:
 
 `entries.search` is full-text search over a layer's view: the shared drafts (the default) or a
 changeset's, drafts and entries never published included, filtered by type, site and locale, each
-entry once with its summary (as `entries.find` gives one), the locale it matched in, whether the document that matched
-is a draft (`drafted`), whether its title alone matches (`inTitle`), its rank and a snippet with the matches' offsets. `q` reads as a web search does (quoted
-phrases, `or`, `-word`), up to 200 characters. Entries whose title matches come first, whatever their type, and the best match first in each part:
-a long text that says a word often would otherwise outrank the page named by it. Draft documents get search documents of their own
-(`draft_search_documents`), built by the search indexer from the same events as the published ones, so
+entry once with its summary (as `entries.find` gives one), the locale it matched in, whether it is a draft (`drafted`),
+whether its title alone matches (`inTitle`), its rank and a snippet with match offsets. `q` reads as a web search does (quoted
+phrases, `or`, `-word`), up to 200 characters. Words that are all stop words in a language are looked for in titles there, as written (phrases, `or` and `-word` still work): such hits have `inTitle: true` and a rank divided by the title's length, never in text, which most pages have. A stop-word-only query that only excludes finds nothing. Entries whose title matches come first, and the best match first in each part:
+a long text that says a word often would otherwise outrank the page named by it. Draft documents get search documents
+(`draft_search_documents`), built by the search indexer from the same events, so
 a draft write becomes searchable after the indexer's interval, as publishing does for the Query API. A search reads the
-layer's drafted documents from them and every other entry's from `search_documents`; each lookup is cut at the newest
+layer's drafts from them and every other entry's from `search_documents`; each lookup is cut at the newest
 1 000 matches per locale before ranking, and at the newest 1 000 titles that match, which an old page is found by however many newer
-texts say the words. So ranking, snippets and summaries cost a bounded number of rows; the index lookup itself grows with the matches. The cursor is the last match's `inTitle`, rank and id. In a changeset's view an entry the changeset holds no draft of and
+texts say the words. So ranking, snippets and summaries cost a bounded number of rows; the index lookup grows with matches. The cursor is the last match's `inTitle`, rank and id. In a changeset's view an entry it holds no draft of and
 never published is searched in its shared draft's search documents (a third side per locale, cut the same way), and
 its summary carries `layer: "shared"` ([Finding entries](#finding-entries)).
 
@@ -1419,7 +1419,7 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
 | `GET /sites/{site}/tree?root=&depth=&limit=&cursor=&select=` | Navigation trees, a page of a depth-first walk at a time |
 | `GET /sites/{site}/singletons/{type}?locale=&select=` | Settings, header, footer |
 | `GET /sites/{site}/routes?locale=&limit=&cursor=` | Every route with `lastModified` and `alternates`, a sitemap feed for sitemaps and static builds |
-| `GET /search?site=&locale=&q=&type=&where=&mode=fts\|semantic\|hybrid&select=` | Search |
+| `GET /search?site=&locale=&q=&type=&where=&mode=fts\|semantic\|hybrid&select=&limit=&offset=&cursor=&count=&snippet=&prefix=` | Search |
 | `GET /feed?site=&since=` | The **change feed**: published upserts and removals since a cursor (`since=latest` starts at the end of the log now), for incremental static builds, external indexes and the Astro content layer |
 | `GET /assets/{id}/{filename}?w=&h=&fit=&fmt=&q=&fp=&sig=` | Assets and image transforms ([10 Platform](10-platform.md#media)) |
 | `GET /preview/stream` (preview token) | SSE: "changeset X changed entries […]", for live preview refreshes |
@@ -1655,7 +1655,7 @@ The REST endpoints are declared once (route, parameters, engine call), and route
   the same snapshot. `offset` is 0 to `Aronia:Query:MaxOffset` (default 10 000; 0 permits only 0); negative, over it,
   or with a non-empty `cursor` is `badInput` (empty is absent). Past the end gives `items: []`, `next: null` and the
   real total when asked. `next` is the cursor at the page's last row; `offset` is not in its fingerprint. REST, batch,
-  GraphQL and `Skip` take `offset`; trees, routes, search, counts and the feed do not.
+  GraphQL and `Skip` take `offset` for listings and searches; trees, routes, counts and the feed do not.
 - **Caching.** Every JSON body carries `meta.cacheTags`, the same tags as the header (`Aronia:Cache:TagHeader`, default
   `Cache-Tag`). Entries whose fields or system data are returned (items, tree nodes, expanded references, shared
   components) add `e:{id}`; stubs add none (their anchored URLs add `a:{anchorRouteId}`); listings add
@@ -1894,14 +1894,13 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   in all are open on a replica; another is `rate_limited`/`tooManyStreams` (429). Framework adapters proxy it to
   the browser with the token from their HttpOnly cookie.
 
-### As built (M4-B): preview stacks, batch and search
+### Preview stacks, batch and search
 
 - **Preview tokens** (`arp_`, `preview.createToken`) work on every Query endpoint of their site (another site is
   `refused`). The token's stack is the shared drafts (when it names them) and then its changesets in the token's order,
   over published content; the reader sees every visibility. Responses are `Cache-Control: private, no-store`, still
   carry their cache tags and ETag, and never set cookies. The feed lists published changes only, so it is
-  `usage`/`notSupported` with a preview token. The engine reads a stack exactly as it reads published content: the
-  source changes, not the plan (05). Listings, filters, sorting and keyset paging see the stack's documents (a draft
+  `usage`/`notSupported` with a preview token. Listings, filters, sorting and keyset paging see the stack's documents (a draft
   that changes a sorted field moves; a draft-only page appears; a tombstone hides its entry). Resolve tries the
   stack's draft routes first (draft-only pages, draft slug changes, pages moved below a mount or a reference prefix the
   layer changes); a published path whose page has another path in the stack answers with a redirect to it, and one
@@ -1909,13 +1908,13 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   breadcrumbs, reference stubs and field fallback read the stack too. **Stack semantics:** a stack reads as publishing
   its layers in order would: an entry drafted in one layer as that layer has it, and the overlap (an entry drafted in
   several layers, a page whose parent another layer renames, a mounted page whose mount another layer moves, settings that say where a mount is) merged per
-  request, field by field (ADR 0013, amended in M5-A and M5-A2); a batch builds the overlay once per site. The overlay
+  request, field by field (ADR 0013); a batch builds the overlay once per site. The overlay
   runs on the Query API's pool and `statement_timeout` (`unavailable`/`queryTimeout`), and merges at most
   `Aronia:Query:OverlayLimit` entries (default 200): above it the rest read as their highest layer has them, and the
   response's `meta.warnings` holds `{ "code": "overlayLimited", "message" }` (each batch sub-query's too) with the
   header `Aronia-Overlay: limited; left-out=N`.
   A new page in a stack's tree goes after its published siblings, lower layers first, in the order its layer created
-  them (the shared drafts, which record no order, by id: uuidv7, so creation order to the millisecond), or at the key
+  them (the shared drafts by id: uuidv7), or at the key
   its `create` recorded when it was created after or before a sibling, as a publish places it; the walk pages through
   a stack's tree as it does the published one ([Trees](#trees)).
 - **Batch:** `GET /batch?q=<json>` (the batch as JSON with object keys sorted and no insignificant whitespace, so equal
@@ -1935,7 +1934,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
 - **Statement timeout:** Query API statements run with a `statement_timeout` (`Aronia:Query:StatementTimeout`, default
   5 s, zero turns it off; a separate connection pool from operations). A search's statements share one deadline, each
   getting the time left; a read that runs longer is `unavailable`/`queryTimeout` (in a batch, that sub-query's problem).
-- **Search:** `GET /search?site=&locale=&q=&type=&where=&mode=&select=&limit=&cursor=&snippet=&prefix=` returns `{ items, next }`, entries
+- **Search:** `GET /search?site=&locale=&q=&type=&where=&mode=&select=&limit=&offset=&cursor=&count=&snippet=&prefix=` returns `{ items, next }` (and `total`, `totalKind` with `count=exact`), entries
   shaped like a listing's, best match first: `ts_rank_cd` over the search document (the title at weight A and the
   `[Searchable(Weight)]` fields at theirs, rich text by its text nodes, including those of a page's embedded components and
   plain objects at any depth and inside rich text, where the outer rich text stops at embedded components and a
@@ -1945,10 +1944,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   only a snippet read as an actor that withholds personal data leaves it out) in the locale's text-search configuration,
   ties by id, keyset-paged. Ranking is capped: a query matching more than 1 000 documents ranks the newest 1 000
   (by entry id, which is time-ordered) and returns only those, so a common word costs what a selective one does. A match counts towards the 1 000 only if it has a published document, is of
-  a type asked for and admits the reader, by what the document says now. (On Postgres a published search without `where` sorts its
-  matches newest first, of the types asked for by their search documents, and looks them up in the documents only until it has
-  1 000; with `where` it joins them all first, since the filter's index may find the few documents at once. The
-  result is the same.) `q` takes web-search syntax (words, `"phrases"`, `or`, `-word`; 1–256 characters). Text the engine looks up (`q`, a resolve path, a singleton's `key`) can't contain U+0000, as no stored text can: `usage`/`badInput` (`badPath` for a path) through REST, batch and GraphQL alike.
+  a type asked for and admits the reader, by what the document says now. `offset` and `count=exact` follow a listing's rules (`offset` is 0 to `Aronia:Query:MaxOffset`, not with `cursor`; past the ranked hits gives `items: []`, `next: null` and the total). `total` is how many hits a reader can page through; `totalKind` is `exact` up to 1 000 matches, `moreThan` when a 1 001st match shows `total` is the ranked cap of 1 000, or `ranked` for semantic and hybrid (`total` is how many documents were ranked, not how many match). Counting changes neither the hits nor their order. `q` takes web-search syntax (words, `"phrases"`, `or`, `-word`; 1–256 characters). Text the engine looks up (`q`, a resolve path, a singleton's `key`) can't contain U+0000, as no stored text can: `usage`/`badInput` (`badPath` for a path) through REST, batch and GraphQL alike.
   `where` is a listing's filter (its operators, `[Filterable]` rule and `fieldHidden` check; [Filtering](#paging-selection-filtering)),
   applied to the documents **before** the candidates are chosen: in full text (and prefix search) it is part of the
   match before the newest 1 000 are taken, and in vector search it filters the nearest-chunk scan before at most
@@ -1968,12 +1964,13 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   sub-query's `meta`, GraphQL's `extensions.warnings`); hybrid fuses the two filtered lists. It is part of the cursor (another `where` refuses the cursor with `badCursor`), and a filter
   on a field with a visibility makes the answer private. A preview stack applies it to the stack's documents, as
   listings do (`ancestor` reads the stack's tree).
-  `mode=fts` is the default. Since M10-A, with vector search (`Aronia.Search.Vector`, [10](10-platform.md#search)),
+  An offset page that falls back to full text (`searchFallback`) ranks by full text at that offset, with `no-store`, the header and the warning, full-text `next` and a full-text total; like an approximate page (`searchApproximate`), it can repeat or miss hits from the page before, which following `next` avoids.
+  `mode=fts` is the default. With vector search (`Aronia.Search.Vector`, [10](10-platform.md#search)),
   `mode=semantic` ranks by meaning (the cosine similarity of the query's embedding to the documents' nearest chunk, at
   most 200 documents) and `mode=hybrid` fuses the full-text and the vector lists by reciprocal rank (1 / (60 + r) per
   list); both keep `select`, visibility, paging (a cursor is bound to its mode), cache tags and preview tokens (in a
   stack, drafted documents rank by full text only). Without the package they are `notSupported`; a provider that fails
-  is `unavailable`/`embeddingsUnavailable`. Since M10-B a query embedding comes from the replica's cache (the last
+  is `unavailable`/`embeddingsUnavailable`. A query embedding comes from the replica's cache (the last
   `QueryCacheSize`, least recently used out first) or from the provider within two budgets: the request's `search`
   rate policy ([rate limits](#rate-limits)) and the replica's own (`Aronia:Search:Vector:MaxQueryEmbeddingsPerMinute`,
   120, and `MaxConcurrentQueryEmbeddings`, 4, apart from the indexer's pace). Without room the search ranks by full text
@@ -1987,7 +1984,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   locale (no entry fallback). Published documents are matched through `search_documents`, which the search indexer (an
   event consumer in the worker role, 10) keeps current, so a publish shows up after its next pass; a preview stack also
   matches its drafted documents by the vector computed from them. Cache tags are `e:` per item and
-  `l:{site}:{type}:{locale}` per searched type. No highlights in v0. **Snippets (since v1):** `snippet=true` (a batch's
+  `l:{site}:{type}:{locale}` per searched type. **Snippets:** `snippet=true` (a batch's
   `"snippet": true`) gives each item `meta.snippet`: `{ "text", "matches": [{ "start", "end" }] }`, an excerpt of the
   entry's searchable text (its `[Searchable]` fields in document order, nested components' and plain objects' too, rich
   text as its text blocks and stopping at embedded components; nested text cut at 100 000 characters per entry; the
@@ -1997,33 +1994,28 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   after the limit; a search without it costs nothing more. With `select=sys` a hit is what a result list shows (title, URL and
   snippet), and its document's texts are never read: the snippet's text is kept with the search document ([10](10-platform.md#search)).
   A snippet always says what the entry says now, also when the search index hasn't caught up with a publish. A semantic hit's snippet is the excerpt's opening words when
-  no word matches; a hit with no searchable text has `null`. GraphQL selects it: `search { hits { node { … } snippet {
-  text matches { start end } } } }` (`hits` reads the same page as `nodes`; selecting `snippet` turns it on).
-  **Sections (since 0.1.0-preview.6):** a snippet whose first match is in a rich text field, below one of its top-level
-  headings, also has `section`: `{ "field", "index", "heading", "level", "id" }`, the field's key, the heading's position
-  among the field's top-level headings (0 first, so a heading whose text comes twice is still told apart), its text (the first 1 000 characters) and
-  level, and its `attrs.id` when it names one (omitted otherwise, and when it is longer than that). A front end links the hit to that heading's anchor.
-  It is found from the snippet: the engine takes the searchable text the excerpt came from (with each tag Postgres's parser read in that text, which the query returns with the snippet, as one space,
-  as `ts_headline` gives it back), finds the fragment holding the first match in it, and takes the heading that
-  part of the text is under (a block inside a list or an embedded component counts as the top-level node holding it).
-  A match in a nested rich-text field names that field's nearest heading, and a nested field of a component embedded in
-  rich text inherits the heading above that component node in the parent rich text when it has none of its own. When
-  the fragment isn't found, the match with the text just before it, or the match alone, is used only where it is in the
-  text once; otherwise there is no section rather than a wrong one. A match above the first heading, in a field that
-  isn't rich text, or in the title has none. GraphQL's
-  `SearchSnippet` has `section { field index heading level id }`.
-  **Search as you type (since 0.1.0-preview.6):** `prefix=true` (a batch's `"prefix": true`, GraphQL's `prefix: true`)
+  no word matches; a hit with no searchable text has `null`. GraphQL selects it (`hits` reads the same page as `nodes`;
+  selecting `snippet` turns it on).
+  **Sections:** a snippet whose first match is in a rich text field, below one of its top-level headings, also has
+  `section`: `{ "field", "index", "heading", "level", "id" }`, the field's key, the heading's position among the field's
+  top-level headings (0 first), its text (the first 1 000 characters) and level, and its `attrs.id` when it names one
+  (omitted otherwise, and when it is longer than that). A match in a
+  nested rich-text field names that field's nearest heading, and one in a component embedded in rich text inherits the
+  heading above that component node when it has none of its own. When the fragment isn't found, a match is used only
+  where it is in the text once; otherwise there is no section rather than a wrong one. A match above the first heading,
+  in a field that isn't rich text, or in the title has none. GraphQL's `SearchSnippet` has
+  `section { field index heading level id }`.
+  **Search as you type:** `prefix=true` (a batch's `"prefix": true`, GraphQL's `prefix: true`)
   makes the last word of `q` also find the words it begins, when `q` doesn't end in a space or a quote and the word is at
   least two letters or digits, outside a phrase, not `-word`, not `or` and not right after `or` (joined with AND, it
   would undo the OR). The words before it keep web-search syntax and match the stems as before (unless they are only
   stop words); the last is matched as a prefix of the document's words as written: a search document keeps them beside
   its stems (`search_documents.words`, the same fields at the same weights in the `simple` configuration, which neither
-  stems nor drops stop words). So `do` finds `document`, `usin` finds `using` (whose stem `use` it isn't a prefix of),
-  `configuratio` finds `configuration`, and `postgres` doesn't find `posts` (whose stem `post` it begins). The rank adds
-  the two parts. Snippets mark the words the prefix matched (and the other forms of their stems). A prefix search's
+  stems nor drops stop words), so `usin` finds `using` (whose stem it isn't a prefix of) and `postgres` doesn't find
+  `posts` (whose stem `post` it begins). The rank adds the two parts. Snippets mark the words the prefix matched (and the other forms of their stems). A prefix search's
   cursor is its own (another search refuses it with `badCursor`), and vector modes rank their vector side as before.
 
-Authoring API tokens are separate from Query API tokens. As built, the Authoring API accepts personal access
+Authoring API tokens are separate from Query API tokens. The Authoring API accepts personal access
 tokens (`aru_`) and service tokens (`ars_`); read (`arr_`) and preview (`arp_`) tokens are refused there
 (`unauthenticated`/`invalidToken`) and are enforced by the Query API from M4. `Aronia:Authoring:DevelopmentToken` still
 signs in as the local developer identity, from loopback in a `development` environment only (configuring it elsewhere
@@ -2046,9 +2038,10 @@ held to it by itself, a batch by the sum of its sub-queries and a GraphQL operat
 | The entries a query may return | 1 each: one for `resolve`, an entry by id and a singleton; `limit` (GraphQL's `first`), or the default page size, for a listing, a search and a tree |
 | What each of them expands | The expanded entry's own cost for each reference, link or asset field, times 10 in a list. Lists of components and plain objects inside one another are one stored document, so together they count as one list |
 | A count (`counts`, `count=exact`, `totalCount`) | 2 000: it reads every entry its filter matches, however few come back, and that number isn't known before it runs. `counts` costs the values it may return beside it |
-| A search | 1 000: it ranks up to a thousand matches whatever its page size |
+| A search | 1 000: it ranks up to a thousand matches whatever its page size; its `offset` costs nothing extra |
+| A search's count (`count=exact`, `totalCount`, `totalKind`) | 1 000: full text may repeat its match; semantic and hybrid reuse the ranking |
 | A page of a tree | 500: the walk may step over pages hidden from the reader |
-| An offset | `offset / 10`: skipping 10 000 costs 1 000, as a search does |
+| An offset | `offset / 10`: skipping 10 000 costs 1 000 on a listing; a search's offset is free |
 
 A stub costs nothing. The default has room for a page of 500 entries that each expand three lists of references, or for eight
 counts beside a page's own reads (a request of nothing but counts is refused at ten); the message names what each part cost. The host's own code reading in process
@@ -2179,7 +2172,7 @@ and M9-B's plan), and since M9-B1 served:
   as `@deprecated` aliases while `[RenamedFrom]` stays, and a retired field is `@deprecated`. Types and root fields
   carry descriptions.
 - **Naming rule.** Names are taken in a fixed order: the schema's own (`Query`, `Entry`, `Sys`, `Route`, `EntryRoute`,
-  `Redirect`, `Gone`, `ResolveResult`, `PageInfo`, `TreeConnection`, `TreeItem`, `EntryConnection`, `SearchConnection`, `EntryWhere`,
+  `Redirect`, `Gone`, `ResolveResult`, `PageInfo`, `TreeConnection`, `TreeItem`, `EntryConnection`, `SearchConnection`, `SearchTotalKind`, `EntryWhere`,
   `EntrySort`, `EntryType`, `SearchHit`, `SearchSnippet`, `SnippetMatch`, `ImagePresets`, the scalars and the filter inputs), then content types (`Pascal(key)`; one
   whose name is taken gets `Entry`, or `Component` for a component type: the built-in `redirect` type is
   `RedirectEntry`), enums (`…Enum` when taken), plain objects (`…Object`), interfaces (the C# name without its `I`, or
@@ -2202,8 +2195,8 @@ and M9-B's plan), and since M9-B1 served:
   fields aren't there to select), `CountedString { string }` (an enum's member is its key, and a list's decimals are strings, as in a listing), `CountedNumber { number }` or
   `CountedBoolean { boolean }`. A field the reader doesn't get is in the enum, and refused when it is read (`fieldHidden`), as in `where`;
   `tree(site, root, depth, locale, first, after)` → `TreeConnection { nodes: [TreeItem { entry depth hasChildren }]
-  pageInfo treeVersion }`, a page of the REST tree's walk (`first` its `limit`, `after` its cursor); `search(site, locale, q, types, where: EntryWhere, mode, prefix, first, after)` → `SearchConnection` (`nodes`, `hits { node snippet }`,
-  `pageInfo`); a field
+  pageInfo treeVersion }`, a page of the REST tree's walk (`first` its `limit`, `after` its cursor); `search(site, locale, q, types, where: EntryWhere, mode, prefix, first, after, offset)` → `SearchConnection` (`nodes`, `hits { node snippet }`,
+  `pageInfo`, and `totalCount` and `totalKind: SearchTotalKind` (`EXACT`, `MORE_THAN`, `RANKED`), either of which asks the search to count; `offset` skips ranked hits as REST's); a field
   per singleton type (`siteSettings(site, key?, locale)`); `__typename` is `Query`. Every root compiles to the REST
   call it mirrors with the engine's `Selection`; wherever a root may return several types (`resolve`, `entry`,
   `entries`, `tree`, `search`, a reference to several types) the selection is per entry type, which REST's `select`

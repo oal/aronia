@@ -102,7 +102,7 @@ public sealed class RateLimitOptions
     public RateLimitPolicyOptions Statistics { get; set; } = new() { PerActor = 600, PerNetwork = 240 };
 
     /// <summary>
-    /// Form submissions (docs/spec/06-api.md#rate-limits, docs/spec/09-security.md#forms): per service token with
+    /// Form submissions (docs/spec/06-api.md#rate-limits): per service token with
     /// <c>forms:submit</c> on the CMS's, which a site's visitors share, and per the visitor's network from
     /// <c>Aronia-Visitor-Address</c>. A header that is missing or isn't an address counts against one shared key for the token.
     /// </summary>

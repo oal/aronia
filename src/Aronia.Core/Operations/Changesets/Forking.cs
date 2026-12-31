@@ -39,7 +39,11 @@ internal static class Forking
                 bases.Remove(field);
             }
             draft = new DraftRow(part.Part.EntryId, part.Locale, changesetId, revision, (JsonObject)shared.Data.DeepClone(), shared.ParentId,
-                changed, bases, Conflicts.OnlyChanged(shared.Conflicts, changed), ctx.Actor.ToRef(), ctx.Now);
+                changed, bases, Conflicts.OnlyChanged(shared.Conflicts, changed), ctx.Actor.ToRef(), ctx.Now)
+            {
+                // Sync writes the source's values as its own content, so its forks are not carried-only drafts.
+                CarriedOnly = !ctx.MatchedCarryDisabled && shared.CarriedOnly,
+            };
         }
         else
         {

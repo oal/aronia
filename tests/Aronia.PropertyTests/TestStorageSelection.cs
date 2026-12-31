@@ -3,7 +3,7 @@ using Aronia.TestStorage;
 
 namespace Aronia.PropertyTests;
 
-/// <summary>Runs this suite on the storage the environment names (docs/plans/sqlite.md).</summary>
+/// <summary>Runs this suite on the storage the environment names (docs/spec/02-architecture.md#sqlite-storage).</summary>
 internal static class TestStorageSelection
 {
     [ModuleInitializer]

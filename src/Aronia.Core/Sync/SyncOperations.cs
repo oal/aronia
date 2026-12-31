@@ -1037,6 +1037,8 @@ internal static class SyncApplier
     public static async ValueTask<SyncResult> ApplyPageAsync(OperationContext ctx, string key, string direction, string? pullSource, SyncSourceRow? row, SyncChanges page,
         SyncApplyOptions options, CancellationToken ct, IReadOnlyList<(Guid Entry, SyncBaseRow Base)>? settled = null)
     {
+        // Rule 16: sync writes every language as the source has it, and doesn't carry.
+        ctx.MatchedCarryDisabled = true;
         var sourceLabel = pullSource ?? page.Environment.Name;
         if (row?.SourceId is { } known && page.Environment.Id is { } now && known != now && !options.Reset)
         {
@@ -1346,8 +1348,9 @@ internal static class SyncApplier
                             SetAsideReason(closure.Reasons.GetValueOrDefault(member, $"It depends on the entry {createdRemovals.First()}, which the source no longer has live."))));
                         continue;
                     }
-                    if (createdRemovals.Contains(member) || conflicts.Any(c => c.Entry == member))
+                    if (createdRemovals.Contains(member) || pendingLeaves.Contains(member) || conflicts.Any(c => c.Entry == member))
                     {
+                        // A pending leave is already settled as unchanged here: it leaves without being reported (#1054).
                         continue;
                     }
                     var memberState = await PendingStateOfAsync(ctx, pendingRow!, createdPendingId, member, pendingStates, ct).ConfigureAwait(false);
@@ -1548,7 +1551,13 @@ internal static class SyncApplier
                 await ctx.StepAsync(new RemoveChangesetEntriesHandler(), OperationContext.DescriptorOf(typeof(RemoveChangesetEntry)),
                     new RemoveChangesetEntries { Changeset = closedPendingId, Entries = [.. closedRemovals.Order()] }, ct).ConfigureAwait(false);
             }
-            written = [.. restores.Select(e => new PlanStepResult(-1, "restore", e, "restored")), .. appliedSteps];
+            IReadOnlyList<PlanStepResult> restored = [];
+            if (restores.Count > 0)
+            {
+                var restoredSteps = restores.Select(e => new PlanStepResult(-1, "restore", e, "restored")).ToList();
+                restored = changeset is { } restoring ? await PlanExecutor.NameAsync(ctx, restoredSteps, restoring, ct).ConfigureAwait(false) : restoredSteps;
+            }
+            written = [.. restored, .. appliedSteps];
         }
         await ctx.Platform.UpsertSyncSourceAsync(new SyncSourceRow(key, direction, page.Environment.Id, page.Environment.Name, page.Environment.Kind, page.Next, changeset,
             CaughtUp: !page.More, ctx.Now, row?.LastPublishedAt, ctx.Now), ct).ConfigureAwait(false);
@@ -2024,8 +2033,10 @@ internal static class SyncApplier
     public static async ValueTask<SyncResult> FinishAsync(OperationContext ctx, SyncSourceRow row, bool publish, CancellationToken ct)
     {
         // Sync carries the source's end times even after they have passed here, so its own validation and publish allow them.
+        // It writes every language as the source has it, and matched-list carry stays off when it publishes too.
         var allowedPast = ctx.AllowsPastPublishUntil;
         ctx.AllowsPastPublishUntil = true;
+        ctx.MatchedCarryDisabled = true;
         try
         {
             return await FinishCoreAsync(ctx, row, publish, ct).ConfigureAwait(false);

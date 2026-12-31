@@ -242,7 +242,7 @@ public sealed class SiteReader
         var result = await Track(() => _engine.EntryAsync(Scope, id, Locale, selection, cancellationToken), cancellationToken).ConfigureAwait(false);
         if (result.Problem is { Reason: "restricted" } restricted)
         {
-            // Live, but not for this reader: the caller can ask the visitor to sign in (docs/spec/09-security.md#visibility).
+            // Live, but not for this reader: the caller can ask the visitor to sign in (docs/spec/09-security.md#visibility-m20).
             throw new ProblemException(restricted);
         }
         // Another type's entry isn't a T: not found, as the id of nothing.
@@ -399,7 +399,11 @@ public sealed class SiteReader
         var result = await Track(() => _engine.SearchAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken), cancellationToken).ConfigureAwait(false);
         var items = result.Body!["items"]!.AsArray().OfType<JsonObject>()
             .Select(item => new SearchHit<T>(Read<T>(item, selection, query: true)));
-        return new SearchPage<T>([.. items], (string?)result.Body["next"]);
+        return new SearchPage<T>([.. items], (string?)result.Body["next"])
+        {
+            Total = (int?)(long?)result.Body["total"],
+            TotalKind = SearchTotalKindOf(result.Body["totalKind"]),
+        };
     }
 
     internal async Task<SearchValuePage<TResult>> SearchProjectedAsync<T, TResult>(SearchRequest request, IReadOnlyList<ContentTypeSchema> types,
@@ -408,8 +412,25 @@ public sealed class SiteReader
         var selection = Model.SelectionForProjection<T, TResult>(Scope.Site, typeof(T), types, include, _includes, projection, Scope.Reader);
         Searched = true;
         var result = await Track(() => _engine.SearchAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken), cancellationToken).ConfigureAwait(false);
-        return new SearchValuePage<TResult>([.. Project(result, types, selection, projection).Select(e => new SearchValue<TResult>(e))], (string?)result.Body!["next"]);
+        return new SearchValuePage<TResult>([.. Project(result, types, selection, projection).Select(e => new SearchValue<TResult>(e))], (string?)result.Body!["next"])
+        {
+            Total = (int?)(long?)result.Body["total"],
+            TotalKind = SearchTotalKindOf(result.Body["totalKind"]),
+        };
     }
+
+    private static SearchTotalKind? SearchTotalKindOf(JsonNode? node) => node switch
+    {
+        null => null,
+        JsonValue value when value.TryGetValue<string>(out var text) => text switch
+        {
+            "exact" => SearchTotalKind.Exact,
+            "moreThan" => SearchTotalKind.MoreThan,
+            "ranked" => SearchTotalKind.Ranked,
+            _ => throw new InvalidOperationException($"The search's totalKind '{text}' isn't known."),
+        },
+        _ => throw new InvalidOperationException("The search's totalKind isn't a string."),
+    };
 
     /// <summary>The most values the engine's <c>in</c> takes.</summary>
     private const int MaxIdsPerRead = 100;

@@ -10,6 +10,7 @@ using Aronia.Problems;
 using Aronia.Sync;
 using Aronia.AspNetCore;
 using Aronia.TestStorage;
+using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -1416,6 +1417,10 @@ public sealed class SyncTests : IDisposable
         var back = await PullAsync(target);
         Assert.True((string?)back[^1]["step"] == "published", string.Join("\n", back.Select(s => s.ToJsonString())));
         Assert.Empty(Conflicts(back));
+        var applied = back.SelectMany(s => (s["applied"] as JsonArray ?? []).OfType<JsonObject>()).ToList();
+        var restored = applied.Single(s => (string?)s["action"] == "restore");
+        Assert.Equal((kari, "author", "Kari Again", (string?)null), ((string?)restored["entry"], (string?)restored["type"], (string?)restored["title"], (string?)restored["key"]));
+        Assert.Contains(applied, s => (string?)s["action"] != "restore" && (string?)s["entry"] == kari && (string?)s["type"] == "author" && (string?)s["title"] == "Kari Again");
         Assert.Equal("Kari Again", Field((await target.Query.GetJson($"entries/{kari}?site=docs")).Expect(HttpStatusCode.OK).Json, "name"));
         Assert.Equal("upToDate", (string?)(await PullAsync(target))[^1]["step"]);
 
@@ -1848,6 +1853,98 @@ public sealed class SyncTests : IDisposable
         var resolved = (await target.Query.GetJson($"sites/main/resolve?path={Uri.EscapeDataString("/reports_2023--q4")}")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal(page, (string?)resolved["entry"]!["id"]);
         Assert.Equal("Reports", (string?)resolved["entry"]!["fields"]!["heading"]);
+    }
+
+    [Fact]
+    public async Task Rule_16_sync_writes_each_language_as_the_source_has_it_without_carrying()
+    {
+        await using var source = await SourceAsync();
+        JsonObject Input(string key, string label) => new()
+        {
+            ["key"] = key,
+            ["type"] = "formInput",
+            ["fields"] = new JsonObject { ["label"] = label, ["name"] = "inv-" + key },
+        };
+        var created = (await source.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Input("a", "A en")) },
+        })).Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+        (await source.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Input("a", "A nb")) },
+        })).Expect(HttpStatusCode.Created);
+        (await source.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, id));
+
+        // The source's published languages differ on purpose: en has b, nb has only a.
+        var enWithB = new JsonArray(Input("a", "A en"), Input("b", "B en")).ToJsonString();
+        await Database.ExecuteAsync(source,
+            "UPDATE aronia.versions SET data = jsonb_set(data, '{inputs}', $2::jsonb) WHERE id = (SELECT published_version_id FROM aronia.parts WHERE entry_id = $1 AND locale = 'en')",
+            Guid.Parse(id), enWithB);
+
+        await using var target = await TargetAsync(source);
+        var steps = await PullAsync(target);
+        Assert.Equal("published", (string?)steps[^1]["step"]);
+        List<string?> Keys(JsonNode entry) => [.. entry["fields"]!["inputs"]!.AsArray().Select(i => (string?)i!["key"])];
+        var en = (await target.Authoring.GetJson($"entries/{id}?locale=en")).Expect(HttpStatusCode.OK).Json;
+        var nb = (await target.Authoring.GetJson($"entries/{id}?locale=nb")).Expect(HttpStatusCode.OK).Json;
+        // If sync carried from the first language written, nb's step would remove b from en (and nb would differ).
+        Assert.Equal(["a", "b"], Keys(en));
+        Assert.Equal(["a"], Keys(nb));
+        Assert.Equal("A nb", (string?)nb["fields"]!["inputs"]![0]!["fields"]!["label"]);
+    }
+
+    [Fact]
+    public async Task Sync_clears_carried_only_when_forking_a_shared_draft_so_a_live_source_language_publishes()
+    {
+        await using var source = await SourceAsync();
+        JsonObject Input(string key, string label) => new()
+        {
+            ["key"] = key,
+            ["type"] = "formInput",
+            ["fields"] = new JsonObject { ["label"] = label, ["name"] = "inv-" + key },
+        };
+        var created = (await source.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Input("a", "A en")) },
+        })).Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+        (await source.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Input("a", "A nb")) },
+        })).Expect(HttpStatusCode.Created);
+        (await source.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, id));
+
+        await using var target = await TargetAsync(source);
+        (await target.Authoring.PostJson("entries", new JsonObject
+        {
+            ["id"] = id, ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Input("a", "A en")) },
+        })).Expect(HttpStatusCode.Created);
+        (await target.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Input("a", "A nb")) },
+        })).Expect(HttpStatusCode.Created);
+        (await target.Authoring.PostJson($"entries/{id}/publish", new JsonObject { ["locales"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+        var storage = target.Services.GetRequiredService<IStorage>();
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            var draft = (await session.Content.GetSharedDraftsAsync(Guid.Parse(id), Ct)).Single(d => d.Locale == "nb");
+            await session.Content.SaveDraftAsync(draft with { CarriedOnly = true }, Ct);
+            await session.CommitAsync(Ct);
+        }
+
+        var steps = await PullAsync(target, new JsonObject { ["theirs"] = true });
+        Assert.True((string?)steps[^1]["step"] is "published" or "upToDate", string.Join("\n", steps.Select(s => s.ToJsonString())));
+        Assert.True(await Database.ScalarAsync(target,
+            "SELECT count(*) FROM aronia.published_documents WHERE entry_id = $1 AND locale = 'nb'", Guid.Parse(id)) > 0);
     }
 
     /// <summary>A sync source client that can be made to fail, or to be slow with files, around the real one; it counts the files it is asked for.</summary>

@@ -9,7 +9,7 @@ namespace Aronia.IntegrationTests;
 
 /// <summary>
 /// Conflict markers as <c>entries.get</c> returns them name their entries as an entry's own fields do: reference stubs
-/// with title and address, expanded in the same reads as the fields and never stored (docs/spec/03-content-model.md#changesets).
+/// with title and address, expanded in the same reads as the fields and never stored (docs/spec/03-content-model.md#three-kinds-of-state-per-part).
 /// </summary>
 public sealed class ConflictMarkerReferenceTests
 {

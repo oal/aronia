@@ -129,6 +129,15 @@ public static class QueryOpenApi
         return meta;
     }
 
+    private static JsonObject SearchTotal(JsonObject schema)
+    {
+        schema["properties"]!["total"] = Described(Type("integer"),
+            "With count=exact: how many hits a reader can page through (the full-text ranked cap when totalKind is moreThan).");
+        schema["properties"]!["totalKind"] = Described(new JsonObject { ["enum"] = new JsonArray("exact", "moreThan", "ranked") },
+            "With count=exact: exact (total is every match), moreThan (there are more matches than total, which is the ranked cap) or ranked (semantic and hybrid search: total is how many documents were ranked, not how many match).");
+        return schema;
+    }
+
     private static JsonObject Schemas()
     {
         var sys = new JsonObject
@@ -208,7 +217,7 @@ public static class QueryOpenApi
             ["ValueCounts"] = withMeta(Object(("items", Array(Object(
                 ("value", new JsonObject { ["oneOf"] = new JsonArray(Ref("Stub"), Type("string"), Type("number"), Type("boolean")) }), ("count", Type("integer"))))), ("more", Type("boolean")))),
             ["SearchHit"] = hit,
-            ["SearchList"] = withMeta(Object(("items", Array(Ref("SearchHit"))), ("next", Type("string", true)))),
+            ["SearchList"] = withMeta(SearchTotal(Object(("items", Array(Ref("SearchHit"))), ("next", Type("string", true))))),
             ["Tree"] = withTreeVersion(withMeta(Object(("items", Array(Ref("TreeItem"))), ("next", Type("string", true))))),
             ["RouteList"] = withMeta(Object(("items", Array(Object(("path", Type("string")), ("locale", Type("string")), ("id", Type("string")), ("type", Type("string")),
                 ("lastModified", Type("string")), ("alternates", new JsonObject { ["type"] = "object", ["additionalProperties"] = Type("string") })))),

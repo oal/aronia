@@ -11,7 +11,7 @@ using System.Text.Json.Nodes;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// <c>changesets.removeEntry</c> with <c>move</c> (docs/spec/03-content-model.md#changesets): what a changeset has of an entry goes back into
+/// <c>changesets.removeEntry</c> with <c>move</c> (docs/spec/03-content-model.md#changesets-planned-and-reviewable-changes): what a changeset has of an entry goes back into
 /// the shared draft, merged with what is there, and nothing is lost on the way.
 /// </summary>
 public sealed partial class MoveOutOfChangesetTests

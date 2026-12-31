@@ -2,17 +2,17 @@
 // found. Holds no rule: both are the core's.
 import { Link } from "@tanstack/react-router";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { aboutFields, cyclePages, errorHint, errorText, explainProblem } from "../../api.js";
+import { aboutFields, brokenRequest, cyclePages, errorHint, errorsToShow, errorText, explainProblem } from "../../api.js";
 import { CyclePages } from "../../components/CyclePages.js";
 import { Icon } from "../../components/icons.js";
-import { NotLiveNotice } from "../../components/NotLiveList.js";
-import { Loading, ProblemNotice } from "../../components/Problem.js";
+import { NotLiveNotice, WithoutTextNotice } from "../../components/NotLiveList.js";
+import { Loading, ProblemNotice, RequestLink } from "../../components/Problem.js";
 import { Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { isObject } from "../../model/diff.js";
-import { notLiveIn } from "../../model/notLive.js";
+import { notLiveIn, withoutTextIn } from "../../model/notLive.js";
 import type { FormModel } from "../../model/form.js";
-import { fieldOf, useEntryTitles, useFormModel } from "../changeset/PublishProblems.js";
+import { fieldOf, ProblemFixButton, useEntryTitles, useFormModel } from "../changeset/PublishProblems.js";
 import type { HeldEntry, ReviewRow } from "./entries.js";
 
 type Validation = AuthoringResult<"changesets.validate">;
@@ -51,8 +51,10 @@ export function ReviewProblems({ changeset, rows, conflicts, result, error, pend
   }
   const problem = groups.size === 0 && result !== undefined && !result.valid ? (result.problem ?? null) : null;
   const notLive = notLiveIn(result?.warnings);
+  const withoutText = withoutTextIn(result?.warnings);
   const model = useFormModel();
-  const titles = useEntryTitles(notLive.items.flatMap((item) => [item.entry, item.target]).filter((id) => !isUnreadable(id)), changeset);
+  const titles = useEntryTitles([...notLive.items, ...withoutText.items].flatMap((item) => [item.entry, item.target]).filter((id) => !isUnreadable(id)), changeset);
+  const named = (entry: string) => (isUnreadable(entry) ? { title: nameOf(entry), type: typeOf(entry) ?? null } : { title: titles.get(entry)?.title ?? t("entry.untitled"), type: titles.get(entry)?.type ?? null });
   return (
     <section className="review-problems" id={PROBLEMS_ID} tabIndex={-1} aria-label={t("review.validation")}>
       {conflicts > 0 ? (
@@ -116,9 +118,10 @@ export function ReviewProblems({ changeset, rows, conflicts, result, error, pend
           <ProblemText problem={problem} changeset={changeset} model={model} type={undefined} />
         </Notice>
       ) : null}
-      <NotLiveNotice items={notLive.items} more={notLive.more} named={(entry) => (isUnreadable(entry) ? { title: nameOf(entry), type: typeOf(entry) ?? null } : { title: titles.get(entry)?.title ?? t("entry.untitled"), type: titles.get(entry)?.type ?? null })} model={model} changeset={changeset}>
+      <NotLiveNotice items={notLive.items} more={notLive.more} named={named} model={model} changeset={changeset}>
         <p className="notice-hint">{t("notLive.addToChangeset")}</p>
       </NotLiveNotice>
+      <WithoutTextNotice items={withoutText.items} more={withoutText.more} named={named} model={model} changeset={changeset} />
     </section>
   );
 }
@@ -127,21 +130,25 @@ function ProblemText({ problem, changeset, model, type }: { problem: Problem; ch
   const i18n = useI18n();
   const said = explainProblem(problem.reason, problem.extensions, i18n) ?? { title: problem.title, message: problem.detail, hint: problem.hint };
   const pages = cyclePages(problem.reason, problem.extensions);
+  const errors = errorsToShow(problem.reason, problem.errors ?? []);
+  const broken = brokenRequest(problem.reason, problem.extensions);
   // The fields listed say it with their labels.
-  const message = (problem.errors?.length ?? 0) > 0 && aboutFields(problem.reason) ? i18n.t("problem.fields.text") : said.message;
+  const message = errors.length > 0 && aboutFields(problem.reason) ? i18n.t("problem.fields.text") : said.message;
   return (
     <>
       <strong>{said.title}</strong>
       {message ? <span> {message}</span> : null}
       <CyclePages pages={pages} changeset={changeset} />
-      {pages.length === 0 && problem.errors && problem.errors.length > 0 ? (
+      {broken ? <RequestLink id={broken.id} /> : null}
+      {/* What is wrong in another request isn't about this entry: that request's page says it. */}
+      {pages.length === 0 && broken === null && errors.length > 0 ? (
         <ul className="problem-list">
-          {problem.errors.map((e, i) => {
+          {errors.map((e, i) => {
             const field = fieldOf(model, type, e.pointer, i18n.t);
             return (
               <li key={i} className="problem-entry">
                 <span className="problem-summary">
-                  {field ? null : <code>{e.pointer}</code>} {errorText(e, i18n, field?.own ?? null)}
+                  {e.locale ? <span className="chip">{i18n.languageName(e.locale)}</span> : null} {field ? null : <code>{e.pointer}</code>} {errorText(e, i18n, field?.own ?? null)}
                 </span>
                 {errorHint(e) ? <p className="notice-hint">{errorHint(e)}</p> : null}
               </li>
@@ -150,6 +157,7 @@ function ProblemText({ problem, changeset, model, type }: { problem: Problem; ch
         </ul>
       ) : null}
       {said.hint && message === said.message ? <p className="notice-hint">{said.hint}</p> : null}
+      <ProblemFixButton fix={problem.fix} changeset={changeset} />
     </>
   );
 }

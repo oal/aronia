@@ -10,7 +10,7 @@ using static Aronia.IntegrationTests.Statistics.Stats;
 
 namespace Aronia.IntegrationTests.Statistics;
 
-/// <summary>What the numbers say (docs/plans/statistics.md, items 9 and 10): days, changes, lists and their cursors, and who may read them.</summary>
+/// <summary>What the numbers say (docs/spec/10-platform.md#statistics, docs/spec/09-security.md#statistics): days, changes, lists and their cursors, and who may read them.</summary>
 public sealed class StatisticsReadTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

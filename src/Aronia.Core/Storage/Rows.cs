@@ -24,7 +24,7 @@ public sealed record EntryRow(Guid Id, string Type, string? SiteId, string Lifec
 
     /// <summary>
     /// The visibility its published documents carry: its own, its type's minimum and, for a placed tree page, its parent's
-    /// effective visibility (docs/spec/09-security.md#visibility). Written by publishing. An entry that was taken down keeps the one it
+    /// effective visibility (docs/spec/09-security.md#visibility-m20). Written by publishing. An entry that was taken down keeps the one it
     /// was last live with, so who could read it is known after it went.
     /// </summary>
     public string EffectiveVisibility { get; init; } = Content.VisibilityRule.PublicName;
@@ -154,6 +154,12 @@ public sealed record DraftRow(
     /// shared draft, whose view revisions live on the part.
     /// </summary>
     public JsonObject? FieldRevisions { get; init; }
+
+    /// <summary>
+    /// True while the draft exists only because a matched-list write carried changes into it. Publishing its language
+    /// then needs that language to be live; a write of its own clears it.
+    /// </summary>
+    public bool CarriedOnly { get; init; }
 
     /// <summary>
     /// The state of the entry's other parts this draft stood beside, by locale: the revision of a part's draft in this layer, or the

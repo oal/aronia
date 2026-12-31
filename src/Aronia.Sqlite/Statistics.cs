@@ -103,7 +103,7 @@ internal static class Statistics
         ["forms_submissions_form"] = ("forms_submissions", "5000 50 5 1 1"),
         ["forms_submissions_delete"] = ("forms_submissions", "5000 1"),
         ["forms_submissions_handled_by"] = ("forms_submissions", "5000 500"),
-        // The statistics module's (docs/plans/statistics.md, item 8), made by it at startup (SqliteStatisticsStore): a few hundred pages a day.
+        // The statistics module's (docs/spec/10-platform.md#statistics), made by it at startup (SqliteStatisticsStore): a few hundred pages a day.
         ["statistics_bot_pages_entry"] = ("statistics_bot_pages", "50000 100 5"),
         ["statistics_search_clicks_entry"] = ("statistics_search_clicks", "50000 100 5"),
         ["statistics_views_entry"] = ("statistics_views", "200000 400 2"),

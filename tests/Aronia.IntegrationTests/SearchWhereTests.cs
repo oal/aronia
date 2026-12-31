@@ -15,7 +15,7 @@ using Aronia.TestStorage;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// A search's <c>where</c> (docs/spec/06-api.md#search, issue #510): the listing's filter applied to the documents
+/// A search's <c>where</c> (docs/spec/06-api.md#preview-stacks-batch-and-search, issue #510): the listing's filter applied to the documents
 /// before candidates are chosen, on every surface, paged by a cursor bound to it, on published content and a preview
 /// stack.
 /// </summary>
@@ -83,6 +83,37 @@ public sealed class SearchWhereTests
         var restAncestor = (await host.Query.GetJson($"search?site=docs&type=article&q=bike&limit=50&where[ancestor]={root}")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal(Set(a, b, c, d), graphqlIds);
         Assert.Equal(graphqlIds, Ids(restAncestor));
+
+        // The total counts the filtered matches, in REST, batch and GraphQL, and past the end still gives it.
+        var counted = (await host.Query.GetJson(filtered + "&count=exact")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(Set(b, c), Ids(counted));
+        Assert.Equal(("exact", 2L), ((string?)counted["totalKind"], (long?)counted["total"]));
+        var past = (await host.Query.GetJson(filtered + "&offset=10&count=exact")).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(Ids(past));
+        Assert.Null(past["next"]);
+        Assert.Equal(("exact", 2L), ((string?)past["totalKind"], (long?)past["total"]));
+        var batchPast = (await host.Query.PostJson("batch", new JsonObject
+        {
+            ["past"] = new JsonObject
+            {
+                ["search"] = new JsonObject
+                {
+                    ["site"] = "docs", ["type"] = "article", ["q"] = "bike", ["limit"] = 50, ["offset"] = 10, ["count"] = "exact",
+                    ["where"] = new JsonObject { ["publishedOn"] = new JsonObject { ["gte"] = "2027-02-01" } },
+                },
+            },
+        })).Expect(HttpStatusCode.OK).Json["past"]!.AsObject();
+        Assert.Equal(("exact", 2L), ((string?)batchPast["totalKind"], (long?)batchPast["total"]));
+        Assert.Empty(Ids(batchPast));
+        var graphqlCounted = (await host.Query.PostJson("graphql", new JsonObject
+        {
+            ["query"] = $$"""{ search(site: "docs", types: [article], q: "bike", where: { ancestor: { eq: "{{root}}" } }, first: 1, offset: 10) { nodes { id } pageInfo { hasNextPage } totalCount totalKind } }""",
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.Null(graphqlCounted["errors"]);
+        var searchConnection = graphqlCounted["data"]!["search"]!;
+        Assert.Empty(searchConnection["nodes"]!.AsArray());
+        Assert.False((bool)searchConnection["pageInfo"]!["hasNextPage"]!);
+        Assert.Equal(("EXACT", 4L), ((string?)searchConnection["totalKind"], (long?)searchConnection["totalCount"]));
 
         // Typed reads filter the same, and a selector may be combined with Where either way.
         var reader = await host.Services.GetRequiredService<SiteReaders>().OpenAsync(new ReadRequest { Site = "docs" }, cancellationToken: Ct);

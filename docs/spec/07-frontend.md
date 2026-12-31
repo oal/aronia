@@ -2,7 +2,6 @@
 
 A front-end developer gets server rendering, precise generated types, preview, editing on the page and exact cache invalidation, with little code that
 belongs to one framework. TanStack Start, Astro and [Razor](#the-razor-front-end-m19) are supported. Nuxt, SvelteKit and Next.js are to follow.
-The website says how to use each.
 
 ## Layers
 
@@ -14,7 +13,6 @@ The website says how to use each.
 | Adapters | `@aronia-cms/tanstack-start`, `@aronia-cms/astro` |
 
 - **Adapters stay thin.** They connect the framework-free packages to one framework's routing, headers and refresh, and hold no behaviour of their own.
-  Virtual modules, global provider hacks and inlined function source would couple them to a framework's internals.
 - **The framework-free packages run anywhere**: Node, Bun, Deno, workers and edge runtimes. They need no DOM on the server, and the client has no
   runtime dependencies.
 
@@ -120,8 +118,8 @@ Both follow these rules, and so does Razor unless [its section](#requests) says 
 - **The content layer loader** reads every route once, then follows the change feed. A changed entry's page and every stored page that names the entry are resolved again,
   found by id and never by the stored path, so a page that moved with its parent is kept. It starts over when its `select`, types, locale or the schema change, or when the host refuses the cursor.
 
-**Where the CMS is.** A JavaScript front end reads `ARONIA_URL`. It has a default only under a dev server and in Vitest. A deployment that forgot the variable stops
-when it starts, rather than looking for a CMS on its own machine. An Astro build with a prerendered page fails without it, since the build reads the CMS.
+**Where the CMS is.** A JavaScript front end reads `ARONIA_URL`. It has a default only under a dev server and in Vitest. A deployment without it stops
+when it starts, and so does an Astro build with a prerendered page.
 
 **Protective headers** are in [09](09-security.md#a-sites-pages). With `contentSecurity`, TanStack Start reads a page whole before it sends it.
 
@@ -167,13 +165,13 @@ is the locale whose origin the host is. Every URL the helpers write is then on i
 ### Reading
 
 `Aronia.Reading` is in the core, not in `Aronia.Razor`, so any ASP.NET Core code can read this way. `ReadScopes` makes the scope for it and for the Query API's endpoints, so one definition says what a
-token or a group may read. There is no HTTP client for .NET.
+token or a group may read.
 
 - **A reader trusts the groups it is given**: the caller has checked the visitor. It checks a preview token as the Query API does.
 - **An instance holds what its visitor may read.** A field or computed value that `[Visibility]` hides is `null` or an empty list. `[RequiresPermission]` and `[PersonalData]` hide nothing from visitors ([04](04-schema.md#computed-values-rules)).
 - **`[Include]` names the references to read whole**, at most three deep. Reading one that wasn't included throws and names the include to add; one that isn't live is `null`.
-  A component view's includes apply wherever it is, except inside an included entry.
-- **Numbered pages:** `Skip(count).Take(size).WithTotal()` reads by offset and sets `Total`; `Skip` refuses `After` and offsets over `Aronia:Query:MaxOffset`; cursors suit load more and exports.
+  A component view's includes apply except inside an included entry.
+- **Numbered pages:** `Skip(count).Take(size).WithTotal()` reads by offset, sets `Total` (searches too; `TotalKind`: `exact`, `moreThan` or `ranked`); `Skip` refuses `After` and offsets over `Aronia:Query:MaxOffset`.
 - **The query offers only what the engine supports.** A refused filter or sort is a build error.
 - **Several reads may run at once** on one reader. `ResolveAsync` sets the locale of the reads after it, so it is awaited first. Each read holds one connection and
   never waits for a second while it does, so a small pool makes reads slower and can't deadlock them.
@@ -226,13 +224,16 @@ Words editors change are content: a localized singleton with a field per word.
 
 ### The page cache
 
-A site with no CDN can keep finished pages in the host's memory (`Aronia:PageCache:Megabytes`, off by default; [design](../plans/razor-page-cache.md)).
+A site with no CDN can keep finished pages in the host's memory (`Aronia:PageCache:Megabytes`, off by default, since a layout may show one visitor something of their own).
 
-- **It keeps what `Cache-Control` lets any shared cache keep**, for that long and at most an hour. It has no rule about content. Before turning it on, check that no template shows one visitor
-  something of their own without saying `private`.
-- It keeps only pages of entries, on the site's configured origin. It leaves out search results, because the index follows a publish later than the purge.
+- **It keeps what `Cache-Control` lets any shared cache keep**, for that long and at most an hour. It has no rule about content, so a
+  template that shows one visitor something of their own must say `private` before it is turned on.
+- It keeps only pages of entries, on the site's configured origin. It leaves out search results, because the index follows a publish later than the purge, and
+  what a CDN would keep only by luck: a page with a `nonce`, a signed-in visitor's, or one that varies by a header it doesn't look at.
+- **It is asked after the site, locale, preview and visitor are known**, so redirects and groups are decided as without it. ASP.NET Core's output cache would answer first.
 - **One render at a time per page.** Requests that arrive meanwhile wait, for at most two renders and two seconds. They are given only what the cache kept, never the other request's answer, which may be one visitor's own.
-- **A publish drops the pages that read what changed**, on every host, by the event log. A host that can't read the log stops answering from its cache after a minute.
+- **A publish drops the pages that read what changed**, on every host, by the event log. It only reads, so a site-only host does it too. A page that
+  read something before it was purged isn't kept. A host that can't read the log stops answering from its cache after a minute, and starts empty when it can.
 - It is bounded by size and by eight variants a path, of which the one without a query is never dropped for another. Campaign parameters are ignored.
 
 ### Where it runs
@@ -320,7 +321,7 @@ refresh got its answers.
 ### The admin preview pane
 
 The admin ([13](13-admin.md#preview)) shows the site in a sandboxed frame. The two talk by `postMessage`, in **protocol version 2**. A message with another version is ignored. New abilities don't raise the version: each side names what it can do in `features`, and without a feature both send what they
-sent before, so packages and admins of different versions work together. Both sides take the messages from `@aronia-cms/preview/protocol`.
+sent before, so packages and admins of different versions work together.
 
 | Message | From | Says |
 |---|---|---|
@@ -437,12 +438,12 @@ The review shows a changeset's page before and after, side by side or one at a t
 
 ## Rich text
 
-Rich text is stored and returned as **ProseMirror-shaped JSON under a schema Aronia owns** ([ADR 0007](../adr/0007-portable-rich-text-ast.md)). ProseMirror editors read and write it without a converter. TipTap's own export format is not the contract.
+Rich text is stored and returned as **ProseMirror-shaped JSON under a schema Aronia owns** ([ADR 0007](../adr/0007-portable-rich-text-ast.md)). ProseMirror editors read and write it without a converter.
 
 - **Nodes:** `paragraph`, `heading`, `bulletList`, `orderedList`, `listItem`, `blockquote`, `codeBlock`, `table` (`tableRow`, `tableHeader`, `tableCell`), `horizontalRule`, `hardBreak`, `text`, and Aronia's `component`.
 - **Marks:** `bold`, `italic`, `underline`, `strike`, `code`, `subscript`, `superscript`, `link`.
 - **Everything else is refused when saved**, and so is what the field doesn't allow. The generated type narrows components and top-level blocks. Marks and nested nodes are checked only when saved.
-- **There is no raw HTML node.** An embed is a component type with validated fields. Content is checked when it is saved, so renderers only escape. A sanitizer at render time would bring a DOM into every server bundle.
+- **There is no raw HTML node.** An embed is a component type with validated fields. Content is checked when it is saved, so renderers only escape.
 - **Optional attributes are left out when unset**, never `null`, except `heading.id`, `codeBlock.language` and a cell's `colwidth`, where TipTap writes `null`.
 - **A link** is an internal reference with an optional `anchor` and `query`, or an external address with a safe scheme. `newTab: true` is the only control of its target. There is no free `target` or `rel`.
 - **Internal links are references**: in the reference index, resolved to the current URL when read, and unbroken by moves. `url` is ignored on input.
@@ -501,7 +502,7 @@ An asset that isn't published has no public URL, and an `<img>` carries no token
 
 ## Statistics
 
-The front ends' part of the [statistics module](10-platform.md#statistics). Its [plan](../plans/statistics.md) has the contract.
+The front ends' part of the [statistics module](10-platform.md#statistics), which says what counts as what.
 
 - **People are counted in the browser**, by a component that posts to `/__aronia/collect` on the site's own origin, which refuses posts from other sites. A search counts once, when it settles or a result is opened.
 - **Bots are counted on the server**, outside the page cache, so a cached page counts too. The internal header `Aronia-Entry` tells which entry a page shows and is removed on the way out.

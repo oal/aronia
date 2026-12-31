@@ -273,12 +273,13 @@ public abstract class HttpChatClient : IChatClient
         }
         // The provider took the request: from here the call may be charged, whether or not its usage arrives.
         yield return new ChatResponseUpdate(ChatRole.Assistant, []);
-        using var whole = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        whole.CancelAfter(StreamTimeout);
+        using var limit = new CancellationTokenSource(StreamTimeout, Clock);
+        using var whole = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, limit.Token);
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(whole.Token);
+        using var idleTimer = new IdleTimer(Clock, idle, IdleTimeout);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        var events = ServerSentEvents.ReadAsync(stream, LimitsFor(options?.MaxOutputTokens ?? MaxOutputTokens), () => idle.CancelAfter(IdleTimeout), idle.Token);
-        await foreach (var update in ReadAsync(Watched(events, whole, idle, cancellationToken), cancellationToken).ConfigureAwait(false))
+        var events = ServerSentEvents.ReadAsync(stream, LimitsFor(options?.MaxOutputTokens ?? MaxOutputTokens), idleTimer.Reset, idle.Token);
+        await foreach (var update in ReadAsync(Watched(events, whole, idle, idleTimer, cancellationToken), cancellationToken).ConfigureAwait(false))
         {
             yield return update;
         }
@@ -293,8 +294,9 @@ public abstract class HttpChatClient : IChatClient
     /// <summary>The start of an error's body, or what came of it in time: <c>HttpClient.Timeout</c> covers only the headers.</summary>
     private async Task<string> ErrorTextAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        limit.CancelAfter(IdleTimeout < ErrorTimeout ? IdleTimeout : ErrorTimeout);
+        var timeout = IdleTimeout < ErrorTimeout ? IdleTimeout : ErrorTimeout;
+        using var deadline = new CancellationTokenSource(timeout, Clock);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         var buffer = new byte[MaxErrorBytes];
         var length = 0;
         try
@@ -336,14 +338,51 @@ public abstract class HttpChatClient : IChatClient
     /// </summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(90);
 
+    /// <summary>The clock the stream and error-body deadlines run on.</summary>
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>A stream's idle deadline, restarted whenever anything arrives.</summary>
+    private sealed class IdleTimer : IDisposable
+    {
+        private readonly CancellationTokenSource _idle;
+        private readonly TimeSpan _timeout;
+        private readonly ITimer _timer;
+
+        public IdleTimer(TimeProvider clock, CancellationTokenSource idle, TimeSpan timeout)
+        {
+            _idle = idle;
+            _timeout = timeout;
+            _timer = clock.CreateTimer(static state => ((IdleTimer)state!).Cancel(), this, timeout, Timeout.InfiniteTimeSpan);
+        }
+
+        public void Reset() => _timer.Change(_timeout, Timeout.InfiniteTimeSpan);
+
+        public void Stop() => _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+
+        private void Cancel()
+        {
+            try
+            {
+                _idle.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The stream ended first.
+            }
+        }
+
+        public void Dispose() => _timer.Dispose();
+    }
+
     /// <summary>The events, with <see cref="IdleTimeout"/> restarted before each: a stall, an answer without end and one too long become provider failures.</summary>
-    private async IAsyncEnumerable<ServerSentEvent> Watched(IAsyncEnumerable<ServerSentEvent> events, CancellationTokenSource whole, CancellationTokenSource idle, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private async IAsyncEnumerable<ServerSentEvent> Watched(IAsyncEnumerable<ServerSentEvent> events, CancellationTokenSource whole, CancellationTokenSource idle, IdleTimer idleTimer,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await using var reader = events.GetAsyncEnumerator(idle.Token);
         while (true)
         {
             bool more;
-            idle.CancelAfter(IdleTimeout);
+            idleTimer.Reset();
             try
             {
                 more = await reader.MoveNextAsync().ConfigureAwait(false);
@@ -370,7 +409,7 @@ public abstract class HttpChatClient : IChatClient
             }
             finally
             {
-                idle.CancelAfter(Timeout.InfiniteTimeSpan);
+                idleTimer.Stop();
             }
             if (!more)
             {

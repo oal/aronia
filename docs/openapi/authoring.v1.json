@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:521e4fd0e36a06836987907ce36b0128764c3a955a35317b3682c588966c43b8"
+    "x-aronia-catalog-hash": "sha256:facfb4828a3b96ec951857f33ae49b02ee465ef337146a9d1451992f76f6584f"
   },
   "servers": [
     {
@@ -1009,7 +1009,7 @@
     "/changesets/{changeset}/entries": {
       "post": {
         "operationId": "changesets.addEntry",
-        "summary": "Fork an entry's parts into a changeset, from the published version (the default) or from the shared draft. With discardShared, the shared draft is moved into the changeset; move does that and keeps a checkpoint of the shared draft first, in one transaction.",
+        "summary": "Fork an entry's parts into a changeset, from the published version (the default) or from the shared draft. With discardShared, the shared draft is moved into the changeset; move does that and keeps a checkpoint of the shared draft first, in one transaction. For an entry with a matched list and languages, a language entering a changeset is reconciled with the languages already there: from the shared draft it brings every language with a shared draft, whatever parts named, and from the published version it brings nobody but receives their matched-list changes; the result's warnings name the languages that came along.",
         "tags": [
           "changesets"
         ],
@@ -1896,7 +1896,7 @@
     "/changesets/{changeset}/update-scheduled": {
       "post": {
         "operationId": "changesets.updateScheduled",
-        "summary": "Take the shared drafts of a scheduled changeset's entries in again where they differ (no write time is compared) and schedule it for the same time, in one transaction. Shared changed fields win over the changeset's, also fields the running model doesn't have; other fields of the changeset stay. By default only the parts the changeset already has are taken in; locales names the parts to take, including new ones and invariant. Existing conflict markers still refuse. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. The result names, per entry and part, the fields taken in and those that replaced a changed value of the changeset's. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt.",
+        "summary": "Take the shared drafts of a scheduled changeset's entries in again where they differ (no write time is compared) and schedule it for the same time, in one transaction. Shared changed fields win over the changeset's, also fields the running model doesn't have; other fields of the changeset stay. By default only the parts the changeset already has are taken in; locales names the parts to take, including new ones and invariant. For an entry with a matched list and languages, taking in one language's shared draft takes in every language's shared draft together, whatever locales named; the result's warnings name the languages that came along. Existing conflict markers still refuse. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. The result names, per entry and part, the fields taken in and those that replaced a changed value of the changeset's. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt.",
         "tags": [
           "changesets"
         ],
@@ -3518,7 +3518,7 @@
       },
       "patch": {
         "operationId": "entries.update",
-        "summary": "Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since.",
+        "summary": "Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since. For an entry with a matched list and languages, a changeset write enters and reconciles the written language, and every language with a shared draft when it starts from one, before the write; the result's warnings name the languages that came along.",
         "tags": [
           "entries"
         ],
@@ -5319,7 +5319,7 @@
     "/entries/{entry}/parts/{locale}": {
       "put": {
         "operationId": "entries.replacePart",
-        "summary": "Replace one part of an entry's draft whole: the invariant part ('invariant') or a locale's variant. Fields left out go back to their defaults. Needs the exact current revision; sending back what entries.get returned changes nothing.",
+        "summary": "Replace one part of an entry's draft whole: the invariant part ('invariant') or a locale's variant. Fields left out go back to their defaults. Needs the exact current revision; sending back what entries.get returned changes nothing. For an entry with a matched list and languages, a changeset replace enters and reconciles the written language, and every language with a shared draft when it starts from one, before the write; the result's warnings name the languages that came along.",
         "tags": [
           "entries"
         ],
@@ -6155,6 +6155,14 @@
                 "example1": {
                   "summary": "Would it publish?",
                   "value": {}
+                },
+                "example2": {
+                  "summary": "Together with a new picture",
+                  "value": {
+                    "with": [
+                      "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f91"
+                    ]
+                  }
                 }
               }
             }
@@ -27059,13 +27067,17 @@
                               "type": "string"
                             }
                           },
+                          "matchedItems": {
+                            "type": "boolean"
+                          },
                           "duplicate": {
                             "type": "boolean"
                           }
                         },
                         "required": [
                           "variant",
-                          "invariant"
+                          "invariant",
+                          "matchedItems"
                         ]
                       }
                     },
@@ -28049,13 +28061,17 @@
                               "type": "string"
                             }
                           },
+                          "matchedItems": {
+                            "type": "boolean"
+                          },
                           "duplicate": {
                             "type": "boolean"
                           }
                         },
                         "required": [
                           "variant",
-                          "invariant"
+                          "invariant",
+                          "matchedItems"
                         ]
                       }
                     },
@@ -30546,13 +30562,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -31551,13 +31571,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -32654,13 +32678,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -33592,13 +33620,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -34682,13 +34714,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -36275,13 +36311,17 @@
                       "type": "string"
                     }
                   },
+                  "matchedItems": {
+                    "type": "boolean"
+                  },
                   "duplicate": {
                     "type": "boolean"
                   }
                 },
                 "required": [
                   "variant",
-                  "invariant"
+                  "invariant",
+                  "matchedItems"
                 ]
               }
             },
@@ -36884,13 +36924,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -37916,13 +37960,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -38913,13 +38961,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -39881,13 +39933,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -40866,13 +40922,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -42371,13 +42431,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -43352,13 +43416,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -44320,13 +44388,17 @@
                       "type": "string"
                     }
                   },
+                  "matchedItems": {
+                    "type": "boolean"
+                  },
                   "duplicate": {
                     "type": "boolean"
                   }
                 },
                 "required": [
                   "variant",
-                  "invariant"
+                  "invariant",
+                  "matchedItems"
                 ]
               }
             },
@@ -44673,13 +44745,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -45729,13 +45805,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -46490,6 +46570,24 @@
               "/docs/routes"
             ],
             "x-aronia-reason": "badRef"
+          },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+              "examples": [
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+                "/docs/routes"
+              ],
+              "x-aronia-reason": "badRef"
+            },
+            "maxItems": 100
           }
         },
         "required": [
@@ -46824,7 +46922,26 @@
       },
       "EntriesValidateBody": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+              "examples": [
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+                "/docs/routes"
+              ],
+              "x-aronia-reason": "badRef"
+            },
+            "maxItems": 100
+          }
+        },
         "additionalProperties": false
       },
       "EntriesVersionsInput": {
@@ -50247,6 +50364,24 @@
                 },
                 "outcome": {
                   "type": "string"
+                },
+                "type": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "key": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -50952,6 +51087,24 @@
                 },
                 "outcome": {
                   "type": "string"
+                },
+                "type": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "key": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -52416,13 +52569,17 @@
                             "type": "string"
                           }
                         },
+                        "matchedItems": {
+                          "type": "boolean"
+                        },
                         "duplicate": {
                           "type": "boolean"
                         }
                       },
                       "required": [
                         "variant",
-                        "invariant"
+                        "invariant",
+                        "matchedItems"
                       ]
                     },
                     "movedAt": {
@@ -53021,13 +53178,17 @@
                         "type": "string"
                       }
                     },
+                    "matchedItems": {
+                      "type": "boolean"
+                    },
                     "duplicate": {
                       "type": "boolean"
                     }
                   },
                   "required": [
                     "variant",
-                    "invariant"
+                    "invariant",
+                    "matchedItems"
                   ]
                 },
                 "movedAt": {
@@ -54681,13 +54842,17 @@
                         "type": "string"
                       }
                     },
+                    "matchedItems": {
+                      "type": "boolean"
+                    },
                     "duplicate": {
                       "type": "boolean"
                     }
                   },
                   "required": [
                     "variant",
-                    "invariant"
+                    "invariant",
+                    "matchedItems"
                   ]
                 }
               },
@@ -56708,6 +56873,24 @@
                 },
                 "outcome": {
                   "type": "string"
+                },
+                "type": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "key": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -57066,6 +57249,24 @@
                 },
                 "outcome": {
                   "type": "string"
+                },
+                "type": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "key": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [

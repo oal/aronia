@@ -16,6 +16,8 @@ import {
   getAt,
   isInside,
   isWithin,
+  itemPath,
+  opKey,
   pathOf,
   same,
   setAt,
@@ -54,7 +56,7 @@ export interface ConflictView extends FieldConflict {
 }
 
 /**
- * A conflict marker a publish left on the draft (docs/spec/03-content-model.md#changesets): the field changed on both
+ * A conflict marker a publish left on the draft (docs/spec/03-content-model.md#three-kinds-of-state-per-part): the field changed on both
  * sides, the published version the draft's value was based on (`base`) and the one that changed it (`published`), the
  * published value now (`theirs`) and the draft's (`mine`). One that names a `changeset` has that changeset's value as
  * `theirs`: the entry's edits were moved out of it. Resolved per field with drafts.resolveConflicts.
@@ -179,6 +181,8 @@ export interface SessionOptions {
   opened?: boolean;
   /** Item keys and idempotency keys (tests make them predictable). */
   newKey?: () => string;
+  /** A write finished, after the session has its new revision; the keys are the other languages it changed. */
+  onWritten?: (otherLocales: readonly string[]) => void;
 }
 
 function fieldsOf(value: JsonValue | undefined): JsonObject {
@@ -215,6 +219,14 @@ interface Words {
 }
 
 const wordsKey = ({ path, value }: Pick<Words, "path" | "value">) => JSON.stringify([path, value]);
+
+/** The other languages a write's result changed, from `otherLocales`. */
+function otherLocalesOf(result: unknown): string[] {
+  if (typeof result !== "object" || result === null) return [];
+  const list = (result as { otherLocales?: unknown }).otherLocales;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((item) => (typeof item === "object" && item !== null && typeof (item as { locale?: unknown }).locale === "string" ? [(item as { locale: string }).locale] : []));
+}
 
 export class EditorSession {
   readonly buffer: EditBuffer;
@@ -286,6 +298,12 @@ export class EditorSession {
   readonly me: string | null;
   readonly lostNote: string | undefined;
   readonly takenNote: string | undefined;
+  private readonly onWritten: SessionOptions["onWritten"];
+  /** Texts a matched-list item held in other languages when it was removed, by the item's path: what Undo must tell about. */
+  private readonly removedTexts = new Map<string, readonly string[]>();
+  /** Languages whose texts Undo puts back empty in the draft, said once its write is saved. */
+  private undoLostPending: readonly string[] | null = null;
+  undoLostIn: readonly string[] = [];
   /** Texts a choice has put in the history already, by path: where the next one couldn't be kept, choosing again keeps only that. */
   private readonly kept = new Map<string, JsonValue[]>();
   private readonly choosing = new Set<string>();
@@ -317,6 +335,7 @@ export class EditorSession {
     this.me = options.me ?? null;
     this.lostNote = options.lostNote;
     this.takenNote = options.takenNote;
+    this.onWritten = options.onWritten;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -429,6 +448,9 @@ export class EditorSession {
   trackUndo(paths: readonly string[] | null): void {
     if (paths === null) {
       this.undoing = null;
+      this.removedTexts.clear();
+      this.undoLostIn = [];
+      this.undoLostPending = null;
       return;
     }
     this.undoing = {
@@ -523,6 +545,12 @@ export class EditorSession {
     return this.undoable.can;
   }
 
+  /** Remembers that an item being removed holds another language's own texts, for what Undo says after it. */
+  noteRemovedTexts(path: string, locales: readonly string[]): void {
+    if (locales.length === 0) this.removedTexts.delete(path);
+    else this.removedTexts.set(path, [...locales]);
+  }
+
   /**
    * Takes back what the person changed since the field opened, and nothing else: what isn't saved goes, and what is
    * saved is written back. Returns what changed in the form.
@@ -530,9 +558,11 @@ export class EditorSession {
   undo(): Write[] {
     if (this.undoing === null || this.readOnly) return [];
     const { paths, fields } = this.undoing;
-    const back = this.undoWrites();
     if (this.place?.closed) this.place = null;
-    this.buffer.undo(paths, Object.fromEntries([...fields].map(([top, f]) => [top, f.was ?? null])), this.undoing.unsaved, () => this.undoWrites());
+    this.undoLostIn = [];
+    const back = [...this.buffer.undo(paths, Object.fromEntries([...fields].map(([top, f]) => [top, f.was ?? null])), this.undoing.unsaved, () => this.undoWrites())];
+    const lost = [...new Set(back.flatMap((w) => (w.kind === "op" && w.op.op === "insert" ? (this.removedTexts.get(itemPath(w.op.path, opKey(w.op))) ?? []) : [])))];
+    this.undoLostPending = lost.length > 0 ? lost : null;
     for (const [top, f] of fields) f.was = f.last = this.values[top];
     if (this.buffer.pending.length > 0) this.schedule();
     else this.updateState();
@@ -981,8 +1011,8 @@ export class EditorSession {
     await this.running;
   }
 
-  /** Whether the next write makes the variant. */
-  private get missing(): boolean {
+  /** Whether the next write makes the variant: there is nothing of it yet, on the site or in a draft. */
+  get missing(): boolean {
     return this.addsLocale && this.target.locale !== null && !(this.sys.locales ?? []).includes(this.target.locale);
   }
 
@@ -1014,6 +1044,8 @@ export class EditorSession {
   private async run(byItself = false): Promise<void> {
     let theirs = false;
     let last = false;
+    let wrote = false;
+    const carried = new Set<string>();
     for (let rounds = 0; rounds < 8; rounds++) {
       // (Only autosave waits for whoever took over: leaving a field or the page always sends.)
       if (byItself && !this.takenOver && !this.leaving && Date.now() < this.yieldsUntil) break;
@@ -1096,6 +1128,12 @@ export class EditorSession {
       try {
         const result = await this.write(batch);
         this.taken = changeset;
+        wrote = true;
+        for (const other of otherLocalesOf(result)) carried.add(other);
+        if (this.undoLostPending !== null) {
+          this.undoLostIn = this.undoLostPending;
+          this.undoLostPending = null;
+        }
         const answer = fieldsOf(result.entry.fields);
         const conflicts = this.take(answer, true, () => this.buffer.succeeded(answer, result.entry.sys.revision));
         this.ownAnswered(batch.changes, answer);
@@ -1158,6 +1196,7 @@ export class EditorSession {
     if (this.buffer.pending.length > 0 && !this.disposed) this.schedule();
     if (this.takenOver) this.keepSoon();
     this.changed();
+    if (wrote) this.onWritten?.([...carried]);
   }
 
   /**
@@ -1468,8 +1507,11 @@ export class EditorSession {
       release = resolve;
     });
     this.running = gate;
+    let written = false;
+    let result: T | undefined;
     try {
-      const result = await write(this.buffer.revision);
+      result = await write(this.buffer.revision);
+      written = true;
       try {
         const now = await this.readHere();
         if (now !== null) this.refreshed(now);
@@ -1482,6 +1524,7 @@ export class EditorSession {
       release();
       if (this.buffer.pending.length > 0 && !this.disposed) this.schedule();
       this.changed();
+      if (written) this.onWritten?.(otherLocalesOf(result));
     }
   }
 

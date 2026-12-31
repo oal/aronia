@@ -1,5 +1,6 @@
 // Covers: EntryChanges.tsx, PublishUntilChange.tsx
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, userEvent, within } from "storybook/test";
 import { useState } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import type { Handler, Json } from "../../../testing/fakeHost.js";
@@ -60,4 +61,38 @@ export const Add: Story = {
       <AddEntryDialog view={changesetView(changesets.april) as unknown as View} isOpen onClose={() => undefined} />
     </StoryRouter>
   ),
+};
+
+
+const otherLanguagesHost: Handler = (call) => {
+  const path = new URL(call.path, "https://cms.example.com").pathname;
+  if (/^\/api\/authoring\/v1\/changesets\/[^/]+\/entries$/.test(path)) {
+    return {
+      status: 200,
+      body: {
+        ...(changesetView(changesets.april) as { [key: string]: Json }),
+        warnings: [
+          { code: "languagesEntered", path: null, message: "The shared drafts of 'nb' entered the changeset with 'en'", locales: ["nb"] },
+          { code: "textsLost", path: "/fields/items", message: "Carrying the changeset's matched list replaced the shared value", locales: ["sv"] },
+        ],
+      },
+    };
+  }
+  return changesetHost(changesets.april)(call);
+};
+
+/** After a move, the core says which languages came along and where replaced texts are kept. */
+export const AddWithOtherLanguages: Story = {
+  render: () => (
+    <StoryRouter path={`/changesets/${changesets.april}`}>
+      <AddEntryDialog view={changesetView(changesets.april) as unknown as View} isOpen onClose={() => undefined} />
+    </StoryRouter>
+  ),
+  parameters: { fakeHost: otherLanguagesHost },
+  play: async () => {
+    const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: /Five books for a rainy weekend/ }));
+    await userEvent.click(await body.findByTestId("add-entry-confirm"));
+    await expect(await body.findByTestId("add-entry-warnings")).toBeTruthy();
+  },
 };

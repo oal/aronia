@@ -189,7 +189,7 @@ id, name). `client.registered` (a dynamic
   budget is purged too.
 - `aronia webhooks test <id>` and replaying a delivery are built in.
 
-As built (M6-A):
+As built:
 
 - **Two kinds.** An `events` webhook gets each event whose type it subscribes to (`entry.published`, a prefix such
   as `entry.*`, or `*`), filtered by site, type and locale when it names any; its body is
@@ -264,8 +264,6 @@ As built (M6-A):
   get the default locale's page (`noindex`, `Cache-Control: no-store`), so a probe on `/` passes.
 
 ### Documents in deliveries (M18-B)
-
-Decided in M18's design, built in M18-B (as-built notes and deviations after the list):
 
 - **The document follows the state the event is about.** Each event type declares a document source:
   - *published*: `entry.published`, `entry.moved`, and `entry.restored` of a published entry: the published document;
@@ -496,7 +494,7 @@ A small scheduler kept in the database, with no external dependency.
 
 ### Jobs with input (M18-A)
 
-Built in M18-A. A job is no longer only maintenance: it is any work declared in code that the worker's scheduler runs,
+A job is any work declared in code that the worker's scheduler runs,
 on a schedule or queued.
 
 - **Typed input.** A job that takes input implements `IJob<TInput>`; the input is a record in a JSON serializer context
@@ -767,7 +765,7 @@ public sealed class NotifySlack : IEventHandler
     failing provider fails the pass before the batch is acknowledged, so the next pass tries again; indexing is
     idempotent. Vector search trails publishing as full text does. Every build, the first included, runs under the
     consumer's claim (M10-B), so two workers never build at once and an older build can't overwrite fresher chunks.
-  - **Search** (`mode=semantic` and `mode=hybrid` on the Query API's `search`, REST, batch and GraphQL; [06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search)):
+  - **Search** (`mode=semantic` and `mode=hybrid` on the Query API's `search`, REST, batch and GraphQL; [06](06-api.md#preview-stacks-batch-and-search)):
     The reader's visibility, the sought types and locale, the site, a preview stack's replaced documents and `where`
     all filter the documents inside the nearest-chunk scan (and in full text before its candidate cap), so a filtered
     search chooses its candidates from those it admits. A vector search ranks at most `Candidates` (200) documents,
@@ -820,14 +818,13 @@ public sealed class NotifySlack : IEventHandler
     semaphore. When the budget is full, the request gets WebP, and a background job pre-generates AVIF for presets.
   - Results go to a disk/blob cache with LRU cleanup, behind the CDN.
 - **The transform policy** decides which parameters need no signature ([07 Frontend](07-frontend.md#images)).
-  Requests outside it need an HMAC signature. Transforms can break unnoticed for months, so
-  an integration test renders every documented parameter.
+  Requests outside it need an HMAC signature.
 - **External transformers** (imgproxy, Cloudflare Images, a CDN's image service) can replace the built-in one
   through `IImageUrlBuilder`.
 - **Video and audio** are stored and served with range requests. Metadata comes from ffprobe when it is available.
   Transcoding is out of scope; use a video service through a module.
 
-As built (M6-A):
+As built:
 
 - **Blob store.** `IBlobStore` with the built-in `FileSystemBlobStore` (`cms.UseFileSystemBlobs("./data/blobs")`):
   keys `blobs/ab/cd/<sha256>.<id>` and `transforms/ab/<sha256>/<params hash>.<id>.<ext>`, written to a temporary file and moved
@@ -995,13 +992,11 @@ As built (M6-A):
   renders larger than the source (the whole box shrinks by one factor, so a crop keeps its aspect; a 64×64 upload asked
   for at `w=3840&dpr=2` comes back 64×64). Everything else (`h`, `fit`, `q`, `fp`, `png`, `dpr=3`, enlarging) needs
   `sig`: base64url of the first 16 bytes of HMAC-SHA256 over `{assetId}?{the other parameters sorted by name, as
-  name=value joined by &}` (leaving out `preview` and, since M20-C, `access`, which grant the file rather than the transform), keyed by `Aronia:Media:SigningKey` (base64, at least 32 bytes; the host doesn't start with another) or a key the system keeps in `system_keys`
+  name=value joined by &}` (leaving out `preview` and `access`, which grant the file rather than the transform), keyed by `Aronia:Media:SigningKey` (base64, at least 32 bytes; the host doesn't start with another) or a key the system keeps in `system_keys`
   (`media.signing`). A missing or wrong signature is `refused`/`signatureRequired`. `GET /api/query/v1/media/policy`
   publishes the unsigned set (`widths`, `formats`, `dpr`, `enlarge: false`, `presets`, `defaultQuality`,
   `maxDimension`) and what a signature adds (`signed`: parameters, formats, fits, the quality range, `dpr`, `enlarge`,
   the algorithm). `@aronia-cms/react`'s `Image` builds `srcset` from presets and width buckets only.
-- **The integration test renders every documented parameter** (`MediaTests.Every_documented_transform_renders`) and
-  checks the output's size and format.
 
 ## Email
 
@@ -1420,14 +1415,18 @@ connections as `aronia`, **read-only**, so one statement joins the two.
 ## Statistics
 
 `Aronia.Statistics`, an optional module (`cms.AddStatistics()`), counts how people and AI find and read a site, by entry, and turns the counts into
-things to do in the [admin](13-admin.md#statistics). The exact contract is the [plan](../plans/statistics.md).
+things to do in the [admin](13-admin.md#statistics).
 
 - **What is counted.** Views and entrances per entry, referrer hosts, searches on the site with their results and clicks, missing pages, and fetches by
   bots. People are counted by their browser and bots by the site's server, in front of its page cache, and the two are never added together
   ([ADR 0039](../adr/0039-people-are-counted-in-the-browser-bots-on-the-server.md), [07](07-frontend.md#statistics)).
+- **What counts as what.** A **view** counts once the page is visible, also after navigation without a load, but not for another query string alone. An
+  **entrance** is the first view of a page load that came from outside the site: never a reload or the back button. A **search** counts when it settles, with at
+  most one click. A **missing page** is an address answered with the not-found page. Members-only pages count when they were shown.
+- **Change** compares averages per whole day, today left out, so a day just begun isn't a fall. It is null when the period before had no views or counting began within it.
 - **What is stored.** Totals per UTC day in the module's own tables, made at startup on both storages. No events, cookies, IP addresses or visitor ids. Terms and
   missing addresses that look like personal data are dropped before they are stored, and a term shows only when it was searched for three times.
-  Terms, missing addresses and fetches per page are kept for 90 days, the rest for 25 months; `statistics.prune` removes them. Counts aren't in the
+  Terms, missing addresses and fetches per page are kept for 90 days, the rest for 25 months; `statistics.prune` removes them, and those of an entry that no longer exists. An unpublished entry keeps its own. Counts aren't in the
   event log and aren't synced between environments.
 - **What bots are.** What they identify as, from their user agent. The name is stored; whether it fetches for a person, for AI search, for training or for a
   search engine is looked up when reading. `Aronia:Statistics:KnownBots` adds to the list.
@@ -1439,6 +1438,8 @@ things to do in the [admin](13-admin.md#statistics). The exact contract is the [
   [a site-only host](02-architecture.md#site-only-hosts-m19) posts like any other front end.
 - **Reading.** `statistics.findings` (the things to do, the same list in the admin, the CLI, MCP and the assistant), `.dismiss`, `.site`, `.entry`, `.pages`,
   `.searches`, `.missing`, `.referrers` and `.bots`. All need `statistics.read`.
+- **Findings** are about the last 28 days, each kind with a least count (`FindingRules`), ordered by the count over that times the kind's weight. An address that leads somewhere now is
+  none. A dismissed one stays away until its count has doubled, 90 days have passed or its counts are gone.
 - **What it can't see.** Fetches a CDN answers from its own cache, and fully static sites.
 
 ## Forms
@@ -1455,8 +1456,8 @@ things to do in the [admin](13-admin.md#statistics). The exact contract is the [
 - **One site.** A form belongs to one site: its page after sending, submissions and recipients belong to it too. Publishing a form without a site is refused, submissions answer `unavailable` for a shared or another site's form, and a shared form shows in `forms.list` only without a site limit, with zero counts; its other operations answer `not_found`. A `forms.readSubmissions` grant applies at the submission's form site, as type `form`, in its language: a site limit narrows forms, a types limit needs `form`, a locales limit filters submissions, a subtree or own-entries limit covers no form, and a language-limited whole-form read is refused or has no numbers.
 - **Passing on.** A non-spam submission is passed on once, in the transaction that stores it or first moves it out of spam: it writes `form.submitted` and queues `forms.email`. Spam is not; leaving spam passes it on once, never twice. While the core's outbound policy is off (restored mode outside production) nothing is passed on, nor later for what came in then, even after adoption or leaving spam; restored production keeps outbound work on.
 - **The event.** `form.submitted` is an audit module event type: `{ submission, form, site, locale }`, never an answer, address or title. Actor: host code (`system:forms.submit` at the endpoint), never `system`. A handler's job reads answers with `forms.getSubmission` (grant: `system:{job name}`); a webhook receiver uses a token with `forms:read`.
-- **Email.** Each recipient gets one plain-text `Private` message in the submission's language. The job reads no form content: the title, labels, answers and the reply-to's input key (also for spam) are stored with the submission, and the recipients are read from `forms_recipients` when the job runs. If the submission exists and there are recipients, it sends whatever happened to the form since, unpublishing or deleting included; if there are no recipients it sends nothing, succeeds and clears a recorded failure. The subject is the form's title only. The `Sent` line is in UTC, named `UTC`, since a site has no time zone. After it, each answer is its stored label on one line and each value line below it indented two spaces, with a blank line between them; checkbox is yes, choices are their labels, several values join with `, `, every line break breaks the line, control characters other than line breaks and tabs are stripped, and an empty answer is left out. Reply-to is the stored first email input's answer, when filled in; link-only has none. A deleted submission ends the job without an error. `forms.email` takes the submission's id only, runs at most 8 attempts over about an hour, starts each attempt three recipients further along among those left, and stops one attempt after 3 timeouts in a row. One person may get several copies when a server accepts a message and then times out; a lost message is worse. It remembers sent recipients by an address hash keyed with the submission's id; when all have it, it marks the email done and deletes the hashes, so a taken-over or repeated run sends nothing again.
-- **Email settings and failure.** `Aronia:Forms:EmailLinkOnly` (default false) sends only the link, without answers or reply-to, and needs `Aronia:Admin:Origin`; the host refuses to start without it. The link is `{Aronia:Admin:Origin}/admin/forms/{form}`, after the answers; without the setting and an origin there is no link, with one there is. A failure never stores or logs the mail server's text, and logs only the exception's type. The reasons are `noEmailSender`, `sendFailed` and `sendTimedOut`; a sender's `TimeoutException` and any cancellation that isn't the caller's count as timed out. Without a sender `noEmailSender` is recorded on the first attempt. Otherwise the last attempt records the reason and how many recipients missed it, without changing retention. Starting the job again after a recorded failure can send the rest and clears the failure; a job started by hand for a spam submission that was never passed on sends nothing. One attempt ends after 5 minutes. A run started by hand queues one that waits for the submission's other runs, so it never sends beside a retry. `forms_submission_emails` keeps, per submission, the pass-on claim, an outbound suppression, the first email input's key, delivered-address hashes, a done mark and a failure's reason and count; hashes are deleted as soon as every current recipient has the email, and everything is deleted with the submission, on prune, or when an expired id is stored again. With recipients and no sender, startup warns (naming `Aronia:Email:From`) and the operations say so.
+- **Email.** Each recipient gets one plain-text `Private` message in the submission's language. The job reads no form content: what it needs is stored with the submission, and the recipients are read from `forms_recipients` when the job runs. If the submission exists and there are recipients, it sends whatever happened to the form since, unpublishing or deleting included; if there are no recipients it sends nothing, succeeds and clears a recorded failure. The subject is the form's title only. The `Sent` line is in UTC, since a site has no time zone. After it comes each answer under its stored label. Choices are their labels, control characters other than line breaks and tabs are stripped, and an empty answer is left out. Reply-to is the stored first email input's answer, when filled in; link-only has none. A deleted submission ends the job without an error. `forms.email` takes the submission's id only, runs at most 8 attempts over about an hour, starts each further along the recipients, so that a failing address doesn't hold back the rest, and stops one attempt after 3 timeouts in a row. One person may get several copies when a server accepts a message and then times out; a lost message is worse. It remembers sent recipients by an address hash keyed with the submission's id; when all have it, it marks the email done and deletes the hashes, so a taken-over or repeated run sends nothing again.
+- **Email settings and failure.** `Aronia:Forms:EmailLinkOnly` (default false) sends only the link, without answers or reply-to, and needs `Aronia:Admin:Origin`; the host refuses to start without it. The link is `{Aronia:Admin:Origin}/admin/forms/{form}`, after the answers, when the origin is set. A failure never stores or logs the mail server's text, and logs only the exception's type. The reasons are `noEmailSender`, `sendFailed` and `sendTimedOut`; a sender's `TimeoutException` and any cancellation that isn't the caller's count as timed out. Without a sender `noEmailSender` is recorded on the first attempt. Otherwise the last attempt records the reason and how many recipients missed it, without changing retention. Starting the job again after a recorded failure can send the rest and clears the failure; a job started by hand for a spam submission that was never passed on sends nothing. One attempt ends after 5 minutes. A run started by hand queues one that waits for the submission's other runs, so it never sends beside a retry. What `forms_submission_emails` keeps per submission is deleted with it, on prune, or when an expired id is stored again. With recipients and no sender, startup warns (naming `Aronia:Email:From`) and the operations say so.
 - **Operations, recipients and CSV.** `forms.list` (`content.read`) allows agents and returns `emailSender` and each item's `hasRecipients`; the rest (`forms.readSubmissions`) are `NoAgents`. `forms.listSubmissions` returns `emailSender`, `hasRecipients` and each item's `emailFailure` (null or `{ reason, recipients }`); `forms.getSubmission` also returns `emailFailure`. A language-limited reader gets the reason only. Recipient addresses stay in `forms.getRecipients`, and `hasRecipients` is true only with whole-form access. `forms_recipients` keeps at most 50 unique addresses by form; `form.recipientsChanged` carries `form`, `site` and `count`, never an address. They stay when the form is deleted, so that its submissions are still sent, and go when its entry is removed for good. CSV starts with a UTF-8 byte order mark, `received` (UTC ISO 8601) and `locale`, then one column per input as it was (name else label; by key and header, so changed, removed, equal-labelled and metadata-named inputs stay apart); a choice writes its option label, several join with `; `, a checkbox its agreed text; headers and cells starting with `=`, `+`, `-`, `@`, a tab, a line break or full-width `＝`, `＋`, `－`, `＠`, or with a formula character after `;`, a tab or a line break (spaces or quotes between), get an apostrophe unless plain numbers/phones.
 
 ## Observability

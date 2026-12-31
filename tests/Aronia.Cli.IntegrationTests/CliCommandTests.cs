@@ -353,6 +353,36 @@ public sealed class CliCommandTests
         Assert.Equal(("usage", "fileNotFound"), ((string?)missing.Problem["code"], (string?)missing.Problem["reason"]));
     }
 
+    [Fact]
+    public async Task Op_uploads_file_saves_the_bytes_with_output_or_streams_them_to_redirected_stdout()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var uploaded = (await cli.RunAsync("upload", Repo.PathOf("samples", "seed", "files", "autumn-fjord.jpg"))).Ok();
+        var sha = (string)uploaded.Data!["sha256"]!;
+        var looked = (await cli.RunAsync("op", "uploads.get", $"sha256={sha}")).Ok();
+        Assert.Equal(sha, (string?)looked.Data!["sha256"]);
+
+        var saved = await cli.RunAsync("op", "uploads.file", $"sha256={sha}", "--output", "hero.jpg", "--json");
+        saved.Ok();
+        Assert.Equal("hero.jpg", (string?)saved.Data!["path"]);
+        Assert.Equal("image/jpeg", (string?)saved.Data!["mediaType"]);
+        var bytes = await File.ReadAllBytesAsync(Path.Combine(cli.WorkingDirectory, "hero.jpg"), TestContext.Current.CancellationToken);
+        Assert.Equal(sha, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)));
+        Assert.Equal(bytes.Length, (long?)saved.Data!["size"]);
+
+        var raw = await cli.RunAsync("op", "uploads.file", $"sha256={sha}");
+        raw.Ok();
+        Assert.Equal("", raw.Out);
+        Assert.Equal(bytes, raw.Raw);
+
+        var missing = await cli.RunAsync("op", "uploads.file", $"sha256={new string('0', 64)}", "--output", "missing.jpg");
+        Assert.Equal(2, missing.Exit);
+        Assert.Equal("blob", (string?)missing.Problem["reason"]);
+        Assert.False(File.Exists(Path.Combine(cli.WorkingDirectory, "missing.jpg")));
+    }
+
     [Theory]
     [InlineData("never published")]
     [InlineData("published")]

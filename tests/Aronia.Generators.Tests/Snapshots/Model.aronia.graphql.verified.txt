@@ -63,7 +63,7 @@ type Alternate {
   url: String
 }
 
-"A rich-text document (the portable AST, docs/spec/03-content-model.md#rich-text)."
+"A rich-text document (the portable AST, docs/spec/07-frontend.md#rich-text)."
 type RichText {
   json: JSON
 }
@@ -451,6 +451,17 @@ type SearchConnection {
   "The same results with what matched in each."
   hits: [SearchHit!]!
   pageInfo: PageInfo!
+  "With it selected, the search counts its hits."
+  totalCount: Int
+  "With it selected, the search counts its hits too; what the count means."
+  totalKind: SearchTotalKind
+}
+
+"How a search's total counts: every match, the full-text ranked cap with more matches beyond it, or the documents semantic and hybrid search ranked."
+enum SearchTotalKind {
+  EXACT
+  MORE_THAN
+  RANKED
 }
 
 "A search result and what matched in it."
@@ -502,7 +513,7 @@ type Query {
   "Entries of several types (or of any type), filtered and sorted on the fields every entry has, paged."
   entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String, offset: Int): EntryConnection
   "Search over the [Searchable] fields, best first: full text, or with vector search by meaning or both (mode), filtered on the fields every entry has (across types: the system fields)."
-  search(site: String, locale: String, q: String!, types: [EntryType!], where: EntryWhere, mode: SearchMode, prefix: Boolean, first: Int, after: String): SearchConnection
+  search(site: String, locale: String, q: String!, types: [EntryType!], where: EntryWhere, mode: SearchMode, prefix: Boolean, first: Int, after: String, offset: Int): SearchConnection
   "A page of a navigation tree: a page and its descendants (depth levels below it, every level by default, at most 64) in depth-first pre-order, paged."
   tree(site: String, root: ID, depth: Int, locale: String, first: Int, after: String): TreeConnection
   "A listing of 'article' entries, filtered, sorted and paged."

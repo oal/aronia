@@ -97,6 +97,43 @@ public sealed class SearchTests(ITestOutputHelper output)
     [InlineData("english", "cafe", "Café", false)]
     public void A_search_means_what_it_does_on_Postgres(string config, string query, string text, bool matches) => Assert.Equal(matches, Matches(config, query, text));
 
+    /// <summary>A query of only stop words can be read as written for a title, with phrases, or and exclusions.</summary>
+    [Fact]
+    public void A_search_of_stop_words_reads_them_as_written_when_asked()
+    {
+        static byte[] Title(string text) => Encoding.UTF8.GetBytes(SearchText.Vector(new JsonObject { ["sys"] = new JsonObject { ["title"] = text } }, [], "english"));
+        bool Matches(string query, string title) => new SearchTerms("english", query, stopWords: true).Rank(Title(title), null) is not null;
+
+        Assert.True(Matches("about", "About Halvard"));
+        Assert.True(Matches("\"who we are\"", "Who we are"));
+        Assert.True(Matches("about or the", "The garden"));
+        Assert.True(Matches("the -about", "The garden"));
+        Assert.False(Matches("the -about", "About the sea"));
+        Assert.False(Matches("about", "The garden"));
+        // A query with only words not to have has nothing to find.
+        Assert.False(new SearchTerms("english", "-about", stopWords: true).HasWords);
+        Assert.False(new SearchTerms("english", "the or -about", stopWords: true).HasWords);
+        Assert.True(new SearchTerms("english", "about", stopWords: true).HasWords);
+        Assert.True(new SearchTerms("english", "the", stopWords: true).HasWords);
+        // Without the option a stop word alone is still nothing.
+        Assert.True(new SearchTerms("english", "the").IsEmpty);
+        Assert.False(new SearchTerms("english", "the", stopWords: true).IsEmpty);
+    }
+
+    /// <summary>A title search ranks shorter titles higher, as Postgres's normalization divides by the title's length.</summary>
+    [Fact]
+    public void A_title_of_stop_words_ranks_shorter_titles_higher()
+    {
+        static byte[] Title(string text) => Encoding.UTF8.GetBytes(SearchText.Vector(new JsonObject { ["sys"] = new JsonObject { ["title"] = text } }, [], "english"));
+        float Rank(string title) => new SearchTerms("english", "about", stopWords: true).TitleRank(Title(title))!.Value;
+
+        Assert.Equal(1f, Rank("About"));
+        Assert.Equal(0.5f, Rank("About Halvard"));
+        Assert.Equal(1f / 3f, Rank("About the draft"));
+        Assert.Equal(1f / 6f, Rank("What we know about the sea"));
+        Assert.Null(new SearchTerms("english", "about", stopWords: true).TitleRank(Title("Garden")));
+    }
+
     /// <summary>The ranks are Postgres 18's for the same texts, a title weighted A and the other text D.</summary>
     [Theory]
     // Two words with one stem are each looked for.
@@ -439,6 +476,96 @@ public sealed class SearchTests(ITestOutputHelper output)
         Assert.Equal([page], await FindAsync(host, Query("giraffe")));
     }
 
+    // --- Counting matches and offset paging against SearchSql.Page
+
+    [Fact]
+    public async Task Page_counts_matches_around_the_cap_and_skips_ranked_hits()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await WriteAsync(host,
+            """
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1001)
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by)
+            SELECT printf('01990000-0000-7000-8000-%012x', i), 'landingPage', 'main', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed"}' FROM n
+            """,
+            """
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1001)
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            SELECT 'main', printf('01990000-0000-7000-8000-%012x', i), 'en', 'landingPage',
+                json_object('sys', json_object('title', 'Page ' || i), 'fields', json_object('summary',
+                    (CASE WHEN i <= 999 THEN 'nineword ' ELSE '' END) || (CASE WHEN i <= 1000 THEN 'exactword ' ELSE '' END) || 'moreword')),
+                'seed', '2026-01-01T00:00:00.000000Z', printf('01990000-0000-7000-8000-%012x', i) FROM n
+            """);
+        await IndexAsync(host);
+        await using var read = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        SearchQuery For(string word, int limit = 20) => Query(word, limit: limit) with { Snippet = false };
+        DocumentPage Page(SearchQuery query, int offset = 0) => SearchSql.Page(read.Db, query with { Offset = offset });
+
+        Assert.Equal((999L, false), ((long?)Page(For("nineword") with { Count = true }).Total, Page(For("nineword") with { Count = true }).MoreThanTotal));
+        var exact = Page(For("exactword") with { Count = true });
+        Assert.Equal((1000L, false), ((long?)exact.Total, exact.MoreThanTotal));
+        Assert.Equal(21, exact.Items.Count);
+        var more = Page(For("moreword") with { Count = true });
+        Assert.Equal((1000L, true), ((long?)more.Total, more.MoreThanTotal));
+        Assert.Equal(21, more.Items.Count);
+
+        // Counting changes neither the hits nor their order, and offset pages slide over the ranked hits.
+        var without = Page(For("moreword"));
+        var counted = Page(For("moreword") with { Count = true });
+        Assert.Equal(without.Items.Select(h => h.EntryId), counted.Items.Select(h => h.EntryId));
+        var all = Page(For("moreword", limit: 10) with { Count = true });
+        var middle = Page(For("moreword", limit: 5) with { Count = true }, offset: 5);
+        Assert.Equal(all.Items.Select(h => h.EntryId).Skip(5), middle.Items.Select(h => h.EntryId));
+        var past = Page(For("moreword") with { Count = true }, offset: 1000);
+        Assert.Empty(past.Items);
+        Assert.Equal((1000L, true), ((long?)past.Total, past.MoreThanTotal));
+
+        // A query with only stop words has no matches, exact, and an offset page still excerpts its hits.
+        var stopWords = Page(Query("the") with { Count = true, Snippet = false });
+        Assert.Empty(stopWords.Items);
+        Assert.Equal((0L, false), ((long?)stopWords.Total, stopWords.MoreThanTotal));
+        var snippet = Page(Query("moreword", limit: 2) with { Count = true }, offset: 3);
+        Assert.Equal(3, snippet.Items.Count);
+        Assert.All(snippet.Items.Take(2), hit => Assert.NotEmpty(hit.Snippet ?? ""));
+        Assert.Null(snippet.Items[2].Snippet);
+    }
+
+    [Fact]
+    public async Task Page_counts_a_preview_stacks_published_and_draft_matches_around_the_cap()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await WriteAsync(host,
+            """
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1005)
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by)
+            SELECT printf('01990000-0000-7000-8000-%012x', i), 'landingPage', 'main', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed"}' FROM n
+            """,
+            """
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1005)
+            INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, type, visibility, doc, schema_hash, etag)
+            SELECT '00000000-0000-0000-0000-000000000000', 'main', printf('01990000-0000-7000-8000-%012x', i), 'en', 'landingPage', 'public',
+                json_object('id', printf('01990000-0000-7000-8000-%012x', i), 'type', 'landingPage', 'locale', 'en',
+                    'sys', json_object('title', 'Draft ' || i || CASE WHEN i <= 1000 THEN ' exactdraft' ELSE '' END),
+                    'fields', json_object('summary', 'manydraft' || CASE WHEN i <= 1000 THEN ' exactdraft' ELSE '' END)),
+                'seed', printf('etag-%012x', i) FROM n
+            """);
+        var stack = new StackSource([StackSource.SharedLayer]);
+        await using var read = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        PreviewStack.Open(read.Db, stack);
+        try
+        {
+            DocumentPage Page(string text) => SearchSql.Page(read.Db, Query(text, stack) with { Snippet = false, Count = true });
+            var many = Page("manydraft");
+            Assert.Equal((1000L, true), ((long?)many.Total, many.MoreThanTotal));
+            var exact = Page("exactdraft");
+            Assert.Equal((1000L, false), ((long?)exact.Total, exact.MoreThanTotal));
+        }
+        finally
+        {
+            PreviewStack.Close(read.Db);
+        }
+    }
+
     // --- The index
 
     private static async Task ConfirmedAsync<T>(SqliteHost host, IOperation<T> operation)
@@ -513,14 +640,15 @@ public sealed class SearchTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// Measures search over 50 000 pages (docs/plans/sqlite.md): <c>ARONIA_PERF=1</c> runs it. Every page has a word they all
-    /// have, one in a hundred a word of its tenth, and one page a word of its own.
+    /// Measures search over <c>ARONIA_PERF_ENTRIES</c> pages (default 50 000, docs/perf/sqlite.md#search): <c>ARONIA_PERF=1</c>
+    /// runs it. Every page has a word they all have, one in a hundred a word of its tenth, and one page a word of its own;
+    /// each search runs counted and uncounted.
     /// </summary>
     [Fact]
     public async Task Search_benchmark()
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to measure.");
-        const int pages = 50_000;
+        var pages = int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PERF_ENTRIES"), out var configured) && configured > 0 ? configured : 50_000;
         await using var host = await SqliteHost.StartAsync();
         await WriteAsync(host,
             $"CREATE TEMP TABLE seed AS WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < {pages}) SELECT n, printf('01990000-0000-7000-8000-%012x', n) AS id FROM s",
@@ -551,6 +679,7 @@ public sealed class SearchTests(ITestOutputHelper output)
         foreach (var (name, text) in new[] { ("a rare word", "giraffe"), ("1 in 100", "hundredth"), ("in every page", "common"), ("in every title", "page"), ("two words in every page", "page common"), ("an or of both", "giraffe or common"), ("all but one", "-giraffe"), ("a phrase", "\"common word7\"") })
         {
             await MeasureAsync("search, " + name, async () => (await FindAsync(host, Query(text, limit: 20, seen: ["public"]))).Count);
+            await MeasureAsync("search, counted, " + name, async () => (await FindAsync(host, Query(text, limit: 20, seen: ["public"]) with { Count = true })).Count);
             await MeasureAsync("entries.search, " + name, async () => (await FindEntriesAsync(host, text)).Count);
         }
         await MeasureAsync("search, as you type, com", async () => (await FindAsync(host, Query("com", limit: 20) with { Prefix = new SearchPrefix.Split("", "com") })).Count);

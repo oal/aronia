@@ -27,6 +27,7 @@ internal sealed class SearchTerms
     private sealed record Group(HashSet<int> All, HashSet<int> None);
 
     private readonly string _config;
+    private readonly bool _stopWords;
     private readonly List<Term> _terms = [];
     private readonly List<Group> _groups = [];
     private readonly Term? _beginning;
@@ -46,15 +47,17 @@ internal sealed class SearchTerms
     /// <param name="config">The locale's text-search configuration.</param>
     /// <param name="text">The text, in web-search syntax.</param>
     /// <param name="beginning">Search as you type: a last word that also finds the words it begins, matched as written.</param>
-    public SearchTerms(string config, string text, string? beginning = null)
+    /// <param name="stopWords">Keep stop words as ordinary words, so a search of only stop words can match them as written in a title.</param>
+    public SearchTerms(string config, string text, string? beginning = null, bool stopWords = false)
     {
         _config = config;
+        _stopWords = stopWords;
         _beginning = beginning is null ? null : new Term([beginning.ToLowerInvariant()], true);
         Parse(text);
         var words = new Dictionary<string, List<int>>(StringComparer.Ordinal);
         for (var t = 0; t < _terms.Count; t++)
         {
-            foreach (var word in _terms[t].Words.Distinct(StringComparer.Ordinal).Where(w => !SearchText.IsStopWord(config, w)))
+            foreach (var word in _terms[t].Words.Distinct(StringComparer.Ordinal).Where(w => !IsStopWord(w)))
             {
                 if (!words.TryGetValue(word, out var of))
                 {
@@ -85,6 +88,12 @@ internal sealed class SearchTerms
     /// <summary>Whether nothing was asked for (only stop words or punctuation): that finds nothing.</summary>
     public bool IsEmpty => _groups.Count == 0 && _beginning is null;
 
+    /// <summary>Whether every group of the search has a word to find, and not only words not to have.</summary>
+    public bool HasWords => _groups.Count > 0 && _groups.TrueForAll(g => g.All.Count > 0);
+
+    /// <summary>Whether a term is a stop word this search leaves out.</summary>
+    private bool IsStopWord(string term) => !_stopWords && SearchText.IsStopWord(_config, term);
+
     private void Parse(string text)
     {
         var group = new Group([], []);
@@ -93,7 +102,7 @@ internal sealed class SearchTerms
         void Operand(string value)
         {
             var words = SearchText.Words(value).Select(w => SearchText.Term(_config, value[w.Start..w.End])).ToArray();
-            if (words.Any(w => !SearchText.IsStopWord(_config, w)))
+            if (words.Any(w => !IsStopWord(w)))
             {
                 var term = new Term(words, Begins: false);
                 if (!known.TryGetValue(term.Key, out var index))
@@ -212,6 +221,25 @@ internal sealed class SearchTerms
 
     /// <summary>As <see cref="Rank(string, string?)"/>, from UTF-8 as stored, with no separate words as written.</summary>
     public float? Rank(ReadOnlySpan<byte> vector) => Rank(vector, vector);
+
+    /// <summary>
+    /// The rank of a title alone, divided by its number of words: Postgres's <c>ts_rank_cd(title_words, query, 2)</c>.
+    /// Null when the title doesn't match.
+    /// </summary>
+    public float? TitleRank(ReadOnlySpan<byte> title)
+    {
+        if (Rank(title) is not { } rank)
+        {
+            return null;
+        }
+        var words = 0;
+        var reader = new Reader(title);
+        while (reader.Read())
+        {
+            words++;
+        }
+        return words == 0 ? 0 : rank / words;
+    }
 
     /// <summary>
     /// As <see cref="Rank(string, string?)"/>, from UTF-8 as stored. <paramref name="written"/> is the words as written where
@@ -385,7 +413,7 @@ internal sealed class SearchTerms
             var (start, first, last) = (FirstWord(words), -1, -1);
             for (var w = start; w < words.Length; w++)
             {
-                if (SearchText.IsStopWord(_config, words[w]))
+                if (IsStopWord(words[w]))
                 {
                     continue;
                 }
@@ -408,7 +436,7 @@ internal sealed class SearchTerms
 
     private static readonly Comparer<Place> ByPosition = Comparer<Place>.Create((a, b) => a.Position.CompareTo(b.Position));
 
-    private int FirstWord(string[] words) => Array.FindIndex(words, w => !SearchText.IsStopWord(_config, w));
+    private int FirstWord(string[] words) => Array.FindIndex(words, w => !IsStopWord(w));
 
     /// <summary>Whether a phrase's other words come next, also on the next line.</summary>
     private static bool Follow(ReadOnlySpan<byte> rest, ReadOnlySpan<byte[]> words)
@@ -633,7 +661,7 @@ internal sealed class SearchTerms
                     term = SearchText.Term(_config, written);
                     _wordTerms[written] = term;
                 }
-                if (SearchText.IsStopWord(_config, term))
+                if (IsStopWord(term))
                 {
                     continue;
                 }
@@ -645,7 +673,7 @@ internal sealed class SearchTerms
             }
         }
         var asked = _groups.SelectMany(g => g.All).Distinct().Select(t => _terms[t]).ToList();
-        var whole = asked.SelectMany(t => t.Words).Where(w => !SearchText.IsStopWord(_config, w)).Concat(forms).ToHashSet(StringComparer.Ordinal);
+        var whole = asked.SelectMany(t => t.Words).Where(w => !IsStopWord(w)).Concat(forms).ToHashSet(StringComparer.Ordinal);
         // What each word of the text was found as.
         var found = new List<(int Word, string As)>();
         for (var i = 0; i < words.Length; i++)

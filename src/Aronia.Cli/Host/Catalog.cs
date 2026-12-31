@@ -100,6 +100,9 @@ internal sealed record CatalogSummary
 
     public bool NoAgents { get; init; }
 
+    /// <summary>Answers with a file instead of JSON (<c>uploads.file</c>).</summary>
+    public bool File { get; init; }
+
     public CatalogOperation ToOperation() => new()
     {
         Name = Name,
@@ -113,6 +116,7 @@ internal sealed record CatalogSummary
         Destructive = Destructive,
         LongRunning = LongRunning,
         NoAgents = NoAgents,
+        File = File,
     };
 }
 
@@ -146,6 +150,9 @@ internal sealed record CatalogOperation
 
     /// <summary>Only people and the site's own code may run it; neither MCP server offers it as a tool.</summary>
     public bool NoAgents { get; init; }
+
+    /// <summary>Answers with a file instead of JSON, so its bytes need a path or redirected standard output.</summary>
+    public bool File { get; init; }
 
     public List<CatalogExample> Examples { get; init; } = [];
 

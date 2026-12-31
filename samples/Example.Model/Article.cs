@@ -245,6 +245,32 @@ public sealed record FactSource
     public Link? Link { get; init; }
 }
 
+/// <summary>A checklist whose items are the same in every language, each with its own text.</summary>
+[Entry("checklist"), Localized, AllowedIn<MainSite>, Display("Checklist")]
+public sealed partial record Checklist : IEntry
+{
+    [Title, MaxLength(120), Display("Title")]
+    public required string Title { get; init; }
+
+    /// <summary>The items the checklist asks for: the same in every language, each with its own text.</summary>
+    [Matched, Display("Items", Description = "The items are the same in every language. Each language has its own text.")]
+    public Components<IChecklistItem> Items { get; init; } = [];
+}
+
+/// <summary>The kinds of item a checklist may have.</summary>
+public interface IChecklistItem : IComponent;
+
+/// <summary>One item of a checklist: its text in each language, and a shared short name for your system.</summary>
+[Component("checklistItem"), Display("Item")]
+public sealed partial record ChecklistItem : IChecklistItem
+{
+    [MaxLength(200), Display("Text")]
+    public required string Text { get; init; }
+
+    [Invariant, MaxLength(60), Display("Short name", Description = "The same in every language, for your system.")]
+    public string? ShortName { get; init; }
+}
+
 /// <summary>Search engine metadata: a plain object, embedded in the article.</summary>
 public sealed record SeoMeta
 {

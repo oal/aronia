@@ -11,7 +11,7 @@ using static Aronia.Razor.Tests.SiteHost;
 
 namespace Aronia.Razor.Tests;
 
-/// <summary>The site's side of the statistics (docs/plans/statistics.md): what a page has for the browser, what the browser posts, and bots' requests.</summary>
+/// <summary>The site's side of the statistics (docs/spec/10-platform.md#statistics): what a page has for the browser, what the browser posts, and bots' requests.</summary>
 public sealed class StatisticsTests
 {
     public const string Gpt = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.3; +https://openai.com/gptbot)";

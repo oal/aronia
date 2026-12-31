@@ -32,8 +32,6 @@ public sealed partial class AgentNotesTests
         ["docs/perf/actions.md"] = 25,
         ["docs/perf/sqlite.md"] = 8,
         ["docs/perf/v1.md"] = 27,
-        ["docs/plans/sorting.md"] = 19,
-        ["docs/plans/statistics.md"] = 67,
         ["docs/spec/02-architecture.md"] = 76,
         ["docs/spec/03-content-model.md"] = 156,
         ["docs/spec/04-schema.md"] = 166,

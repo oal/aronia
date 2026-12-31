@@ -12,12 +12,12 @@ import { BarAction, DocumentPage, DocumentPart, EmptyDocument, Read } from "../.
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Badge, Button, CheckboxField, ConfirmDialog, Notice, RelativeTime, TextAreaField, TextInputField, type Tone } from "../../components/ui.js";
 import { useI18n, type I18n } from "../../i18n/i18n.js";
+import { eventTypeLabel, type EventType } from "../../model/eventLabels.js";
 import { actorName } from "../../model/review.js";
 import { NoTabAccess, useSystemTrail } from "./System.js";
 
 export type Webhook = AuthoringResult<"webhooks.list">["items"][number];
 export type Delivery = AuthoringResult<"webhooks.deliveries">["items"][number];
-export type EventType = AuthoringResult<"events.types">["items"][number];
 
 /** A webhook's state in words and a tone: disabled, failing since when, or enabled. */
 export function webhookState(webhook: Pick<Webhook, "enabled" | "failingSince">, i18n: Pick<I18n, "t">): { label: string; tone: Tone } {
@@ -639,7 +639,6 @@ export function WebhookDialog({ isOpen, webhook, onClose, onSaved }: { isOpen: b
   const groups = groupEvents(eventTypes);
   const known = new Set(eventTypes.map((e) => e.name));
   const patterns = form.events.filter((e) => !known.has(e));
-  const lang = i18n.lang === "nb" ? "nb" : "en";
   return (
     <SystemDialog
       isOpen={isOpen}
@@ -696,7 +695,7 @@ export function WebhookDialog({ isOpen, webhook, onClose, onSaved }: { isOpen: b
                     {group.items.map((e) => (
                       <li key={e.name}>
                         <CheckboxField isSelected={form.events.includes(e.name)} onChange={(on) => toggle(e.name, on)}>
-                          {e.label[lang]} <code>{e.name}</code>
+                          {eventTypeLabel(e.name, e, i18n)} <code>{e.name}</code>
                         </CheckboxField>
                       </li>
                     ))}

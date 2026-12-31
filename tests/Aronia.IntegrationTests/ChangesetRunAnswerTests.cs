@@ -429,7 +429,7 @@ public sealed class ChangesetRunAnswerTests
         var result = new JsonObject
         {
             ["changeset"] = changeset.ToString(),
-            ["steps"] = new JsonArray(new JsonObject { ["index"] = 0, ["action"] = "create", ["entry"] = entry.ToString(), ["key"] = key, ["outcome"] = "created" }),
+            ["steps"] = new JsonArray(new JsonObject { ["index"] = 0, ["action"] = "create", ["entry"] = entry.ToString(), ["type"] = "author", ["key"] = key, ["title"] = "Docs step title", ["outcome"] = "created" }),
             ["warnings"] = new JsonArray(new JsonObject
             {
                 ["code"] = "unnamedEntries", ["path"] = "/steps/0", ["message"] = $"The changeset {changeset} created {entry}",
@@ -475,10 +475,13 @@ public sealed class ChangesetRunAnswerTests
         AssertHidden(text, changeset, title, docsPage, entry);
         Assert.DoesNotContain(key, text, StringComparison.Ordinal);
         Assert.DoesNotContain(slug, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Docs step title", text, StringComparison.Ordinal);
         Assert.Null(read.Result!["changeset"]);
         var step = Assert.Single(read.Result!["steps"]!.AsArray())!;
         Assert.Null(step["entry"]);
         Assert.Null(step["key"]);
+        Assert.Null(step["type"]);
+        Assert.Null(step["title"]);
         Assert.Equal(("create", "created"), ((string?)step["action"], (string?)step["outcome"]));
         var warning = Assert.Single(read.Result!["warnings"]!.AsArray())!;
         Assert.Equal("unnamedEntries", (string?)warning["code"]);
@@ -516,6 +519,8 @@ public sealed class ChangesetRunAnswerTests
         Assert.Contains(entry.ToString(), Raw(full), StringComparison.Ordinal);
         Assert.Contains(title, Raw(full), StringComparison.Ordinal);
         Assert.Contains(key, Raw(full), StringComparison.Ordinal);
+        Assert.Contains("Docs step title", Raw(full), StringComparison.Ordinal);
+        Assert.Equal("author", (string?)Assert.Single(full.Result!["steps"]!.AsArray())!["type"]);
     }
 
 }

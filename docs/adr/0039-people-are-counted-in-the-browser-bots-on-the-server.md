@@ -1,6 +1,6 @@
 # People are counted in the browser, bots on the server, and only totals are kept
 
-The statistics module ([plan](../plans/statistics.md), [10](../spec/10-platform.md#statistics)) counts how people and AI find and read a site.
+The statistics module ([10](../spec/10-platform.md#statistics)) counts how people and AI find and read a site.
 Something has to see each reading, and something has to remember it. A page can be read without the CMS hearing of it: front ends keep pages in their
 own cache, browsers move between pages without loading one, and crawlers run no JavaScript.
 
@@ -14,7 +14,7 @@ own cache, browsers move between pages without loading one, and crawlers run no 
 4. **The browser for people, the site's server for bots.**
 
 And for what is remembered: every event with a session id, which any question can be asked of later; or a number per day and entry, which answers only the
-questions it was made for.
+questions it was made for. Fetches per page are kept per day too, for 90 days: a month can't answer "the last 28 days".
 
 ## Decision
 

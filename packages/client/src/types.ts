@@ -408,7 +408,7 @@ export interface EditLease {
 }
 
 /**
- * A conflict marker (docs/spec/03-content-model.md#changesets): the field changed on both sides, the published version
+ * A conflict marker (docs/spec/03-content-model.md#three-kinds-of-state-per-part): the field changed on both sides, the published version
  * the draft's value was based on (`base`) and the one that changed it (`published`), the published value now (`theirs`)
  * and the draft's (`mine`). Resolved per field with `drafts.resolveConflicts`.
  */
@@ -492,6 +492,10 @@ export interface ValueCounts<V> {
 export interface SearchList<E> {
   items: SearchHit<E>[];
   next: string | null;
+  /** Only with `count=exact`: how many hits a reader can page through. */
+  total?: number;
+  /** Only with `count=exact`: `exact`, `moreThan` (there are more matches than `total`, the full-text ranked cap) or `ranked` (semantic and hybrid search: how many documents were ranked). */
+  totalKind?: "exact" | "moreThan" | "ranked";
 }
 
 /** A search result: the entry, and with `snippet: true` what matched in it. */

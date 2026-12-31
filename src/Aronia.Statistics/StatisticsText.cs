@@ -5,7 +5,7 @@ using Aronia.AspNetCore;
 namespace Aronia.Statistics;
 
 /// <summary>
-/// What is kept of the texts strangers send (docs/plans/statistics.md, item 6), and nothing else: a term, a path or a host,
+/// What is kept of the texts strangers send (docs/spec/09-security.md#statistics), and nothing else: a term, a path or a host,
 /// cleaned, or null when it is dropped because it could say who somebody is. The one implementation, held by
 /// tests/fixtures/statistics/text.json.
 /// </summary>

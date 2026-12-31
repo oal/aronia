@@ -422,6 +422,9 @@ public sealed record DocumentPage(IReadOnlyList<DocumentHit> Items, long? Total)
 {
     /// <summary>The search returned what its approximate vector scan found because the exact ranking ran out of time.</summary>
     public bool Approximate { get; init; }
+
+    /// <summary>A counted full-text search found more matches than <see cref="Total"/>, which is then the ranked cap.</summary>
+    public bool MoreThanTotal { get; init; }
 }
 
 /// <summary>
@@ -440,8 +443,17 @@ public sealed record SearchQuery(
     int Limit,
     SearchRules Fields)
 {
+    /// <summary>The most matches a full-text search ranks (docs/spec/06-api.md#preview-stacks-batch-and-search).</summary>
+    public const int MaxRanked = 1_000;
+
     /// <summary>The rank (as text) and id of the last hit of the previous page.</summary>
     public KeysetPosition? After { get; init; }
+
+    /// <summary>How many ranked hits to skip before the page (default 0); not with <see cref="After"/>.</summary>
+    public int Offset { get; init; }
+
+    /// <summary>Whether the page carries the total number of hits (<see cref="DocumentPage.Total"/>) and whether more exist.</summary>
+    public bool Count { get; init; }
 
     /// <summary>How hits are found and ranked: full text (the default), by vector, or both fused (M10-A).</summary>
     public SearchMode Mode { get; init; } = SearchMode.Fts;
@@ -468,7 +480,20 @@ public sealed record SearchQuery(
     public Predicate? Where { get; init; }
 }
 
-/// <summary>How a search finds and ranks its hits (docs/spec/06-api.md#search).</summary>
+/// <summary>What a search's total counts (docs/spec/06-api.md#preview-stacks-batch-and-search).</summary>
+public enum SearchTotalKind
+{
+    /// <summary><c>total</c> is every match.</summary>
+    Exact,
+
+    /// <summary>There are more matches than <c>total</c>, which is the full-text ranked cap.</summary>
+    MoreThan,
+
+    /// <summary><c>total</c> is how many documents were ranked (semantic and hybrid search), not how many match.</summary>
+    Ranked,
+}
+
+/// <summary>How a search finds and ranks its hits (docs/spec/06-api.md#preview-stacks-batch-and-search).</summary>
 public enum SearchMode
 {
     /// <summary>Full text: <c>search_documents</c>, ranked by <c>ts_rank_cd</c>.</summary>
@@ -1057,7 +1082,7 @@ public static class QueryParser
 }
 
 /// <summary>
-/// A search hit's snippet (docs/spec/06-api.md#search): storage marks each match in the excerpt between two private-use
+/// A search hit's snippet (docs/spec/06-api.md#preview-stacks-batch-and-search): storage marks each match in the excerpt between two private-use
 /// characters (removed from the text before it is excerpted, so a document can't fake a match); the Query API returns
 /// the plain text with the matches as UTF-16 offsets, <c>{ "text", "matches": [{ "start", "end" }] }</c>.
 /// </summary>

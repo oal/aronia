@@ -181,7 +181,7 @@
 #      short hint in the field's head stays on one line over nothing. The drawer's form (Choose… and the Tags Add… below
 #      it) and write mode with and without a lead image (the shared hero place, a chip's Choose… and Done), each on a
 #      desktop and a phone. Screenshots in artifacts/admin-shots/first-click/. E2E_ONLY=first-click.
-#  29. Writing (scripts/admin-shots.mjs stageFlow, docs/plans/admin-redesign.md's checks): with a mouse on a desktop and
+#  29. Writing (scripts/admin-shots.mjs stageFlow): with a mouse on a desktop and
 #      by touch at 390 x 844, words chosen and linked in the link picker with nothing typed into the text, Bold on
 #      chosen words and for the next ones, a link that stays on its words through edits and undo, a paragraph split and
 #      undone, four paragraphs pasted, where a link leads, changed and removed, the caret back however the picker closes,

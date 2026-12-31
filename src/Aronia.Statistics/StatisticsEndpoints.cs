@@ -17,7 +17,7 @@ using Aronia.Schema;
 namespace Aronia.Statistics;
 
 /// <summary>
-/// <c>POST /api/authoring/v1/statistics/collect</c> (docs/plans/statistics.md, item 2): where the sites' servers send what
+/// <c>POST /api/authoring/v1/statistics/collect</c> (docs/spec/10-platform.md#statistics): where the sites' servers send what
 /// their browsers and bots did. It isn't an operation: nobody confirms, retries or audits a count. It answers <c>204</c>
 /// whatever becomes of the events, and refuses a batch with one it can't read, which is our own adapter's mistake.
 /// </summary>

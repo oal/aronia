@@ -15,8 +15,7 @@ function PartHead({ level, children }: { level: 3 | 4; children: string }) {
 }
 
 /**
- * An entry's changes in a changeset: its structural changes (unless the caller shows them in its own heading, `structural`
- * false), a visibility change, an end-time change, and its field changes per variant, each under a heading at `level` (a level below whatever
+ * An entry's changes in a changeset: its structural changes, a visibility change, an end-time change, and its field changes per variant, each under a heading at `level` (a level below whatever
  * names the entry: the text's heading on the stage, or the entry's title in the panel).
  */
 export function EntryChanges({
@@ -25,7 +24,6 @@ export function EntryChanges({
   model,
   titles,
   level = 3,
-  structural = true,
   currentChange = null,
   since,
 }: {
@@ -35,7 +33,6 @@ export function EntryChanges({
   model: FormModel;
   titles: Titles;
   level?: 3 | 4;
-  structural?: boolean;
   /** The change the review is on (its DOM node carries `data-change-current`). */
   currentChange?: string | null;
   /** The changes new since an earlier review, which are marked. */
@@ -48,7 +45,7 @@ export function EntryChanges({
   const kinds = structuralChanges(entry);
   return (
     <div className="entry-changes">
-      {structural && kinds.length > 0 ? (
+      {kinds.length > 0 ? (
         <ul className="structural">
           {kinds.map((c, i) => {
             const key = changeKey(c.kind);

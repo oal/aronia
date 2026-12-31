@@ -3,7 +3,7 @@ using System.Globalization;
 namespace Aronia.Query;
 
 /// <summary>
-/// Search as you type (docs/spec/06-api.md#search): with <c>prefix</c>, the last word of a query that doesn't end in a
+/// Search as you type (docs/spec/06-api.md#preview-stacks-batch-and-search): with <c>prefix</c>, the last word of a query that doesn't end in a
 /// space also finds the words it begins. The rest of the query keeps web-search syntax and is matched against the search
 /// vector (stems, in the locale's configuration); the last word is matched as a prefix of the words as written (the
 /// search document's <c>words</c>, in the <c>simple</c> configuration: no stemming, no stop words). Matching it against

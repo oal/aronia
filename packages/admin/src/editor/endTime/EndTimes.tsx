@@ -40,16 +40,14 @@ export function EndTimes({ sys, ends, failures, sent, isLive, onEnd }: { sys: Sy
   if (ends.length === 0 && waiting.length === 0 && !canSet) return null;
   const waits = waiting.map(({ id, state, changeset, layer, ends: asked }) => {
     const set = asked.filter((e) => e.at !== null);
+    const request = (
+      <Link to="/changesets/$id" params={{ id }} search={{}} className="text-link">
+        {changesetTitle(changeset ?? layer, i18n)}
+      </Link>
+    );
     return (
       <p key={id} data-testid="end-waits" data-state={state}>
-        {i18n.rich(`end.waits.${state}`, {
-          what: set.length === 0 ? t("end.waits.none") : endsText(set, i18n),
-          request: (
-            <Link to="/changesets/$id" params={{ id }} search={{}} className="text-link">
-              {changesetTitle(changeset ?? layer, i18n)}
-            </Link>
-          ),
-        })}
+        {set.length === 0 ? i18n.rich(`end.waits.none.${state}`, { request }) : i18n.rich(`end.waits.${state}`, { what: endsText(set, i18n), request })}
       </p>
     );
   });

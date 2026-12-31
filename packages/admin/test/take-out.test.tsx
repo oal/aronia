@@ -109,7 +109,7 @@ function hostOf(w: World, more?: (step: string, dry: boolean, call: Call) => Ans
     // Bulbs for autumn is what the others may refer to.
     if (target) return { status: 200, body: { items: (target === E2 ? [...w.usedBy, ...Object.keys(w.refersTo).filter((id) => w.refersTo[id] === target)] : []).map((id) => ({ from: { id, type: "article", sys: { title: null, url: null } }, locale: "en", path: "body", published: false })), next: null } };
     const entry = /\/entries\/([^/]+)$/.exec(path)?.[1];
-    if (entry && call.method === "GET") return { status: 200, body: { id: entry, type: "article", locale: "en", sys: { title: null, url: null, status: "published", parent: w.parents[entry] ?? null }, fields: {} } };
+    if (entry && call.method === "GET") return { status: 200, body: { id: entry, type: "article", locale: "en", sys: { title: null, url: null, status: "published", parent: w.parents[entry] ?? null, leases: w.leased ? [{ locale: "en", layer: null, actor: { kind: "user", id: "nora@example.com" }, name: "Nora", since: "2026-11-29T09:00:00Z", expiresAt: "2026-11-29T09:02:00Z" }] : [] }, fields: {} } };
     if (step === "unschedule") {
       if (w.state !== "scheduled") return refused(409, "changesetNotOpen", "Only a scheduled or failed changeset can be unscheduled.");
       if (!dry) Object.assign(w, { state: w.approved ? "approved" : "open", publishAt: null, version: w.version + 1 });
@@ -156,7 +156,7 @@ async function open(host: Host, title = "Planning a spring garden") {
   renderAt(`/changesets/${CS}`, host);
   const rail = await screen.findByTestId("compare-rail");
   fireEvent.click(within(rail).getAllByTestId("compare-entry-pick").find((b) => b.textContent!.includes(title))!);
-  fireEvent.click(await screen.findByRole("button", { name: `Take ${title} out of the schedule` }));
+  fireEvent.click(await screen.findByRole("button", { name: `Take out of the schedule: ${title}` }));
   return screen.findByTestId("take-out-dialog");
 }
 async function start(host: Host, title?: string) {
@@ -170,10 +170,11 @@ describe("taking an entry out of a scheduled changeset", () => {
     const w = world();
     const host = hostOf(w);
     const dialog = await open(host);
-    const steps = await within(dialog).findByTestId("take-out-steps");
-    expect(steps.textContent).toContain("comes off its schedule");
-    expect(steps.textContent).toContain("Planning a spring garden goes back to being a draft, with its changes (Heading in English)");
-    expect(within(dialog).getByTestId("take-out-approval").textContent).toContain("must be approved again");
+    expect((await within(dialog).findByTestId("take-out-rest")).textContent).toContain("The rest of the request is scheduled again for");
+    expect(within(dialog).getByRole("radiogroup", { name: "Its edits: Heading in English" })).toBeTruthy();
+    // The steps are told as they are taken.
+    expect(within(dialog).queryByTestId("take-out-steps")).toBeNull();
+    expect(within(dialog).getByTestId("take-out-approval").textContent).toContain("isn't published until it is approved and scheduled again");
     expect(writes(host)).toEqual([]);
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("take-out-confirm"));
@@ -193,7 +194,7 @@ describe("taking an entry out of a scheduled changeset", () => {
     expect(within(dialog).getByTestId("edits-keep").textContent).toContain("under Carry on writing");
     expect(within(dialog).getByTestId("take-out-confirm").textContent).toBe("Take out of the schedule");
     fireEvent.click(within(dialog).getByTestId("edits-discard").querySelector("input")!);
-    expect(within(dialog).getByTestId("take-out-steps").textContent).toContain("in this request are thrown away");
+    expect(within(dialog).getByTestId("edits-discard").textContent).toContain("They can't be brought back.");
     const confirm = within(dialog).getByTestId("take-out-confirm");
     expect(confirm.textContent).toBe("Take out and throw away");
     expect(await axeViolations()).toEqual([]);
@@ -331,7 +332,7 @@ describe("taking an entry out of a scheduled changeset", () => {
     const w = world({ approved: true });
     const host = hostOf(w, (step) => (step === "schedule" ? refused(403, "approvalRequired", "It needs an approval.") : undefined));
     const dialog = await open(host);
-    expect((await within(dialog).findByTestId("take-out-approval")).textContent).toContain("Its approval no longer holds");
+    expect((await within(dialog).findByTestId("take-out-approval")).textContent).toContain("The approval no longer holds");
     fireEvent.click(within(dialog).getByTestId("take-out-confirm"));
     const stopped = await within(dialog).findByTestId("take-out-stopped");
     expect(stopped.textContent).toContain("The entry is out, and the rest is not scheduled");
@@ -394,7 +395,7 @@ describe("taking an entry out of a scheduled changeset", () => {
     const w = world({ leased: true });
     const host = hostOf(w);
     const dialog = await start(host);
-    await within(dialog).findByText("Nora is editing it.");
+    await within(dialog).findByText("Nora is editing Planning a spring garden now, in English.");
     expect(dialog.textContent).toContain("goes along to the draft");
     expect(writes(host)).toEqual(["unschedule"]);
     fireEvent.click(within(dialog).getByTestId("take-out-go-on"));
@@ -571,6 +572,6 @@ describe("taking an entry out of a scheduled changeset", () => {
 
   it("says that scheduling again will be refused where the person's publishing needs an approval", async () => {
     const dialog = await open(hostOf(world(), undefined, { publishApproval: "this environment needs a person's approval for every publish" }));
-    expect((await within(dialog).findByTestId("take-out-approval")).textContent).toContain("will be refused until it is approved again");
+    expect((await within(dialog).findByTestId("take-out-approval")).textContent).toContain("must be approved again before it can be scheduled");
   });
 });

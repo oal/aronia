@@ -355,7 +355,7 @@ internal static class QueryEndpoints
 
     /// <summary>
     /// What a Query API response varies on: <c>Authorization</c>, and the visitor's groups when the request names them
-    /// (they narrow a read token's; docs/spec/06-api.md#tokens).
+    /// (they narrow a read token's; docs/spec/06-api.md#query-api).
     /// </summary>
     internal static string VaryOn(HttpContext context) =>
         context.Request.Headers.ContainsKey(Aronia.Reading.ReadScopes.VisitorGroupsHeader) ? "Authorization, " + Aronia.Reading.ReadScopes.VisitorGroupsHeader : "Authorization";
@@ -850,7 +850,7 @@ internal static class QueryApi
     private static readonly Parameter LocaleQuery = new("locale", "query", "string", "The locale (the site's default when left out). Entries live only in a fallback locale are served in it.");
     private static readonly Parameter SelectQuery = new("select", "query", "string", "The fields to return and references to expand: heading,author{name},sections{...hero{headline}},hero:card. Default: every field, references as stubs. At most 3 levels of expansion.");
     private static readonly Parameter LimitQuery = new("limit", "query", "integer", "Page size, 1 to 500 (default 50).");
-    private static readonly Parameter OffsetQuery = new("offset", "query", "integer", "Entries to skip before the page, 0 to 10 000 (default 0). Not with cursor.");
+    private static readonly Parameter OffsetQuery = new("offset", "query", "integer", "Entries or search hits to skip before the page, 0 to 10 000 (default 0). Not with cursor.");
     private static readonly Parameter CursorQuery = new("cursor", "query", "string", "The next value of the previous page, unchanged.");
 
     private static readonly Parameter WhereQuery = new("where", "query", "object", "Filters in bracket syntax on system fields (id, type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith, containsText, match.");
@@ -996,16 +996,22 @@ internal static class QueryApi
                 await QueryEndpoints.WriteAsync(context, scope,
                     await Engine(context).FeedAsync(scope, Query(context, "since"), Int(context, "limit"), context.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
             }),
-        new("search", "search", "Search in a locale: { items, next }, best match first. q takes web-search syntax (words, \"phrases\", or, -word) for full text; mode=semantic ranks by meaning and mode=hybrid fuses both (vector search). where filters the documents before the ranked candidates are chosen.",
+        new("search", "search", "Search in a locale: { items, next } (and total, totalKind with count=exact), best match first. q takes web-search syntax (words, \"phrases\", or, -word) for full text; mode=semantic ranks by meaning and mode=hybrid fuses both (vector search). where filters the documents before the ranked candidates are chosen. offset skips ranked hits before the page, without cursor.",
             [SiteQuery, new("q", "query", "string", "What to search for (1 to 256 characters).", Required: true), new("type", "query", "string", "A content type (or several, separated by commas)."),
              LocaleQuery, WhereQuery,
-             new("mode", "query", "string", "fts (the default), semantic (by meaning) or hybrid (both, fused by reciprocal rank); semantic and hybrid need vector search (Aronia.Search.Vector)."), SelectQuery, LimitQuery, CursorQuery,
+             new("mode", "query", "string", "fts (the default), semantic (by meaning) or hybrid (both, fused by reciprocal rank); semantic and hybrid need vector search (Aronia.Search.Vector)."), SelectQuery, LimitQuery, OffsetQuery, CursorQuery,
+             new("count", "query", "string", "exact adds total and totalKind (a count query for full text)."),
              new("snippet", "query", "string", "true adds meta.snippet to each item: an excerpt of its searchable text, { text, matches: [{ start, end }] } with the matches as UTF-16 offsets, and section, the heading above the first match in a rich text field."),
              new("prefix", "query", "string", "true searches as you type: the last word of q, when q doesn't end in a space, also finds the words it begins (full text only).")], "SearchList",
             async context =>
             {
                 var scope = await QueryEndpoints.ScopeAsync(context, Query(context, "site")).ConfigureAwait(false);
-                CheckKnown(context, ["site", "q", "type", "locale", "mode", "select", "limit", "cursor", "snippet", "prefix"], allowWhere: true);
+                CheckKnown(context, ["site", "q", "type", "locale", "mode", "select", "limit", "offset", "cursor", "count", "snippet", "prefix"], allowWhere: true);
+                var count = Query(context, "count");
+                if (count is not (null or "exact"))
+                {
+                    throw Fail.Usage(UsageReason.BadInput, "count takes exact.", null, [new ProblemError("/count", "badInput", count)]);
+                }
                 var snippet = Query(context, "snippet");
                 if (snippet is not (null or "true" or "false"))
                 {
@@ -1019,8 +1025,8 @@ internal static class QueryApi
                 var request = new SearchRequest
                 {
                     Q = Query(context, "q"), Type = Query(context, "type"), Locale = Query(context, "locale"), Where = Where(context), Mode = Query(context, "mode"),
-                    Select = Query(context, "select"), Limit = Int(context, "limit"), Cursor = Query(context, "cursor"), Snippet = snippet == "true",
-                    Prefix = prefix == "true",
+                    Select = Query(context, "select"), Limit = Int(context, "limit"), Offset = Int(context, "offset"), Cursor = Query(context, "cursor"),
+                    Count = count == "exact", Snippet = snippet == "true", Prefix = prefix == "true",
                 };
                 await QueryEndpoints.WriteAsync(context, scope, await Engine(context).SearchAsync(scope, request, context.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
             }),

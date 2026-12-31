@@ -8,6 +8,9 @@ internal sealed class CliContext
 {
     public required TextWriter Out { get; init; }
 
+    /// <summary>Standard output as raw bytes, for a command that streams a file to it. Tests replace it.</summary>
+    public Func<Stream> OpenOutput { get; init; } = Console.OpenStandardOutput;
+
     public required TextWriter Error { get; init; }
 
     /// <summary>

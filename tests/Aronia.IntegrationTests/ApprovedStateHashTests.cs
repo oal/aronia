@@ -11,7 +11,7 @@ namespace Aronia.IntegrationTests;
 
 /// <summary>
 /// Approval binds to the shared state publishing applies, not only to the changeset's drafts and structural changes
-/// (docs/spec/09-security.md#approvals, docs/spec/03-content-model.md#changesets): an entry's own visibility and its
+/// (docs/spec/09-security.md#approvals, docs/spec/03-content-model.md#changesets-planned-and-reviewable-changes): an entry's own visibility and its
 /// placement or drafted place are in the content hash, and a direct write to them drops an approval it no longer matches.
 /// </summary>
 public sealed class ApprovedStateHashTests

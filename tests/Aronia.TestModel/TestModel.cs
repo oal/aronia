@@ -377,6 +377,10 @@ public sealed partial record FormInput : IFormItem
     [Invariant]
     public IReadOnlyList<FormChoice> Fixed { get; init; } = [];
 
+    /// <summary>An invariant matched list of components inside an item: moving an option into it makes its whole value invariant.</summary>
+    [Invariant]
+    public Components<FormOption> FixedOptions { get; init; } = [];
+
     /// <summary>A shared component inside an item: which entry it refers to is the same in every language.</summary>
     public Component<Hero>? Shared { get; init; }
 }

@@ -619,7 +619,7 @@ public static class TextFormats
 
 /// <summary>
 /// A visibility group: a named set of site visitors that an entry's visibility, a type's minimum and read tokens can
-/// name (docs/spec/04-schema.md#visibility-groups). Declared once per model assembly
+/// name (docs/spec/04-schema.md#visibility-groups-m20). Declared once per model assembly
 /// (<c>[assembly: VisibilityGroup("members")]</c>). A name starts with a lowercase ASCII letter and holds ASCII letters,
 /// digits and hyphens; <c>public</c>, <c>signedIn</c> and <c>nobody</c> are reserved. Its label comes from <see cref="Label"/> and the
 /// <c>Labels.*.resx</c> files (key <c>visibility:{name}</c>).
@@ -644,7 +644,7 @@ public sealed class VisibilityGroupAttribute(string name) : Attribute
 /// narrows it, never widens it). On an entry type's own field (M20-B): who reads the field on the Query API; a reader it
 /// doesn't admit gets the entry without the field (left out, never null), and the field is never indexed for search.
 /// <see cref="Visibility.Nobody"/> keeps a field for authoring only. Names are <see cref="Visibility.SignedIn"/> or
-/// declared visibility groups, any of which admits a reader (docs/spec/09-security.md#visibility). On a
+/// declared visibility groups, any of which admits a reader (docs/spec/09-security.md#visibility-m20). On a
 /// <see cref="ComputedAttribute"/> property as on a field: it doesn't take the rule from the fields it is computed from, and the
 /// property is <c>partial</c>, so that a C# instance (a template's <c>Entry</c>) keeps the rule too.
 /// </summary>
