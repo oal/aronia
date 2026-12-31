@@ -5,7 +5,7 @@ namespace Aronia.Core.Tests;
 
 /// <summary>
 /// Visibility as requirements that must all hold, each admitting a reader in one of its names (M20-A,
-/// docs/spec/09-security.md#visibility): its canonical form, what it admits, implication and widening; and the schema plan's
+/// docs/spec/09-security.md#visibility-m20): its canonical form, what it admits, implication and widening; and the schema plan's
 /// steps for groups and type minimums.
 /// </summary>
 public sealed class VisibilityRuleTests

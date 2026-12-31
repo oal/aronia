@@ -433,7 +433,7 @@ internal static class MatchedWrites
     /// draft's difference from its base is carried into the other entering drafts, the existing drafts and the live
     /// languages without a changeset draft. Every language with a difference is a source, in the site's order of
     /// languages. For a never-published language the base is a live language's published list, or empty when none is
-    /// live. The changeset's own invariant values and order win, keeping the shared value in a checkpoint and warning
+    /// live; its list that nobody changed has no difference and only receives. The changeset's own invariant values and order win, keeping the shared value in a checkpoint and warning
     /// with textsLost naming the item. Texts that are lost are checkpointed and warned the same way. The returned
     /// loaded entry has each changed draft's view updated in memory; nothing is saved.
     /// </summary>
@@ -484,6 +484,16 @@ internal static class MatchedWrites
             }
             baseFields[locale] = BaseFieldsFor(ctx, loaded, part);
             current[locale] = (JsonObject)part.CurrentFields.DeepClone();
+        }
+        // A never-published language's list that nobody changed: it has no difference and only receives.
+        bool Untouched(string locale, FieldSchema field) => loaded.Variant(locale) is { Published: null, LastPublished: null } part &&
+            part.Draft?.ChangedFields.Contains(field.Key, StringComparer.Ordinal) != true;
+        foreach (var locale in enteringSet.Concat(existingSet).Concat(targets).Distinct(StringComparer.Ordinal))
+        {
+            foreach (var field in fields.Where(f => Untouched(locale, f)))
+            {
+                baseFields[locale][field.Key] = loaded.Variant(locale)!.BaseFields[field.Key]?.DeepClone();
+            }
         }
         var pending = new Dictionary<string, ReconcileWrite>(StringComparer.Ordinal);
         void Note(string locale, JsonObject before, List<string> changed, List<string> lostFields)
@@ -554,15 +564,13 @@ internal static class MatchedWrites
         {
             CarryFrom(source, targets.Where(l => l != source));
         }
-        // Last, every language in the changeset has the same items: when published versions differ so that the
-        // differences above leave entering and existing drafts apart, the changeset's existing draft wins.
-        void AlignTo(string locale, string source)
+        void AlignTo(string locale, string source, IReadOnlyCollection<FieldSchema> onlyFields)
         {
             var before = current[locale];
             var after = (JsonObject)before.DeepClone();
             var changed = new List<string>();
             var lostFields = new List<string>();
-            foreach (var field in fields)
+            foreach (var field in onlyFields)
             {
                 var oldList = baseFields[locale][field.Key] as JsonArray;
                 var newList = current[source][field.Key] as JsonArray;
@@ -588,18 +596,15 @@ internal static class MatchedWrites
                 Note(locale, before, changed, lostFields);
             }
         }
-        if (existingSet.Count > 0)
+        // Last, each untouched list takes the items of the first language in the changeset whose list is not untouched,
+        // or of a live one. Lists that differ only because their published versions differ stay different.
+        foreach (var field in fields)
         {
-            foreach (var locale in enteringSet)
+            var source = existingSet.Concat(enteringSet).FirstOrDefault(l => !Untouched(l, field))
+                ?? targets.FirstOrDefault(l => loaded.Variant(l) is { Draft: null, Published: not null });
+            foreach (var locale in enteringSet.Where(l => source is not null && l != source && Untouched(l, field)))
             {
-                AlignTo(locale, existingSet[0]);
-            }
-        }
-        else if (enteringSet.Count > 1)
-        {
-            for (var i = 1; i < enteringSet.Count; i++)
-            {
-                AlignTo(enteringSet[i], enteringSet[0]);
+                AlignTo(locale, source!, [field]);
             }
         }
         // Shared values and order that the changeset's drafts replaced in entering drafts are warned and kept in
@@ -614,7 +619,9 @@ internal static class MatchedWrites
             {
                 var lost = MatchedLists.ChangedInvariantKeys(ctx.Schema, field, MatchedContext.Entry,
                     write.Before[field.Key] as JsonArray, write.After[field.Key] as JsonArray);
-                foreach (var item in lost)
+                var own = MatchedLists.ChangedInvariantKeys(ctx.Schema, field, MatchedContext.Entry,
+                    baseFields[write.Locale][field.Key] as JsonArray, write.Before[field.Key] as JsonArray);
+                foreach (var item in lost.Where(k => own.Contains(k, StringComparer.Ordinal)))
                 {
                     if (!write.LostItems.Contains((field.Key, item)))
                     {
@@ -992,7 +999,8 @@ internal static class MatchedWrites
 
     /// <summary>Where the texts a write removed or replaced are still held.</summary>
     private static string Where(PartState? part) =>
-        part is { Draft: not null } ? "a checkpoint in the entry's history"
+        part is { Draft.ChangedFields.Count: 0, Published: not null } ? "the published version"
+        : part is { Draft: not null } ? "a checkpoint in the entry's history"
         : part is { Base: not null } ? "the published version"
         : part is { SharedDraft: not null } ? "the shared draft"
         : "the entry's history";

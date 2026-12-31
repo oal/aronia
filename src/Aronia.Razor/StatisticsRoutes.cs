@@ -11,7 +11,7 @@ using Aronia.Statistics;
 namespace Aronia.Razor;
 
 /// <summary>
-/// The site's side of the statistics module (docs/spec/07-frontend.md#statistics, docs/plans/statistics.md): takes what the
+/// The site's side of the statistics module (docs/spec/07-frontend.md#statistics): takes what the
 /// browser counted at <see cref="CollectPath"/> and sees which pages bots fetch. What <c>createCollector</c> in
 /// <c>@aronia-cms/client/collector</c> does, with the counts handed over in process.
 /// </summary>

@@ -6198,6 +6198,7 @@ export interface EntriesUpdateResult {
 export interface EntriesValidateInput {
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   entry: string;
+  with?: string[] | null;
 }
 
 export interface EntriesValidateResult {
@@ -6814,6 +6815,9 @@ export interface MigrationsRunResult {
     action: string;
     entry: string;
     outcome: string;
+    type?: string | null;
+    key?: string | null;
+    title?: string | null;
   })[];
   published: boolean;
   dryRun: boolean;
@@ -6964,6 +6968,9 @@ export interface PlansApplyResult {
     action: string;
     entry: string;
     outcome: string;
+    type?: string | null;
+    key?: string | null;
+    title?: string | null;
   })[];
   published: boolean;
   dryRun: boolean;
@@ -8137,6 +8144,9 @@ export interface SyncPullResult {
     action: string;
     entry: string;
     outcome: string;
+    type?: string | null;
+    key?: string | null;
+    title?: string | null;
   })[];
   conflicts: ({
     entry: string;
@@ -8206,6 +8216,9 @@ export interface SyncPushResult {
     action: string;
     entry: string;
     outcome: string;
+    type?: string | null;
+    key?: string | null;
+    title?: string | null;
   })[];
   conflicts: ({
     entry: string;

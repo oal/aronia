@@ -9,7 +9,7 @@ namespace Aronia.Query;
 
 /// <summary>
 /// The text a document's search snippets are excerpted from, and its outline: the heading above each part, so a result
-/// can link to the part of the page that matched (docs/spec/06-api.md#search). A snippet is excerpted from the first
+/// can link to the part of the page that matched (docs/spec/06-api.md#preview-stacks-batch-and-search). A snippet is excerpted from the first
 /// <see cref="SourceLength"/> characters of a document's searchable text, which is built by <see cref="SearchTexts"/> in one
 /// pass. The indexer keeps the result with the search document; a document without a kept text is read in process instead.
 /// </summary>

@@ -314,8 +314,9 @@ public sealed class MatchedListPublishingTests
         Assert.Equal("changesets.removeEntry", (string?)refused["fix"]!["operation"]);
         Assert.Equal(["nb"], refused["fix"]!["input"]!["parts"]!.AsArray().Select(p => (string?)p));
 
-        // The fix works and the changeset then publishes en, carrying its items to nb's shared draft.
-        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("nb") }))
+        // The fix moves the draft to the shared one, so nothing is lost. The changeset then publishes en.
+        Assert.True((bool)refused["fix"]!["input"]!["move"]!);
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("nb"), ["move"] = true }))
             .Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
         Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "en")));

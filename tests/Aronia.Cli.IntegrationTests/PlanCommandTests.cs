@@ -331,6 +331,170 @@ public sealed class PlanCommandTests
     }
 
     [Fact]
+    public async Task Apply_dry_run_text_names_the_entries_its_steps_change()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        var deleted = (await host.ExecuteAsync(new Operations.Entries.CreateEntry
+        {
+            Type = "author", Target = "shared", Fields = new JsonObject { ["name"] = "Old\nnews" },
+        })).Entry.Id;
+
+        var plan = Path.Combine(cli.Home, "named.yaml");
+        const string Namespace = "0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c9a";
+        File.WriteAllText(plan, $$"""
+            version: 1
+            namespace: {{Namespace}}
+            changeset: { title: Named steps }
+            publish: false
+            steps:
+              - create: author
+                key: new-author
+                fields:
+                  name: New author
+              - delete: {{deleted}}
+            """);
+
+        var text = (await cli.RunAsync("apply", plan, "--dry-run", "--text")).Ok();
+        var newId = Aronia.Plans.DeterministicId.Create(Guid.Parse(Namespace), "new-author");
+        Assert.Contains($"create author 'New author' (new-author) {newId} created", text.Out, StringComparison.Ordinal);
+        Assert.Contains($"delete author 'Old news' {deleted} deleted", text.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("Old\nnews", text.Out, StringComparison.Ordinal);
+
+        var json = (await cli.RunAsync("apply", plan, "--dry-run", "--json")).Ok();
+        var steps = json.Data!["steps"]!.AsArray();
+        Assert.Equal(("author", "new-author", "New author"), ((string?)steps[0]!["type"], (string?)steps[0]!["key"], (string?)steps[0]!["title"]));
+        Assert.Equal(("author", (string?)null, "Old\nnews"), ((string?)steps[1]!["type"], (string?)steps[1]!["key"], (string?)steps[1]!["title"]));
+    }
+
+    [Fact]
+    public async Task Apply_dry_run_text_cuts_long_titles_and_escapes_control_characters()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        const string Namespace = "0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c9b";
+        var emoji = new string('a', 78) + "😀" + "tail";
+        var control = "Bad\u001b[31m\u202e\nTitle";
+        var plan = new JsonObject
+        {
+            ["version"] = 1,
+            ["namespace"] = Namespace,
+            ["changeset"] = new JsonObject { ["title"] = "Titles" },
+            ["publish"] = false,
+            ["steps"] = new JsonArray(
+                new JsonObject { ["create"] = "author", ["key"] = "long", ["fields"] = new JsonObject { ["name"] = new string('x', 100) } },
+                new JsonObject { ["create"] = "author", ["key"] = "emoji", ["fields"] = new JsonObject { ["name"] = emoji } },
+                new JsonObject { ["create"] = "author", ["key"] = "control", ["fields"] = new JsonObject { ["name"] = control } }),
+        };
+        var file = Path.Combine(cli.Home, "titles.json");
+        File.WriteAllText(file, plan.ToJsonString());
+
+        var text = (await cli.RunAsync("apply", file, "--dry-run", "--text")).Ok();
+        var lines = text.Out.Split('\n');
+        var ns = Guid.Parse(Namespace);
+        const string escaped = @"Bad\u001b[31m\u202e Title";
+        Assert.Contains($"  0: create author '{new string('x', 79)}…' (long) {Aronia.Plans.DeterministicId.Create(ns, "long")} created", lines);
+        Assert.Contains($"  1: create author '{new string('a', 78)}…' (emoji) {Aronia.Plans.DeterministicId.Create(ns, "emoji")} created", lines);
+        Assert.Contains($"  2: create author '{escaped}' (control) {Aronia.Plans.DeterministicId.Create(ns, "control")} created", lines);
+        Assert.DoesNotContain("\u001b", text.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u202e", text.Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Apply_dry_run_text_lists_only_changed_steps()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        var same = (await host.ExecuteAsync(new Operations.Entries.CreateEntry
+        {
+            Type = "author", Target = "shared", Fields = new JsonObject { ["name"] = "Same author" },
+        })).Entry.Id;
+        await host.PublishAsync(same);
+        var changed = (await host.ExecuteAsync(new Operations.Entries.CreateEntry
+        {
+            Type = "author", Target = "shared", Fields = new JsonObject { ["name"] = "Before" },
+        })).Entry.Id;
+        await host.PublishAsync(changed);
+        var plan = new JsonObject
+        {
+            ["version"] = 1,
+            ["namespace"] = "0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c9c",
+            ["changeset"] = new JsonObject { ["title"] = "Mixed" },
+            ["publish"] = false,
+            ["steps"] = new JsonArray(
+                new JsonObject { ["set"] = same.ToString(), ["fields"] = new JsonObject { ["name"] = "Same author" } },
+                new JsonObject { ["set"] = changed.ToString(), ["fields"] = new JsonObject { ["name"] = "Changed" } }),
+        };
+        var file = Path.Combine(cli.Home, "mixed.json");
+        File.WriteAllText(file, plan.ToJsonString());
+
+        var text = (await cli.RunAsync("apply", file, "--dry-run", "--text")).Ok();
+        var lines = text.Out.Split('\n');
+        Assert.Contains("1 unchanged, 1 updated", text.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain(lines, line => line.StartsWith("  0: ", StringComparison.Ordinal));
+        Assert.Contains($"  1: set author 'Changed' {changed} updated", lines);
+    }
+
+    [Fact]
+    public async Task Apply_dry_run_text_handles_an_older_host_without_type_key_or_title()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        cli.WrapHandler = inner => new OlderPlanHostHandler(inner);
+        const string Namespace = "0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c9d";
+        var plan = new JsonObject
+        {
+            ["version"] = 1,
+            ["namespace"] = Namespace,
+            ["changeset"] = new JsonObject { ["title"] = "Older host" },
+            ["publish"] = false,
+            ["steps"] = new JsonArray(new JsonObject { ["create"] = "author", ["key"] = "old", ["fields"] = new JsonObject { ["name"] = "Old host title" } }),
+        };
+        var file = Path.Combine(cli.Home, "older.json");
+        File.WriteAllText(file, plan.ToJsonString());
+
+        var text = (await cli.RunAsync("apply", file, "--dry-run", "--text")).Ok();
+        var id = Aronia.Plans.DeterministicId.Create(Guid.Parse(Namespace), "old");
+        Assert.Contains($"  0: create {id} created", text.Out.Split('\n'));
+        Assert.DoesNotContain("Old host title", text.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("(old)", text.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("author", text.Out, StringComparison.Ordinal);
+    }
+
+    private sealed class OlderPlanHostHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (request.Method != HttpMethod.Post || request.RequestUri?.AbsolutePath.EndsWith("/plans/apply", StringComparison.Ordinal) != true)
+            {
+                return response;
+            }
+            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (JsonNode.Parse(body) is not JsonObject answer || answer["steps"] is not JsonArray steps)
+            {
+                return response;
+            }
+            foreach (var step in steps.OfType<JsonObject>())
+            {
+                step.Remove("type");
+                step.Remove("key");
+                step.Remove("title");
+            }
+            var status = response.StatusCode;
+            response.Dispose();
+            return new HttpResponseMessage(status)
+            {
+                Content = new StringContent(answer.ToJsonString(), System.Text.Encoding.UTF8, "application/json"),
+            };
+        }
+    }
+
+    [Fact]
     public async Task Export_writes_a_plan_that_recreates_the_content_in_another_environment()
     {
         await using var source = await SampleHost.StartAsync();

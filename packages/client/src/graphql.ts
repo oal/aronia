@@ -39,7 +39,7 @@ export interface GraphQLError {
   readonly locations?: readonly { readonly line: number; readonly column: number }[];
   readonly path?: readonly (string | number)[];
   readonly extensions?: {
-    /** The problem's code; `restricted` for a restricted read (docs/spec/09-security.md#visibility). */
+    /** The problem's code; `restricted` for a restricted read (docs/spec/09-security.md#visibility-m20). */
     readonly code?: ProblemCode | "restricted";
     readonly reason?: string | null;
     readonly status?: number;

@@ -1,4 +1,4 @@
-// One finding (docs/plans/statistics.md, item 11) in words: what was counted, what it is, why it matters. Terms and
+// One finding (docs/spec/10-platform.md#statistics) in words: what was counted, what it is, why it matters. Terms and
 // addresses were typed by strangers, so they are only ever shown as text.
 import { useSite } from "../../app.js";
 import { useI18n } from "../../i18n/i18n.js";

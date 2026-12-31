@@ -7,7 +7,7 @@ using Aronia.Content;
 namespace Aronia.Core.Tests;
 
 /// <summary>
-/// The sort key function (docs/plans/sorting.md, ADR 0040): total order, canonical equivalence, numbers by
+/// The sort key function (ADR 0040): total order, canonical equivalence, numbers by
 /// value, the 120-character cut, worst-input bounds, and the generated table being current.
 /// </summary>
 public sealed class SortingTests

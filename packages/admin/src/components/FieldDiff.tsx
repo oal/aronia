@@ -5,7 +5,7 @@
 // `sections[k:7Hq2].items`) by its fields' labels. Item keys stay out of the text; they are in each item's tooltip for
 // developers. Holds no rule: it only shows what entries.diff and changesets.diff report.
 import type { JsonValue } from "@aronia-cms/client";
-import type { BlockNode, ComponentLike, ComponentNode, Mark, RichText as RichTextValue, TableCellNode, TableHeaderNode, TableNode, TableRowNode } from "@aronia-cms/richtext";
+import type { BlockNode, ComponentLike, ComponentNode, Mark, RichText as RichTextValue, TableCellNode, TableHeaderNode, TableRowNode } from "@aronia-cms/richtext";
 import { createContext, createElement, Fragment, useContext, useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../app.js";
@@ -371,7 +371,7 @@ function FieldList({ fields, scope, model, titles }: { fields: JsonObject; scope
  * A component as a reader sees it: its type's label and summary in the heading (the key in its tooltip), a shared one
  * by the entry it comes from, then its own fields, labelled.
  */
-export function ComponentBox({ item, model, titles, label, bare = false }: { item: JsonValue | undefined; model: FormModel; titles: Titles; label?: string | undefined; bare?: boolean }) {
+export function ComponentBox({ item, model, titles, bare = false }: { item: JsonValue | undefined; model: FormModel; titles: Titles; bare?: boolean }) {
   const { t } = useI18n();
   const addresses = useContext(AmbiguousReferences);
   if (!isObject(item)) return <JsonView value={item ?? null} />;
@@ -387,7 +387,7 @@ export function ComponentBox({ item, model, titles, label, bare = false }: { ite
     <div className="component-box">
       {bare ? null : (
         <p className="component-head" title={key ? t("diff.key", { key }) : undefined}>
-          <strong>{label ?? (type ? typeLabel(model, type) : t("diff.item"))}</strong>
+          <strong>{type ? typeLabel(model, type) : t("diff.item")}</strong>
           {summary ? <span className="component-summary"> {summary}</span> : null}
           {shared ? (
             <span className="muted">
@@ -522,7 +522,7 @@ export function ValueView({ value, def, scope, model, titles }: { value: JsonVal
 }
 
 /** An item of a list of plain objects: its summary in the heading (the key in the tooltip), then its fields. */
-function ObjectItem({ item, scope, model, titles, label, bare = false }: { item: JsonObject; scope: Scope | null; model: FormModel; titles: Titles; label?: string | undefined; bare?: boolean }) {
+function ObjectItem({ item, scope, model, titles, bare = false }: { item: JsonObject; scope: Scope | null; model: FormModel; titles: Titles; bare?: boolean }) {
   const { t } = useI18n();
   const key = typeof item["key"] === "string" ? item["key"] : null;
   const fields = isObject(item["fields"]) ? item["fields"] : Object.fromEntries(Object.entries(item).filter(([k]) => k !== "key"));
@@ -531,7 +531,7 @@ function ObjectItem({ item, scope, model, titles, label, bare = false }: { item:
     <div className="component-box">
       {bare ? null : (
         <p className="component-head" title={key ? t("diff.key", { key }) : undefined}>
-          <strong>{label ?? t("diff.item")}</strong>
+          <strong>{t("diff.item")}</strong>
           {summary ? <span className="component-summary"> {summary}</span> : null}
         </p>
       )}
@@ -1331,6 +1331,6 @@ export function fieldNameOf(model: FormModel, type: string, field: string, t: I1
 }
 
 /** A field's value shown by its kind and labelled from the model (a conflict's side, a preview). */
-export function FieldValue({ value, def, owner, model, titles = new Map() }: { value: JsonValue | undefined; def: FieldDef; owner?: FieldOwner | null; model: FormModel; titles?: Titles }) {
-  return <ValueView value={value} def={def} scope={scopeInside(def, value, owner ?? null)} model={model} titles={titles} />;
+export function FieldValue({ value, def, model, titles = new Map() }: { value: JsonValue | undefined; def: FieldDef; model: FormModel; titles?: Titles }) {
+  return <ValueView value={value} def={def} scope={scopeInside(def, value, null)} model={model} titles={titles} />;
 }

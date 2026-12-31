@@ -13,7 +13,7 @@ using Aronia.TestStorage;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// Which matches a published search ranks (docs/spec/06-api.md#search): the newest 1,000 that have a published document, are of a
+/// Which matches a published search ranks (docs/spec/06-api.md#preview-stacks-batch-and-search): the newest 1,000 that have a published document, are of a
 /// type asked for and admit the reader. On Postgres a search without <c>where</c> cuts its matches before it looks them all up, so
 /// each way of choosing them is checked against the documents seeded here.
 /// </summary>
@@ -188,7 +188,7 @@ public sealed class SearchCandidateTests
     }
 
     /// <summary>
-    /// Search's offset and total (docs/spec/06-api.md#search): exact up to the newest 1,000 matches and moreThan past it,
+    /// Search's offset and total (docs/spec/06-api.md#preview-stacks-batch-and-search): exact up to the newest 1,000 matches and moreThan past it,
     /// with types, visibility and prefix, on both storages. Offset pages walk the same hits as cursors, and asking for the
     /// count never changes the hits.
     /// </summary>

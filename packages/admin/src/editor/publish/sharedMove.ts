@@ -27,10 +27,9 @@ export interface EntryToMove {
 
 export type StepName = "create" | "move" | "end" | Goal["kind"];
 
-/** Someone else holds an edit lease on what is about to move: the core's words, for one entry. */
+/** Someone else holds an edit lease on what is about to move. */
 export interface LeaseWarning {
   entry: string;
-  message: string;
 }
 
 export type MoveOutcome =
@@ -225,7 +224,7 @@ export class SharedMove {
     const { result } = await captureDryRun((options) => this.#api.call("changesets.addEntry", moveInput(changeset, entry, revision), options));
     const warnings = result.warnings ?? [];
     return {
-      leased: warnings.filter((w) => w.code === "leasedBy").map((w) => ({ entry, message: w.message })),
+      leased: warnings.filter((w) => w.code === "leasedBy").map(() => ({ entry })),
       notices: warnings.filter((w) => w.code === "languagesEntered" || w.code === "textsLost").map((w) => ({ code: w.code, path: w.path, message: w.message, locales: w.locales })),
     };
   }

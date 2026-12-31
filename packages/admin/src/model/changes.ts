@@ -15,7 +15,6 @@ import {
   type Change,
   type RichBlock,
   type RichTextRow,
-  type TableCellDiff,
   type TableRowDiff,
 } from "./diff.js";
 
@@ -187,11 +186,6 @@ function changesAreTextOnly(entry: EntryLike, model: FormModel | undefined): boo
 export function defaultCompareView(entry: EntryLike | null | undefined, model: FormModel | undefined, room: boolean, phone: boolean): "text" | "both" | "pages" {
   if (entry === null || entry === undefined || !changesAreTextOnly(entry, model)) return "pages";
   return room && !phone ? "both" : "text";
-}
-
-/** A block's text fingerprint from a value at a change path, for tests and callers that need the same rule. */
-export function fingerprintBlock(block: JsonValue): string | null {
-  return blockText(block as unknown as RichBlock);
 }
 
 interface RefCounts {
@@ -400,11 +394,6 @@ function defKindIn(entry: EntryLike, model: FormModel | undefined, path: string)
   const kind = fieldKindOf(entry, model, path);
   // Only a path whose top-level field is itself this field has its declared kind; a nested path reads by shape.
   return topField(path) === path ? kind : null;
-}
-
-/** The field change key for a value rendered by ValueDiff (`part` and full path). */
-export function fieldChangeKey(part: number, path: string): string {
-  return `p${part}:${path}`;
 }
 
 /** The change key of a rich-text row (and table row) as RichTextDiff renders it. */

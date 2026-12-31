@@ -208,11 +208,18 @@ public sealed record GetEntry : IOperation<EntryView>
     Summary = "Validate what publishing an entry's shared drafts now would put on the site, as entries.publish would, for anyone who may read the entry: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets. It says nothing of who may publish it.")]
 [HttpEndpoint("POST", "entries/{entry}/validate")]
 [OperationExample("Would it publish?", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationExample("Together with a new picture", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "with": ["0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f91"] }""")]
 [OperationReasons(NotFoundReason.Entry)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record ValidateEntry : IOperation<EntryValidation>
+public sealed record ValidateEntry : IOperation<EntryValidation>, IValidatableOperation
 {
     public required EntryRef Entry { get; init; }
+
+    /// <summary>More entries to judge together with it, as <c>entries.publish</c> would publish them: each problem and warning names its entry.</summary>
+    [MaxItems(PublishEntry.MaxWith)]
+    public IReadOnlyList<EntryRef>? With { get; init; }
+
+    public IEnumerable<ProblemError> Validate() => PublishEntry.PlainEntries(With);
 }
 
 /// <summary>
@@ -273,11 +280,13 @@ public sealed record PublishEntry : IOperation<EntryWriteResult>, IValidatableOp
     [MaxItems(MaxWith)]
     public IReadOnlyList<EntryRef>? With { get; init; }
 
-    public IEnumerable<ProblemError> Validate()
+    public IEnumerable<ProblemError> Validate() => PlainEntries(With);
+
+    internal static IEnumerable<ProblemError> PlainEntries(IReadOnlyList<EntryRef>? with)
     {
-        for (var i = 0; i < (With?.Count ?? 0); i++)
+        for (var i = 0; i < (with?.Count ?? 0); i++)
         {
-            if (With![i] is { Version: not null } or { Locale: not null })
+            if (with![i] is { Version: not null } or { Locale: not null })
             {
                 yield return new ProblemError($"/with/{i}", "badRef", "'with' takes plain entries: each publishes everything its shared draft changes, not a version or one locale of it");
             }

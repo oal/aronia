@@ -1,4 +1,4 @@
-// The site's side of the optional statistics module (docs/spec/07-frontend.md#statistics, docs/plans/statistics.md): takes
+// The site's side of the optional statistics module (docs/spec/07-frontend.md#statistics): takes
 // what the browser counted, sees which pages bots fetch, and sends both to the CMS in batches. Server code: the token is
 // here, and goes nowhere but to the CMS. Nothing in it is waited for by a page, and nothing it does can fail one: a batch
 // the CMS doesn't take in time is dropped.
@@ -50,7 +50,7 @@ const orNull = (check: Check): Check => (value) => value === null || check(value
 const uuid: Check = (value) => typeof value === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 const locale: Check = (value) => typeof value === "string" && /^[a-z0-9-]{1,35}$/i.test(value);
 
-/** The browser's events (docs/plans/statistics.md, item 1): every field is there, and nothing else. */
+/** The browser's events (docs/spec/07-frontend.md#statistics): every field is there, and nothing else. */
 const BROWSER_EVENTS = new Map<unknown, Record<string, Check>>([
   ["view", { entry: uuid, locale, entrance: (value) => typeof value === "boolean", referrer: orNull(text(253)), source: orNull(text(100)) }],
   ["search", { term: text(200), locale, results: (value) => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 1_000_000, click: orNull(uuid) }],

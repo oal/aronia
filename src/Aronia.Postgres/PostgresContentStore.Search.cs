@@ -234,6 +234,18 @@ internal sealed partial class PostgresContentStore
             var also = query.Text.Contains('-', StringComparison.Ordinal) ? $" AND (s.tsv @@ {tsquery}) IS TRUE" : "";
             sides.Add($"{name} AS MATERIALIZED ({Newest($"s.tsv @@ {tsquery}")})");
             sides.Add($"{name}_titles AS MATERIALIZED ({Newest($"s.title @@ {tsquery}{also} AND (SELECT count(*) = {candidates} AND NOT bool_and(m.in_title) FROM {name} m)")})");
+            // A query with no word left in this locale (only stop words, such as "about" in English) is looked up as
+            // written in the title alone, in the simple configuration. 'T' and empty ask for nothing at all.
+            var written = $"websearch_to_tsquery('simple'::regconfig, {text})";
+            sides.Add($"""
+                {name}_written AS MATERIALIZED (
+                    SELECT x.entry_id, x.site_id, x.locale, {(drafted ? "true" : "false")} AS drafted, ts_rank_cd(x.title_words, {written}, 2) AS rank, true AS in_title
+                    FROM (SELECT s.entry_id, s.site_id, s.locale, s.title_words FROM {from}
+                          WHERE s.locale = {code} AND s.title_words @@ {written}{site}{types} AND {where}
+                            AND numnode({tsquery}) = 0
+                            AND querytree({written}) NOT IN ('', 'T')
+                          ORDER BY s.entry_id DESC LIMIT {candidates}) x)
+                """);
         }
         foreach (var locale in query.Locales)
         {

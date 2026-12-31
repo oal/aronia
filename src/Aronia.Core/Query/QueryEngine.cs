@@ -646,7 +646,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var row = rows.FirstOrDefault();
         if (row is { DocumentJson: not null, Locale: not null } && !scope.Reader.Sees(row.Visibility) && scope.Schema.FindType(row.Type) is not null)
         {
-            // Live, but not for this reader: a direct read says so (docs/spec/09-security.md#visibility).
+            // Live, but not for this reader: a direct read says so (docs/spec/09-security.md#visibility-m20).
             return QueryResult.RestrictedRead(scope.Reader, row.Visibility, $"Entry '{id}' in '{site.Id}' ({row.Locale}) is restricted.", [$"e:{id}"]);
         }
         if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || scope.Schema.FindType(row.Type) is not { } type)
@@ -2298,7 +2298,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     /// <summary>
     /// Refuses a <c>where</c>, <c>sort</c> or count (<paramref name="by"/>) on a field whose visibility doesn't admit the reader (M20-B,
-    /// docs/spec/09-security.md#visibility): <c>usage</c>/<c>fieldHidden</c>, since matching nothing would hide a front
+    /// docs/spec/09-security.md#visibility-m20): <c>usage</c>/<c>fieldHidden</c>, since matching nothing would hide a front
     /// end's bug and the schema says the field exists anyway. A field is hidden when it is on any of the types.
     /// </summary>
     internal static void CheckHidden(Predicate? where, IReadOnlyList<SortKey> sort, IReadOnlyList<ContentTypeSchema> types, Reader reader, QueryField? by = null) =>

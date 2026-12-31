@@ -25,6 +25,7 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
     private readonly Dictionary<string, int> _kinds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _reasons = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _layers = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, JsonObject?> _publishedViews = [];
     private readonly List<Dictionary<string, long>> _revisions = [];
     private readonly Dictionary<string, DateTimeOffset> _draftUpdated = new(StringComparer.Ordinal);
     private HttpClient? _other;
@@ -54,6 +55,7 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
     public async Task RunAsync(IReadOnlyList<MatchedCommand> program)
     {
         var model = new MatchedModel();
+        _publishedViews.Clear();
         var id = await SetupAsync(model);
         _revisions.Clear();
         _revisions.Add(await CheckViewsAsync(id, model, commandCount: 0));
@@ -569,11 +571,63 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
                 shapes.Add((locale, MatchedListInvariant.Shape(json)));
             }
         }
-        if (shapes.Any(k => k.Shape != shapes[0].Shape))
+        await EnsurePublishedAsync(id);
+        for (var i = 0; i < shapes.Count; i++)
         {
-            throw new PropertyFailure($"changeset languages differ in items or invariant values: {string.Join(" | ", shapes.Select(k => $"{MatchedModel.LocaleCode(k.Locale)}: {k.Shape}"))}.");
+            for (var j = i + 1; j < shapes.Count; j++)
+            {
+                if (shapes[i].Shape != shapes[j].Shape && BaseShape(shapes[i].Locale) == BaseShape(shapes[j].Locale))
+                {
+                    throw new PropertyFailure($"changeset languages differ in items or invariant values while their published versions agree: {MatchedModel.LocaleCode(shapes[i].Locale)}: {shapes[i].Shape} | {MatchedModel.LocaleCode(shapes[j].Locale)}: {shapes[j].Shape}");
+                }
+            }
         }
         return revisions;
+    }
+
+    private async Task EnsurePublishedAsync(string id)
+    {
+        if (_publishedViews.Count > 0)
+        {
+            return;
+        }
+        for (var locale = 0; locale < MatchedModel.LocaleCodes.Length; locale++)
+        {
+            var code = MatchedModel.LocaleCode(locale);
+            var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, $"entries/{id}/versions?locale={code}&kind=published&limit=1", null);
+            if ((int)status != 200)
+            {
+                throw new PropertyFailure($"Reading published versions of {code} answered {(int)status}: {text}");
+            }
+            if (json?["items"] is not JsonArray items || items.Count == 0)
+            {
+                _publishedViews[locale] = null;
+                continue;
+            }
+            var versionId = (string)items[0]!["id"]!;
+            var (versionStatus, versionJson, versionText) = await SendAsync(host.Authoring, HttpMethod.Get, $"entries/{id}/versions/{versionId}", null);
+            if ((int)versionStatus != 200)
+            {
+                throw new PropertyFailure($"Reading published version {versionId} answered {(int)versionStatus}: {versionText}");
+            }
+            _publishedViews[locale] = versionJson!.AsObject();
+        }
+    }
+
+    private string BaseShape(int locale)
+    {
+        if (_publishedViews.TryGetValue(locale, out var own) && own is not null)
+        {
+            return MatchedListInvariant.Shape(own);
+        }
+        for (var l = 0; l < MatchedModel.LocaleCodes.Length; l++)
+        {
+            if (_publishedViews.TryGetValue(l, out var live) && live is not null)
+            {
+                return MatchedListInvariant.Shape(live);
+            }
+        }
+        return "";
     }
 
     private async Task<HashSet<int>> ChangesetDraftedLocalesAsync(string id)

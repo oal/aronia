@@ -1417,6 +1417,10 @@ public sealed class SyncTests : IDisposable
         var back = await PullAsync(target);
         Assert.True((string?)back[^1]["step"] == "published", string.Join("\n", back.Select(s => s.ToJsonString())));
         Assert.Empty(Conflicts(back));
+        var applied = back.SelectMany(s => (s["applied"] as JsonArray ?? []).OfType<JsonObject>()).ToList();
+        var restored = applied.Single(s => (string?)s["action"] == "restore");
+        Assert.Equal((kari, "author", "Kari Again", (string?)null), ((string?)restored["entry"], (string?)restored["type"], (string?)restored["title"], (string?)restored["key"]));
+        Assert.Contains(applied, s => (string?)s["action"] != "restore" && (string?)s["entry"] == kari && (string?)s["type"] == "author" && (string?)s["title"] == "Kari Again");
         Assert.Equal("Kari Again", Field((await target.Query.GetJson($"entries/{kari}?site=docs")).Expect(HttpStatusCode.OK).Json, "name"));
         Assert.Equal("upToDate", (string?)(await PullAsync(target))[^1]["step"]);
 

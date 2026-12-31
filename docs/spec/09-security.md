@@ -58,7 +58,7 @@ below). The principles below hold for all of these.
     ones at their next chunk, which also checks its actor again). The authorization server takes the user's shared
     access lock and locks the user's row (`FOR KEY SHARE`) before it claims a code, refresh token or device code or
     answers a consent page, and looks again there whether the user is disabled, in the lock order
-    of [ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#lock-order-as-built-m8-b2-changeset-rows-m9-b1-placement-locks-m14-a3) (user, then the
+    of [ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#lock-order) (user, then the
     connection and its grants, then tokens), so a request racing the deletion or a disabling either issues first (and is
     revoked with the rest) or finds nobody to issue for (`access_denied` at the consent, `invalid_grant` at the token
     endpoint); a deadlock or serialization failure there is retried once and then answered `temporarily_unavailable`
@@ -555,7 +555,7 @@ holder leaves them counting, while disabling one is guarded like the rest). An i
 their invitation's state: inviting them again needs every permission they hold, `roles.manage` included, so only
 someone who could already give roles could send their link. The others are counted under a transaction advisory lock
 on the role managers, taken only by a change that takes `roles.manage` from someone who counts, after that user's row
-lock ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#lock-order-as-built-m8-b2-changeset-rows-m9-b1-placement-locks-m14-a3)):
+lock ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#lock-order)):
 two managers taking it from each other at once serialize, and the second is refused (or, when its token is read after
 the first change, lacks the permission). Roles mapped from an identity provider are the provider's: its next sign-in
 replaces them (`provider:{name}` grants) without this guard, by design, so a holder whose provider stops mapping the
@@ -709,7 +709,7 @@ As built (M21-A):
   differ, and an empty `Types` or `Locales` list is refused at startup (it would give nothing), as is a setting a grant
   doesn't take, a list given as one value (`Types = article` for `Types:0 = article`), one value given as a list or an empty limit (`Site =`, as an
   unset variable gives): left out, each would give the role without the limit. Stored grants carry the
-  same columns ([05](05-storage.md#system-tables)); `users.setRoles` and `users.invite` take `grants` (`{ role, site?,
+  same columns ([05](05-storage.md#identity-and-access)); `users.setRoles` and `users.invite` take `grants` (`{ role, site?,
   subtree?, types?, locales?, ownOnly? }`) beside `roles` (roles everywhere), and together they replace the assigned
   ones. A grant's limits are checked against the model (a served site, entry types, the site's locales, a subtree that
   is an active page of the site outside changesets: `usage`/`badInput` at `/grants/{i}/…`), and a property a grant
@@ -917,7 +917,7 @@ stored problem about another changeset is found too. A stored result leaves a ch
 doesn't see it. A run is decided first by its own changeset (`changeset` in its input, or else the one its result
 names): when the actor doesn't see it, any stored problem of the run is reduced whatever it names, and its stored result
 keeps what counts things (booleans, counts, codes and step outcomes) and says nothing about the changeset: its
-`changeset` is null, warnings keep no message or entry ids, steps keep no entry ids or keys, skipped entries keep no id
+`changeset` is null, warnings keep no message or entry ids, steps keep index, action and outcome, skipped entries keep no id
 or reason, asset identifiers are left out, and an embedded run's result and problem are treated the same way. When the
 run's changeset is seen or there is none, a stored problem about another changeset the actor doesn't see is reduced by
 what the problem names. `runs.get`, `runs.list` and `runs.cancel` apply this (one read of the changesets for a whole
@@ -1584,9 +1584,9 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   requests with a rate policy of its own (`statistics`). A flood can raise a number; it can't fill the database.
 - **Terms and addresses are text typed by strangers.** Control and bidirectional characters are removed, they are shown as text only, never logged, and agents are
   told they are data.
-- **Nothing about a person is stored**: referrers are hosts without paths, addresses have no query string, and terms and addresses with an `@`, a long number or
-  something like a token are dropped, by rules that are a guess at the edges ([plan](../plans/statistics.md#6-privacy-rules-and-caps)). A dismissed finding
-  holds its term or address, and goes with the last of its counts.
+- **Nothing about a person is stored**: referrers are hosts without paths, addresses have no query string, and terms and addresses with an `@` or a long number (8 digits
+  in terms, 9 in addresses) are dropped, and addresses with a UUID or token-like text. The rules are a guess: two years side by side pass, and a date in an address but not
+  a term. Written in `StatisticsText` (`tests/fixtures/statistics/text.json`). A dismissed finding holds its term or address until its last count is gone.
 - **Reading** needs `statistics.read` and `content.read`. A [limited grant](#grant-limits-m21) reads the numbers of the entries it reaches, in the shared layer; lists for the
   whole site (searches, missing pages, referrers, bots) need it for the whole site, and `statistics.findings` gives only what the actor may see.
   Dismissing a finding needs the `content:write` scope too. Cursors are encrypted: a position in a list can be a page outside the reader's reach.

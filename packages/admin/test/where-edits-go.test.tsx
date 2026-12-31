@@ -48,6 +48,8 @@ interface Options {
   someoneElse?: boolean;
   /** Something in it stops the request. */
   problems?: boolean;
+  /** The entry shows a picture that has no description. */
+  bare?: boolean;
   /** The languages the page has drafts in there. */
   drafts?: (string | null)[];
   /** Who can approve the request, where the core says. */
@@ -56,7 +58,7 @@ interface Options {
   reviews?: boolean;
 }
 
-function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, onlyShared = false, closed = false, problems = false, change, changeLocale = null, someoneElse = false, drafts = change ? [] : [null], approvers, reviews = false }: Options = {}) {
+function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, onlyShared = false, closed = false, problems = false, bare = false, change, changeLocale = null, someoneElse = false, drafts = change ? [] : [null], approvers, reviews = false }: Options = {}) {
   const now = { fails: false, hangs: false, state, returned, entries: onlyShared ? [] : [INSIDE], asked: state !== "open" || returned, moved, onlyShared, live };
   const me: Json = { kind: "user", id: "ola@example.com", client: ADMIN_CLIENT, name: "Ola Nordmann" };
   const kari: Json = { kind: "user", id: "kari@example.com", client: ADMIN_CLIENT, name: "Kari Nordmann" };
@@ -103,7 +105,7 @@ function host({ state = "in_review", returned = false, live = true, may = operat
       Object.assign(now, { state: "in_review", returned: false, asked: true });
       return { status: 200, body: view() };
     }
-    if (path === `/changesets/${SENT}/validate`) return { status: 200, body: { valid: !problems, conflicts: 0, problem: null, entries: [], problems: problems ? [{ entry: INSIDE, title: "Opening hours", locale: null, problem: { status: 422, code: "validation", reason: "validationFailed", title: "It has problems.", detail: "Fix them.", errors: [{ pointer: "/fields/heading", code: "required", message: "The heading is required.", entry: INSIDE, locale: null }] } }] : [], warnings: [] } };
+    if (path === `/changesets/${SENT}/validate`) return { status: 200, body: { valid: !problems, conflicts: 0, problem: null, entries: [], problems: problems ? [{ entry: INSIDE, title: "Opening hours", locale: null, problem: { status: 422, code: "validation", reason: "validationFailed", title: "It has problems.", detail: "Fix them.", errors: [{ pointer: "/fields/heading", code: "required", message: "The heading is required.", entry: INSIDE, locale: null }] } }] : [], warnings: bare ? [{ code: "pictureWithoutText", path: "/fields/hero", message: "It has no alt.", entry: INSIDE, target: OUTSIDE, locales: ["en"], count: null, entries: null }] : [] } };
     const removed = new RegExp(`^/changesets/${SENT}/entries/([^/]+)/remove$`).exec(path)?.[1];
     if (removed !== undefined) {
       if (call.path.includes("dryRun=true")) return { status: 200, body: view(), headers: { "aronia-confirm-token": "remove" } };
@@ -259,6 +261,26 @@ describe("asking for approval of the changeset one works in", () => {
     const { fake } = host({ approvers: { names: ["Kari Nord"], count: 1, you: true } });
     renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
     expect((await screen.findByTestId("approval-note")).textContent).not.toContain("Kari Nord");
+  });
+
+  it("reminds of a picture without a description, and asks all the same", async () => {
+    const { fake } = host({ state: "open", may: [...operations, "changesets.validate"], bare: true });
+    renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
+    await heading();
+    fireEvent.click(await screen.findByRole("button", { name: /^Ask for approval/ }));
+    expect((await screen.findByTestId("without-text")).textContent).toContain("Pictures without a description");
+    expect(await axeViolations()).toEqual([]);
+    await waitFor(() => expect((screen.getByTestId("request-review-confirm") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId("request-review-confirm"));
+    expect(await screen.findByTestId("approval-note")).toBeTruthy();
+  });
+
+  it("says why nobody is named where no name is known", async () => {
+    const { fake } = host({ state: "open", approvers: { names: [], count: 1, you: false } });
+    renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
+    await heading();
+    fireEvent.click(await screen.findByRole("button", { name: /^Ask for approval/ }));
+    expect((await screen.findByTestId("approvers")).textContent).toBe("1 person can approve this.No name is known yet. It shows here once they have signed in and given one.");
   });
 
   it("shows what stops it before anybody is asked, with a link to the field", async () => {

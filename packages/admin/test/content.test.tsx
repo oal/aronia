@@ -614,6 +614,7 @@ describe("the page tree on the stage", () => {
     fireEvent.click(within(await menuOf("Home")).getByRole("menuitem", { name: "New child page…" }));
     const choice = await screen.findByTestId("new-entry-types");
     expect(within(choice).getAllByRole("radio").map((r) => r.closest("label")?.textContent)).toEqual(["SectionA page with pages under it", "News page"]);
+    expect(choice.textContent).toContain("It starts as a draft. Nothing is published yet.");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(screen.getByTestId("new-entry-dialog")).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByTestId("new-entry-dialog")).toBeNull());

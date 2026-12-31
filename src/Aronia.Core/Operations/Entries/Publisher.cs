@@ -383,6 +383,8 @@ internal static class Publisher
                     ["changeset"] = incompleteChangeset.ToString(),
                     ["entry"] = entry.Id.ToString(),
                     ["parts"] = new JsonArray(incompletePart.IsInvariant ? "invariant" : incompletePart.Locale),
+                    // Without it the draft is thrown away for good. An entry created in the changeset refuses it and says why.
+                    ["move"] = true,
                 });
             }
             throw Fail.Validation(reason, "The entry can't be published",
@@ -726,6 +728,7 @@ internal static class Publisher
             await ValidateAsync(ctx, state, outcomes, null, ct).ConfigureAwait(false);
             await CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
             await Publishing.WarnReferencesNotLiveAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+            await Publishing.WarnPicturesWithoutTextAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         }
         else if (!await CheckTogetherAsync(ctx, state, outcomes, problems, ct).ConfigureAwait(false))
         {
@@ -777,6 +780,7 @@ internal static class Publisher
         await ValidateAsync(ctx, state, outcomes, null, ct, found).ConfigureAwait(false);
         // Noted before anything is refused: where an approval is needed, the refusal is the only answer that can carry them.
         await Publishing.WarnReferencesNotLiveAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+        await Publishing.WarnPicturesWithoutTextAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         var denied = refused.Select(r => (Guid?)r.Entry).ToHashSet();
         foreach (var problem in found.Where(p => !denied.Contains(p.Entry)))
         {

@@ -13,7 +13,7 @@ using Aronia.Media;
 namespace Aronia.Blobs.S3;
 
 /// <summary>
-/// Where an S3-compatible blob store keeps its files (<c>Aronia:Blobs:S3</c>; docs/spec/10-platform.md#blob-stores).
+/// Where an S3-compatible blob store keeps its files (<c>Aronia:Blobs:S3</c>; docs/spec/10-platform.md#media).
 /// Credentials come from the AWS SDK's default chain (environment variables, the shared profile, the container's or
 /// instance's role) unless <see cref="AccessKey"/> and <see cref="SecretKey"/> are given, which is meant for local
 /// S3-compatible stores such as MinIO. Nothing here is ever logged.
@@ -50,7 +50,7 @@ public sealed class S3BlobStoreOptions
 }
 
 /// <summary>
-/// The S3-compatible blob store (docs/spec/10-platform.md#blob-stores). Keys are the blob store's keys under
+/// The S3-compatible blob store (docs/spec/10-platform.md#media). Keys are the blob store's keys under
 /// <see cref="S3BlobStoreOptions.Prefix"/>. A put streams the file (a multipart upload above the part size; an object
 /// becomes visible only once complete, so a reader never sees a partial file) and is skipped when the key exists
 /// (content is immutable under a key). Reads are seekable streams that fetch byte ranges as they are read, so a range
@@ -339,7 +339,7 @@ internal sealed class S3RangeStream(IAmazonS3 s3, string bucket, string key, lon
 public static class S3BlobsBuilderExtensions
 {
     /// <summary>
-    /// Keeps blobs in an S3-compatible store (docs/spec/10-platform.md#blob-stores): <c>Aronia:Blobs:S3</c> from
+    /// Keeps blobs in an S3-compatible store (docs/spec/10-platform.md#media): <c>Aronia:Blobs:S3</c> from
     /// configuration, then <paramref name="configure"/>.
     /// </summary>
     public static AroniaBuilder UseS3Blobs(this AroniaBuilder builder, Action<S3BlobStoreOptions>? configure = null)

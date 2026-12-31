@@ -37,9 +37,9 @@ export function SiteMark({ site, label, size = "sm" }: { site: MarkedSite; label
 }
 
 /** All sites' mark: neutral, no site's colour. */
-export function AllSitesMark({ size = "sm" }: { size?: SiteMarkSize }) {
+export function AllSitesMark() {
   return (
-    <span className={`site-mark site-mark-${size} site-mark-all`} data-mark="all" aria-hidden="true">
+    <span className="site-mark site-mark-sm site-mark-all" data-mark="all" aria-hidden="true">
       <Icon name="site" />
     </span>
   );

@@ -97,6 +97,43 @@ public sealed class SearchTests(ITestOutputHelper output)
     [InlineData("english", "cafe", "Café", false)]
     public void A_search_means_what_it_does_on_Postgres(string config, string query, string text, bool matches) => Assert.Equal(matches, Matches(config, query, text));
 
+    /// <summary>A query of only stop words can be read as written for a title, with phrases, or and exclusions.</summary>
+    [Fact]
+    public void A_search_of_stop_words_reads_them_as_written_when_asked()
+    {
+        static byte[] Title(string text) => Encoding.UTF8.GetBytes(SearchText.Vector(new JsonObject { ["sys"] = new JsonObject { ["title"] = text } }, [], "english"));
+        bool Matches(string query, string title) => new SearchTerms("english", query, stopWords: true).Rank(Title(title), null) is not null;
+
+        Assert.True(Matches("about", "About Halvard"));
+        Assert.True(Matches("\"who we are\"", "Who we are"));
+        Assert.True(Matches("about or the", "The garden"));
+        Assert.True(Matches("the -about", "The garden"));
+        Assert.False(Matches("the -about", "About the sea"));
+        Assert.False(Matches("about", "The garden"));
+        // A query with only words not to have has nothing to find.
+        Assert.False(new SearchTerms("english", "-about", stopWords: true).HasWords);
+        Assert.False(new SearchTerms("english", "the or -about", stopWords: true).HasWords);
+        Assert.True(new SearchTerms("english", "about", stopWords: true).HasWords);
+        Assert.True(new SearchTerms("english", "the", stopWords: true).HasWords);
+        // Without the option a stop word alone is still nothing.
+        Assert.True(new SearchTerms("english", "the").IsEmpty);
+        Assert.False(new SearchTerms("english", "the", stopWords: true).IsEmpty);
+    }
+
+    /// <summary>A title search ranks shorter titles higher, as Postgres's normalization divides by the title's length.</summary>
+    [Fact]
+    public void A_title_of_stop_words_ranks_shorter_titles_higher()
+    {
+        static byte[] Title(string text) => Encoding.UTF8.GetBytes(SearchText.Vector(new JsonObject { ["sys"] = new JsonObject { ["title"] = text } }, [], "english"));
+        float Rank(string title) => new SearchTerms("english", "about", stopWords: true).TitleRank(Title(title))!.Value;
+
+        Assert.Equal(1f, Rank("About"));
+        Assert.Equal(0.5f, Rank("About Halvard"));
+        Assert.Equal(1f / 3f, Rank("About the draft"));
+        Assert.Equal(1f / 6f, Rank("What we know about the sea"));
+        Assert.Null(new SearchTerms("english", "about", stopWords: true).TitleRank(Title("Garden")));
+    }
+
     /// <summary>The ranks are Postgres 18's for the same texts, a title weighted A and the other text D.</summary>
     [Theory]
     // Two words with one stem are each looked for.
@@ -603,7 +640,7 @@ public sealed class SearchTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// Measures search over <c>ARONIA_PERF_ENTRIES</c> pages (default 50 000, docs/plans/sqlite.md): <c>ARONIA_PERF=1</c>
+    /// Measures search over <c>ARONIA_PERF_ENTRIES</c> pages (default 50 000, docs/perf/sqlite.md#search): <c>ARONIA_PERF=1</c>
     /// runs it. Every page has a word they all have, one in a hundred a word of its tenth, and one page a word of its own;
     /// each search runs counted and uncounted.
     /// </summary>

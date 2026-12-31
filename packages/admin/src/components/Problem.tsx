@@ -18,10 +18,23 @@ export function ProblemNotice({ error, problem, changeset, says = false, childre
     <Notice tone={view.code === "refused" || view.code === "conflict" ? "warning" : "danger"} role={says ? undefined : "alert"} reason={view.reason ?? undefined} title={view.title}>
       <p>{view.message}</p>
       <CyclePages pages={view.pages} changeset={changeset} />
+      {view.request ? <RequestLink id={view.request.id} /> : null}
       {view.hint ? <p className="notice-hint">{view.hint}</p> : null}
       {view.reason === "schemaPending" ? <WaitingPlan /> : null}
       {children}
     </Notice>
+  );
+}
+
+/** The way to the scheduled request that a change would break. */
+export function RequestLink({ id }: { id: string }) {
+  const { t } = useI18n();
+  return (
+    <p>
+      <Link to="/changesets/$id" params={{ id }} search={{}} className="text-link" data-testid="broken-request">
+        {t("reason.breaksScheduled.open")}
+      </Link>
+    </p>
   );
 }
 

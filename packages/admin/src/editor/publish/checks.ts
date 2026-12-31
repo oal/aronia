@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AroniaError, isAroniaError, type ProblemError } from "@aronia-cms/client";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, type Access } from "../../app.js";
-import { notLiveIn, type NotLive } from "../../model/notLive.js";
+import { notLiveIn, withoutTextIn, type NotLive } from "../../model/notLive.js";
 import { refusesEnd } from "../../model/endTime.js";
 import { endTimes, type EndTimed } from "../../model/publishUntil.js";
 import { mayChangeSomewhere, rightsFor, writes } from "../../model/rights.js";
@@ -102,6 +102,8 @@ export type Answer =
       parts: ReadonlyMap<string, Part>;
       /** The media that went along with what was asked about, each after an entry that needs it. */
       brought: readonly Brought[];
+      /** The pictures shown without a description, which stop nothing. */
+      withoutText: readonly NotLive[];
       /** The confirm token, when all of it can go. */
       token: string | null;
       /** A refusal that isn't about one of the entries (a scheduled changeset they would break, say). */
@@ -233,7 +235,8 @@ class Asker {
         return { ready: true, pending: result.published !== null || result.unchanged !== true, error: null };
       } catch (error) {
         if (mayPass(error) || !isAroniaError(error)) throw error;
-        if (error.reason === "approvalRequired" || error.reason === "approvalStale") return { ready: true, pending: true, error: null };
+        // A scheduled changeset in the way is no fault of the language: the dry run of what is chosen says so.
+        if (error.reason === "approvalRequired" || error.reason === "approvalStale" || error.reason === "breaksScheduled") return { ready: true, pending: true, error: null };
         const about = error.fieldErrors.filter((e) => e.entry === undefined || e.entry === entry);
         const others = error.fieldErrors.filter((e) => e.entry !== undefined && e.entry !== entry);
         // Another entry's problem goes to its own row; a language refused only for what it needs still goes in the dry run.
@@ -246,21 +249,21 @@ class Asker {
     return check;
   }
 
-  async #askAbout(entries: readonly string[], asked: { languages?: readonly string[] | undefined; locales?: readonly string[] | undefined; until?: string | null | undefined }): Promise<Answer> {
+  async #askAbout(entries: readonly string[], choice: { languages?: readonly string[] | undefined; locales?: readonly string[] | undefined; until?: string | null | undefined }): Promise<Answer> {
     try {
       // Before the dry run: an edit saved between them makes the revision too old, never too new.
       const drafts = new Map(await fewAtATime(entries, async (e) => [e, await this.#drafts(e)] as const));
       const revisions = new Map([...drafts].map(([e, items]) => [e, revisionOf(items)]));
-      const until = asked.until ?? null;
+      const until = choice.until ?? null;
       let input: PublishInput = inputOf(entries, until);
       let languages: Map<string, LanguageCheck> | undefined;
-      if (asked.languages !== undefined && asked.languages.length > 1) {
+      if (choice.languages !== undefined && choice.languages.length > 1) {
         const first = entries[0]!;
         const withEntries = entries.slice(1);
-        const checked = await fewAtATime(asked.languages, async (locale) => [locale, await this.#checkLanguage(first, locale, withEntries)] as const);
+        const checked = await fewAtATime(choice.languages, async (locale) => [locale, await this.#checkLanguage(first, locale, withEntries)] as const);
         languages = new Map(checked);
-        const ready = asked.languages.filter((locale) => languages!.get(locale)?.ready === true && languages!.get(locale)?.pending === true);
-        const chosen = asked.locales === undefined ? ready : asked.locales.filter((locale) => languages!.get(locale)?.ready === true && languages!.get(locale)?.pending === true);
+        const ready = choice.languages.filter((locale) => languages!.get(locale)?.ready === true && languages!.get(locale)?.pending === true);
+        const chosen = choice.locales === undefined ? ready : choice.locales.filter((locale) => languages!.get(locale)?.ready === true && languages!.get(locale)?.pending === true);
         if (chosen.length === 0) {
           // Nothing to send as locales: never send an empty list. Keep the entry as something to take along
           // (when any language has changes) so asking for approval or scheduling can still move it whole.
@@ -281,7 +284,7 @@ class Asker {
               },
             ]),
           );
-          return { kind: "answered", input, parts, brought: [], token: null, refused: null, revisions, languages };
+          return { kind: "answered", input, parts, brought: [], withoutText: [], token: null, refused: null, revisions, languages };
         }
         input = { ...input, locales: [...chosen] };
       }
@@ -291,26 +294,32 @@ class Asker {
       this.#probe = null;
       const { result, token, error } = known ?? (await this.#try(input));
       const refs = notLiveIn(result === null ? error.extensions?.["warnings"] : result.warnings).items.filter((r) => entries.includes(r.entry));
+      const bare = withoutTextIn(result === null ? error.extensions?.["warnings"] : result.warnings).items.filter((r) => entries.includes(r.entry));
       const edited = await this.#editedPictures(entries, refs);
       if (result !== null) {
         const { lacks } = await this.#missing(entries, [], refs, edited, input);
         const parts = new Map([...partsOf(input, result)].map(([entry, part]) => [entry, { ...part, lacks: lacks.get(entry) ?? [] }]));
-        return { kind: "answered", input, parts, brought: [], token, refused: null, revisions, ...kept };
+        return { kind: "answered", input, parts, brought: [], withoutText: bare, token, refused: null, revisions, ...kept };
       }
       // Its end time, or another entry's, is in the way: nothing is wrong with the writing. That somebody has to approve it is known all the same.
       if (refusesEnd(error, until !== null)) {
         const asks = entries.filter((entry) => error.fieldErrors.some((e) => e.code === "approvalRequired" && (e.entry ?? entry) === entry));
         const parts = new Map(asks.map((entry): [string, Part] => [entry, { publishes: null, nothing: false, approval: true, problems: [], refusal: null, needs: [], lacks: [], away: [], gone: false }]));
-        return { kind: "answered", input, parts, brought: [], token: null, refused: error, revisions, ...kept };
+        return { kind: "answered", input, parts, brought: [], withoutText: bare, token: null, refused: error, revisions, ...kept };
       }
+      // A scheduled changeset is in the way, and what is wrong in it is no fault of these.
+      if (error.reason === "breaksScheduled") return { kind: "answered", input, parts: new Map(), brought: [], withoutText: bare, token: null, refused: error, revisions, ...kept };
       const only = entries.length === 1 ? { entry: entries[0]! } : {};
       const errors = error.fieldErrors.map((e) => ({ ...only, ...e })).filter((e) => e.entry !== undefined);
       const whole = errors.length === 0;
-      if (whole && !isRight({ pointer: "", code: error.reason ?? "", message: "" })) return { kind: "answered", input, parts: new Map(), brought: [], token: null, refused: error, revisions, ...kept };
+      if (whole && !isRight({ pointer: "", code: error.reason ?? "", message: "" })) return { kind: "answered", input, parts: new Map(), brought: [], withoutText: bare, token: null, refused: error, revisions, ...kept };
       // Refused for the right to publish, before the core looked at the writing: that is asked about by itself, or it would only
       // stop the request once the entries have moved into its changeset.
       const isRefused = (entry: string) => (whole || errors.some((e) => e.entry === entry && isRight(e))) && !errors.some((e) => e.entry === entry && !isRight(e));
-      const looked = await fewAtATime(entries.filter(isRefused), (e) => this.#validate(e));
+      const asked = entries.filter(isRefused);
+      const looked = await fewAtATime(asked, (e) => this.#validate(e));
+      // A picture that goes along is judged as the site has it then, which one entry's own validation can't say.
+      const described = asked.length > 0 && entries.length > 1 ? await this.#withoutText(entries) : looked.flatMap((l) => l.withoutText);
       // What is ticked goes along.
       const found = looked.flatMap((l) => l.errors).filter((e) => !isNeed(e) || !entries.includes(e.target!));
       const unseen = looked.flatMap((l) => l.notLive).filter((r) => !entries.includes(r.target) && !refs.some((known) => known.entry === r.entry && known.target === r.target));
@@ -342,7 +351,7 @@ class Asker {
           ];
         }),
       );
-      return { kind: "answered", input, parts, brought: [], token: null, refused: null, revisions, ...kept };
+      return { kind: "answered", input, parts, brought: [], withoutText: [...bare, ...described.filter((r) => !bare.some((known) => known.entry === r.entry && known.target === r.target))], token: null, refused: null, revisions, ...kept };
     } catch (error) {
       return { kind: "failed", error };
     }
@@ -358,14 +367,26 @@ class Asker {
   }
 
   /** What would stop an entry whoever publishes it, and what it refers to that isn't live (entries.validate). */
-  async #validate(entry: string): Promise<{ errors: ProblemError[]; notLive: NotLive[] }> {
-    if (!mayRun(this.#access, "entries.validate")) return { errors: [], notLive: [] };
+  async #validate(entry: string): Promise<{ errors: ProblemError[]; notLive: NotLive[]; withoutText: NotLive[] }> {
+    if (!mayRun(this.#access, "entries.validate")) return { errors: [], notLive: [], withoutText: [] };
     try {
       const answer = await this.#api.call("entries.validate", { entry });
-      return { errors: problemsFound(answer, entry).map((e) => ({ ...e, entry })), notLive: notLiveIn(answer.warnings).items.filter((r) => r.entry === entry) };
+      return { errors: problemsFound(answer, entry).map((e) => ({ ...e, entry })), notLive: notLiveIn(answer.warnings).items.filter((r) => r.entry === entry), withoutText: withoutTextIn(answer.warnings).items.filter((r) => r.entry === entry) };
     } catch (error) {
       if (mayPass(error)) throw error;
-      return { errors: [], notLive: [] };
+      return { errors: [], notLive: [], withoutText: [] };
+    }
+  }
+
+  /** The pictures without a description where all of these go live together (entries.validate, `with` the others). */
+  async #withoutText(entries: readonly string[]): Promise<NotLive[]> {
+    if (!mayRun(this.#access, "entries.validate")) return [];
+    try {
+      const { entry, with: others } = inputOf(entries, null);
+      return withoutTextIn((await this.#api.call("entries.validate", { entry, with: others })).warnings).items.filter((r) => entries.includes(r.entry));
+    } catch (error) {
+      if (mayPass(error)) throw error;
+      return [];
     }
   }
 

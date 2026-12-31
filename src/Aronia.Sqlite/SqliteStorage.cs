@@ -97,7 +97,7 @@ public sealed class SqliteStorage : IStorage, IDisposable
 
     /// <summary>
     /// Turns off the native library's allocation statistics: they take one lock for the whole process on every allocation,
-    /// which kept sixteen readers at the speed of one or two (docs/plans/sqlite.md). It works only before the library's
+    /// which kept sixteen readers at the speed of one or two. It works only before the library's
     /// first use; later, in a process that already has a storage, it is refused and changes nothing.
     /// </summary>
     private static void Configure()

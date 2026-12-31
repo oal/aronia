@@ -7,7 +7,7 @@ import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { isAroniaError, type ProblemError, type ProblemFix } from "@aronia-cms/client";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
-import { aboutFields, cyclePages, describeProblem, errorHint, errorText } from "../../api.js";
+import { aboutFields, brokenRequest, cyclePages, describeProblem, errorHint, errorsToShow, errorText } from "../../api.js";
 import { useApp } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { ProblemNotice } from "../../components/Problem.js";
@@ -83,14 +83,16 @@ export function fieldOf(model: FormModel, type: string | undefined, pointer: str
 
 export function PublishProblems({ error, changeset, entry, onFixDone }: { error: unknown; changeset: string | null; entry?: string | undefined; onFixDone?: () => void }) {
   // The notice lists a loop's pages itself; its one error says no more.
-  const errors: readonly ProblemError[] = isAroniaError(error) && cyclePages(error.reason, error.extensions).length === 0 ? error.fieldErrors : [];
+  const errors: readonly ProblemError[] = isAroniaError(error) && cyclePages(error.reason, error.extensions).length === 0 ? errorsToShow(error.reason, error.fieldErrors) : [];
+  // What is wrong is in the scheduled request, which has titles and fields the open layer may not.
+  const broken = isAroniaError(error) ? brokenRequest(error.reason, error.extensions) : null;
   const i18n = useI18n();
   // The fields listed say what the core's own sentence says with their keys.
   const problem = isAroniaError(error) && errors.length > 0 && aboutFields(error.reason) ? { ...describeProblem(error, i18n), message: i18n.t("problem.fields.text"), hint: null } : undefined;
   return (
     <ProblemNotice {...(problem ? { problem } : { error })} changeset={changeset}>
-      <ProblemList errors={errors} changeset={changeset} entry={entry} />
-      {isAroniaError(error) ? <ProblemFixButton fix={error.fix} changeset={changeset} onDone={onFixDone} /> : null}
+      <ProblemList errors={errors} changeset={broken?.id ?? changeset} entry={broken ? undefined : entry} />
+      {isAroniaError(error) && broken === null ? <ProblemFixButton fix={error.fix} changeset={changeset} onDone={onFixDone} /> : null}
     </ProblemNotice>
   );
 }

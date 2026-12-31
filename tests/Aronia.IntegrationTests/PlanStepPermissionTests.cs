@@ -227,6 +227,49 @@ public sealed class PlanStepPermissionTests
     }
 
     [Fact]
+    public async Task A_content_write_only_actor_gets_type_and_key_but_no_title_on_dry_run_real_call_and_replay()
+    {
+        await using var host = await StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:writerOnly:0"] = "content.write",
+        });
+        var created = await host.ExecuteAsync(new CreateToken { Kind = "service", Name = "Writer", Roles = ["writerOnly"], Scopes = ["content:write"] });
+        using var writer = host.CreateAuthoringClient(created.Secret!);
+        var body = new JsonObject { ["plan"] = Plan("""{ "create": "author", "key": "kari", "fields": { "name": "Kari" } }""") };
+        var dry = (await writer.PostJson("plans/apply?dryRun=true", body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        var real = (await writer.PostJson("plans/apply", body.DeepClone(), r => r.Headers.Add("Idempotency-Key", "write-only-plan"))).Expect(HttpStatusCode.OK).Json;
+        var replay = (await writer.PostJson("plans/apply", body.DeepClone(), r => r.Headers.Add("Idempotency-Key", "write-only-plan"))).Expect(HttpStatusCode.OK).Json;
+        foreach (var result in new[] { dry, real, replay })
+        {
+            var step = Assert.Single(result["steps"]!.AsArray())!;
+            Assert.Equal(("author", "kari", (string?)null), ((string?)step["type"], (string?)step["key"], (string?)step["title"]));
+            Assert.True(step.AsObject().ContainsKey("title"));
+        }
+    }
+
+    [Fact]
+    public async Task A_site_limited_actors_step_on_another_site_is_not_found_with_no_title_in_the_problem()
+    {
+        const string limited = "limited-writer@example.com";
+        await using var host = await StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:siteWriter:0"] = "content.read",
+            ["Aronia:Access:Roles:siteWriter:1"] = "content.write",
+            ["Aronia:Access:Grants:siteWriter:Roles:0"] = "siteWriter",
+            ["Aronia:Access:Grants:siteWriter:User"] = limited,
+            ["Aronia:Access:Grants:siteWriter:Site"] = "main",
+        });
+        var docs = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Docs secret title", site: "docs"));
+        using var client = await ClientAsync(host, limited, "content:read", "content:write");
+        var body = new JsonObject { ["plan"] = Plan($$"""{ "set": "{{docs}}", "fields": { "heading": "Changed" } }""") };
+        foreach (var path in new[] { "plans/apply?dryRun=true", "plans/apply" })
+        {
+            var problem = (await client.PostJson(path, body.DeepClone())).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+            Assert.DoesNotContain("Docs secret title", problem.ToJsonString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task Migration_steps_check_the_step_operations_permissions_without_limited_grants()
     {
         await using var host = await StartAsync();

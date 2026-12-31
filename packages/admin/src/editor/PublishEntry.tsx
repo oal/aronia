@@ -16,7 +16,7 @@ import { mayRun, useAccess, useAdminClient, useApp, useSite, type Access } from 
 import { captureDryRun, confirmed, dryRunOutdated } from "../confirmation.js";
 import { ApproversLine } from "../components/Approvers.js";
 import { builtInLabel } from "../components/fieldLabels.js";
-import { NotLiveNotice } from "../components/NotLiveList.js";
+import { NotLiveNotice, WithoutTextNotice } from "../components/NotLiveList.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { refreshAfterChange } from "../components/refresh.js";
 import { Button, CheckboxField, Notice, RelativeTime, TextAreaField, TextInputField } from "../components/ui.js";
@@ -39,6 +39,7 @@ import { matchedWarningTexts, type MatchedWarning } from "./matchedWarnings.js";
 import { useEdits, type Edit, type EditsList } from "./publish/edits.js";
 import { CallKeys, mayPass, savedSince, SharedMove, type Goal, type Lapse, type LeaseWarning } from "./publish/sharedMove.js";
 import type { EditorSession, EditorTarget } from "./session.js";
+import { WhoEdits } from "./WhoEdits.js";
 
 /**
  * Whether the actor publishes an entry of a type on a site without approval, as access.mine reports it (the site and
@@ -77,6 +78,9 @@ export type Released =
   | { kind: "scheduled"; entries: readonly string[]; changeset: { id: string; title: string }; when: string }
   /** Closed after a step failed: moved into a changeset, and neither published, scheduled nor sent (`unsure`: as far as is known). */
   | { kind: "moved"; entries: readonly string[]; changeset: { id: string; title: string }; unsure: boolean };
+
+/** Whoever edits the shared draft, which is what the dialog moves. */
+const SHARED_DRAFT = [null];
 
 type View =
   | "pick"
@@ -255,8 +259,9 @@ export function PublishEntryDialog({
   const needed = [...ticked].flatMap((e) => partOf(e)?.needs.map((need) => need.target) ?? []);
   const without = [...ticked].flatMap((e) => partOf(e)?.lacks ?? []).filter((lack) => !ticked.has(lack.target));
   const lacks = without.filter((lack) => !lack.live);
+  const withoutText = (answered?.withoutText ?? []).filter((picture) => ticked.has(picture.entry));
   const along = [...(answered?.brought ?? []), ...without.filter((lack) => lack.follows).map((lack) => ({ target: lack.target, by: [lack.entry] }))].filter(({ target }) => target !== opened && !picked.has(target));
-  const neededTitles = useEntryTitles(isOpen ? [...brought, ...needed, ...lacks.map((lack) => lack.target), ...along.map((a) => a.target)] : [], null);
+  const neededTitles = useEntryTitles(isOpen ? [...brought, ...needed, ...lacks.map((lack) => lack.target), ...withoutText.map((picture) => picture.target), ...along.map((a) => a.target)] : [], null);
   const known = new Map<string, { title: string; type: string }>([
     ...[...neededTitles].map(([id, e]): [string, { title: string; type: string }] => [id, { title: e.title ?? t("entry.untitled"), type: e.type }]),
     ...[...others.items, ...mine.items].map((e): [string, { title: string; type: string }] => [e.id, { title: e.title ?? t("entry.untitled"), type: e.type }]),
@@ -722,7 +727,7 @@ export function PublishEntryDialog({
                   {changed !== null ? (
                     <div ref={notice}>
                       <Notice tone="warning" role="alert" testId="publish-changed">
-                        {changed.length === 0 ? <p>{t("publish.rechecked")}</p> : null}
+                        {changed.length === 0 ? <p>{t(answered !== null && answered.refused === null ? "publish.changedAround" : "publish.rechecked")}</p> : null}
                         {edited.length > 0 ? <p>{t("publish.changedSince", { list: i18n.list(edited.map((c) => titleOf(c.entry))) })}</p> : null}
                         {movedTo.map((c) => (
                           <p key={c.entry}>{t("publish.movedSince", { title: titleOf(c.entry), address: i18n.list(c.addresses ?? []) })}</p>
@@ -786,12 +791,7 @@ export function PublishEntryDialog({
                 </Notice>
               ) : "leased" in view ? (
                 <Notice tone="warning" role="alert" testId="publish-request-leased" title={t("publish.request.leasedTitle")}>
-                  {view.leased.map((w, i) => (
-                    <p key={i}>
-                      {count > 1 ? <strong>{titleOf(w.entry)}: </strong> : null}
-                      {w.message}
-                    </p>
-                  ))}
+                  <WhoEdits entries={[...new Set(view.leased.map((w) => w.entry))].map((id) => ({ id, title: titleOf(id) }))} layers={SHARED_DRAFT} />
                   {(view.notices ?? []).map((w, i) => (
                     <p key={`notice-${i}`}>{matchedWarningTexts([w], i18n)[0]}</p>
                   ))}
@@ -805,6 +805,11 @@ export function PublishEntryDialog({
               {lacks.length > 0 && count > 0 ? (
                 <div className="publish-missing" role="status">
                   <NotLiveNotice items={lacks} named={(e) => ({ title: titleOf(e), type: known.get(e)?.type ?? null })} model={model} changeset={null} />
+                </div>
+              ) : null}
+              {withoutText.length > 0 && count > 0 ? (
+                <div className="publish-missing">
+                  <WithoutTextNotice items={withoutText} named={(e) => ({ title: titleOf(e), type: known.get(e)?.type ?? null })} model={model} changeset={null} />
                 </div>
               ) : null}
               {view === "pick" || (underway && typeof view !== "object") ? (

@@ -56,7 +56,7 @@ export interface ConflictView extends FieldConflict {
 }
 
 /**
- * A conflict marker a publish left on the draft (docs/spec/03-content-model.md#changesets): the field changed on both
+ * A conflict marker a publish left on the draft (docs/spec/03-content-model.md#three-kinds-of-state-per-part): the field changed on both
  * sides, the published version the draft's value was based on (`base`) and the one that changed it (`published`), the
  * published value now (`theirs`) and the draft's (`mine`). One that names a `changeset` has that changeset's value as
  * `theirs`: the entry's edits were moved out of it. Resolved per field with drafts.resolveConflicts.
@@ -1011,8 +1011,8 @@ export class EditorSession {
     await this.running;
   }
 
-  /** Whether the next write makes the variant. */
-  private get missing(): boolean {
+  /** Whether the next write makes the variant: there is nothing of it yet, on the site or in a draft. */
+  get missing(): boolean {
     return this.addsLocale && this.target.locale !== null && !(this.sys.locales ?? []).includes(this.target.locale);
   }
 

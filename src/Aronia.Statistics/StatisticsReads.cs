@@ -89,7 +89,7 @@ internal sealed class StatisticsReads(StatisticsState state, StatisticsBots bots
     }
 
     /// <summary>
-    /// How much a day's average changed from the period before (docs/plans/statistics.md, Semantics): today is left out, since
+    /// How much a day's average changed from the period before (docs/spec/10-platform.md#statistics): today is left out, since
     /// it has only begun; null when counting began within the period before, or it has nothing.
     /// </summary>
     public static double? Change(IReadOnlyList<long> series, long before, DateOnly? since, StatisticsPeriod previous)

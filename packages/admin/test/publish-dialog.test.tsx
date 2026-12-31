@@ -73,6 +73,8 @@ interface Options {
   same?: string[];
   /** What entries refer to in `hero` that isn't live. */
   absent?: { [entry: string]: string[] };
+  /** Pictures an entry shows that have no description. */
+  bare?: { [entry: string]: string[] };
   leased?: string[];
   /** Where an entry goes live, if that is told. */
   address?: (entry: string) => string | undefined;
@@ -87,7 +89,7 @@ interface Options {
 }
 
 /** An editor on one article, among its site's unpublished edits, that keeps the changeset the dialog makes. */
-function host({ rows: listed = rows, access = {}, first, held, refused = {}, same = [], absent = {}, leased = [], revision = () => 3, address = () => undefined, until = {}, drafts = {}, approvers }: Options = {}) {
+function host({ rows: listed = rows, access = {}, first, held, refused = {}, same = [], absent = {}, bare = {}, leased = [], revision = () => 3, address = () => undefined, until = {}, drafts = {}, approvers }: Options = {}) {
   const changeset = { made: false, title: "", state: "open", entries: [] as string[], publishAt: null as string | null, comment: null as string | null };
   const view = (): Json => ({
     id: CS, title: changeset.title, description: null, kind: "named", state: changeset.state, owner: ola, publishAt: changeset.publishAt, version: 1 + changeset.entries.length, contentHash: `sha256:${changeset.entries.length}`,
@@ -99,7 +101,7 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
     const row = listed.find((r) => r.id === entry)!;
     return {
       id: entry, type: row.type, locale: row.type === "article" ? "en" : null,
-      sys: { site: "main", version: null, revision: revision(entry), status: row.status, title: row.title, url: null, locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [], ...until[entry] },
+      sys: { site: "main", version: null, revision: revision(entry), status: row.status, title: row.title, url: null, locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: leased.includes(entry) ? [{ locale: "nb", layer: null, actor: { kind: "user", id: "kari@example.com" }, name: "Kari Nordmann", since: "2026-11-29T09:00:00Z", expiresAt: "2026-11-29T09:02:00Z" }] : [], ...until[entry] },
       fields: row.type === "article" ? { slug: "a", heading: row.title, summary: "New" } : { name: row.title },
     };
   };
@@ -156,6 +158,7 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
     if (rest === "leases") return { status: 200, body: { entry, locale: "en", changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
     if (rest === "publish") {
       const lost = (absent[entry] ?? []).map((target): Json => ({ code: "refNotLive", path: "/fields/hero", message: "It won't be live.", entry, target, locales: ["en"], count: null, entries: null }));
+      lost.push(...(bare[entry] ?? []).map((target): Json => ({ code: "pictureWithoutText", path: "/fields/hero", message: "It has no alt.", entry, target, locales: ["en"], count: null, entries: null })));
       if (refused[entry]) return lost.length === 0 ? refused[entry] : ({ ...refused[entry], body: { ...((refused[entry] as { body: object }).body), warnings: lost } } as Answer);
       const nothing = same.includes(entry);
       const path = address(entry);
@@ -689,7 +692,8 @@ describe("asking for approval", () => {
     await tickTwo(dialog);
     await askFor(dialog);
     const leased = await within(dialog).findByTestId("publish-request-leased");
-    expect(leased.textContent).toContain("Planning a spring garden: Kari Nordmann is editing the shared draft");
+    await waitFor(() => expect(leased.textContent).toContain("Kari Nordmann is editing Planning a spring garden now, in Norwegian Bokmål."));
+    expect(leased.textContent).not.toContain("the shared draft (English)");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(await button(dialog, "Back"));
     fireEvent.click(await button(dialog, "Cancel"));
@@ -877,7 +881,7 @@ describe("what goes out is what was shown", () => {
     moveIt();
     await press(dialog, "Publish 2 pages");
     const said = (await within(dialog).findByTestId("publish-changed")).textContent;
-    expect(said).toBe("Pruning roses has moved since you ticked it. Its address will be /beta/roses.Nothing has gone out. Go on when it is right.");
+    expect(said).toBe("Pruning roses gets another address than when you ticked it: /beta/roses. It was moved, or a page above it was moved or renamed.Nothing has gone out. Go on when it is right.");
     expect(row(dialog, MINE).textContent).toContain("/beta/roses");
     expect(screen.queryByTestId("toast")).toBeNull();
     expect(await axeViolations()).toEqual([]);
@@ -895,7 +899,7 @@ describe("what goes out is what was shown", () => {
       fireEvent.click(await within(dialog).findByTestId("publish-schedule"));
       fireEvent.click(await within(dialog).findByTestId("publish-schedule-confirm"));
     }
-    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Pruning roses has moved since you ticked it. Its address will be /beta/roses.");
+    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Pruning roses gets another address than when you ticked it: /beta/roses.");
     expect(writes(fake)).toEqual([]);
     await askFor(dialog);
     await askedNote();
@@ -1156,10 +1160,46 @@ describe("links and answers", () => {
     expect([two!.body, two!.confirmToken, two!.idempotencyKey]).toEqual([one!.body, one!.confirmToken, one!.idempotencyKey]);
   });
 
-  it("a refusal about none of the entries stands above them", async () => {
-    const fake = host({ first: (call) => (isDry(call) && pathOf(call) === `/entries/${HERE}/publish` ? problem(422, "validation", "breaksScheduled", "It would break the scheduled changeset Launch.", "Unschedule it first.") : undefined) });
+  it.each([false, true])("reminds of a picture without a description, and lets the person go on (needs approval: %s)", async (asks) => {
+    const denied = problem(403, "refused", "approvalRequired", "It needs an approval.", "Ask for one.");
+    const dialog = await open(host({ bare: { [HERE]: [MINE] }, ...(asks ? { refused: { [HERE]: denied } } : {}) }));
+    const note = await within(dialog).findByTestId("without-text");
+    await waitFor(() => expect(note.textContent).toContain("Pruning roses in Planning a spring garden"));
+    expect(note.textContent).toContain("This doesn't stop you.");
+    expect((await button(dialog, asks ? "Ask for approval" : "Publish this page")).hasAttribute("disabled")).toBe(false);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  // The dry run of someone who may not publish is refused before the core looks at the writing, and says nothing of the pictures.
+  it("reminds somebody who may not publish of a new picture, which goes along", async () => {
+    const denied = problem(403, "forbidden", "missingPermission", "You may not publish this.", "Ask for the right.");
+    const warning = (code: string): Json => ({ code, path: "/fields/hero", message: "The core's words.", entry: HERE, target: PICTURE, locales: ["en"], count: null, entries: null });
+    const fake = host({
+      access: { operations: [...operations, "entries.validate"] },
+      rows: [...rows, { id: PICTURE, type: "image", title: "ridge.jpg", status: "unpublished", by: ola, minutes: 2, site: null }],
+      first: (call) => {
+        if (/^\/entries\/[^/]+\/publish$/.test(pathOf(call))) return denied;
+        if (!/^\/entries\/[^/]+\/validate$/.test(pathOf(call))) return undefined;
+        const along = ((call.body as { with?: string[] } | null)?.with ?? []).includes(PICTURE);
+        const warnings = !pathOf(call).includes(HERE) ? [] : [warning(along ? "pictureWithoutText" : "refNotLive")];
+        return { status: 200, body: { valid: true, problem: null, problems: [], problemCount: 0, warnings } };
+      },
+    });
     const dialog = await open(fake);
-    expect(await within(dialog).findByText("It would break the scheduled changeset Launch.")).toBeTruthy();
+    const note = await within(dialog).findByTestId("without-text");
+    await waitFor(() => expect(note.textContent).toContain("ridge.jpg in Planning a spring garden"));
+    expect(row(dialog, PICTURE)).toBeTruthy();
+    expect((await button(dialog, "Ask for approval")).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("a refusal about none of the entries stands above them", async () => {
+    const fake = host({ first: (call) => (isDry(call) && pathOf(call) === `/entries/${HERE}/publish` ? problem(422, "validation", "breaksScheduled", "The changeset 'Launch' (0195f3b0-0000-7000-8000-0000000000c9), scheduled for 2026-12-08 08:00 UTC, would fail.", "Unschedule it first.", { changeset: { id: "0195f3b0-0000-7000-8000-0000000000c9", title: "Launch", publishAt: "2026-12-08T08:00:00Z" }, cause: { code: "validation", reason: "requiredMissing" }, errors: [{ pointer: "/scheduled/0195f3b0-0000-7000-8000-0000000000c9", code: "requiredMissing", message: "'heading' is required to publish" }, { pointer: "/fields/heading", code: "requiredMissing", message: "'heading' is required to publish.", entry: MINE }] }) : undefined) });
+    const dialog = await open(fake);
+    expect(await within(dialog).findByText(/^Launch is scheduled for .*2026.*After this change it couldn't be published\.$/)).toBeTruthy();
+    expect(within(dialog).getByTestId("broken-request").getAttribute("href")).toContain("/changesets/0195f3b0-0000-7000-8000-0000000000c9");
+    // What is wrong in it, by title and field, without the core's sentence with its ids and UTC times.
+    await waitFor(() => expect(within(dialog).getByTestId("publish-problems").textContent).toBe("Pruning roses · Heading“Heading” must be filled in before this can be published."));
+    expect(dialog.textContent).not.toMatch(/UTC|0195f3b0/);
     expect(within(dialog).getByTestId<HTMLButtonElement>("publish-confirm").disabled).toBe(true);
   });
 
