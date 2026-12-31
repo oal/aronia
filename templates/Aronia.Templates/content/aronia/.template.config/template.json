@@ -143,7 +143,7 @@
         { "condition": "(blog)", "exclude": ["AroniaStarter.Model/*.cs", "AroniaStarter.Model/aronia.*", "AroniaStarter.Cms/**/*.razor", "AroniaStarter.Cms/wwwroot/**", "AroniaStarter.Tests/*.cs", "seed/**", ".claude/**"] },
         { "condition": "(blog)", "exclude": [
           "web/src/aronia.gen.ts", "web/src/router.tsx", "web/src/routeTree.gen.ts", "web/src/routes/**", "web/src/server/page.ts", "web/src/components/**", "web/src/templates/**",
-          "web-astro/src/aronia.gen.ts", "web-astro/src/middleware.ts", "web-astro/src/layouts/**", "web-astro/src/pages/**", "web-astro/src/templates/**"
+          "web-astro/src/aronia.gen.ts", "web-astro/src/layouts/**", "web-astro/src/pages/**", "web-astro/src/templates/**"
         ] },
         { "condition": "(!tanstack)", "exclude": ["web/**"] },
         { "condition": "(!astro)", "exclude": ["web-astro/**"] },

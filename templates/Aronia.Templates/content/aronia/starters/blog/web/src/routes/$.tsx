@@ -9,19 +9,28 @@ import { templates } from "../templates";
  * API, then render the template for the entry's type.
  */
 export const Route = createFileRoute("/$")({
-  // ?after= is the cursor of a list's page before. Being in loaderDeps is what makes a new one load a new page.
-  validateSearch: ({ after }: Record<string, unknown>): { after?: string } => (typeof after === "string" && after !== "" ? { after } : {}),
-  loaderDeps: ({ search }) => ({ after: search.after }),
-  loader: ({ location, deps }) => resolvePage({ data: { path: location.pathname, after: deps.after } }),
-  head: ({ loaderData, match }) => {
+  // ?page= is a list's page number. Being in loaderDeps is what makes a new one load a new page. It is checked on the
+  // server, where a list is known from another page (a page that isn't a list ignores it).
+  validateSearch: ({ page }: Record<string, unknown>): { page?: string } => (typeof page === "string" ? { page } : {}),
+  loaderDeps: ({ search }) => ({ page: search.page }),
+  loader: ({ location, deps }) => resolvePage({ data: { path: location.pathname, page: deps.page } }),
+  head: ({ loaderData }) => {
     if (!loaderData) return {};
     const { page, site, preview, beside } = loaderData;
     const siteName = page.entry.type === "frontPage" ? page.entry.fields.name : null; // search engines read it on the front page
-    // An older page of a list (components/PostPages.tsx) is no copy of the first: its canonical URL has its cursor.
-    const after = beside.posts.first ? undefined : match.search.after;
+    // An older page of a list (components/PostPages.tsx) is no copy of the first: its canonical URL and title name its page.
+    const current = beside.posts.page;
     const own = pageHead<Schema>(templates, page);
-    const canonical = after ? `?after=${encodeURIComponent(after)}` : own.canonical;
-    return seoHead(page, { ...own, site, siteName, canonical, noIndex: preview !== null || own.noIndex === true });
+    const title = current > 1 && own.title ? `${own.title}, page ${current}` : undefined;
+    const canonical = current > 1 ? `?page=${current}` : own.canonical;
+    return seoHead(page, {
+      ...own,
+      ...(title ? { title } : {}),
+      site,
+      siteName,
+      canonical,
+      noIndex: preview !== null || own.noIndex === true,
+    });
   },
   component: CatchAll,
 });

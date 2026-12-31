@@ -1,7 +1,7 @@
 @* A category and its posts. *@
 @inherits PageTemplate<Category>
 
-<PageHead Description="@Entry.Intro" Canonical="@PostPages.Canonical(Request)" />
+<PageHead Description="@Entry.Intro" Canonical="@PostPages.Canonical(Request)" Title="@PostPages.Title(Request, Entry.Heading)" />
 <header class="wrap intro">
     <h1 @attributes="Edit(c => c.Heading)">@Entry.Heading</h1>
     @if (Entry.Intro is not null)
