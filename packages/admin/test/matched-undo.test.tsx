@@ -115,6 +115,92 @@ describe("Undo of a removed matched-list item", () => {
 });
 
 
+describe("Undo of a removed matched single component", () => {
+  const pickScratch: Scratch = {
+    localized: true,
+    fields: [{ key: "items", kind: "components", label: "Items", localized: true, matched: true, components: ["item"], default: [] }],
+    types: [
+      {
+        key: "item",
+        kind: "component",
+        name: "Item",
+        label: "Item",
+        fields: [
+          { key: "text", kind: "text", label: "Text", nullable: true },
+          { key: "pick", kind: "component", label: "Pick", components: ["extra"], nullable: true },
+        ],
+      },
+      {
+        key: "extra",
+        kind: "component",
+        name: "Extra",
+        label: "Extra",
+        fields: [{ key: "note", kind: "text", label: "Note", nullable: true }],
+      },
+    ],
+    values: {
+      items: [{ key: "a1", type: "item", sys: { ref: null }, fields: { text: "Item", pick: { key: "p1", type: "extra", sys: { ref: null }, fields: { note: "Valg" } } } }],
+    },
+    otherLanguages: ["nb"],
+    otherValues: {
+      nb: {
+        items: [{ key: "a1", type: "item", sys: { ref: null }, fields: { text: "Element", pick: { key: "p1", type: "extra", sys: { ref: null }, fields: { note: "Norsk valg" } } } }],
+      },
+    },
+  };
+
+  function PickPage() {
+    const [channel] = useState(() => new PreviewChannel("https://www.example.com"));
+    const control = useRef<SurfaceControl>(null);
+    return (
+      <ScratchForm scratch={pickScratch}>
+        {({ type, target }) => (
+          <FieldSurface
+            open={{ path: "items[k:a1]", region: { path: "items[k:a1]", locale: "en", rect: null } }}
+            type={type}
+            target={target}
+            channel={channel}
+            why={null}
+            control={control}
+            onWiden={() => undefined}
+            onFields={() => undefined}
+            onClose={() => undefined}
+            onDone={() => undefined}
+            problem={null}
+          />
+        )}
+      </ScratchForm>
+    );
+  }
+
+  it("writes what Norwegian had back with the undo, without a refused write", async () => {
+    const fake = fakeHost(formHost(pickScratch));
+    const services = servicesFor(fake);
+    render(
+      <AppProvider services={services}>
+        <QueryClientProvider client={testQueryClient()}>
+          <I18nProvider lang="en">
+            <PickPage />
+          </I18nProvider>
+        </QueryClientProvider>
+      </AppProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    const question = await screen.findByRole("alertdialog");
+    expect(question.textContent).toContain("Norwegian Bokmål");
+    fireEvent.click(screen.getByRole("button", { name: "Remove from every language" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Remove" })).toBeNull());
+    const undo = await screen.findByTestId<HTMLButtonElement>("field-surface-undo");
+    await waitFor(() => expect(undo.disabled).toBe(false));
+    fireEvent.click(undo);
+    await waitFor(() => expect(screen.getByDisplayValue("Valg")).toBeTruthy());
+    expect(screen.queryByTestId("field-refused")).toBeNull();
+    const patches = fake.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { otherLocales?: { nb?: { items?: { key: string; fields: { pick?: { fields?: { note?: string } } } }[] } } });
+    const nb = patches.at(-1)?.otherLocales?.nb?.items ?? [];
+    expect(nb.find((item) => item.key === "a1")?.fields.pick?.fields?.note).toBe("Norsk valg");
+  });
+});
+
 describe("a write outside the buffer", () => {
   it("reports otherLocales after the session has its new revision, at the session's current target", async () => {
     const world = matchedWorld();
