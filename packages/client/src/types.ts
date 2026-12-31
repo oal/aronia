@@ -492,6 +492,10 @@ export interface ValueCounts<V> {
 export interface SearchList<E> {
   items: SearchHit<E>[];
   next: string | null;
+  /** Only with `count=exact`: how many hits a reader can page through. */
+  total?: number;
+  /** Only with `count=exact`: `exact`, `moreThan` (there are more matches than `total`, the full-text ranked cap) or `ranked` (semantic and hybrid search: how many documents were ranked). */
+  totalKind?: "exact" | "moreThan" | "ranked";
 }
 
 /** A search result: the entry, and with `snippet: true` what matched in it. */

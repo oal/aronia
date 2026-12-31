@@ -260,6 +260,19 @@ public sealed class M10BFixTests : IDisposable
         AssertFellBack(baking, true);
         Assert.Equal([cakes], Ids(baking.Json));
         Assert.Equal(indexed + 2, provider.Texts);
+
+        // An offset page that falls back ranks by full text at that offset, says so, and its count is full text's:
+        // its next cursor goes on in full text and names the count exactly.
+        var fallbackQuery = Uri.EscapeDataString("picking or baking or bicycle");
+        var fallbackOffset = (await host.Query.GetJson($"search?site=docs&q={fallbackQuery}&mode=semantic&limit=1&offset=1&count=exact")).Expect(HttpStatusCode.OK);
+        AssertFellBack(fallbackOffset, true);
+        Assert.Equal((3L, "exact"), ((long?)fallbackOffset.Json["total"], (string?)fallbackOffset.Json["totalKind"]));
+        var fallbackNext = (string)fallbackOffset.Json["next"]!;
+        var fallbackSecond = (await host.Query.GetJson($"search?site=docs&q={fallbackQuery}&mode=semantic&limit=1&cursor={Uri.EscapeDataString(fallbackNext)}&count=exact")).Expect(HttpStatusCode.OK);
+        AssertFellBack(fallbackSecond, true);
+        Assert.Equal((3L, "exact"), ((long?)fallbackSecond.Json["total"], (string?)fallbackSecond.Json["totalKind"]));
+        Assert.Null(fallbackSecond.Json["next"]);
+        Assert.Equal(indexed + 2, provider.Texts);
         var either = Uri.EscapeDataString("picking or baking");
         var firstPage = (await host.Query.GetJson($"search?site=docs&q={either}&mode=semantic&limit=1")).Expect(HttpStatusCode.OK);
         AssertFellBack(firstPage, true);

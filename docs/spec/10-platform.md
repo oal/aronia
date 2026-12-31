@@ -799,7 +799,7 @@ public sealed class NotifySlack : IEventHandler
     failing provider fails the pass before the batch is acknowledged, so the next pass tries again; indexing is
     idempotent. Vector search trails publishing as full text does. Every build, the first included, runs under the
     consumer's claim (M10-B), so two workers never build at once and an older build can't overwrite fresher chunks.
-  - **Search** (`mode=semantic` and `mode=hybrid` on the Query API's `search`, REST, batch and GraphQL; [06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search)):
+  - **Search** (`mode=semantic` and `mode=hybrid` on the Query API's `search`, REST, batch and GraphQL; [06](06-api.md#preview-stacks-batch-and-search)):
     The reader's visibility, the sought types and locale, the site, a preview stack's replaced documents and `where`
     all filter the documents inside the nearest-chunk scan (and in full text before its candidate cap), so a filtered
     search chooses its candidates from those it admits. A vector search ranks at most `Candidates` (200) documents,

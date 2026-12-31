@@ -1159,6 +1159,46 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
+    public async Task A_search_skips_hits_and_reads_the_total_and_kind_as_the_query_api_does()
+    {
+        await using var host = await StartAsync();
+        await host.Services.GetRequiredService<Aronia.Search.SearchIndexer>().RebuildAsync(Ct);
+        var site = await OpenAsync(host);
+        async Task<Reply> RestAsync(string query) => (await host.Query.GetJson("search?site=main&type=essay&q=the&prefix=true&" + query)).Expect(HttpStatusCode.OK);
+
+        // Plain hits: the same page, next cursor, total and kind.
+        var rest = await RestAsync("limit=1&offset=1&count=exact");
+        var page = await site.Search<Essay>("the").AsYouType().Skip(1).Take(1).WithTotal().ToPageAsync(Ct);
+        Assert.Equal([.. rest.Json["items"]!.AsArray().Select(i => (string)i!["id"]!)], page.Items.Select(i => i.Entry.Id.ToString()));
+        Assert.Equal((string?)rest.Json["next"], page.Next);
+        Assert.Equal((int)rest.Json["total"]!, page.Total);
+        Assert.Equal(SearchTotalKind.Exact, page.TotalKind);
+
+        // Past the end: empty, with the real total.
+        var past = await RestAsync("limit=1&offset=3&count=exact");
+        var pastPage = await site.Search<Essay>("the").AsYouType().Skip(3).Take(1).WithTotal().ToPageAsync(Ct);
+        Assert.Empty(pastPage.Items);
+        Assert.Null(pastPage.Next);
+        Assert.Equal((int)past.Json["total"]!, pastPage.Total);
+        Assert.Equal(SearchTotalKind.Exact, pastPage.TotalKind);
+
+        // Projected, with the selector's value and the cut document.
+        const string select = "heading";
+        var projectedRest = await RestAsync($"limit=1&offset=1&count=exact&select={select}");
+        var projected = await site.Search<Essay>("the").AsYouType().Select(e => new { e.Heading }).Skip(1).Take(1).WithTotal().ToPageAsync(Ct);
+        Assert.Equal([.. projectedRest.Json["items"]!.AsArray().Select(i => (string)i!["id"]!)], projected.Items.Select(i => i.Entry.Id.ToString()));
+        Assert.Equal((string?)projectedRest.Json["next"], projected.Next);
+        Assert.Equal((int)projectedRest.Json["total"]!, projected.Total);
+        Assert.Equal(SearchTotalKind.Exact, projected.TotalKind);
+        Assert.NotEmpty(Assert.Single(projected.Items).Entry.Value.Heading);
+
+        // Skip and After are refused together, as a listing's are.
+        var together = await Assert.ThrowsAsync<ProblemException>(() => site.Search<Essay>("the").AsYouType().Skip(1).After("x").ToListAsync(Ct));
+        Assert.Equal("badInput", together.Problem.Reason);
+        Assert.Equal("/offset", Assert.Single(together.Problem.Errors).Pointer);
+    }
+
+    [Fact]
     public async Task A_projected_query_traverses_objects_components_and_calls_methods_on_field_values()
     {
         await using var host = await StartAsync();
