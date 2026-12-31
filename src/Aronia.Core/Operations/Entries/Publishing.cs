@@ -251,6 +251,9 @@ internal static class Publishing
     /// <summary>The field of a picture's type that its description is in, as pages get it (an asset stub's <c>alt</c>).</summary>
     private const string PictureText = "alt";
 
+    /// <summary>The field of a picture's type that marks it as only decoration, so it needs no description.</summary>
+    private const string PictureDecorative = "decorative";
+
     /// <summary>
     /// The pictures the published parts show that have no description for people who can't see them (<c>pictureWithoutText</c>), as they
     /// will be read where the part will be live. A reminder: nothing is refused for it. It is for whoever decides, so only a dry run and
@@ -297,7 +300,11 @@ internal static class Publishing
                 var live = state.LiveKeys(picture);
                 if (chain.FirstOrDefault(l => IsLiveIn(live, group.Key.SiteId, [l])) is { } locale && IsBlank(picture.PublishedFieldValue(locale, PictureText)))
                 {
-                    without.Add((group.Key, picture.Entry.Id));
+                    var values = picture.Type.Upgrade(PublishedValues(picture, locale));
+                    if (!IsDecorative(values) && IsBlank(values[PictureText]))
+                    {
+                        without.Add((group.Key, picture.Entry.Id));
+                    }
                 }
             }
             var stored = pictures.Where(id => !state.Contains(id)).ToList();
@@ -305,9 +312,13 @@ internal static class Publishing
             {
                 foreach (var row in await ctx.Content.GetReferencedAsync(group.Key.SiteId, chain, stored, [], ct).ConfigureAwait(false))
                 {
-                    if (row.DocumentJson is { } json && IsBlank(StoredJson.Parse(json)?["fields"]?[PictureText]))
+                    if (row.DocumentJson is { } json)
                     {
-                        without.Add((group.Key, row.Id));
+                        var fields = StoredJson.Parse(json)?["fields"];
+                        if (!IsDecorative(fields) && IsBlank(fields?[PictureText]))
+                        {
+                            without.Add((group.Key, row.Id));
+                        }
                     }
                 }
             }
@@ -331,6 +342,7 @@ internal static class Publishing
         }
 
         static bool IsBlank(JsonNode? value) => value is not JsonValue text || !text.TryGetValue<string>(out var words) || string.IsNullOrWhiteSpace(words);
+        static bool IsDecorative(JsonNode? fields) => fields?[PictureDecorative] is JsonValue flag && flag.TryGetValue<bool>(out var isDecorative) && isDecorative;
     }
 
     private static bool HasPictureText(ContentTypeSchema? type) =>

@@ -104,7 +104,7 @@ describe("taking an incomplete language out of a request", () => {
     renderAt(`/admin/changesets/${CS}`, fake);
     const list = await screen.findByTestId("validation-problems");
     const button = await within(list).findByTestId("problem-fix-button");
-    expect(button.textContent).toBe("Take Norwegian Bokmål out of the request");
+    expect(button.textContent).toBe("Remove Norwegian Bokmål from request");
     // The language by its name, never its code, and in the page's own words.
     expect(list.textContent).toContain("Norwegian Bokmål");
     expect(list.textContent).not.toContain("'nb'");

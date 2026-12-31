@@ -282,7 +282,7 @@ describe("the text tools over the bar", () => {
     await open();
     const strip = screen.getByTestId("text-tools");
     expect(within(strip).queryByRole("toolbar")).toBeNull();
-    expect(strip.textContent).toContain("Click any text and write.");
+    expect(strip.textContent).toContain("Click any text to edit.");
     act(() => textOf("body")!.focus());
     expect(within(strip).getByRole("toolbar", { name: /Text/ })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
@@ -302,8 +302,8 @@ describe("the text tools over the bar", () => {
     renderAt(`/admin/entries/${ID}?mode=edit`, host({ page: true, may: [...operations, "preview.createToken", "sites.tree", "entries.whereUsed"] }).fake, { previewUrl: "https://preview.example.com/__aronia/preview?path=/#token={token}" });
     await screen.findByTestId("preview-no-address");
     expect(screen.getByTestId("text-tools").textContent).toBe("");
-    fireEvent.click(screen.getByRole("button", { name: "Preview the front page" }));
-    await waitFor(() => expect(screen.getByTestId("text-tools").textContent).toBe("Click anything on the page to change it."));
+    fireEvent.click(screen.getByRole("button", { name: "Preview home page" }));
+    await waitFor(() => expect(screen.getByTestId("text-tools").textContent).toBe("Click any field on the page to edit it."));
   });
 
   it("say whether the text is as it is on the site, as it is typed", async () => {
@@ -316,11 +316,11 @@ describe("the text tools over the bar", () => {
     render(<WritingUnchanged />);
     await waitFor(() => expect(textOf("intro")).not.toBeNull());
     act(() => textOf("intro")!.focus());
-    await waitFor(() => expect(screen.getByTestId("on-site").textContent).toBe("Same as on the site"));
+    await waitFor(() => expect(screen.getByTestId("on-site").textContent).toBe("Matches live site"));
     act(() => void textOf("intro")!.editor!.commands.insertContent("x"));
     await waitFor(() => expect(screen.getByTestId("on-site").textContent).toBe("Changed"));
     act(() => void textOf("intro")!.editor!.commands.undo());
-    await waitFor(() => expect(screen.getByTestId("on-site").textContent).toBe("Same as on the site"));
+    await waitFor(() => expect(screen.getByTestId("on-site").textContent).toBe("Matches live site"));
   });
 });
 
@@ -374,7 +374,7 @@ describe("something that stops the save, with the bar away", () => {
     await open(host({ save: () => ({ status: 422, body: { type: "about:blank", title: "Refused", status: 422, code: "validation_failed", detail: "Too long.", errors: [{ code: "tooLong", detail: "Too long.", pointer: "/fields/body" }] } }) }).fake);
     await type("More.");
     await waitFor(() => expect(editor().dataset["trouble"]).toBe("true"), { timeout: 15_000 });
-    await waitFor(() => expect(said()).toBe("1 change isn't saved"));
+    await waitFor(() => expect(said()).toBe("1 unsaved change"));
   }, 20_000);
 });
 
@@ -396,16 +396,16 @@ describe("the way from the text to its tools", () => {
 describe("waiting for approval", () => {
   it("doesn't take an agent that asked with the person's name for the person", async () => {
     await open(host({ through: "Claude" }).fake, `?changeset=${CHANGESET}&mode=edit`);
-    expect((await screen.findByTestId("approval-note")).textContent).toContain("Ola Nordmann (Claude) asked for approval");
+    expect((await screen.findByTestId("approval-note")).textContent).toContain("Ola Nordmann (Claude) requested approval");
   });
 
   it("says who asked and since when, with the way to it, when the person comes back", async () => {
     await open(host().fake, `?changeset=${CHANGESET}&mode=edit`);
     const note = await screen.findByTestId("approval-note");
     expect(note.textContent).toContain("Sent for approval");
-    expect(note.textContent).toContain("You can go on editing.");
+    expect(note.textContent).toContain("You can continue editing while it waits for approval.");
     expect(note.querySelector("time")!.getAttribute("datetime")).toBe("2026-12-01T09:00:00Z");
-    expect(within(note).getByRole("link", { name: "See what was sent" }).getAttribute("href")).toContain(`/changesets/${CHANGESET}`);
+    expect(within(note).getByRole("link", { name: "View submitted changes" }).getAttribute("href")).toContain(`/changesets/${CHANGESET}`);
     expect(screen.getByTestId("bar").textContent).toContain("Waiting for approval");
     expect(screen.getByTestId("working-in").textContent).toContain("With an editor:");
     expect(await axeViolations()).toEqual([]);
@@ -414,15 +414,15 @@ describe("waiting for approval", () => {
   it("says who else asked, with the way to the review in the note", async () => {
     await open(host({ asker: "kari@example.com" }).fake, `?changeset=${CHANGESET}&mode=edit`);
     const note = await screen.findByTestId("approval-note");
-    expect(note.textContent).toContain("Kari Nordmann asked for approval");
+    expect(note.textContent).toContain("Kari Nordmann requested approval");
     expect(within(note).getByRole("link").getAttribute("href")).toContain(`/changesets/${CHANGESET}`);
   });
 
   it("says that a change drops the approval, and that it waits again once one is saved", async () => {
     await open(host({ state: "approved" }).fake, `?changeset=${CHANGESET}&mode=edit`);
     const note = await screen.findByTestId("approval-note");
-    expect(note.textContent).toContain("Kari Nordmann approved this");
-    expect(note.textContent).toContain("If you change anything, it has to be approved again.");
+    expect(note.textContent).toContain("Approved by Kari Nordmann");
+    expect(note.textContent).toContain("Any further edits will require a new approval.");
     fireEvent.change(screen.getByRole("textbox", { name: /Heading/ }), { target: { value: "Hello there" } });
     await waitFor(() => expect(screen.getByTestId("approval-note").getAttribute("data-state")).toBe("waiting"), { timeout: 5000 });
   });

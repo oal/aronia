@@ -107,7 +107,7 @@ internal sealed partial class PostgresContentStore
         await using var count = await CommandAsync(ct, "SELECT count(*) FROM entries");
         var entries = (long)(await count.ExecuteScalarAsync(ct).ConfigureAwait(false) ?? 0L);
         await WriteAsync("""
-            TRUNCATE draft_leases, reference_index, search_documents, draft_search_documents, draft_routes, draft_documents, overlay_documents, overlay_routes, version_overlays,
+            TRUNCATE draft_leases, presence, reference_index, search_documents, draft_search_documents, draft_routes, draft_documents, overlay_documents, overlay_routes, version_overlays,
                 changeset_reviews, changeset_authors, changes, published_documents, routes, placements, draft_places,
                 drafts, versions, parts, entries, entry_find_keys, changesets, events, runs, run_plans, content_migrations, idempotency_keys, consumers, handler_failures
             """, ct).ConfigureAwait(false);

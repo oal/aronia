@@ -32,8 +32,8 @@ describe("a request reviewed before", () => {
     await open({ since: "mine" }, "?view=text");
     const note = await screen.findByTestId("review-since");
     expect(note.textContent).toContain("You sent this back");
-    expect(note.textContent).toContain("2 entries have changed since then.");
-    expect(note.textContent).toContain("Taken out since then: Contact us.");
+    expect(note.textContent).toContain("2 entries changed since then.");
+    expect(note.textContent).toContain("Removed since then: Contact us.");
     expect(names()).toEqual([ids.gardenTalk, ids.springHours]);
     expect(screen.getByTestId("compare-progress").textContent).toBe("Reviewed 0 of 2");
     const text = screen.getByTestId("compare-diff");
@@ -51,7 +51,7 @@ describe("a request reviewed before", () => {
     const marked = [...all.querySelectorAll("[data-change-since]")];
     expect(marked).toHaveLength(1);
     expect(marked[0]!.textContent).toContain("half past five");
-    expect(within(screen.getByTestId("compare-rail")).getByText("Changed since the review")).toBeTruthy();
+    expect(within(screen.getByTestId("compare-rail")).getByText("Changed since review")).toBeTruthy();
     expect(within(screen.getByTestId("compare-rail")).getByText("Not reviewed before")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
@@ -71,7 +71,7 @@ describe("a request reviewed before", () => {
     expect(names()).toHaveLength(3);
     cleanup();
     await open({ since: "same" });
-    expect((await screen.findByTestId("review-since")).textContent).toContain("Nothing has changed since then.");
+    expect((await screen.findByTestId("review-since")).textContent).toContain("No changes since then.");
     expect(screen.queryByTestId("since-changed")).toBeNull();
     expect(names()).toHaveLength(3);
   });
@@ -86,7 +86,7 @@ describe("a request reviewed before", () => {
     let dialog = await approve();
     expect(inList("approve-unticked")).toEqual(["Garden talk in April", "Spring opening hours"]);
     expect(inList("approve-unchanged")).toEqual(["Board members"]);
-    expect(screen.getByTestId("approve-unchanged").textContent).toContain("unchanged since you sent it back");
+    expect(screen.getByTestId("approve-unchanged").textContent).toContain("hasn't changed since you sent it back");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

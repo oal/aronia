@@ -99,7 +99,7 @@ public sealed class OperationCatalog
             var m = op.Metadata;
             sb.Append(m.Name).Append('|').Append(m.Effect).Append('|').Append(m.Scope).Append('|').Append(m.Idempotent)
                 .Append('|').Append(string.Join(",", m.RequiredPermissions)).Append('|').Append(m.Destructive).Append('|').Append(m.LongRunning).Append('|').Append(m.NoAgents)
-                .Append('|').Append(string.Join(",", m.Reasons)).Append('|').Append(m.MaxInputBytes).Append('|').Append(op.AnswersWithFile)
+                .Append('|').Append(string.Join(",", m.Reasons)).Append('|').Append(m.MaxInputBytes).Append('|').Append(op.AnswersWithFile).Append('|').Append(op.AnswersWithStream)
                 .Append('|').Append(op.Http?.Method).Append(' ').Append(op.Http?.Path)
                 .Append('|').Append(InputSchema(op).GetRawText())
                 .Append('|').Append(ResultSchema(op).GetRawText())

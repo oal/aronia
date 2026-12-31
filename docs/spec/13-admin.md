@@ -229,8 +229,8 @@ An entry opens in Browse, and one just made opens in Edit. A mode that can't be 
 control. The mode is in the address and is kept from entry to entry, and each change is a step in the browser's history. A link to a
 field (`?field=`) opens at the field.
 
-**Browsing takes no lease**, so looking around the site keeps nobody out. In Browse the person holds one from the first field in the
-drawer that they go into or change, until the fields are put away ([Edit leases](#edit-leases)).
+**Browsing claims nothing**, so looking around the site keeps nobody out. In every mode a field is claimed at its first change
+([Field claims](#field-claims)).
 
 **An address without an entry** (a search page, a listing) still shows. The bar says that there is nothing to edit there, and offers the way back.
 `/admin/preview?site=&layer=&path=&locale=` leads to the entry at that path, in Browse, or to such a page.
@@ -477,7 +477,7 @@ problems show on their fields as they come back.
 - **A picture or file a ticked entry needs is ticked with it when not live.** It follows when unticked.
   So does a published picture described anew there. Any other entry it refers to is named, with what to do.
 - **What will be missing on the site is said above the buttons**: each reference that won't be live. A changeset's review and
-  publish dialog and Check for problems do too, and name pictures without a description.
+  publish dialog and Check for problems do too, and name pictures without a description unless marked decorative.
 - **Right before anything goes out**, what is typed is saved, or it stops. If something ticked changed since the
   dry run, it stops and shows it as it is now. A change in a language that stays a draft doesn't stop it.
 - **Schedule…** and **Ask for approval…** move what is ticked, by language, into a changeset named after the entry, then
@@ -510,34 +510,51 @@ Who may read an entry ([09](09-security.md#visibility-m20)) is in the drawer's D
   under a page that other readers read.
 - A preview shows every visibility.
 
-## Edit leases
+## Working together
 
-An **edit lease** tells others who is editing
-([03](03-content-model.md#the-shared-draft-the-everyday-flow)).
+### Presence
 
-- **What it covers:** an entry's variant and its invariant part, in one layer (the shared draft or a changeset's drafts).
-- **Holding:** `drafts.lease` takes it when editing starts ([Modes](#modes)) and renews it every 30 seconds while the tab is visible. It
-  lapses 2 minutes after the last renewal. `drafts.releaseLease` gives it up, unless another tab has the form.
-- **Seeing:** `entries.get`, `entries.find` and the tree carry live leases.
-- **Someone else's lease makes the form read-only**, with who has it and **Take over**, an event
-  (`draft.leaseTakenOver`). The previous holder's form learns of it from its next renewal, write or read.
-- **Whoever takes over waits for the last words**, eight seconds at most: until that form marks its last write, or none can come.
-- **No word is lost to a takeover.** The field the person is writing in takes text until they leave it. It is held there as not saved,
-  with **Copy**, and put in the history (`drafts.checkpoint`). Only taking the lease back sends it.
-- **Writing under someone else's lease** gives other writers, agents and the CLI included, a `leasedBy` warning naming the holder. With
-  `Aronia:Leases:Blocking` it is `refused`/`draftLeased` instead, dry runs included.
+- The tree, the lists and the editor show who has an entry open in an editing form, and which agents wrote to it in the last minute. People who
+  only read are not shown.
+- An agent is shown as the person's name, "through an agent", the client's name and the changeset, never its conversation.
+- A form reports every 15 seconds, and presence lapses after 45, so someone whose browser closed is gone within a minute.
+- Presence in a changeset or a site the reader cannot see is left out.
 
-Leases are advisory.
+### Edit leases
 
+An **edit lease** ([03](03-content-model.md#the-shared-draft-the-everyday-flow)) is on one field or a whole part, in one layer. Leases are advisory.
+
+- **A lease on the whole part** keeps everyone else out of all its fields. API clients and agents take it, and the admin does to reorder a
+  component list, restore a version or discard a draft. It can't be had while others have claims, except by taking them over.
+- **Writing under someone else's lease** gives a `leasedBy` warning naming the holder. With `Aronia:Leases:Blocking` it is
+  `refused`/`draftLeased` instead, dry runs included.
 - **The holder** is the actor and, for an agent, its client. A person's tabs, sessions and CLI share one lease, and an agent acting for them is a
   holder of its own, so the person's open form warns it.
 - **Live** means unexpired and in a layer that can still be written: the shared draft, or a changeset that is open, in review or approved.
-- **Writes that meet leases** are draft saves, discards and forks into a changeset. A write to a variant meets the leases on that
-  variant. A write to the invariant part meets every lease on the entry in the layer. Plans and content migrations count.
+- **Writes that meet leases** are draft saves, discards and forks into a changeset, plans and content migrations too. A write to the
+  invariant part meets every whole-part lease and the claims on its changed fields.
 - **Not counted:** publishing, unpublishing, deleting, restoring and moving, checkpoints, schema actions, an entry made in the same
   operation, Aronia itself, and environment sync.
 - **An agent's lease** defaults to the layer its writes go to ([06](06-api.md#concurrency-and-idempotency)). `drafts.releaseLease` never makes that changeset.
-- Taking, renewing and releasing write no events.
+- Only a takeover writes an event (`draft.leaseTakenOver`).
+
+### Field claims
+
+- **One claim per top-level field**, since drafts merge by it. A formatted text or a component list is claimed whole. A field all
+  languages share has one claim across them.
+- **A claim starts at the first change in the field.** It ends when the person leaves the field and what they wrote is saved, or the form closes. It
+  is renewed every 30 seconds and lapses after 2 minutes.
+- **A field someone else has claimed is read-only**, with their name and **Take over**. The other fields can be edited.
+- **Whoever takes over waits for the last words** there, eight seconds at most: until the other form marks its last write, or none can
+  come. It learns of it from its next renewal, write or read.
+- **No word is lost to a takeover.** The field the person is writing in takes text until they leave it. It is held there as not saved,
+  with **Copy**, and put in the history (`drafts.checkpoint`). Only taking the claim back sends it.
+
+### Live updates
+
+- Open screens read again when something they show has changed. A browser has one stream, which its tabs share.
+- Without it screens read again every 30 seconds, and nothing else is different.
+- `Aronia:Live:Enabled` turns presence and the stream off. Field claims stay.
 
 ## Preview
 
@@ -694,18 +711,18 @@ left. What an address does, what may be made and what may be published are the c
 
 The library is **Media** (Filer) wherever a person reads its name, at `/admin/assets`.
 
-- **The library** is a grid or a list of asset entries on the stage, newest edit first. Its search and filters are in the panel and the address, as in every [list](#lists). Unpublished files have thumbnails too (`uploads.file`).
-- **Upload** by choosing files or dropping them in, several at once (`uploads.create`, then an asset entry for each file where the tab's edits go). The type is the first whose
-  `assetKind` matches the file. A refusal shows on its file with the core's reason; the rest go on. An upload can be
-  cancelled, and then no asset is made. Leaving meanwhile asks first.
-- **An asset type with `[AllowedIn]` needs a site**, by the rule for [new entries](#the-admin-follows-the-chosen-site). The library asks once for all the files that could go to the same sites.
-  In a field, the waiting file is dropped if the field's value changes meanwhile, so an answer never replaces what the person didn't see.
-- **An asset opens** with its file large on the stage, an image with its **focal point picker**, by pointer or keys. Its fields are in the drawer, open beside the file; on a phone the file comes first.
-- **Where used** lists the entries that use it (`entries.whereUsed`), in the form's layer.
-- **The picker** in a field is the library over the editor, which stays as it was. A press chooses an asset, and **Use picture** in its bar, a double press or Enter puts it in the field. A single file uploaded there is
-  used at once, unless another is chosen. Nothing is written after Cancel, Escape or Back, which close it. The picture's `alt` is written beside it there, with how many places it goes to,
-  and is part of the form's saving. A use's own text field comes first.
-- **A chosen asset or entry that was deleted** is said to be, in its field, with choosing another as the way on. The core answers one the person can't read alike, so the field says "deleted" only when the entry's events do.
+- **The library** is a grid or list of asset entries on the stage, newest edit first. Its search and filters are in the address, as every [list](#lists). Unpublished files have thumbnails (`uploads.file`).
+- **Upload** files or drop them in, several at once (`uploads.create`, then an asset entry for each file where the tab's edits go). The type is the first whose
+  `assetKind` matches. A refusal shows on its file with its reason; the rest go on. A cancelled upload makes no
+  asset. Leaving meanwhile asks first.
+- **An asset type with `[AllowedIn]` needs a site**, by the rule for [new entries](#the-admin-follows-the-chosen-site). The library asks once for all files that could go to the same sites.
+  A waiting file in a field is dropped if the field changes, so an answer never replaces what wasn't seen.
+- **An asset opens** with its file large: an image with its **focal point picker**; video or audio with the browser's player, nothing starting by itself, and **Download** if it can't. Its fields are beside it; on a phone the file comes first.
+- **Where used** lists the entries using it (`entries.whereUsed`), in the form's layer.
+- **The picker** in a field is the library over the editor, which stays as it was. A press chooses an asset; **Use picture** in its bar, a double press or Enter puts it in the field. A file uploaded there is
+  used at once, unless another is chosen. Nothing is written after Cancel, Escape or Back. The picture's `alt` and decorative mark are written beside it, with how many places it goes to,
+  and save with the form. A decorative one needs no description, is skipped by the reminder and renders `alt=""`. A use's own text field comes first.
+- **A chosen asset or entry that was deleted** is said to be, in its field, with another to choose instead. One the person can't read looks the same, so the field says "deleted" only when the entry's events do.
 - **An asset without a title goes by its file's name** everywhere.
 
 ## Changesets
@@ -743,7 +760,7 @@ a schema plan, a [document](#documents) under System with *Approve* in the bar.
   to the shared draft, and throwing them away is a choice of its own. The dialog says what isn't kept as it is, and names the entries that must go first.
 - **A matched list's languages with shared drafts enter a request together.** In a conflict the request's value wins, and the other is in History. Taking out an incomplete language moves its texts to the shared draft.
 - **Abandon** shows its dry run first.
-- **The page reads the changeset again** every 30 seconds and when the tab comes back into view; when its content hash changes, the changes and problems are read again too.
+- **The page reads the changeset again** as every open screen does ([Live updates](#live-updates)), and when the tab comes back into view. When its content hash changes, the changes and the problems are read again too.
 
 **Taking one entry out of a scheduled changeset.** A scheduled changeset takes no writes, so this is three steps: `changesets.unschedule`, `changesets.removeEntry` and `changesets.schedule` with the same time.
 
@@ -769,12 +786,12 @@ publishing uses the same page. The address keeps the entry, the page and the vie
 
 **After an earlier review** the panel says who gave it and what changed since (`since` in [`changesets.diff`](06-api.md#the-operation-catalog)), and marks those changes.
 
-- **Only what changed, or everything.** Whoever gave that review starts with only what changed. Anyone else starts with everything, since they haven't read it.
-  On a phone that note and its choice come first, in view without scrolling, so nothing is left out in silence.
+- **Only what changed, or everything.** Whoever gave that review starts with only what changed; anyone else with everything, since they haven't read it.
+  On a phone that note and its choice come first, without scrolling, so nothing is left out in silence.
 - **What the earlier reviewer isn't known to have read** counts as new, never as unchanged.
 
-**The bar** counts every change of the changeset and steps through them (`k` and `j`), pages before files. A review opens with the writer's message in view. The bar has one control for the view: **Page**, **Side by side**, **Text and page** or **Text**.
-`F` flips between before and after where one page shows. The keys do nothing while the person types or a dialog is open.
+**The bar** counts and steps through every change (`k` and `j`), pages before files. A review opens with the message in view. The view control has **Page**, **Side by side**, **Text and page** and **Text**.
+`F` flips before and after where one page shows. Keys do nothing while typing or a dialog is open.
 
 - **The first view** follows the entry. One that only changed text opens on its text, beside its page where there is room, one that isn't on the site opens on its new page alone, and anything else opens side by side. A
   view the person chose stays.
@@ -784,15 +801,16 @@ publishing uses the same page. The address keeps the entry, the page and the vie
 **On the page**
 
 - **Before and after.** For an open changeset, before is what is published now, and after is the changeset's preview stack. For a published one both are a [version overlay](03-content-model.md#preview) on today's site: the
-  entries at the versions the changeset replaced and at those it published. An abandoned changeset, and a publish without a changeset, have no pages to compare.
-  A version overlay made before a schema plan was applied is made again once, unasked. Only if that one is outdated too does the side say so.
-- **A side where the page doesn't exist** says so. A new entry's page is new as a whole: its text and blocks aren't marked one by one, and only the field the bar is at is outlined. A page the changeset moves opens at each side's own address. An entry published again since says so, and still shows the changeset's version. One whose
-  replaced version the database doesn't have shows as published.
-- **The changed fields are outlined** wherever the entry shows on the page, solid after and dashed before, the current change stronger. In rich text each changed block or table row is outlined by itself. A block that isn't found
+  entries at the versions the changeset replaced and at those it published. Abandoned changesets and publishes without one have no pages to compare.
+  A version overlay made before a schema plan was applied is made again once, unasked; only if that one is outdated too does the side say so.
+- **The page follows the current change's locale**, else the first changed part's, else the site's default; an unpublished locale is a new page, never another language's page.
+- **A side where the page doesn't exist** says so. A new entry's page is new as a whole: its text and blocks aren't marked one by one, and only the field the bar is at is outlined. A page the changeset moves opens at each side's own address. An entry published again since says so, and shows the changeset's version; one whose
+  replaced version the database lacks shows as published.
+- **The changed fields are outlined** wherever the entry shows, solid after and dashed before, the current change stronger. Rich text outlines each changed block or table row by itself; a block not found
   falls back to its field.
-- **Two pages scroll together** by the content they share.
-- **What the marks don't show:** visibility is today's on both sides, members-only content shows as in any preview, and a reference that shows only as a title isn't outlined.
-- **Each page is compared on its own site**, at that site's preview address. A site without one says which setting is missing.
+- **Two pages scroll together** by shared content.
+- **What the marks don't show:** today's visibility on both sides, members-only content as in any preview, and a reference shown only as a title.
+- **Each page is compared on its own site** at its preview address. A site without one names the missing setting.
 - **An overlay without the `compare` feature** can't keep two frames of a tab apart ([07](07-frontend.md#comparing-two-frames-m24)), so its site is shown one side at a time.
 
 **The text of the changes**
@@ -889,7 +907,7 @@ page is limited through the API or the CLI.
 The person's own things, reached from their picture at the panel's foot: `/admin/settings` (General: the language, who is signed in and how, sign-out),
 `/admin/settings/passkeys` (Add a passkey is in the bar) and `/admin/settings/connections`. The language ([Languages](#languages)) is a radio group:
 "Browser default" (saved as null) and each shipped language by its own name. Choosing one saves it with
-`users.setPreferences` and switches the page at once (the answer replaces the cached `access.mine`). For an actor
+`users.setPreferences` and switches the page at once. For an actor
 without a stored user (`preferences: null`) the group is disabled with a sentence saying why.
 
 *Removing a passkey* ends the browser sessions that were started, or last stepped up, with it, and its question says so ([09](09-security.md#identity)): that
@@ -903,32 +921,29 @@ again* (`signInAgain`; the refusal of `access.mine` itself when the person has n
 Shown when the actor holds any of `webhooks.manage`, `jobs.run`, `handlers.manage` or `audit.read`, with a tab for each it holds, and Sites. `/admin/system` goes to the
 first of them. A page opened by hand without its permission says so. The forms show what the core's dry run answers. *New webhook…*, *Send test* and a job's *Run now* are in the bar.
 
-- **Webhooks** (`/admin/system/webhooks`, `/admin/system/webhooks/{id}`): the list, then a webhook's page (facts, filters,
-  documents and as whom they are read, warnings, Edit…, Send test, Delete…, Enable again, and the
-  newest 50 deliveries with Redeliver). The form (create and edit) runs
+- **Webhooks** (`/admin/system/webhooks`, `/admin/system/webhooks/{id}`): the list, then a webhook's page with its newest
+  50 deliveries. The form runs
   `webhooks.create` or `webhooks.update` as a dry run after each change and shows refusals under the
   field their pointer names, else as a notice. The
-  event picker groups `events.types` by first word (entries with `draft.*`, changesets, schema, people and access, the
-  rest under Other), offers each prefix's `*` pattern beside the types, and keeps patterns it doesn't list (from the
-  API) as checked boxes. So does a type of a module no longer installed. Documents, `where` and `select` show only while every chosen pattern matches entry events alone. Editing sends the lists as they are, header values only
-  when written again (their names are listed), and `include: none` when documents are turned off. The secret shows
-  once, after creating, with Copy; closing it opens the webhook's page.
+  event picker groups `events.types` by first word, offers each prefix's `*` pattern beside the types, and keeps patterns it doesn't list (from the
+  API) as checked boxes. Documents, `where` and `select` show only while every chosen pattern matches entry events alone. Editing sends the lists as they are, header values only
+  when written again (their names are listed). The secret shows
+  once, after creating, with Copy.
   When the address moves to another server the core
   asks for the headers again ([10](10-platform.md#webhooks)), said by the field, where "Send no headers" drops them. Webhooks from
   configuration are read only. A disabled one says why; one whose creator can't read its documents warns ([10](10-platform.md#documents-in-deliveries-m18-b)).
-- **Jobs** (`/admin/system/jobs`, `/admin/system/jobs/{name}`): the list (schedule or "When run", next run, the last
-  run's state), and a job's page with its runs (state, trigger and who, input, result or error). "Run now" opens a dialog: a job with an input schema gets a JSON editor checked by `jobs.run`'s dry run as the person types, with the schema below
+- **Jobs** (`/admin/system/jobs`, `/admin/system/jobs/{name}`): the list, and a job's page with its runs. "Run now" opens a dialog: a job with an input schema gets a JSON editor checked by `jobs.run`'s dry run as the person types, with the schema below
   it; a destructive job says it removes what can't be brought back, and sends `allowDestructive: true`. Restored mode and no scheduler are notices (`jobs.list`'s `restored` and `schedulerOn`).
 - **Step-up for a destructive run is the core's rule, not the admin's** ([09](09-security.md#approvals)). A token without a session
   (CLI, service, agent) isn't asked: `allowDestructive` stays its confirmation. The admin keeps what to run (job and input) in the tab's
   `sessionStorage` under a nonce, goes to the step-up page with `?resume=<nonce>`, and runs
   it once, if the nonce is this tab's, the same person's and under 15 minutes old. Signing out forgets it.
-- **Event handlers** (`/admin/system/handlers`): a card per handler (declared or not) with its state (up to date,
+- **Event handlers** (`/admin/system/handlers`): a card per handler with its state (up to date,
   catching up, waiting on a failing event or for another operation, no longer declared), events, kinds, lag and oldest pending event, what it does on
   failure, the event it waits on with its error and next attempt (a wait for another operation, the failure's `reason`, is
-  worded as one, with a number of failures only where there were any; so are a parked event's line and Skip's dialog), and its parked events (`handlers.failures` with
+  worded as one), and its parked events (`handlers.failures` with
   `state: parked`) each with Replay, and Replay all. Skip… runs `handlers.skip` as a dry run first, shows the event it
-  moves past from the dry run's answer, and skips with that confirm token; Forget… (only for a handler no longer
+  moves past, and skips with its confirm token; Forget… (only for a handler no longer
   declared) runs `handlers.forget`.
 - **Events** (`/admin/system/events`, `audit.read`): the event log (`events.list`), newest first. Its filters (type from `events.types`, actor, client,
   entry, changeset, a day to start from) are in the panel and the address, which has that day's start as `since`. An event is a row: what, who, when, links to its entry and changeset. A press opens its
@@ -1095,9 +1110,6 @@ WCAG 2.2 AA, in English and Norwegian, light and dark.
 - **Admin extensions**, starting with plugin field editors. A model names an editor with `[Editor("key")]`; a module or
   the host registers its script, which the host serves under the admin's CSP (`/admin/static/ext/{name}/`, `'self'`)
   and loads into the editor registry.
-  It needs a public, versioned API (`@aronia-cms/admin-extensions`: the registration, the session's typed client,
-  i18n, the tokens and a few components) and one React shared through an import map, whose hash the host adds to the
-  CSP; that is an ADR of its own when it is built.
-- More UI languages, cropping per preset, asset folders, and real-time co-editing on top of
-  patches (a CRDT per rich-text field while a session is open; TipTap's Yjs binding is the likely path; open question 1
+  It needs a public, versioned API and one React shared with the admin, decided in an ADR of its own.
+- More UI languages, cropping per preset, asset folders, and co-editing inside one formatted text (open question 1
   in [12](12-roadmap.md#open-questions)).

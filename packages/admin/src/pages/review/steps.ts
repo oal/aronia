@@ -43,19 +43,32 @@ export interface Steps {
   onDiffScroll: (event: UIEvent<HTMLElement>) => void;
 }
 
+/** What the scroll effect follows: the entry, the change key and the person's own move. */
+export interface StepFollow {
+  entry: string;
+  key: string | null;
+  went: boolean;
+  fromScroll: { current: boolean };
+  /** The timer during which scroll events caused by the effect are ignored. */
+  ignoring: { current: ReturnType<typeof setTimeout> | null };
+}
+
+export interface StepState extends Steps {
+  follow: StepFollow;
+}
+
 /**
- * `asked`: the entry the address names. `start`: the change to begin at (back from the editor). `onEntry` selects a neighbouring entry. `container` is what the
- * changes' text scrolls in; `shown` changes when the text shows anew.
+ * Where the person is among an entry's changes: the state alone, without the scrolling that shows it, so it can be read
+ * before what depends on it (the review's page locale) is worked out. `asked`: the entry the address names. `start`: the
+ * change to begin at (back from the editor). `onEntry` selects a neighbouring entry.
  */
-export function useSteps({
+export function useStepState({
   entry,
   asked,
   changes,
   start,
   neighbour,
   onEntry,
-  container,
-  shown,
 }: {
   entry: string;
   asked: string | null;
@@ -63,9 +76,7 @@ export function useSteps({
   start: string | null;
   neighbour: (delta: 1 | -1) => string | null;
   onEntry: (entry: string, edge: Edge) => void;
-  container: () => HTMLElement | null;
-  shown: string;
-}): Steps {
+}): StepState {
   const [state, setState] = useState<{ entry: string; key: string | null; edge: Edge; picked?: boolean }>({ entry, key: start, edge: null });
   const at: typeof state = state.entry === entry ? state : { entry, key: null, edge: null };
   const index = changes.length === 0 ? -1 : at.edge === "last" ? changes.length - 1 : at.edge === "first" ? 0 : Math.max(0, changes.findIndex((c) => c.key === at.key));
@@ -80,8 +91,6 @@ export function useSteps({
   // A programmatic scroll that lands on its target is not the person's.
   const fromScroll = useRef(false);
   const ignoring = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latest = useRef(container);
-  latest.current = container;
   useEffect(() => () => void (ignoring.current !== null && clearTimeout(ignoring.current)), []);
 
   const go = useCallback(
@@ -102,6 +111,33 @@ export function useSteps({
     if (beside !== null) onEntry(beside, delta > 0 ? "first" : "last");
   };
 
+  const onDiffScroll = (event: UIEvent<HTMLElement>) => {
+    const box = event.currentTarget;
+    const items = [...box.querySelectorAll<HTMLElement>("[data-change-key]")];
+    if (items.length === 0 || ignoring.current !== null) return;
+    const line = box.getBoundingClientRect().top + 32;
+    let next = items[0]!.dataset["changeKey"] ?? null;
+    for (const el of items) {
+      const rect = el.getBoundingClientRect();
+      if (rect.height > 0 && rect.top <= line) next = el.dataset["changeKey"] ?? null;
+    }
+    if (next === null || next === key) return;
+    fromScroll.current = true;
+    setState({ entry, key: next, edge: null });
+  };
+
+  return { index, current, go, enter, move, onDiffScroll, follow: { entry, key, went, fromScroll, ignoring } };
+}
+
+/**
+ * Keeps the text of the changes scrolled to the current change. `container` is what they scroll in; `shown` changes when
+ * the text shows anew.
+ */
+export function useStepScroll(follow: StepFollow, container: () => HTMLElement | null, shown: string): void {
+  const latest = useRef(container);
+  latest.current = container;
+
+  const { entry, key, went, fromScroll, ignoring } = follow;
   useEffect(() => {
     const scrolled = fromScroll.current;
     fromScroll.current = false;
@@ -131,22 +167,33 @@ export function useSteps({
     if (ignoring.current !== null) clearTimeout(ignoring.current);
     ignoring.current = setTimeout(() => (ignoring.current = null), 120);
     box.scrollTop = next;
-  }, [entry, key, shown, went]);
+  }, [entry, key, shown, went, fromScroll]);
+}
 
-  const onDiffScroll = (event: UIEvent<HTMLElement>) => {
-    const box = event.currentTarget;
-    const items = [...box.querySelectorAll<HTMLElement>("[data-change-key]")];
-    if (items.length === 0 || ignoring.current !== null) return;
-    const line = box.getBoundingClientRect().top + 32;
-    let next = items[0]!.dataset["changeKey"] ?? null;
-    for (const el of items) {
-      const rect = el.getBoundingClientRect();
-      if (rect.height > 0 && rect.top <= line) next = el.dataset["changeKey"] ?? null;
-    }
-    if (next === null || next === key) return;
-    fromScroll.current = true;
-    setState({ entry, key: next, edge: null });
-  };
-
-  return { index, current, go, enter, move, onDiffScroll };
+/**
+ * The full steps hook: `asked`: the entry the address names. `start`: the change to begin at (back from the editor). `onEntry`
+ * selects a neighbouring entry. `container` is what the changes' text scrolls in; `shown` changes when the text shows anew.
+ */
+export function useSteps({
+  entry,
+  asked,
+  changes,
+  start,
+  neighbour,
+  onEntry,
+  container,
+  shown,
+}: {
+  entry: string;
+  asked: string | null;
+  changes: readonly EntryChange[];
+  start: string | null;
+  neighbour: (delta: 1 | -1) => string | null;
+  onEntry: (entry: string, edge: Edge) => void;
+  container: () => HTMLElement | null;
+  shown: string;
+}): Steps {
+  const state = useStepState({ entry, asked, changes, start, neighbour, onEntry });
+  useStepScroll(state.follow, container, shown);
+  return { index: state.index, current: state.current, go: state.go, enter: state.enter, move: state.move, onDiffScroll: state.onDiffScroll };
 }

@@ -189,8 +189,11 @@ internal static class PublishUntilRules
                 }
             }
         }
-        // Rule 8 guards publishing and setting an end time; a takedown alone removes content and can't make an end time impossible.
-        if (outcome.Plan.Publish.Count > 0 || outcome.Plan.PublishUntilChanges.Count > 0 || outcome.Plan.Move is not null)
+        // Rule 8 guards publishing and setting an end time, and an unpublish that leaves the entry live in another
+        // language: the language that stays can be reached through fallback by a referrer that outlives its end. A due
+        // takedown has its own selection, which keeps what live content still needs language by language.
+        if (outcome.Plan.Publish.Count > 0 || outcome.Plan.PublishUntilChanges.Count > 0 || outcome.Plan.Move is not null
+            || (outcome.Plan.Unpublish.Count > 0 && outcome.Plan.Takedown.Count == 0 && state.LiveKeys(after).Count > 0))
         {
             await CheckLaterPublishAsync(ctx, state, outcome, required, ct).ConfigureAwait(false);
         }

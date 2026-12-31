@@ -76,6 +76,9 @@ describe("several lists as one", () => {
   });
 });
 
+/** A host without the live stream, where the screens read again by themselves every 30 seconds. */
+const NO_STREAM = { status: 409, body: { code: "refused", reason: "liveOff", path: null, message: "The stream is off.", fix: "", related: [], problems: [] } };
+
 describe("Today", () => {
   it("lists what waits, what is with an editor, what the person was writing and what goes on, each changeset once", async () => {
     const fake = fakeHost(libraryHost({ withEditor: true, previews: true }));
@@ -87,21 +90,21 @@ describe("Today", () => {
     fireEvent.click(tab);
     const waiting = await section("Waiting for you");
     expect(titles(waiting)).toEqual(["Autumn newsletter"]);
-    expect(waiting.textContent).toContain("Nora Berg asked for approval");
+    expect(waiting.textContent).toContain("Nora Berg requested approval");
     expect(within(waiting).getByText("3 entries")).toBeTruthy();
     const editor = await section("With an editor");
     expect(titles(editor)).toEqual(["Reading hour for families"]);
     expect(editor.textContent).toContain("Waiting for Kari Nilsen or Nora Berg");
     const back = await section("Sent back to you");
     expect(titles(back)).toEqual(["The children's corner"]);
-    expect(back.textContent).toContain("Nora Berg sent it back");
+    expect(back.textContent).toContain("Sent back by Nora Berg");
     expect(back.textContent).toContain("Say which days the corner is staffed, then it is ready.");
-    const writing = await section("Carry on writing");
+    const writing = await section("Continue writing");
     await waitFor(() => expect(titles(writing).sort()).toEqual(["April programme", "Board members", "Volunteer with us"]));
-    expect(writing.textContent).toContain("Not on the site");
+    expect(writing.textContent).toContain("Not published");
     expect(titles(await section("In progress"))).toEqual(["Claude's changes for Kari Nilsen"]);
     expect((await section("Scheduled")).textContent).toContain("Publishes ");
-    expect(within(await section("Published lately")).getByTestId("today-compare").getAttribute("href")).toMatch(/\/compare$/);
+    expect(within(await section("Recently published")).getByTestId("today-compare").getAttribute("href")).toMatch(/\/compare$/);
     expect(screen.getByRole("link", { name: "All requests" }).getAttribute("href")).toBe("/admin/changesets");
     expect(await axeViolations()).toEqual([]);
     // Each list once.
@@ -113,15 +116,15 @@ describe("Today", () => {
       { publishUntilFailed: "true", sort: "-updatedAt", limit: "10" },
     ]);
     // Nothing should have been taken off the site.
-    expect(screen.queryByRole("region", { name: /^Still on the site/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: /^Failed unpublishes/ })).toBeNull();
   });
 
   it("lists what couldn't be taken off the site, with why, and opens it", async () => {
     renderAt("/admin/changesets", fakeHost(libraryHost({ stillLive: true })));
     fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
-    const still = await section("Still on the site");
+    const still = await section("Failed unpublishes");
     expect(titles(still)).toEqual(["Winter exhibition"]);
-    expect(still.textContent).toMatch(/Was to be taken off .*pages under it are live.*it is tried again/);
+    expect(still.textContent).toMatch(/Scheduled for .*has live child pages.*retrying automatically/);
     expect(within(still).getByTestId("today-takedown").getAttribute("href")).toBe(`/admin/entries/${ids.oldExhibition}?locale=en`);
     expect(await axeViolations()).toEqual([]);
   });
@@ -135,9 +138,9 @@ describe("Today", () => {
     });
     renderAt("/admin/changesets", fake);
     fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
-    await section("Carry on writing");
+    await section("Continue writing");
     expect(of(fake.calls, "/entries").some((q) => q["publishUntilFailed"])).toBe(false);
-    expect(screen.queryByRole("region", { name: /^Still on the site/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: /^Failed unpublishes/ })).toBeNull();
   });
 
   it("lets go of what was with an editor once the editor published it, without a reload, and reads what is live again", async () => {
@@ -146,6 +149,7 @@ describe("Today", () => {
       const base = libraryHost({ withEditor: true });
       let published = false;
       const fake = fakeHost(async (call) => {
+        if (url(call).pathname === `${BASE}/live`) return NO_STREAM;
         const answer = (await base(call)) as { status: number; body: { items?: { id: string }[] } } | undefined;
         if (!published || url(call).pathname !== `${BASE}/changesets` || !answer?.body.items) return answer as never;
         return { ...answer, body: { ...answer.body, items: answer.body.items.filter((c) => c.id !== changesets.readingHour) } } as never;
@@ -175,6 +179,7 @@ describe("Today", () => {
       const fake = fakeHost((call) => {
         const { pathname, searchParams: q } = url(call);
         const now = published ? "published" : "in_review";
+        if (pathname === `${BASE}/live`) return NO_STREAM;
         if (pathname === `${BASE}/changesets/own`) return { status: 200, body: { ...mine, state: now, entries: [], conflicts: 0, review: { requested: { by: people.ola, at: ago(20), contentHash: "c0ffee", comment: null }, history: [], approvals: [], approved: false } } as unknown as Json };
         if (pathname !== `${BASE}/changesets`) return base(call);
         const asks = q.has("awaitingMyReview") || q.get("owner") === "me" || q.get("author") === "me";
@@ -198,7 +203,7 @@ describe("Today", () => {
     await screen.findByTestId("panel-tree");
     expect(of(fake.calls, "/changesets").some((q) => q["awaitingMyReview"] === "true")).toBe(false);
     fireEvent.click(screen.getByRole("tab", { name: "Today" }));
-    await section("Carry on writing");
+    await section("Continue writing");
     expect(screen.queryByRole("region", { name: /Waiting/ })).toBeNull();
     fireEvent.click(screen.getByTestId("panel-close"));
     const before = fake.calls.length;
@@ -210,8 +215,8 @@ describe("Today", () => {
   it("says how to begin on a first day, with New page", async () => {
     renderAt("/admin/changesets", fakeHost(libraryHost({ empty: true })));
     fireEvent.click(await screen.findByRole("tab", { name: "Today" }));
-    expect((await screen.findByTestId("today-nothing")).textContent).toContain("Nothing is waiting for you.");
-    expect(screen.queryAllByRole("region", { name: /Waiting|Carry|progress|Scheduled|Published/ })).toEqual([]);
+    expect((await screen.findByTestId("today-nothing")).textContent).toContain("Nothing waiting for you.");
+    expect(screen.queryAllByRole("region", { name: /Waiting|Continue|progress|Scheduled|published/ })).toEqual([]);
     fireEvent.click(screen.getByTestId("today-new-page"));
     expect(await screen.findByTestId("new-entry-dialog")).toBeTruthy();
   });
@@ -229,11 +234,11 @@ describe("Today", () => {
     const fake = fakeHost(handler);
     renderAt("/admin/changesets", fake);
     fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
-    const writing = await section("Carry on writing");
+    const writing = await section("Continue writing");
     // 2 has nothing of its own in the shared draft, 3 is another site's. Too few for five, so the next page was read.
     await waitFor(() => expect(titles(writing)).toEqual(["Untitled", "Article 4", "Article 5", "Article 6", "Article 7"]));
     expect(within(writing).getByText("Shared")).toBeTruthy();
-    fireEvent.click(within(writing).getByRole("button", { name: "Show more: Carry on writing" }));
+    fireEvent.click(within(writing).getByRole("button", { name: "Show more: Continue writing" }));
     await waitFor(() => expect(titles(writing)).toContain("Article 12"));
     expect(within(writing).queryByRole("button")).toBeNull();
     expect(of(fake.calls, "/changesets").filter((q) => q["finished"] === "false").every((q) => q["site"] === "main")).toBe(true);
@@ -247,7 +252,7 @@ describe("Today", () => {
     const rows: { [status: string]: Json[] } = { draft: [entry("Uploaded", "unpublished", { asset }), entry("Open elsewhere", "unpublished", { asset, leases: [lease] }), entry("Half described", "unpublished", { asset: { ...asset, described: true } }), entry("A page", "unpublished")], changed: [entry("Live, with edits", "changed", { asset })] };
     renderAt("/admin/changesets", fakeHost((call) => (url(call).pathname === `${BASE}/entries` && url(call).searchParams.get("editedBy") === "me" ? { status: 200, body: { items: rows[url(call).searchParams.get("status")!]!, next: null } } : base(call))));
     fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
-    const writing = await section("Carry on writing");
+    const writing = await section("Continue writing");
     await waitFor(() => expect(titles(writing)).toEqual(expect.arrayContaining(["Half described", "A page", "Live, with edits"])));
     expect(titles(writing)).not.toContain("Uploaded");
     expect(titles(writing)).not.toContain("Open elsewhere");
@@ -289,7 +294,7 @@ describe("Today", () => {
     fireEvent.change(await screen.findByRole("textbox", { name: /^Title/ }), { target: { value: "Garden talk in May" } });
     fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
     const row = await screen.findByRole("link", { name: /Volunteer with us/ });
-    expect(row.textContent).toContain("Leaves the request");
+    expect(row.textContent).toContain("Removed from request");
     fireEvent.click(row);
     await waitFor(() => expect(router.state.location.pathname).toContain(ids.volunteer));
     await act(() => new Promise((r) => setTimeout(r, 300)));
@@ -297,7 +302,7 @@ describe("Today", () => {
     expect(router.state.location.search).not.toHaveProperty("changeset");
     expect(patched).toHaveLength(1);
     expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
-    expect(screen.getByRole("link", { name: /Volunteer with us/ }).textContent).not.toContain("Leaves the request");
+    expect(screen.getByRole("link", { name: /Volunteer with us/ }).textContent).not.toContain("Removed from request");
   }, 20_000);
 
   const waitingHost = (count: number, answer: (id: string) => Promise<void> = () => Promise.resolve()): Handler => {
@@ -336,7 +341,7 @@ describe("Today", () => {
     expect(waiting.textContent).not.toContain(ADMIN_CLIENT);
     const others = await section("With an editor");
     expect(titles(others)).toEqual(["Review 1"]);
-    expect(others.textContent).toContain("You asked");
+    expect(others.textContent).toContain("You requested approval");
   });
 
   it("stays as it is while the next reviews are read, with the focus kept", async () => {
@@ -417,10 +422,10 @@ describe("Today", () => {
     );
     fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
     expect((await screen.findByRole("link", { name: /^Contact/ })).getAttribute("href")).toContain("locale=nb");
-    expect(screen.getByRole("link", { name: /^Contact/ }).textContent).toContain("Edits not published");
+    expect(screen.getByRole("link", { name: /^Contact/ }).textContent).toContain("Unpublished edits");
     expect(screen.getByRole("link", { name: /^Volunteer/ }).getAttribute("href")).toContain("locale=en");
     // Never published, or taken down: the list doesn't say which.
-    expect(screen.getByRole("link", { name: /^Board/ }).textContent).toContain("Not on the site");
+    expect(screen.getByRole("link", { name: /^Board/ }).textContent).toContain("Not published");
     expect(screen.getByRole("link", { name: /^Board/ }).textContent).not.toContain("yet");
   });
 
@@ -429,11 +434,11 @@ describe("Today", () => {
     const karis = { ...item("k1", { title: "Kari's plans", owner: { ...people.kari }, updatedAt: ago(3) }), sites: ["main"] } as unknown as Json;
     renderAt("/admin/changesets", fakeHost((call) => (url(call).pathname === `${BASE}/changesets` && url(call).searchParams.get("author") === "me" ? { status: 200, body: { items: [karis], next: null } } : base(call))));
     fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
-    await section("Carry on writing");
+    await section("Continue writing");
     const row = await screen.findByRole("link", { name: /Kari's plans/ });
     expect(row.textContent).toContain("Kari Nilsen's request");
     expect(row.textContent).not.toContain("Your request");
-    expect(within(await section("Carry on writing")).getByRole("link", { name: /April programme/ }).textContent).toContain("Your request");
+    expect(within(await section("Continue writing")).getByRole("link", { name: /April programme/ }).textContent).toContain("Your request");
   });
 
   it("says that the person's rights couldn't be read", async () => {
@@ -450,7 +455,7 @@ describe("Today", () => {
     renderAt("/admin/changesets", fakeHost((call) => (url(call).pathname === `${BASE}/changesets` && url(call).searchParams.get(who) === "me" ? problem(403, "forbidden", "", "Not for you.", "Ask someone.") : base(call))));
     fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
     const today = screen.getByTestId("today");
-    const writing = await within(today).findByRole("region", { name: "Carry on writing" }, { timeout: 8000 });
+    const writing = await within(today).findByRole("region", { name: "Continue writing" }, { timeout: 8000 });
     expect(within(writing).getByRole("alert").textContent).toContain("Not for you.");
     expect(within(today).getAllByRole("alert")).toHaveLength(1);
     expect(titles(writing)).toContain("Volunteer with us");
@@ -489,7 +494,7 @@ describe("/admin", () => {
     renderAt("/admin/", fakeHost((call) => (url(call).pathname.endsWith("/tree") ? { status: 200, body: { site: "main", changeset: null, items: [], next: null } } : base(call))));
     const welcome = await screen.findByTestId("welcome");
     expect(within(welcome).getByRole("heading", { level: 1, name: "Hello, Ola" })).toBeTruthy();
-    expect(welcome.textContent).toContain("Library is ready for its first page. Nobody sees it until you publish.");
+    expect(welcome.textContent).toContain("Library is ready for its first page. Nothing is visible to visitors until you publish.");
     expect(within(welcome).getByTestId("welcome-new-page")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
@@ -499,7 +504,7 @@ describe("/admin", () => {
     const access = accessOf({ operations: ["access.mine", "schema.get", "sites.list", "changesets.list"] });
     const fake = fakeHost((call) => (url(call).pathname === `${BASE}/access` ? { status: 200, body: access } : base(call)));
     renderAt("/admin/", fake);
-    expect((await screen.findByTestId("welcome")).textContent).toContain("Pick a page or something else to work on in the panel.");
+    expect((await screen.findByTestId("welcome")).textContent).toContain("Select a page or entry from the panel to start editing.");
     expect(fake.calls.some((c) => url(c).pathname.endsWith("/tree"))).toBe(false);
   });
 });

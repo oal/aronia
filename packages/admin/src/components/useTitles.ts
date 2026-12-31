@@ -15,12 +15,12 @@ const cannotRead = (error: unknown) => isAroniaError(error, "not_found") || isAr
  * One entry's title, type and address as the changeset has it (one it leaves alone, or outside one: as it is), or null when it
  * can't be read. A read that fails in any other way is an error: it says nothing about the entry.
  */
-export function entryTitleQuery(api: AuthoringClient, entry: string, changeset: string | null = null) {
+export function entryTitleQuery(api: AuthoringClient, entry: string, changeset: string | null = null, locale: string | null = null) {
   return {
-    queryKey: ["entry", entry, changeset],
+    queryKey: ["entry", entry, changeset, locale],
     queryFn: async () => {
       const get = (layer: string | null) =>
-        api.call("entries.get", { entry, ...(layer ? { changeset: layer } : {}) }).catch((error: unknown) => {
+        api.call("entries.get", { entry, ...(layer ? { changeset: layer } : {}), ...(locale ? { locale } : {}) }).catch((error: unknown) => {
           if (cannotRead(error)) return null;
           throw error;
         });

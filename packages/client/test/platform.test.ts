@@ -29,6 +29,7 @@ const hero: AssetStub<"image"> = {
   width: 1200,
   height: 800,
   alt: "A lake at dawn",
+  decorative: false,
   focalPoint: { x: 0.25, y: 0.5 },
   placeholder: null,
 };
@@ -121,6 +122,8 @@ describe("image URLs", () => {
     expect(shareImageOf(hero, { name: "default", width: 640, height: 360 })?.url).toBe(`${hero.url}&preset=default&fmt=jpeg`);
     expect(shareImageOf(hero, { name: "web", width: 640, height: 360, formats: ["webp"] })).toBeNull();
     expect(shareImageOf(hero, { name: "modern", width: 640, height: 360, formats: ["avif", "webp"] })).toBeNull();
+    // A decorative picture has no alt text, even when the asset has one.
+    expect(shareImageOf({ ...hero, decorative: true })).toEqual({ url: `${hero.url}&w=1200&fmt=jpeg`, width: 1200, height: 800 });
     // An SVG (or anything the host doesn't transform) gives none, as does an asset without a file.
     expect(shareImageOf({ ...hero, mediaType: "image/svg+xml" })).toBeNull();
     expect(shareImageOf({ ...hero, url: null })).toBeNull();

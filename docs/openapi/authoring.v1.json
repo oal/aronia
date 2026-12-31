@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:4ff0c2ae4c83a886396d79f4ebd200172a329816baf08fa03903adcce5ce5778"
+    "x-aronia-catalog-hash": "sha256:a1641f51d7919ebc91acf8544f1f19ddf0889e43022ad0e6f2b65e7a54d9cd72"
   },
   "servers": [
     {
@@ -3316,7 +3316,9 @@
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
         "x-aronia-no-agents": false,
-        "x-aronia-reasons": []
+        "x-aronia-reasons": [
+          "usage/badInput"
+        ]
       }
     },
     "/entries/search": {
@@ -4910,7 +4912,7 @@
     "/entries/{entry}/leases": {
       "post": {
         "operationId": "drafts.lease",
-        "summary": "Take or renew the edit lease on an entry's variant (and its invariant part) in a layer (the shared draft, or a changeset's drafts), as an open form does every 30 seconds; it lapses 2 minutes after the last renewal. The same person's other tabs and sessions share it. When someone else holds it, the answer names them (held: false) instead of failing; takeOver: true takes it from them, which is recorded (draft.leaseTakenOver) and which their next renewal is told (takenOver: true).",
+        "summary": "Take or renew the edit lease on an entry's variant (and its invariant part), or on one of its fields, in a layer (the shared draft, or a changeset's drafts), as an open form does every 30 seconds; it lapses 2 minutes after the last renewal. The same person's other tabs and sessions share it. Field names the top-level field claimed; without it the lease covers the whole part. When someone else holds a conflicting lease, the answer names them (held: false) instead of failing; takeOver: true takes it from them, which is recorded (draft.leaseTakenOver) and which their next renewal is told (takenOver: true).",
         "tags": [
           "drafts"
         ],
@@ -4974,6 +4976,14 @@
                   }
                 },
                 "example2": {
+                  "summary": "Claim one field of a changeset draft",
+                  "value": {
+                    "locale": "en",
+                    "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+                    "field": "title"
+                  }
+                },
+                "example3": {
                   "summary": "Take over a changeset draft's lease",
                   "value": {
                     "locale": "nb",
@@ -5022,14 +5032,16 @@
           "not_found/changeset",
           "conflict/changesetNotOpen",
           "usage/badInput",
-          "usage/badRef"
+          "usage/badRef",
+          "usage/unknownField",
+          "refused/missingPermission"
         ]
       }
     },
     "/entries/{entry}/leases/release": {
       "post": {
         "operationId": "drafts.releaseLease",
-        "summary": "Give up an edit lease the caller holds (a form closing). A lease someone else holds is left alone (released: false).",
+        "summary": "Give up an edit lease (or a field claim) the caller holds (a form closing or leaving a field). A lease someone else holds is left alone (released: false).",
         "tags": [
           "drafts"
         ],
@@ -5091,6 +5103,13 @@
                   "value": {
                     "locale": "en"
                   }
+                },
+                "example2": {
+                  "summary": "Release a field claim",
+                  "value": {
+                    "locale": "en",
+                    "field": "title"
+                  }
                 }
               }
             }
@@ -5132,7 +5151,8 @@
           "not_found/entry",
           "not_found/changeset",
           "usage/badInput",
-          "usage/badRef"
+          "usage/badRef",
+          "usage/unknownField"
         ]
       }
     },
@@ -5512,6 +5532,239 @@
           "not_found/entry",
           "refused/missingPermission",
           "refused/draftLeased"
+        ]
+      }
+    },
+    "/entries/{entry}/presence": {
+      "post": {
+        "operationId": "presence.report",
+        "summary": "Say that the caller has an entry open in an editing form, in a layer (the shared draft, or a changeset's drafts). The form reports every 15 seconds and the row lapses 45 seconds after the last report. An agent's presence comes from its writes, so agents cannot report or leave presence.",
+        "tags": [
+          "presence"
+        ],
+        "parameters": [
+          {
+            "name": "entry",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+              "examples": [
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+                "/docs/routes"
+              ],
+              "x-aronia-reason": "badRef"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresenceReportBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Report presence in a shared draft",
+                  "value": {
+                    "locale": "en"
+                  }
+                },
+                "example2": {
+                  "summary": "Report presence in a changeset's drafts",
+                  "value": {
+                    "locale": "nb",
+                    "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceReportResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "content:write",
+        "x-aronia-permissions": [
+          "content.write"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": true,
+        "x-aronia-reasons": [
+          "not_found/entry",
+          "not_found/changeset",
+          "conflict/changesetNotOpen",
+          "usage/badInput",
+          "usage/badRef",
+          "refused/missingPermission",
+          "refused/agentNotAllowed",
+          "refused/liveOff"
+        ]
+      }
+    },
+    "/entries/{entry}/presence/leave": {
+      "post": {
+        "operationId": "presence.leave",
+        "summary": "Say that the caller no longer has an entry open in an editing form. Someone else's presence is left alone (left: false).",
+        "tags": [
+          "presence"
+        ],
+        "parameters": [
+          {
+            "name": "entry",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+              "examples": [
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+                "/docs/routes"
+              ],
+              "x-aronia-reason": "badRef"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresenceLeaveBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Leave presence in a shared draft",
+                  "value": {
+                    "locale": "en"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceLeaveResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "content:write",
+        "x-aronia-permissions": [
+          "content.write"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": true,
+        "x-aronia-reasons": [
+          "not_found/entry",
+          "not_found/changeset",
+          "usage/badInput",
+          "usage/badRef",
+          "refused/agentNotAllowed",
+          "refused/liveOff"
         ]
       }
     },
@@ -8915,6 +9168,84 @@
         ]
       }
     },
+    "/live": {
+      "get": {
+        "operationId": "live.stream",
+        "summary": "The admin's live feed, as server-sent events when the request accepts text/event-stream (otherwise its JSON result): ready, then change (a hint with the event log position: id, type, entry, locale, changed field names, actor, changeset and time, never content), presence, claim, reset and expired. Each hint is filtered by what the caller may see; a revoked token ends the stream.",
+        "tags": [
+          "live"
+        ],
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "explode": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LiveStreamResult"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:read",
+        "x-aronia-permissions": [
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [
+          "refused/liveOff",
+          "usage/badInput"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "Watch the live feed",
+            "value": {}
+          },
+          {
+            "summary": "Resume after a cursor",
+            "value": {
+              "since": "0.120"
+            }
+          }
+        ]
+      }
+    },
     "/migrations/{migration}/run": {
       "post": {
         "operationId": "migrations.run",
@@ -9668,6 +9999,92 @@
         "x-aronia-max-input-bytes": 30000000,
         "x-aronia-reasons": [
           "usage/tooComplex"
+        ]
+      }
+    },
+    "/presence": {
+      "get": {
+        "operationId": "presence.list",
+        "summary": "Who has an entry open in an editing form, and which agents wrote to it in the last minute, across the sites and changesets the caller may see. Expired presence is left out.",
+        "tags": [
+          "presence"
+        ],
+        "parameters": [
+          {
+            "name": "entry",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "explode": false
+          },
+          {
+            "name": "changeset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "explode": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceListResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:read",
+        "x-aronia-permissions": [
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [
+          "refused/liveOff"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "Who is at an entry",
+            "value": {
+              "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"
+            }
+          },
+          {
+            "summary": "Who is in a changeset",
+            "value": {
+              "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+            }
+          }
         ]
       }
     },
@@ -13347,6 +13764,69 @@
               "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
               "w": 320,
               "fmt": "webp"
+            }
+          }
+        ]
+      }
+    },
+    "/uploads/{sha256}/link": {
+      "get": {
+        "operationId": "uploads.link",
+        "summary": "A signed, short-lived URL for an uploaded blob's file, by its SHA-256 (lowercase hex): works without a bearer token until the end of the hour after the one it was made in, for that blob only, and the content endpoint takes range requests, so a media element can play and seek it. Use it instead of uploads.file wherever a video or audio element loads the file.",
+        "tags": [
+          "uploads"
+        ],
+        "parameters": [
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadsLinkResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:read",
+        "x-aronia-permissions": [
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [
+          "not_found/blob",
+          "usage/notSupported"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "A signed link to play a file",
+            "value": {
+              "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
             }
           }
         ]
@@ -27073,6 +27553,12 @@
                               ],
                               "format": "uuid"
                             },
+                            "field": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
                             "actor": {
                               "type": "object",
                               "properties": {
@@ -27123,6 +27609,7 @@
                           "required": [
                             "locale",
                             "layer",
+                            "field",
                             "actor",
                             "name",
                             "since",
@@ -28067,6 +28554,12 @@
                               ],
                               "format": "uuid"
                             },
+                            "field": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
                             "actor": {
                               "type": "object",
                               "properties": {
@@ -28117,6 +28610,7 @@
                           "required": [
                             "locale",
                             "layer",
+                            "field",
                             "actor",
                             "name",
                             "since",
@@ -29853,6 +30347,12 @@
               "null"
             ]
           },
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "takeOver": {
             "type": [
               "boolean",
@@ -29885,6 +30385,12 @@
             ],
             "format": "uuid"
           },
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "held": {
             "type": "boolean"
           },
@@ -29903,6 +30409,12 @@
                   "null"
                 ],
                 "format": "uuid"
+              },
+              "field": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "actor": {
                 "type": "object",
@@ -29954,11 +30466,65 @@
             "required": [
               "locale",
               "layer",
+              "field",
               "actor",
               "name",
               "since",
               "expiresAt"
             ]
+          },
+          "others": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "layer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "field": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "actor": {
+                  "$ref": "#/components/schemas/DraftsLeaseResult/properties/lease/properties/actor"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "since": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "expiresAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "locale",
+                "layer",
+                "field",
+                "actor",
+                "name",
+                "since",
+                "expiresAt"
+              ]
+            }
           },
           "takenOver": {
             "type": "boolean"
@@ -29971,8 +30537,10 @@
           "entry",
           "locale",
           "changeset",
+          "field",
           "held",
           "lease",
+          "others",
           "takenOver",
           "renewAfter"
         ]
@@ -29994,6 +30562,12 @@
             "format": "uuid"
           },
           "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "field": {
             "type": [
               "string",
               "null"
@@ -30257,6 +30831,12 @@
               "string",
               "null"
             ]
+          },
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -30284,6 +30864,12 @@
             ],
             "format": "uuid"
           },
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "released": {
             "type": "boolean"
           }
@@ -30292,6 +30878,7 @@
           "entry",
           "locale",
           "changeset",
+          "field",
           "released"
         ]
       },
@@ -30312,6 +30899,12 @@
             "format": "uuid"
           },
           "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "field": {
             "type": [
               "string",
               "null"
@@ -30568,6 +31161,12 @@
                           ],
                           "format": "uuid"
                         },
+                        "field": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "actor": {
                           "type": "object",
                           "properties": {
@@ -30618,6 +31217,7 @@
                       "required": [
                         "locale",
                         "layer",
+                        "field",
                         "actor",
                         "name",
                         "since",
@@ -31577,6 +32177,12 @@
                           ],
                           "format": "uuid"
                         },
+                        "field": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "actor": {
                           "type": "object",
                           "properties": {
@@ -31627,6 +32233,7 @@
                       "required": [
                         "locale",
                         "layer",
+                        "field",
                         "actor",
                         "name",
                         "since",
@@ -32684,6 +33291,12 @@
                           ],
                           "format": "uuid"
                         },
+                        "field": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "actor": {
                           "type": "object",
                           "properties": {
@@ -32734,6 +33347,7 @@
                       "required": [
                         "locale",
                         "layer",
+                        "field",
                         "actor",
                         "name",
                         "since",
@@ -33626,6 +34240,12 @@
                           ],
                           "format": "uuid"
                         },
+                        "field": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "actor": {
                           "type": "object",
                           "properties": {
@@ -33676,6 +34296,7 @@
                       "required": [
                         "locale",
                         "layer",
+                        "field",
                         "actor",
                         "name",
                         "since",
@@ -34720,6 +35341,12 @@
                           ],
                           "format": "uuid"
                         },
+                        "field": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "actor": {
                           "type": "object",
                           "properties": {
@@ -34770,6 +35397,7 @@
                       "required": [
                         "locale",
                         "layer",
+                        "field",
                         "actor",
                         "name",
                         "since",
@@ -35879,6 +36507,12 @@
                         ],
                         "format": "uuid"
                       },
+                      "field": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "actor": {
                         "type": "object",
                         "properties": {
@@ -35929,6 +36563,7 @@
                     "required": [
                       "locale",
                       "layer",
+                      "field",
                       "actor",
                       "name",
                       "since",
@@ -36317,6 +36952,12 @@
                       ],
                       "format": "uuid"
                     },
+                    "field": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "actor": {
                       "type": "object",
                       "properties": {
@@ -36367,6 +37008,7 @@
                   "required": [
                     "locale",
                     "layer",
+                    "field",
                     "actor",
                     "name",
                     "since",
@@ -36660,6 +37302,12 @@
                                   ],
                                   "format": "uuid"
                                 },
+                                "field": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
                                 "actor": {
                                   "type": "object",
                                   "properties": {
@@ -36710,6 +37358,7 @@
                               "required": [
                                 "locale",
                                 "layer",
+                                "field",
                                 "actor",
                                 "name",
                                 "since",
@@ -37293,6 +37942,12 @@
                           ],
                           "format": "uuid"
                         },
+                        "field": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "actor": {
                           "type": "object",
                           "properties": {
@@ -37343,6 +37998,7 @@
                       "required": [
                         "locale",
                         "layer",
+                        "field",
                         "actor",
                         "name",
                         "since",
@@ -38338,6 +38994,12 @@
                           ],
                           "format": "uuid"
                         },
+                        "field": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "actor": {
                           "type": "object",
                           "properties": {
@@ -38388,6 +39050,7 @@
                       "required": [
                         "locale",
                         "layer",
+                        "field",
                         "actor",
                         "name",
                         "since",
@@ -39348,6 +40011,12 @@
                           ],
                           "format": "uuid"
                         },
+                        "field": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "actor": {
                           "type": "object",
                           "properties": {
@@ -39398,6 +40067,7 @@
                       "required": [
                         "locale",
                         "layer",
+                        "field",
                         "actor",
                         "name",
                         "since",
@@ -40320,6 +40990,12 @@
                           ],
                           "format": "uuid"
                         },
+                        "field": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "actor": {
                           "type": "object",
                           "properties": {
@@ -40370,6 +41046,7 @@
                       "required": [
                         "locale",
                         "layer",
+                        "field",
                         "actor",
                         "name",
                         "since",
@@ -41309,6 +41986,12 @@
                           ],
                           "format": "uuid"
                         },
+                        "field": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "actor": {
                           "type": "object",
                           "properties": {
@@ -41359,6 +42042,7 @@
                       "required": [
                         "locale",
                         "layer",
+                        "field",
                         "actor",
                         "name",
                         "since",
@@ -42309,6 +42993,12 @@
                             ],
                             "format": "uuid"
                           },
+                          "field": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "actor": {
                             "type": "object",
                             "properties": {
@@ -42359,6 +43049,7 @@
                         "required": [
                           "locale",
                           "layer",
+                          "field",
                           "actor",
                           "name",
                           "since",
@@ -42818,6 +43509,12 @@
                           ],
                           "format": "uuid"
                         },
+                        "field": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "actor": {
                           "type": "object",
                           "properties": {
@@ -42868,6 +43565,7 @@
                       "required": [
                         "locale",
                         "layer",
+                        "field",
                         "actor",
                         "name",
                         "since",
@@ -43803,6 +44501,12 @@
                           ],
                           "format": "uuid"
                         },
+                        "field": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "actor": {
                           "type": "object",
                           "properties": {
@@ -43853,6 +44557,7 @@
                       "required": [
                         "locale",
                         "layer",
+                        "field",
                         "actor",
                         "name",
                         "since",
@@ -44775,6 +45480,12 @@
                       ],
                       "format": "uuid"
                     },
+                    "field": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "actor": {
                       "type": "object",
                       "properties": {
@@ -44825,6 +45536,7 @@
                   "required": [
                     "locale",
                     "layer",
+                    "field",
                     "actor",
                     "name",
                     "since",
@@ -45132,6 +45844,12 @@
                           ],
                           "format": "uuid"
                         },
+                        "field": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "actor": {
                           "type": "object",
                           "properties": {
@@ -45182,6 +45900,7 @@
                       "required": [
                         "locale",
                         "layer",
+                        "field",
                         "actor",
                         "name",
                         "since",
@@ -46192,6 +46911,12 @@
                           ],
                           "format": "uuid"
                         },
+                        "field": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "actor": {
                           "type": "object",
                           "properties": {
@@ -46242,6 +46967,7 @@
                       "required": [
                         "locale",
                         "layer",
+                        "field",
                         "actor",
                         "name",
                         "since",
@@ -48001,6 +48727,12 @@
                             ],
                             "format": "uuid"
                           },
+                          "field": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "actor": {
                             "type": "object",
                             "properties": {
@@ -48051,6 +48783,7 @@
                         "required": [
                           "locale",
                           "layer",
+                          "field",
                           "actor",
                           "name",
                           "since",
@@ -50820,6 +51553,32 @@
         },
         "additionalProperties": false
       },
+      "LiveStreamInput": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "LiveStreamResult": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "since"
+        ]
+      },
       "MigrationsRunInput": {
         "type": "object",
         "properties": {
@@ -52094,6 +52853,317 @@
           "problemCount"
         ]
       },
+      "PresenceLeaveInput": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "string",
+            "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+            "examples": [
+              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+              "/docs/routes"
+            ],
+            "x-aronia-reason": "badRef"
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entry"
+        ],
+        "additionalProperties": false
+      },
+      "PresenceLeaveResult": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "left": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entry",
+          "locale",
+          "changeset",
+          "left"
+        ]
+      },
+      "PresenceLeaveBody": {
+        "type": "object",
+        "properties": {
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PresenceListInput": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PresenceListResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "locale": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "changeset": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "actor": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "user",
+                        "service",
+                        "system"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "client": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "origin": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "client"
+                  ]
+                },
+                "agent": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "since": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "expiresAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "entry",
+                "locale",
+                "changeset",
+                "actor",
+                "agent",
+                "name",
+                "since",
+                "expiresAt"
+              ]
+            }
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "more"
+        ]
+      },
+      "PresenceReportInput": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "string",
+            "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+            "examples": [
+              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+              "/docs/routes"
+            ],
+            "x-aronia-reason": "badRef"
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entry"
+        ],
+        "additionalProperties": false
+      },
+      "PresenceReportResult": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reportAfter": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entry",
+          "locale",
+          "changeset",
+          "expiresAt",
+          "reportAfter"
+        ]
+      },
+      "PresenceReportBody": {
+        "type": "object",
+        "properties": {
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "PreviewCreateTokenInput": {
         "type": "object",
         "properties": {
@@ -52535,6 +53605,12 @@
                                 ],
                                 "format": "uuid"
                               },
+                              "field": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "actor": {
                                 "type": "object",
                                 "properties": {
@@ -52585,6 +53661,7 @@
                             "required": [
                               "locale",
                               "layer",
+                              "field",
                               "actor",
                               "name",
                               "since",
@@ -53454,6 +54531,12 @@
                             ],
                             "format": "uuid"
                           },
+                          "field": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "actor": {
                             "type": "object",
                             "properties": {
@@ -53504,6 +54587,7 @@
                         "required": [
                           "locale",
                           "layer",
+                          "field",
                           "actor",
                           "name",
                           "since",
@@ -55240,6 +56324,12 @@
                         ],
                         "format": "uuid"
                       },
+                      "field": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "actor": {
                         "type": "object",
                         "properties": {
@@ -55290,6 +56380,7 @@
                     "required": [
                       "locale",
                       "layer",
+                      "field",
                       "actor",
                       "name",
                       "since",
@@ -57926,7 +59017,8 @@
                   "format": "uuid"
                 },
                 "caughtUp": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "description": "True when the last sync read this source's change feed to its end, whether its sync changeset is still waiting or has already been published; false otherwise."
                 },
                 "lastSyncedAt": {
                   "type": [
@@ -59023,6 +60115,34 @@
           "duration",
           "name",
           "createdAt"
+        ]
+      },
+      "UploadsLinkInput": {
+        "type": "object",
+        "properties": {
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "UploadsLinkResult": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "url",
+          "expiresAt"
         ]
       },
       "UsersDeleteInput": {
@@ -62457,6 +63577,7 @@
               "lastRoleManager",
               "lastSignInMethod",
               "liveChildren",
+              "liveOff",
               "localIdentityNotAllowed",
               "lockTableFull",
               "maintenance",
@@ -62900,6 +64021,12 @@
             "reason": "agentNotAllowed",
             "description": "Only people and the site's own code can run this operation; an agent token or the admin assistant can't.",
             "hint": "Do it yourself in the admin, or don't try to reach the same result through another operation."
+          },
+          {
+            "code": "refused",
+            "reason": "liveOff",
+            "description": "Presence and the live stream are turned off on this host (Aronia:Live:Enabled).",
+            "hint": "Turn them on in the host's configuration; field claims keep working without them."
           },
           {
             "code": "refused",
@@ -63594,8 +64721,8 @@
           {
             "code": "rate_limited",
             "reason": "tooManyStreams",
-            "description": "Too many preview streams are open for the token or on the replica.",
-            "hint": "Close another preview stream, or wait for one to end."
+            "description": "Too many long-lived streams are open for the token or on the replica.",
+            "hint": "Close another stream, or wait for one to end."
           },
           {
             "code": "rate_limited",

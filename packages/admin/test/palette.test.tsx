@@ -162,7 +162,7 @@ describe("global search", () => {
     await frame();
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "about" } });
-    const results = await within(palette).findByRole("group", { name: "In the title" });
+    const results = await within(palette).findByRole("group", { name: "Titles" });
     const found = within(results).getAllByRole("option");
     expect(found.map((o) => o.querySelector(".palette-option-label")?.textContent)).toEqual(["About us", "About the team"]);
     expect(within(found[0]!).getByText("Page")).toBeTruthy();
@@ -200,12 +200,12 @@ describe("global search", () => {
     await frame();
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "about" } });
-    const titles = await within(palette).findByRole("group", { name: "In the title" });
+    const titles = await within(palette).findByRole("group", { name: "Titles" });
     const found = within(titles).getAllByRole("option");
     expect(found.map((o) => o.querySelector(".palette-option-label")?.textContent)).toEqual(["About us", "About"]);
     expect(within(found[0]!).getByText("Page")).toBeTruthy();
     expect(within(found[1]!).getByText("Redirect")).toBeTruthy();
-    expect(within(palette).queryByRole("group", { name: "In the text" })).toBeNull();
+    expect(within(palette).queryByRole("group", { name: "Content" })).toBeNull();
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -220,9 +220,9 @@ describe("global search", () => {
     await frame();
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "rain jacket" } });
-    const titles = await within(palette).findByRole("group", { name: "In the title" });
+    const titles = await within(palette).findByRole("group", { name: "Titles" });
     expect(within(titles).getByRole("option").textContent).toContain("Rain Jacket");
-    expect(within(within(palette).getByRole("group", { name: "In the text" })).getByRole("option").textContent).toContain("Our workshop");
+    expect(within(within(palette).getByRole("group", { name: "Content" })).getByRole("option").textContent).toContain("Our workshop");
     expect(input.getAttribute("aria-activedescendant")).toBe(options(palette)[0]!.id);
     expect(await axeViolations()).toEqual([]);
     fireEvent.keyDown(input, { key: "Enter" });
@@ -236,7 +236,7 @@ describe("global search", () => {
     await frame();
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "team" } });
-    await within(palette).findByRole("group", { name: "In the title" });
+    await within(palette).findByRole("group", { name: "Titles" });
     expect(url(h.calls.find((c) => pathOf(c) === `${BASE}/entries/search`)!).searchParams.get("changeset")).toBe(CS);
   });
 
@@ -251,7 +251,7 @@ describe("global search", () => {
     let { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "/about" } });
     const address = await within(palette).findByRole("group", { name: "Address" });
-    expect(within(address).getByRole("option").textContent).toContain("Open the page at /about");
+    expect(within(address).getByRole("option").textContent).toContain("Open page at /about");
     // Only the address is offered: no search, no actions.
     expect(options(palette)).toHaveLength(1);
     expect(screen.getByTestId("palette-status").textContent).toBe("Press Enter to open the page at this address.");
@@ -322,7 +322,7 @@ describe("global search", () => {
     const recent = await within(palette).findByRole("group", { name: "Recent" });
     const shown = within(recent).getAllByRole("option");
     expect(shown.map((o) => o.querySelector(".palette-option-label")?.textContent)).toEqual(["Made in Spring"]);
-    expect(within(shown[0]!).getByText("in a request")).toBeTruthy();
+    expect(within(shown[0]!).getByText("in request")).toBeTruthy();
     fireEvent.click(shown[0]!);
     await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
     await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${STORY}` && url(c).searchParams.get("changeset") === CS)).toBe(true));
@@ -449,7 +449,7 @@ describe("global search", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /Site/ }));
     fireEvent.click(await screen.findByRole("option", { name: "Docs" }));
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Docs page" } });
-    fireEvent.click(within(dialog).getByRole("radio", { name: "No parent (the site's root)" }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: "No parent (site root)" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
     await waitFor(() =>
       expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({
@@ -680,7 +680,7 @@ describe("global search", () => {
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "Poetry evening" } });
     const option = await within(palette).findByRole("option", { name: "New page “Poetry evening”" });
-    expect(screen.getByTestId("palette-status").textContent).toBe("No page or entry matches “Poetry evening”.");
+    expect(screen.getByTestId("palette-status").textContent).toBe("No matches for “Poetry evening”.");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(option);
     const dialog = await screen.findByTestId("new-entry-dialog");
@@ -797,8 +797,8 @@ describe("global search", () => {
     const offer = await within(palette).findByRole("option", { name: "New page “opening hours”" });
     expect(options(palette)[0]).toBe(close);
     expect(options(palette).at(-1)).toBe(offer);
-    expect(within(palette).getByText("With some of the words")).toBeTruthy();
-    expect(screen.getByTestId("palette-status").textContent).not.toContain("No page or entry");
+    expect(within(palette).getByText("Partial matches")).toBeTruthy();
+    expect(screen.getByTestId("palette-status").textContent).not.toContain("No matches for");
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -842,7 +842,7 @@ describe("global search", () => {
     await screen.findByRole("heading", { level: 1, name: "Requests" });
     const { palette } = await openPalette();
     const recent = await within(palette).findByRole("option", { name: /About us/ });
-    expect(recent.textContent).toContain("in the draft");
+    expect(recent.textContent).toContain("in draft");
     fireEvent.click(recent);
     await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${ABOUT}`)).toBe(true));
     expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${ABOUT}` && url(c).searchParams.has("changeset"))).toBe(false);
@@ -854,7 +854,7 @@ describe("global search", () => {
     renderAt("/admin/", host(), { browserLanguages: ["nb-NO"] });
     await frame("Nettsted");
     const { palette, input } = await openPalette();
-    expect(input.getAttribute("aria-label")).toBe("Finn hva som helst: søk, lim inn en adresse eller velg en handling");
+    expect(input.getAttribute("aria-label")).toBe("Søk, lim inn en URL eller kjør en handling");
     await waitFor(() => expect(within(palette).getByRole("group", { name: "Gå til" })).toBeTruthy());
     expect(await axeViolations()).toEqual([]);
   });

@@ -19,8 +19,8 @@ public sealed class WorkerLoop(string name, IStorage storage, TimeProvider clock
     /// <summary>How long to wait between two passes; asked before each wait.</summary>
     public required Func<TimeSpan> Interval { get; init; }
 
-    /// <summary>The channel that ends a wait early, one of <see cref="WakeChannels"/>; null to wait for the interval alone.</summary>
-    public (IWakeSignals Signals, string Channel)? Wake { get; init; }
+    /// <summary>The channels that end a wait early, each one of <see cref="WakeChannels"/>; empty to wait for the interval alone.</summary>
+    public IReadOnlyList<(IWakeSignals Signals, string Channel)> Wakes { get; init; } = [];
 
     /// <summary>Tasks in this process that end a wait early too; asked after each pass that succeeds.</summary>
     public Func<IEnumerable<Task>>? LocalWakes { get; init; }
@@ -41,9 +41,9 @@ public sealed class WorkerLoop(string name, IStorage storage, TimeProvider clock
         {
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
             var wakes = new List<Task>();
-            if (Wake is { } wake)
+            foreach (var (signals, channel) in Wakes)
             {
-                wakes.Add(wake.Signals.WaitAsync(wake.Channel, wait.Token));
+                wakes.Add(signals.WaitAsync(channel, wait.Token));
             }
             try
             {

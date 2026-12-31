@@ -94,11 +94,11 @@ describe("the model", () => {
     expect(shortTime("2026-12-30T15:00:00Z", nb, now)).toBe("I går");
     expect(deletesSoon("2027-01-03T12:00:00Z", now)).toBe(true);
     expect(deletesSoon("2027-01-04T12:00:01Z", now)).toBe(false);
-    expect(en.t("forms.export")).toBe("Export all as CSV");
-    expect(nb.t("forms.export")).toBe("Eksporter alle som CSV");
+    expect(en.t("forms.export")).toBe("Export CSV");
+    expect(nb.t("forms.export")).toBe("Eksporter CSV");
     expect(en.t("forms.state.unhandled")).toBe("Unhandled");
     expect(nb.t("forms.state.unhandled")).toBe("Ubehandlet");
-    expect(nb.t("forms.recipients.text")).toBe("Hver ny innsending sendes med e-post til disse adressene.");
+    expect(nb.t("forms.recipients.text")).toBe("Nye innsendinger sendes på e-post til disse adressene.");
     expect(nb.t("forms.answer.yes")).toBe("Ja");
   });
 
@@ -210,7 +210,7 @@ describe("who may read submissions", () => {
     expect(contact.textContent).toContain("7 submissions");
     expect(contact.textContent).not.toContain("Inbox closed.");
     const note = screen.getByTestId("forms-closed-note");
-    expect(note.textContent).toContain("You can see how many submissions there are, but not read them. Ask whoever runs this site to give your role the permission forms.readSubmissions.");
+    expect(note.textContent).toContain("You can see submission counts, but not read submissions. Ask an administrator for the forms.readSubmissions permission.");
     expect(screen.getAllByTestId("forms-closed-note")).toHaveLength(1);
     expect(screen.getByTestId(`form-open-${formIds.contact}`).tagName).toBe("DIV");
     expect(within(contact).getByTestId(`form-edit-${formIds.contact}`)).toBeTruthy();
@@ -247,13 +247,13 @@ describe("who may read submissions", () => {
     openPage("/forms", { localeLimited: true });
     await screen.findByTestId("forms-list");
     const contact = formRowOf(formIds.contact);
-    expect(contact.textContent).toContain("Counts are not shown with your access.");
+    expect(contact.textContent).toContain("Submission counts aren't visible with your permissions.");
     expect(contact.textContent).not.toContain("unhandled");
     cleanup();
 
     const inbox = openPage(`/forms/${formIds.contact}`, { localeLimited: true });
     await openInbox();
-    expect(screen.getByTestId("forms-locales-note").textContent).toContain("Export and recipients need access to the whole form.");
+    expect(screen.getByTestId("forms-locales-note").textContent).toContain("Exporting and managing recipients require full-form access.");
     expect(screen.queryByTestId("forms-export")).toBeNull();
     expect(screen.queryByTestId("forms-tab-recipients")).toBeNull();
     // Only the unhandled English ones: no Norwegian submission, no handled one, no spam.
@@ -358,7 +358,7 @@ describe("the inbox", () => {
   it("shows an empty inbox for a form with no submissions", async () => {
     openPage(`/forms/${formIds.feedback}`);
     expect(await screen.findByRole("heading", { level: 1, name: "Feedback" })).toBeTruthy();
-    expect(await screen.findByText("No submissions are waiting")).toBeTruthy();
+    expect(await screen.findByText("No unhandled submissions")).toBeTruthy();
     expect(screen.queryByTestId("forms-submission-list")).toBeNull();
     expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("0");
   });
@@ -495,7 +495,7 @@ describe("the inbox", () => {
     const detail = await screen.findByTestId("submission-detail");
     fireEvent.click(await within(detail).findByTestId("submission-delete"));
     const dialog = await screen.findByTestId("delete-submission-dialog");
-    await within(dialog).findByText("This permanently deletes 1 submission. It can't be undone.");
+    await within(dialog).findByText("Permanently deletes 1 submission. This can't be undone.");
     const dry = under(host, `/forms/${formIds.contact}/submissions/delete`).find((c) => c.path.includes("dryRun=true"));
     expect(dry?.body).toEqual({ submissions: [submissionIds.latest] });
     const confirm = within(dialog).getByTestId("delete-submission-confirm") as HTMLButtonElement;
@@ -523,7 +523,7 @@ describe("the inbox", () => {
     fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
     const detail = await screen.findByTestId("submission-detail");
     fireEvent.click(await within(detail).findByTestId("submission-handle"));
-    await screen.findByText("Someone else has already handled it.");
+    await screen.findByText("Already marked as handled by someone else.");
     expect(document.querySelector(".notice-danger")).toBeNull();
     cleanup();
 
@@ -531,7 +531,7 @@ describe("the inbox", () => {
     await openInbox();
     fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
     await waitFor(() => expect(screen.getByTestId("submission-gone")).toBeTruthy());
-    expect(screen.getByTestId("submission-gone").textContent).toContain("This submission is no longer there");
+    expect(screen.getByTestId("submission-gone").textContent).toContain("This submission was already deleted");
     expect(document.querySelector(".notice-danger")).toBeNull();
     cleanup();
 
@@ -552,7 +552,7 @@ describe("the inbox", () => {
     fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
     const toDelete = await screen.findByTestId("submission-detail");
     fireEvent.click(await within(toDelete).findByTestId("submission-delete"));
-    await screen.findByText("It has already been deleted.");
+    await screen.findByText("Already deleted.");
     await waitFor(() => expect(rows()).toHaveLength(5));
     expect(screen.queryByTestId("submission-detail")).toBeNull();
     expect(document.querySelector(".notice-danger")).toBeNull();
@@ -593,9 +593,9 @@ describe("the inbox", () => {
     await openInbox();
     fireEvent.click(screen.getByTestId("forms-filter-handled"));
     await screen.findByTestId(`open-${submissionIds.handled}`);
-    expect(screen.getByTestId("forms-export").textContent).toBe("Export all as CSV");
+    expect(screen.getByTestId("forms-export").textContent).toBe("Export CSV");
     fireEvent.click(screen.getByTestId("forms-export"));
-    await screen.findByText("The export was downloaded.");
+    await screen.findByText("Export downloaded.");
     expect(under(host, `/forms/${formIds.contact}/submissions/export`).at(-1)?.path).toContain("spam=false");
     expect(saved).toEqual([`contact-us-${today}.csv`]);
     const csv = await created[0]!.text();
@@ -827,7 +827,7 @@ describe("the inbox while people work", () => {
     const confirm = within(dialog).getByTestId("delete-submission-confirm") as HTMLButtonElement;
     await waitFor(() => expect(confirm.disabled).toBe(false));
     fireEvent.click(confirm);
-    expect(await screen.findByText("It has already been deleted.")).toBeTruthy();
+    expect(await screen.findByText("Already deleted.")).toBeTruthy();
     expect(screen.queryByText("Submission deleted.")).toBeNull();
   });
 });
@@ -882,14 +882,14 @@ describe("the submission's reading", () => {
 describe("recipients", () => {
   it("says what recipients are for, what an empty list means, saves and clears them and shows the core's refusal", async () => {
     const { host } = openPage(`/forms/${formIds.contact}/recipients`);
-    expect(await screen.findByText("Each new submission is sent by email to these addresses.")).toBeTruthy();
+    expect(await screen.findByText("New submissions are emailed to these addresses.")).toBeTruthy();
     const box = (await screen.findByRole("textbox", { name: "Email addresses" })) as HTMLTextAreaElement;
     expect(box.value).toBe("owner@example.com\nbackup@example.com");
     expect(screen.queryByTestId("forms-recipients-empty")).toBeNull();
 
     fireEvent.change(box, { target: { value: "new@example.com\n\nsecond@example.com\n" } });
     fireEvent.click(screen.getByTestId("forms-recipients-save"));
-    await screen.findByText("Recipients saved: 2 addresses.");
+    await screen.findByText("Saved 2 recipients.");
     expect(under(host, `/forms/${formIds.contact}/recipients`).find((c) => c.method === "PUT")?.body).toEqual({
       recipients: ["new@example.com", "second@example.com"],
       expected: ["owner@example.com", "backup@example.com"],
@@ -902,16 +902,16 @@ describe("recipients", () => {
     expect(await axeViolations()).toEqual([]);
 
     fireEvent.change(box, { target: { value: "" } });
-    expect(screen.getByTestId("forms-recipients-empty").textContent).toContain("Nobody gets an email.");
+    expect(screen.getByTestId("forms-recipients-empty").textContent).toContain("No recipients configured.");
     fireEvent.click(screen.getByTestId("forms-recipients-save"));
-    await screen.findByText("Recipients saved: 0 addresses.");
+    await screen.findByText("Saved 0 recipients.");
     expect(under(host, `/forms/${formIds.contact}/recipients`).at(-1)?.body).toEqual({ recipients: [], expected: ["new@example.com", "second@example.com"] });
-    expect(screen.getByTestId("forms-recipients-empty").textContent).toContain("Nobody gets an email.");
+    expect(screen.getByTestId("forms-recipients-empty").textContent).toContain("No recipients configured.");
   });
 
   it("says an empty list has nobody getting an email on open", async () => {
     openPage(`/forms/${formIds.volunteer}/recipients`);
-    expect((await screen.findByTestId("forms-recipients-empty")).textContent).toContain("Nobody gets an email.");
+    expect((await screen.findByTestId("forms-recipients-empty")).textContent).toContain("No recipients configured.");
   });
 });
 
@@ -961,7 +961,7 @@ describe("the form page", () => {
     const note = await screen.findByTestId("form-delete-submissions");
     expect(note.textContent).toContain("This form has 8 submissions.");
     expect(note.textContent).toContain("1 of them is in spam.");
-    expect(note.textContent).toContain("They stay readable in the Forms section under the form's title until their time is out.");
+    expect(note.textContent).toContain("They remain readable in Forms until their retention period expires.");
     expect(calls(host, "/forms")[0]?.path).toBe(`${BASE}/forms`);
   });
 
@@ -1213,7 +1213,7 @@ describe("the review's blockers and faults", () => {
     expect(server).toEqual(["newer@example.com"]);
     // After seeing the current list, saving again uses it as expected.
     fireEvent.click(screen.getByTestId("forms-recipients-save"));
-    await screen.findByText("Recipients saved: 1 address.");
+    await screen.findByText("Saved 1 recipient.");
     expect(puts.at(-1)).toEqual({ recipients: ["mine@example.com"], expected: ["newer@example.com"] });
     expect(server).toEqual(["mine@example.com"]);
   });
@@ -1235,7 +1235,7 @@ describe("the review's blockers and faults", () => {
     fireEvent.change(box, { target: { value: "typed@example.com" } });
     fireEvent.click(screen.getByTestId("forms-tab-inbox"));
     const dialog = await screen.findByTestId("recipients-leave-dialog");
-    expect(within(dialog).getByText("Leave without saving the recipients?")).toBeTruthy();
+    expect(within(dialog).getByText("Leave without saving recipients?")).toBeTruthy();
     fireEvent.click(within(dialog).getByTestId("recipients-leave-stay"));
     await waitFor(() => expect(screen.queryByTestId("recipients-leave-dialog")).toBeNull());
     expect((screen.getByRole("textbox", { name: "Email addresses" }) as HTMLTextAreaElement).value).toBe("typed@example.com");
@@ -1649,7 +1649,7 @@ describe("the inbox's state", () => {
     fireEvent.click(screen.getByTestId("forms-recipients-save"));
     const conflict = await screen.findByTestId("forms-recipients-conflict");
     expect(within(conflict).getByTestId("forms-recipients-now").textContent).toContain("first-colleague@example.com");
-    expect(conflict.textContent).toContain("Saving again replaces the list shown.");
+    expect(conflict.textContent).toContain("Showing the latest list — saving again will overwrite it.");
     expect(document.querySelectorAll(".forms-recipients-form .notice-warning")).toHaveLength(1);
     // A second colleague changes the list: the notice and expected both follow the next read.
     server = ["second-colleague@example.com"];
@@ -1659,7 +1659,7 @@ describe("the inbox's state", () => {
     await waitFor(() => expect(screen.getByTestId("forms-recipients-now").textContent).toContain("second-colleague@example.com"));
     expect(screen.getByTestId("forms-recipients-now").textContent).not.toContain("first-colleague@example.com");
     fireEvent.click(screen.getByTestId("forms-recipients-save"));
-    await screen.findByText("Recipients saved: 1 address.");
+    await screen.findByText("Saved 1 recipient.");
     expect(puts.at(-1)).toEqual({ recipients: ["mine@example.com"], expected: ["second-colleague@example.com"] });
   });
 
@@ -1714,7 +1714,7 @@ describe("the inbox's state", () => {
     expect(await screen.findByText("The next page could not be read.")).toBeTruthy();
     expect(screen.getAllByText("The next page could not be read.")).toHaveLength(1);
     await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
-    expect(screen.queryByText("No submissions are waiting")).toBeNull();
+    expect(screen.queryByText("No unhandled submissions")).toBeNull();
     expect(screen.getByTestId("forms-more")).toBeTruthy();
   });
 
@@ -1727,7 +1727,7 @@ describe("the inbox's state", () => {
     expect(box.getAttribute("aria-invalid")).toBe("true");
     fireEvent.change(box, { target: { value: "ok@example.com" } });
     fireEvent.click(screen.getByTestId("forms-recipients-save"));
-    await screen.findByText("Recipients saved: 1 address.");
+    await screen.findByText("Saved 1 recipient.");
     expect(screen.queryByText("Line 1: A plain email address of at most 254 characters is needed.")).toBeNull();
     expect(box.getAttribute("aria-invalid")).not.toBe("true");
   });
@@ -1821,7 +1821,7 @@ describe("the inbox's state", () => {
     fireEvent.click(screen.getByTestId("forms-recipients-save"));
     await waitFor(() => expect(box.disabled).toBe(true));
     gate.release();
-    await screen.findByText("Recipients saved: 1 address.");
+    await screen.findByText("Saved 1 recipient.");
     await waitFor(() => expect(box.disabled).toBe(false));
   });
 
@@ -1962,9 +1962,9 @@ describe("the inbox's state", () => {
 describe("the email part of the inbox", () => {
   it("shows a failed email in the list and the detail for each reason", async () => {
     const cases = [
-      { reason: "noEmailSender", text: "This host has no email sender" },
-      { reason: "sendFailed", text: "could not be sent to every recipient" },
-      { reason: "sendTimedOut", text: "took too long to answer" },
+      { reason: "noEmailSender", text: "No email sender is configured on this host" },
+      { reason: "sendFailed", text: "Email delivery failed after multiple attempts" },
+      { reason: "sendTimedOut", text: "The mail server timed out" },
     ];
     for (const item of cases) {
       openPage(`/forms/${formIds.contact}`, { emailFailure: item.reason, failedRecipients: item.reason === "sendFailed" ? 2 : null });
@@ -1978,20 +1978,20 @@ describe("the email part of the inbox", () => {
       const notice = await within(detail).findByTestId("submission-email-failure");
       expect(notice.getAttribute("data-reason")).toBe(item.reason);
       expect(notice.textContent).toContain(item.text);
-      expect(notice.textContent).toContain("The submission itself is safe");
-      if (item.reason === "sendFailed") expect(notice.textContent).toContain("2 recipients may not have got it.");
-      else expect(notice.textContent).not.toContain("may not have got it");
+      expect(notice.textContent).toContain("The submission is safely saved");
+      if (item.reason === "sendFailed") expect(notice.textContent).toContain("2 recipients may not have received it.");
+      else expect(notice.textContent).not.toContain("may not have received it");
       cleanup();
     }
     const nb = createI18n("nb");
-    expect(nb.t("forms.email.failed.noEmailSender")).toContain("Innsendingen er trygg");
+    expect(nb.t("forms.email.failed.noEmailSender")).toContain("Innsendingen er trygt lagret");
     expect(nb.t("forms.row.emailFailed")).toBe("E-post feilet");
   });
 
   it("shows a notice beside recipients when the host has no email sender, and no recipients to someone without whole-form access", async () => {
     openPage(`/forms/${formIds.contact}/recipients`, { emailSender: false });
     expect(await screen.findByRole("textbox", { name: "Email addresses" })).toBeTruthy();
-    expect(screen.getByTestId("forms-recipients-no-sender").textContent).toContain("Nobody gets an email until the host is set up to send.");
+    expect(screen.getByTestId("forms-recipients-no-sender").textContent).toContain("Notification emails won't be sent until an email sender is configured on this host.");
     cleanup();
 
     openPage(`/forms/${formIds.contact}/recipients`);
@@ -2000,7 +2000,7 @@ describe("the email part of the inbox", () => {
     cleanup();
 
     openPage(`/forms/${formIds.volunteer}/recipients`, { emailSender: false });
-    expect((await screen.findByTestId("forms-recipients-empty")).textContent).toContain("Nobody gets an email.");
+    expect((await screen.findByTestId("forms-recipients-empty")).textContent).toContain("No recipients configured.");
     expect(screen.queryByTestId("forms-recipients-no-sender")).toBeNull();
     fireEvent.change(screen.getByRole("textbox", { name: "Email addresses" }), { target: { value: "first@example.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Save recipients" }));

@@ -17,6 +17,10 @@ public sealed record Image : IImage
     [Title, Display("Alt text")]
     public string? Alt { get; init; }
 
+    /// <summary>The picture is only decoration: no text alternative is needed, and front ends render <c>alt=""</c>.</summary>
+    [Invariant, Display("Decorative", Description = "The picture is only decoration, so it needs no alt text.")]
+    public bool Decorative { get; init; }
+
     public string? Caption { get; init; }
 }
 

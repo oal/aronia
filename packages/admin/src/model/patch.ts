@@ -360,6 +360,24 @@ export function same(a: JsonValue | undefined, b: JsonValue | undefined): boolea
   return canonical(identityOf(a ?? null)) === canonical(identityOf(b ?? null));
 }
 
+/** A reference or asset value by its id: a read carries `{ id, type, sys }`, a picker `{ id, type }`, and a list is an array of them. */
+function referenceIdentityOf(value: JsonValue | undefined): JsonValue | undefined {
+  if (Array.isArray(value)) return value.map((v) => referenceIdentityOf(v) ?? null);
+  if (isObject(value) && typeof value["id"] === "string") return { id: value["id"] };
+  return identityOf(value);
+}
+
+/**
+ * Whether two values are the same at a field of this kind. Only reference and asset fields treat the short form
+ * `{ id, type }` and the read stub as the same, whatever the rest of the object holds.
+ */
+function sameAt(a: JsonValue | undefined, b: JsonValue | undefined, fieldKind: string | undefined): boolean {
+  if (fieldKind === "ref" || fieldKind === "refs" || fieldKind === "asset" || fieldKind === "assets") {
+    return canonical(referenceIdentityOf(a ?? null)) === canonical(referenceIdentityOf(b ?? null));
+  }
+  return same(a, b);
+}
+
 /**
  * One change against a newer state of the draft. A value goes on (based on the value there now) when the path still
  * holds what it was based on, and is dropped when it already holds the value; two changes of a rich text in different blocks
@@ -380,10 +398,12 @@ function rebaseOne(change: Change, now: JsonObject, shape: Shape | undefined, ad
     if (list !== undefined && list !== null && !Array.isArray(list)) return { conflict: { path: op.path, mine: null, theirs: list, gone: true } };
     const items = Array.isArray(list) ? list : [];
     const keys = new Set(items.map(keyOf));
+    // An insert the list already holds has landed: sending it again would duplicate its item's key.
+    if (op.op === "insert" && keys.has(opKey(op))) return {};
     if (op.op === "remove") {
       if (!keys.has(op.key)) return {};
       const current = items.find((i) => keyOf(i) === op.key);
-      if (!adopt && change.base !== undefined && !same(current, change.base)) {
+      if (!adopt && change.base !== undefined && !sameAt(current, change.base, locate(now, op.path, shape).field?.kind)) {
         return { conflict: { path: item, mine: null, theirs: current, op } };
       }
       return { keep: { kind: "op", op, base: current } };
@@ -397,10 +417,11 @@ function rebaseOne(change: Change, now: JsonObject, shape: Shape | undefined, ad
   const unset = change.kind === "unset" ? { unset: true } : {};
   if (!reachable(now, change.path, shape)) return { conflict: { path: change.path, mine: change.value, theirs: undefined, gone: true, ...unset } };
   const current = getAt(now, change.path, shape);
+  const kind = locate(now, change.path, shape).field?.kind;
   // What Undo takes back didn't land: nothing to write.
-  if (change.back && same(current, change.value)) return {};
-  if (adopt || same(current, change.base)) return { keep: { ...change, base: current } };
-  if (same(current, change.value)) return {};
+  if (change.back && sameAt(current, change.value, kind)) return {};
+  if (adopt || sameAt(current, change.base, kind)) return { keep: { ...change, base: current } };
+  if (sameAt(current, change.value, kind)) return {};
   const joined = change.kind === "set" ? joinTexts(change.base, change.value, current) : null;
   if (joined?.certain) return { keep: { ...change, value: joined.pick("mine"), base: current } };
   return { conflict: { path: change.path, ...(joined ? { base: change.base } : {}), mine: change.value, theirs: current, ...unset } };
@@ -745,6 +766,26 @@ export class EditBuffer {
     return this.withTyped(applyChanges(under, held.map((h) => h.change), this.shape));
   }
 
+  /** Whether a change was made before what is undone, and stays where `was` still holds it. */
+  private earlier(c: Change, was: JsonObject, before: ReadonlySet<string>): boolean {
+    if (!before.has(pathOf(c))) return false;
+    const value = getAt(was, pathOf(c), this.shape);
+    if (c.kind !== "op") return sameAt(value, c.value, locate(this.server, c.path, this.shape).field?.kind);
+    if (c.op.op === "remove") return value === undefined;
+    const anchor = c.op.after ?? c.op.before;
+    return c.op.op === "insert" && sameAt(value, c.op.value, locate(this.server, c.op.path, this.shape).field?.kind)
+      && (anchor === undefined || getAt(was, itemPath(c.op.path, anchor), this.shape) !== undefined);
+  }
+
+  /** Whether Undo at these paths has an unsent change of the person's, or one on its way, to take back beyond what was unsaved before it opened and what Undo already took back. */
+  takesBack(paths: readonly string[], was: JsonObject, before: ReadonlySet<string>): boolean {
+    const at = (path: string) => paths.some((p) => isWithin(path, p));
+    // A move changes the list's order, not a value: a move made after the field opened is what Undo writes.
+    return [...this.pending, ...(this.inflight?.changes ?? [])].some(
+      (c) => !c.back && !this.undone?.sent.has(c) && !(c.kind === "op" && c.op.op === "move") && at(pathOf(c)) && !this.earlier(c, was, before),
+    );
+  }
+
   /**
    * Undo, at or inside these paths: what isn't saved goes (unsent, refused, in conflict), and these writes go out. Values
    * on their way that `was` doesn't hold are taken back too: should they not land, nothing is asked about them. `before`:
@@ -752,26 +793,24 @@ export class EditBuffer {
    */
   undo(paths: readonly string[], was: JsonObject, before: ReadonlySet<string>, writes: () => readonly Write[]): readonly Write[] {
     const at = (path: string) => paths.some((p) => isWithin(path, p));
-    const earlier = (c: Change): boolean => {
-      if (!before.has(pathOf(c))) return false;
-      const value = getAt(was, pathOf(c), this.shape);
-      if (c.kind !== "op") return same(value, c.value);
-      if (c.op.op === "remove") return value === undefined;
-      const anchor = c.op.after ?? c.op.before;
-      return c.op.op === "insert" && same(value, c.op.value) && (anchor === undefined || getAt(was, itemPath(c.op.path, anchor), this.shape) !== undefined);
-    };
+    const earlier = (c: Change): boolean => this.earlier(c, was, before);
     const all = this.local();
     this.pending = normalise(this.pending.filter((c) => !at(pathOf(c)) || earlier(c)), this.sentView(), this.shape);
     this.held = this.held.filter((h) => !at(pathOf(h.change)));
     this.keepOrder(all);
     for (const path of [...this.conflicts.keys()]) if (at(path)) this.conflicts.delete(path);
+    let took = false;
     if (this.inflight) {
       const taken = this.inflight.changes.filter((c) => at(pathOf(c)) && !earlier(c));
-      this.undone = { sent: new Set([...(this.undone?.sent ?? []), ...taken]), paths: [...(this.undone?.paths ?? []), ...paths], shown: {} };
+      // Only a change of the batch taken back belongs to what Undo showed: typing elsewhere stays out of it.
+      if (taken.length > 0) {
+        this.undone = { sent: new Set([...(this.undone?.sent ?? []), ...taken]), paths: [...(this.undone?.paths ?? []), ...paths], shown: {} };
+        took = true;
+      }
     }
     const written = writes();
     for (const write of written) this.write(write, true);
-    if (this.undone) this.undone = { ...this.undone, shown: this.withoutRefused() };
+    if (took && this.undone) this.undone = { ...this.undone, shown: this.withoutRefused() };
     return written;
   }
 
@@ -873,7 +912,7 @@ export class EditBuffer {
     // Saved again by someone since: theirs is what the draft holds now, so nobody chooses over a text they weren't shown.
     for (const [path, c] of this.conflicts) {
       const theirs = getAt(this.server, path, this.shape);
-      if (!c.gone && !c.op && !same(theirs, c.theirs)) this.conflicts.set(path, { ...c, theirs });
+      if (!c.gone && !c.op && !sameAt(theirs, c.theirs, locate(this.server, path, this.shape).field?.kind)) this.conflicts.set(path, { ...c, theirs });
     }
     const byPath = new Map<string, FieldConflict>();
     for (const c of conflicts) byPath.set(c.path, this.staysAt(c) ? { ...c, stays: true } : c);
@@ -885,7 +924,7 @@ export class EditBuffer {
    * Unsent and held changes rebased on a newer state of the draft, the unsent ones after `first` (what of a batch goes
    * again); `adopt` marks those inside what the form itself just wrote.
    */
-  private rebaseRest(adopt: (change: Change) => boolean, first: readonly Change[] = []): FieldConflict[] {
+  private rebaseRest(adopt: (change: Change) => boolean, first: readonly Change[] = [], keepHeld?: (change: Change) => boolean): FieldConflict[] {
     const now = applyChanges(this.server, first, this.shape);
     const { resend, conflicts } = rebase(this.pending, now, this.shape, adopt);
     this.pending = normalise([...first, ...resend], this.server, this.shape);
@@ -894,6 +933,11 @@ export class EditBuffer {
     // (An item is placed beside those the changes before it, unsent and held, leave.)
     let view = applyChanges(this.server, this.pending, this.shape);
     for (const h of this.held) {
+      if (keepHeld?.(h.change) === true) {
+        held.push(h);
+        view = applyChange(view, h.change, this.shape);
+        continue;
+      }
       const r = rebaseOne(h.change, placing(h.change) ? view : now, this.shape, adopt(h.change));
       if (r.keep) {
         held.push({ ...h, change: r.keep });
@@ -915,7 +959,8 @@ export class EditBuffer {
     // What the batch wrote: values set and items inserted (a move or a removal writes no value, so it adopts nothing).
     // Read later, a place adopts only what nobody wrote there since the answer.
     const sent = (this.inflight?.changes ?? []).flatMap((c) => (c.kind !== "op" || c.op.op === "insert" ? [pathOf(c)] : []));
-    const unchanged = (c: Change) => fields === answer || same(getAt(fields, pathOf(c), this.shape), getAt(answer, pathOf(c), this.shape));
+    const unchanged = (c: Change) => fields === answer
+      || sameAt(getAt(fields, pathOf(c), this.shape), getAt(answer, pathOf(c), this.shape), locate(fields, pathOf(c), this.shape).field?.kind);
     this.inflight = null;
     this.undone = null;
     this.server = fields;
@@ -926,12 +971,18 @@ export class EditBuffer {
   /**
    * The draft changed under the batch (a `conflict`, or a refusal over a draft that moved): with the draft read again,
    * the batch's changes that still apply go back to be sent first, the rest of what wasn't saved is rebased on them, and
-   * the collisions are returned to be shown (with the latest value typed as yours).
+   * the collisions are returned to be shown (with the latest value typed as yours). Changes in fields someone else has
+   * (`claimed`) are held as they were typed instead of being rebased: they meet the draft once the field is the
+   * person's again.
    */
-  conflicted(read: JsonObject, readAt: number): FieldConflict[] {
+  conflicted(read: JsonObject, readAt: number, claimed?: (change: Change) => boolean): FieldConflict[] {
     const { fields: now, revision } = this.newest(read, readAt);
     let sent = this.notLanded().map((s) => s.change);
     this.inflight = null;
+    const heldSent = claimed === undefined ? [] : sent.filter(claimed);
+    if (claimed !== undefined) sent = sent.filter((c) => !claimed(c));
+    const heldPending = claimed === undefined ? [] : this.pending.filter(claimed);
+    if (claimed !== undefined) this.pending = this.pending.filter((c) => !claimed(c));
     // A rich text typed on while it was on its way is one change since what was sent was made from: joined in two steps,
     // the first one's words would be neither the draft's nor the person's.
     this.pending = this.pending.map((p) => {
@@ -945,19 +996,25 @@ export class EditBuffer {
     const first = rebase(sent, now, this.shape);
     // Written over whole (or removed) since: the collision is with that, which is what the form shows.
     // Typed over since with what the draft holds: that is what the person wants there, and there is nothing to ask.
-    const settled = (c: FieldConflict, p: Change) => !c.gone && p.kind !== "op" && !p.back && p.path === c.path && same(p.value, c.theirs);
+    const settled = (c: FieldConflict, p: Change) => !c.gone && p.kind !== "op" && !p.back && p.path === c.path
+      && sameAt(p.value, c.theirs, locate(this.server, p.path, this.shape).field?.kind);
     const collisions = first.conflicts.filter((c) => !this.pending.some((p) => ((p.kind !== "op" || p.op.op === "remove") && isInside(c.path, pathOf(p))) || settled(c, p)));
     // Theirs is what the draft holds, without what of the batch is sent again.
-    const rest = this.rebaseRest(() => false, first.resend).map((c) => (c.gone ? c : { ...c, theirs: getAt(now, c.path, this.shape) }));
+    const rest = this.rebaseRest(() => false, first.resend, claimed).map((c) => (c.gone ? c : { ...c, theirs: getAt(now, c.path, this.shape) }));
+    const leased = { code: "refused", reason: "draftLeased", message: "" };
+    // What was typed in one field while the batch was out folds into one held change per path.
+    const heldTogether = normalise([...heldSent, ...heldPending], this.server, this.shape);
+    this.held = [...this.held, ...heldTogether.map((change) => ({ change, refusal: leased }))];
     return this.note([...collisions, ...rest]);
   }
 
   /**
    * The draft read again from outside (a periodic refresh, a takeover): taken only when it is newer than what the form
-   * has and nothing is on its way (that batch's answer is newer still); what isn't saved is rebased on it.
+   * has and nothing is on its way (that batch's answer is newer still); what isn't saved is rebased on it. `again`: also one
+   * the form has, of which it left something out.
    */
-  refresh(fields: JsonObject, revision: number): FieldConflict[] {
-    if (revision <= this.revision) return [];
+  refresh(fields: JsonObject, revision: number, again = false): FieldConflict[] {
+    if (again ? revision < this.revision : revision <= this.revision) return [];
     if (this.inflight !== null) {
       if (this.later === null || revision > this.later.revision) this.later = { fields, revision };
       return [];
@@ -1062,7 +1119,7 @@ export class EditBuffer {
   /** Whether the draft as read has every one of these changes in it. (Of a move it can't be told.) */
   isIn(changes: readonly Change[], fields: JsonObject): boolean {
     return changes.every((change) => {
-      if (change.kind !== "op") return same(getAt(fields, change.path, this.shape) ?? null, change.value ?? null);
+      if (change.kind !== "op") return sameAt(getAt(fields, change.path, this.shape) ?? null, change.value ?? null, locate(fields, change.path, this.shape).field?.kind);
       return !isMove(change) && (getAt(fields, pathOf(change), this.shape) !== undefined) === (change.op.op === "insert");
     });
   }
@@ -1123,7 +1180,7 @@ export class EditBuffer {
 
   /** Changes of a value at a path that were based on `from` are based on `to`: what the person saw there as they typed. */
   basedOn(path: string, from: JsonValue | undefined, to: JsonValue | undefined): void {
-    const move = (c: Change): Change => (c.kind !== "op" && c.path === path && same(c.base, from) ? { ...c, base: to } : c);
+    const move = (c: Change): Change => (c.kind !== "op" && c.path === path && sameAt(c.base, from, locate(this.server, path, this.shape).field?.kind) ? { ...c, base: to } : c);
     this.pending = this.pending.map(move);
     if (this.inflight) this.inflight = { ...this.inflight, changes: this.inflight.changes.map(move) };
   }

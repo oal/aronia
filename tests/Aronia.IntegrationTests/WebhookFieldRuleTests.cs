@@ -199,6 +199,7 @@ public sealed class WebhookFieldRuleTests
 
     [Theory]
     [InlineData("alt")]
+    [InlineData("decorative")]
     [InlineData("blob")]
     public async Task An_asset_stubs_values_follow_the_rules_of_the_fields_they_come_from(string ruled)
     {
@@ -222,7 +223,7 @@ public sealed class WebhookFieldRuleTests
             var asset = await Entries.CreateAndPublishAsync(host, new JsonObject
             {
                 ["type"] = "image",
-                ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha, ["focalPoint"] = new JsonObject { ["x"] = 0.25, ["y"] = 0.5 } }, ["alt"] = "A lake" },
+                ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha, ["focalPoint"] = new JsonObject { ["x"] = 0.25, ["y"] = 0.5 } }, ["alt"] = "A lake", ["decorative"] = true },
             });
             await Entries.CreateAndPublishAsync(host, Entries.Author("Kari").Also(a => a["fields"]!["portrait"] = asset));
             await BodiesAsync(host, host.Authoring, webhook, 1);
@@ -233,13 +234,15 @@ public sealed class WebhookFieldRuleTests
             string[] file = ["url", "mediaType", "width", "height", "focalPoint", "presets"];
             var full = Sent("whole");
             Assert.Equal("A lake", (string?)full["alt"]);
+            Assert.True((bool)full["decorative"]!);
             Assert.Equal("A lake", (string?)full["sys"]!["title"]);
             Assert.All(file, name => Assert.NotNull(full[name]));
 
             var stub = Sent("reader");
             Assert.Equal(asset, (string?)stub["id"]);
-            Assert.Null(stub["sys"]!["title"]);
+            Assert.Equal(ruled == "decorative" ? "A lake" : null, (string?)stub["sys"]!["title"]);
             Assert.Equal(ruled == "alt" ? null : "A lake", (string?)stub["alt"]);
+            Assert.Equal(ruled == "decorative" ? null : true, (bool?)stub["decorative"]);
             Assert.All(file, name => Assert.Equal(ruled == "blob", stub[name] is null));
         }
         finally

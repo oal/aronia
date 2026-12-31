@@ -71,7 +71,7 @@ describe("comparing a published changeset", () => {
     expect(screen.queryByTestId("compare-reject")).toBeNull();
     // Garden talk was published again since: said above the frames, and in the rail.
     expect((await screen.findByTestId("compare-note-again")).textContent).toContain("Ola Nordmann");
-    expect(within(screen.getByTestId("compare-rail")).getByText("Changed again since")).toBeTruthy();
+    expect(within(screen.getByTestId("compare-rail")).getByText("Updated since")).toBeTruthy();
     expect(changesetsGetEntries(fake)).toBe(true);
   });
 
@@ -142,12 +142,12 @@ describe("comparing a published changeset", () => {
 
   it("shows placeholders for a page it created (before) and one it took down (after, at its last address)", async () => {
     open(at(`?entry=${ids.springHours}`));
-    expect((await screen.findByTestId("compare-placeholder-before")).textContent).toContain("Not on the site before");
+    expect((await screen.findByTestId("compare-placeholder-before")).textContent).toContain("New page");
     await iframeOf("after");
     cleanup();
     open(at(`?entry=${ids.readingRoom}`));
     const placeholder = await screen.findByTestId("compare-placeholder-after");
-    expect(placeholder.textContent).toContain("Removed from the site");
+    expect(placeholder.textContent).toContain("Removed from site");
     expect(placeholder.textContent).toContain("/news/new-reading-room-opens");
     expect(new URL((await iframeOf("before")).src).searchParams.get("path")).toBe("/news/new-reading-room-opens");
   });
@@ -217,8 +217,8 @@ describe("a published changeset's panel", () => {
     open(at());
     const rail = await screen.findByTestId("compare-rail");
     expect(within(rail).getAllByTestId("compare-entry")).toHaveLength(5);
-    expect(within(rail).getByText("Changed again since")).toBeTruthy();
-    expect(within(rail).getByText("Taken down")).toBeTruthy();
+    expect(within(rail).getByText("Updated since")).toBeTruthy();
+    expect(within(rail).getByText("Removed")).toBeTruthy();
     for (const id of ["changeset-preview", "add-entry", "review-remove", "review-more", "validation-problems"]) expect(screen.queryByTestId(id), id).toBeNull();
     // It leads to the entry as it is now, outside the changeset.
     expect(within(rail).getByTestId("review-edit").getAttribute("href")).toBe(`/admin/entries/${ids.gardenTalk}`);

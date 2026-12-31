@@ -46,15 +46,19 @@ function site({ created = false, named = false, paged = false } = {}) {
     heldInside: false,
     /** Who took the lease over in the changeset, the newest first. */
     takeovers: [] as string[],
+    /** Anna asked for the shared draft a moment after it was read: only the answer to a claim names her. */
+    unheard: false,
     /** It only warns about the lease, as a host does unless it is set to refuse. */
     warns: false,
     writes: [] as { changeset: string | null; set: Fields }[],
   };
+  /** Anna's lease on the entry's part in a layer: its reads name it, as an answer to a claim does. */
+  const annas = (layer: string | null): Json => ({ locale: "en", layer, field: null, actor: { kind: "user", id: "anna@example.com", client: null }, name: "Anna", since: "2026-11-29T09:58:00Z", expiresAt: "2099-11-29T10:03:00Z" });
   const body = (fields: Fields, revision: number, status: string): Json => ({
     id: ID,
     type: "note",
     locale: "en",
-    sys: { site: "main", version: null, revision, status, title: String(fields["heading"]), url: null, locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: null, parent: null, leases: [], ...(state.mayWriteShared || status === "inside" ? {} : { rights: { variant: ["content.read"], invariant: ["content.read"] } }) },
+    sys: { site: "main", version: null, revision, status, title: String(fields["heading"]), url: null, locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: null, parent: null, leases: status === "inside" ? (state.heldInside ? [annas(CS)] : []) : state.held && !state.unheard ? [annas(null)] : [], ...(state.mayWriteShared || status === "inside" ? {} : { rights: { variant: ["content.read"], invariant: ["content.read"] } }) },
     fields,
   });
   const read = (changeset: string | null) => (changeset && !state.out ? body(state.inside.fields, state.inside.revision, "inside") : body(state.shared.fields, state.shared.revision, state.shared.status));
@@ -96,7 +100,10 @@ function site({ created = false, named = false, paged = false } = {}) {
     layer.fields = { ...layer.fields, ...set };
     layer.revision++;
     if (!changeset) state.shared.status = "changed";
-    return { status: 200, body: { entry: read(changeset), warnings: [] } };
+    // The write's answer warns of her, and the next read names her.
+    const warned = !changeset && state.held;
+    if (warned) state.unheard = false;
+    return { status: 200, body: { entry: read(changeset), warnings: warned ? [{ code: "leasedBy", path: null, message: "Anna is editing this." }] : [] } };
   });
   return {
     state,
@@ -129,9 +136,9 @@ afterEach(cleanup);
 
 describe("a request that closes while someone writes in it", () => {
   it.each([
-    ["published", "“Spring campaign” was published without your last words"],
-    ["scheduled", "“Spring campaign” was scheduled without your last words"],
-    ["abandoned", "“Spring campaign” was discarded before your last words were saved"],
+    ["published", "“Spring campaign” was published before your latest edits were saved"],
+    ["scheduled", "“Spring campaign” was scheduled before your latest edits were saved"],
+    ["abandoned", "“Spring campaign” was abandoned before your latest edits were saved"],
   ])("goes on in the draft when it is %s, in the same field", async (how, title) => {
     const s = site();
     if (how !== "published") s.state.inside.fields = { ...s.state.shared.fields };
@@ -144,7 +151,7 @@ describe("a request that closes while someone writes in it", () => {
     const note = await screen.findByTestId("editor-carried", {}, { timeout: 10_000 });
     expect(note.textContent).toContain(title);
     await waitFor(() => expect(note.dataset["saved"]).toBe("true"), { timeout: 10_000 });
-    expect(note.textContent).toContain("They are now in a new draft here, which isn't on the site yet.");
+    expect(note.textContent).toContain("Saved in a new draft here (not yet published).");
     expect(inSaved(s.state)).toEqual([{ summary: "My last words" }]);
     // The same field, with the caret still in it, and nobody was asked anything.
     expect(document.activeElement).toBe(summary);
@@ -170,7 +177,7 @@ describe("a request that closes while someone writes in it", () => {
     s.close("published");
     const note = await screen.findByTestId("editor-carried", {}, { timeout: 10_000 });
     expect(note.textContent).toContain("“Hello” is live");
-    expect(note.textContent).toContain("What you write next is saved as a draft");
+    expect(note.textContent).toContain("Further edits are saved as a draft and go live when published.");
     expect(note.dataset["tone"]).toBe("good");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByTestId("working-closed")).toBeNull();
@@ -182,20 +189,20 @@ describe("a request that closes while someone writes in it", () => {
     await waitFor(() => expect(inSaved(s.state)).toEqual([{ summary: "The next words" }]), { timeout: 10_000 });
   });
 
-  it("keeps the lease with the person who took over when the changeset is published, though the other form asked first", async () => {
+  it("claims the field the person writes in again in the shared draft, when the changeset is published", async () => {
     const s = site({ named: true });
-    s.state.heldInside = true;
     const summary = await open(s);
-    await waitFor(() => expect(summary.readOnly).toBe(true));
-    fireEvent.click(await screen.findByRole("button", { name: "Take over" }));
-    await waitFor(() => expect(summary.readOnly).toBe(false), { timeout: 10_000 });
-    // Anna's form went to the shared draft too, and has the lease there.
-    s.state.held = true;
+    const claims = (end: string) => s.fake.calls.filter((c) => c.path.endsWith(end)).map((c) => c.body);
+    act(() => summary.focus());
+    fireEvent.change(summary, { target: { value: "Words in the request" } });
+    await waitFor(() => expect(claims("/leases")).toEqual([{ locale: "en", changeset: CS, field: "summary" }]));
+    await waitFor(() => expect(s.state.inside.fields["summary"]).toBe("Words in the request"), { timeout: 10_000 });
     s.close("published");
     looks();
     await waitFor(() => expect(screen.getByTestId("working-in").dataset["layer"]).toBe("shared"), { timeout: 10_000 });
-    await waitFor(() => expect(s.state.held).toBe(false), { timeout: 10_000 });
-    await waitFor(() => expect(summary.readOnly).toBe(false));
+    await waitFor(() => expect(claims("/leases").at(-1)).toEqual({ locale: "en", target: "shared", field: "summary" }));
+    expect(claims("/leases/release")).toEqual([{ locale: "en", changeset: CS, field: "summary" }]);
+    expect(summary.readOnly).toBe(false);
   });
 
   it("leaves it with the other person when they took it back, also when this form hasn't heard of that", async () => {
@@ -257,7 +264,7 @@ describe("a request that closes while someone writes in it", () => {
     s.close("abandoned");
     looks();
     const closed = await screen.findByTestId("working-closed", {}, { timeout: 10_000 });
-    expect(closed.textContent).toContain("is abandoned and no longer takes edits");
+    expect(closed.textContent).toContain("is abandoned and no longer accepts edits.");
     expect(screen.queryByTestId("editor-carried")).toBeNull();
   });
 
@@ -268,7 +275,7 @@ describe("a request that closes while someone writes in it", () => {
     s.state.out = true;
     fireEvent.change(summary, { target: { value: "My last words" } });
     const note = await screen.findByTestId("editor-carried", {}, { timeout: 10_000 });
-    expect(note.textContent).toContain("This was taken out of “Spring campaign” before your last words were saved");
+    expect(note.textContent).toContain("Removed from “Spring campaign” before your latest edits were saved");
     await waitFor(() => expect(inSaved(s.state)).toEqual([{ summary: "My last words" }]), { timeout: 10_000 });
     expect(s.state.writes.filter((w) => w.changeset === CS)).toHaveLength(1);
   });
@@ -280,11 +287,11 @@ describe("a request that closes while someone writes in it", () => {
     s.state.shared = { fields: { heading: "Hello", summary: "Anna's words" }, revision: 11, status: "changed" };
     fireEvent.change(summary, { target: { value: "My last words" } });
     const conflict = await screen.findByTestId("field-conflict", {}, { timeout: 10_000 });
-    expect(conflict.textContent).toContain("The draft has something else here.");
+    expect(conflict.textContent).toContain("The draft has a different value here.");
     expect(conflict.textContent).toContain("Anna's words");
     expect(conflict.textContent).toContain("My last words");
     const note = screen.getByTestId("editor-carried");
-    expect(note.textContent).toContain("They aren't saved yet.");
+    expect(note.textContent).toContain("Not saved yet.");
     expect(inSaved(s.state)).toEqual([]);
     expect(readText(ME, ID, "en")).toMatchObject({ from: { title: "Spring campaign", by: "published" }, changes: [{ path: "summary", value: "My last words" }] });
     fireEvent.click(within(conflict).getByRole("button", { name: "Keep mine" }));
@@ -293,8 +300,8 @@ describe("a request that closes while someone writes in it", () => {
   });
 
   it.each([
-    ["may not write there", "mayNotWrite", "You may not write here, so your text can't replace the saved one."],
-    ["finds someone else editing there", "held", "Someone else is editing this, so your text can't replace the saved one. Take over first, then choose."],
+    ["may not write there", "mayNotWrite", "You don't have write access here, so your changes can't replace the saved version. Copy your text or ask an editor to apply it."],
+    ["finds someone else editing there", "held", "Someone else is editing this. Take over editing first, then resolve the conflict."],
   ])("says why the person's text can't be kept when the person %s", async (_, why, words) => {
     const s = site();
     const summary = await open(s);
@@ -306,7 +313,7 @@ describe("a request that closes while someone writes in it", () => {
     const conflict = await screen.findByTestId("field-conflict", {}, { timeout: 10_000 });
     await waitFor(() => expect(conflict.textContent).toContain(words), { timeout: 10_000 });
     expect(conflict.textContent).toContain("My last words");
-    expect(within(conflict).queryAllByRole("button").map((b) => b.textContent)).toEqual(why === "held" ? ["Take theirs"] : []);
+    expect(within(conflict).queryAllByRole("button").map((b) => b.textContent)).toEqual(why === "held" ? ["Use theirs"] : []);
     dropText(ME, ID, "en");
   });
 
@@ -346,7 +353,7 @@ describe("a request that closes while someone writes in it", () => {
     s.state.mayWriteShared = false;
     fireEvent.change(summary, { target: { value: "My last words" } });
     const note = await screen.findByTestId("editor-carried", {}, { timeout: 10_000 });
-    await waitFor(() => expect(note.textContent).toContain("You may not write in the draft, so they aren't saved. They stay here, and in this browser. Copy them, or ask someone who may write here to put them in."), { timeout: 10_000 });
+    await waitFor(() => expect(note.textContent).toContain("You don't have permission to edit the draft, so your edits weren't saved. Copy them or ask an editor to apply them."), { timeout: 10_000 });
     stays(summary);
     expect(s.state.shared.fields["summary"]).toBe("In the request");
     // Nothing to try again: it would be refused again.
@@ -361,7 +368,7 @@ describe("a request that closes while someone writes in it", () => {
     s.state.held = true;
     fireEvent.change(summary, { target: { value: "My last words" } });
     const note = await screen.findByTestId("editor-carried", {}, { timeout: 10_000 });
-    await waitFor(() => expect(note.textContent).toContain("Anna is editing the draft, so they aren't saved yet. They stay here, and in this browser. Take over to save them."), { timeout: 10_000 });
+    await waitFor(() => expect(note.textContent).toContain("Anna is editing the draft, so your edits weren't saved yet. Take over editing to save them."), { timeout: 10_000 });
     stays(summary);
     expect(s.state.shared.fields["summary"]).toBe("In the request");
     expect(screen.queryByTestId("unsaved-changes")).toBeNull();
@@ -375,7 +382,7 @@ describe("a request that closes while someone writes in it", () => {
     const s = site();
     const summary = await open(s);
     s.close("published");
-    Object.assign(s.state, { held: true, warns: true });
+    Object.assign(s.state, { held: true, unheard: true, warns: true });
     fireEvent.change(summary, { target: { value: "My last words" } });
     await screen.findByTestId("lease-other", {}, { timeout: 10_000 });
     await waitFor(() => expect(s.state.shared.fields["summary"]).toBe("My last words"), { timeout: 10_000 });

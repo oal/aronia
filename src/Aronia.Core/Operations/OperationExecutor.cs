@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Aronia.Events;
+using Aronia.Live;
 using Aronia.Problems;
 using Aronia.Schema;
 using Aronia.Storage;
@@ -150,6 +151,7 @@ public sealed partial class OperationExecutor(
                     {
                         await session.Events.AppendAsync(context.Events, cancellationToken).ConfigureAwait(false);
                     }
+                    await AgentPresence.RecordAsync(context, cancellationToken).ConfigureAwait(false);
                     await session.CommitAsync(cancellationToken).ConfigureAwait(false);
                 }
                 catch
@@ -1051,6 +1053,9 @@ public sealed partial class OperationExecutor(
                 }
                 return new OperationOutcome(result, options.DryRun);
             }
+
+            // An agent's successful write shows it as present on the entries it wrote to (never a dry run, read or replay).
+            await AgentPresence.RecordAsync(context, cancellationToken).ConfigureAwait(false);
 
             // What is kept to answer a retry (a confirm token's concurrent claim, an idempotency key's replay): a result
             // carrying a secret meant to be shown once is kept without it. Nothing is kept of a call with neither.

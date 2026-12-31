@@ -8,6 +8,7 @@ import { AppProvider, AppRoot, type AppServices } from "../src/app.js";
 import { assistantClientFor, type AssistantConfig } from "../src/assistant/wire.js";
 import type { UiLanguage } from "../src/i18n/i18n.js";
 import { faviconsFor, type Favicons } from "../src/model/favicons.js";
+import { presenceAnswer, quietStream } from "./live.js";
 import { publishingTogether } from "./publishTogether.js";
 import { Session, type SessionEnvironment } from "../src/session.js";
 
@@ -27,20 +28,28 @@ export interface Call {
   confirmToken: string | null;
   /** The request outlives the page that makes it. */
   keepalive?: true;
+  /** The Range header, when the call sent one (a media element or a ranged read). */
+  range?: string | null;
 }
 
 /**
  * One step of a scripted assistant turn: an event the host streams (`event` and its JSON `data`), or a promise the stream
  * waits on before going on (a test holds the turn there, as a model that is still thinking).
  */
-export type TurnStep = { event: string; data: Json } | { wait: Promise<unknown> };
+export type TurnStep = { event: string; data: Json; /** The event's own id, which a stream goes on from. */ id?: string } | { wait: Promise<unknown> };
 
 /**
  * A response: its status, JSON body and any extra headers (a dry run's `aronia-confirm-token`); or an assistant turn's
  * event stream (`events`), sent as server-sent events step by step. A stream stops when the request is aborted. Or a
- * file served beside the page (`file`, its address): its bytes are fetched when asked for.
+ * file served beside the page (`file`, its address): its bytes are fetched when asked for. Or raw bytes (`bytes`), as
+ * a media file is served.
  */
-export type Answer = { status: number; body: Json; headers?: { [name: string]: string } } | { status: 200; events: readonly TurnStep[]; body?: never } | { status: 200; file: string; body?: never } | undefined;
+export type Answer =
+  | { status: number; body: Json; headers?: { [name: string]: string } }
+  | { status: number; bytes: Uint8Array; headers?: { [name: string]: string }; body?: never }
+  | { status: 200; events: readonly TurnStep[]; body?: never }
+  | { status: 200; file: string; body?: never }
+  | undefined;
 
 /** `entries.find`'s and `entries.search`'s `q` in the easy cases: every word somewhere in the text, in any order. */
 export const hasWords = (text: string | null | undefined, q: string): boolean => {
@@ -77,7 +86,13 @@ function defaults(call: Call): Answer {
   const url = new URL(call.path, "https://cms.example.com");
   // A checkpoint, which a conflict's choice makes of the text that isn't chosen.
   if (call.method === "POST" && /\/entries\/[^/]+\/checkpoints$/.test(url.pathname)) return { status: 201, body: { versions: [], dryRun: false } };
+  const said = presenceAnswer(url.pathname, call);
+  if (said) return said;
   switch (url.pathname) {
+    case `${BASE}/live`:
+      return { status: 200, events: quietStream() };
+    case `${BASE}/presence`:
+      return { status: 200, body: { items: [], more: false } };
     case `${BASE}/access`:
       return { status: 200, body: accessOf() };
     case `${BASE}/sites`:
@@ -126,6 +141,7 @@ export function fakeHost(answers: Handler, { user = OLA, signedIn }: SignedIn = 
       idempotencyKey: new Headers(init?.headers).get("idempotency-key"),
       file: init?.body instanceof FormData ? ((init.body.get("file") as File | null)?.name ?? null) : null,
       confirmToken: new Headers(init?.headers).get("aronia-confirm-token"),
+      range: new Headers(init?.headers).get("range"),
       ...(init?.keepalive ? { keepalive: true as const } : {}),
     };
     calls.push(call);
@@ -144,6 +160,7 @@ export function fakeHost(answers: Handler, { user = OLA, signedIn }: SignedIn = 
     const answer = (await handle(call)) ?? defaults(call);
     if (answer && "events" in answer) return stream(answer.events, init?.signal ?? null);
     if (answer && "file" in answer) return fetch(answer.file, { signal: init?.signal ?? null });
+    if (answer && "bytes" in answer) return new Response(answer.bytes as unknown as BodyInit, { status: answer.status, ...(answer.headers ? { headers: answer.headers } : {}) });
     return answer ? json(answer.status, withAddresses(answer.body), answer.headers) : json(404, { code: "not_found", title: "Not found", status: 404, reason: "operation" });
   };
   const env: SessionEnvironment = {
@@ -174,7 +191,7 @@ function stream(steps: readonly TurnStep[], signal: AbortSignal | null): Respons
           await Promise.race([step.wait, new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }))]);
           continue;
         }
-        controller.enqueue(encoder.encode(`event: ${step.event}\ndata: ${JSON.stringify(step.data)}\n\n`));
+        controller.enqueue(encoder.encode(`${step.id === undefined ? "" : `id: ${step.id}\n`}event: ${step.event}\ndata: ${JSON.stringify(step.data)}\n\n`));
         // A step at a time, as a model streams.
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
@@ -204,6 +221,8 @@ export interface RenderOptions {
   languages?: readonly UiLanguage[];
   /** `aronia-config`'s assistant (default none: the host doesn't have it on). */
   assistant?: AssistantConfig | null;
+  /** Whether presence and the live stream are on in `aronia-config` (default true). */
+  live?: boolean;
   /**
    * Sites' favicons: by origin, the one URL its favicon loads from (a data: URL or one served beside the stories), or the
    * page's favicons as a test controls them. Default none: every site shows its letters, and nothing is fetched.
@@ -235,7 +254,7 @@ export function servicesFor(host: FakeHost, options: RenderOptions = {}): AppSer
   return {
     session,
     api: authoringFor(session, fetchImpl),
-    config: { languages: options.languages ?? ["en", "nb"], assistant: options.assistant ?? null },
+    config: { languages: options.languages ?? ["en", "nb"], assistant: options.assistant ?? null, live: options.live ?? true },
     navigate: host.env.navigate,
     browserLanguages: options.browserLanguages ?? ["en-US"],
     upload: uploaderFor(session, host.fetch),

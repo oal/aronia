@@ -59,6 +59,9 @@ public sealed record OperationDescription(
 
     /// <summary>Answers with a file instead of JSON (<c>IFileResult</c>, as <c>uploads.file</c> does).</summary>
     public bool File { get; init; }
+
+    /// <summary>Answers with a live event stream instead of JSON (<c>IEventStreamResult</c>, as <c>live.stream</c> does).</summary>
+    public bool Stream { get; init; }
 }
 
 /// <summary>

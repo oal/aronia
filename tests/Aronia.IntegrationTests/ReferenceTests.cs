@@ -184,7 +184,7 @@ public sealed class ReferenceTests
     {
         await using var host = await Hosts.StartAsync();
         var (author, root) = await Entries.DocsRootAsync(host);
-        var image = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "image", ["fields"] = new JsonObject { ["alt"] = "A lighthouse" } });
+        var image = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "image", ["fields"] = new JsonObject { ["alt"] = "A lighthouse", ["decorative"] = true } });
         (await host.Authoring.PatchJson($"entries/{root}", new JsonObject { ["set"] = new JsonObject { ["hero"] = image } })).Expect(HttpStatusCode.OK);
         (await host.Authoring.PatchJson($"entries/{author}", new JsonObject { ["set"] = new JsonObject { ["portrait"] = image } })).Expect(HttpStatusCode.OK);
         (await host.Authoring.PatchJson($"entries/{root}", new JsonObject { ["set"] = new JsonObject { ["hero"] = author } })).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
@@ -195,9 +195,19 @@ public sealed class ReferenceTests
         Assert.Equal(image, (string?)hero["id"]);
         Assert.Equal("image", (string?)hero["type"]);
         Assert.Equal("A lighthouse", (string?)hero["alt"]);
+        Assert.True((bool)hero["decorative"]!);
         Assert.Equal("A lighthouse", (string?)hero["sys"]!["title"]);
         Assert.True(hero.AsObject().ContainsKey("url"));
         Assert.True(hero.AsObject().ContainsKey("width"));
+
+        // GraphQL returns the stub's decorative value, and a whole read of the asset has the field too.
+        var gql = (await host.Query.PostJson("graphql", new JsonObject
+        {
+            ["query"] = $$"""{ entry(id: "{{root}}", site: "docs") { ... on Article { hero { id alt decorative } } } asset: entry(id: "{{image}}", site: "docs") { ... on Image { id alt decorative } } }""",
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.True(gql["errors"] is null, gql.ToJsonString());
+        Assert.True((bool)gql["data"]!["entry"]!["hero"]!["decorative"]!);
+        Assert.True((bool)gql["data"]!["asset"]!["decorative"]!);
     }
 
     [Fact]

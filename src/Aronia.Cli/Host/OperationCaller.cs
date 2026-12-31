@@ -97,6 +97,11 @@ internal static class OperationCaller
         {
             headers["Idempotency-Key"] = key;
         }
+        if (operation.Stream && !options.DryRun)
+        {
+            throw new CliProblemException(new CliProblem("usage", "notSupported",
+                $"'{operation.Name}' answers with a live event stream (server-sent events), which the CLI doesn't read."));
+        }
         if (operation.File && !options.DryRun)
         {
             if (options.File is null)

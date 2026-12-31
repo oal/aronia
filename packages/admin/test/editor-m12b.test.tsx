@@ -206,7 +206,7 @@ describe("locales", () => {
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: /^Add Norwegian/ }));
     const dialog = await screen.findByTestId("add-locale");
-    expect(within(dialog).getByRole("radio", { name: /A copy of English/ })).toHaveProperty("checked", true);
+    expect(within(dialog).getByRole("radio", { name: /Copy from English/ })).toHaveProperty("checked", true);
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByRole("button", { name: /^Add Norwegian/ }));
     await waitFor(() => expect(calls(h, "POST", `${BASE}/entries/${ID}/locales`)).toHaveLength(1));
@@ -302,7 +302,7 @@ describe("history", () => {
     // The form reads the draft again and shows what came back, and the version leaves the stage.
     await waitFor(() => expect(screen.getByRole("textbox", { name: /^Summary/ })).toHaveProperty("value", "Old summary"));
     expect(screen.queryByTestId("version-stage")).toBeNull();
-    expect(screen.getByTestId("toast").textContent).toContain("is back. Nothing is published.");
+    expect(screen.getByTestId("toast").textContent).toContain("Not yet published.");
   });
 });
 
@@ -487,12 +487,12 @@ describe("conflict markers", () => {
     await open(host(() => undefined, (state) => {
       state.sys = { conflicts: [marker] };
     }));
-    expect((await screen.findByTestId("markers-notice")).textContent).toContain("1 field has two edits to choose between");
+    expect((await screen.findByTestId("markers-notice")).textContent).toContain("1 field has conflicting edits");
     const box = await screen.findByTestId("field-marker");
-    expect(box.textContent).toContain("also edited in a request");
+    expect(box.textContent).toContain("Also edited in a request");
     expect(box.textContent).not.toContain("ublished");
     expect(within(box).getByText("From the campaign")).toBeTruthy();
-    expect(within(box).getByRole("button", { name: "Take the request's" })).toBeTruthy();
+    expect(within(box).getByRole("button", { name: "Use request version" })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -511,7 +511,7 @@ describe("conflict markers", () => {
       },
     );
     await open(h);
-    expect((await screen.findByTestId("markers-notice")).textContent).toContain("1 field has two edits");
+    expect((await screen.findByTestId("markers-notice")).textContent).toContain("1 field has conflicting edits");
     const box = await screen.findByTestId("field-marker");
     expect(within(box).getByText("From the campaign")).toBeTruthy();
     expect(within(box).queryByText("Published by Kari")).toBeNull();
@@ -543,7 +543,7 @@ describe("conflict markers", () => {
     expect(within(box).getByText("Published by Kari")).toBeTruthy();
     expect(await within(box).findByText("The base")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(box).getByRole("button", { name: "Take theirs" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Use published" }));
     await waitFor(() => expect(calls(h, "POST", `${BASE}/entries/${ID}/conflicts`)).toHaveLength(1));
     expect(calls(h, "POST", `${BASE}/entries/${ID}/conflicts`)[0]!.body).toMatchObject({ locale: "en", resolutions: [{ field: "summary", take: "theirs" }], baseRevision: 3 });
     await waitFor(() => expect(screen.queryByTestId("field-marker")).toBeNull());
@@ -637,10 +637,10 @@ describe("the picker's Create new", () => {
     fireEvent.click(await within(picker).findByRole("button", { name: "Create new…" }));
     const step = await within(picker).findByTestId("create-step");
     fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "About us" } });
-    const slug = within(step).getByRole("textbox", { name: "Address name" });
+    const slug = within(step).getByRole("textbox", { name: "Slug" });
     expect(slug).toHaveProperty("value", "about-us");
     fireEvent.change(slug, { target: { value: "About.us" } });
-    expect(within(step).getByText(/Use lowercase letters, digits, hyphens \(-\) and underscores \(_\), starting and ending with a letter or digit\./)).toBeTruthy();
+    expect(within(step).getByText(/Use lowercase letters, digits, hyphens \(-\), and underscores \(_\), starting and ending with a letter or digit\./)).toBeTruthy();
     expect(within(step).getByRole<HTMLButtonElement>("button", { name: "Create" }).disabled).toBe(true);
     fireEvent.change(slug, { target: { value: "about_us--2" } });
     expect(within(step).queryByText(/Use lowercase letters/)).toBeNull();
@@ -692,12 +692,12 @@ describe("the picker's Create new, made safe", () => {
     expect(made).toHaveLength(2);
     expect(made[0]!.idempotencyKey).toBeTruthy();
     expect(made[1]!.idempotencyKey).toBe(made[0]!.idempotencyKey);
-    fireEvent.click(within(step).getByRole("button", { name: "Open it" }));
+    fireEvent.click(within(step).getByRole("button", { name: "Open" }));
     expect(await within(picker).findByTestId("create-form")).toBeTruthy();
     expect(calls(h, "POST", `${BASE}/entries`)).toHaveLength(2);
   });
 
-  it("takes the new entry's lease and holds a refused value in its form, with Done kept until it is dealt with", async () => {
+  it("claims the new entry's field and holds a refused value in its form, with Done kept until it is dealt with", async () => {
     const h = host(((call) => {
       const path = pathOf(call);
       if (path === `${BASE}/entries` && call.method === "POST") return { status: 201, body: { entry: author("Ingrid") } };
@@ -714,8 +714,8 @@ describe("the picker's Create new, made safe", () => {
     fireEvent.change(within(step).getByRole("textbox", { name: "Name" }), { target: { value: "Ingrid" } });
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
     const form = await within(picker).findByTestId("create-form");
-    await waitFor(() => expect(calls(h, "POST", `${BASE}/entries/${AUTHOR}/leases`).length + calls(h, "PUT", `${BASE}/entries/${AUTHOR}/leases`).length).toBeGreaterThan(0));
     fireEvent.change(within(form).getByRole("textbox", { name: /^Name/ }), { target: { value: "A name far too long" } });
+    await waitFor(() => expect(calls(h, "POST", `${BASE}/entries/${AUTHOR}/leases`).map((c) => c.body)).toEqual([{ locale: null, target: "shared", field: "name" }]));
     await act(async () => fireEvent.click(within(form).getByRole("button", { name: "Done" })));
     const notice = await within(form).findByTestId("unsaved-changes");
     expect(notice.textContent).toContain("“Name” is too long");
@@ -744,7 +744,7 @@ describe("the picker's Create new, made safe", () => {
     fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Team" } });
     // The latest page is chosen until the person picks.
     await waitFor(() => expect(within(step).getByRole("radio", { name: /Home/ })).toHaveProperty("checked", true));
-    fireEvent.change(within(step).getByRole("searchbox", { name: "Find the page to put it under" }), { target: { value: "Abo" } });
+    fireEvent.change(within(step).getByRole("searchbox", { name: "Find parent page" }), { target: { value: "Abo" } });
     fireEvent.click(await within(step).findByRole("radio", { name: /About us/ }, { timeout: 2000 }));
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
@@ -1260,7 +1260,7 @@ describe("working in a request", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "New request…" }));
     const dialog = await screen.findByTestId("new-changeset");
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Spring campaign" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create and work in it" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create and switch" }));
     await waitFor(() => expect(inChangeset()).toBe(true));
     await waitFor(() => expect(screen.getByTestId("working-in").textContent).toContain("Edits go to Spring campaign"));
     // The banner's words stay for screen readers, as the switch's description.
@@ -1297,18 +1297,18 @@ describe("working in a request", () => {
     await screen.findByTestId("unsaved-changes");
     // The frame says plainly that the changeset no longer takes edits.
     await waitFor(() => expect(screen.getByTestId("working-in").dataset["closed"]).toBe("true"));
-    expect(screen.getByTestId("working-closed").textContent).toContain("no longer takes edits");
+    expect(screen.getByTestId("working-closed").textContent).toContain("no longer accepts edits");
     // Said as an alert; the frame drops the changeset's indigo for the attention edge.
     expect(screen.getByTestId("working-closed").getAttribute("role")).toBe("alert");
     expect(document.querySelector(".app")?.getAttribute("data-layer")).toBe("closed");
-    fireEvent.click(within(screen.getByTestId("working-closed")).getByRole("button", { name: "Back to the draft" }));
+    fireEvent.click(within(screen.getByTestId("working-closed")).getByRole("button", { name: "Back to draft" }));
     const dialog = await screen.findByTestId("leave-dialog");
     expect(dialog.dataset["kind"]).toBe("switch");
     expect(within(dialog).getByTestId("leave-unsaved").textContent).toContain("Heading");
     expect(await axeViolations()).toEqual([]);
     // Copy: to the clipboard, or (without one) shown to copy by hand.
-    fireEvent.click(within(dialog).getByRole("button", { name: "Copy what isn't saved" }));
-    await waitFor(() => expect(within(dialog).queryByText("Copied what isn't saved.") ?? within(dialog).queryByRole("textbox")).toBeTruthy());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Copy unsaved changes" }));
+    await waitFor(() => expect(within(dialog).queryByText("Copied unsaved changes.") ?? within(dialog).queryByRole("textbox")).toBeTruthy());
     const manual = within(dialog).queryByRole("textbox");
     if (manual) expect((manual as HTMLTextAreaElement).value).toContain("Heading: Typed in the changeset");
     // Keep editing: still in the changeset, the value still in the form.
@@ -1421,7 +1421,7 @@ describe("working in a request", () => {
     expect(screen.getByTestId("working-left-region").getAttribute("role")).toBe("status");
     expect(screen.getByTestId("working-left-region").contains(notice)).toBe(true);
     expect(notice.textContent).toContain("Spring campaign has been published.");
-    expect(notice.textContent).toContain("What you write next goes to the draft.");
+    expect(notice.textContent).toContain("Further edits go to the draft.");
     expect(within(notice).getByRole("link", { name: "Spring campaign" }).getAttribute("href")).toBe(`/admin/changesets/${CS}`);
     expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
     expect(inChangeset()).toBe(false);
@@ -1429,7 +1429,7 @@ describe("working in a request", () => {
     // The form is the shared draft's; the finished changeset's was never read.
     expect(readsIn(h, CS)).toBe(false);
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(notice).getByRole("button", { name: "Close notice" }));
+    fireEvent.click(within(notice).getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(screen.queryByTestId("working-left")).toBeNull());
     expect(screen.getByTestId("working-left-region")).toBeTruthy();
   });

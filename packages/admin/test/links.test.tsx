@@ -53,7 +53,7 @@ describe("a link's address", () => {
     expect(to({ title: "Guide", url: null })).toBe(`the guide (Guide, ${entry})`);
     expect(to({ title: null, url: "/guide" })).toBe("the guide (Untitled, /guide)");
     expect(to({ title: null, url: null })).toBe(`the guide (Untitled, ${entry})`);
-    expect(to(null)).toBe(`the guide (an entry you can't read, ${entry})`);
+    expect(to(null)).toBe(`the guide (an entry you don't have access to, ${entry})`);
     expect(shown([["the guide", bare]], "address", new Map([[entry, { title: null, url: null, failed: true }]]))).toBe(`the guide (an entry that couldn't be loaded, ${entry})`);
     expect(shown([["the guide", bare]])).toBe(`the guide (${entry})`);
     expect(shown([["when we open", internal("a\u200bb")]])).toBe("when we open (Opening hours, /hours#a%E2%80%8Bb)");

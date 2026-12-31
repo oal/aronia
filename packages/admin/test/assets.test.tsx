@@ -86,6 +86,7 @@ const operations = [
   "drafts.checkpoint",
   "uploads.create",
   "uploads.file",
+  "uploads.link",
 ];
 
 const file = (sha: string, name: string, mediaType: string, extra: { [key: string]: Json } = {}): Json => ({ sha256: sha, name, mediaType, size: 245_760, width: 1600, height: 1067, focalPoint: null, ...extra });
@@ -141,6 +142,10 @@ function host(extra: Handler = () => undefined) {
       return { status: 201, body: created(made(++count), body.type, null) };
     }
     if (path.startsWith(`${BASE}/uploads/`) && path.endsWith("/file")) return { status: 200, body: "image" };
+    if (path.startsWith(`${BASE}/uploads/`) && path.endsWith("/link")) {
+      const sha = path.split("/")[5] ?? "";
+      return { status: 200, body: { url: `${BASE}/uploads/${sha}/content?access=4102444800~test`, expiresAt: "2100-01-01T00:00:00Z" } };
+    }
     return undefined;
   });
 }
@@ -157,7 +162,7 @@ describe("the media library", () => {
     const h = host();
     const grid = await openLibrary(h);
     // The filters have the place of the site's pages, which are a press away.
-    fireEvent.click(await screen.findByRole("button", { name: "The site's pages" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Site pages" }));
     const nav = await screen.findByTestId("also-on-site");
     expect(within(nav).getByRole("link", { name: "Media" }).getAttribute("aria-current")).toBe("page");
     const find = url(finds(h)[0]!).searchParams;
@@ -287,11 +292,11 @@ describe("uploads", () => {
     const dropped = [new File(["x"], "dropped.jpg", { type: "image/jpeg" })];
     const dataTransfer = { types: ["Files"], files: dropped, dropEffect: "none" };
     fireEvent.dragEnter(library, { dataTransfer });
-    expect(await screen.findByText("Drop the files to upload them")).toBeTruthy();
+    expect(await screen.findByText("Drop files to upload")).toBeTruthy();
     fireEvent.drop(library, { dataTransfer });
-    expect(screen.queryByText("Drop the files to upload them")).toBeNull();
+    expect(screen.queryByText("Drop files to upload")).toBeNull();
     await waitFor(() => expect(h.calls.find((c) => pathOf(c) === `${BASE}/uploads`)?.file).toBe("dropped.jpg"));
-    await waitFor(() => expect(screen.getByTestId("upload-announcer").textContent).toBe("dropped.jpg is uploaded."));
+    await waitFor(() => expect(screen.getByTestId("upload-announcer").textContent).toBe("Uploaded dropped.jpg."));
   });
 
   it("cancels a file, or all of them, and makes no asset for a cancelled file even when its upload answers after", async () => {
@@ -305,10 +310,10 @@ describe("uploads", () => {
     // Three upload at once; the fourth waits. Each has its Cancel.
     await waitFor(() => expect(h.calls.filter((c) => pathOf(c) === `${BASE}/uploads`)).toHaveLength(3));
     expect(within(list).getAllByTestId("upload-cancel")).toHaveLength(4);
-    fireEvent.click(within(list).getByRole("button", { name: "Cancel uploading one.jpg" }));
+    fireEvent.click(within(list).getByRole("button", { name: "Cancel upload of one.jpg" }));
     const stateOf = (name: string) => within(list).getAllByTestId("upload-item").find((i) => i.textContent?.includes(name))!.dataset["state"];
     expect(stateOf("one.jpg")).toBe("cancelled");
-    expect(screen.getByTestId("upload-announcer").textContent).toBe("1 upload canceled.");
+    expect(screen.getByTestId("upload-announcer").textContent).toBe("Canceled 1 upload.");
     fireEvent.click(within(list).getByTestId("upload-cancel-all"));
     expect(names.map(stateOf)).toEqual(["cancelled", "cancelled", "cancelled", "cancelled"]);
     expect(within(list).queryByTestId("upload-cancel-all")).toBeNull();
@@ -319,7 +324,7 @@ describe("uploads", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(h.calls.filter((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")).toEqual([]);
     expect(h.calls.filter((c) => pathOf(c) === `${BASE}/uploads`).map((c) => c.file)).not.toContain("four.jpg");
-    fireEvent.click(within(list).getByRole("button", { name: "Clear the list" }));
+    fireEvent.click(within(list).getByRole("button", { name: "Clear list" }));
     expect(screen.queryByTestId("upload-list")).toBeNull();
   });
 
@@ -334,7 +339,7 @@ describe("uploads", () => {
     const all = await screen.findByRole("link", { name: "All requests" });
     fireEvent.click(all);
     const dialog = await screen.findByTestId("upload-leave-dialog");
-    expect(within(dialog).getByText("Files are still uploading")).toBeTruthy();
+    expect(within(dialog).getByText("Uploads in progress")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("upload-leave-stay"));
     await waitFor(() => expect(screen.queryByTestId("upload-leave-dialog")).toBeNull());
@@ -351,7 +356,7 @@ describe("uploads", () => {
     const h = uploadHost("none");
     await openLibrary(h);
     fireEvent.dragEnter(screen.getByTestId("asset-library"), { dataTransfer: { types: ["text/plain"], files: [] } });
-    expect(screen.queryByText("Drop the files to upload them")).toBeNull();
+    expect(screen.queryByText("Drop files to upload")).toBeNull();
   });
 });
 
@@ -425,9 +430,9 @@ describe("an asset's form", () => {
   it("shows the image large and moves its focal point with the keyboard, written through the form's patch", async () => {
     const h = editorHost();
     renderAt(`/admin/entries/${IMG}`, h);
-    const marker = await screen.findByRole("slider", { name: "Part to keep in view" });
-    expect(marker.getAttribute("aria-valuetext")).toBe("Not set, the center");
-    expect(screen.getByTestId("focal-text").textContent).toBe("Nothing chosen: crops keep the center.");
+    const marker = await screen.findByRole("slider", { name: "Focal point" });
+    expect(marker.getAttribute("aria-valuetext")).toBe("Center (default)");
+    expect(screen.getByTestId("focal-text").textContent).toBe("Not set (crops center on the image).");
     expect(screen.getByTestId("blob-facts").textContent).toBe("image/jpeg · 1,600 × 1,067 · 240 KB");
     // The file field is labelled File, never by its key.
     expect(screen.getAllByText("File", { exact: true }).length).toBeGreaterThan(0);
@@ -436,26 +441,41 @@ describe("an asset's form", () => {
     expect(h.calls.some((c) => pathOf(c).endsWith("/file") && url(c).searchParams.get("w") === "1080")).toBe(true);
     act(() => marker.focus());
     fireEvent.keyDown(marker, { key: "ArrowRight", shiftKey: true });
-    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Keeps in view: 60% from the left, 50% from the top."));
-    fireEvent.keyDown(screen.getByRole("slider", { name: "Part to keep in view" }), { key: "ArrowUp" });
-    await waitFor(() => expect(screen.getByRole("slider", { name: "Part to keep in view" }).getAttribute("aria-valuetext")).toBe("60% from the left, 49% from the top"));
-    fireEvent.blur(screen.getByRole("slider", { name: "Part to keep in view" }));
+    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Focal point: 60% from left, 50% from top."));
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Focal point" }), { key: "ArrowUp" });
+    await waitFor(() => expect(screen.getByRole("slider", { name: "Focal point" }).getAttribute("aria-valuetext")).toBe("60% from left, 49% from top"));
+    fireEvent.blur(screen.getByRole("slider", { name: "Focal point" }));
     await waitFor(() => expect(h.calls.some((c) => c.method === "PATCH")).toBe(true));
     const patches = h.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { set?: { [key: string]: Json } });
     expect(patches.at(-1)!.set!["blob"]).toEqual({ sha256: "aa".repeat(32), name: "lake.jpg", focalPoint: { x: 0.6, y: 0.49 } });
     const frame = screen.getByTestId("focal-frame");
     expect(frame.style.getPropertyValue("--fx")).toBe("60%");
     // Home puts it back in the centre; Clear removes it.
-    fireEvent.keyDown(screen.getByRole("slider", { name: "Part to keep in view" }), { key: "Home" });
-    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Keeps in view: 50% from the left, 50% from the top."));
-    fireEvent.click(screen.getByRole("button", { name: "Keep the center instead" }));
-    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Nothing chosen: crops keep the center."));
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Focal point" }), { key: "Home" });
+    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Focal point: 50% from left, 50% from top."));
+    fireEvent.click(screen.getByRole("button", { name: "Reset to center" }));
+    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Not set (crops center on the image)."));
     expect(await axeViolations()).toEqual([]);
+  });
+
+  it("shows a video's file with the media player on the stage, while images keep the focal point picker", async () => {
+    const video = { sha256: "ab".repeat(32), name: "reading-room.webm", mediaType: "video/webm", size: 4_000_000, width: 1280, height: 720, focalPoint: null };
+    const h = editorHost((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/entries/${IMG}` && call.method === "GET") return { status: 200, body: imageEntry({ alt: "Reading room tour", blob: video }, 2) };
+      return undefined;
+    });
+    renderAt(`/admin/entries/${IMG}`, h);
+    const player = await screen.findByTestId("media-player-video");
+    expect(screen.getByTestId("editor-stage").contains(player)).toBe(true);
+    expect(player.getAttribute("aria-label")).toBe("Reading room tour");
+    expect(screen.queryByRole("slider", { name: "Part to keep in view" })).toBeNull();
+    await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/uploads/${video.sha256}/link`)).toBe(true));
   });
 
   it("has the file on the stage and its fields open in the drawer", async () => {
     renderAt(`/admin/entries/${IMG}`, editorHost());
-    const marker = await screen.findByRole("slider", { name: "Part to keep in view" });
+    const marker = await screen.findByRole("slider", { name: "Focal point" });
     expect(screen.getByTestId("editor-stage").contains(marker)).toBe(true);
     const drawer = screen.getByTestId("editor-drawer");
     await waitFor(() => expect(within(drawer).getByRole("textbox", { name: "Alt text" })).toBeTruthy());
@@ -466,7 +486,7 @@ describe("an asset's form", () => {
   it("updates the image's alt text as the title is typed, through the memoised blob row", async () => {
     const h = editorHost();
     renderAt(`/admin/entries/${IMG}`, h);
-    await screen.findByRole("slider", { name: "Part to keep in view" });
+    await screen.findByRole("slider", { name: "Focal point" });
     fireEvent.change(screen.getByRole("textbox", { name: "Alt text" }), { target: { value: "A lake at dusk" } });
     await waitFor(() => expect(document.querySelector(".focal-frame img")?.getAttribute("alt")).toBe("A lake at dusk"));
   });
@@ -574,7 +594,7 @@ describe("an asset's form", () => {
     });
     renderAt(`/admin/entries/${IMG}?changeset=${CS}`, h);
     const panel = await screen.findByTestId("where-used");
-    await within(panel).findByText("Nothing uses it in this request or on the site.");
+    await within(panel).findByText("Not used in published content or this request.");
     expect(url(h.calls.find((c) => pathOf(c) === `${BASE}/entries/${IMG}/references`)!).searchParams.get("changeset")).toBe(CS);
   });
 });
@@ -629,7 +649,7 @@ describe("the asset picker", () => {
     expect(await axeViolations()).toEqual([]);
     // The bar says what is chosen; another choice takes its place, and nothing is written yet.
     const useIt = within(picker).getByTestId("picker-use");
-    expect(useIt.textContent).toBe("Use picture");
+    expect(useIt.textContent).toBe("Use image");
     expect(useIt.hasAttribute("disabled")).toBe(true);
     fireEvent.click(tiles[1]!);
     fireEvent.click(tiles[0]!);
@@ -654,7 +674,7 @@ describe("the asset picker", () => {
     await waitFor(() => expect(document.activeElement).toBe(search));
     // Only pictures fit the field, and a deleted one can't be chosen: neither is asked about.
     expect(within(picker).queryByRole("radio", { name: "Images" })).toBeNull();
-    expect(within(picker).queryByText("The site's pages")).toBeNull();
+    expect(within(picker).queryByText("Site pages")).toBeNull();
     const address = window.location.href;
     fireEvent.change(search, { target: { value: "lake" } });
     await waitFor(() => expect(finds(h).some((c) => url(c).searchParams.get("q") === "lake")).toBe(true));
@@ -730,12 +750,12 @@ describe("a field whose picture is gone", () => {
   it("says that the picture was deleted, and offers another", async () => {
     renderAt(`/admin/entries/${ARTICLE}`, goneHost(true));
     const gone = await screen.findByTestId("asset-gone");
-    expect(gone.textContent).toBe("This picture was deletedChoose another, or remove it from here.");
+    expect(gone.textContent).toBe("Image deletedChoose another or remove it.");
     const field = gone.closest<HTMLElement>("[data-path]")!;
     expect(field.textContent).not.toContain("Untitled");
     expect(field.textContent).not.toContain("No preview");
     // The same in a list of them.
-    expect((await screen.findByTestId("ref-gone")).textContent).toContain("This was deleted");
+    expect((await screen.findByTestId("ref-gone")).textContent).toContain("Deleted");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(field).getByRole("button", { name: "Choose from Media…" }));
     expect(await screen.findByTestId("entry-picker")).toBeTruthy();
@@ -759,7 +779,7 @@ describe("a field whose picture is gone", () => {
 
   it("doesn't say it was deleted when the core doesn't", async () => {
     renderAt(`/admin/entries/${ARTICLE}`, goneHost(false), { browserLanguages: ["nb-NO"] });
-    expect((await screen.findByTestId("asset-gone")).textContent).toContain("Den kan være slettet, eller du mangler tilgang til den.");
+    expect((await screen.findByTestId("asset-gone")).textContent).toContain("Den kan være slettet eller utenfor din tilgang.");
   });
 });
 
@@ -774,16 +794,16 @@ describe("a model whose assets are pictures alone", () => {
 
   it("says pictures alone, and has no filter for kinds there are none of", async () => {
     await openLibrary(host());
-    expect(screen.getAllByText("Kind of file").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("File type").length).toBeGreaterThan(0);
     cleanup();
     await openLibrary(picturesHost());
-    expect(screen.getByText("Images. Drop files anywhere on this page to upload.")).toBeTruthy();
-    expect(screen.queryByText("Kind of file")).toBeNull();
+    expect(screen.getByText("Images. Drop files anywhere to upload.")).toBeTruthy();
+    expect(screen.queryByText("File type")).toBeNull();
   });
 
   it.each([
-    ["en", "This kind of file can't be used here. These can: images."],
-    ["nb-NO", "Denne typen fil kan ikke brukes her. Dette kan brukes: bilder."],
+    ["en", "This file type isn't supported here. Allowed: images."],
+    ["nb-NO", "Filtypen støttes ikke her. Tillatt: bilder."],
   ])("refuses another kind of file in its own words (%s)", async (language, words) => {
     await openLibrary(picturesHost(wrongKind), "/admin/assets", [language]);
     fireEvent.change(screen.getByTestId("asset-file-input"), { target: { files: [new File(["z"], "terms.pdf", { type: "application/pdf" })] } });
@@ -912,18 +932,23 @@ describe("the asset picker, when something takes its time", () => {
 
   it("says in its bar who took over editing, and keeps the choice without using it", async () => {
     let taken = false;
-    const h = pickerHost((call) =>
-      taken && pathOf(call) === `${BASE}/entries/${ARTICLE}/leases`
-        ? { status: 200, body: { entry: ARTICLE, locale: null, changeset: null, held: false, lease: { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari Nordmann", locale: null, layer: null, acquiredAt: "2026-11-29T10:00:00Z", expiresAt: "2026-11-29T10:02:00Z" }, takenOver: true, renewAfter: 30 } }
-        : undefined,
-    );
+    const kari = { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari Nordmann", locale: null, layer: null, field: "hero", since: "2026-11-29T10:00:00Z", expiresAt: "2099-11-29T10:02:00Z" };
+    let claims: () => void = () => undefined;
+    const claimed = new Promise<void>((resolve) => (claims = resolve));
+    const h = pickerHost((call) => {
+      if (pathOf(call) === `${BASE}/access`) return { status: 200, body: accessOf({ operations: [...operations, "live.stream"] }) };
+      if (pathOf(call) === `${BASE}/live`) return { status: 200, events: [{ event: "ready", data: { changed: false } }, { wait: claimed }, { event: "claim", data: { entry: ARTICLE, locale: null, changeset: null, field: "hero" } }, { wait: new Promise(() => undefined) }] };
+      return taken && pathOf(call) === `${BASE}/entries/${ARTICLE}` && call.method === "GET"
+        ? { status: 200, body: { ...(articleEntry() as { [key: string]: Json }), sys: { ...((articleEntry() as { [key: string]: Json })["sys"] as { [key: string]: Json }), leases: [kari] } } }
+        : undefined;
+    });
     const { picker } = await open(h);
-    await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${ARTICLE}/leases`)).toBe(true));
     const lake = tile(picker, /A lake at dawn/);
     fireEvent.click(lake);
     taken = true;
+    claims();
     fireEvent(window, new Event("online"));
-    await waitFor(() => expect(within(picker).getByTestId("picker-chosen").textContent).toBe("Kari Nordmann took over editing. Nothing can be put in the field now."));
+    await waitFor(() => expect(within(picker).getByTestId("picker-chosen").textContent).toBe("Kari Nordmann took over editing. No selectable items right now."));
     expect(within(picker).getByTestId("picker-use").hasAttribute("disabled")).toBe(true);
     fireEvent.doubleClick(lake);
     expect(screen.getByTestId("entry-picker")).toBeTruthy();
@@ -937,7 +962,7 @@ describe("the asset picker, when something takes its time", () => {
     act(() => onlineManager.setOnline(false));
     try {
       fireEvent.change(within(picker).getByRole("searchbox"), { target: { value: "pier" } });
-      expect((await within(picker).findByTestId("assets-offline")).textContent).toContain("No connection");
+      expect((await within(picker).findByTestId("assets-offline")).textContent).toContain("Offline");
       expect(within(picker).queryByTestId("asset-grid")).toBeNull();
     } finally {
       act(() => onlineManager.setOnline(true));
@@ -1063,7 +1088,7 @@ describe("an upload in an asset field that asks for its site", () => {
     pick(field);
     const question = await within(field).findByTestId("upload-site");
     expect(question.textContent).toContain("Choose a site for face.jpg.");
-    fireEvent.click(within(question).getByRole("button", { name: "Cancel uploading face.jpg" }));
+    fireEvent.click(within(question).getByRole("button", { name: "Cancel upload of face.jpg" }));
     expect(within(field).queryByTestId("upload-site")).toBeNull();
     expect(field.contains(document.activeElement)).toBe(true);
     expect(creates(h)).toEqual([]);

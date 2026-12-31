@@ -463,8 +463,8 @@ internal static class EntryWrites
             {
                 // Grant limits: the entry where this layer has it, and where a changed route anchor takes it (ADR 0033).
                 await CheckLimitsAsync(ctx, part, view, ct).ConfigureAwait(false);
-                // An edit: someone else's edit lease on the part warns it (or refuses it, with blocking leases).
-                await EditLeases.CheckWriteAsync(ctx, part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
+                // An edit: someone else's edit lease on the part warns it (or refuses it, with blocking leases). A claim meets it only when this save changes its field.
+                await EditLeases.CheckWriteAsync(ctx, part.Part.EntryId, part.Locale, part.Layer, ct, viewChanged?.ToList()).ConfigureAwait(false);
             }
             if (checkpointBeforeRemoval)
             {

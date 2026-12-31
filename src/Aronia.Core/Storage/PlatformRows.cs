@@ -530,7 +530,8 @@ public interface IPlatformStore
 
 /// <summary>
 /// A sync source as the target keeps it (<c>sync_sources</c>): the source environment, the cursor in its change feed applied
-/// so far, and the sync changeset being written or waiting (<see cref="CaughtUp"/>: the feed was read to its end into it).
+/// so far, and the sync changeset being written or waiting. <see cref="CaughtUp"/> is true when the last sync read the feed
+/// to its end, whether that changeset is waiting or has already been published.
 /// </summary>
 public sealed record SyncSourceRow(string Name, string Direction, Guid? SourceId, string? SourceName, string? SourceKind, string? Cursor, Guid? PendingChangeset,
     bool CaughtUp, DateTimeOffset? LastSyncedAt, DateTimeOffset? LastPublishedAt, DateTimeOffset UpdatedAt);
@@ -570,6 +571,9 @@ public static class WakeChannels
 
     /// <summary>A job run was queued.</summary>
     public const string Jobs = "aronia_jobs";
+
+    /// <summary>Presence or a lease changed (a form reported or left, or a claim was taken, released or taken over).</summary>
+    public const string Presence = "aronia_presence";
 }
 
 /// <summary>No listener: loops wake on their interval only.</summary>

@@ -36,7 +36,7 @@ remains is the human step: a real site in production on Aronia, its editors work
 | M23 | Editing any field in full screen ([13](13-admin.md#fields-over-the-page)) |
 | M24 | Comparing a changeset on its pages ([13](13-admin.md#comparing-on-the-pages-m24)) |
 
-Built since, without a number: SQLite storage, statistics, write mode and the Redirects view.
+Built since, without a number: SQLite storage, statistics, write mode, the Redirects view, and presence with field claims and live updates ([13](13-admin.md#working-together)).
 
 ## Open decisions
 
@@ -101,7 +101,7 @@ a reply-to in email, and a reference whose target must have every language that 
 | Resumable (tus) uploads | Streaming multipart uploads |
 | TOTP | Passkeys, optional passwords, OIDC (with the provider's MFA) |
 | Nuxt, SvelteKit and Next.js adapters | TanStack Start and Astro; the framework-free packages already work elsewhere |
-| Real-time co-editing | Edit leases and conflict markers |
+| Co-editing inside one formatted text | Edit leases, field claims and conflict markers |
 | `aronia upgrade` (every Aronia package to one version, with release notes) | `dotnet outdated`/`dotnet add package` and `npm install` at the one version every package shares; the template pins it |
 | `dotnet new aronia --starter docs\|marketing` | The minimal starter, the blog (`--starter blog`, [11](11-dx-testing.md#project-template)), and the sample site as an example model |
 | Native binaries for macOS on Intel (osx-x64) | `dotnet tool install -g Aronia.Cli`; GitHub's Intel macOS runners are being retired |
@@ -120,16 +120,15 @@ Not cut from v1, though they look like extras:
 
 Answers become spec changes or ADRs.
 
-1. **Real-time co-editing.** When, and with which CRDT approach, for the admin? The draft model leaves room for it
-   ([03](03-content-model.md#the-shared-draft-the-everyday-flow)).
+1. **Co-editing inside one formatted text.** When, and with which CRDT approach, for the admin? The draft model leaves room for it
+   ([ADR 0046](../adr/0046-hints-and-field-claims-over-server-sent-events.md)).
 
 ### Deferred (don't block anything yet)
 
 - **Content variations and personalization.** Nothing is reserved for them now. The layered reads that serve
   preview stacks ([03](03-content-model.md#preview)) are the likely mechanism: a variation would be a layer of
   patches over a published version, chosen per request.
-- **An admin that shows more of what is waiting**: which changesets hold an entry (in the tree and the editor), and who is on which field. Both need new data
-  from the core.
+- **An admin that shows more of what is waiting**: which changesets hold an entry (in the tree and the editor). It needs new data from the core.
 - **A changeset's publish dry run is slower than its publish** (7.0 s against 5.5 s for 5 000 creates).
 - **Name.** The CLI may want a shorter alias than `aronia` ([ADR 0028](../adr/0028-names.md)).
 - **The template's default front end** is TanStack Start. Look at that again once a real site runs on Razor.

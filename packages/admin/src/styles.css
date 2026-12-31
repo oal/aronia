@@ -6349,6 +6349,14 @@ img.ProseMirror-separator {
   font-weight: var(--weight-semibold);
 }
 
+/* On the field it is about. */
+.claim-note {
+  padding: var(--space-3);
+  border-width: 1px;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
 /* The form: fields straight on the inspector (no cards), groups apart by a hairline. */
 .editor-form {
   display: grid;
@@ -9246,7 +9254,7 @@ button.nav-link[aria-current="true"] {
 }
 
 /* Who has a form open: people round, a single initial pair, an edge that tells it from the row (3:1). */
-.lease-avatars {
+.presence-avatars {
   display: inline-flex;
   align-items: center;
 }
@@ -9882,6 +9890,40 @@ tr[data-chosen] {
   flex-basis: 100%;
   margin: 0;
   font-size: var(--text-xs);
+}
+/* An asset's video or audio, on the stage or in the form: the browser's own controls, no wider than its place and no
+   taller than the stage leaves room for. */
+.media-player {
+  display: grid;
+  gap: var(--space-3);
+  width: 100%;
+  justify-items: start;
+}
+.media-player video {
+  display: block;
+  width: 100%;
+  max-height: max(200px, calc(100vh - var(--bar-top) - 170px));
+  border-radius: var(--radius);
+  background: var(--canvas);
+}
+.media-player audio {
+  width: 100%;
+  max-width: 640px;
+}
+.media-player-note {
+  margin: 0;
+  color: var(--text-2);
+}
+.media-player-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+@media (max-width: 820px), (pointer: coarse) {
+  .media-player .button {
+    min-height: 44px;
+  }
 }
 .blob-meta {
   font-size: var(--text-sm);

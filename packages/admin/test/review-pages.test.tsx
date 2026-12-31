@@ -234,12 +234,12 @@ describe("the changeset review page's diff pages", () => {
     expect(document.querySelector("ol.history")?.textContent).toContain("by Kari Nordmann");
     expect(screen.queryByText(/0195f3b0-1a2b-7c3d-8e4f-00000000000/)).toBeNull();
     const label = (field: string) => document.querySelector(`[data-field="${field}"] .field-name`)?.firstChild?.textContent?.trim();
-    await waitFor(() => expect(label("slug")).toBe("Address name"));
+    await waitFor(() => expect(label("slug")).toBe("Slug"));
     expect(label("publishedAt")).toBe("Published at");
     expect(label("heading")).toBe("Heading");
     cleanup();
 
     renderAt(`/admin/changesets/${ID}`, fake, { browserLanguages: ["nb"] });
-    await waitFor(() => expect(label("slug")).toBe("Adressenavn"));
+    await waitFor(() => expect(label("slug")).toBe("Slug"));
   });
 });

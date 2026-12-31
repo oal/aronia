@@ -39,7 +39,7 @@ try {
   // Without storage the editor follows the address's changeset.
 }
 
-const { handler, store } = demoHost();
+const { handler, store } = demoHost({ others: scene?.others === true });
 // A call no demonstration host answers (or a "Not found" from one of them) is a feature the demo doesn't carry: the
 // wrapper says so, instead of showing the real admin's "Not found".
 const formOptions = scene?.forms ?? (scene?.world === "library-closed" ? { noPermission: true } : undefined);

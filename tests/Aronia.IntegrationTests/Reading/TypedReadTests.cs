@@ -67,7 +67,7 @@ public sealed class TypedReadTests : IDisposable
                 { "create": "bulletin", "key": "bulletin-beta", "fields": { "heading": "Beta", "title": "Aardvark" } },
                 { "create": "bulletin", "key": "bulletin-alpha", "fields": { "heading": "Alpha", "title": "Zebra" } },
                 { "create": "bulletin", "key": "bulletin-gamma", "fields": { "heading": "Gamma" } },
-                { "create": "image", "key": "photo", "locale": "en", "fields": { "blob": { "sha256": "{{sha}}", "focalPoint": { "x": 0.25, "y": 0.75 } }, "alt": "A ridge" } },
+                { "create": "image", "key": "photo", "locale": "en", "fields": { "blob": { "sha256": "{{sha}}", "focalPoint": { "x": 0.25, "y": 0.75 } }, "alt": "A ridge", "decorative": true } },
                 { "create": "byline", "key": "shared", "fields": { "text": "Shared", "person": { "$key": "nora" } } },
                 { "create": "gallery", "key": "home", "site": "main", "locale": "en", "fields": { "slug": "home", "heading": "Home", "curator": { "$key": "nora" } } },
                 { "create": "essay", "key": "ridge", "site": "main", "parent": { "$key": "home" }, "locale": "en", "fields": {
@@ -137,7 +137,7 @@ public sealed class TypedReadTests : IDisposable
         Assert.Equal(["Hiking", "Camping"], essay.Topics.Select(t => t.Title));
         // The image and the link, as the stub has them.
         var stub = rest.Json["entry"]!["fields"]!["hero"]!;
-        Assert.Equal(new AssetFile { Url = (string)stub["url"]!, MediaType = "image/jpeg", Width = 640, Height = 480, Alt = "A ridge", FocalPoint = new FocalPoint(0.25, 0.75) }, essay.Hero!.File);
+        Assert.Equal(new AssetFile { Url = (string)stub["url"]!, MediaType = "image/jpeg", Width = 640, Height = 480, Alt = "A ridge", Decorative = true, FocalPoint = new FocalPoint(0.25, 0.75) }, essay.Hero!.File);
         Assert.Equal(HttpStatusCode.OK, (await host.Query.GetAsync(new Uri(essay.Hero.File!.Url!, UriKind.RelativeOrAbsolute), Ct)).StatusCode);
         Assert.Equal(("/en?a=1#top", "Home", "en"), (essay.More!.Url, essay.More.Title, essay.More.UrlLocale));
 

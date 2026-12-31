@@ -150,7 +150,7 @@ describe("what can't be read or is refused", () => {
     });
     renderAt(`${AT}?entry=${idOf(2)}`, fake);
     const unread = await screen.findAllByTestId("review-unread");
-    expect(unread[0]!.textContent).toContain("The changes couldn't be read.");
+    expect(unread[0]!.textContent).toContain("Couldn't load changes.");
     expect(screen.queryByText("No field changes.")).toBeNull();
     expect(document.querySelector(`[data-entry="${idOf(2)}"] input`)!.hasAttribute("disabled")).toBe(true);
     expect(screen.getByTestId<HTMLButtonElement>("compare-approve").disabled).toBe(true);
@@ -216,7 +216,7 @@ describe("whether publishing needs an approval", () => {
     expect(asked()).toBe(0);
     if (state === "in_review") fireEvent.click(screen.getByTestId("review-more"));
     fireEvent.click(await screen.findByTestId("manage-publish"));
-    expect((await screen.findByTestId("publish-approval")).textContent).toContain("needs approval");
+    expect((await screen.findByTestId("publish-approval")).textContent).toContain("Approval required");
     expect(asked()).toBe(1);
   });
 });
