@@ -23,6 +23,7 @@ import {
   editorHost,
   fixtureAvi,
   fixtureMediaDataUrl,
+  fixturePlayableType,
   fixtureWav,
   fixtureWebm,
   ids,
@@ -1042,16 +1043,18 @@ export function libraryWorld(options: { forms?: FormsOptions } = {}): Handler {
     if (uploadLink && call.method === "GET") {
       const sha = decodeURIComponent(uploadLink[1] ?? "");
       const mediaType = sha === "a6".repeat(32) ? "video/webm" : sha === "a7".repeat(32) ? "audio/wav" : sha === "a8".repeat(32) ? "video/x-msvideo" : (uploads.get(sha)?.["mediaType"] as string | undefined) ?? null;
-      const media = mediaType === null ? null : fixtureMediaDataUrl(mediaType);
+      const playable = mediaType === null ? null : fixturePlayableType(mediaType);
+      const media = playable === null ? null : fixtureMediaDataUrl(playable);
       return { status: 200, body: { url: media ?? `${BASE}/uploads/${sha}/content?access=4102444800~demo`, expiresAt: "2100-01-01T00:00:00Z" } };
     }
     const uploadContent = /^\/uploads\/([^/]+)\/content$/.exec(path);
     if (uploadContent && call.method === "GET") {
       const sha = decodeURIComponent(uploadContent[1] ?? "");
       const info = uploads.get(sha);
-      if (sha === "a6".repeat(32) || info?.["mediaType"] === "video/webm") return mediaAnswer(fixtureWebm(), "video/webm", call.range, (info?.["name"] as string | undefined) ?? "reading-room-tour.webm");
-      if (sha === "a7".repeat(32) || info?.["mediaType"] === "audio/wav") return mediaAnswer(fixtureWav(), "audio/wav", call.range, (info?.["name"] as string | undefined) ?? "interview.wav");
-      if (sha === "a8".repeat(32)) return mediaAnswer(fixtureAvi(), "video/x-msvideo", call.range, (info?.["name"] as string | undefined) ?? "archive-clip.avi");
+      const mediaType = info?.["mediaType"] as string | undefined;
+      if (sha === "a8".repeat(32) || mediaType === "video/x-msvideo") return mediaAnswer(fixtureAvi(), "video/x-msvideo", call.range, (info?.["name"] as string | undefined) ?? "archive-clip.avi");
+      if (sha === "a6".repeat(32) || mediaType?.startsWith("video/") === true) return mediaAnswer(fixtureWebm(), "video/webm", call.range, (info?.["name"] as string | undefined) ?? "reading-room-tour.webm");
+      if (sha === "a7".repeat(32) || mediaType?.startsWith("audio/") === true) return mediaAnswer(fixtureWav(), "audio/wav", call.range, (info?.["name"] as string | undefined) ?? "interview.wav");
       return { status: 404, body: { type: "about:blank", title: "Not found", status: 404, code: "not_found", reason: "blob" } };
     }
     const uploadGet = /^\/uploads\/([^/]+)$/.exec(path);

@@ -1438,6 +1438,14 @@ export function mediaDataUrl(bytes: Uint8Array, contentType: string): string {
   return `data:${contentType};base64,${btoa(binary)}`;
 }
 
+/** The fixture media type a demo serves for a stored media type: any video as WebM, any audio as WAV, or null. */
+export function fixturePlayableType(mediaType: string): string | null {
+  if (mediaType === "video/x-msvideo") return "video/x-msvideo";
+  if (mediaType.startsWith("video/")) return "video/webm";
+  if (mediaType.startsWith("audio/")) return "audio/wav";
+  return null;
+}
+
 /** A fixture's media as a data: URL for its media type, or null for a kind with no fixture bytes. */
 export function fixtureMediaDataUrl(mediaType: string): string | null {
   switch (mediaType) {
