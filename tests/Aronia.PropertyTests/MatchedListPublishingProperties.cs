@@ -224,8 +224,9 @@ internal sealed class MatchedListPublishingModel
         {
             return false;
         }
-        var baseHasTitle = _published[locale] is not null || _lastPublished[locale] is not null;
-        return !SameItems(items, BaseItems(locale)) || _changesetTitle[locale] != baseHasTitle;
+        var baseItems = _published[locale] ?? _lastPublished[locale];
+        var baseHasTitle = baseItems is not null;
+        return !SameItems(items, baseItems ?? []) || _changesetTitle[locale] != baseHasTitle;
     }
 
     private bool LiveForPublish(int locale) => _everPublished[locale] ? _live[locale] : true;
@@ -466,7 +467,7 @@ internal sealed class MatchedListPublishingModel
         }
         var existed = _changeset[locale] is not null;
         var viewBefore = ChangesetViewOf(locale);
-        var existing = Enumerable.Range(0, 3).Where(l => l != locale && _changeset[l] is not null).OrderBy(l => Locales[l], StringComparer.Ordinal).ToList();
+        var existing = Enumerable.Range(0, 3).Where(l => l != locale && _changeset[l] is not null).OrderBy(l => l).ToList();
         var entering = new List<int>();
         if (!existed)
         {
@@ -535,7 +536,7 @@ internal sealed class MatchedListPublishingModel
         {
             liveTargets = Enumerable.Range(0, 3)
                 .Where(l => _changeset[l] is null && _live[l] && !_unpublishedInChangeset.Contains(l))
-                .OrderBy(l => Locales[l], StringComparer.Ordinal).ToList();
+                .OrderBy(l => l).ToList();
             if (liveTargets.Count > 0)
             {
                 foreach (var l in liveTargets)
@@ -551,7 +552,7 @@ internal sealed class MatchedListPublishingModel
         }
         _changeset[locale] = layerAfter;
         _changesetCarried[locale] = false;
-        if (_changesetConflict[locale] && (_published[locale] ?? _lastPublished[locale]) is { } baseItems && SameItems(layerAfter, baseItems))
+        if (_changesetConflict[locale] && !ChangesetHasOwnChanges(locale))
         {
             _changesetConflict[locale] = false;
         }
@@ -616,6 +617,10 @@ internal sealed class MatchedListPublishingModel
             {
                 _changeset[other] = otherAfter;
                 _changesetCarried[other] = !hadOwnDraft;
+                if (_changesetConflict[other] && !ChangesetHasOwnChanges(other))
+                {
+                    _changesetConflict[other] = false;
+                }
             }
             foreach (var text in lost)
             {
@@ -733,8 +738,8 @@ internal sealed class MatchedListPublishingModel
     private void RunFork(PubFork fork, PubOutcome outcome)
     {
         var parts = fork.All
-            ? Enumerable.Range(0, 3).Where(l => _published[l] is not null || _sharedDraft[l] || _changeset[l] is not null).OrderBy(l => Locales[l], StringComparer.Ordinal).ToList()
-            : new[] { fork.Locale }.Concat(fork.Others ?? []).Distinct().OrderBy(l => Locales[l], StringComparer.Ordinal).ToList();
+            ? Enumerable.Range(0, 3).Where(l => _published[l] is not null || _sharedDraft[l] || _changeset[l] is not null).OrderBy(l => l).ToList()
+            : new[] { fork.Locale }.Concat(fork.Others ?? []).Distinct().OrderBy(l => l).ToList();
         if (parts.Any(l => _unpublishedInChangeset.Contains(l)))
         {
             outcome.Reason = "badInput";
@@ -743,7 +748,7 @@ internal sealed class MatchedListPublishingModel
         var saved = SavedChangeset();
         var savedCarried = (bool[])_changesetCarried.Clone();
         var savedConflict = (bool[])_changesetConflict.Clone();
-        var existing = Enumerable.Range(0, 3).Where(l => _changeset[l] is not null).OrderBy(l => Locales[l], StringComparer.Ordinal).ToList();
+        var existing = Enumerable.Range(0, 3).Where(l => _changeset[l] is not null).OrderBy(l => l).ToList();
         var entering = new List<int>();
         var forked = new List<int>();
         var triggerCompanions = false;
@@ -785,7 +790,7 @@ internal sealed class MatchedListPublishingModel
                 DiscardShared(l);
             }
         }
-        entering = [.. entering.Distinct().OrderBy(l => Locales[l], StringComparer.Ordinal)];
+        entering = [.. entering.Distinct().OrderBy(l => l)];
         if (entering.Count > 0)
         {
             ReconcileChangeset(outcome, entering, existing.Where(l => !entering.Contains(l)).ToList(), inResponse: true);
@@ -800,13 +805,13 @@ internal sealed class MatchedListPublishingModel
     private void ReconcileChangeset(PubOutcome outcome, IReadOnlyList<int> enteringIn, IReadOnlyList<int> existingIn, bool inResponse)
     {
         var entering = enteringIn.Where(l => _changeset[l] is not null)
-            .Distinct().OrderBy(l => Locales[l], StringComparer.Ordinal).ToList();
+            .Distinct().OrderBy(l => l).ToList();
         if (entering.Count == 0)
         {
             return;
         }
         var existing = existingIn.Where(l => _changeset[l] is not null && !entering.Contains(l))
-            .Distinct().OrderBy(l => Locales[l], StringComparer.Ordinal).ToList();
+            .Distinct().OrderBy(l => l).ToList();
         // Decided before anything is carried, as production does: a list that receives items here stays untouched.
         var untouched = Enumerable.Range(0, 3).Where(IsUntouched).ToHashSet();
         List<PubItem> Base(int locale) => untouched.Contains(locale) ? [] : BaseItems(locale);
@@ -833,6 +838,10 @@ internal sealed class MatchedListPublishingModel
                 {
                     _changesetCarried[l] = true;
                 }
+                if (_changesetConflict[l] && !ChangesetHasOwnChanges(l))
+                {
+                    _changesetConflict[l] = false;
+                }
                 foreach (var text in lost)
                 {
                     outcome.Lost.Add((l, true, text));
@@ -855,7 +864,7 @@ internal sealed class MatchedListPublishingModel
             var targets = entering.Where(l => l != source)
                 .Concat(existing)
                 .Concat(Enumerable.Range(0, 3).Where(l => _changeset[l] is null && _live[l] && !_unpublishedInChangeset.Contains(l)))
-                .Distinct().OrderBy(l => Locales[l], StringComparer.Ordinal).ToList();
+                .Distinct().OrderBy(l => l).ToList();
             CarryInto(source, targets);
         }
         // Last, untouched never-published entering drafts take the language already there, or a live one,
