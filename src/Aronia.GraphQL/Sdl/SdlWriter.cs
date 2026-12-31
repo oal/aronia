@@ -846,6 +846,7 @@ internal static class SdlWriter
           lte: String
           exists: Boolean
           startsWith: String
+          containsText: String
           match: String
         }
 

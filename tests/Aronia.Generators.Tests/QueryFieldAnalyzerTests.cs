@@ -97,7 +97,7 @@ public sealed class QueryFieldAnalyzerTests
     {
         Assert.Empty(await RunAsync("""
             site.Query<Article>()
-                .Where(a => a.Heading, "Hello").Where(a => a.Heading, Is.StartingWith, "He").Where(a => a.Price, 10m)
+                .Where(a => a.Heading, "Hello").Where(a => a.Heading, Is.StartingWith, "He").Where(a => a.Heading, Is.ContainingText, "ell").Where(a => a.Price, 10m)
                 .Where(a => a.PublishedOn, Is.AtLeast, new DateOnly(2027, 1, 1)).Where(a => a.Tone, Is.LessThan, Tone.Loud)
                 .Where(a => a.Featured, Is.NotEqualTo, true).Where(a => a.Editor, null).Where(a => a.Featured, comparison, false)
                 .WhereIn(a => a.Heading, "a", "b").WhereContains(a => a.Authors, person).WhereContains(a => a.Labels, "x")
@@ -173,11 +173,13 @@ public sealed class QueryFieldAnalyzerTests
             "ARN0038 Error Where on 'featured' fails whenever the query is read: a boolean field doesn't take 'lt'; its operators: eq, ne, exists [a.Featured]",
             "ARN0038 Error Where on 'rank' fails whenever the query is read: a number field doesn't take 'startsWith'; its operators: eq, ne, in, nin, gt, gte, lt, lte, exists [n.Rank]",
             "ARN0038 Error WhereIn on 'featured' fails whenever the query is read: a boolean field doesn't take 'in'; its operators: eq, ne, exists [a.Featured]",
-            "ARN0038 Error WhereContains on 'heading' fails whenever the query is read: a text field doesn't take 'contains'; its operators: eq, ne, in, nin, gt, gte, lt, lte, exists, startsWith, match [a.Heading]",
+            "ARN0038 Error WhereContains on 'heading' fails whenever the query is read: a text field doesn't take 'contains'; its operators: eq, ne, in, nin, gt, gte, lt, lte, exists, startsWith, containsText, match [a.Heading]",
+            "ARN0038 Error Where on 'rank' fails whenever the query is read: a number field doesn't take 'containsText'; its operators: eq, ne, in, nin, gt, gte, lt, lte, exists [n.Rank]",
         ], await RunAsync("""
             site.Query<Article>().Where(a => a.Authors, people).Where(a => a.Price, Is.GreaterThan, 1m).Where(a => a.Featured, Is.LessThan, true);
             site.Query<Note>().Where(n => n.Rank, Is.StartingWith, 1);
             site.Query<Article>().WhereIn(a => a.Featured, true).WhereContains(a => a.Heading, 'x');
+            site.Query<Note>().Where(n => n.Rank, Is.ContainingText, 1);
             """));
     }
 
@@ -235,7 +237,7 @@ public sealed class QueryFieldAnalyzerTests
             "ARN0038 Error Where on 'rank' fails whenever the query is read: it isn't [Filterable] on Article; mark the field [Filterable] [a.Rank]",
             "ARN0038 Error Where on 'price' fails whenever the query is read: a decimal field doesn't take 'gt'; its operators: eq, ne, in, nin, exists [a.Price]",
             "ARN0038 Error WhereIn on 'featured' fails whenever the query is read: a boolean field doesn't take 'in'; its operators: eq, ne, exists [a.Featured]",
-            "ARN0038 Error WhereContains on 'heading' fails whenever the query is read: a text field doesn't take 'contains'; its operators: eq, ne, in, nin, gt, gte, lt, lte, exists, startsWith, match [a.Heading]",
+            "ARN0038 Error WhereContains on 'heading' fails whenever the query is read: a text field doesn't take 'contains'; its operators: eq, ne, in, nin, gt, gte, lt, lte, exists, startsWith, containsText, match [a.Heading]",
             "ARN0038 Error WhereExists on 'rank' fails whenever the query is read: it isn't [Filterable] on Article; mark the field [Filterable] [a.Rank]",
             "ARN0038 Error Where on 'rank' fails whenever the query is read: it isn't [Filterable] on Article; mark the field [Filterable] [l.Rank]",
             "ARN0038 Error Where on 'ancestor' fails whenever the query is read: it doesn't take 'ne'; its operators: eq [\"ancestor\"]",
@@ -259,7 +261,7 @@ public sealed class QueryFieldAnalyzerTests
         // The selector itself, and LINQ in it, may read any field; only the queried type's fields decide, never the result's.
         Assert.Empty(await RunAsync("""
             site.Query<Article>().Select(a => new { a.Rank, Labels = a.Labels.Where(l => l.Length > 2).OrderBy(l => l.Length).ToList() })
-                .Where(a => a.Heading, "Hello").Where(a => a.Heading, Is.StartingWith, "He").Where(a => a.Price, 10m)
+                .Where(a => a.Heading, "Hello").Where(a => a.Heading, Is.StartingWith, "He").Where(a => a.Heading, Is.ContainingText, "ell").Where(a => a.Price, 10m)
                 .Where(a => a.Tone, Is.LessThan, Tone.Loud).Where(a => a.Editor, null).Where(a => a.Featured, comparison, false)
                 .WhereIn(a => a.Heading, "a", "b").WhereContains(a => a.Authors, person).WhereContains(a => a.Labels, "x")
                 .WhereExists(a => a.Labels).OrderBy(a => a.PublishedOn).OrderByDescending(a => a.Heading)

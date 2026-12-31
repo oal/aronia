@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Aronia.Content;
 using Aronia.Query;
 using Aronia.Schema;
 using SortKey = Aronia.Query.SortKey;
@@ -471,8 +472,9 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
             // JSON's null comes before every other value on Postgres. A field without a value is none.
             "ne" when c.Values[0] is null => "true",
             "gt" or "gte" when c.Values[0] is null => $"{e} IS NOT NULL",
-            "eq" or "lt" or "lte" or "startsWith" when c.Values[0] is null => "false",
+            "eq" or "lt" or "lte" or "startsWith" or "containsText" when c.Values[0] is null => "false",
             "startsWith" => StartsWith(e, (string)c.Values[0]!),
+            "containsText" => ContainsText(e, (string)c.Values[0]!),
             _ => $"{e} {Operator(c.Operator)} {Json(c.Values[0])}",
         };
     }
@@ -483,8 +485,14 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
 
     private string StartsWith(string expression, string prefix)
     {
-        var p = Param(Sql.Text(prefix));
-        return $"substr({expression}, 1, length({p})) = {p}";
+        var p = Param(Sql.Text(TextFold.Of(prefix)));
+        return $"text_starts({expression}, {p})";
+    }
+
+    private string ContainsText(string expression, string text)
+    {
+        var p = Param(Sql.Text(TextFold.Of(text)));
+        return $"text_contains({expression}, {p})";
     }
 
     private string SystemComparison(SystemField system, Comparison c)
