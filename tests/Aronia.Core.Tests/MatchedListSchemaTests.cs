@@ -431,7 +431,7 @@ public sealed class MatchedListSchemaTests
     }
 
     [Fact]
-    public void Renaming_the_matched_list_type_component_and_field_at_once_keeps_the_refusal()
+    public void Renaming_the_matched_list_type_component_and_field_at_once_checks_the_matched_list()
     {
         var older = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:older");
         var newer = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
@@ -458,12 +458,14 @@ public sealed class MatchedListSchemaTests
 
         var plan = SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()), ContentSchema.Parse(newer.ToJsonString()));
 
-        var step = Assert.Single(plan.Steps, s => s.Type == "input2" && s.Field == "name2" && !s.Supported);
-        Assert.Equal(SchemaStepKind.Unsupported, step.Kind);
+        var step = Assert.Single(plan.Steps, s => s.Type == "input2" && s.Field == "name2" && s.Check == SchemaCheck.MatchedList);
+        Assert.Equal(SchemaStepKind.AlterField, step.Kind);
+        Assert.True(step.Supported);
+        Assert.Contains("entries.alignList", step.UnsupportedHint, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Replacing_one_of_two_matched_lists_keeps_the_refusal_when_the_other_stays()
+    public void Replacing_one_of_two_matched_lists_checks_the_matched_list_when_the_other_stays()
     {
         var older = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:older");
         var newer = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
@@ -484,8 +486,10 @@ public sealed class MatchedListSchemaTests
         var plan = SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()), ContentSchema.Parse(newer.ToJsonString()));
 
         var step = Assert.Single(plan.Steps, s => s.Type == "input" && s.Field == "name");
-        Assert.Equal(SchemaStepKind.Unsupported, step.Kind);
-        Assert.False(step.Supported);
+        Assert.Equal(SchemaStepKind.AlterField, step.Kind);
+        Assert.Equal(SchemaCheck.MatchedList, step.Check);
+        Assert.True(step.Supported);
+        Assert.Contains("entries.alignList", step.UnsupportedHint, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -496,12 +500,14 @@ public sealed class MatchedListSchemaTests
             Assert.All(plan.Steps, s => Assert.True(s.Supported));
         }
 
-        // Take [Matched] away again, or put it on a new field.
+        // Align each entry's languages with entries.alignList, or put [Matched] on a new field.
         var older = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:older");
         var newer = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
         var matchedStep = Assert.Single(SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()), ContentSchema.Parse(newer.ToJsonString())).Steps,
             s => s.Type == "form" && s.Field == "inputs");
-        Assert.Contains("Take [Matched] away again", matchedStep.UnsupportedHint, StringComparison.Ordinal);
+        Assert.True(matchedStep.Supported);
+        Assert.Equal(SchemaCheck.MatchedList, matchedStep.Check);
+        Assert.Contains("entries.alignList", matchedStep.UnsupportedHint, StringComparison.Ordinal);
         AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(newer.ToJsonString()), ContentSchema.Parse(older.ToJsonString())));
         var withNewMatched = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:newer");
         var newMatched = AddFormField(withNewMatched, FormField(withNewMatched, "inputs"));
@@ -532,12 +538,14 @@ public sealed class MatchedListSchemaTests
         fresh["matched"] = true;
         AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(invariantField.ToJsonString()), ContentSchema.Parse(newField.ToJsonString())));
 
-        // Take [Invariant] away again, or put it on a new field.
+        // Align each entry's languages with entries.alignList, or put [Invariant] on a new field.
         var withoutInvariant = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:older");
         var withInvariant = ManifestOf(matched: true, invariant: true, objectInvariant: false, "sha256:newer");
         var invariantStep = Assert.Single(SchemaPlanner.Plan(ContentSchema.Parse(withoutInvariant.ToJsonString()), ContentSchema.Parse(withInvariant.ToJsonString())).Steps,
             s => s.Type == "input" && s.Field == "name");
-        Assert.StartsWith("Take [Invariant] away again, or put it on a new field", invariantStep.UnsupportedHint, StringComparison.Ordinal);
+        Assert.True(invariantStep.Supported);
+        Assert.Equal(SchemaCheck.MatchedList, invariantStep.Check);
+        Assert.Contains("entries.alignList", invariantStep.UnsupportedHint, StringComparison.Ordinal);
         AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(withInvariant.ToJsonString()), ContentSchema.Parse(withoutInvariant.ToJsonString())));
         var freshInvariant = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
         freshInvariant["types"]!.AsArray().Single(t => (string?)t!["key"] == "input")!["fields"]!.AsArray().Add(new JsonObject
@@ -553,13 +561,16 @@ public sealed class MatchedListSchemaTests
     {
         static void AllSupported(SchemaPlan plan) => Assert.All(plan.Steps, s => Assert.True(s.Supported));
 
-        // Go back to the package's earlier version, or put [Matched] on a new site field.
+        // Align each entry's languages with entries.alignList, then apply again, or go back to the package's earlier version.
         var older = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:older");
         var newer = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
         var matched = SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()),
             ContentSchema.Parse(newer.ToJsonString(), new HashSet<string> { "form" }, null));
         var step = Assert.Single(matched.Steps, s => s.Type == "form" && s.Field == "inputs");
-        Assert.StartsWith("Go back to the package's earlier version", step.UnsupportedHint, StringComparison.Ordinal);
+        Assert.True(step.Supported);
+        Assert.Equal(SchemaCheck.MatchedList, step.Check);
+        Assert.StartsWith("Align each entry's languages with entries.alignList", step.UnsupportedHint, StringComparison.Ordinal);
+        Assert.Contains("go back to the package's earlier version", step.UnsupportedHint, StringComparison.Ordinal);
         AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(newer.ToJsonString()), ContentSchema.Parse(older.ToJsonString())));
         var withSiteField = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:newer");
         withSiteField["types"]!.AsArray().Add(new JsonObject
@@ -584,12 +595,15 @@ public sealed class MatchedListSchemaTests
         AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(invariantPackage.ToJsonString()),
             ContentSchema.Parse(invariantPackage.ToJsonString(), new HashSet<string> { "form" }, null)));
 
-        // Go back to the package's earlier version for item invariance.
+        // Align each entry's languages with entries.alignList for item invariance, then apply again, or go back to the package's earlier version.
         var withoutInvariant = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:older");
         var withInvariant = ManifestOf(matched: true, invariant: true, objectInvariant: false, "sha256:newer");
         var invariantStep = Assert.Single(SchemaPlanner.Plan(ContentSchema.Parse(withoutInvariant.ToJsonString()),
             ContentSchema.Parse(withInvariant.ToJsonString(), new HashSet<string> { "input" }, null)).Steps, s => s.Type == "input" && s.Field == "name");
-        Assert.StartsWith("Go back to the package's earlier version", invariantStep.UnsupportedHint, StringComparison.Ordinal);
+        Assert.True(invariantStep.Supported);
+        Assert.Equal(SchemaCheck.MatchedList, invariantStep.Check);
+        Assert.StartsWith("Align each entry's languages with entries.alignList", invariantStep.UnsupportedHint, StringComparison.Ordinal);
+        Assert.Contains("go back to the package's earlier version", invariantStep.UnsupportedHint, StringComparison.Ordinal);
         AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(withInvariant.ToJsonString()), ContentSchema.Parse(withoutInvariant.ToJsonString())));
     }
 
@@ -610,7 +624,7 @@ public sealed class MatchedListSchemaTests
     }
 
     [Fact]
-    public void A_matched_list_step_from_a_package_tells_the_person_to_go_back_to_the_packages_earlier_version()
+    public void A_matched_list_step_from_a_package_suggests_aligning_or_going_back_to_the_packages_earlier_version()
     {
         var older = ContentSchema.Parse(ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:older").ToJsonString());
         var newer = ContentSchema.Parse(ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer").ToJsonString(),
@@ -619,26 +633,29 @@ public sealed class MatchedListSchemaTests
         var plan = SchemaPlanner.Plan(older, newer);
 
         var step = Assert.Single(plan.Steps, s => s.Type == "form" && s.Field == "inputs");
-        Assert.Equal(SchemaStepKind.Unsupported, step.Kind);
+        Assert.Equal(SchemaStepKind.AlterField, step.Kind);
+        Assert.Equal(SchemaCheck.MatchedList, step.Check);
+        Assert.Contains("entries.alignList", step.UnsupportedHint, StringComparison.Ordinal);
         Assert.Contains("package's earlier version", step.UnsupportedHint, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Adding_invariance_to_a_component_field_inside_an_existing_matched_list_is_refused_directly_and_nested()
+    public void Adding_invariance_to_a_component_field_inside_an_existing_matched_list_checks_the_matched_list_directly_and_nested()
     {
         var older = ContentSchema.Parse(ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:older").ToJsonString());
         var newer = ContentSchema.Parse(ManifestOf(matched: true, invariant: true, objectInvariant: false, "sha256:newer").ToJsonString());
 
         var plan = SchemaPlanner.Plan(older, newer);
 
-        Assert.False(plan.CanApply);
         var direct = Assert.Single(plan.Steps, s => s.Type == "input" && s.Field == "name");
-        Assert.Equal(SchemaStepKind.Unsupported, direct.Kind);
-        Assert.False(direct.Supported);
-        Assert.Equal("Take [Invariant] away again, or put it on a new field and move the content there, since turning it on for a list with content isn't possible yet.", direct.UnsupportedHint);
+        Assert.Equal(SchemaStepKind.AlterField, direct.Kind);
+        Assert.Equal(SchemaCheck.MatchedList, direct.Check);
+        Assert.True(direct.Supported);
+        Assert.Contains("entries.alignList", direct.UnsupportedHint, StringComparison.Ordinal);
         var nested = Assert.Single(plan.Steps, s => s.Type == "option" && s.Field == "value");
-        Assert.Equal(SchemaStepKind.Unsupported, nested.Kind);
-        Assert.False(nested.Supported);
+        Assert.Equal(SchemaStepKind.AlterField, nested.Kind);
+        Assert.Equal(SchemaCheck.MatchedList, nested.Check);
+        Assert.True(nested.Supported);
     }
 
     [Fact]
@@ -680,7 +697,7 @@ public sealed class MatchedListSchemaTests
     }
 
     [Fact]
-    public void Turning_matched_on_for_an_existing_field_is_refused()
+    public void Turning_matched_on_for_an_existing_field_checks_the_entries_languages()
     {
         var older = ContentSchema.Parse(ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:older").ToJsonString());
         var newer = ContentSchema.Parse(ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer").ToJsonString());
@@ -688,11 +705,13 @@ public sealed class MatchedListSchemaTests
         var on = SchemaPlanner.Plan(older, newer);
 
         var matched = Assert.Single(on.Steps, s => s.Type == "form" && s.Field == "inputs");
-        Assert.Equal(SchemaStepKind.Unsupported, matched.Kind);
-        Assert.False(matched.Supported);
+        Assert.Equal(SchemaStepKind.AlterField, matched.Kind);
+        Assert.Equal(SchemaCheck.MatchedList, matched.Check);
+        Assert.True(matched.Supported);
+        Assert.Equal([("form", "inputs")], matched.MatchedLists);
         Assert.Contains("Turn on [Matched] for 'form.inputs'", matched.Description, StringComparison.Ordinal);
         Assert.Contains("entries.alignList", matched.Description, StringComparison.Ordinal);
-        Assert.Equal("Take [Matched] away again, or put it on a new field and move the content there, since turning it on for a list with content isn't possible yet.", matched.UnsupportedHint);
-        Assert.False(on.CanApply);
+        Assert.Contains("entries.alignList", matched.UnsupportedHint, StringComparison.Ordinal);
+        Assert.True(on.CanApply);
     }
 }

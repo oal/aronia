@@ -205,6 +205,12 @@ internal enum SchemaCheck
 
     /// <summary>What a site being removed holds: refused while anything of it is live; with nothing stored, it isn't destructive.</summary>
     RemoveSite,
+
+    /// <summary>
+    /// A matched list's languages must already have the same items, in the same order, with the same invariant values
+    /// (published, shared drafts and every open changeset's drafts). Refused when one entry's languages differ.
+    /// </summary>
+    MatchedList,
 }
 
 /// <summary>One step of a schema plan, classified for storage, for consumers and for older replicas.</summary>
@@ -289,6 +295,13 @@ public sealed record SchemaStep
     /// <summary>The enum member key a <see cref="SchemaCheck.FormerMember"/> step is about.</summary>
     [JsonIgnore]
     internal string? StoredMember { get; init; }
+
+    /// <summary>
+    /// For a <see cref="SchemaCheck.MatchedList"/> step: each entry type and top-level matched list field whose
+    /// languages must already be aligned.
+    /// </summary>
+    [JsonIgnore]
+    internal IReadOnlyList<(string Type, string Field)> MatchedLists { get; init; } = Array.Empty<(string Type, string Field)>();
 
     /// <summary>
     /// What the plan's hash (and a confirm token) take of the step in place of <see cref="Description"/>, when that carries
@@ -1164,7 +1177,7 @@ public static class SchemaPlanner
                 });
             }
             var path = $"{obj.Name}.{field.Key}";
-            PlanMatched(path, old, field, null, obj.Name, steps,
+            PlanMatched(code, path, old, field, null, obj.Name, steps,
                 matchedReach.Contains(previous, old, obj, field), code.PackageObjectNames.Contains(obj.Name), localizedAndMatchedAtOnce: false);
             if (KindChange(path, old, field) is { } kindChange)
             {
@@ -1213,11 +1226,14 @@ public static class SchemaPlanner
             }
             // A change nothing can break on is only part of what the fields that hold the object say (their object type's fields changed),
             // except the target-language mark, which is a change of the field's own that stores nothing.
-            if (!safe || check || TargetLanguageChange(old, field))
+            var matchedLists = NewlyAcceptedComponents(old, field, renames) ? MatchedRootsOf(code, null, obj.Name) : [];
+            if (!safe || check || TargetLanguageChange(old, field) || matchedLists.Count > 0)
             {
                 steps.Add(new SchemaStep
                 {
-                    Kind = SchemaStepKind.AlterField, Object = obj.Name, Field = field.Key, ConsumerSafe = safe, Check = check ? SchemaCheck.Values : SchemaCheck.None, ChecksInside = writable,
+                    Kind = SchemaStepKind.AlterField, Object = obj.Name, Field = field.Key, ConsumerSafe = safe,
+                    Check = check ? SchemaCheck.Values : matchedLists.Count > 0 ? SchemaCheck.MatchedList : SchemaCheck.None,
+                    ChecksInside = writable, MatchedLists = matchedLists.Count > 0 ? matchedLists : NoMatchedLists,
                     Description = Change(path, changes, check),
                 });
             }
@@ -1541,7 +1557,7 @@ public static class SchemaPlanner
         var type = owner.Key;
         var path = $"{type}.{field.Key}";
         var localizedAndMatchedAtOnce = !old.Manifest.Localized && field.Manifest.Localized && !old.Manifest.Matched && field.Manifest.Matched;
-        PlanMatched(path, old, field, type, null, steps,
+        PlanMatched(code, path, old, field, type, null, steps,
             matchedReach.Contains(previous, old, owner, field), code.PackageTypes.Contains(owner.Key), localizedAndMatchedAtOnce);
         if (KindChange(path, old, field) is { } kindChange)
         {
@@ -1620,11 +1636,14 @@ public static class SchemaPlanner
             safe &= old.Object is not null && field.Object is not null &&
                 old.Object.Fields.All(f => field.Object.FindField(f.Key) is not null || field.Object.Fields.Any(n => n.RenamedFrom.Contains(f.Key)));
         }
+        var matchedLists = NewlyAcceptedComponents(old, field, renames) ? MatchedRootsForField(code, owner, field) : [];
         if (changes.Count > 0)
         {
             steps.Add(new SchemaStep
             {
-                Kind = SchemaStepKind.AlterField, Type = type, Field = field.Key, ConsumerSafe = safe, Check = check ? SchemaCheck.Values : SchemaCheck.None,
+                Kind = SchemaStepKind.AlterField, Type = type, Field = field.Key, ConsumerSafe = safe,
+                Check = check ? SchemaCheck.Values : matchedLists.Count > 0 ? SchemaCheck.MatchedList : SchemaCheck.None,
+                MatchedLists = matchedLists.Count > 0 ? matchedLists : NoMatchedLists,
                 Description = Change(path, changes, check),
             });
         }
@@ -1769,35 +1788,145 @@ public static class SchemaPlanner
     }
 
     /// <summary>
-    /// Turning <c>[Matched]</c> or an item field's <c>[Invariant]</c> off is a safe contract change: stored lists and
-    /// values stay as they are, and each language becomes independent. Turning <c>[Matched]</c> on is refused until a
-    /// plan can bring existing languages in line (<c>entries.alignList</c>, part 4), because a list that already has
-    /// content may differ. Turning an item field's <c>[Invariant]</c> on is refused only when an applied matched list also
-    /// held the field (directly or through nested lists): only then may its languages already differ. Otherwise the new
-    /// matched list or the newly allowed component has no stored items, so the change is safe.
+    /// Whether an existing field newly accepts component types, which may carry <c>[Invariant]</c> fields that stored
+    /// items already hold (a type that left the list and came back, or was removed and added again).
     /// </summary>
-    private static void PlanMatched(string path, FieldSchema old, FieldSchema field, string? type, string? obj, List<SchemaStep> steps, bool matchedInBoth, bool fromPackage, bool localizedAndMatchedAtOnce)
+    private static readonly IReadOnlyList<(string Type, string Field)> NoMatchedLists = Array.Empty<(string Type, string Field)>();
+
+    private static bool NewlyAcceptedComponents(FieldSchema old, FieldSchema field, Dictionary<string, string> renames)
+    {
+        if (field.Components.Count == 0)
+        {
+            return false;
+        }
+        var oldComponents = old.Components.Select(t => renames.GetValueOrDefault(t, t)).ToHashSet(StringComparer.Ordinal);
+        return field.Components.Any(c => !oldComponents.Contains(c));
+    }
+
+    /// <summary>
+    /// The top-level matched lists (entry type and field) a field is one of, or is reached from: the field itself when it
+    /// is a matched list of a type that can be an entry, else every entry type's matched lists that embed its owner.
+    /// </summary>
+    private static List<(string Type, string Field)> MatchedRootsForField(ContentSchema code, ContentTypeSchema owner, FieldSchema field)
+    {
+        if (owner.CanBeEntry && field.IsMatchedList(MatchedContext.Entry))
+        {
+            return [(owner.Key, field.Key)];
+        }
+        return MatchedRootsOf(code, owner.Key, null);
+    }
+
+    /// <summary>
+    /// Every entry type's top-level matched list that can hold the component type or plain object type (again, at any
+    /// depth inside it).
+    /// </summary>
+    private static List<(string Type, string Field)> MatchedRootsOf(ContentSchema code, string? component, string? obj)
+    {
+        var roots = new List<(string Type, string Field)>();
+        foreach (var type in code.Types.Where(t => t.CanBeEntry && t.HasMatchedList))
+        {
+            foreach (var field in type.Fields)
+            {
+                if (field.IsMatchedList(MatchedContext.Entry) && Reaches(code, field, component, obj))
+                {
+                    roots.Add((type.Key, field.Key));
+                }
+            }
+        }
+        return roots;
+    }
+
+    /// <summary>Whether a field's value can hold the component type or plain object type, at any depth.</summary>
+    private static bool Reaches(ContentSchema code, FieldSchema root, string? component, string? obj)
+    {
+        var seenTypes = new HashSet<string>(StringComparer.Ordinal);
+        var seenObjects = new HashSet<string>(StringComparer.Ordinal);
+        var open = new Stack<IFieldSet>();
+        if (VisitField(root))
+        {
+            return true;
+        }
+        while (open.TryPop(out var set))
+        {
+            foreach (var field in set.Fields)
+            {
+                if (VisitField(field))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+
+        bool VisitField(FieldSchema field)
+        {
+            if (field.Object is { } objectSchema)
+            {
+                if (objectSchema.Name == obj)
+                {
+                    return true;
+                }
+                if (seenObjects.Add(objectSchema.Name))
+                {
+                    open.Push(objectSchema);
+                }
+            }
+            foreach (var key in field.Components)
+            {
+                if (key == component)
+                {
+                    return true;
+                }
+                if (code.FindType(key) is { } type && seenTypes.Add(type.Key))
+                {
+                    open.Push(type);
+                }
+            }
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Turning <c>[Matched]</c> or an item field's <c>[Invariant]</c> off is a safe contract change: stored lists and
+    /// values stay as they are, and each language becomes independent. Turning <c>[Matched]</c> on is a checked step
+    /// (<see cref="SchemaCheck.MatchedList"/>): refused while any entry's languages have different items, order or
+    /// invariant values, until <c>entries.alignList</c> brings them in line. Turning an item field's <c>[Invariant]</c>
+    /// on is checked the same way when an applied matched list also held the field (directly or through nested lists).
+    /// Becoming localized and matched in one deploy stays unsupported.
+    /// </summary>
+    private static void PlanMatched(ContentSchema code, string path, FieldSchema old, FieldSchema field, string? type, string? obj, List<SchemaStep> steps,
+        bool matchedInBoth, bool fromPackage, bool localizedAndMatchedAtOnce)
     {
         if (old.Manifest.Matched != field.Manifest.Matched)
         {
             if (field.Manifest.Matched)
             {
-                var description = localizedAndMatchedAtOnce
-                    ? $"Turn on [Matched] for '{path}': the field becomes localized and matched in one deploy, which isn't possible in one step yet (leave the field invariant, or put [Matched] on a new field and move the content there)"
-                    : $"Turn on [Matched] for '{path}': existing entries may have different items in each language, and aligning them needs entries.alignList (not built yet)";
-                var hint = localizedAndMatchedAtOnce
-                    ? fromPackage
-                        ? "Go back to the package's earlier version (leaving the field invariant), or put [Matched] on a new site field and move the content there: the field can't become localized and matched in one step yet."
-                        : "Leave the field invariant, or put [Matched] on a new field and move the content there: the field can't become localized and matched in one step yet."
-                    : fromPackage
-                        ? "Go back to the package's earlier version, or put [Matched] on a new site field and move the content there, since turning it on for a list with content isn't possible yet."
-                        : "Take [Matched] away again, or put it on a new field and move the content there, since turning it on for a list with content isn't possible yet.";
-                steps.Add(new SchemaStep
+                if (localizedAndMatchedAtOnce)
                 {
-                    Kind = SchemaStepKind.Unsupported, Type = type, Object = obj, Field = field.Key, ConsumerSafe = false, Supported = false,
-                    Description = description,
-                    UnsupportedHint = hint,
-                });
+                    var description = $"Turn on [Matched] for '{path}': the field becomes localized and matched in one deploy, which isn't possible in one step yet (leave the field invariant, or put [Matched] on a new field and move the content there)";
+                    var hint = fromPackage
+                        ? "Go back to the package's earlier version (leaving the field invariant), or put [Matched] on a new site field and move the content there: the field can't become localized and matched in one step yet."
+                        : "Leave the field invariant, or put [Matched] on a new field and move the content there: the field can't become localized and matched in one step yet.";
+                    steps.Add(new SchemaStep
+                    {
+                        Kind = SchemaStepKind.Unsupported, Type = type, Object = obj, Field = field.Key, ConsumerSafe = false, Supported = false,
+                        Description = description,
+                        UnsupportedHint = hint,
+                    });
+                }
+                else
+                {
+                    steps.Add(new SchemaStep
+                    {
+                        Kind = SchemaStepKind.AlterField, Type = type, Object = obj, Field = field.Key, ConsumerSafe = false,
+                        Check = SchemaCheck.MatchedList,
+                        MatchedLists = type is not null ? MatchedRootsForField(code, code.FindType(type)!, field) : MatchedRootsOf(code, null, obj),
+                        Description = $"Turn on [Matched] for '{path}': existing entries must have the same items, in the same order, with the same invariant values in every language (entries.alignList brings them in line)",
+                        UnsupportedHint = fromPackage
+                            ? "Align each entry's languages with entries.alignList (choosing the language whose items and order to keep), then apply the plan again, or go back to the package's earlier version."
+                            : "Align each entry's languages with entries.alignList (choosing the language whose items and order to keep), then apply the plan again.",
+                    });
+                }
             }
             else
             {
@@ -1812,20 +1941,29 @@ public static class SchemaPlanner
         {
             if (field.Manifest.MatchedInvariant)
             {
-                steps.Add(matchedInBoth
-                    ? new SchemaStep
+                if (matchedInBoth)
+                {
+                    var roots = obj is not null ? MatchedRootsOf(code, null, obj)
+                        : type is not null ? MatchedRootsOf(code, type, null) : [];
+                    steps.Add(new SchemaStep
                     {
-                        Kind = SchemaStepKind.Unsupported, Type = type, Object = obj, Field = field.Key, ConsumerSafe = false, Supported = false,
-                        Description = $"Make '{path}' the same in every language of its matched list ([Invariant]): existing languages may differ, and aligning them needs entries.alignList (not built yet)",
+                        Kind = SchemaStepKind.AlterField, Type = type, Object = obj, Field = field.Key, ConsumerSafe = false,
+                        Check = SchemaCheck.MatchedList,
+                        MatchedLists = roots.Count > 0 ? roots : NoMatchedLists,
+                        Description = $"Make '{path}' the same in every language of its matched list ([Invariant]): existing languages must hold the same value; entries.alignList brings them in line",
                         UnsupportedHint = fromPackage
-                            ? "Go back to the package's earlier version, or put [Invariant] on a new site field and move the content there, since turning it on for a list with content isn't possible yet."
-                            : "Take [Invariant] away again, or put it on a new field and move the content there, since turning it on for a list with content isn't possible yet.",
-                    }
-                    : new SchemaStep
+                            ? "Align each entry's languages with entries.alignList (choosing the language whose items and order to keep), then apply the plan again, or go back to the package's earlier version."
+                            : "Align each entry's languages with entries.alignList (choosing the language whose items and order to keep), then apply the plan again.",
+                    });
+                }
+                else
+                {
+                    steps.Add(new SchemaStep
                     {
                         Kind = SchemaStepKind.AlterField, Type = type, Object = obj, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,
                         Description = $"Make '{path}' the same in every language of its matched list ([Invariant]): no matched list in both models holds it, so stored values stay as they are",
                     });
+                }
             }
             else
             {

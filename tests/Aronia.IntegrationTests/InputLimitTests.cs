@@ -55,7 +55,7 @@ public sealed class InputLimitTests
         Assert.Equal(InputSizes.Content, sizes["entries.update"]);
         Assert.Equal(InputSizes.Default, sizes["changesets.create"]);
         Assert.Equal(
-            ["drafts.checkpoint", "drafts.resolveConflicts", "entries.addLocale", "entries.create", "entries.replacePart", "entries.update", "graphql.registerDocuments", "plans.apply", "plans.check", "sync.push"],
+            ["drafts.checkpoint", "drafts.resolveConflicts", "entries.addLocale", "entries.alignList", "entries.create", "entries.replacePart", "entries.update", "graphql.registerDocuments", "plans.apply", "plans.check", "sync.push"],
             sizes.Where(s => s.Value != InputSizes.Default).Select(s => s.Key).Order(StringComparer.Ordinal));
     }
 

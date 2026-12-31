@@ -1241,7 +1241,7 @@ internal static class MatchedWrites
     }
 
     /// <summary>The languages a layer has and the changeset doesn't take down: what carrying and a new language's source choose from.</summary>
-    private static List<string> AvailableLocales(LoadedEntry loaded, ResolvedTarget target, IReadOnlyList<ChangeRow>? changes, string? excluding = null)
+    internal static List<string> AvailableLocales(LoadedEntry loaded, ResolvedTarget target, IReadOnlyList<ChangeRow>? changes, string? excluding = null)
     {
         var layerChanges = target.Layer is { } layer
             ? (changes ?? []).Where(c => c.EntryId == loaded.Entry.Id && c.ChangesetId == layer).ToList()
@@ -1289,7 +1289,7 @@ internal static class MatchedWrites
     }
 
     /// <summary>Where the texts a write removed or replaced are still held.</summary>
-    private static string Where(PartState? part) =>
+    internal static string Where(PartState? part) =>
         part is { Draft.ChangedFields.Count: 0, Published: not null } ? "the published version"
         : part is { Draft: not null } ? "a checkpoint in the entry's history"
         : part is { Base: not null } ? "the published version"

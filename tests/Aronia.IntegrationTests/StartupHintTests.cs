@@ -1,3 +1,5 @@
+using System.Net;
+using System.Text.Json.Nodes;
 using Aronia.Hosting;
 using Aronia.TestModel;
 using Aronia.Testing;
@@ -32,32 +34,82 @@ public sealed class StartupHintTests
         });
     }
 
+    private const string MatchedHint = "Align each entry's languages with entries.alignList (choosing the language whose items and order to keep), then apply the plan again.";
+
+    private static JsonObject Input(string key, string label) => new()
+    {
+        ["key"] = key,
+        ["type"] = "formInput",
+        ["fields"] = new JsonObject
+        {
+            ["label"] = label,
+            ["name"] = "inv-" + key,
+            ["options"] = new JsonArray(),
+            ["choices"] = new JsonArray(),
+            ["detail"] = null,
+            ["extra"] = null,
+            ["fixed"] = new JsonArray(),
+            ["tag"] = null,
+            ["fixedTag"] = null,
+            ["shared"] = null,
+            ["secret"] = null,
+            ["legacy"] = null,
+            ["fixedOptions"] = new JsonArray(),
+        },
+    };
+
+    /// <summary>Starts with form.inputs unmatched and writes one form whose languages have different inputs, so turning [Matched] on is refused.</summary>
+    private static async Task<AroniaTestHost> StartWithDifferingFormAsync()
+    {
+        EditedModel.Use(m => EditedModel.Field(m, "form", "inputs").Remove("matched"));
+        var host = await EditedModel.StartAsync();
+        var created = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form",
+            ["locale"] = "en",
+            ["target"] = "shared",
+            ["fields"] = new JsonObject
+            {
+                ["title"] = "Form",
+                ["inputs"] = new JsonArray(Input("a", "A en"), Input("b", "B en")),
+            },
+        })).Expect(HttpStatusCode.Created);
+        var id = (string)created.Json["entry"]!["id"]!;
+        (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "nb",
+            ["target"] = "shared",
+            ["set"] = new JsonObject { ["inputs"] = new JsonArray(Input("a", "A nb"), Input("c", "C nb")) },
+        })).Expect(HttpStatusCode.OK);
+        return host;
+    }
+
     [Fact]
     public async Task Development_puts_the_way_out_of_a_matched_list_step_before_dev_reset()
     {
-        const string Hint = "Take [Matched] away again, or put it on a new field and move the content there, since turning it on for a list with content isn't possible yet.";
-        EditedModel.Use(_ => { });
-        await using var host = await EditedModel.StartAsync();
-        EditedModel.Use(m => EditedModel.Field(m, "article", "sections")["matched"] = true);
+        await using var host = await StartWithDifferingFormAsync();
+        EditedModel.Use(m => EditedModel.Field(m, "form", "inputs")["matched"] = true);
 
         var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => host.RestartAsync());
 
-        Assert.Contains("Turn on [Matched] for 'article.sections'", refused.Message, StringComparison.Ordinal);
-        Assert.Contains(Hint, refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Turn on [Matched] for 'form.inputs'", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(MatchedHint, refused.Message, StringComparison.Ordinal);
         Assert.Contains("aronia dev --reset", refused.Message, StringComparison.Ordinal);
-        Assert.True(refused.Message.IndexOf(Hint, StringComparison.Ordinal) < refused.Message.IndexOf("aronia dev --reset", StringComparison.Ordinal),
+        Assert.True(refused.Message.IndexOf(MatchedHint, StringComparison.Ordinal) < refused.Message.IndexOf("aronia dev --reset", StringComparison.Ordinal),
             $"the step's own way out comes before --reset: {refused.Message}");
     }
 
     [Fact]
     public async Task Other_blocked_steps_keep_the_expand_contract_advice_beside_the_matched_list_hint()
     {
-        const string Hint = "Take [Matched] away again, or put it on a new field and move the content there, since turning it on for a list with content isn't possible yet.";
-        EditedModel.Use(_ => { });
-        await using var host = await EditedModel.StartAsync();
+        await using var host = await StartWithDifferingFormAsync();
         EditedModel.Use(m =>
         {
-            EditedModel.Field(m, "article", "sections")["matched"] = true;
+            EditedModel.Field(m, "form", "inputs")["matched"] = true;
             var summary = EditedModel.Field(m, "article", "summary");
             summary["kind"] = "number";
             summary["format"] = "int32";
@@ -66,8 +118,8 @@ public sealed class StartupHintTests
 
         var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => host.RestartAsync());
 
-        Assert.Contains("Turn on [Matched] for 'article.sections'", refused.Message, StringComparison.Ordinal);
-        Assert.Contains(Hint, refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Turn on [Matched] for 'form.inputs'", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(MatchedHint, refused.Message, StringComparison.Ordinal);
         Assert.Contains("Revert those model changes, or follow expand/contract", refused.Message, StringComparison.Ordinal);
     }
 

@@ -37,6 +37,7 @@ namespace Aronia.Json;
 [JsonSerializable(typeof(GetSingleton))]
 [JsonSerializable(typeof(PublishEntry))]
 [JsonSerializable(typeof(AddLocale))]
+[JsonSerializable(typeof(AlignList))]
 [JsonSerializable(typeof(UnpublishEntry))]
 [JsonSerializable(typeof(DeleteEntry))]
 [JsonSerializable(typeof(RestoreEntry))]
