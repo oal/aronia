@@ -123,7 +123,7 @@ public sealed class FormsFixtureTests
         Assert.True((bool)query["noStore"]!);
         Assert.True((bool)query["bypassesPageCache"]!);
         Assert.True((bool)query["canonicalWithoutParameter"]!);
-        Assert.True((bool)query["messageFromCookieAlone"]!);
+        Assert.True((bool)query["messageNeedsCookieAndParameter"]!);
     }
 
     [Fact]

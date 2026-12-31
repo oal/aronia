@@ -54,6 +54,27 @@ public abstract class FormInputView<T> : ComponentView<T> where T : IFormInput
     /// <summary><c>true</c> when the input has a problem, else null.</summary>
     protected string? Invalid => Error is null ? null : "true";
 
+    /// <summary>
+    /// The ARIA attributes of a control: <c>aria-invalid</c> on an error and <c>aria-describedby</c> for the help and
+    /// error text. Each is left out when it has nothing to say.
+    /// </summary>
+    protected IReadOnlyDictionary<string, object> Aria
+    {
+        get
+        {
+            var attributes = new Dictionary<string, object>(StringComparer.Ordinal);
+            if (Invalid is not null)
+            {
+                attributes["aria-invalid"] = Invalid;
+            }
+            if (DescribedBy is not null)
+            {
+                attributes["aria-describedby"] = DescribedBy;
+            }
+            return attributes;
+        }
+    }
+
     /// <summary><c>true</c> when the input is required, else null.</summary>
     protected string? Required => Value.Required ? "true" : null;
 
@@ -76,7 +97,7 @@ public abstract class FormInputView<T> : ComponentView<T> where T : IFormInput
     protected bool Includes(string option) => Answer.Values.Any(value => string.Equals(value.Trim(), option, StringComparison.Ordinal));
 
     /// <summary>The browser's autocomplete hint for an input, from its type and its name for integrations.</summary>
-    protected string Autocomplete
+    protected string? Autocomplete
     {
         get
         {
@@ -99,7 +120,7 @@ public abstract class FormInputView<T> : ComponentView<T> where T : IFormInput
                 "city" or "town" => "address-level2",
                 "country" => "country-name",
                 "url" or "website" => "url",
-                _ => "off",
+                _ => null,
             };
         }
     }

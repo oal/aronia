@@ -180,7 +180,20 @@ internal static class FormSubmissionBodies
         };
     }
 
-    private static string InstanceOf(string? instance) => string.IsNullOrEmpty(instance) ? "0" : instance;
+    private static string InstanceOf(string? instance)
+    {
+        if (string.IsNullOrEmpty(instance))
+        {
+            return "0";
+        }
+        // One to three ASCII digits only: text from a post never reaches the sent cookie.
+        if (instance.Length > 3 || !instance.All(char.IsAsciiDigit))
+        {
+            throw Bad(StatusCodes.Status400BadRequest, "'instance' is one to three digits.");
+        }
+        return int.Parse(instance, System.Globalization.CultureInfo.InvariantCulture)
+            .ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
 
     private static FormSubmissionBody ParseForm(string text, bool requireSite, bool requireId)
     {

@@ -1,4 +1,4 @@
-// The form elements on a page rendered by Aronia.Forms.Razor (docs/spec/07-frontend.md#forms): every
+// The form elements on a page rendered by Aronia.Forms.Razor (docs/spec/14-forms.md#forms): every
 // form[data-aronia-form] posts as JSON to /__aronia/form and shows the answer in place, without loading the page
 // again. The page works without this script; this only adds sending in place. No inline script is needed.
 
@@ -23,7 +23,7 @@ interface Retry {
 
 const ANSWER = /^answers\[(.*)\]$/;
 
-function newId(form: HTMLFormElement): string {
+function newId(): string {
   const cryptoApi = globalThis.crypto;
   if (cryptoApi && typeof cryptoApi.randomUUID === "function") return cryptoApi.randomUUID();
   // A fallback for an older browser: a version 4 UUID from random bytes.
@@ -36,7 +36,7 @@ function newId(form: HTMLFormElement): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function collect(form: HTMLFormElement): { answers: Record<string, Answer>; hidden: string } {
+function collect(form: HTMLFormElement): Record<string, Answer> {
   const values = new Map<string, string[]>();
   for (const element of Array.from(form.elements)) {
     if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement)) continue;
@@ -58,15 +58,12 @@ function collect(form: HTMLFormElement): { answers: Record<string, Answer>; hidd
   }
   const answers: Record<string, Answer> = {};
   for (const [key, list] of values) answers[key] = list.length === 1 ? list[0]! : list;
-  const hidden = form.elements.namedItem("hidden");
-  return { answers, hidden: hidden instanceof HTMLInputElement ? hidden.value : "" };
+  return answers;
 }
 
-function fieldOf(form: HTMLFormElement, key: string): HTMLElement | null {
-  for (const field of Array.from(form.querySelectorAll<HTMLElement>("[data-aronia-input]"))) {
-    if (field.dataset["aroniaInput"] === key) return field;
-  }
-  return null;
+function fieldValue(form: HTMLFormElement, name: string): string {
+  const element = form.elements.namedItem(name);
+  return element instanceof HTMLInputElement ? element.value : "";
 }
 
 function controlsOf(field: HTMLElement): HTMLElement[] {
@@ -103,8 +100,7 @@ function showNotice(form: HTMLFormElement, text: string): void {
   p.setAttribute("role", "alert");
   p.tabIndex = -1;
   p.textContent = text;
-  const first = form.querySelector("[data-aronia-input]");
-  form.insertBefore(p, first);
+  form.insertBefore(p, form.querySelector("[data-aronia-input]"));
   p.focus();
 }
 
@@ -112,10 +108,12 @@ function showProblems(form: HTMLFormElement, problems: Problems): void {
   clearProblems(form);
   for (const old of Array.from(form.querySelectorAll(".aronia-form-notice"))) old.remove();
   const listed: { id: string; label: string; message: string }[] = [];
-  for (const [key, message] of Object.entries(problems)) {
-    const field = fieldOf(form, key);
-    if (!field) continue;
-    const errorId = field.dataset["aroniaErrorId"] ?? `${field.dataset["aroniaInput"]}-error`;
+  // In the form's order, whatever order the problems arrived in.
+  for (const field of Array.from(form.querySelectorAll<HTMLElement>("[data-aronia-input]"))) {
+    const key = field.dataset["aroniaInput"] ?? "";
+    const message = problems[key];
+    if (!message) continue;
+    const errorId = field.dataset["aroniaErrorId"] ?? `${key}-error`;
     const p = document.createElement("p");
     p.className = "aronia-form-error";
     p.id = errorId;
@@ -149,8 +147,7 @@ function showProblems(form: HTMLFormElement, problems: Problems): void {
     list.append(li);
   }
   summary.append(list);
-  const first = form.querySelector("[data-aronia-input]");
-  form.insertBefore(summary, first);
+  form.insertBefore(summary, form.querySelector("[data-aronia-input]"));
   summary.focus();
 }
 
@@ -164,21 +161,29 @@ function replaceForm(form: HTMLFormElement, message: string): void {
   p.focus();
 }
 
-async function send(form: HTMLFormElement): Promise<void> {
+function resetSending(form: HTMLFormElement, clearId = false): void {
+  if (clearId) delete form.dataset["aroniaSubmissionId"];
+  form.removeAttribute("aria-busy");
   const button = form.querySelector<HTMLButtonElement>("button[type=submit], button:not([type])");
-  const id = (form.dataset["aroniaSubmissionId"] ??= newId(form));
-  const { answers, hidden } = collect(form);
+  if (button) button.disabled = false;
+}
+
+async function send(form: HTMLFormElement): Promise<void> {
+  if (form.getAttribute("aria-busy") === "true") return;
+  const button = form.querySelector<HTMLButtonElement>("button[type=submit], button:not([type])");
+  const id = (form.dataset["aroniaSubmissionId"] ??= newId());
   const payload = {
     id,
-    form: form.dataset["aroniaFormId"] ?? "",
-    locale: form.dataset["aroniaLocale"] ?? "",
-    page: form.dataset["aroniaPage"] ?? "",
-    instance: form.dataset["aroniaFormInstance"] ?? "",
-    answers,
-    hidden,
+    form: fieldValue(form, "form"),
+    locale: fieldValue(form, "locale"),
+    page: fieldValue(form, "page"),
+    instance: fieldValue(form, "instance"),
+    answers: collect(form),
+    hidden: fieldValue(form, "hidden"),
   };
   if (button) button.disabled = true;
   form.setAttribute("aria-busy", "true");
+  let leaving = false;
   try {
     const response = await fetch(form.getAttribute("action") || form.dataset["aroniaEndpoint"] || "/__aronia/form", {
       method: "POST",
@@ -194,11 +199,13 @@ async function send(form: HTMLFormElement): Promise<void> {
     }
     if (response.status === 200 && body && typeof body === "object" && (body as Sent).status === "sent") {
       const sent = body as Sent;
-      // After a success a later send from this form (a back navigation, say) is a new submission.
-      delete form.dataset["aroniaSubmissionId"];
       if (sent.successPage) {
+        // Keep the id and the disabled button while leaving, so a double click can't send twice. A back navigation
+        // (pageshow with persisted) resets both for a new submission.
+        leaving = true;
         globalThis.location.assign(sent.successPage);
       } else {
+        delete form.dataset["aroniaSubmissionId"];
         replaceForm(form, sent.successMessage ?? form.dataset["aroniaTryAgain"] ?? "");
       }
       return;
@@ -207,13 +214,16 @@ async function send(form: HTMLFormElement): Promise<void> {
       showProblems(form, (body as Invalid).problems ?? {});
       return;
     }
+    if (response.status === 400 || response.status === 404 || response.status === 413) {
+      showNotice(form, form.dataset["aroniaCannotSend"] || "");
+      return;
+    }
     const retry = body && typeof body === "object" ? (body as Retry).message : undefined;
     showNotice(form, retry || form.dataset["aroniaTryAgain"] || "");
   } catch {
     showNotice(form, form.dataset["aroniaTryAgain"] || "");
   } finally {
-    if (button) button.disabled = false;
-    form.removeAttribute("aria-busy");
+    if (!leaving) resetSending(form);
   }
 }
 
@@ -221,9 +231,14 @@ async function send(form: HTMLFormElement): Promise<void> {
 if (document.documentElement.dataset["aroniaFormsListening"] !== "true") {
   document.documentElement.dataset["aroniaFormsListening"] = "true";
   document.addEventListener("submit", (event) => {
+    if (event.defaultPrevented) return;
     const form = event.target;
     if (!(form instanceof HTMLFormElement) || !form.matches("form[data-aronia-form]")) return;
     event.preventDefault();
     void send(form);
+  });
+  globalThis.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    for (const form of Array.from(document.querySelectorAll<HTMLFormElement>("form[data-aronia-form]"))) resetSending(form, true);
   });
 }

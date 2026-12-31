@@ -32,7 +32,7 @@ internal sealed partial class FormForwarder(IOptions<RazorFormsOptions> options,
         string? visitorAddress, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(body);
-        var settings = options.Value;
+        var settings = options.Value.Forward;
         var url = string.IsNullOrWhiteSpace(settings.Url) ? null : settings.Url.Trim();
         var token = string.IsNullOrWhiteSpace(settings.Token) ? null : settings.Token.Trim();
         if (url is null || token is null)

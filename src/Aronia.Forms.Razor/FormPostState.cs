@@ -1,5 +1,4 @@
 using Aronia.Forms;
-using Aronia.Razor;
 
 namespace Aronia.Forms.Razor;
 
@@ -25,29 +24,11 @@ internal sealed class FormPostState
     public void Set(Guid formId, string? instance, IReadOnlyDictionary<string, FormAnswer> answers, IReadOnlyDictionary<string, string> problems, bool notice)
     {
         FormId = formId;
-        Instance = instance ?? "";
+        Instance = instance ?? "0";
         Answers = answers;
         Problems = problems;
         Notice = notice;
     }
 
     public bool Matches(Guid formId, string instance) => FormId == formId && string.Equals(Instance, instance, StringComparison.Ordinal);
-}
-
-/// <summary>Numbers the forms of one rendered page, so two forms or the same one twice have unique ids and the post says which one.</summary>
-internal sealed class FormRenderSession
-{
-    private int _next;
-
-    public int NextIndex() => _next++;
-}
-
-/// <summary>Keeps a request that carries a form's sent cookie, or the query parameter of the page after a 303, out of the page cache.</summary>
-internal sealed class FormSentBypass : IPageCacheBypass
-{
-    public bool Bypass(HttpContext context)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        return context.Request.Cookies.ContainsKey(FormSentCookie.Name) || FormSentQuery.IsPresent(context.Request);
-    }
 }

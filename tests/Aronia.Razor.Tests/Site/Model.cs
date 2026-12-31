@@ -31,6 +31,13 @@ public sealed record SiteCodeInput : IFormInput
         Required && answer.IsEmpty ? context.Messages.Required : null;
 }
 
+/// <summary>A site's own input whose view throws when it has an answer, to test secret answers not reaching logs.</summary>
+[Component("throwingInput")]
+public sealed record ThrowingInput : IFormInput
+{
+    public required string Label { get; init; }
+}
+
 /// <summary>A page that shows an editor's form.</summary>
 [Page("formPage"), Localized]
 public sealed partial record FormPage : IPage<FormPage>
@@ -42,6 +49,8 @@ public sealed partial record FormPage : IPage<FormPage>
     public Ref<FormEntry>? Form { get; init; }
 
     public bool TwoForms { get; init; }
+
+    public bool CustomForm { get; init; }
 }
 
 /// <summary>Two locales with a prefix: "/en" and "/nb".</summary>

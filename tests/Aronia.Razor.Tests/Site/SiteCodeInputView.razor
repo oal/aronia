@@ -5,4 +5,4 @@
     <p id="@HelpId" class="aronia-form-help">@Value.HelpText</p>
 }
 <input type="text" id="@InputId" name="@InputName" value="@Text" data-site-input
-       required="@Value.Required" aria-invalid="@Invalid" aria-describedby="@DescribedBy" />
+       required="@Value.Required" @attributes="Aria" />

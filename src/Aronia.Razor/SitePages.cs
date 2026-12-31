@@ -375,7 +375,8 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// page in the site's document and layout, never from nor into the page cache and never kept by a shared cache.
     /// What is there is resolved in the request's site and preview, in the path's locale.
     /// </summary>
-    public async Task RenderPageAsync(HttpContext context, string path, int status, string? locale = null)
+    public async Task RenderPageAsync(HttpContext context, string path, int status, string? locale = null,
+        Type? fallback = null, IReadOnlyDictionary<string, object?>? fallbackParameters = null)
     {
         ArgumentNullException.ThrowIfNull(path);
         var request = context.RequestServices.GetRequiredService<SiteRequest>();
@@ -390,14 +391,34 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             var target = await OpenAsync(context, request).ConfigureAwait(false);
             if (target.Unknown)
             {
-                await NotFoundAsync(context, request, gone: false).ConfigureAwait(false);
+                if (fallback is null)
+                {
+                    await NotFoundAsync(context, request, gone: false).ConfigureAwait(false);
+                    return;
+                }
+                await RenderFallbackAsync(context, request, fallback, fallbackParameters, status).ConfigureAwait(false);
                 return;
             }
-            await ResolveAndAnswerAsync(context, request, target).ConfigureAwait(false);
+            if (fallback is null)
+            {
+                await ResolveAndAnswerAsync(context, request, target).ConfigureAwait(false);
+                return;
+            }
+            // A form post never runs a page endpoint or a redirect: anything that isn't an entry's page draws the
+            // form alone in the site's document.
+            var resolved = await request.Site.ResolveAsync(RequestedPath.AsGiven(path), context.RequestAborted).ConfigureAwait(false);
+            if (resolved is ResolvedPage page)
+            {
+                request.Page = page;
+                request.Body = (TemplateFor(page), new Dictionary<string, object?> { ["Entry"] = page.Page.Entry });
+                await RenderAsync(context, request, status).ConfigureAwait(false);
+                return;
+            }
+            await RenderFallbackAsync(context, request, fallback, fallbackParameters, status).ConfigureAwait(false);
         }
         catch (Exception exception) when (Handles(context, exception))
         {
-            await FailAsync(context, request, AsPageTimeout(exception, deadline)).ConfigureAwait(false);
+            await FailAsync(context, request, AsPageTimeout(exception, deadline), sensitive: true).ConfigureAwait(false);
         }
         finally
         {
@@ -406,6 +427,14 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
                 deadline?.Dispose();
             }
         }
+    }
+
+    /// <summary>Draws a component of a package alone in the site's document, with the status of a form post.</summary>
+    private async Task RenderFallbackAsync(HttpContext context, SiteRequest request, Type fallback, IReadOnlyDictionary<string, object?>? parameters, int status)
+    {
+        request.Page = null;
+        request.Body = (fallback, parameters is null ? new Dictionary<string, object?>() : new Dictionary<string, object?>(parameters));
+        await RenderAsync(context, request, status).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -741,7 +770,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// </summary>
     private PageKey? KeyOf(HttpContext context, SiteRequest request)
     {
-        if (!cache.Enabled || request.BypassCache || _bypass.Any(rule => rule.Bypass(context)) || request.Preview is not null || request.PreviewPresented || request.OffOrigin || request.Site.Personal || context.User.Identity?.IsAuthenticated == true
+        if (!cache.Enabled || request.BypassCache || request.Preview is not null || request.PreviewPresented || request.OffOrigin || request.Site.Personal || context.User.Identity?.IsAuthenticated == true
             || context.Response.Headers is var early && (early.SetCookie.Count > 0 || KeptFromOthers(early.CacheControl.ToString()) || !PageCache.IsNeutral(early.Vary.ToString()))
             || !origins.Configured || UrlOf(context.Request) is not { } url || origins.Match(url) is not { Alias: false } match || match.Site.Id != request.Site.Scope.Site.Id
             || !url.IsDefaultPort && !(Uri.TryCreate(request.Address.OriginOf(match.Locale ?? match.Site.DefaultLocale), UriKind.Absolute, out var origin) && origin.Port == url.Port))
@@ -951,7 +980,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         && !(exception is OperationCanceledException && context.RequestAborted.IsCancellationRequested)
         && !(exception is PageTimeoutException && context.RequestAborted.IsCancellationRequested);
 
-    private async Task FailAsync(HttpContext context, SiteRequest request, Exception exception)
+    private async Task FailAsync(HttpContext context, SiteRequest request, Exception exception, bool sensitive = false)
     {
         if (exception is ProblemException { Problem: { Code: ProblemCode.Usage, Reason: "badCursor" } })
         {
@@ -967,14 +996,15 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
                 exception = second;
             }
         }
-        if (Development)
+        if (Development && !sensitive)
         {
             // The developer exception page says what and where.
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(exception);
         }
         if (exception is not QuietException)
         {
-            Failed(exception, context.Request.Path, context.TraceIdentifier);
+            // Never the exception's message: it may hold a value a visitor typed. The type and the stack trace are enough.
+            Failed(context.Request.Path, context.TraceIdentifier, SafeFailure(exception));
         }
         var status = StatusOf(context, exception);
         if (map.Current.Error is { } template && request.Opened)
@@ -990,7 +1020,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             }
             catch (Exception second) when (Handles(context, second))
             {
-                ErrorPageFailed(second);
+                ErrorPageFailed(SafeFailure(second));
             }
         }
         Clear(context);
@@ -1012,7 +1042,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         }
         catch (Exception exception) when (!Development && Handles(context, exception))
         {
-            Failed(exception, context.Request.Path, context.TraceIdentifier);
+            Failed(context.Request.Path, context.TraceIdentifier, SafeFailure(exception));
             Clear(context);
             context.Response.StatusCode = StatusOf(context, exception);
             context.Response.Headers.CacheControl = "no-store";
@@ -1081,11 +1111,32 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// <summary>A failure logged before.</summary>
     private sealed class QuietException(Exception inner) : Exception(inner.Message, inner);
 
-    [LoggerMessage(LogLevel.Error, "The page at {Path} failed to render ({TraceId}).")]
-    private partial void Failed(Exception exception, PathString path, string traceId);
+    /// <summary>The exception's type and stack traces, for each exception in the chain, and never its message.</summary>
+    internal static string SafeFailure(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        var text = new StringBuilder();
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (text.Length > 0)
+            {
+                text.Append("\nCaused by ");
+            }
+            var type = current.GetType();
+            text.Append(type.FullName ?? type.Name);
+            if (current.StackTrace is { Length: > 0 } stack)
+            {
+                text.Append('\n').Append(stack);
+            }
+        }
+        return text.ToString();
+    }
 
-    [LoggerMessage(LogLevel.Error, "The site's error page failed to render too; the visitor got a plain one.")]
-    private partial void ErrorPageFailed(Exception exception);
+    [LoggerMessage(LogLevel.Error, "The page at {Path} failed to render ({TraceId}): {Failure}")]
+    private partial void Failed(PathString path, string traceId, string failure);
+
+    [LoggerMessage(LogLevel.Error, "The site's error page failed to render too ({Failure}); the visitor got a plain one.")]
+    private partial void ErrorPageFailed(string failure);
 }
 
 /// <summary>

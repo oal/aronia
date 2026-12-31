@@ -26,7 +26,8 @@
     "errorSummary": "There are problems with your answers.",
     "tryAgain": "Something went wrong. Your answers are still here. Please try again.",
     "preview": "Preview: nothing is sent or stored.",
-    "requiredIndicator": "Required"
+    "requiredIndicator": "Required",
+    "cannotSend": "The form could not be sent. Please check the page and try again."
   },
   "nb": {
     "required": "Dette feltet er obligatorisk.",
@@ -54,6 +55,7 @@
     "errorSummary": "Det er feil i svarene dine.",
     "tryAgain": "Noe gikk galt. Svarene dine er fortsatt her. Prøv igjen.",
     "preview": "Forhåndsvisning: ingenting sendes eller lagres.",
-    "requiredIndicator": "Må fylles ut"
+    "requiredIndicator": "Må fylles ut",
+    "cannotSend": "Skjemaet kunne ikke sendes. Sjekk siden og prøv igjen."
   }
 }

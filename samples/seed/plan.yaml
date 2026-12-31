@@ -171,9 +171,42 @@ steps:
         - type: formEmailInput
           key: email
           fields: { label: Email, helpText: We answer at this address., required: true, name: email }
+        - type: formChoiceInput
+          key: topic
+          fields:
+            label: What is it about?
+            required: true
+            name: topic
+            options:
+              - type: formOption
+                key: order
+                fields: { label: An order }
+              - type: formOption
+                key: repair
+                fields: { label: A repair }
+              - type: formOption
+                key: other
+                fields: { label: Something else }
+        - type: formMultipleChoiceInput
+          key: products
+          fields:
+            label: What does it concern?
+            helpText: Choose all that fit.
+            required: true
+            name: products
+            options:
+              - type: formOption
+                key: clothing
+                fields: { label: Clothing }
+              - type: formOption
+                key: equipment
+                fields: { label: Equipment }
         - type: formLongTextInput
           key: message
           fields: { label: Message, required: true, name: message }
+        - type: formCheckboxInput
+          key: agree
+          fields: { label: I agree that you may contact me by email., required: true, name: agree }
   - set: { $key: contact-form }
     locale: nb
     fields:
@@ -187,9 +220,42 @@ steps:
         - type: formEmailInput
           key: email
           fields: { label: E-post, helpText: Vi svarer til denne adressen., required: true, name: email }
+        - type: formChoiceInput
+          key: topic
+          fields:
+            label: Hva gjelder det?
+            required: true
+            name: topic
+            options:
+              - type: formOption
+                key: order
+                fields: { label: En bestilling }
+              - type: formOption
+                key: repair
+                fields: { label: En reparasjon }
+              - type: formOption
+                key: other
+                fields: { label: Noe annet }
+        - type: formMultipleChoiceInput
+          key: products
+          fields:
+            label: Hva gjelder det?
+            helpText: Velg alt som passer.
+            required: true
+            name: products
+            options:
+              - type: formOption
+                key: clothing
+                fields: { label: Klær }
+              - type: formOption
+                key: equipment
+                fields: { label: Utstyr }
         - type: formLongTextInput
           key: message
           fields: { label: Melding, required: true, name: message }
+        - type: formCheckboxInput
+          key: agree
+          fields: { label: Jeg samtykker til at dere kontakter meg på e-post., required: true, name: agree }
   - create: landingPage
     key: contact
     site: main

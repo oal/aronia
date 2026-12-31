@@ -80,6 +80,9 @@ public sealed record FormMessages
     /// <summary>The short text after the label of a required input, beside the required attribute.</summary>
     public string RequiredIndicator { get; init; } = "Required";
 
+    /// <summary>The message when the form can't be sent (a malformed post, an unavailable form or one too large).</summary>
+    public string CannotSend { get; init; } = "The form could not be sent. Please check the page and try again.";
+
     /// <summary>The built-in English messages.</summary>
     public static FormMessages English { get; } = new();
 
@@ -112,6 +115,7 @@ public sealed record FormMessages
         TryAgain = "Noe gikk galt. Svarene dine er fortsatt her. Prøv igjen.",
         Preview = "Forhåndsvisning: ingenting sendes eller lagres.",
         RequiredIndicator = "Må fylles ut",
+        CannotSend = "Skjemaet kunne ikke sendes. Sjekk siden og prøv igjen.",
     };
 
     /// <summary>Replaces only the literal <c>{0}</c> and <c>{1}</c> placeholders, leaving other braces and extra placeholders alone.</summary>
@@ -168,6 +172,7 @@ public sealed record FormMessages
         yield return (nameof(TryAgain), TryAgain, 0);
         yield return (nameof(Preview), Preview, 0);
         yield return (nameof(RequiredIndicator), RequiredIndicator, 0);
+        yield return (nameof(CannotSend), CannotSend, 0);
     }
 
     /// <summary>The first placeholder in a template that the message doesn't accept, or null.</summary>

@@ -731,6 +731,16 @@ async function forms() {
   const label = env('E2E_LABEL', 'same-origin');
   const contact = '/contact';
   const pageOf = (path) => new URL(path, SITE).pathname;
+  const fill = async (page, { name = 'Ada', email = 'ada@example.com', message = 'Hello from the browser.', groups = true } = {}) => {
+    await page.locator('input[name="answers[name]"]').fill(name);
+    await page.locator('input[name="answers[email]"]').fill(email);
+    if (groups) {
+      await page.getByLabel('An order').check();
+      await page.getByLabel('Clothing').check();
+    }
+    await page.locator('textarea[name="answers[message]"]').fill(message);
+    if (groups) await page.getByLabel('I agree that you may contact me by email.').check();
+  };
   const first = await get(SITE, contact);
   expect(first.status === 200 && first.body.includes('data-aronia-form'), `${contact} has no form`);
   expect(!first.body.includes('aronia-form-errors') && !first.body.includes('aronia-form-sent'), 'the cached form page holds an answer or a message');
@@ -742,21 +752,23 @@ async function forms() {
   const tab = await open();
   await tab.page.goto(SITE + contact, { waitUntil: 'networkidle' });
   await axe(tab.page, `${label} contact form`);
-  await tab.page.getByLabel('Your name').fill('Ada');
-  await tab.page.getByLabel('Email').fill('not an email');
-  await tab.page.getByLabel('Message').fill('Hello from the browser.');
+  await fill(tab.page, { email: 'not an email', groups: false });
   await tab.page.getByRole('button', { name: 'Send' }).click();
   const summary = tab.page.locator('.aronia-form-errors');
   await summary.waitFor({ timeout: 15_000 });
   expect(pageOf(tab.page.url()) === contact, `sending an invalid form navigated to ${tab.page.url()}`);
   expect((await textOf(summary)).includes('There are problems with your answers.'), `the summary says ${await textOf(summary)}`);
-  expect((await tab.page.getByLabel('Email').inputValue()) === 'not an email', 'the invalid answer was lost');
-  expect((await tab.page.getByLabel('Email').getAttribute('aria-invalid')) === 'true', 'the email field is not marked invalid');
-  expect((await tab.page.getByLabel('Your name').getAttribute('aria-invalid')) === null, 'the name field is marked invalid');
+  expect((await tab.page.locator('input[name="answers[email]"]').inputValue()) === 'not an email', 'the invalid answer was lost');
+  expect((await tab.page.locator('input[name="answers[email]"]').getAttribute('aria-invalid')) === 'true', 'the email field is not marked invalid');
+  expect((await tab.page.locator('input[name="answers[name]"]').getAttribute('aria-invalid')) === null, 'the name field is marked invalid');
+  expect((await tab.page.getByRole('radiogroup').getAttribute('aria-invalid')) === 'true', 'the one-choice group is not marked invalid');
   expect(await tab.page.evaluate(() => document.activeElement?.classList.contains('aronia-form-errors')), 'the error summary did not take focus');
   await axe(tab.page, `${label} contact form with errors`);
   await tab.page.screenshot({ path: `${SHOTS}/forms-error-${label}-desktop.png` });
-  await tab.page.getByLabel('Email').fill('ada@example.com');
+  await tab.page.getByLabel('An order').check();
+  await tab.page.getByLabel('Clothing').check();
+  await tab.page.getByLabel('I agree that you may contact me by email.').check();
+  await tab.page.locator('input[name="answers[email]"]').fill('ada@example.com');
   await tab.page.getByRole('button', { name: 'Send' }).click();
   const sent = tab.page.locator('.aronia-form-sent');
   await sent.waitFor({ timeout: 15_000 });
@@ -789,8 +801,14 @@ async function forms() {
   await keys.page.keyboard.type('Keyboard Ada');
   expect(await tabTo((at) => at.name === 'answers[email]'), 'Tab never reached the email field');
   await keys.page.keyboard.type('keyboard@example.com');
+  expect(await tabTo((at) => at.name === 'answers[topic]'), 'Tab never reached the one-choice group');
+  await keys.page.keyboard.press('Space');
+  expect(await tabTo((at) => at.name === 'answers[products]'), 'Tab never reached the several-choices group');
+  await keys.page.keyboard.press('Space');
   expect(await tabTo((at) => at.name === 'answers[message]'), 'Tab never reached the message field');
   await keys.page.keyboard.type('Typed with the keyboard.');
+  expect(await tabTo((at) => at.name === 'answers[agree]'), 'Tab never reached the checkbox');
+  await keys.page.keyboard.press('Space');
   expect(await tabTo((at) => at.tag === 'BUTTON' && at.type === 'submit'), 'Tab never reached the send button');
   await keys.page.keyboard.press('Enter');
   await keys.page.locator('.aronia-form-sent').waitFor({ timeout: 15_000 });
@@ -803,19 +821,20 @@ async function forms() {
   const plain = await browser.newContext({ viewport: { width: 1440, height: 900 }, javaScriptEnabled: false });
   const plainPage = await plain.newPage();
   await plainPage.goto(SITE + contact);
-  await plainPage.getByLabel('Your name').fill('Plain Ada');
-  await plainPage.getByLabel('Email').fill('not an email');
-  await plainPage.getByLabel('Message').fill('Without JavaScript.');
+  await fill(plainPage, { name: 'Plain Ada', email: 'not an email', message: 'Without JavaScript.', groups: false });
   await plainPage.getByRole('button', { name: 'Send' }).click();
   await plainPage.locator('.aronia-form-errors').waitFor({ timeout: 15_000 });
-  expect((await textOf(plainPage.locator('h1'))) === 'Contact us' && (await plainPage.locator('form[data-aronia-page="/contact"]').count()) === 1,
+  expect((await textOf(plainPage.locator('h1'))) === 'Contact us' && (await plainPage.locator('form input[name="page"][value="/contact"]').count()) === 1,
     `a plain invalid post did not render the form's page: ${plainPage.url()}`);
   expect((await textOf(plainPage.locator('.aronia-form-errors'))).includes('There are problems with your answers.'), 'the plain form has no error summary');
-  expect((await plainPage.getByLabel('Your name').inputValue()) === 'Plain Ada', 'the plain form lost the name');
-  expect((await plainPage.getByLabel('Email').inputValue()) === 'not an email', 'the plain form lost the invalid email');
+  expect((await plainPage.locator('input[name="answers[name]"]').inputValue()) === 'Plain Ada', 'the plain form lost the name');
+  expect((await plainPage.locator('input[name="answers[email]"]').inputValue()) === 'not an email', 'the plain form lost the invalid email');
   expect(await plainPage.evaluate(() => document.activeElement?.classList.contains('aronia-form-errors')), 'the summary did not take focus without JavaScript');
   await plainPage.screenshot({ path: `${SHOTS}/forms-error-${label}-no-js.png` });
-  await plainPage.getByLabel('Email').fill('plain@example.com');
+  await plainPage.getByLabel('An order').check();
+  await plainPage.getByLabel('Clothing').check();
+  await plainPage.getByLabel('I agree that you may contact me by email.').check();
+  await plainPage.locator('input[name="answers[email]"]').fill('plain@example.com');
   await plainPage.getByRole('button', { name: 'Send' }).click();
   await plainPage.locator('.aronia-form-sent').waitFor({ timeout: 15_000 });
   expect(pageOf(plainPage.url()) === contact, `a plain valid post went to ${plainPage.url()}`);
@@ -833,9 +852,7 @@ async function forms() {
   expect((await textOf(note)).includes('Preview: nothing is sent or stored.'), `the preview note says ${await textOf(note)}`);
   await axe(previewTab.page, `${label} contact form in preview`);
   await previewTab.page.screenshot({ path: `${SHOTS}/forms-preview-${label}-desktop.png` });
-  await previewTab.page.getByLabel('Your name').fill('Preview Ada');
-  await previewTab.page.getByLabel('Email').fill('preview@example.com');
-  await previewTab.page.getByLabel('Message').fill('In preview.');
+  await fill(previewTab.page, { name: 'Preview Ada', email: 'preview@example.com', message: 'In preview.' });
   await previewTab.page.getByRole('button', { name: 'Send' }).click();
   await previewTab.page.locator('.aronia-form-sent').waitFor({ timeout: 15_000 });
   expect((await textOf(previewTab.page.locator('.aronia-form-sent'))).includes('Thank you for your message.'), 'a preview send did not show the message');
@@ -851,25 +868,31 @@ async function formsDown() {
   expect(first.status === 200 && first.body.includes('data-aronia-form'), `${contact} on the site-only host has no form`);
   const tab = await open();
   await tab.page.goto(SITE + contact, { waitUntil: 'networkidle' });
-  await tab.page.getByLabel('Your name').fill('Offline Ada');
-  await tab.page.getByLabel('Email').fill('offline@example.com');
-  await tab.page.getByLabel('Message').fill('The CMS is stopped.');
+  for (const [selector, value] of [['input[name="answers[name]"]', 'Offline Ada'], ['input[name="answers[email]"]', 'offline@example.com'], ['textarea[name="answers[message]"]', 'The CMS is stopped.']]) {
+    await tab.page.locator(selector).fill(value);
+  }
+  await tab.page.getByLabel('An order').check();
+  await tab.page.getByLabel('Clothing').check();
+  await tab.page.getByLabel('I agree that you may contact me by email.').check();
   await tab.page.getByRole('button', { name: 'Send' }).click();
   const notice = tab.page.locator('.aronia-form-notice');
   await notice.waitFor({ timeout: 20_000 });
   expect((await textOf(notice)).includes('Something went wrong. Your answers are still here. Please try again.'), `the notice says ${await textOf(notice)}`);
-  expect((await tab.page.getByLabel('Your name').inputValue()) === 'Offline Ada' && (await tab.page.getByLabel('Email').inputValue()) === 'offline@example.com',
+  expect((await tab.page.locator('input[name="answers[name]"]').inputValue()) === 'Offline Ada' && (await tab.page.locator('input[name="answers[email]"]').inputValue()) === 'offline@example.com',
     'the answers were not kept when the CMS was stopped');
   await tab.context.close();
   const plain = await browser.newContext({ viewport: { width: 1440, height: 900 }, javaScriptEnabled: false });
   const plainPage = await plain.newPage();
   await plainPage.goto(SITE + contact);
-  await plainPage.getByLabel('Your name').fill('Offline Plain Ada');
-  await plainPage.getByLabel('Email').fill('offline@example.com');
-  await plainPage.getByLabel('Message').fill('The CMS is stopped.');
+  for (const [selector, value] of [['input[name="answers[name]"]', 'Offline Plain Ada'], ['input[name="answers[email]"]', 'offline@example.com'], ['textarea[name="answers[message]"]', 'The CMS is stopped.']]) {
+    await plainPage.locator(selector).fill(value);
+  }
+  await plainPage.getByLabel('An order').check();
+  await plainPage.getByLabel('Clothing').check();
+  await plainPage.getByLabel('I agree that you may contact me by email.').check();
   await Promise.all([plainPage.waitForNavigation(), plainPage.getByRole('button', { name: 'Send' }).click()]);
   expect((await textOf(plainPage.locator('.aronia-form-notice'))).includes('Something went wrong. Your answers are still here. Please try again.'), 'a plain post with the CMS stopped did not ask to try again');
-  expect((await plainPage.getByLabel('Your name').inputValue()) === 'Offline Plain Ada', 'a plain post with the CMS stopped lost its answers');
+  expect((await plainPage.locator('input[name="answers[name]"]').inputValue()) === 'Offline Plain Ada', 'a plain post with the CMS stopped lost its answers');
   ok('with the CMS stopped, the site-only host asks the visitor to try again and keeps the answers, with and without JavaScript');
   await plain.close();
 }

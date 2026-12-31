@@ -6,6 +6,7 @@ using Aronia.AspNetCore;
 using Aronia.Forms;
 using Aronia.Hosting;
 using Aronia.Razor;
+using Aronia.Webhooks;
 
 namespace Aronia.Forms.Razor;
 
@@ -23,6 +24,7 @@ public static class FormsRazorBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         var services = builder.Services;
+        services.TryAddSingleton<AroniaHostSettings>();
         builder.AddForms();
         builder.AddComponentViews(typeof(FormView).Assembly);
         services.AddOptions<RazorFormsOptions>()
@@ -42,6 +44,7 @@ public static class FormsRazorBuilderExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPageCacheBypass, FormSentBypass>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISiteRoute, FormRoutes>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IUnencryptedConnections, FormForwardConnections>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, RazorFormsStartup>());
         return builder;
     }
 }

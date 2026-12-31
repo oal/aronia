@@ -8,12 +8,31 @@ using Aronia.Razor;
 namespace Aronia.Forms.Razor;
 
 /// <summary>
-/// Draws a form from its reference to a <see cref="FormEntry"/> and posts it to <c>/__aronia/form</c>. Use it in a page template
-/// with the page's form reference:
+/// Draws a form from its reference to a <see cref="FormEntry"/> and posts it to <c>/__aronia/form</c>. Use it in a
+/// page template with the page's form reference:
 /// <c>&lt;FormView Value="Entry.Form" /&gt;</c>. A form that isn't live draws nothing.
 /// The markup is unstyled and works without JavaScript; with JavaScript the packaged script sends it without
-/// loading the page again. A site replaces the view of one input with its own
-/// <c>@inherits FormInputView&lt;T&gt;</c>, or replaces the whole form with its own markup.
+/// loading the page again. A site replaces the view of one input with its own <c>@inherits FormInputView&lt;T&gt;</c>,
+/// or replaces the whole form by giving <see cref="ChildContent"/>:
+/// <code>
+/// &lt;FormView Value="Entry.Form" Context="form"&gt;
+///     &lt;form @attributes="form.FormAttributes"&gt;
+///         @foreach (var (name, value) in form.HiddenFields)
+///         {
+///             &lt;input type="hidden" name="@name" value="@value" /&gt;
+///         }
+///         &lt;label for="@form.IdOf("email")"&gt;Email&lt;/label&gt;
+///         &lt;input id="@form.IdOf("email")" name="@form.NameOf("email")" value="@(form.AnswerOf("email").Text)" /&gt;
+///         @if (form.Problems.Count &gt; 0)
+///         {
+///             &lt;p role="alert"&gt;@form.ErrorSummaryText&lt;/p&gt;
+///             &lt;ul&gt;@foreach (var problem in form.Problems) { &lt;li&gt;@problem.Message&lt;/li&gt; }&lt;/ul&gt;
+///         }
+///         &lt;button type="submit"&gt;@form.SubmitText&lt;/button&gt;
+///         &lt;script type="module" src="@form.ScriptUrl"&gt;&lt;/script&gt;
+///     &lt;/form&gt;
+/// &lt;/FormView&gt;
+/// </code>
 /// </summary>
 public sealed class FormView : SiteComponent
 {
@@ -37,6 +56,14 @@ public sealed class FormView : SiteComponent
     [Parameter]
     public string? Class { get; set; }
 
+    /// <summary>
+    /// Replaces the built-in form markup. It gets the same <see cref="FormContext"/> the built-in markup reads:
+    /// its ids, names, answers, problems, hidden fields, sent and notice state, and script address. Null draws the
+    /// built-in markup.
+    /// </summary>
+    [Parameter]
+    public RenderFragment<FormContext>? ChildContent { get; set; }
+
     private FormEntry? _form;
     private Guid _formId;
     private string? _instance;
@@ -49,7 +76,8 @@ public sealed class FormView : SiteComponent
     /// <summary>The form's place on this rendered page: <c>0</c>, <c>1</c>, ….</summary>
     public string? Instance => _instance;
 
-    private string PagePath => Request.Page?.Path ?? (Request.HttpContext.Request.Path.Value is { Length: > 0 } path ? path : "/");
+    private string PagePath => Request.RenderPath ?? (Request.Page?.Path is { Length: > 0 } path ? path
+        : Request.HttpContext.Request.Path.Value is { Length: > 0 } asked ? asked : "/");
 
     /// <inheritdoc/>
     protected override async Task OnParametersSetAsync()
@@ -60,6 +88,8 @@ public sealed class FormView : SiteComponent
             return;
         }
         _formId = Value.Id;
+        // The number is taken before the first await so two forms keep the page's order.
+        _instance ??= Session.Next();
         FormEntry? form;
         try
         {
@@ -67,8 +97,12 @@ public sealed class FormView : SiteComponent
         }
         catch (NotIncludedException)
         {
-            // The template didn't [Include] the reference: read the form by its id, in the page's own language.
-            var read = await Request.Site.EntryAsync<FormEntry>(Value.Id, cancellationToken: Request.CancellationToken).ConfigureAwait(false);
+            form = null;
+        }
+        if (form is null)
+        {
+            // Not included, or a reference built by id: read the form in the page's own language.
+            var read = await Request.Site.EntryAsync<FormEntry>(_formId, cancellationToken: Request.CancellationToken).ConfigureAwait(false);
             form = read is not null && string.Equals(read.Locale, Request.Locale, StringComparison.Ordinal) ? read.Entry : null;
         }
         _form = form;
@@ -76,7 +110,6 @@ public sealed class FormView : SiteComponent
         {
             return;
         }
-        _instance ??= Session.NextIndex().ToString(CultureInfo.InvariantCulture);
         var messages = Messages.For(Request.Locale);
         _sent = false;
         _sentMessage = null;
@@ -84,7 +117,9 @@ public sealed class FormView : SiteComponent
         {
             return;
         }
-        if (FormSentCookie.Matches(Request.HttpContext.Request, _formId, _instance))
+        // The message shows only when the address carries the page's query parameter and the sent cookie is this
+        // form's: then neither a host's output cache nor a footer form can show it on every page.
+        if (FormSentCookie.Matches(Request.HttpContext.Request, _formId, _instance) && FormSentQuery.IsPresent(Request.HttpContext.Request))
         {
             _sent = true;
             _sentMessage = string.IsNullOrWhiteSpace(_form.SuccessMessage) ? messages.Sent : _form.SuccessMessage;
@@ -105,83 +140,85 @@ public sealed class FormView : SiteComponent
         var matched = PostState.Matches(_formId, instance);
         var answers = matched ? PostState.Answers : new Dictionary<string, FormAnswer>(StringComparer.Ordinal);
         var problems = matched ? PostState.Problems : new Dictionary<string, string>(StringComparer.Ordinal);
-        var context = new FormContext(_formId, instance, Request.Locale, PagePath, Request.Preview is not null, form, answers, problems);
+        var context = new FormContext(form, _formId, instance, Request.Locale, PagePath, Request.Preview is not null,
+            _sent, _sentMessage, matched && PostState.Notice, messages, answers, problems);
 
         builder.OpenElement(0, "div");
         builder.AddAttribute(1, "class", string.IsNullOrEmpty(Class) ? "aronia-form" : $"aronia-form {Class}");
-        if (Request.Preview is not null)
+        if (context.Preview)
         {
             builder.OpenElement(2, "p");
             builder.AddAttribute(3, "class", "aronia-form-preview");
             builder.AddAttribute(4, "role", "note");
-            builder.AddContent(5, messages.Preview);
+            builder.AddContent(5, context.PreviewMessage);
             builder.CloseElement();
         }
-        if (_sent)
+        if (ChildContent is not null)
         {
-            builder.OpenElement(6, "p");
-            builder.AddAttribute(7, "class", "aronia-form-sent");
-            builder.AddAttribute(8, "role", "status");
-            builder.AddContent(9, _sentMessage ?? messages.Sent);
+            builder.AddContent(6, ChildContent(context));
+            builder.CloseElement();
+            return;
+        }
+        if (context.Sent)
+        {
+            builder.OpenElement(7, "p");
+            builder.AddAttribute(8, "class", "aronia-form-sent");
+            builder.AddAttribute(9, "role", "status");
+            builder.AddAttribute(10, "tabindex", "-1");
+            builder.AddAttribute(11, "autofocus", true);
+            builder.AddContent(12, context.SentMessage ?? messages.Sent);
             builder.CloseElement();
             builder.CloseElement();
             return;
         }
 
-        builder.OpenElement(10, "form");
-        builder.AddAttribute(11, "method", "post");
-        builder.AddAttribute(12, "action", FormRoutes.SubmitPath);
-        builder.AddAttribute(13, "class", "aronia-form-form");
-        builder.AddAttribute(14, "novalidate", true);
-        builder.AddAttribute(15, "data-aronia-form", "");
-        builder.AddAttribute(16, "data-aronia-form-id", _formId.ToString());
-        builder.AddAttribute(17, "data-aronia-form-instance", instance);
-        builder.AddAttribute(18, "data-aronia-locale", Request.Locale);
-        builder.AddAttribute(19, "data-aronia-page", PagePath);
-        builder.AddAttribute(20, "data-aronia-endpoint", FormRoutes.SubmitPath);
-        builder.AddAttribute(21, "data-aronia-try-again", messages.TryAgain);
-        builder.AddAttribute(22, "data-aronia-summary", messages.ErrorSummary);
-        builder.AddAttribute(23, "data-aronia-summary-id", context.SummaryId);
-
-        // What the site needs to send the submission: which form, where it is and which of the page's forms it is.
-        Hidden(builder, 27, "form", _formId.ToString());
-        Hidden(builder, 31, "locale", Request.Locale);
-        Hidden(builder, 35, "page", PagePath);
-        Hidden(builder, 39, "instance", instance);
-
-        // Out of the way of screen readers, keyboards and password managers.
-        builder.OpenElement(43, "div");
-        builder.AddAttribute(44, "class", "aronia-form-protection");
-        builder.AddAttribute(45, "hidden", true);
-        builder.AddAttribute(46, "aria-hidden", "true");
-        builder.OpenElement(47, "input");
-        builder.AddAttribute(48, "type", "text");
-        builder.AddAttribute(49, "name", "hidden");
-        builder.AddAttribute(50, "tabindex", "-1");
-        builder.AddAttribute(51, "autocomplete", "off");
-        builder.AddAttribute(52, "aria-hidden", "true");
-        builder.CloseElement();
-        builder.CloseElement();
-
-        if (matched && PostState.Notice)
+        builder.OpenElement(13, "form");
+        foreach (var (name, value) in context.FormAttributes)
         {
-            builder.OpenElement(53, "p");
-            builder.AddAttribute(54, "class", "aronia-form-notice");
-            builder.AddAttribute(55, "role", "alert");
-            builder.AddAttribute(56, "tabindex", "-1");
-            builder.AddAttribute(57, "autofocus", true);
-            builder.AddContent(58, messages.TryAgain);
+            builder.AddAttribute(14, name, value);
+        }
+        foreach (var (name, value) in context.HiddenFields)
+        {
+            builder.OpenElement(15, "input");
+            builder.AddAttribute(16, "type", "hidden");
+            builder.AddAttribute(17, "name", name);
+            builder.AddAttribute(18, "value", value);
             builder.CloseElement();
         }
-        if (problems.Count > 0)
+
+        // Out of the way of screen readers, keyboards and password managers.
+        builder.OpenElement(19, "div");
+        builder.AddAttribute(20, "class", "aronia-form-protection");
+        builder.AddAttribute(21, "hidden", true);
+        builder.AddAttribute(22, "aria-hidden", "true");
+        builder.OpenElement(23, "input");
+        builder.AddAttribute(24, "type", "text");
+        builder.AddAttribute(25, "name", "hidden");
+        builder.AddAttribute(26, "tabindex", "-1");
+        builder.AddAttribute(27, "autocomplete", "off");
+        builder.AddAttribute(28, "aria-hidden", "true");
+        builder.CloseElement();
+        builder.CloseElement();
+
+        if (context.Notice)
         {
-            RenderSummary(builder, form, context, messages);
+            builder.OpenElement(29, "p");
+            builder.AddAttribute(30, "class", "aronia-form-notice");
+            builder.AddAttribute(31, "role", "alert");
+            builder.AddAttribute(32, "tabindex", "-1");
+            builder.AddAttribute(33, "autofocus", true);
+            builder.AddContent(34, context.NoticeMessage);
+            builder.CloseElement();
+        }
+        if (context.Problems.Count > 0)
+        {
+            RenderSummary(builder, context);
         }
 
-        builder.OpenComponent<CascadingValue<FormContext>>(74);
-        builder.AddComponentParameter(75, nameof(CascadingValue<FormContext>.Value), context);
-        builder.AddComponentParameter(76, nameof(CascadingValue<FormContext>.IsFixed), true);
-        builder.AddComponentParameter(77, nameof(CascadingValue<FormContext>.ChildContent), (RenderFragment)(content =>
+        builder.OpenComponent<CascadingValue<FormContext>>(40);
+        builder.AddComponentParameter(41, nameof(CascadingValue<FormContext>.Value), context);
+        builder.AddComponentParameter(42, nameof(CascadingValue<FormContext>.IsFixed), true);
+        builder.AddComponentParameter(43, nameof(CascadingValue<FormContext>.ChildContent), (RenderFragment)(content =>
         {
             foreach (var component in form.Inputs)
             {
@@ -213,56 +250,39 @@ public sealed class FormView : SiteComponent
         }));
         builder.CloseComponent();
 
-        builder.OpenElement(80, "button");
-        builder.AddAttribute(81, "type", "submit");
-        builder.AddContent(82, form.SubmitText);
+        builder.OpenElement(44, "button");
+        builder.AddAttribute(45, "type", "submit");
+        builder.AddContent(46, context.SubmitText);
         builder.CloseElement();
 
         builder.CloseElement();
 
-        builder.OpenElement(90, "script");
-        builder.AddAttribute(91, "type", "module");
-        builder.AddAttribute(92, "src", EmbeddedFormsScript.File.Url);
+        builder.OpenElement(47, "script");
+        builder.AddAttribute(48, "type", "module");
+        builder.AddAttribute(49, "src", context.ScriptUrl);
         builder.CloseElement();
 
         builder.CloseElement();
     }
 
-#pragma warning disable ASP0006 // The sequence numbers come from the callers, in source order.
-    private static void Hidden(RenderTreeBuilder builder, int seq, string name, string value)
+    private static void RenderSummary(RenderTreeBuilder builder, FormContext context)
     {
-        builder.OpenElement(seq, "input");
-        builder.AddAttribute(seq + 1, "type", "hidden");
-        builder.AddAttribute(seq + 2, "name", name);
-        builder.AddAttribute(seq + 3, "value", value);
+        builder.OpenElement(50, "div");
+        builder.AddAttribute(51, "id", context.SummaryId);
+        builder.AddAttribute(52, "class", "aronia-form-errors");
+        builder.AddAttribute(53, "role", "alert");
+        builder.AddAttribute(54, "tabindex", "-1");
+        builder.AddAttribute(55, "autofocus", true);
+        builder.OpenElement(56, "p");
+        builder.AddContent(57, context.ErrorSummaryText);
         builder.CloseElement();
-    }
-#pragma warning restore ASP0006
-
-    private static void RenderSummary(RenderTreeBuilder builder, FormEntry form, FormContext context, FormMessages messages)
-    {
-        builder.OpenElement(60, "div");
-        builder.AddAttribute(61, "id", context.SummaryId);
-        builder.AddAttribute(62, "class", "aronia-form-errors");
-        builder.AddAttribute(63, "role", "alert");
-        builder.AddAttribute(64, "tabindex", "-1");
-        builder.AddAttribute(65, "autofocus", true);
-        builder.OpenElement(66, "p");
-        builder.AddContent(67, messages.ErrorSummary);
-        builder.CloseElement();
-        builder.OpenElement(68, "ul");
-        foreach (var component in form.Inputs)
+        builder.OpenElement(58, "ul");
+        foreach (var problem in context.Problems)
         {
-            var key = component.Key ?? "";
-            var label = component.Value?.Label ?? "";
-            if (context.ProblemOf(key) is not { } problem)
-            {
-                continue;
-            }
-            builder.OpenElement(69, "li");
-            builder.OpenElement(70, "a");
-            builder.AddAttribute(71, "href", "#" + context.IdOf(key));
-            builder.AddContent(72, string.IsNullOrWhiteSpace(label) ? problem : $"{label}: {problem}");
+            builder.OpenElement(59, "li");
+            builder.OpenElement(60, "a");
+            builder.AddAttribute(61, "href", "#" + problem.InputId);
+            builder.AddContent(62, string.IsNullOrWhiteSpace(problem.Label) ? problem.Message : $"{problem.Label}: {problem.Message}");
             builder.CloseElement();
             builder.CloseElement();
         }

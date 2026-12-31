@@ -15,9 +15,8 @@ function addForm(instance: string, extra = ""): HTMLFormElement {
   const wrapper = document.createElement("div");
   wrapper.className = "aronia-form";
   wrapper.innerHTML = `<form method="post" action="/__aronia/form" class="aronia-form-form" novalidate
-      data-aronia-form data-aronia-form-id="0195f0e0-0000-7000-8000-000000000001" data-aronia-form-instance="${instance}"
-      data-aronia-locale="en" data-aronia-page="/en/contact" data-aronia-endpoint="/__aronia/form"
-      data-aronia-try-again="Try again." data-aronia-summary="Check these answers:" data-aronia-summary-id="summary-${instance}">
+      data-aronia-form data-aronia-endpoint="/__aronia/form" data-aronia-try-again="Try again."
+      data-aronia-cannot-send="Cannot send." data-aronia-summary="Check these answers:" data-aronia-summary-id="summary-${instance}">
       <input type="hidden" name="form" value="0195f0e0-0000-7000-8000-000000000001" />
       <input type="hidden" name="locale" value="en" />
       <input type="hidden" name="page" value="/en/contact" />
@@ -151,7 +150,7 @@ it("a form added after the script runs is handled too", async () => {
   expect(document.querySelector(".aronia-form-sent")?.textContent).toBe("Thanks.");
 });
 
-it("clears the submission id after a success, so a later send is a new submission", async () => {
+it("keeps the button disabled and the id while leaving the page, and resets both on a persisted pageshow", async () => {
   const ids: string[] = [];
   const assigned: string[] = [];
   vi.stubGlobal("location", { assign: (url: string) => assigned.push(url) });
@@ -163,10 +162,57 @@ it("clears the submission id after a success, so a later send is a new submissio
   await load();
   await submit(form);
   expect(assigned).toEqual(["/thanks"]);
+  const button = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
+  expect(form.dataset["aroniaSubmissionId"]).toBeDefined();
+  expect(button.disabled).toBe(true);
+  // A double click while leaving does nothing.
+  await submit(form);
+  expect(ids).toHaveLength(1);
+  // Going back (a persisted pageshow) resets the button and the id, so the next send is a new submission.
+  const event = new Event("pageshow");
+  Object.defineProperty(event, "persisted", { value: true });
+  window.dispatchEvent(event);
   expect(form.dataset["aroniaSubmissionId"]).toBeUndefined();
+  expect(button.disabled).toBe(false);
   await submit(form);
   expect(ids).toHaveLength(2);
   expect(ids[1]).not.toBe(ids[0]);
+});
+
+it("does nothing when another handler prevented the submit", async () => {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    calls.push(url);
+    return new Response(JSON.stringify({ status: "sent", successMessage: "Thanks.", successPage: null }), { status: 200 });
+  });
+  await load();
+  const form = addForm("0");
+  form.addEventListener("submit", (event) => event.preventDefault());
+  await submit(form);
+  expect(calls).toEqual([]);
+});
+
+it("writes the error summary in the form's order", async () => {
+  vi.stubGlobal("fetch", async () =>
+    new Response(JSON.stringify({ status: "problems", problems: { email: "Email is wrong.", name: "Name is wrong." } }), { status: 422 }));
+  const form = addForm("0");
+  await load();
+  await submit(form);
+  expect([...form.querySelectorAll(".aronia-form-errors li")].map((li) => li.textContent)).toEqual([
+    "Your name: Name is wrong.",
+    "Email: Email is wrong.",
+  ]);
+});
+
+it("says the form could not be sent after 400, 404 or 413", async () => {
+  for (const status of [400, 404, 413]) {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ status: "error" }), { status }));
+    document.body.innerHTML = "";
+    const form = addForm("0");
+    await load();
+    await submit(form);
+    expect(form.querySelector(".aronia-form-notice")?.textContent).toBe("Cannot send.");
+  }
 });
 
 it("a choice group's fieldset carries the help and error text, not each radio", async () => {

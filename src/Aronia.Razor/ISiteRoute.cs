@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 
 namespace Aronia.Razor;
@@ -11,14 +10,4 @@ internal interface ISiteRoute
 {
     /// <summary>Maps the package's addresses on the site's host.</summary>
     void Map(IEndpointRouteBuilder endpoints);
-}
-
-/// <summary>
-/// Keeps a request out of the page cache: checked before a kept page is looked up. Used for a request with a
-/// form's sent cookie, so no visitor is shown another's message.
-/// </summary>
-internal interface IPageCacheBypass
-{
-    /// <summary>Whether the request must be rendered fresh and never read from the page cache.</summary>
-    bool Bypass(HttpContext context);
 }

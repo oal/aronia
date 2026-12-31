@@ -1,6 +1,6 @@
 @inherits FormInputView<MultipleChoiceInput>
-<fieldset id="@(InputId + "-group")" class="aronia-form-choices" aria-required="@Required" aria-invalid="@Invalid" aria-describedby="@DescribedBy">
-    <legend>@Value.Label @if (Value.Required) {<span class="aronia-form-required" aria-hidden="true">@RequiredIndicator</span>}</legend>
+<fieldset id="@(InputId + "-group")" class="aronia-form-choices" @attributes="Aria">
+    <legend>@Value.Label @if (Value.Required) {<span class="aronia-form-required">@RequiredIndicator</span>}</legend>
     @if (HelpId is not null)
     {
         <p id="@HelpId" class="aronia-form-help">@Value.HelpText</p>

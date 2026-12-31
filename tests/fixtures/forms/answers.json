@@ -52,15 +52,14 @@
       }
     },
     {
-      "name": "JSON too many",
+      "name": "JSON too many before the body is read",
       "kind": "json",
       "outcome": "too-many",
       "status": 429,
       "contentType": "application/json; charset=utf-8",
       "cacheControl": "no-store",
       "body": {
-        "status": "retry",
-        "message": "Something went wrong. Your answers are still here. Please try again."
+        "status": "retry"
       }
     },
     {
@@ -203,7 +202,7 @@
     "noStore": true,
     "bypassesPageCache": true,
     "canonicalWithoutParameter": true,
-    "messageFromCookieAlone": true,
-    "reason": "A new random query parameter per post gives the page after the 303 an address no cache has, so a cache in front cannot answer with its copy of the empty form. Vary: Cookie would keep every page with a form out of shared caches for everyone with any cookie. The message still comes from the cookie alone, so a shared address shows only the form."
+    "reason": "A new random query parameter per post gives the page after the 303 an address no cache has, so a cache in front cannot answer with its copy of the empty form. Vary: Cookie would keep every page with a form out of shared caches for everyone with any cookie. The message shows only when the address has the parameter and the request has the sent cookie, so a shared address and a footer form on other pages show only the form.",
+    "messageNeedsCookieAndParameter": true
   }
 }

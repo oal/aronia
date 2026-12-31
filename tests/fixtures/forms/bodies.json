@@ -181,6 +181,41 @@
       "expectedStatus": 400
     },
     {
+      "name": "An instance with letters is refused",
+      "mode": "site",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "form=0195f0e0-0000-7000-8000-000000000001&locale=en&page=/contact&instance=abc&answers%5Bname%5D=Ada",
+      "expectedStatus": 400
+    },
+    {
+      "name": "An instance over three digits is refused",
+      "mode": "site",
+      "contentType": "application/json",
+      "body": "{\"form\":\"0195f0e0-0000-7000-8000-000000000001\",\"locale\":\"en\",\"page\":\"/contact\",\"instance\":\"1234\",\"answers\":{\"name\":\"Ada\"}}",
+      "expectedStatus": 400
+    },
+    {
+      "name": "An instance of two digits is kept",
+      "mode": "site",
+      "contentType": "application/json",
+      "body": "{\"form\":\"0195f0e0-0000-7000-8000-000000000001\",\"locale\":\"en\",\"page\":\"/contact\",\"instance\":\"12\",\"answers\":{\"name\":\"Ada\"}}",
+      "expected": {
+        "id": null,
+        "form": "0195f0e0-0000-7000-8000-000000000001",
+        "site": null,
+        "locale": "en",
+        "page": "/contact",
+        "instance": "12",
+        "answers": {
+          "name": [
+            "Ada"
+          ]
+        },
+        "hidden": null,
+        "previewToken": null
+      }
+    },
+    {
       "name": "An answer value that isn't a text or a list of texts",
       "mode": "site",
       "contentType": "application/json",

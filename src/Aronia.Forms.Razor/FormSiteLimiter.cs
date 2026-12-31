@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using Aronia.AspNetCore;
 using Aronia.RateLimits;
 
 namespace Aronia.Forms.Razor;
@@ -42,6 +43,27 @@ internal sealed class FormSiteLimiter(RateLimiter limiter)
         }
         keys.AddRange(FormRateLimit.VisitorKeys(address, shared));
         return limiter.TryAcquire(RateLimitPolicies.Forms, keys);
+    }
+
+    /// <summary>
+    /// Counts a plain post against the <c>query</c> policy as a page view is, once the <c>forms</c> policy has
+    /// refused it: if the page may still be read, the body is read and the page drawn again with 429.
+    /// </summary>
+    public RateLimitDecision AcquirePage(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        if (!limiter.Enabled)
+        {
+            return RateLimitDecision.Unlimited;
+        }
+        var address = VisitorAddress(context);
+        var forwarded = context.Request.Headers.ContainsKey("X-Forwarded-For") || context.Request.Headers.ContainsKey("Forwarded");
+        var loopbackExempt = limiter.IsLoopbackExempt(address, forwarded);
+        if (loopbackExempt || limiter.IsExemptNetwork(address))
+        {
+            return RateLimitDecision.Unlimited;
+        }
+        return limiter.TryAcquire(RateLimitPolicies.Query, RateLimiting.Networks(context));
     }
 
     public static string? RetryAfter(RateLimitDecision decision) =>
