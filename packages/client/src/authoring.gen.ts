@@ -6311,6 +6311,36 @@ export interface EnvironmentAdoptResult {
   } | null;
 }
 
+export interface EventsListInput {
+  type?: string | null;
+  actor?: string | null;
+  client?: string | null;
+  entry?: string | null;
+  changeset?: string | null;
+  since?: string | null;
+  limit?: number | null;
+  cursor?: string | null;
+}
+
+export interface EventsListResult {
+  items: ({
+    id: string;
+    type: string;
+    retention: "draft" | "audit";
+    entry: string | null;
+    changeset: string | null;
+    actor: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    at: string;
+    payload: { [key: string]: JsonValue };
+  })[];
+  next: string | null;
+}
+
 export type EventsTypesInput = { [key: string]: never };
 
 export interface EventsTypesResult {
@@ -9021,6 +9051,8 @@ export interface AuthoringOperations {
   "entries.whereUsed": { input: EntriesWhereUsedInput; result: EntriesWhereUsedResult };
   /** Make a database restored from another environment this environment's: stamp it with this host's name and kind and a new id, and turn outbound work on (jobs, webhooks, email, embeddings). Outside production, webhooks made through the API are disabled (they pointed at the other environment), deliveries not sent are dropped, queued job runs fail, recovery requests are cleared, and the credentials that came with the copy are revoked (every token, connection and session but the caller's own, and service client secrets; keepCredentials keeps them), which needs the confirm token from a dry run that shows the counts; a production host only re-stamps the database (its webhooks, jobs and credentials are its own). A database that is this environment's already is left as it is. */
   "environment.adopt": { input: EnvironmentAdoptInput; result: EnvironmentAdoptResult };
+  /** The event log, newest first, a page at a time: what happened on the host (content, changesets, users, tokens, schema, sync, refusals, …), with who did it (and their display name), when and its payload. Filter by type (an exact name, prefix.* or *), actor (an id or me), client, entry, changeset, or since a time. A reader limited to some sites sees only events of changesets and entries they may read. */
+  "events.list": { input: EventsListInput; result: EventsListResult };
   /** List every event type: its retention class, the document a webhook delivery of it carries with include: document (published, draft or none), whether it is about an entry (where and select are allowed only on webhooks whose events all are), and its label in English and Norwegian. */
   "events.types": { input: EventsTypesInput; result: EventsTypesResult };
   /** List the trusted GraphQL documents, newest first, each checked against the current schema: valid is false (with the problem) for one a schema change broke, which the Query API refuses until a front end registers a fixed one. */
@@ -9230,6 +9262,7 @@ export const AUTHORING_ROUTES = {
   "entries.versions": { method: "GET", path: "entries/{entry}/versions", params: ["entry"], status: 200, dryRun: false, file: false },
   "entries.whereUsed": { method: "GET", path: "entries/{entry}/references", params: ["entry"], status: 200, dryRun: false, file: false },
   "environment.adopt": { method: "POST", path: "environment/adopt", params: [], status: 200, dryRun: true, file: false },
+  "events.list": { method: "GET", path: "events", params: [], status: 200, dryRun: false, file: false },
   "events.types": { method: "GET", path: "events/types", params: [], status: 200, dryRun: false, file: false },
   "graphql.listDocuments": { method: "GET", path: "graphql/documents", params: [], status: 200, dryRun: false, file: false },
   "graphql.registerDocuments": { method: "POST", path: "graphql/documents", params: [], status: 200, dryRun: true, file: false },

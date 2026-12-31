@@ -10,6 +10,7 @@ import { useI18n } from "./i18n/i18n.js";
 import { lazyPage } from "./lazyPage.js";
 import { readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, type MissingSearch, type PagesSearch, type PeriodSearch, type SearchesSearch } from "./model/statistics.js";
 import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
+import { readEventFilters, type EventFilters } from "./pages/system/eventFilters.js";
 import { ContentLayout, useContentModel, useSharedTypes, useSiteLocale } from "./pages/content/ContentLayout.js";
 import { ContentTree, readContentSearch, type ContentSearch } from "./pages/content/ContentTree.js";
 import { hasTree } from "./pages/content/rules.js";
@@ -300,6 +301,7 @@ const WebhookPage = lazyPage(() => import("./pages/system/Webhooks.js").then((m)
 const JobsPage = lazyPage(() => import("./pages/system/Jobs.js").then((m) => ({ default: m.JobsPage })));
 const JobPage = lazyPage(() => import("./pages/system/Jobs.js").then((m) => ({ default: m.JobPage })));
 const HandlersPage = lazyPage(() => import("./pages/system/Handlers.js").then((m) => ({ default: m.HandlersPage })));
+const EventsLogPage = lazyPage(() => import("./pages/system/Events.js").then((m) => ({ default: m.EventsPage })));
 
 const system = createRoute({
   getParentRoute: () => root,
@@ -360,6 +362,20 @@ const job = createRoute({
 
 const handlers = createRoute({ getParentRoute: () => system, path: "/handlers", component: () => <Suspense fallback={<EditorLoading />}><HandlersPage /></Suspense> });
 
+const events = createRoute({
+  getParentRoute: () => system,
+  path: "/events",
+  validateSearch: (search: Record<string, unknown>): EventFilters => readEventFilters(search),
+  component: function EventsRoute() {
+    const filters = events.useSearch();
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <EventsLogPage filters={filters} />
+      </Suspense>
+    );
+  },
+});
+
 const settings = createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsLayout });
 
 const general = createRoute({ getParentRoute: () => settings, path: "/", component: GeneralSettings });
@@ -370,7 +386,7 @@ const connections = createRoute({ getParentRoute: () => settings, path: "/connec
 
 const siteSettings = createRoute({ getParentRoute: () => settings, path: "/sites", component: SiteSettings });
 
-const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people, system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people, system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers, events]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {

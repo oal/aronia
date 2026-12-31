@@ -110,6 +110,17 @@ A page of 50 through the Query API, 40 000 pages, p50 in ms:
 | `ancestor`, a section, sorted by a field | 3.8 | 8.4 |
 | Sorted by title (no index, on Postgres neither) | 114 | 106 |
 
+Offsets over 40 000 pages with documents of about 8 KB, p50 in ms on a shared machine (`Offset_benchmark` in `ListingTests`, `ARONIA_PERF=1`):
+
+| Offset | One type | Fallback chain | Several types |
+|---|---|---|---|
+| 0 | 2.4 | 2.9 | 2.6 |
+| 1 000 | 7.3 | 29.8 | 17.0 |
+| 10 000 | 41.3 | 286.0 | 204.8 |
+
+Sorted by title at offset 10 000: 181.6 ms. The one-type, one-locale, site-scoped listing reads one statement; the other two
+merge their ranges and read the offset in each.
+
 ## Text filters
 
 `TextFilterBenchmark` (`ARONIA_PERF=1 ARONIA_TEST_STORAGE=sqlite`, Release, median of 5 runs, milliseconds) reads

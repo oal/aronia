@@ -69,7 +69,7 @@ internal static class EmbeddedFields
 
     private static IEnumerable<KeyValuePair<string, IReadOnlyList<string>>> Keys(ContentSchema schema, bool personal)
     {
-        var rules = QueryEngine.SearchFields(schema, personal);
+        var rules = QueryEngine.SearchFields(schema, personal).WithoutReferences;
         foreach (var (key, set) in rules.EntryTypes.OrderBy(t => t.Key, StringComparer.Ordinal))
         {
             var type = schema.FindType(key)!;

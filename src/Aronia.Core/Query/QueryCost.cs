@@ -24,6 +24,9 @@ public static class QueryCost
     /// <summary>What a page of a tree costs beside its items: the walk may step over pages hidden from the reader (<see cref="QueryOptions.TreeBudget"/>).</summary>
     public const int Tree = 500;
 
+    /// <summary>What skipping entries costs: a tenth of the offset, so 1 000 at the default <see cref="QueryOptions.MaxOffset"/>.</summary>
+    public static int Offset(int? offset) => offset is { } n && n > 0 ? n / 10 : 0;
+
     /// <summary>What a list counts as: its length isn't known before it is read.</summary>
     private const int ListWeight = 10;
 

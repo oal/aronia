@@ -111,6 +111,13 @@ internal static class SyncCommands
                     read["since"] = since;
                 }
                 page = (await Exec.RunAsync(local, "sync.changes", read, new ExecOptions(), ct).ConfigureAwait(false)).Data as JsonObject ?? [];
+                var next = (string?)page["next"];
+                if ((bool?)page["more"] == true && (next is null || string.Equals(next, since, StringComparison.Ordinal)))
+                {
+                    throw new CliProblemException(new CliProblem("internal", "syncStalled",
+                        $"sync.changes answered more with the cursor '{(string?)page["since"] ?? since}' unchanged.",
+                        Hint: "Check the host's version and sync state, then run the sync again."));
+                }
                 last = await SendAsync(local, target, page, parse.GetValue(theirs), parse.GetValue(reset) && step == 0, ct).ConfigureAwait(false);
                 Tally(last, conflicts, ref written);
                 if ((string?)last["step"] == "awaitingApproval")
@@ -118,7 +125,7 @@ internal static class SyncCommands
                     // An earlier push's changeset still waits for its approval there.
                     return Report(target, last, conflicts, written);
                 }
-                since = (string?)page["next"];
+                since = next;
                 if ((bool?)page["more"] != true)
                 {
                     break;

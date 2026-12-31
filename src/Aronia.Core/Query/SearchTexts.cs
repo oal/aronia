@@ -61,17 +61,20 @@ internal sealed class WeightedTextBuilder
 
 /// <summary>
 /// Everything one pass over a document gives search: its searchable text per weight, the parts vector search makes
-/// paragraphs of, and the text its snippets are excerpted from with its outline. The title is kept beside the parts.
+/// paragraphs of, the titles of its searchable references, and the text its snippets are excerpted from with its
+/// outline. The title is kept beside the parts.
 /// </summary>
 public sealed class SearchDocumentText
 {
     private readonly SearchWeightedText _weighted;
 
-    public SearchDocumentText(string? title, IReadOnlyList<SearchTextPart> parts, SnippetSource source)
+    public SearchDocumentText(string? title, IReadOnlyList<SearchTextPart> parts, SnippetSource source, IReadOnlyList<SearchReference>? references = null,
+        IReadOnlyList<ReferencedTitle>? referencedTitles = null)
     {
         Title = title;
         Parts = parts;
         Source = source;
+        References = references ?? [];
         var builder = new WeightedTextBuilder();
         if (title is not null)
         {
@@ -80,6 +83,10 @@ public sealed class SearchDocumentText
         foreach (var part in parts)
         {
             builder.Add(part.Weight, part.Text);
+        }
+        foreach (var referenced in referencedTitles ?? [])
+        {
+            builder.Add(referenced.Weight, referenced.Title);
         }
         _weighted = builder.Build();
     }
@@ -90,6 +97,9 @@ public sealed class SearchDocumentText
     /// <summary>The searchable field occurrences in document order.</summary>
     public IReadOnlyList<SearchTextPart> Parts { get; }
 
+    /// <summary>The references of searchable reference fields, in document order: the targets whose published titles are indexed.</summary>
+    public IReadOnlyList<SearchReference> References { get; }
+
     /// <summary>The text snippets are excerpted from, with its outline.</summary>
     public SnippetSource Source { get; }
 
@@ -98,6 +108,10 @@ public sealed class SearchDocumentText
 
     /// <summary>The non-empty per-weight texts, in weight order.</summary>
     public IReadOnlyList<(string Weight, string Text)> Weighted => _weighted.Weighted;
+
+    /// <summary>The same text with the resolved referenced titles added at their weights (never in <see cref="Parts"/> or <see cref="Source"/>).</summary>
+    public SearchDocumentText WithReferencedTitles(IReadOnlyList<ReferencedTitle> titles) =>
+        new(Title, Parts, Source, References, titles);
 }
 
 /// <summary>
@@ -110,6 +124,9 @@ public static class SearchTexts
 {
     /// <summary>How much text nested components and plain objects contribute to one entry's search text, in characters (code points), cut in document order.</summary>
     public const int NestedTextLimit = 100_000;
+
+    /// <summary>How much of the referenced entries' titles one entry's search text holds, in characters (code points), cut in document order.</summary>
+    public const int ReferencedTitlesLimit = 10_000;
 
     /// <summary>The searchable text of a title alone (a synthetic document with no fields).</summary>
     public static SearchWeightedText Title(string? title)
@@ -129,38 +146,79 @@ public static class SearchTexts
         var title = StringOf(Field(Field(document, "sys"), "title"));
         var root = rules.EntryType(type);
         var parts = new List<SearchTextPart>();
+        var references = new List<SearchReference>();
         if (root is { HasSearchable: true } && Field(document, "fields") is { ValueKind: JsonValueKind.Object } fields)
         {
             var walk = new Walk(rules, sections: true, (field, text, richText, nested, section) =>
-                parts.Add(new SearchTextPart(field.Key, field.Weight, richText, nested, text, section)));
+                parts.Add(new SearchTextPart(field.Key, field.Weight, richText, nested, text, section)), references);
             walk.Set(fields, root, componentDepth: 0, nested: false, context: null);
         }
-        return new SearchDocumentText(title, parts, SourceOf(parts, title));
+        return new SearchDocumentText(title, parts, SourceOf(parts, title), references);
     }
 
     /// <summary>
     /// Reads a document's searchable text per weight only: what indexing a draft searches, without its parts or the
     /// text snippets are excerpted from.
     /// </summary>
-    public static SearchWeightedText CollectWeighted(JsonElement document, SearchRules rules, string type)
+    public static SearchWeightedText CollectWeighted(JsonElement document, SearchRules rules, string type) =>
+        CollectWeightedWithReferences(document, rules, type).Weighted;
+
+    /// <summary>The weighted text of a document, with the references its searchable reference fields name.</summary>
+    public static (SearchWeightedText Weighted, IReadOnlyList<SearchReference> References) CollectWeightedWithReferences(JsonElement document, SearchRules rules, string type)
     {
         ArgumentNullException.ThrowIfNull(rules);
         var title = StringOf(Field(Field(document, "sys"), "title"));
         var root = rules.EntryType(type);
         var weighted = new WeightedTextBuilder();
+        var references = new List<SearchReference>();
         if (title is not null)
         {
             weighted.Add("A", title);
         }
         if (root is { HasSearchable: true } && Field(document, "fields") is { ValueKind: JsonValueKind.Object } fields)
         {
-            var walk = new Walk(rules, sections: false, (field, text, _, _, _) => weighted.Add(field.Weight, text));
+            var walk = new Walk(rules, sections: false, (field, text, _, _, _) => weighted.Add(field.Weight, text), references);
             walk.Set(fields, root, componentDepth: 0, nested: false, context: null);
         }
-        return weighted.Build();
+        return (weighted.Build(), references);
     }
 
-    private sealed class Walk(SearchRules rules, bool sections, Action<SearchField, string, bool, bool, SnippetSection?> add)
+    /// <summary>The targets a document's searchable reference fields name, in document order.</summary>
+    public static IReadOnlyList<SearchReference> CollectReferences(JsonElement document, SearchRules rules, string type)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        var references = new List<SearchReference>();
+        var root = rules.EntryType(type);
+        if (root is { HasReferences: true } && Field(document, "fields") is { ValueKind: JsonValueKind.Object } fields)
+        {
+            var walk = new Walk(rules, sections: false, (_, _, _, _, _) => { }, references);
+            walk.Set(fields, root, componentDepth: 0, nested: false, context: null);
+        }
+        return references;
+    }
+
+    /// <summary>The weighted text with resolved referenced titles added at their weights.</summary>
+    public static SearchWeightedText WithReferencedTitles(SearchWeightedText weighted, IReadOnlyList<ReferencedTitle> titles)
+    {
+        ArgumentNullException.ThrowIfNull(weighted);
+        ArgumentNullException.ThrowIfNull(titles);
+        if (titles.Count == 0)
+        {
+            return weighted;
+        }
+        var builder = new WeightedTextBuilder();
+        foreach (var (weight, text) in weighted.Weighted)
+        {
+            builder.Add(weight, text);
+        }
+        foreach (var title in titles)
+        {
+            builder.Add(title.Weight, title.Title);
+        }
+        return builder.Build();
+    }
+
+    private sealed class Walk(SearchRules rules, bool sections, Action<SearchField, string, bool, bool, SnippetSection?> add, List<SearchReference> references)
     {
         private int _nestedLeft = NestedTextLimit;
 
@@ -178,6 +236,11 @@ public static class SearchTexts
                 }
                 var field = rule.Field;
                 var child = rule.Child;
+                if (field is { Reference: true })
+                {
+                    AddReferences(value, field.Weight);
+                    continue;
+                }
                 if (field is { RichText: true })
                 {
                     if (value.ValueKind == JsonValueKind.Object)
@@ -329,6 +392,30 @@ public static class SearchTexts
                 Visit(node, current);
             }
         }
+
+        private void AddReferences(JsonElement value, string weight)
+        {
+            if (value.ValueKind == JsonValueKind.Object)
+            {
+                if (TargetId(value) is { } id)
+                {
+                    references.Add(new SearchReference(id, weight));
+                }
+            }
+            else if (value.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in value.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.Object && TargetId(item) is { } id)
+                    {
+                        references.Add(new SearchReference(id, weight));
+                    }
+                }
+            }
+        }
+
+        private static Guid? TargetId(JsonElement reference) =>
+            reference.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String && Guid.TryParse(id.GetString(), out var parsed) ? parsed : null;
 
         private void Emit(SearchField field, JsonElement value, bool richText, bool nested, SnippetSection? section)
         {
@@ -523,7 +610,7 @@ public static class SearchTexts
         return text;
     }
 
-    private static int CodePoints(string text)
+    internal static int CodePoints(string text)
     {
         var points = 0;
         for (var i = 0; i < text.Length; i++, points++)

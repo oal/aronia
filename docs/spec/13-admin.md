@@ -9,8 +9,8 @@ approval, a lease) is the core's, and the admin shows what the core answered.
 
 ## Scope
 
-- **Who it is for: editors, and the people who run the site's integrations.** Editors do day-to-day content work. The people who
-  look after webhooks, jobs and event handlers have the System section. They are defined by permissions, not a role of their own.
+- **Who it is for: editors, and the people who run the site's integrations.** Editors do content work. The people who
+  look after webhooks, jobs, event handlers and the event log have the System section. They are defined by permissions, not a role of their own.
   Developers keep the CLI, MCP and plans. What only developers need (schema plans beyond their approval page, tokens, runs, sync,
   GraphQL documents) stays there.
 - **A complete way to edit.** An editor can do every content task by hand. Agents work in their own changesets
@@ -901,9 +901,8 @@ aliases instead (`sites.list`'s `origins` and `localeAliases`), and a warning fo
 
 ## System
 
-A section of its own, not part of Settings (the person's own things and
-the sites as configured), shown when the actor holds any of `webhooks.manage`, `jobs.run` or `handlers.manage`, with a
-tab for each it holds:
+A section of its own, not part of Settings, shown when the actor holds any of `webhooks.manage`, `jobs.run`,
+`handlers.manage` or `audit.read`, with a tab for each it holds:
 
 - **Webhooks**: the list (kind, URL, events, enabled, failing since), creating and editing, the deliveries (status,
   attempts, the start of the response, redeliver), and "Send test" with the receiver's answer. The secret is shown
@@ -916,7 +915,7 @@ tab for each it holds:
   can no longer read its documents shows the warning.
 
 `/admin/system` goes to the first tab the actor holds; the panel's System entry
-shows with any of the three permissions, and a tab opened
+shows with any of them, and a tab opened
 by hand without its permission says so. Every check is the core's: the forms send what the person wrote and show what
 the dry run answers.
 
@@ -925,19 +924,18 @@ the dry run answers.
   newest 50 deliveries, each with Redeliver). The form (create and edit in one dialog) runs
   `webhooks.create` or `webhooks.update` as a dry run 400 ms after each change and shows the core's refusals under the
   field their pointer names (`/where`, `/select`, `/events`, `/url`, …), or as a notice when none does; a `where` that
-  isn't a JSON object, or a header line without `Name: value`, is said before asking. To place them, the core's
-  refusals of a delivery's `types`, `where` and `select` carry a pointer to the field. The
+  isn't a JSON object, or a header line without `Name: value`, is said before asking. The
   event picker groups `events.types` by first word (entries with `draft.*`, changesets, schema, people and access, the
   rest under Other), offers each prefix's `*` pattern beside the types, and keeps patterns it doesn't list (from the
   API) as checked boxes. Module event types from `events.types` appear under Other with their labels, and a stored
   webhook whose module is no longer installed keeps its type's name as a checked box. Documents, `where` and `select` show only while every chosen pattern matches entry events
   alone, as the core requires. Editing sends the lists as they are, header values only
   when written again (their names are listed), and `include: none` when documents are turned off. The secret shows
-  once, after creating, in a dialog with Copy; closing it opens the new webhook's page.
+  once.
 - **Jobs** (`/admin/system/jobs`, `/admin/system/jobs/{name}`): the list (schedule or "When run", next run, the last
   run's state), and a job's page with its runs (state, trigger and who, input, result or error). "Run now" opens one dialog for every job: a job with an input schema gets a JSON editor
-  (prefilled `{}` when input is required) checked by `jobs.run`'s dry run as the person types, with the schema below
-  it; a destructive job's dialog is an alert dialog saying it removes what can't be brought back, and sends
+  (prefilled `{}` when input is required) checked by `jobs.run`'s dry run as the person types; a destructive job's
+  dialog says it removes what can't be brought back, and sends
   `allowDestructive: true`. Restored mode and a host without the scheduler (`schedulerOn`, the worker role) are notices
   from `jobs.list`'s `restored` and `schedulerOn`.
 - **Step-up for a destructive run is the core's rule, not the admin's**: `jobs.run` of a destructive job from a
@@ -945,8 +943,7 @@ the dry run answers.
   approving does, and refuses with `stepUpRequired` and `stepUp` (the step-up page, returning to
   `/admin/system/jobs`). A token without a session (the CLI's, a service's, an agent's) isn't asked: it has no session
   to step up, and `allowDestructive` stays its confirmation; a session can't mint one to get past this (`tokens.create`,
-  `clients.create` and `clients.rotateSecret` from a session need the step-up, returning to `/admin/settings/connections`;
-  the admin makes neither today). The admin keeps what to run (job and input) in the tab's
+  `clients.create` and `clients.rotateSecret` from a session need the step-up). The admin keeps what to run (job and input) in the tab's
   `sessionStorage` under a nonce, sends the person to the step-up page with `?resume=<nonce>` on the way back, and runs
   it once, if the nonce is this tab's, the same person's and under 15 minutes old; the address loses the
   nonce at once. Signing out forgets it.
@@ -957,6 +954,10 @@ the dry run answers.
   `state: parked`) each with Replay, and Replay all. Skip… runs `handlers.skip` as a dry run first, shows the event it
   moves past from the dry run's answer, and skips with that confirm token; Forget… (only for a handler no longer
   declared) runs `handlers.forget`.
+- **Events** (`/admin/system/events`): the event log (`events.list`), newest first, 20 at a time with Load more; the
+  type picker comes from `events.types`, and the filters (type, actor, client, entry, changeset, since) stay in the
+  address. Each row names the type, retention, actor with client, short-id links to entry and changeset, and its payload
+  under details. With `audit.read`.
 
 ## Statistics
 

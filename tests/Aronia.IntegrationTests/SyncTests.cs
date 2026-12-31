@@ -1650,10 +1650,11 @@ public sealed class SyncTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_pushed_changeset_published_without_recorded_hashes_takes_what_it_published_as_the_bases(bool reviewedBeforeHashes)
+    public async Task A_pushed_changeset_published_without_waiting_for_review_keeps_only_recorded_bases(bool withPendingRecords)
     {
-        // M10-C2: a person publishes the sync changeset before it goes to review (or it waited in review from before
-        // before hashes were recorded, so none was): the bases are the states it published, so only a real edit conflicts.
+        // A person publishes the sync changeset before it goes to review: what sync wrote is recorded as each page
+        // is written, so only a real edit conflicts. Without any pending record (an old changeset), sync wrote
+        // nothing that it can vouch for, so both entries conflict instead of silently taking the target's state.
         await using var local = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
         var kari = await Entries.CreateAndPublishAsync(local, Entries.Author("Kari"));
         var ola = await Entries.CreateAndPublishAsync(local, Entries.Author("Ola"));
@@ -1664,14 +1665,14 @@ public sealed class SyncTests : IDisposable
             configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Sync:PushFrom:0"] = "development", ["Aronia:Authoring:DevelopmentToken"] = null });
         var pushed = await staging.ExecuteAsync(new SyncPush { Changes = changes });
         Guid changeset;
-        if (reviewedBeforeHashes)
+        if (withPendingRecords)
         {
-            changeset = (await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true })).Changeset!.Value;
-            await Database.ExecuteAsync(staging, "DELETE FROM aronia.sync_pending_bases");
+            changeset = pushed.Changeset!.Value;
         }
         else
         {
-            changeset = pushed.Changeset!.Value;
+            changeset = (await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true })).Changeset!.Value;
+            await Database.ExecuteAsync(staging, "DELETE FROM aronia.sync_pending_bases");
         }
         await staging.ExecuteAsync(new Operations.Changesets.PublishChangeset { Changeset = changeset });
         // An editor on staging renames Kari and publishes, after the sync's publish.
@@ -1686,8 +1687,20 @@ public sealed class SyncTests : IDisposable
         await WaitForFeedAsync(local, items => Shows(items, kari, i => Name(i) == "Kari Nordmann") && Shows(items, ola, i => Name(i) == "Ola Nordmann"), changes.Next);
         var next = await local.ExecuteAsync(new GetSyncChanges { Since = changes.Next });
         var second = await staging.ExecuteAsync(new SyncPush { Changes = next });
-        Assert.Equal([Guid.Parse(kari)], second.Conflicts.Select(c => c.Entry));
-        Assert.Contains(second.Applied, a => a.Entry == Guid.Parse(ola) && a.Outcome == "updated");
+        Assert.Contains(Guid.Parse(kari), second.Conflicts.Select(c => c.Entry));
+        if (withPendingRecords)
+        {
+            Assert.Equal([Guid.Parse(kari)], second.Conflicts.Select(c => c.Entry));
+            Assert.Contains(second.Applied, a => a.Entry == Guid.Parse(ola) && a.Outcome == "updated");
+        }
+        else
+        {
+            Assert.Equal(2, second.Conflicts.Count);
+            Assert.Contains(Guid.Parse(ola), second.Conflicts.Select(c => c.Entry));
+            Assert.DoesNotContain(second.Applied, a => a.Entry == Guid.Parse(ola));
+            Assert.Equal("Ola", await Database.ScalarTextAsync(staging,
+                "SELECT v.data->>'name' FROM aronia.parts p JOIN aronia.versions v ON v.id = p.published_version_id WHERE p.entry_id = $1 AND p.locale = ''", Guid.Parse(ola)));
+        }
         Assert.Equal("Kari (staging)", await Database.ScalarTextAsync(staging,
             "SELECT v.data->>'name' FROM aronia.parts p JOIN aronia.versions v ON v.id = p.published_version_id WHERE p.entry_id = $1 AND p.locale = ''", Guid.Parse(kari)));
     }

@@ -406,8 +406,9 @@ preview, so the page's text maps back to its field without `editable()` attribut
 _Avoid_: Watermark, steganography (for the feature), source map
 
 **Search document**:
-The full-text form of one published document (its title and `[Searchable]` fields, weighted, in its locale's
-text-search configuration), kept by the search indexer from the event log.
+The full-text form of one published document (its title, its `[Searchable]` fields and the titles of the entries its
+`[Searchable]` references lead to, weighted, in its locale's text-search configuration), kept by the search indexer
+from the event log.
 _Avoid_: Search index entry, FTS row
 
 **Preset**:

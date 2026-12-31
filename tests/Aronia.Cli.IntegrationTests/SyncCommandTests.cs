@@ -6,6 +6,7 @@ using Aronia.AspNetCore;
 using Aronia.Cli.Host;
 using Aronia.Operations.Entries;
 using Aronia.Sync;
+using Aronia.TestStorage;
 using Aronia.Testing;
 using Example.Model;
 
@@ -298,6 +299,114 @@ public sealed class SyncCommandTests
         finally
         {
             Directory.Delete(home, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Sync_pull_and_push_continue_through_a_zero_item_capped_page()
+    {
+        await using var source = await SampleHost.StartAsync(listen: true);
+        var baseline = (await source.ExecuteAsync(new CreateEntry
+        {
+            Type = "docPage", Site = "docs", Fields = new JsonObject { ["heading"] = "Baseline", ["slug"] = "baseline" },
+        })).Entry.Id;
+        await source.ExecuteAsync(new PublishEntry { Entry = baseline });
+        await source.WaitForEventsAsync(Ct);
+        var token = (await source.ExecuteAsync(new Operations.Tokens.CreateToken { Name = "Sync", Scopes = ["content:read"] })).Secret;
+
+        await using var pulled = await SampleHost.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Sync:Sources:old:Url"] = source.Address!.ToString(),
+            ["Aronia:Sync:Sources:old:Token"] = token,
+        });
+        using var pullCli = new CliSession(pulled);
+        await pullCli.LoginAsync();
+        Assert.Equal("published", (string?)(await pullCli.RunAsync("sync", "pull", "--from", "old")).Ok().Data!["step"]);
+
+        await using var pushed = await SampleHost.StartAsync(listen: true);
+        using var pushCli = new CliSession(source);
+        await File.WriteAllTextAsync(Path.Combine(pushCli.Home, "aronia.json"), new JsonObject
+        {
+            ["environments"] = new JsonObject
+            {
+                ["local"] = new JsonObject { ["url"] = source.Address!.ToString() },
+                ["staging"] = new JsonObject { ["url"] = pushed.Address!.ToString() },
+            },
+        }.ToJsonString(), Ct);
+        await pushCli.LoginAsync();
+        (await pushCli.RunAsync("login", "--env", "staging")).Ok();
+        Assert.Equal("published", (string?)(await pushCli.RunAsync("sync", "push", "--to", "staging", "--env", "local")).Ok().Data!["step"]);
+
+        await InsertNoiseAsync(source, 11_000);
+        var later = (await source.ExecuteAsync(new CreateEntry
+        {
+            Type = "landingPage", Site = "main", Fields = new JsonObject { ["heading"] = "Later", ["slug"] = "later" },
+        })).Entry.Id;
+        await source.ExecuteAsync(new PublishEntry { Entry = later });
+        await source.WaitForEventsAsync(Ct);
+
+        Assert.Equal("published", (string?)(await pullCli.RunAsync("sync", "pull", "--from", "old")).Ok().Data!["step"]);
+        (await pullCli.RunAsync("get", later.ToString(), "--env", "local")).Ok();
+        Assert.Equal("published", (string?)(await pushCli.RunAsync("sync", "push", "--to", "staging", "--env", "local")).Ok().Data!["step"]);
+        (await pushCli.RunAsync("get", later.ToString(), "--env", "staging")).Ok();
+    }
+
+    [Fact]
+    public async Task Sync_push_fails_when_the_change_feed_does_not_move_on_while_more_is_true()
+    {
+        var (cli, source, target) = await PushSessionAsync();
+        using var session = cli;
+        await using var sourceHost = source;
+        await using var targetHost = target;
+        var entry = (await source.ExecuteAsync(new CreateEntry
+        {
+            Type = "docPage", Site = "docs", Fields = new JsonObject { ["heading"] = "Baseline", ["slug"] = "baseline" },
+        })).Entry.Id;
+        await source.ExecuteAsync(new PublishEntry { Entry = entry });
+        await source.WaitForEventsAsync(Ct);
+        Assert.Equal("published", (string?)(await cli.RunAsync("sync", "push", "--to", "staging", "--env", "local")).Ok().Data!["step"]);
+
+        cli.WrapHandler = inner => new StalledChangesHandler(inner);
+        var stalled = await cli.RunAsync("sync", "push", "--to", "staging", "--env", "local");
+        Assert.NotEqual(0, stalled.Exit);
+        Assert.Equal("internal", (string?)stalled.Problem["code"]);
+        Assert.Equal("syncStalled", (string?)stalled.Problem["reason"]);
+        Assert.Contains("sync.changes", (string?)stalled.Problem["message"], StringComparison.Ordinal);
+    }
+
+    /// <summary>Appends non-published events, which the change feed reads over without naming an entry.</summary>
+    private static async Task InsertNoiseAsync(AroniaTestHost host, int count)
+    {
+        Assert.Equal(0, count % 100);
+        const string actor = """'{"kind":"system","id":"system","client":null}'""";
+        var rows = count / 100;
+        await using var database = await TestDb.OpenAsync(host);
+        await using var command = database.Command(TestDb.Either($$"""
+            INSERT INTO aronia.events (id, type, retention, actor, payload, at)
+            SELECT gen_random_uuid(), 'test.noise', 'audit', {{actor}}::jsonb, '{}'::jsonb, now()
+            FROM generate_series(1, {{count}})
+            """, $$"""
+            WITH RECURSIVE a(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM a WHERE i < 100),
+                           b(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM b WHERE i < {{rows}})
+            INSERT INTO events (id, type, retention, actor, payload, at)
+            SELECT uuidv7(), 'test.noise', 'audit', {{actor}}, '{}', strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')
+            FROM a CROSS JOIN b
+            """));
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+
+    private sealed class StalledChangesHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            if (request.Method == HttpMethod.Get && request.RequestUri?.AbsolutePath.EndsWith("/sync/changes", StringComparison.Ordinal) == true
+                && JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken)) is JsonObject body)
+            {
+                body["more"] = true;
+                response.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+            }
+            return response;
         }
     }
 

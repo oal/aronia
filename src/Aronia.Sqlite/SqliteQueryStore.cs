@@ -490,7 +490,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                 return MapHit(r) with { SortValues = values };
             }
             // The two shapes of a page (DocumentQuery.RangeTypes): merged from index ranges, or one statement over all matches.
-            if (query.RangeTypes is { } types)
+            if (query.RangeTypes is { } types && QuerySql.Merges(query))
             {
                 var merged = QuerySql.ReadRanges(db, query, types, Map);
                 if (!query.Count)
@@ -573,6 +573,27 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
             await WriteAsync(db => SearchSql.Index(db, batch, fields, now), ct).ConfigureAwait(false);
         }
     }
+
+    public ValueTask<IReadOnlyList<Guid>> FindDraftChildrenAsync(IReadOnlyCollection<Guid> parents, CancellationToken ct) =>
+        parents.Count == 0 ? ValueTask.FromResult<IReadOnlyList<Guid>>([]) : ReadUnlimitedAsync<IReadOnlyList<Guid>>(db => db.List(
+            """
+            SELECT entry_id FROM draft_places WHERE parent_id IN (SELECT value FROM json_each($1))
+            UNION
+            SELECT entry_id FROM draft_documents WHERE head -> 'sys' ->> 'parent' IN (SELECT value FROM json_each($1)) AND NOT tombstone
+            ORDER BY entry_id
+            """, r => r.GetGuid(0), Sql.UuidArray(parents)), ct);
+
+    public ValueTask<IReadOnlyList<Guid>> FindDraftReferrersAsync(IReadOnlyCollection<Guid> targets, CancellationToken ct) =>
+        targets.Count == 0 ? ValueTask.FromResult<IReadOnlyList<Guid>>([]) : ReadUnlimitedAsync<IReadOnlyList<Guid>>(db => db.List(
+            """
+            SELECT DISTINCT from_entry_id FROM reference_index
+            WHERE to_entry_id IN (SELECT value FROM json_each($1)) AND from_entry_id <> to_entry_id AND (draft OR (latest AND NOT published))
+            ORDER BY from_entry_id
+            """, r => r.GetGuid(0), Sql.UuidArray(targets)), ct);
+
+    public ValueTask<IReadOnlyList<Guid>> FindOutdatedReferencedTitlesAsync(IReadOnlyCollection<Guid> ids, SearchRules fields, CancellationToken ct) =>
+        ids.Count == 0 || !fields.HasAnyReferences ? ValueTask.FromResult<IReadOnlyList<Guid>>([])
+            : ReadUnlimitedAsync<IReadOnlyList<Guid>>(db => SearchSql.OutdatedReferencedTitles(db, ids, fields), ct);
 
     public ValueTask<IReadOnlyList<Guid>> FindOutdatedSnippetTextsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
         ReadUnlimitedAsync<IReadOnlyList<Guid>>(db => db.List(

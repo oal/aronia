@@ -406,7 +406,11 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
             }
             await DraftDiscards.PurgeCreatedAsync(ctx, entryId, changeset.Id, ct).ConfigureAwait(false);
             await DraftProjection.SyncDroppedAsync(ctx, loaded, ct).ConfigureAwait(false);
-            ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id, new ChangesetEntryPayload(entryId, [null], null), AroniaJson.Context.ChangesetEntryPayload);
+            await DiscardPendingBaseAsync(ctx, changeset, entryId, ct).ConfigureAwait(false);
+            if (!ctx.SuppressChangesetEntryRemoved)
+            {
+                ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id, new ChangesetEntryPayload(entryId, [null], null), AroniaJson.Context.ChangesetEntryPayload);
+            }
             return await ViewAsync(ctx, changeset, ct).ConfigureAwait(false);
         }
 
@@ -420,11 +424,68 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
             // Its structural changes go too (a move, an unpublish): the entry where the changeset has it (ADR 0033).
             await EntryLimits.RequireAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false);
             await ctx.Content.DeleteChangesAsync(changeset.Id, entryId, null, ct).ConfigureAwait(false);
+            await DiscardPendingBaseAsync(ctx, changeset, entryId, ct).ConfigureAwait(false);
         }
         await DraftProjection.RefreshAsync(ctx, entryId, ct).ConfigureAwait(false);
-        ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id,
-            new ChangesetEntryPayload(entryId, [.. parts.Select(p => p.IsInvariant ? null : p.Locale)], null), AroniaJson.Context.ChangesetEntryPayload);
+        if (!ctx.SuppressChangesetEntryRemoved)
+        {
+            ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id,
+                new ChangesetEntryPayload(entryId, [.. parts.Select(p => p.IsInvariant ? null : p.Locale)], null), AroniaJson.Context.ChangesetEntryPayload);
+        }
         return await ViewAsync(ctx, changeset, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Removes a closed set of entries from a changeset in one go: entries created in it are purged, others lose
+    /// their drafts and recorded changes. References among the set don't refuse it, since every referrer in the
+    /// set goes too. Callers take the changeset lock (and placement locks for created pages) before any write.
+    /// </summary>
+    internal static async ValueTask RemoveManyAsync(OperationContext ctx, ChangesetRow changeset, IReadOnlyCollection<Guid> entries, bool notify, CancellationToken ct)
+    {
+        var ordered = entries.Distinct().Order().ToList();
+        if (ordered.Count == 0)
+        {
+            return;
+        }
+        await ctx.Content.LockEntriesAsync(ordered, ct).ConfigureAwait(false);
+        foreach (var entryId in ordered)
+        {
+            var loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(entryId), lockEntry: false, ct, includeDeleted: true, layer: changeset.Id).ConfigureAwait(false);
+            if (loaded.Entry.CreatedIn == changeset.Id)
+            {
+                await DraftDiscards.PurgeCreatedAsync(ctx, entryId, changeset.Id, ct).ConfigureAwait(false);
+                await DraftProjection.SyncDroppedAsync(ctx, loaded, ct).ConfigureAwait(false);
+                await DiscardPendingBaseAsync(ctx, changeset, entryId, ct).ConfigureAwait(false);
+                if (notify && !ctx.SuppressChangesetEntryRemoved)
+                {
+                    ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id, new ChangesetEntryPayload(entryId, [null], null), AroniaJson.Context.ChangesetEntryPayload);
+                }
+                continue;
+            }
+            var parts = loaded.AllParts.Where(p => p.Draft is not null).ToList();
+            foreach (var part in parts)
+            {
+                await DraftDiscards.DiscardInChangesetAsync(ctx, entryId, part.Locale, changeset.Id, ct).ConfigureAwait(false);
+            }
+            await EntryLimits.RequireAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false);
+            await ctx.Content.DeleteChangesAsync(changeset.Id, entryId, null, ct).ConfigureAwait(false);
+            await DiscardPendingBaseAsync(ctx, changeset, entryId, ct).ConfigureAwait(false);
+            await DraftProjection.RefreshAsync(ctx, entryId, ct).ConfigureAwait(false);
+            if (notify && !ctx.SuppressChangesetEntryRemoved)
+            {
+                ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id,
+                    new ChangesetEntryPayload(entryId, [.. parts.Select(p => p.IsInvariant ? null : p.Locale)], null), AroniaJson.Context.ChangesetEntryPayload);
+            }
+        }
+    }
+
+    /// <summary>What sync wrote of an entry goes when the whole entry leaves its changeset.</summary>
+    private static async ValueTask DiscardPendingBaseAsync(OperationContext ctx, ChangesetRow changeset, Guid entryId, CancellationToken ct)
+    {
+        if (changeset.Kind == ChangesetKinds.Sync)
+        {
+            await Aronia.Sync.SyncApplier.DiscardPendingAsync(ctx, changeset.Id, ct, entryId).ConfigureAwait(false);
+        }
     }
 
     /// <summary>The changeset as the removal left it, all of it read again: not for a sync, which removes many entries as steps and reads none of the views.</summary>
@@ -449,6 +510,29 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
         return [.. drafted.Where(c => !moves.TryGetValue(c, out var parent) || parent == entryId)
             .Concat(moves.Where(m => m.Value == entryId && m.Key != entryId).Select(m => m.Key))
             .Distinct().Order()];
+    }
+}
+
+/// <summary>
+/// An internal step of sync: removes a closed set of entries from a changeset together, under
+/// <c>changesets.removeEntry</c>'s descriptor and policy.
+/// </summary>
+internal sealed record RemoveChangesetEntries : IOperation<ChangesetView>
+{
+    public required Guid Changeset { get; init; }
+
+    public required IReadOnlyList<Guid> Entries { get; init; }
+}
+
+internal sealed class RemoveChangesetEntriesHandler : IOperationHandler<RemoveChangesetEntries, ChangesetView>
+{
+    public async ValueTask<ChangesetView> Handle(RemoveChangesetEntries op, OperationContext ctx, CancellationToken ct)
+    {
+        var changeset = await ChangesetRules.LockAsync(ctx, op.Changeset, exclusive: false, ct).ConfigureAwait(false);
+        ChangesetRules.EnsureWritable(changeset);
+        changeset = await ChangesetRules.ForWriteAsync(ctx, changeset, ct).ConfigureAwait(false);
+        await RemoveChangesetEntryHandler.RemoveManyAsync(ctx, changeset, op.Entries, notify: true, ct).ConfigureAwait(false);
+        return null!;
     }
 }
 
@@ -699,6 +783,10 @@ internal static class ChangesetAbandoning
         };
         await ctx.Content.UpdateChangesetAsync(abandoned, ct).ConfigureAwait(false);
         ChangesetRules.EmitTransition(ctx, EventTypes.ChangesetAbandoned, abandoned);
+        if (abandoned.Kind == ChangesetKinds.Sync)
+        {
+            await Aronia.Sync.SyncApplier.DiscardPendingAsync(ctx, abandoned.Id, ct).ConfigureAwait(false);
+        }
         return abandoned;
     }
 }

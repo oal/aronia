@@ -1,8 +1,8 @@
-// The System section for the demonstration's worlds: webhooks (with their deliveries), jobs (with their runs) and event
-// handlers (with their parked events), over state kept in memory for the life of the page. The seed data is the
+// The System section for the demonstration's worlds: webhooks (with their deliveries), jobs (with their runs), event
+// handlers (with their parked events) and the event log, over state kept in memory for the life of the page. The seed data is the
 // stories' library data; the actions work as the core's would, without the core's rules.
 import type { Answer, Call, Json } from "../testing/fakeHost.js";
-import { deliveryList, eventTypes, handlers as seedHandlers, jobs as seedJobs, parkedFailures, updatedWebhook, webhooks as seedWebhooks } from "../testing/fixtures.js";
+import { deliveryList, eventTypes, eventsAnswer, handlers as seedHandlers, jobs as seedJobs, parkedFailures, updatedWebhook, webhooks as seedWebhooks } from "../testing/fixtures.js";
 
 const BASE = "/api/authoring/v1";
 type Row = { [key: string]: Json };
@@ -92,6 +92,7 @@ export function createSystemHost(options: SystemHostOptions): (call: Call) => An
     const dry = url.searchParams.get("dryRun") === "true";
 
     if (path === `${BASE}/events/types` && call.method === "GET") return ok(copy(eventTypes));
+    if (path === `${BASE}/events` && call.method === "GET") return ok(copy(eventsAnswer(url.searchParams)));
 
     // ---- Webhooks ----
     if (path === `${BASE}/webhooks` && call.method === "GET") return ok({ items: [...hooks.values()].map(copy) });

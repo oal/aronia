@@ -502,7 +502,7 @@ below). The principles below hold for all of these.
 | `users.manage`, `roles.manage` | Identity administration |
 | `settings.manage`, `webhooks.manage`, `jobs.run`, `handlers.manage`, `tokens.manage` | Platform administration (`handlers.manage`, M18-A: event handlers' cursors, parked events, replays and skips) |
 | `statistics.read` | [Statistics](#statistics): reading a site's statistics, together with `content.read`; every built-in role has it, covered by the `content:read` scope. Whoever grants a role, or makes a service token or client with one, needn't hold it (`Permissions.NoRights`) |
-| `audit.read` | Reading the event log beyond your own actions |
+| `audit.read` | Reading the event log: `events.list` (`GET /events`, `aronia events`, the admin's Events tab) and the audit part of an entry's events |
 | `assistant.use` | *M22:* talking to the admin assistant ([08](08-agents.md#the-admin-assistant-m22)), which spends the host's model budget; the built-in `editor`, `author` and `admin` roles have it, the local developer holds it. Not a platform permission: a limited grant gives it, and what the assistant then does is judged by the person's grants and their limits, as for any agent. *As built (M22-B):* `Permissions.AssistantUse`, covered by the `content:write` scope (as `content.visibility` is); `*` stands for it. It gives no rights of its own (`Permissions.NoRights`), so granting a role and acting on another user's access (which need every permission the role or the user has) leave it out: a configured role that gives others `author` or `editor` without `assistant.use` keeps working |
 | `graphql.register` | Registering trusted GraphQL documents (M9-B2): what a front end's deploy pipeline needs, under the `admin` scope; no built-in role but `admin` has it |
 | `sync.readPersonalData` | Reading `[PersonalData]` values unscrubbed from a sync source's change feed where `Aronia:Sync:RequireScrub` is off (M10-B2); covered by the `content:read` scope. An explicit permission: `*` doesn't stand for it and no built-in role has it (name it in a role); the local developer, an identity of development only, holds it |
@@ -762,8 +762,8 @@ As built (M21-A):
   site's content, and a target would take what it leaves out for deleted, so an actor with a site limit on `content.read` is refused it
   (`refused`/`missingPermission`): a source's token reads without one. A webhook's documents go by its reader's site limit
   ([10](10-platform.md#documents-in-deliveries-m18-b)). A site
-  limit doesn't narrow the change feed of the Query API or the event log, nor the Query API (read and preview
-  tokens are their own grants), but a token (`tokens.create`, `previewTokens.create`) is made only for a site its creator
+  limit doesn't narrow the change feed of the Query API, nor the Query API (read and preview
+  tokens are their own grants), but it narrows what the event log shows: `events.list` leaves out events of changesets the actor doesn't see and of entries of other sites (shared entries stay), before paging; a token (`tokens.create`, `previewTokens.create`) is made only for a site its creator
   reads: another is `not_found`. `system.status` lists reserved pages, shared host names and stored redirects only for
   sites the actor may read. `sites.list` lists only those too, with their origins, aliases and preview addresses (`limited: true` says
   the host serves others), and what names the sites one can choose from (a hint, a problem, an MCP tool) names only those. Two things still name every site's
@@ -1732,15 +1732,28 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
   provider), `user.disabled`, `user.enabled`, `user.recovered` and `user.deleted` (M11-A2 adds `user.preferencesChanged`, M15-B `user.invitationRevoked`, and
   handed links `user.invited`'s `delivery` and `user.recoveryLinkMade`); a sign-in itself writes no event. M8-B1 adds
   `client.registered`, `client.secretRotated` and `client.deleted` (never a secret).
-- *As built (M11-C)*: one entry's events are readable with `entries.events` (`GET /entries/{id}/events`, newest
-  first, paged), which the admin's history uses. Anyone who may read content (`content:read`, and the entry) sees its
-  content events, the types `entry.*`, `changeset.*` and (M11-D) `draft.*` (`draft.leaseTakenOver`): they name nothing more than the entry and its changesets
+- **One entry's events** (`entries.events`, `GET /entries/{id}/events`, newest first, paged, which the admin's history
+  uses): anyone who may read content (`content:read`, and the entry) sees its content events, the types `entry.*`,
+  `changeset.*` and `draft.*` (`draft.leaseTakenOver`): they name nothing more than the entry and its changesets
   already show (who wrote, published or moved it, when, and which fields). Events of changesets the actor doesn't see
   are left out before paging ([Changesets and sites](#changesets-and-sites)). Everything else the log records with the
   entry's id (an `operation.refused`, say) is the audit trail: it needs `audit.read`, except an actor's own events,
   which it always sees. Each event's actor carries its display name.
-- It is queryable (`GET /events`, `aronia events`) and retained forever by default. An audit that is only a log
-  category disappears at the Warning log level.
+- **The whole log** (`events.list`, `GET /events`, `aronia events`, the admin's System › Events) needs `audit.read`
+  and the `admin` scope; `events.types` needs the `admin` scope and labels every type (its names, labels and retention
+  classes are documentation). Filters combine with AND: `type` (an exact name, `prefix.*` or `*`), `actor` (an id or
+  `me`), `client`, `entry`, `changeset`, and `since` (inclusive). Each page is by `position` descending, `limit` 1 to
+  100 (default 20), continued with `cursor`; a bad cursor is `usage`/`badCursor`. Each item carries the event's id,
+  type, retention class, entry and changeset ids, actor with display name, time and payload. For a reader whose grant
+  limits sites, events are filtered in SQL before the limit: an event naming a changeset needs that changeset to be
+  seen ([Changesets and sites](#changesets-and-sites)), an event naming an entry needs the entry's site to be read (a
+  shared entry is readable; a missing entry row hides the event), and an event naming neither (a platform event such as
+  `token.created` or `schema.applied`) is shown. Filtering by an entry or changeset the actor can't see gives an empty
+  page, never a 404. Payloads are filtered too: for a limited reader, a `changeset.published` event keeps only `entry`
+  and `type` for each entry of a site they don't read (or one no longer there), and a `changeset.failed` event drops
+  those places. A `changeset.failed` event from an older version loses its `detail` text for every reader, since it may
+  name field values.
+- The log is retained forever by default. An audit that is only a log category disappears at the Warning log level.
 - When a user is deleted, their name and email are redacted from events. A pseudonymous id stays. As built (M8-A):
   `users.delete` removes the assistant's usage rows, and replaces the user's id with `deleted-user:{random}` as the actor and as `user` in payloads (and
   wherever an actor's or a payload's `client` spells it, as a personal token named after them would), and removes

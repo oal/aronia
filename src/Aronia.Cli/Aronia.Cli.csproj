@@ -39,7 +39,7 @@
     <Compile Include="../Aronia.GraphQL/Sdl/*.cs" Link="GraphQL/Sdl/%(Filename)%(Extension)" />
     <Compile Include="../Aronia.Core/Query/CountableFields.cs" Link="GraphQL/%(Filename)%(Extension)" />
     <!-- The core's Markdown parser and writer, compiled in (they use nothing else of the core): export writes rich text as Markdown when it reads back the same. -->
-    <Compile Include="../Aronia.Core/Content/Markdown.cs;../Aronia.Core/Content/MarkdownWriter.cs;../Aronia.Core/Content/Html.cs;../Aronia.Core/Content/Stega.cs;../Aronia.Core/Content/FieldDecimal.cs;../Aronia.Core/Content/RichTextAllowed.cs;../Aronia.Core/Content/RichTextMarks.cs;../Aronia.Core/Content/LinkRules.cs" Link="Markdown/%(Filename)%(Extension)" />
+    <Compile Include="../Aronia.Core/Content/Markdown.cs;../Aronia.Core/Content/MarkdownWriter.cs;../Aronia.Core/Content/Html.cs;../Aronia.Core/Content/Stega.cs;../Aronia.Core/Content/FieldDecimal.cs;../Aronia.Core/Content/RichTextAllowed.cs;../Aronia.Core/Content/RichTextMarks.cs;../Aronia.Core/Content/LinkRules.cs;../Aronia.Core/Content/ReferenceRules.cs" Link="Markdown/%(Filename)%(Extension)" />
     <!-- The core's rules for JSON someone sent: the stdio MCP server checks a tool call's arguments with them. -->
     <Compile Include="../Aronia.Core/Json/RequestJson.cs" Link="Json/%(Filename)%(Extension)" />
     <!-- The tool contract the host's MCP server and assistant follow: the stdio MCP server's tools are the same. -->

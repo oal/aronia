@@ -3,13 +3,13 @@ name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
 <!--#if (tanstack) -->
-aronia-skill-hash: sha256:fb170473931250d61c5b1377bcd1ac4e
+aronia-skill-hash: sha256:ee7251860101e1279c8714e672ab37c7
 <!--#elseif (astro) -->
-aronia-skill-hash: sha256:8cfeed95184ef45cd2011e7a4c53200f
+aronia-skill-hash: sha256:bafa98bb2a2a6458cae04e00c1ed9389
 <!--#elseif (razor) -->
-aronia-skill-hash: sha256:71ffdbcc5aff5794d6e417c8cbc82806
+aronia-skill-hash: sha256:9ed22d64deab6255937d9d6c9a3261bc
 <!--#else -->
-aronia-skill-hash: sha256:ba651e28b8841525103149a9ec59c94d
+aronia-skill-hash: sha256:5484946686e036486b94c1377877a851
 <!--#endif -->
 ---
 # Aronia
@@ -190,6 +190,7 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia duplicate`: Copy an entry into a new draft entry (entries.duplicate): every locale, a page with a fresh slug ({slug}-copy, -copy-2, …), after the original in a changeset.
 - `aronia env adopt`: Make a database restored from another environment this one's (environment.adopt): a new identity and outbound work on; outside production the restored API webhooks are disabled, unsent deliveries dropped, queued job runs failed, recovery requests cleared and the copy's credentials revoked (but the token making the call), confirmed with the token from a dry run.
 - `aronia env status`: The database's environment identity beside the host's, and whether it runs in restored mode (system.status).
+- `aronia events`: The event log, newest first, a page at a time (events.list): what happened on the host, who did it, when and its payload.
 - `aronia export`: Export entries as a plan folder (plan.yaml, and published assets' files in files/): name entries by id, path or URL; each becomes a step that creates it by id with its visibility and its fields per locale, ready for aronia apply in any environment (a plan with a visibility needs the permission content.visibility there).
 - `aronia find`: Find entries (entries.find): by type, site, title text, status, locale, editor and media type, newest first or sorted, a page at a time (meta.next).
 - `aronia get`: Read an entry as the Authoring API sees it (entries.get): the shared draft over what is published, or the view of a changeset that changes the entry (--changeset, else the current target, else an agent's own changeset).

@@ -2321,6 +2321,24 @@ a.row-title:hover {
   gap: var(--space-3) var(--space-4);
   margin-bottom: var(--space-5);
 }
+.filters-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2);
+}
+.event-id-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 var(--space-1);
+}
+@media (max-width: 760px) {
+  .event-id-link {
+    min-height: 44px;
+  }
+}
 .filters-clear {
   margin-bottom: 4px;
 }
@@ -10334,7 +10352,7 @@ table.list tbody tr:hover th {
   overflow-wrap: anywhere;
 }
 
-/* ---------- System (webhooks, jobs, event handlers) ---------- */
+/* ---------- System (webhooks, jobs, event handlers, event log) ---------- */
 .system-page {
   display: grid;
   gap: var(--space-5);

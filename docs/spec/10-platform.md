@@ -153,8 +153,8 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   request's actor, or `Actor.ForCode` for code it runs as. Passing `Actor.System` makes a handler that listens to what
   it emits feed itself.
 - **Read surfaces built on the log:**
-  - entry history (`GET /entries/{id}/events`);
-  - audit (`GET /events`);
+  - entry history (`GET /entries/{id}/events`, `entries.events`);
+  - audit (`GET /events`, `events.list`: newest first, a page at a time, filtered by type, actor, client, entry, changeset or since a time; site-limited visibility in [09](09-security.md#audit)); `GET /events/types` (`events.types`) describes the types;
   - the change feed (`GET /feed`, published changes only, filtered per site);
   - environment sync ([11 DX](11-dx-testing.md#environment-sync); as built, M10-B, `sync.changes` reads the log in
     transaction order from a cursor the target keeps).
@@ -304,8 +304,13 @@ Decided in M18's design, built in M18-B (as-built notes and deviations after the
   `form.submitted` and `*` includes it. A stored webhook can name a type whose module is no longer installed: it stays
   as it is and the admin shows the type's name. A host without the module still dispatches events of that type from the
   log to matching webhooks, so a rolling deploy loses none.
-- **`events.types`** (a read operation) lists every event type with its document source, retention class and a label
-  (en and nb), for the admin's webhook form and the CLI, including module types.
+- **`events.types`** (a read operation, the `admin` scope) lists every event type with its document source, retention
+  class and a label (en and nb), for the admin's webhook form and the CLI, including module types. Its names, labels
+  and retention classes are documentation, so no further permission is asked.
+- **`events.list`** (a read operation, `audit.read` and the `admin` scope) reads the event log newest first: filters
+  (`type` an exact name, `prefix.*` or `*`; `actor` an id or `me`; `client`; `entry`; `changeset`; `since`), `limit`
+  1 to 100 (default 20) and a `cursor`; each item carries id, type, retention, entry and changeset ids, the actor with
+  its display name, time and payload.
 
 As built (M18-B):
 
@@ -315,8 +320,8 @@ As built (M18-B):
   without one, and `WebhookDocumentTests` checks it). Module types have no document and are not entry events yet; saving
   a webhook with `include: document` on a pattern matching one is refused `badInput` for the same reason as any event
   that isn't an entry event. `entry.checkpointSaved` is a *draft* event too (the list above left it out), and
-  `draft.leaseTakenOver` a *none* entry event. `events.types` (`GET /events/types`, `webhooks.manage`) returns them all,
-  and `aronia webhooks events` prints them.
+  `draft.leaseTakenOver` a *none* entry event. `events.types` (`GET /events/types`, the `admin` scope) returns them all,
+  and `aronia webhooks events` prints them; `aronia events` reads the log.
 - **Saving.** `webhooks.create` and `webhooks.update` take `include` (`document`; `update` also takes `none`, which
   drops `where` and `select`), `where` (the JSON form; `{}` removes it on `update`) and `select` (an empty string removes
   it). `WebhookDocuments.Check` refuses with the Query API's own typed reasons: `where`/`select` without `include`, an
@@ -709,6 +714,21 @@ public sealed class NotifySlack : IEventHandler
   0.1.0-preview.6, [06](06-api.md#query-api)). For that a search document also keeps its words as written
   (`search_documents.words`: the same expression in the `simple` configuration, with a GIN index of its own; a pass
   rebuilds every search document when one has no words). `pg_trgm` fuzzy title matching and Authoring API search are not built yet.
+- **Referenced titles** (`[Searchable]` on `Ref<T>`/`Refs<T>`, [04](04-schema.md#editor-and-query-metadata)): the
+  title indexed is the target's published title, the first locale of the referrer's reading chain that has one; drafts
+  and preview stacks use it too, so autosaving an author doesn't reindex its entries. Only one level is followed. A
+  target is indexed only when every reader of the referrer can read it (the referrer's effective visibility implies the
+  target's), else nobody finds the referrer by it, members included. A shared referrer indexes only shared targets;
+  self-references and assets reached through a broad reference are skipped, and a shared component is never followed.
+  Each target counts once per document at its highest weight, bounded to 1,000 targets and 10,000 characters in
+  document order. Titles are in the search vector and words, never in the title-only vector, snippet text or vector
+  paragraphs: a hit found only by one shows the start of the entry's own text with no marks, and a rename makes no
+  embedding call. A target's publish, unpublish, delete or visibility change (including one cascaded to descendants)
+  refreshes the entries that refer to it and, for a visibility change, the pages drafted under it; draft referrers are
+  found even when they have no published document. Unchanged referrers are not rewritten: a move or a non-title publish
+  rewrites none. The indexer trails publishing, so a just-restricted target can still find an entry until its next
+  pass. Applying a schema change rebuilds the index, so adding or removing the attribute takes effect without
+  republishing.
 - **The text snippets are excerpted from** is kept with a published document's search document, on both storages: taking it out of a long
   rich text for every hit was most of what a search with snippets cost.
   - `snippet_text` is the entry's searchable text as a snippet has it ([06](06-api.md#query-api)), its first 20 000 characters, and
@@ -747,7 +767,8 @@ public sealed class NotifySlack : IEventHandler
     `vector_chunks` again (under an advisory lock), and the indexer builds it from the published documents.
   - **Chunks.** A published document's text is its title and its `[Searchable]` fields without personal data (rich text block by block, stopping
     at embedded components; the same nested components and plain objects, skipping shared components and inherited
-    restrictions, and the same 100 000-character limit on nested text per entry, cut in document order), as paragraphs
+    restrictions, and the same 100 000-character limit on nested text per entry, cut in document order; referenced
+    titles are not in it), as paragraphs
     packed into chunks of about `ChunkCharacters` (1500), a longer paragraph cut at words with `ChunkOverlap` (200)
     repeated, at most `MaxChunksPerDocument` (64); one row per (entry, locale, site) chunk. `DocumentText.Version` is
     part of what a chunk is made by (`vector_meta.text_version` and each chunk's text hash), so a change to the rule
