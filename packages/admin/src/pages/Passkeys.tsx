@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
+import { useNavigate } from "@tanstack/react-router";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp } from "../app.js";
@@ -10,7 +11,9 @@ import { Icon } from "../components/icons.js";
 import { ProblemNotice } from "../components/Problem.js";
 import { Badge, Button, ConfirmDialog, Notice, TextInputField } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
+import { keepIntent, takeKept } from "../model/intents.js";
 import { signInUrl } from "../session.js";
+import { stepUpLink, stepUpWithResume, useResume } from "../stepUp.js";
 import { ceremonyMessage, createPasskey, passkeysSupported } from "../webauthn.js";
 
 type PasskeyList = AuthoringResult<"passkeys.list">;
@@ -21,11 +24,25 @@ export function isLastSignInMethod(list: PasskeyList): boolean {
   return list.signIn.passkeys <= 1 && !list.signIn.password && list.signIn.providers.length === 0;
 }
 
+/** What the person was doing when the core asked them to confirm it's them: adding a passkey (with the name typed), or removing one. */
+type PasskeyIntent = { act: "add"; name: string } | { act: "remove"; passkey: string };
+
+/** Back from confirming it's them: what they were doing is theirs to finish. */
+function Resumed() {
+  const { t } = useI18n();
+  return (
+    <Notice tone="info" title={t("people.resumedTitle")} testId="passkeys-resumed" role="status">
+      <p>{t("people.resumedText")}</p>
+    </Notice>
+  );
+}
+
 /** Your passkeys: list, add (a WebAuthn ceremony in this browser), remove (never your last way in without saying so). */
-export function Passkeys() {
+export function Passkeys({ resume = null }: { resume?: string | null }) {
   const i18n = useI18n();
   const { t } = i18n;
-  const { api, navigate: go } = useApp();
+  const { api, session, navigate: go } = useApp();
+  const navigate = useNavigate();
   const client = useQueryClient();
   const list = useQuery({ queryKey: ["passkeys"], queryFn: () => api.call("passkeys.list") });
   const [name, setName] = useState("");
@@ -36,13 +53,16 @@ export function Passkeys() {
   const [confirmingLast, setConfirmingLast] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<Passkey | null>(null);
 
-  const failed = (error: unknown) => {
+  const [resumed, setResumed] = useState(false);
+
+  const failed = (error: unknown, doing: PasskeyIntent) => {
     const view = describeProblem(error, i18n);
     // The step-up page can confirm it's you only with a passkey or an identity provider; with neither, it can't, so the
     // problem (how to get a first passkey: a recovery link) is shown instead.
     const canStepUp = list.data === undefined || list.data.signIn.passkeys > 0 || list.data.signIn.providers.length > 0;
-    if (isAroniaError(error, "refused") && error.reason === "stepUpRequired" && view.stepUp && canStepUp) {
-      go(view.stepUp);
+    const stepUp = stepUpLink(error);
+    if (stepUp !== null && canStepUp) {
+      go(stepUpWithResume(stepUp, keepIntent("passkeys", session.info?.user.id ?? null, doing).nonce, window.location.origin));
       return;
     }
     setStatus(null);
@@ -63,7 +83,7 @@ export function Passkeys() {
       setStatus(added.name ? t("passkeys.added", { name: added.name }) : t("passkeys.addedUnnamed"));
       await client.invalidateQueries({ queryKey: ["passkeys"] });
     },
-    onError: failed,
+    onError: (error) => failed(error, { act: "add", name }),
   });
 
   const remove = useMutation({
@@ -79,11 +99,28 @@ export function Passkeys() {
       setStatus(t("passkeys.removed"));
       await client.invalidateQueries({ queryKey: ["passkeys"] });
     },
-    onError: failed,
+    onError: (error, { id }) => failed(error, { act: "remove", passkey: id }),
+  });
+
+  // Back from the step-up page: open what this tab was doing again. A press finishes it, as in People.
+  useResume(resume, list.data !== undefined, (nonce, user) => {
+    void navigate({ to: "/settings/passkeys", search: {}, replace: true });
+    const kept = takeKept("passkeys", user, nonce);
+    if (kept?.["act"] === "add") {
+      setName(typeof kept["name"] === "string" ? kept["name"] : "");
+      setAdding(true);
+      setResumed(true);
+    }
+    const passkey = kept?.["act"] === "remove" ? list.data?.items.find((p) => p.id === kept["passkey"]) : undefined;
+    if (passkey === undefined || !list.data) return;
+    setResumed(true);
+    if (isLastSignInMethod(list.data)) setConfirmingLast(passkey.id);
+    else setConfirming(passkey);
   });
 
   const supported = passkeysSupported();
   const closeAdding = () => {
+    setResumed(false);
     setAdding(false);
     setProblem(null);
     setStatus(null);
@@ -102,6 +139,7 @@ export function Passkeys() {
             onPress={() => {
               setProblem(null);
               setStatus(null);
+              setResumed(false);
               setAdding(true);
             }}
             testId="passkey-add"
@@ -142,6 +180,7 @@ export function Passkeys() {
                           size="sm"
                           isDisabled={remove.isPending}
                           onPress={() => {
+                            setResumed(false);
                             if (isLastSignInMethod(data)) setConfirmingLast(p.id);
                             else setConfirming(p);
                           }}
@@ -151,6 +190,7 @@ export function Passkeys() {
                         </Button>
                       )}
                     </div>
+                    {confirmingLast === p.id && resumed ? <Resumed /> : null}
                     {confirmingLast === p.id ? (
                       <Notice tone="warning" role="alert" title={t("passkeys.last.title")}>
                         <p>{t("passkeys.last.text")}</p>
@@ -159,7 +199,7 @@ export function Passkeys() {
                           <Button variant="danger" onPress={() => remove.mutate({ id: p.id, last: true })} isDisabled={remove.isPending}>
                             {t("passkeys.last.remove")}
                           </Button>
-                          <Button onPress={() => setConfirmingLast(null)}>{t("passkeys.last.keep")}</Button>
+                          <Button autoFocus={resumed} onPress={() => setConfirmingLast(null)}>{t("passkeys.last.keep")}</Button>
                         </div>
                       </Notice>
                     ) : null}
@@ -184,6 +224,7 @@ export function Passkeys() {
                 {t("passkeys.add.title")}
               </Heading>
               <div className="dialog-body">
+                {resumed ? <Resumed /> : null}
                 <p>{t("passkeys.add.text")}</p>
                 <TextInputField label={t("passkeys.add.name")} value={name} onChange={setName} maxLength={100} placeholder={t("passkeys.add.placeholder")} />
                 <p role="status" className="muted">
@@ -212,6 +253,7 @@ export function Passkeys() {
           if (confirming) remove.mutate({ id: confirming.id, last: false });
         }}
       >
+        {resumed ? <Resumed /> : null}
         <p>{t("passkeys.confirm.text")}</p>
         <p>{t(confirming?.current === true ? "passkeys.confirm.here" : "passkeys.confirm.elsewhere")}</p>
       </ConfirmDialog>

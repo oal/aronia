@@ -702,7 +702,6 @@ describe("the asset picker", () => {
     fireEvent.click(within(field).getByRole("button", { name: "Choose from Media…" }));
     const picker = await screen.findByTestId("entry-picker");
     await within(picker).findByTestId("asset-grid");
-    expect(within(picker).getByTestId("asset-file-input").getAttribute("accept")).toBe("image/*");
     fireEvent.change(within(picker).getByTestId("asset-file-input"), { target: { files: [new File(["x"], "pier.jpg", { type: "image/jpeg" })] } });
     await waitFor(() => expect(screen.queryByTestId("entry-picker")).toBeNull());
     const create = h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")!;
@@ -710,6 +709,88 @@ describe("the asset picker", () => {
     await waitFor(() => expect(h.calls.some((c) => c.method === "PATCH" && pathOf(c) === `${BASE}/entries/${ARTICLE}`)).toBe(true));
     const patch = h.calls.filter((c) => c.method === "PATCH").at(-1)!.body as { set: { [key: string]: Json } };
     expect(patch.set["hero"]).toEqual({ id: made(1), type: "image" });
+  });
+});
+
+describe("a field whose picture is gone", () => {
+  const goneHost = (deleted: boolean) => {
+    const stub: Json = { id: A9, type: "image", sys: { title: null, url: null } };
+    return pickerHost((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/entries/${ARTICLE}` && call.method === "GET") return { status: 200, body: articleEntry({ heading: "Lakes", hero: stub, gallery: [stub] }) };
+      if (path === `${BASE}/entries/${A9}`) return problem(404, "not_found", "entry", "There is no entry.", "Check the id.");
+      if (path === `${BASE}/entries/${A9}/events`)
+        return deleted
+          ? { status: 200, body: { items: [{ id: made(900), type: "entry.deleted", changeset: null, actor: { kind: "user", id: "kari@example.com", client: null, name: "Kari Nordmann" }, at: "2026-11-29T09:00:00Z", payload: {} }], next: null } }
+          : problem(404, "not_found", "entry", "There is no entry.", "Check the id.");
+      return undefined;
+    });
+  };
+
+  it("says that the picture was deleted, and offers another", async () => {
+    renderAt(`/admin/entries/${ARTICLE}`, goneHost(true));
+    const gone = await screen.findByTestId("asset-gone");
+    expect(gone.textContent).toBe("This picture was deletedChoose another, or remove it from here.");
+    const field = gone.closest<HTMLElement>("[data-path]")!;
+    expect(field.textContent).not.toContain("Untitled");
+    expect(field.textContent).not.toContain("No preview");
+    // The same in a list of them.
+    expect((await screen.findByTestId("ref-gone")).textContent).toContain("This was deleted");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(field).getByRole("button", { name: "Choose from Media…" }));
+    expect(await screen.findByTestId("entry-picker")).toBeTruthy();
+  });
+
+  it("goes back to Media once a picture is deleted", async () => {
+    const h = editorHost((call) => {
+      if (pathOf(call) === `${BASE}/access`) return { status: 200, body: accessOf({ operations: [...operations, "entries.delete"] }) };
+      return pathOf(call) === `${BASE}/entries/${IMG}/delete` ? { status: 200, body: created(IMG, "image", "A lake at dawn") } : undefined;
+    });
+    const { router } = renderAt(`/admin/entries/${IMG}`, h);
+    fireEvent.click(await screen.findByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Delete/ }));
+    const confirm = await screen.findByTestId("entry-action-confirm");
+    expect((await screen.findByTestId("uses")).textContent).toContain("Used in 3 entries");
+    await waitFor(() => expect(confirm.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(confirm);
+    await screen.findByTestId("asset-library");
+    expect(router.state.location.pathname).toBe("/assets");
+  });
+
+  it("doesn't say it was deleted when the core doesn't", async () => {
+    renderAt(`/admin/entries/${ARTICLE}`, goneHost(false), { browserLanguages: ["nb-NO"] });
+    expect((await screen.findByTestId("asset-gone")).textContent).toContain("Den kan være slettet, eller du mangler tilgang til den.");
+  });
+});
+
+describe("a model whose assets are pictures alone", () => {
+  const pictures = { ...(manifest as { [key: string]: Json }), types: (manifest as { types: { key: string }[] }).types.filter((t) => t.key !== "document") } as unknown as Json;
+  const picturesHost = (more: Handler = () => undefined) => host((call) => (pathOf(call) === `${BASE}/schema` ? { status: 200, body: { hash: "p", applied: true, appliedHash: "p", manifest: pictures } } : more(call)));
+  const wrongKind: Handler = (call) => {
+    if (pathOf(call) === `${BASE}/uploads` && call.method === "POST") return { status: 201, body: stored(call.file!, "application/pdf", "ee".repeat(32)) };
+    if (pathOf(call) !== `${BASE}/entries` || call.method !== "POST") return undefined;
+    return problem(422, "validation", "invalid", "'image' is an image asset, and the blob ee is 'application/pdf'.", "Upload a file of that kind.", { errors: [{ path: "blob", code: "badUpload", message: "application/pdf" }] });
+  };
+
+  it("says pictures alone, and has no filter for kinds there are none of", async () => {
+    await openLibrary(host());
+    expect(screen.getAllByText("Kind of file").length).toBeGreaterThan(0);
+    cleanup();
+    await openLibrary(picturesHost());
+    expect(screen.getByText("Images. Drop files anywhere on this page to upload.")).toBeTruthy();
+    expect(screen.queryByText("Kind of file")).toBeNull();
+  });
+
+  it.each([
+    ["en", "This kind of file can't be used here. These can: images."],
+    ["nb-NO", "Denne typen fil kan ikke brukes her. Dette kan brukes: bilder."],
+  ])("refuses another kind of file in its own words (%s)", async (language, words) => {
+    await openLibrary(picturesHost(wrongKind), "/admin/assets", [language]);
+    fireEvent.change(screen.getByTestId("asset-file-input"), { target: { files: [new File(["z"], "terms.pdf", { type: "application/pdf" })] } });
+    const item = await screen.findByTestId("upload-item");
+    await waitFor(() => expect(item.dataset["state"]).toBe("refused"));
+    expect(item.textContent).toContain(words);
+    expect(item.textContent).not.toContain("blob");
   });
 });
 

@@ -1,13 +1,27 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
 import { settingsHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { Frame } from "../components/Shell.js";
+import { keepIntent } from "../model/intents.js";
 import { Passkeys } from "./Passkeys.js";
 import { SettingsSection } from "./Settings.js";
 
 function Page() {
   return (
     <StoryRouter path="/settings/passkeys" outlet={<Passkeys />}>
+      <Frame>
+        <SettingsSection />
+      </Frame>
+    </StoryRouter>
+  );
+}
+
+/** Back from the step-up page, with what this tab was doing kept. */
+function Back({ doing }: { doing: { act: "add"; name: string } | { act: "remove"; passkey: string } }) {
+  const [nonce] = useState(() => keepIntent("passkeys", "ola@example.com", doing).nonce);
+  return (
+    <StoryRouter path="/settings/passkeys" outlet={<Passkeys resume={nonce} />}>
       <Frame>
         <SettingsSection />
       </Frame>
@@ -35,3 +49,8 @@ export const OnlyOne: Story = { parameters: { fakeHost: settingsHost({ passkeys:
 
 /** None yet (someone who signs in through a provider). */
 export const None: Story = { parameters: { fakeHost: settingsHost({ passkeys: 0 }) } };
+
+/** Back from confirming it's you, to what the person was doing: nothing has been removed or added yet. */
+export const RemoveResumed: Story = { render: () => <Back doing={{ act: "remove", passkey: "Zm9vYmFyMTI" }} /> };
+export const RemoveLastResumed: Story = { render: () => <Back doing={{ act: "remove", passkey: "q83vEjRWeJA" }} />, parameters: { fakeHost: settingsHost({ passkeys: 1 }) } };
+export const AddResumed: Story = { render: () => <Back doing={{ act: "add", name: "Office computer" }} /> };

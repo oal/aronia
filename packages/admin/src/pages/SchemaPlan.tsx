@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { isAroniaError } from "@aronia-cms/client";
+import { useNavigate } from "@tanstack/react-router";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { showsSystem, useAccess, useApp } from "../app.js";
-import { describeProblem } from "../api.js";
 import { BarAction, DocumentPage, Read } from "../components/DocumentPage.js";
 import { Badge, Notice, type Tone } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
+import { keepIntent, takeKept } from "../model/intents.js";
+import { stepUpLink, stepUpWithResume, useResume } from "../stepUp.js";
 
 type Step = AuthoringResult<"schema.plan">["plan"]["steps"][number];
 
@@ -22,10 +23,11 @@ export function stepTags(step: Step): { key: PlainKey; tone: Tone; className: st
 }
 
 /** The approval page of a schema plan (/admin/schema/plans/{hash}, a link the command line gives): its steps, what they affect, approve with step-up. */
-export function SchemaPlan({ hash }: { hash: string }) {
+export function SchemaPlan({ hash, resume = null }: { hash: string; resume?: string | null }) {
   const i18n = useI18n();
   const { t } = i18n;
-  const { api, navigate: go } = useApp();
+  const { api, session, navigate: go } = useApp();
+  const navigate = useNavigate();
   const client = useQueryClient();
   const access = useAccess();
   const plan = useQuery({ queryKey: ["schema", "plan"], queryFn: () => api.call("schema.plan") });
@@ -39,16 +41,22 @@ export function SchemaPlan({ hash }: { hash: string }) {
       await client.invalidateQueries({ queryKey: ["schema"] });
     },
     onError: (error) => {
-      const view = describeProblem(error, i18n);
-      if (isAroniaError(error, "refused") && error.reason === "stepUpRequired" && view.stepUp) {
-        go(view.stepUp);
+      const stepUp = stepUpLink(error);
+      if (stepUp !== null) {
+        const { nonce } = keepIntent("plan", session.info?.user.id ?? null, { hash });
+        go(stepUpWithResume(stepUp, nonce, window.location.origin, `/admin/schema/plans/${encodeURIComponent(hash)}`));
         return;
       }
       setProblem(error);
     },
   });
 
-  const waits = plan.data !== undefined && !plan.data.upToDate && plan.data.planHash === hash;
+  const waits = plan.data !== undefined && !plan.data.upToDate && !plan.data.approved && plan.data.planHash === hash;
+  // Back from the step-up page: approve once, only the plan this tab asked to approve, while it is still the one that waits.
+  useResume(resume, plan.data !== undefined && !plan.isFetching, (nonce, user) => {
+    void navigate({ to: "/schema/plans/$hash", params: { hash }, search: {}, replace: true });
+    if (takeKept("plan", user, nonce)?.["hash"] === hash && waits) approve.mutate();
+  });
   return (
     <DocumentPage
       title={t("plan.title")}

@@ -1,5 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { AroniaError, type ProblemCode } from "@aronia-cms/client";
+import { schemaHost } from "../../testing/fixtures.js";
+import { StoryRouter } from "../../testing/StoryRouter.js";
 import { Loading, ProblemNotice } from "./Problem.js";
 import { Button } from "./ui.js";
 
@@ -31,6 +33,16 @@ export const UnexpectedError: Story = { args: { error: new Error("Failed to fetc
 /** A reason the admin explains in its own words (for the person, not the permission's name). */
 export const ExplainedReason: Story = {
   args: { error: problem("refused", 409, "lastRoleManager", "Refused", "The last holder of roles.manage keeps it.", "Give roles.manage to someone else first.") },
+};
+/** The content model waits to be changed: the way to its plan. */
+export const SchemaPending: Story = {
+  render: (args) => (
+    <StoryRouter>
+      <ProblemNotice {...args} />
+    </StoryRouter>
+  ),
+  args: { error: problem("unavailable", 503, "schemaPending", "Unavailable", "The content model's schema hasn't been applied to this database yet.", "Run 'schema.apply'.") },
+  parameters: { fakeHost: schemaHost() },
 };
 export const WithAction: Story = {
   args: {

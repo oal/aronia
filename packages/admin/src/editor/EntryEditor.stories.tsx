@@ -45,6 +45,9 @@ export const Tablet: Story = { args: { mode: "edit" }, globals: { viewport: { va
 /** On a phone: the page first, the modes on a row over the bar. */
 export const Phone: Story = { globals: { viewport: { value: "mobile2", isRotated: false } } };
 
+/** On a phone, for someone who asks for an approval: the longer word is all there. */
+export const PhoneAsking: Story = { args: { mode: "edit" }, parameters: { fakeHost: editorHost({ asks: true }) }, globals: { viewport: { value: "mobile2", isRotated: false } } };
+
 /** On a phone with the drawer open: over the page, down to the bar. */
 export const PhoneAllFields: Story = { args: { mode: "edit", field: "summary" }, globals: { viewport: { value: "mobile2", isRotated: false } } };
 

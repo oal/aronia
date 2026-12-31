@@ -1578,7 +1578,7 @@ function Editor({
         onDone={(action, result, into) => {
           announce(t("content.action.done", { title }));
           if (action === "duplicate") void navigate({ to: "/entries/$id", params: { id: result.entry.id }, search: { ...(target.locale ? { locale: target.locale } : {}), ...(into ? { changeset: into } : {}), mode: "edit" } });
-          else if (action === "delete") void navigate({ to: "/content" });
+          else if (action === "delete") void navigate({ to: type.assetKind === null ? "/content" : "/assets" });
           else void onReload();
         }}
       />

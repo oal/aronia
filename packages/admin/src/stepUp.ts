@@ -1,5 +1,5 @@
-// The step-up round trip, shared by every page the core asks for one (docs/spec/09-security.md#approvals): approving, a
-// destructive job, and People. What the person was doing is kept in this tab under a random nonce, as theirs
+// The step-up round trip, shared by every page the core asks for one (docs/spec/09-security.md#approvals): approving a
+// request or a schema plan, a destructive job, People, and passkeys. What the person was doing is kept in this tab under a random nonce, as theirs
 // (model/intents.ts), and the return URL carries the nonce alone, so a link this tab never made does nothing. Whether a
 // step-up is needed is the core's to say.
 import { useEffect, useRef } from "react";

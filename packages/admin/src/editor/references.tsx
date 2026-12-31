@@ -7,12 +7,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useContext, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { describeProblem } from "../api.js";
-import { AssetThumb, createAssetEntry, useThumbnail } from "../components/assets.js";
+import { AssetThumb, createAssetEntry, describeUpload, useThumbnail } from "../components/assets.js";
 import { uploadTarget } from "../model/create.js";
 import { SiteQuestion } from "../pages/assets/uploads.js";
-import { fileFormat, kindOf, sizeText, type FocalPoint } from "../model/assets.js";
+import { acceptOf, fileFormat, kindOf, sizeText, type FocalPoint } from "../model/assets.js";
 import { FocalPointPicker } from "./FocalPoint.js";
-import type { JsonValue } from "@aronia-cms/client";
+import { isAroniaError, type JsonValue } from "@aronia-cms/client";
 import { isSafeHref } from "@aronia-cms/richtext";
 import { useApp, useSite } from "../app.js";
 import { useNewLayer } from "../components/WorkingIn.js";
@@ -34,12 +34,32 @@ function stub(entry: Picked): JsonObject {
   return { id: entry.id, type: entry.type };
 }
 
+/** Why a chosen entry can't be shown: it was deleted, or the core doesn't say it is there (deleted for good, or not the person's to read). */
+type Gone = "deleted" | "unseen";
+
+/**
+ * Whether the chosen entry is gone, once a read of it said so (`error`). The core answers a deleted entry and one the
+ * person can't read alike, but gives the events of a deleted one they could read.
+ */
+function useGone(id: string | null, error: unknown): Gone | null {
+  const { api } = useApp();
+  const missing = id !== null && isAroniaError(error, "not_found") && error.reason === "entry";
+  const events = useQuery({
+    queryKey: ["entry-gone", id],
+    enabled: missing,
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async (): Promise<Gone> => ((await api.call("entries.events", { entry: id!, limit: 20 })).items.some((e) => e.type === "entry.deleted") ? "deleted" : "unseen"),
+  });
+  return !missing || events.isPending ? null : (events.data ?? "unseen");
+}
+
 /**
  * What the form knows of a referenced entry: the stub's own title, else what the picker said, else the entry's draft
  * title in the form's layer. Stubs show published titles only, so an entry that isn't published (an author made
  * yesterday, an image just uploaded) is read once for its title.
  */
-function useTitle(value: JsonValue | undefined): EntryTitle | null {
+function useTitle(value: JsonValue | undefined): (EntryTitle & { gone: Gone | null }) | null {
   const ctx = useForm();
   const { api } = useApp();
   const ref = isReference(value) ? value : null;
@@ -58,8 +78,9 @@ function useTitle(value: JsonValue | undefined): EntryTitle | null {
       return entry.sys.title;
     },
   });
+  const gone = useGone(ref?.id ?? null, draft.error);
   if (!ref) return null;
-  return { title: fromStub ?? remembered ?? draft.data ?? null, type };
+  return { title: fromStub ?? remembered ?? draft.data ?? null, type, gone };
 }
 
 function ReferenceChip({ value }: { value: JsonValue | undefined }) {
@@ -67,6 +88,14 @@ function ReferenceChip({ value }: { value: JsonValue | undefined }) {
   const ctx = useForm();
   const known = useTitle(value);
   if (!known || !isReference(value)) return null;
+  if (known.gone)
+    return (
+      <span className="ref-chip ref-gone" title={value.id} data-testid="ref-gone">
+        <Icon name="alert" />
+        <span className="ref-title">{t(known.gone === "deleted" ? "editor.ref.deleted" : "editor.ref.unseen")}</span>
+        {known.type ? <span className="chip">{typeLabel(ctx.model, known.type)}</span> : null}
+      </span>
+    );
   return (
     <span className="ref-chip" title={value.id}>
       <span className="ref-title">{known.title ?? t("entry.untitled")}</span>
@@ -442,6 +471,7 @@ export function AssetEditor(p: FieldEditorProps) {
   const id = isReference(p.value) ? p.value.id : null;
   const file = useAssetFile(id);
   const known = useTitle(p.value);
+  const gone = useGone(id, file.error);
   const assetTypes = (p.field.targets.length > 0 ? p.field.targets : [...ctx.model.types.values()].filter((ty) => ty.assetKind !== null).map((ty) => ty.key)).filter(
     (key) => ctx.model.types.get(key)?.assetKind !== null,
   );
@@ -493,7 +523,7 @@ export function AssetEditor(p: FieldEditorProps) {
     try {
       await work();
     } catch (error) {
-      setFailure(describeProblem(error, i18n).message);
+      setFailure(describeUpload(error, ctx.model, assetTypes, i18n).message);
     } finally {
       setBusy(null);
     }
@@ -514,7 +544,17 @@ export function AssetEditor(p: FieldEditorProps) {
       aria-describedby={p.describedBy}
       aria-busy={busy !== null}
     >
-      {id ? (
+      {gone ? (
+        <div className="asset-chosen asset-gone" data-testid="asset-gone">
+          <span className="asset-gone-mark" aria-hidden="true">
+            <Icon name={onlyImages ? "image" : "file"} />
+          </span>
+          <div className="asset-meta">
+            <span className="ref-title">{t(gone === "unseen" ? "editor.ref.unseen" : onlyImages ? "editor.asset.deletedPicture" : "editor.asset.deletedFile")}</span>
+            {p.readOnly ? null : <span className="muted">{t("editor.asset.chooseAnother")}</span>}
+          </div>
+        </div>
+      ) : id ? (
         <div className="asset-chosen">
           <Thumbnail blob={file.data?.blob ?? null} alt="" />
           <div className="asset-meta">
@@ -551,7 +591,7 @@ export function AssetEditor(p: FieldEditorProps) {
           <Button size="sm" onPress={() => setOpen(true)} isDisabled={busy !== null}>
             {t("editor.asset.library")}
           </Button>
-          <FileButton label={t("editor.asset.upload")} disabled={busy !== null} onFile={(f) => void upload(f)} {...(onlyImages ? { accept: "image/*" } : {})} />
+          <FileButton label={t("editor.asset.upload")} disabled={busy !== null} onFile={(f) => void upload(f)} {...acceptOf(ctx.model, assetTypes)} />
           {id ? (
             <Button
               size="sm"
