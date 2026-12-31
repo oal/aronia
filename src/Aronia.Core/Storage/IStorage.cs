@@ -1736,12 +1736,34 @@ public interface IQueryStore : IStackReads
 
     /// <summary>
     /// Brings the search documents of entries (every entry with null) in line with their published documents: each
-    /// published document's search vector is computed from its title (weight A) and searchable fields, the text its snippets
-    /// are excerpted from is kept with it (<see cref="Query.SearchSections"/>), and search documents without a published document any more are removed. The same for their draft documents in every layer
-    /// (<c>draft_search_documents</c>, entries.search; a tombstone has none). Idempotent.
+    /// published document's search vector is computed from its title (weight A), its searchable fields and the published
+    /// titles of the entries its searchable references lead to, the text its snippets are excerpted from is kept with it
+    /// (<see cref="Query.SearchSections"/>), and search documents without a published document any more are removed. The
+    /// same for their draft documents in every layer (<c>draft_search_documents</c>, entries.search; a tombstone has none).
+    /// Idempotent.
     /// </summary>
     ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, Query.SearchRules fields, DateTimeOffset now,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The published documents of these entries as referenced titles read them: entry, site, locale, type, visibility
+    /// and the title from the document's head. Empty for no ids.
+    /// </summary>
+    ValueTask<IReadOnlyList<Query.PublishedTitleRow>> GetPublishedTitlesAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The entries whose draft documents or latest unpublished versions reference any of <paramref name="targets"/>
+    /// (<c>reference_index</c> rows that are <c>draft</c>, or <c>latest</c> and not <c>published</c>), distinct and in
+    /// id order. The cache tags of a target's event name only its published referrers; this finds the rest.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid>> FindDraftReferrersAsync(IReadOnlyCollection<Guid> targets, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Among these entries, the ones whose published or draft search documents' <c>referenced_titles</c> hash is
+    /// missing or differs from what their documents' searchable references resolve to now (the titles of the targets'
+    /// published documents). A missing search document counts as missing.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid>> FindOutdatedReferencedTitlesAsync(IReadOnlyCollection<Guid> ids, Query.SearchRules fields, CancellationToken cancellationToken);
 
     /// <summary>
     /// The entries among these whose search document is missing, or has a snippet text made from another version of their published

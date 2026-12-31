@@ -495,6 +495,55 @@ public sealed class VectorSearchTests
     }
 
     [Fact]
+    public async Task A_renamed_reference_title_makes_no_embedding_call_and_hybrid_search_finds_the_entry()
+    {
+        EditedModel.Use(m => EditedModel.Field(m, "article", "author")["searchable"] = "B");
+        var provider = new ConceptEmbeddings(32);
+        await using var host = await EditedModel.StartAsync(configure: cms =>
+        {
+            cms.AddVectorSearch(o =>
+            {
+                o.Model = "concepts-v1";
+                o.Dimensions = 32;
+                o.ChunkCharacters = 1500;
+                o.ChunkOverlap = 20;
+                o.MaxRequestsPerMinute = 0;
+                o.Candidates = 200;
+            });
+            cms.Services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(provider);
+        }, server: await AroniaPostgres.GetVectorAsync());
+        var owner = await Entries.CreateAndPublishAsync(host, Entries.Author("Owner"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Welcome", owner));
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Oldword"));
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("one", "One", author, parent: root,
+            extra: new JsonObject { ["summary"] = "A garden story.", ["body"] = Paragraphs("Plants in the soil.") }));
+        await IndexUntilAsync(host, async () =>
+            await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1::uuid", article) > 0
+            && await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = $1::uuid", article) == 1);
+        var textsBefore = provider.Texts;
+        var sentBefore = provider.Sent.Count;
+        var hashBefore = await Database.ScalarTextAsync(host, "SELECT referenced_titles FROM aronia.search_documents WHERE entry_id = $1::uuid AND locale = 'en'", article);
+        Assert.False(string.IsNullOrEmpty(hashBefore));
+
+        // Renaming the author updates the search document, and the vector indexer has nothing new to embed:
+        // referenced titles are never in the paragraphs sent to the provider.
+        (await host.Authoring.PatchJson($"entries/{author}", new JsonObject { ["set"] = new JsonObject { ["name"] = "Newword" } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+        await IndexUntilAsync(host, async () =>
+            await Database.ScalarTextAsync(host, "SELECT referenced_titles FROM aronia.search_documents WHERE entry_id = $1::uuid AND locale = 'en'", article) != hashBefore);
+        // The author's own title is embedded (it is its document), but the referring article isn't embedded again.
+        var added = provider.Sent.Skip(sentBefore).ToList();
+        Assert.DoesNotContain(added, t => t.Contains("garden", StringComparison.OrdinalIgnoreCase) || t.Contains("Plants", StringComparison.Ordinal) || t == "One");
+        Assert.True(provider.Texts >= textsBefore);
+
+        Assert.Equal([article], Ids((await host.Query.GetJson("search?site=docs&type=article&q=Newword")).Expect(HttpStatusCode.OK).Json));
+        var hybrid = Ids((await host.Query.GetJson("search?site=docs&type=article&q=Newword&mode=hybrid")).Expect(HttpStatusCode.OK).Json);
+        Assert.Contains(article, hybrid);
+        Assert.True(await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1::uuid", article) >= 1);
+        EditedModel.Use(_ => { });
+    }
+
+    [Fact]
     public async Task Semantic_search_finds_by_meaning_and_hybrid_fuses_it_with_full_text_through_REST_and_GraphQL()
     {
         var (host, _) = await StartAsync();

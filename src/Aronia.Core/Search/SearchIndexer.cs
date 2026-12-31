@@ -60,14 +60,18 @@ public sealed class SearchIndexer
             var ids = new HashSet<Guid>();
             var moved = new HashSet<Guid>();
             var layers = new HashSet<Guid>();
+            var referrers = new HashSet<Guid>();
+            var targets = new HashSet<Guid>();
+            var withReferences = fields.HasAnyReferences;
             foreach (var logged in batch.Events)
             {
+                var type = logged.Event.Type;
                 if (logged.Event.EntryId is { } id)
                 {
                     ids.Add(id);
                 }
                 // A changeset that published or was abandoned takes its draft documents with it.
-                if (logged.Event.ChangesetId is { } layer && logged.Event.Type is "changeset.published" or "changeset.abandoned")
+                if (logged.Event.ChangesetId is { } layer && type is "changeset.published" or "changeset.abandoned")
                 {
                     layers.Add(layer);
                 }
@@ -85,6 +89,22 @@ public sealed class SearchIndexer
                         moved.Add(descendant);
                     }
                 }
+                // A title, URL or visibility change carries the tags of the entries that show or refer to this one.
+                // Their drafts aren't in the tags (published references only), so those are looked up by target below.
+                if (withReferences && type is "entry.published" or "entry.unpublished" or "entry.deleted" or "entry.visibilityChanged")
+                {
+                    if (logged.Event.EntryId is { } target)
+                    {
+                        targets.Add(target);
+                    }
+                    foreach (var tag in logged.Event.CacheTags)
+                    {
+                        if (tag.StartsWith("e:", StringComparison.Ordinal) && Guid.TryParse(tag.AsSpan(2), out var referrer))
+                        {
+                            referrers.Add(referrer);
+                        }
+                    }
+                }
             }
             // Only the URLs of the pages below a moved one changed, and the move carried their texts along: there can be
             // thousands, so only those it had to leave (this indexer was writing them) are indexed again.
@@ -96,6 +116,22 @@ public sealed class SearchIndexer
             if (ids.Count > 0)
             {
                 await _storage.Query.IndexSearchDocumentsAsync(ids, fields, _clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+            }
+            if (withReferences && (referrers.Count > 0 || targets.Count > 0))
+            {
+                if (targets.Count > 0)
+                {
+                    referrers.UnionWith(await _storage.Query.FindDraftReferrersAsync(targets, cancellationToken).ConfigureAwait(false));
+                }
+                referrers.ExceptWith(ids);
+                if (referrers.Count > 0)
+                {
+                    var outdated = await _storage.Query.FindOutdatedReferencedTitlesAsync(referrers, fields, cancellationToken).ConfigureAwait(false);
+                    if (outdated.Count > 0)
+                    {
+                        await _storage.Query.IndexSearchDocumentsAsync(outdated, fields, _clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+                    }
+                }
             }
             await _storage.Query.PruneDraftSearchDocumentsAsync(layers, cancellationToken).ConfigureAwait(false);
         }

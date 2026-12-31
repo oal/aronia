@@ -71,7 +71,7 @@ public static class SearchSections
             {
                 if (rule.Field is { } field)
                 {
-                    made.Append(' ').Append(field.Key).Append(field.RichText ? "*" : "");
+                    made.Append(' ').Append(field.Key).Append(field.RichText ? "*" : field.Reference ? "!" : "");
                 }
                 if (rule.Child is { } child && rules.Targets(child).Any(t => t.HasSearchable))
                 {

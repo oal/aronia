@@ -2487,7 +2487,17 @@ internal static class ModelParser
                     placeholder = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Placeholder").Value.Value as string;
                     break;
                 case "Aronia.SearchableAttribute":
-                    if (kind is not ("text" or "slug" or "richText"))
+                    if (kind == "asset")
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NotIndexable, location, property.Name, "Searchable",
+                            "a field of an asset type can't hold text to index: an asset's title is often its file name"));
+                    }
+                    else if (kind == "ref" && typeArgument is INamedTypeSymbol targetType && Implements(targetType, "Aronia.IAsset"))
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NotIndexable, location, property.Name, "Searchable",
+                            "a reference to an asset type can't hold text to index: an asset's title is often its file name"));
+                    }
+                    else if (kind is not ("text" or "slug" or "richText" or "ref" or "refs"))
                     {
                         diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NotIndexable, location, property.Name, "Searchable", $"a {kind} field can't hold text to index"));
                     }

@@ -709,6 +709,23 @@ public sealed class NotifySlack : IEventHandler
   0.1.0-preview.6, [06](06-api.md#query-api)). For that a search document also keeps its words as written
   (`search_documents.words`: the same expression in the `simple` configuration, with a GIN index of its own; a pass
   rebuilds every search document when one has no words). `pg_trgm` fuzzy title matching and Authoring API search are not built yet.
+- **Referenced titles** (`[Searchable]` on `Ref<T>`/`Refs<T>`, [04](04-schema.md#editor-and-query-metadata)): the
+  title indexed is the target's published title, the first locale of the referrer's reading chain that has one (drafts
+  and preview stacks use it too, so autosaving an author doesn't reindex its articles). Only one level: what the target
+  refers to isn't followed. A target is indexed only when the referrer's effective visibility implies the target's
+  (`VisibilityRule.Implies`), else nobody finds the referrer by it, members included; a shared referrer indexes only
+  shared targets, self-references and assets reached through a broad reference are skipped, and a shared component
+  stays out. Each target counts once per document at its highest weight, bounded to 1,000 targets and 10,000 characters
+  in document order (`SearchTexts.ReferencedTitlesLimit`). Titles are in `tsv` and `words`, never in `title`, `Parts`,
+  `snippet_text` or vector paragraphs (`SearchRules.WithoutReferences`): a hit found only by a title shows the start of
+  the entry's own text, with no marks, and a rename makes no embedding call. The indexer takes referrers from the `e:`
+  cache tags of `entry.published`, `entry.unpublished`, `entry.deleted` and `entry.visibilityChanged` (a visibility
+  cascade emits one per changed descendant) and also finds draft referrers in `reference_index` (`draft`, or `latest` and
+  not `published`), because the tags name published referrers only. Each search document keeps a hash of its resolved
+  titles in `referenced_titles` (empty when none, null until built); `FindOutdatedReferencedTitlesAsync` skips an
+  unchanged referrer, so a move or a non-title publish rewrites none of them. The indexer trails publishing: until its
+  next pass, a just-restricted target can still be what finds an entry. `SearchSections.Stamp` marks reference rules;
+  `schema.applied` rebuilds all, which is how adding or removing the attribute takes effect without republishing.
 - **The text snippets are excerpted from** is kept with a published document's search document, on both storages: taking it out of a long
   rich text for every hit was most of what a search with snippets cost.
   - `snippet_text` is the entry's searchable text as a snippet has it ([06](06-api.md#query-api)), its first 20 000 characters, and
@@ -747,7 +764,8 @@ public sealed class NotifySlack : IEventHandler
     `vector_chunks` again (under an advisory lock), and the indexer builds it from the published documents.
   - **Chunks.** A published document's text is its title and its `[Searchable]` fields without personal data (rich text block by block, stopping
     at embedded components; the same nested components and plain objects, skipping shared components and inherited
-    restrictions, and the same 100 000-character limit on nested text per entry, cut in document order), as paragraphs
+    restrictions, and the same 100 000-character limit on nested text per entry, cut in document order; referenced
+    titles are not in it), as paragraphs
     packed into chunks of about `ChunkCharacters` (1500), a longer paragraph cut at words with `ChunkOverlap` (200)
     repeated, at most `MaxChunksPerDocument` (64); one row per (entry, locale, site) chunk. `DocumentText.Version` is
     part of what a chunk is made by (`vector_meta.text_version` and each chunk's text hash), so a change to the rule

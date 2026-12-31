@@ -574,6 +574,26 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
         }
     }
 
+    public ValueTask<IReadOnlyList<PublishedTitleRow>> GetPublishedTitlesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<PublishedTitleRow>>([]) : ReadUnlimitedAsync<IReadOnlyList<PublishedTitleRow>>(db => db.List(
+            """
+            SELECT entry_id, site_id, locale, type, visibility, head -> 'sys' ->> 'title'
+            FROM published_documents WHERE entry_id IN (SELECT value FROM json_each($1))
+            """,
+            r => new PublishedTitleRow(r.GetGuid(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetText(5)), Sql.UuidArray(ids)), ct);
+
+    public ValueTask<IReadOnlyList<Guid>> FindDraftReferrersAsync(IReadOnlyCollection<Guid> targets, CancellationToken ct) =>
+        targets.Count == 0 ? ValueTask.FromResult<IReadOnlyList<Guid>>([]) : ReadUnlimitedAsync<IReadOnlyList<Guid>>(db => db.List(
+            """
+            SELECT DISTINCT from_entry_id FROM reference_index
+            WHERE to_entry_id IN (SELECT value FROM json_each($1)) AND from_entry_id <> to_entry_id AND (draft OR (latest AND NOT published))
+            ORDER BY from_entry_id
+            """, r => r.GetGuid(0), Sql.UuidArray(targets)), ct);
+
+    public ValueTask<IReadOnlyList<Guid>> FindOutdatedReferencedTitlesAsync(IReadOnlyCollection<Guid> ids, SearchRules fields, CancellationToken ct) =>
+        ids.Count == 0 || !fields.HasAnyReferences ? ValueTask.FromResult<IReadOnlyList<Guid>>([])
+            : ReadUnlimitedAsync<IReadOnlyList<Guid>>(db => SearchSql.OutdatedReferencedTitles(db, ids, fields), ct);
+
     public ValueTask<IReadOnlyList<Guid>> FindOutdatedSnippetTextsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
         ReadUnlimitedAsync<IReadOnlyList<Guid>>(db => db.List(
             """
