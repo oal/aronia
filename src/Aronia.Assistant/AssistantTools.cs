@@ -324,9 +324,11 @@ public sealed class AssistantPrompt
         {
             flags.Add("personal data");
         }
-        if (field["targets"] is JsonArray targets)
+        if ((string?)field["kind"] is "ref" or "refs" or "asset")
         {
-            flags.Add("to " + string.Join("|", targets.Select(x => (string?)x)));
+            flags.Add(field["targets"] is JsonArray { Count: > 0 } targets
+                ? "to " + string.Join("|", targets.Select(x => (string?)x))
+                : "no target type");
         }
         if (field["components"] is JsonArray components)
         {

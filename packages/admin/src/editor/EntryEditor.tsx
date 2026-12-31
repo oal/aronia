@@ -26,7 +26,7 @@ import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { isObject, topField, type JsonObject } from "../model/diff.js";
 import type { DrawerTab } from "../model/drawer.js";
 import { builtInLabel } from "../components/fieldLabels.js";
-import { fieldLabel, readForm, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
+import { fieldLabel, fieldShown, readForm, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { EMPTY_OTHER_VALUES, hasMatchedList, missingLocalesOf } from "../model/matched.js";
 import { describeProblem, errorText, releaseLeaseOnExit, type PreviewPlace } from "../api.js";
 import { getAt, isWithin, pathOf, same } from "../model/patch.js";
@@ -1052,7 +1052,7 @@ function Editor({
     revealPath(path, caret);
   };
   /** Whether a path has rows of its own here (not a hidden field's, or a shared component's). */
-  const nameable = (path: string) => placeField(model, type, (at) => session.valueAt(at), path, fieldWords(model, t)) !== null;
+  const nameable = (path: string) => placeField(model, type, ctx, path, fieldWords(model, t)) !== null;
   /** Opens a field over the page beside its region, in place of the one open. */
   const openOver = (focus: FocusRequest) => setOpenField((before) => ({ path: focus.path, region: { path: focus.path, locale: focus.locale, rect: focus.rect ?? null }, switched: before !== null, press: { caret: focus.caret } }));
   /** The person goes on elsewhere (the drawer, a dialog): the open field closes first, unless it asks. */
@@ -1384,7 +1384,7 @@ function Editor({
   const lacks = sys.addressNeeds ?? [];
   needed.current = address !== null || !type.hasRoute ? NO_FIELDS : lacks.every((key) => needed.current.includes(key)) ? needed.current : [...needed.current, ...lacks.filter((key) => !needed.current.includes(key))];
   const neededNow = needed.current;
-  const needFields = useMemo(() => neededNow.flatMap((key) => type.fields.find((f) => f.key === key && !f.hidden) ?? []), [neededNow, type]);
+  const needFields = useMemo(() => neededNow.flatMap((key) => type.fields.find((f) => f.key === key && fieldShown(f, f.key, ctx)) ?? []), [neededNow, type, ctx]);
   const needs = useMemo(() => needFields.map((def) => fieldLabel(model, { type: type.key }, def, builtInLabel(t))), [needFields, model, type, t]);
   const [needsPlace, setNeedsPlace] = useState<HTMLElement | null>(null);
   // What the frame around the form shows: what has the stage, the modes and the page of this entry.
@@ -1606,7 +1606,7 @@ function Editor({
           channel={channel}
           changeset={target.changeset}
           model={model}
-          own={isHere(offer) ? canWrite && modes.includes("edit") && writable(model, type, (at) => session.valueAt(at), offer.path, ctx.readOnlyFields, t) : null}
+          own={isHere(offer) ? canWrite && modes.includes("edit") && writable(model, type, ctx, offer.path, ctx.readOnlyFields, t) : null}
           onEdit={() => editOffered(offer)}
           onClose={dropOffer}
         />

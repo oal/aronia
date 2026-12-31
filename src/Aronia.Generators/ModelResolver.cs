@@ -622,9 +622,11 @@ internal static class ModelResolver
                     .Select(c => c.Key)
                     .OrderBy(k => k, StringComparer.Ordinal)
                     .ToList();
-                if (keys.Count == 0)
+                // An optional reference to an interface in a package's type may have no target in this site's model: the
+                // field stays in the manifest with no targets, and every write to it is refused for having no allowed type.
+                if (keys.Count == 0 && (field.PackageAssembly is null || field.Required || !field.TargetIsInterface))
                 {
-                    diagnostics.Add(Error(packageAssembly, owner, field.Location?.ToLocation(), Diagnostics.InvalidReferenceTarget, field.PropertyName,
+                    diagnostics.Add(Error(field.PackageAssembly ?? packageAssembly, owner, field.Location?.ToLocation(), Diagnostics.InvalidReferenceTarget, field.PropertyName,
                         $"no {(field.Kind == "asset" ? "asset" : "content")} type in the model is or implements '{Short(symbol)}'"));
                 }
                 // Declared with an interface (not a type, and not IEntry, which is any entry): the manifest names it.

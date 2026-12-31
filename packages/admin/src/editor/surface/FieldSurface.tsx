@@ -155,7 +155,7 @@ export function FieldSurface({ open, type, target, channel, why, notice = null, 
   const { path } = open;
   const { entry } = target;
   const root = useRef<HTMLDivElement>(null);
-  const placed = placeField(form.model, type, form.valueAt, path, fieldWords(form.model, t));
+  const placed = placeField(form.model, type, form, path, fieldWords(form.model, t));
 
   // What Undo changes takes back is the session's to say, from here until the field closes (widened, it goes on). The slug
   // a title writes as it is typed is part of the change.

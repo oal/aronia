@@ -102,9 +102,9 @@ public sealed class GraphQLSchema
     internal bool Applies(ContentTypeSchema type, string condition) =>
         condition == TypeName(type.Key) || condition == "Entry" || (_names.Implements.TryGetValue(type.Key, out var interfaces) && interfaces.Contains(condition));
 
-    /// <summary>Every type a reference with these targets may point to (any entry type when it names none).</summary>
+    /// <summary>Every type a reference with these targets may point to (none when it names none).</summary>
     internal IReadOnlyList<ContentTypeSchema> Targets(IReadOnlyList<string> targets) =>
-        targets.Count == 0 ? EntryTypes : [.. targets.Select(Content.FindType).OfType<ContentTypeSchema>()];
+        [.. targets.Select(Content.FindType).OfType<ContentTypeSchema>()];
 
     /// <summary>A named type's definition in the schema, or null.</summary>
     internal ITypeSystemDefinitionNode? Find(string name) => _definitions.GetValueOrDefault(name);

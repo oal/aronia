@@ -4,13 +4,12 @@
 // the person may change is what the core said.
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { JsonValue } from "@aronia-cms/client";
 import { mayRun, useAccess, useApp } from "../../app.js";
 import { stageBottom } from "../../components/frame.js";
 import { Icon } from "../../components/icons.js";
 import { useI18n, type I18n } from "../../i18n/i18n.js";
 import { isObject } from "../../model/diff.js";
-import { shapeOf, type FormModel, type TypeDef } from "../../model/form.js";
+import { shapeOf, type FieldView, type FormModel, type TypeDef } from "../../model/form.js";
 import { getAt } from "../../model/patch.js";
 import { readOnlyFieldsOf, rightsFor, writes } from "../../model/rights.js";
 import { whyReadOnly } from "../Form.js";
@@ -19,8 +18,8 @@ import { inWindow } from "../surface/FieldPopover.js";
 import type { EditOffer, PreviewChannel } from "./link.js";
 
 /** Whether the form has the path's field and would let the person change it. */
-export function writable(model: FormModel, type: TypeDef, valueAt: (path: string) => JsonValue | undefined, path: string, readOnlyFields: ReadonlySet<string>, t: I18n["t"]): boolean {
-  const place = placeField(model, type, valueAt, path, fieldWords(model, t));
+export function writable(model: FormModel, type: TypeDef, view: FieldView, path: string, readOnlyFields: ReadonlySet<string>, t: I18n["t"]): boolean {
+  const place = placeField(model, type, view, path, fieldWords(model, t));
   return place !== null && [...place.inside, ...(place.item ? [] : place.rows)].every((row) => whyReadOnly(row.field, row.depth === 0, readOnlyFields, t) === null);
 }
 
@@ -58,7 +57,7 @@ export function EditHere({
   const type = other ? model.types.get(other.type) : undefined;
   const theirs =
     own === null && other !== undefined && type !== undefined && mayRun(access, "entries.update") && writes(rightsFor(access, other.sys.site, type.key, other.sys.rights))
-      ? writable(model, type, (path) => getAt(isObject(other.fields) ? other.fields : {}, path, shapeOf(model, type.key)), offer.path, readOnlyFieldsOf(access, type, other.sys.site, other.sys.rights), t)
+      ? writable(model, type, { valueAt: (path) => getAt(isObject(other.fields) ? other.fields : {}, path, shapeOf(model, type.key)) }, offer.path, readOnlyFieldsOf(access, type, other.sys.site, other.sys.rights), t)
       : false;
   const shown = own ?? theirs;
   // Over the word, or under it where there is no room, inside the stage.

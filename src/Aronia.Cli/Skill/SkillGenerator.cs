@@ -263,9 +263,9 @@ internal static class SkillGenerator
                 {
                     notes.Add("localized");
                 }
-                if (field.Targets is { Count: > 0 } targets)
+                if (field.Kind is "ref" or "refs" or "asset")
                 {
-                    notes.Add("to " + string.Join("|", targets));
+                    notes.Add(field.Targets is { Count: > 0 } targets ? "to " + string.Join("|", targets) : "no target type");
                 }
                 if (field.Components is { Count: > 0 } components)
                 {

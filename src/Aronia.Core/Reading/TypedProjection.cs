@@ -747,6 +747,11 @@ internal sealed partial class ReadModel
         switch (codeField.Kind)
         {
             case FieldKind.Ref or FieldKind.Refs:
+                // A reference with no target type in the model (an optional package reference) expands to nothing.
+                if (codeField.Targets.Count == 0)
+                {
+                    return new FieldSelection(null, null, []);
+                }
                 if (selected.ExpandWhole)
                 {
                     var targets = TargetSelection(codeField, inner, whole: true, reader);

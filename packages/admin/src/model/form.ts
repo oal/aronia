@@ -5,7 +5,7 @@
 import type { JsonValue } from "@aronia-cms/client";
 import { createI18n, isUiLanguage } from "../i18n/i18n.js";
 import { humanizeKey, isObject, type JsonObject } from "./diff.js";
-import type { Shape } from "./patch.js";
+import { childPath, type Shape } from "./patch.js";
 
 export interface Constraints {
   minLength?: number;
@@ -50,6 +50,8 @@ export interface FieldDef {
   computed: boolean;
   multiLine: boolean;
   targets: readonly string[];
+  /** A reference the manifest declares with an explicit empty target list (an optional content package reference). */
+  targetless: boolean;
   components: readonly string[];
   object: string | null;
   enum: string | null;
@@ -163,6 +165,8 @@ export function readField(f: JsonObject, index: number, computed = false): Field
   const kind = str(f["kind"]);
   if (key === null || kind === null) return null;
   const item = isObject(f["item"]) ? { kind: str(f["item"]["kind"]) ?? "text", format: str(f["item"]["format"]), enum: str(f["item"]["enum"]) } : null;
+  const declaredTargets = Array.isArray(f["targets"]) ? strings(f["targets"]) : null;
+  const targets = declaredTargets ?? [];
   return {
     key,
     kind,
@@ -187,7 +191,8 @@ export function readField(f: JsonObject, index: number, computed = false): Field
     retired: f["retired"] === true,
     computed,
     multiLine: f["multiLine"] === true,
-    targets: strings(f["targets"]),
+    targets,
+    targetless: (kind === "ref" || kind === "refs" || kind === "asset") && declaredTargets !== null && declaredTargets.length === 0,
     components: strings(f["components"]),
     object: str(f["object"]),
     enum: str(f["enum"]),
@@ -372,14 +377,54 @@ export interface Section {
 }
 
 /**
- * The form's sections: fields in order (hidden ones left out), grouped by `[Display(Group)]`, the groups (and the
- * fields in no group) ordered by where each one's first field is.
+ * Where layout reads a field's value to decide whether it is shown: the form's value at a path, as last saved (a
+ * removal that is not saved yet still shows its row), and whether the form's own Undo would put it back.
  */
-export function sections(fields: readonly FieldDef[]): Section[] {
+export interface FieldView {
+  /** The value at a path, as the form shows it. */
+  valueAt: (path: string) => JsonValue | undefined;
+  /** The value at a path as last saved; optional for callers with no draft to compare with. */
+  savedAt?: (path: string) => JsonValue | undefined;
+  /** Whether the form's own Undo would put a value back at a path. */
+  canUndoAt?: (path: string) => boolean;
+}
+
+/** Whether a field is a reference with no target type in this site's model (an optional field of a content package). */
+export function isTargetlessReference(field: FieldDef): boolean {
+  return field.targetless;
+}
+
+/** Whether a reference field holds a value: a reference, or at least one in a list. */
+function hasReferenceValue(field: FieldDef, value: JsonValue | undefined): boolean {
+  if (value === null || value === undefined) return false;
+  if (field.kind === "refs") return Array.isArray(value) && value.some((item) => item !== null && item !== undefined);
+  return !Array.isArray(value) || value.length > 0;
+}
+
+/**
+ * Whether a field is shown in the form: a hidden field never is, and a reference with no target is shown only while it
+ * has a value in what the form shows, still has one saved (a removal waits for its save), or the form's own Undo would
+ * bring it back.
+ */
+export function fieldShown(field: FieldDef, path: string, view?: FieldView): boolean {
+  if (field.hidden) return false;
+  if (!isTargetlessReference(field)) return true;
+  return (
+    hasReferenceValue(field, view?.valueAt(path)) ||
+    hasReferenceValue(field, view?.savedAt?.(path)) ||
+    (view?.canUndoAt?.(path) ?? false)
+  );
+}
+
+/**
+ * The form's sections: fields in order (hidden ones left out), grouped by `[Display(Group)]`, the groups (and the
+ * fields in no group) ordered by where each one's first field is. `at` is the path the fields sit at.
+ */
+export function sections(fields: readonly FieldDef[], view?: FieldView, at = ""): Section[] {
   const out: Section[] = [];
   const byGroup = new Map<string | null, Section>();
   for (const field of ordered(fields)) {
-    if (field.hidden) continue;
+    if (!fieldShown(field, childPath(at, field.key), view)) continue;
     let section = byGroup.get(field.group);
     if (!section) {
       section = { group: field.group, fields: [] };
