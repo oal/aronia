@@ -3244,7 +3244,7 @@ export const fr: Catalog = {
   "forms.live": "En ligne",
   "forms.notLive": "Non publié",
   "forms.deleted": "Supprimé",
-  "forms.deletedNote": "Ce formulaire a été supprimé. Les envois restent lisibles jusqu'à l'expiration de leur durée de conservation.",
+  "forms.deletedNote": "Ce formulaire a été supprimé. Les envois restent lisibles jusqu'à l'expiration de leur durée de conservation. Les destinataires sont supprimés après le dernier ; un formulaire restauré ensuite doit recevoir ses destinataires à nouveau.",
   "forms.editFor": "Modifier le formulaire : {title}",
   "forms.edit": "Modifier le formulaire",
   "forms.unhandledLabel": { one: "non traité", many: "non traités", other: "non traités" },

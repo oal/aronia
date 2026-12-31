@@ -1363,7 +1363,7 @@ describe("what a path opens, undoing and placing (M23)", () => {
   const model: FormModel = readForm(manifest, "en");
   const type = model.types.get("article")!;
   const words = { label: (_: unknown, f: { key: string }) => f.key, item: (n: number) => `Item ${n}` };
-  const place = (path: string) => placeField(model, type, (at) => getAt(start(), at), path, words);
+  const place = (path: string) => placeField(model, type, { valueAt: (at) => getAt(start(), at) }, path, words);
 
   it("finds a field, an item's fields and what they sit in, and nothing for what this form doesn't show", () => {
     expect(place("heading")).toMatchObject({ label: "heading", item: false, around: null });

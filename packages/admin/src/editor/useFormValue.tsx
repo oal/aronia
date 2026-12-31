@@ -164,6 +164,8 @@ export function useFormValue({
   }, [claims]);
 
   const valueAt = useCallback((path: string): JsonValue | undefined => getAt(session.values, path, session.buffer.shape), [session]);
+  const savedAt = useCallback((path: string): JsonValue | undefined => getAt(session.buffer.server, path, session.buffer.shape), [session]);
+  const canUndoAt = useCallback((path: string): boolean => session.canUndoAt(path), [session]);
 
   // Problems on fields: the last write's warnings, and what the last check found in this locale.
   const fieldProblems = useMemo(() => {
@@ -285,6 +287,8 @@ export function useFormValue({
     takeOverField,
     readOnlyFields,
     valueAt,
+    savedAt,
+    canUndoAt,
     set,
     op: (op) => session.op(op),
     reorder,
@@ -332,6 +336,8 @@ export function useFormValue({
     orderHeld,
     readOnlyFields,
     valueAt,
+    savedAt,
+    canUndoAt,
     set,
     slugAuto,
     services,

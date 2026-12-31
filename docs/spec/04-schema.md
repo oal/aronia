@@ -260,70 +260,71 @@ package marks its assembly with its prefix, and the site names the package in it
 public sealed partial class SiteModel : IContentModel;
 ```
 
-- **Which types are checked.** One rule decides the package types that its own build and a site check: a content type
+- **Which types are checked.** One rule decides the package types its own build and a site check: a content type
   of any kind, a type that implements `IEntry` or `IComponent`, every base of those, and every plain object and enum
-  reachable from a stored field or computed property of those. Generic definitions, types nested in generic types and types nested in
+  reachable from a stored field or computed property of those. Generic definitions and types nested in generic types or
   interfaces count too. Whatever can't be supported is refused with a diagnostic, never skipped. Every other public type
   in the package is out of scope: an options class, an event record, a DTO with a dictionary or a `JsonObject`, an
   attribute, a subclass of `List<string>` and an exception all build without a diagnostic. A package named `Aronia.*` is
-  a package like any other: what is Aronia's own is decided by the assemblies that declare the content contracts
-  (`IEntry` and the others), found by symbol, and never by the assembly name.
+  a package like any other: what is Aronia's own is decided by the assemblies that declare the content contracts, found
+  by symbol, never by the assembly name.
 - **The package's side.** `[assembly: ContentPackage("prefix")]` declares that the assembly is a package of content types
   and the prefix its type keys start with: the prefix itself, or the prefix followed by an uppercase letter (`form` or
   `formEmailInput`). It writes no manifest and doesn't get `ARN0018`. Its own build refuses what a compiled assembly
   can't express: page types, starting content, computed values with a `[Visibility]`; types, properties, setters and
-  constructors that aren't public, including a public type inside a non-public containing type; a type key without the
+  constructors that aren't public, including a public type in a non-public containing type; a type key without the
   prefix; a generic content type or one nested in a generic type; and a class that implements `IContentModel`. A stored
-  field is a public auto-property declared in the package. It can't be inherited from another assembly (except Aronia's
-  own), redeclared with `override` or `new`, abstract, implemented with an accessor body or as a partial property;
-  computed members, get-only helpers and explicit interface properties are not stored fields. A new C# instance must
-  have the value the site records for each field. The build accepts only these initializers, or none where the site can
-  record a default: a constant of the field's own type as the compiler folds it; `null` or `default`; `default(X)` where
-  X is exactly the field's own type; `RichText.Empty` and `string.Empty`, which are exact; `= []`, or a collection
-  expression of constants that `[Default]` names with the same values; or `new()` or `new X()` where X is exactly the
-  field's plain-object type, with no arguments and no object or collection initializer, and X passes the same rules
-  itself. Everything else is refused, including `new List<string>()`, a subclass, a static field or a method call; a
-  refused list says to write `= []`. A nullable field's initializer is the literal `null` or `default`, or `default(X)`
-  where X is exactly the field's own type: `default(int)` on an `int?` field holds 0, not null, and is refused. A `Slug`
-  without an initializer is `""` on both sides. `[Default(…)]` must agree with the initializer or with the value a new
-  instance has without one, and on a site's own type it must agree with a constant initializer (constant collections
-  included) or with the C# default when there is no initializer. A field whose getter returns its own backing
-  field also compares an inherited `[Default]`; one whose getter returns only `base.X` takes the base declaration's default
-  by the same rules, ignores its initializer, and compares its own `[Default]` with that default when the base's was read;
-  any other getter takes only its own `[Default]` unchecked, is `ARN0045` without one, and keeps the base's default for a
-  kind that can't have `[Default]`, except a list of plain objects, `Refs` or `Components`: any `[Default]` on it is `ARN0045`
-  asking to remove the attribute and write `= []`, and any getter other than its own backing field or `base.X` is `ARN0045`
-  asking for an auto-property with `= []`, or return `base.X` only when the nearest base field is concrete, has the same type
-  and its default is readable. A positional scalar `[Default]` reports `ARN0045` only when it differs from the C# default,
-  asking for an ordinary property with an initializer. A field without source keeps its effective `[Default]`, else
-  the C# default or an empty list. An enum
-  with no member of value 0 must be required, nullable or marked `[Default]`. For each type that holds fields and each
-  of its bases from the package, the build requires only the parameterless constructor the compiler makes, judged by
-  `IsImplicitlyDeclared` (a record's compiler-made copy constructor aside). Every declared instance constructor and
-  primary constructor is refused, whatever its accessibility, with a message that suggests an initializer or a static
-  factory method. A public base record is checked by the same rules whether or not a type in the package derives from
-  it. Whatever the package's build accepts, the value the site records is the value a new C# instance has. The generator
-  reads `[Default]` for a site's own types too. A site's own list field with a constant collection initializer such as
-  `= ["b", "c"]` records that collection as its default, without `[Default]`. A package that declares a visibility
-  group (`[assembly: VisibilityGroup]`), a site (`[Site]`) or a type's `[AllowedIn<T>]` is refused (`ARN0044`): groups
-  and sites belong to the site's model assembly, and the site's model limits a package's type with
-  `[AllowedIn(typeof(T), typeof(Site)…)]`. A site reading such a package is refused the same way.
+  field is a public auto-property the package declares. It can't be inherited from another assembly (except Aronia's
+  own), redeclared with `override` or `new`, abstract, have an accessor body or be a partial property; computed members,
+  get-only helpers and explicit interface properties aren't stored fields. Whatever the package's build accepts, the
+  value the site records is the value a new C# instance has. The build accepts only these initializers (none where the
+  site can record a default): a constant of the field's own type as the compiler folds it; `null` or `default`;
+  `default(X)` where X is exactly the field's own type; `RichText.Empty` and `string.Empty`, which are exact; `= []`,
+  or a collection expression of constants that `[Default]` names with the same values; or `new()` or `new X()` where X
+  is exactly the field's plain-object type, with no arguments and no object or collection initializer, and X passes the
+  same rules itself. Everything else is refused, including `new List<string>()`, a subclass, a static field or a method
+  call; a refused list says to write `= []`. A nullable field's initializer is the literal `null` or `default`, or
+  `default(X)` where X is exactly the field's own type: `default(int)` on an `int?` field holds 0, not null, and is
+  refused. A `Slug` without an initializer is `""` on both sides. `[Default(…)]` must agree with the initializer or
+  with the value a new instance has without one, and on a site's own type it must agree with a constant initializer
+  (constant collections included) or with the C# default when there is no initializer. A field whose getter returns its
+  own backing field also compares an inherited `[Default]`; one whose getter returns only `base.X` takes the base
+  declaration's default by the same rules, ignores its initializer, and compares its own `[Default]` with that default
+  when the base's was read; any other getter takes only its own `[Default]` unchecked, is `ARN0045` without one, and
+  keeps the base's default for a kind that can't have `[Default]`, except a list of plain objects, `Refs` or
+  `Components`: any `[Default]` on it is `ARN0045` asking to remove the attribute and write `= []`, and any getter other
+  than its own backing field or `base.X` is `ARN0045` asking for an auto-property with `= []`, or return `base.X` only
+  when the nearest base field is concrete, has the same type and its default is readable. A positional scalar
+  `[Default]` that differs from the C# default is `ARN0045`, asking for an ordinary property with an initializer. A
+  field without source keeps its effective `[Default]`, else the C# default or an empty list. An enum with no member of
+  value 0 must be required, nullable or marked `[Default]`. For each type with fields and each of its package bases,
+  the build requires only the compiler-made parameterless constructor, judged by `IsImplicitlyDeclared` (a record's
+  copy constructor aside). Every declared instance and primary constructor is refused, whatever its accessibility,
+  suggesting an initializer or static factory method. A public base record is checked the same whether or not a package
+  type derives from it. The generator reads `[Default]` for a site's own types too. A site's own list field with a
+  constant collection initializer such as `= ["b", "c"]` records that collection as its default, without `[Default]`. A
+  package that declares a visibility group (`[assembly: VisibilityGroup]`), a site (`[Site]`) or a type's
+  `[AllowedIn<T>]` is refused (`ARN0044`): groups and sites belong to the site's model assembly, and the site's model
+  limits a package's type with `[AllowedIn(typeof(T), typeof(Site)…)]`. A site reading such a package is refused the same way.
 - **The site's side.** `[ContentModel(Include = typeof(T))]` on the class that implements `IContentModel` names any
   public type of the package's assembly; a site with several packages repeats the attribute. The generator reads the
   named assemblies' content types, and the plain object types and enums they use, from metadata together with the
   site's own, and reads no other assembly, taking the metadata path for a package even when its reference is a
-  compilation reference that still carries syntax. A package's `Components<IFormInput>` holds component types from the
-  package and the site in the same list. `[ContentModel]` without `Include`, an `Include` that isn't a named type, an
-  `Include` whose assembly has no `[assembly: ContentPackage]`, and a non-public included type are `ARN0043`; an error
-  in a package's type is reported in the site's build as `ARN0044` with the type's and the assembly's name. A warning
-  from a package keeps its warning severity and names the package where the diagnostic needs it, such as `ARN0023`; a
-  package's own build reports its warnings too. A site that uses a package's type outside the checked scope as a base
-  or a field's type is `ARN0044`, naming the type and the package. That holds for a content type's base, a site type's
-  own base chain and a plain object's base. A site type can't override or hide a field of a package base either: it is
-  `ARN0044`. A field declared on a type outside the scope is refused before its kind or default is read, nullable
-  fields and lists of plain objects included, so it cannot record a value even if a new way to reach it is added. A
-  struct used as a field is `ARN0044` saying structs
-  aren't supported, and a type parameter used as a field's type is `ARN0001` saying so.
+  compilation reference that still carries syntax. A package's `Components<IFormInput>` holds package and site
+  component types in one list. `[ContentModel]` without `Include`, an `Include` that isn't a named type, an `Include`
+  whose assembly has no `[assembly: ContentPackage]`, and a non-public included type are `ARN0043`; an error in a
+  package's type is reported in the site's build as `ARN0044` with the type's and the assembly's name. A package's
+  warning keeps its severity and names the package where the diagnostic needs it, such as `ARN0023`; its own build
+  reports warnings too. A site that uses a package's type outside the checked scope as a base or a field's type is
+  `ARN0044`, naming the type and the package: a content type's base, a site type's own base chain or a plain object's
+  base. A site type can't override or hide a field of a package base either: it is `ARN0044`. A field declared on a type
+  outside the scope is refused before its kind or default is read, nullable fields and lists of plain objects included,
+  so it cannot record a value even if a new way to reach it is added. A struct as a field is `ARN0044` saying structs
+  aren't supported, and a type parameter as a field's type is `ARN0001` saying so. An optional package reference to an
+  interface, such as `Ref<IPage>`, with no target in the site's model is accepted: it stays in the manifest with no
+  targets, is hidden in the admin only while empty (with a value it shows the stored reference and a warning, has
+  Remove and no Choose), and writes to it are refused. A reference to a concrete type absent from the model, a required
+  package reference, or a site's own with no target is still `ARN0020` (`ARN0044` in a package).
 - **Sites and leaving types out.** `[AllowedIn(typeof(T), typeof(Site)…)]` on the model class limits a package's entry
   type `T` to those sites; without it every site allows the type. `T` must be an entry type of an included package, and
   each site is declared with `[Site]`. Naming a type twice unions its sites; invalid uses are `ARN0048`. Creating an
@@ -446,8 +447,8 @@ public partial record Guide : IPage
   `alterField` plan step because it changes what the search index holds (`searchIndex`: the field's values leave the
   index, or are indexed again).
 
-*As built (M20-A)*: groups and type minimums. *As built (M20-B)*: field visibility, with its rules and plan step as
-in [09](09-security.md#visibility-m20) (the property must be nullable; a widening is `destructive`). When any searchable
+Field visibility must be nullable, and a widening is `destructive`; its rules and plan step are in
+[09](09-security.md#visibility-m20). When any searchable
 field at or below it in the old or new schema is affected — including one in a component or plain object it holds, or a
 component's or plain object's own field — the step drops the search documents and vector chunks (`dropSearchDocuments`)
 of every entry type that can hold it; since the M20 review every field visibility step purges the affected types' cached
@@ -628,7 +629,7 @@ only with plain objects.
 | `fields[].default` | The value a field has when nothing set it, in wire form (`"Welcome"`, `0`, `false`, the empty rich-text document, `[]` for lists, an array for a list with `[Default(…)]`, an object of its fields' defaults for a plain object with `= new()`), or `null` when the field has no default (required and nullable fields). `[Default(…)]` takes a value the manifest records for a compiled assembly, and a site's own types may use it too. |
 | `fields[].constraints` | Only the declared ones: `minLength`, `maxLength` (text, in characters), `min`, `max` (numbers and decimals), *M2* `pattern` (text, a .NET regular expression, except that `$` is the end of the text: .NET's own also matches before a final newline. In multiline mode (`(?m)`, or `(?m:…)` for one group) it is the end of a line. For that, a value that ends with a line break is matched against a pattern with a `$` as it is and with one more after it, and both must match, so a pattern that counts or forbids line breaks in a row may judge it wrongly; `\z` is always exact), `maxItems` (`refs`, `components` and `list`), `unique: true` (text, number, decimal, enum, slug or date fields of entry types). On a `list`, all but `maxItems` apply to each item. Enforced when a publish is validated. A pattern is matched with .NET's backtracking engine, which can take exponential time on some patterns and texts, so a match has a limit: 250 ms, then once more with 1 s, since a busy machine can pause a match that is fast. A value whose match reaches both limits is refused with a message that the check took too long, not that it doesn't match. The second tries of one pattern in one operation share about a second (never more than two); once it is spent, 250 ms a match alone decides for that pattern. A text over its `maxLength` isn't matched, so declare one beside a pattern that can be slow. |
 | `fields[].builtIn` | `true` for fields Aronia adds (the page `slug`), which have no C# property |
-| `fields[].targets` | *M2*, `ref`, `refs` and `asset` only: the type keys the reference may point to. An interface (`Ref<IPage>`) expands to every type implementing it. |
+| `fields[].targets` | *M2*, `ref`, `refs` and `asset` only: the type keys the reference may point to. An interface (`Ref<IPage>`) expands to every type implementing it. Empty for an optional package reference to an interface with no target. |
 | `fields[].components` | *M2*, `component`, `components` and (when it allows any) `richText`: the component type keys allowed, from the interface in `Components<T>`/`RichText<T>` or from `[AllowComponents<…>]` |
 | `fields[].object` | *M2*, `object` and `objects`: the plain object's name in `objects[]` |
 | `fields[].interface` | *M9-B1*, a reference or component field declared with an interface (`Ref<IPage>`, `Components<ISection>`; not `IEntry`, `IComponent` or an `[AllowComponents<…>]` set): its name in `interfaces[]` |
@@ -1073,10 +1074,7 @@ and doesn't run again (`alreadyApplied`, naming its changeset only for an actor 
   locale's address, host and prefix); it fails when it comes due, as it would without the plan. Recomputing routes publishes nothing, so it doesn't validate what is published again: an article that requires
   an author whose type became `staff` in the same plan stays live, its author is left out for readers who aren't staff at once,
   and the rule ([09](09-security.md#visibility-m20)) refuses it the next time it is published. A plan gives what its changes give
-  applied one at a time. A development host
-  whose plan waits for a destructive step starts anyway with the schema pending: reads work, writes are refused
-  (`schemaPending`) until the apply.
-  - Read-time renames: stored values under a field's earlier key read as the field (in documents, drafts and versions,
+  applied one at a time.   - Read-time renames: stored values under a field's earlier key read as the field (in documents, drafts and versions,
     nested objects and components too), a write saves them under the current key, and input may still name the earlier
     key. The Query API serves the earlier key beside the current one with the same value while `[RenamedFrom]` stays;
     codegen declares it `@deprecated`. A type rename moves entries, documents and anchor keys to the new key, and

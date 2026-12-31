@@ -2951,7 +2951,7 @@ export const de: Catalog = {
   "forms.live": "Live",
   "forms.notLive": "Nicht veröffentlicht",
   "forms.deleted": "Gelöscht",
-  "forms.deletedNote": "Dieses Formular wurde gelöscht. Einsendungen bleiben bis zum Ablauf ihrer Aufbewahrungsfrist lesbar.",
+  "forms.deletedNote": "Dieses Formular wurde gelöscht. Einsendungen bleiben bis zum Ablauf ihrer Aufbewahrungsfrist lesbar. Die Empfänger werden nach der letzten entfernt; ein danach wiederhergestelltes Formular muss seine Empfänger erneut erhalten.",
   "forms.editFor": "Formular bearbeiten: {title}",
   "forms.edit": "Formular bearbeiten",
   "forms.unhandledLabel": { one: "unbearbeitet", other: "unbearbeitet" },

@@ -7,11 +7,11 @@ import { Button } from "../components/ui.js";
 import { Icon } from "../components/icons.js";
 import { useI18n, type I18n } from "../i18n/i18n.js";
 import { canonical, isObject } from "../model/diff.js";
-import { emptyValue, fieldDescription, fieldLabel, fieldPlaceholder, groupLabel, sections, type FieldDef, type FieldOwner } from "../model/form.js";
+import { emptyValue, fieldDescription, fieldLabel, fieldPlaceholder, fieldShown, groupLabel, isTargetlessReference, sections, type FieldDef, type FieldOwner } from "../model/form.js";
 import { fieldVisibilityLabel } from "../model/visibility.js";
 import { bothOf, getAt, isWithin, same as alike, sidesOf, topOf, type Held } from "../model/patch.js";
 import { isEmptyValue, isInvariantPath, otherValueFor } from "../model/matched.js";
-import { FormContext, RowIds, sameFieldOwner, sameFormShared, useForm, useFormValueAt, type FormContextValue } from "./context.js";
+import { FormContext, RowIds, sameFieldOwner, sameFormShared, useForm, useFormValueAt, useShownTargetless, type FormContextValue } from "./context.js";
 import { ConflictReferences, JsonReadOnly, ValuePreview } from "./fields.js";
 import { rightsFor, writes } from "../model/rights.js";
 import { mayRun, useAccess, useAdminClient } from "../app.js";
@@ -322,8 +322,8 @@ function RequiredMark() {
 function FormLegend({ fields }: { fields: readonly FieldDef[] }): ReactNode {
   const { t } = useI18n();
   const ctx = useForm();
-  const anyRequired = !ctx.readOnly && fields.some((f) => f.required && !f.hidden && whyReadOnly(f, true, ctx.readOnlyFields, t) === null);
-  const anyShared = ctx.localized && fields.some((f) => !f.localized && !f.hidden);
+  const anyRequired = !ctx.readOnly && fields.some((f) => f.required && fieldShown(f, f.key, ctx) && whyReadOnly(f, true, ctx.readOnlyFields, t) === null);
+  const anyShared = ctx.localized && fields.some((f) => !f.localized && fieldShown(f, f.key, ctx));
   if (!anyRequired && !anyShared) return null;
   return (
     <p className="form-legend" aria-hidden="true">
@@ -369,7 +369,7 @@ function TranslationAside({ field, path, label, value, readOnly }: { field: Fiel
       </div>
       {readOnly || blank || tr.loading ? null : same ? (
         <span className="translation-same muted">{t("translation.same")}</span>
-      ) : (
+      ) : isTargetlessReference(field) ? null : (
         <Button
           size="sm"
           variant="quiet"
@@ -509,7 +509,8 @@ function TakenOut() {
 export function FormSections({ fields, owner }: { fields: readonly FieldDef[]; owner: FieldOwner }): ReactNode {
   const { t } = useI18n();
   const ctx = useForm();
-  const list = sections(fields);
+  useShownTargetless(fields);
+  const list = sections(fields, ctx);
   const grouped = list.some((s) => s.group !== null);
   const legend = <FormLegend key="legend" fields={fields} />;
   return [legend, ...list.map((section, i) => {

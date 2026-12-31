@@ -961,14 +961,14 @@ first of them. A page opened by hand without its permission says so. The forms s
 Only with the [forms package](10-platform.md#forms).
 
 - **The list** (`/admin/forms`) has one row per form: title, site when several, state, the unhandled count standing out, the total muted and spam only when nonzero. Deleted says Deleted only. A row opens the inbox; Edit form is its second action. Forms with unhandled items come first.
-- **The inbox** (`/admin/forms/{form}`) lists a form's submissions across languages, newest first: the first summary answer in bold with the short time at right; the rest muted on one line. An unhandled one has a dot; a handled one has normal weight and says who handled it. Language shows only with several, deletion time only within three days, and no answers says "No text". The whole row opens it; its only action is the handle icon, and Delete is in the opened submission. It opens on `handled: false`; a filter shows handled or all.
-- **The opened submission** heads with its first answer and short time, then previous, next, handle or unhandle, not spam and delete, every answer with its label, and small facts: state, received, language, deletion and who handled it. Handling with the unhandled filter opens the next one and offers **Undo**. Deleting runs its dry run, says how many and sends its confirm token. A colleague's change says so.
+- **The inbox** (`/admin/forms/{form}`) lists a form's submissions in all languages, newest first: the first summary answer in bold, the short time at right, the rest muted on one line. An unhandled one has a dot; a handled one has normal weight and says who handled it. Language shows only with several, deletion time only within three days, and no answers says "No text". The whole row opens it; its only action is the handle icon, and Delete is in the opened submission. It opens on `handled: false`; a filter shows handled or all.
+- **The opened submission** heads with its first answer and short time, then previous, next, handle or unhandle, not spam and delete, every answer with its label, and small facts: state, received, language, deletion and who handled it. Handling with the unhandled filter opens the next one with **Undo**. Deleting runs its dry run, says how many and sends its token. A colleague's change says so.
 - **A failed email** has a quiet mark on its row with screen-reader text, and a notice in the opened one with a sentence for each reason (`noEmailSender`, `sendFailed`, `sendTimedOut`), what to do, and that the submission is safe.
 - **Spam** has **Not spam**, which sends its email and event then.
-- **Recipients** are read and changed here (`forms.getRecipients`, `forms.setRecipients`), never in the form's editor. An empty list says nobody gets an email. With recipients and `emailSender` false, a notice says nobody gets an email until the host is set up to send.
-- **Access** comes from `forms.list`'s `access`: `none` closes the inbox once and says the person sees the number but not the submissions, and to ask for `forms.readSubmissions` on their role; `locales` reads the person's languages only, with no export or recipients; `whole` reads all three. Export gives the answers as CSV.
+- **Recipients** are read and changed here (`forms.getRecipients`, `forms.setRecipients`), never in the form's editor. An empty list says nobody gets an email. With recipients and no `emailSender`, a notice says no email is sent until the host can send.
+- **Access** comes from `forms.list`'s `access`: `none` closes the inbox once and says the person sees the number but not the submissions, and to ask for `forms.readSubmissions`; `locales` reads their languages only, with no export or recipients; `whole` reads all three. Export gives CSV.
 - **Answers are strangers' text**: text only, never HTML, an address never a link, long text and lines wrap, and no answer goes in the address, browser storage, a log or the assistant's context.
-- **Deleting a form** with submissions says how many there are and that they stay readable here until their time is out, from `forms.list`.
+- **Deleting a form** with submissions says how many there are (`forms.list`) and that they stay readable here until their time is out. Its page says recipients go after the last one, and a form restored after that needs them again.
 
 ## Statistics
 
@@ -1068,18 +1068,17 @@ the recipient's; an invitation the language it was sent in. The form's locale is
 
 ## Look and layout
 
-Warm and calm: few colours, quiet layouts, the content leading. The product brief is `packages/admin/PRODUCT.md`, and the design system, with its tokens and
+Few colours, quiet layouts, the content leading. The product brief is `packages/admin/PRODUCT.md`, and the design system, with its tokens and
 components, is `packages/admin/DESIGN.md`.
 
-- **The frame** is a light panel on the left and a dark bar along the foot of the window ([Structure](#structure)). The stage has no frame of its own around the page. Forms and lists stand on
+- **The frame** is a light panel on the left and a dark bar along the foot of the window ([Structure](#structure)). The stage has no frame around the page. Forms and lists stand on
   white panels with hairline borders, never cards inside cards.
-- **Where edits go is a colour.** Working in a changeset gives the bar a teal edge and fills the switch. The shared draft is neutral. It is one colour for every changeset, and the
-  same colour marks what the changeset changes.
+- **Where edits go is a colour.** Working in any changeset gives the bar a teal edge and fills the switch, and teal marks what the changeset changes. The shared draft is neutral.
 - **Agents** are always named, with a spark beside the name. They get no colour of their own.
 - **Attention** (a conflict to decide, a problem to fix) is amber, errors are red, and green is used sparingly. No state is told by colour alone.
 - **Type** is Figtree, bundled with the admin and its licence, for everything but code. No label is set in capitals.
 - **Light and dark** follow the system.
-- **The host's own pages** (sign-in, invitations, consent) have the admin's tokens, font and mark, from files of their own under `/auth/assets/`, since their CSP allows no inline style.
+- **The host's own pages** (sign-in, invitations, consent) have the admin's tokens, font and mark from `/auth/assets/`, since their CSP allows no inline style.
 
 
 ## Accessibility

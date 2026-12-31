@@ -407,6 +407,46 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
             "DELETE FROM forms_recipients WHERE NOT EXISTS (SELECT 1 FROM entries e WHERE e.id = form_id)",
             ct).ConfigureAwait(false);
 
+    // The newest deletion of an entry, found by entry_id and position in events_entry; no such event left counts as
+    // deleted long ago.
+    private const string DeletedAt =
+        "COALESCE((SELECT ev.at FROM events ev WHERE ev.entry_id = e.id AND ev.type = 'entry.deleted' ORDER BY ev.position DESC LIMIT 1), '-infinity'::timestamptz)";
+
+    public async ValueTask<IReadOnlyList<Guid>> ListPrunableRecipientFormsAsync(DateTimeOffset deletedBefore, int limit, CancellationToken ct)
+    {
+        if (limit <= 0)
+        {
+            return [];
+        }
+        return await ListAsync(
+            $"""
+            SELECT e.id FROM entries e
+            WHERE e.lifecycle = 'deleted'
+              AND EXISTS (SELECT 1 FROM forms_recipients r WHERE r.form_id = e.id)
+              AND NOT EXISTS (SELECT 1 FROM forms_submissions s WHERE s.form_id = e.id)
+              AND {DeletedAt} < $1
+            ORDER BY e.id
+            LIMIT $2
+            """,
+            r => r.GetGuid(0), ct, Sql.Time(deletedBefore), Sql.Int(limit)).ConfigureAwait(false);
+    }
+
+    public async ValueTask<int> DeletePrunableRecipientsAsync(IReadOnlyList<Guid> formIds, DateTimeOffset deletedBefore, CancellationToken ct) =>
+        formIds.Count == 0
+            ? 0
+            : await ExecuteAsync(
+                $"""
+                DELETE FROM forms_recipients
+                WHERE form_id = ANY($1::uuid[])
+                  AND EXISTS (
+                      SELECT 1 FROM entries e
+                      WHERE e.id = forms_recipients.form_id
+                        AND e.lifecycle = 'deleted'
+                        AND NOT EXISTS (SELECT 1 FROM forms_submissions s WHERE s.form_id = e.id)
+                        AND {DeletedAt} < $2)
+                """,
+                ct, Sql.UuidArray(formIds), Sql.Time(deletedBefore)).ConfigureAwait(false);
+
     public async ValueTask<int> PruneAsync(DateTimeOffset now, int batch, CancellationToken ct)
     {
         if (batch <= 0)

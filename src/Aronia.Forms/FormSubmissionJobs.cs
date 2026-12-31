@@ -24,19 +24,25 @@ internal sealed class FormsStartup(IStorage storage) : IAroniaStartupTask
 }
 
 /// <summary>
-/// <c>forms.prune</c> (destructive, daily): removes form submissions past their time. It runs on a restored database
-/// too, since removing what is past its time is maintenance that sends nothing out. Its result holds only a count,
-/// never an answer.
+/// <c>forms.prune</c> (destructive, daily): removes form submissions past their time, and the recipients of a deleted
+/// form that has no submissions left. It runs on a restored database too, since removing what is past its time is
+/// maintenance that sends nothing out. Its result holds only counts, never an answer or an address.
 /// </summary>
 internal sealed class FormsPruneJob : IJob
 {
     private const int Batch = 1_000;
 
+    /// <summary>
+    /// How long a deleted form keeps its recipients: a submission already on its way (it reads the form and runs its
+    /// spam checks before storing) finishes well within it, without any lock.
+    /// </summary>
+    internal static readonly TimeSpan RecipientGrace = TimeSpan.FromHours(24);
+
     public static JobDefinition Definition => new("forms.prune", "25 4 * * *")
     {
         Destructive = true,
         RunsWhenRestored = true,
-        Description = "Remove form submissions past their time.",
+        Description = "Remove form submissions past their time, and the recipients of deleted forms with none left.",
         Timeout = TimeSpan.FromMinutes(10),
     };
 
@@ -60,14 +66,39 @@ internal sealed class FormsPruneJob : IJob
                 break;
             }
         }
-        // Recipients of a form whose entry is gone for good go too; a deleted form that can be restored keeps them.
+        // Recipients of a form whose entry is gone for good go too.
+        int recipients;
         await using (var session = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false))
         {
-            await session.Forms.DeleteRecipientsWithoutFormAsync(cancellationToken).ConfigureAwait(false);
+            recipients = await session.Forms.DeleteRecipientsWithoutFormAsync(cancellationToken).ConfigureAwait(false);
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
-        // Only a count: a job run's result is readable by anyone who may read job runs.
-        return new JsonObject { ["submissions"] = removed };
+        // Recipients of a deleted form with no submissions left go once the form has been deleted for a day, in
+        // batches of their own. Each batch takes the entries' own locks before its delete, so a restore either
+        // changes the entry first (and its recipients stay) or waits for one short batch.
+        var deletedBefore = now - RecipientGrace;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            int candidates;
+            await using (var session = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var forms = await session.Forms.ListPrunableRecipientFormsAsync(deletedBefore, Batch, cancellationToken).ConfigureAwait(false);
+                candidates = forms.Count;
+                if (candidates > 0)
+                {
+                    await session.Content.LockEntriesAsync([.. forms.Order()], cancellationToken).ConfigureAwait(false);
+                    recipients += await session.Forms.DeletePrunableRecipientsAsync(forms, deletedBefore, cancellationToken).ConfigureAwait(false);
+                }
+                await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            await context.HeartbeatAsync(cancellationToken).ConfigureAwait(false);
+            if (candidates < Batch)
+            {
+                break;
+            }
+        }
+        // Only counts: a job run's result is readable by anyone who may read job runs.
+        return new JsonObject { ["submissions"] = removed, ["recipients"] = recipients };
     }
 }
 
