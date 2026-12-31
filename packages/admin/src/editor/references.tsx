@@ -8,6 +8,7 @@ import { useContext, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { describeProblem } from "../api.js";
 import { AssetThumb, createAssetEntry, describeUpload, useThumbnail } from "../components/assets.js";
+import { MediaPlayer } from "../components/MediaPlayer.js";
 import { uploadTarget } from "../model/create.js";
 import { SiteQuestion } from "../pages/assets/uploads.js";
 import { acceptOf, fileFormat, kindOf, sizeText, type FocalPoint } from "../model/assets.js";
@@ -17,7 +18,7 @@ import { isSafeHref } from "@aronia-cms/richtext";
 import { useApp, useSite } from "../app.js";
 import { useNewLayer } from "../components/WorkingIn.js";
 import { Icon } from "../components/icons.js";
-import { Button } from "../components/ui.js";
+import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { isObject, isReference, type JsonObject } from "../model/diff.js";
 import { typeLabel } from "../model/form.js";
@@ -104,11 +105,19 @@ function ReferenceChip({ value }: { value: JsonValue | undefined }) {
   );
 }
 
+/** The languages a new entry gets from a [RequiresTargetLanguage] reference: the edited one first, then the rest. */
+function targetLanguages(locales: readonly string[], current: string | null): readonly string[] {
+  const first = current ?? locales[0] ?? null;
+  return first === null ? [] : [first, ...locales.filter((l) => l !== first)];
+}
+
 /** One reference: the chosen entry, Choose or Change through the picker, and Remove. */
 export function RefEditor(p: FieldEditorProps) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const ctx = useForm();
   const [open, setOpen] = useState(false);
+  const [missingLanguages, setMissingLanguages] = useState<readonly string[]>([]);
   const chosen = isReference(p.value);
   return (
     <div className="ref-editor" id={p.id} aria-describedby={p.describedBy}>
@@ -123,6 +132,7 @@ export function RefEditor(p: FieldEditorProps) {
               size="sm"
               variant="quiet"
               onPress={() => {
+                setMissingLanguages([]);
                 p.onChange(null);
                 p.onBlur();
               }}
@@ -132,6 +142,11 @@ export function RefEditor(p: FieldEditorProps) {
           ) : null}
         </div>
       )}
+      {missingLanguages.length > 0 ? (
+        <Notice tone="warning" role="alert" testId="ref-missing-languages">
+          <p>{t("editor.ref.missingLanguages", { languages: i18n.list(missingLanguages.map((l) => i18n.languageName(l, true))) })}</p>
+        </Notice>
+      ) : null}
       <EntryPicker
         isOpen={open}
         onOpenChange={setOpen}
@@ -139,9 +154,11 @@ export function RefEditor(p: FieldEditorProps) {
         model={ctx.model}
         changeset={ctx.changeset}
         reference={{ site: ctx.site, required: p.field.required }}
+        languages={p.field.requiresTargetLanguage ? targetLanguages(ctx.session.sys.locales ?? [], ctx.locale) : undefined}
         title={t("editor.ref.pickTitle", { label: p.label })}
         onPick={(entry) => {
           ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
+          setMissingLanguages(entry.missingLanguages ?? []);
           p.onChange(stub(entry));
           p.onBlur();
         }}
@@ -160,9 +177,11 @@ function moved<T>(items: readonly T[], from: number, to: number): T[] {
 
 /** A reference list: the chosen entries in order, each movable and removable, and Add through the picker. */
 export function RefsEditor(p: FieldEditorProps) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const ctx = useForm();
   const [open, setOpen] = useState(false);
+  const [missingLanguages, setMissingLanguages] = useState<readonly string[]>([]);
   const items = (Array.isArray(p.value) ? p.value : []).filter(isReference);
   const listRef = useRef<HTMLOListElement>(null);
   const ids = items.map((i) => i.id);
@@ -213,6 +232,7 @@ export function RefsEditor(p: FieldEditorProps) {
                       variant="quiet"
                       aria-label={t("editor.list.remove", { name })}
                       onPress={() => {
+                        setMissingLanguages([]);
                         p.onChange(items.filter((_, j) => j !== i));
                         p.onBlur();
                         ctx.announce(t("editor.list.removed", { name }));
@@ -232,6 +252,11 @@ export function RefsEditor(p: FieldEditorProps) {
           {t("editor.refs.add")}
         </Button>
       )}
+      {missingLanguages.length > 0 ? (
+        <Notice tone="warning" role="alert" testId="ref-missing-languages">
+          <p>{t("editor.ref.missingLanguages", { languages: i18n.list(missingLanguages.map((l) => i18n.languageName(l, true))) })}</p>
+        </Notice>
+      ) : null}
       <EntryPicker
         isOpen={open}
         onOpenChange={setOpen}
@@ -240,9 +265,11 @@ export function RefsEditor(p: FieldEditorProps) {
         changeset={ctx.changeset}
         exclude={ids}
         reference={{ site: ctx.site, required: p.field.required }}
+        languages={p.field.requiresTargetLanguage ? targetLanguages(ctx.session.sys.locales ?? [], ctx.locale) : undefined}
         title={t("editor.ref.pickTitle", { label: p.label })}
         onPick={(entry) => {
           ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
+          setMissingLanguages(entry.missingLanguages ?? []);
           p.onChange([...items, stub(entry)]);
           p.onBlur();
         }}
@@ -657,11 +684,14 @@ export function BlobEditor(p: FieldEditorProps) {
   if (read && read.mediaType !== null) facts.current = read;
   const known = facts.current;
   const blob = read && read.mediaType === null && known && known.sha256 === read.sha256 ? { ...known, name: read.name ?? known.name, focalPoint: read.focalPoint } : read;
-  const image = blob !== null && kindOf(blob.mediaType) === "image" && blob.mediaType !== "image/svg+xml";
+  const kind = blob === null ? null : kindOf(blob.mediaType);
+  const image = blob !== null && kind === "image" && blob.mediaType !== "image/svg+xml";
+  const playable = blob !== null && (kind === "video" || kind === "audio");
   const large = useThumbnail(image ? blob.sha256 : null, blob?.mediaType ?? null, 1080);
   const titleField = ctx.model.types.get(ctx.entryType)?.titleField ?? null;
   const titleValue = useFormValueAt(titleField);
-  const alt = typeof titleValue === "string" ? titleValue : "";
+  const decorative = useFormValueAt("decorative") === true;
+  const alt = decorative ? "" : typeof titleValue === "string" ? titleValue : "";
   const upload = async (picked: File) => {
     setFailure(null);
     setBusy(picked.name);
@@ -682,7 +712,9 @@ export function BlobEditor(p: FieldEditorProps) {
   };
   const stage = useContext(FileStageContext);
   const onStage = stage !== null && stage.path === p.path && stage.entry === ctx.session.target.entry ? stage.place : null;
-  const shown = !blob ? null : image && large.data ? (
+  const shown = !blob ? null : playable ? (
+    <MediaPlayer file={{ sha256: blob.sha256, mediaType: blob.mediaType, name: blob.name }} label={alt} />
+  ) : image && large.data ? (
     <FocalPointPicker src={large.data} alt={alt} value={blob.focalPoint} readOnly={p.readOnly} onChange={setFocal} onCommit={p.onBlur} describedBy={p.describedBy} />
   ) : (
     <AssetThumb file={blob} alt={alt} width={1080} className="blob-preview" />

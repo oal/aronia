@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { Label, Radio, RadioGroup, Text } from "react-aria-components";
 import { useI18n } from "../i18n/i18n.js";
-import { CheckboxField, SelectField, TextAreaField, TextInputField } from "./ui.js";
+import { CheckboxField, InputError, SelectField, TextAreaField, TextInputField } from "./ui.js";
 
 /** The fields together, as a form shows them, and the radio cards pages build from React Aria's RadioGroup. */
 const meta = { title: "Building blocks/Fields" } satisfies Meta;
@@ -38,6 +38,18 @@ export const Overview: Story = {
       </form>
     );
   },
+};
+
+/** A field's own message, and the hidden version that keeps its room while something is typed. */
+export const InputErrors: Story = {
+  render: () => (
+    <div className="story-form">
+      <p className="field-label">Slug</p>
+      <InputError id="slug-error">Use lowercase letters, digits, hyphens (-) and underscores (_), starting and ending with a letter or digit.</InputError>
+      <p className="field-label">Date</p>
+      <InputError held>Enter a date that exists, with day, month and year.</InputError>
+    </div>
+  ),
 };
 
 /** A choice among a few, each with a line that explains it (Settings' language, Discard's scope). */

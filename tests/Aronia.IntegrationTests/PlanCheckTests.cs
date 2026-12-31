@@ -18,15 +18,26 @@ public sealed class PlanCheckTests
 
     private static Task<AroniaTestHost> StartAsync() => Hosts.StartAsync();
 
-    private static async Task<JsonObject> CheckAsync(AroniaTestHost host, JsonNode plan, string? token = null)
+    private static async Task<JsonObject> CheckAsync(AroniaTestHost host, JsonNode plan, string? token = null, bool empty = false)
     {
+        var body = new JsonObject { ["plan"] = plan.DeepClone() };
+        if (empty)
+        {
+            body["empty"] = true;
+        }
         if (token is null)
         {
-            return (await host.Authoring.PostJson("plans/check", new JsonObject { ["plan"] = plan.DeepClone() })).Expect(HttpStatusCode.OK).Json;
+            return (await host.Authoring.PostJson("plans/check", body)).Expect(HttpStatusCode.OK).Json;
         }
         using var client = host.CreateAuthoringClient(token);
-        return (await client.PostJson("plans/check", new JsonObject { ["plan"] = plan.DeepClone() })).Expect(HttpStatusCode.OK).Json;
+        return (await client.PostJson("plans/check", body)).Expect(HttpStatusCode.OK).Json;
     }
+
+    private static Task<JsonObject> CheckEmptyAsync(AroniaTestHost host, JsonNode plan, string? token = null) =>
+        CheckAsync(host, plan, token, empty: true);
+
+    private static PlanDocument Document(JsonNode plan) =>
+        System.Text.Json.JsonSerializer.Deserialize<PlanDocument>(plan.ToJsonString(), Aronia.Json.AroniaJson.Options)!;
 
     private static ProblemException? ApplyError(AroniaTestHost host, JsonNode plan)
     {
@@ -845,5 +856,284 @@ public sealed class PlanCheckTests
         });
         Assert.True(last.Valid, string.Join("; ", last.Problems.Take(3).Select(p => p.Message)));
         Assert.Equal(0, last.ProblemCount);
+    }
+
+    [Fact]
+    public async Task Empty_check_ignores_stored_content_and_a_seed_applies_after_a_reset()
+    {
+        await using var host = await StartAsync();
+        var plan = JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "publish": true,
+              "steps": [
+                { "create": "author", "key": "kari", "fields": { "name": "Kari Nordmann" } },
+                { "create": "landingPage", "key": "home", "site": "main", "fields": { "slug": "home", "heading": "Home", "publishedOn": "2027-03-01" } },
+                { "create": "article", "key": "post", "site": "main", "parent": { "$key": "home" }, "locale": "en",
+                  "fields": { "slug": "post", "heading": "Post", "publishedOn": "2027-03-01", "author": { "$key": "kari" } } }
+              ] }
+            """)!;
+        var applied = await host.ApplyAsync(Document(plan));
+        Assert.True(applied.Published);
+        await host.ExecuteAsync(new Operations.Entries.DeleteEntry { Entry = new Content.EntryRef(Guid.Parse(EntryId("post"))) });
+
+        var normal = await CheckAsync(host, plan);
+        Assert.False((bool)normal["valid"]!);
+        Assert.Contains(normal["problems"]!.AsArray(), p => (string?)p!["code"] == "not_found" && (string?)p["reason"] == "entry");
+
+        var empty = await CheckEmptyAsync(host, plan);
+        Assert.True((bool)empty["valid"]!, empty.ToJsonString());
+        Assert.Equal(0, (int)empty["problemCount"]!);
+        Assert.Empty(empty["unresolvedKeys"]!.AsArray());
+        var notChecked = empty["notChecked"]!.AsArray().Select(n => (string)n!).ToList();
+        Assert.Contains(notChecked, n => n.Contains("routes", StringComparison.Ordinal));
+        Assert.Contains(notChecked, n => n.Contains("between the plan's own entries", StringComparison.Ordinal));
+        Assert.Contains(notChecked, n => n.Contains("approvals", StringComparison.Ordinal));
+        Assert.Contains(notChecked, n => n.Contains("blobs", StringComparison.Ordinal));
+        Assert.Contains(notChecked, n => n.Contains("unfinished runs", StringComparison.Ordinal));
+        Assert.DoesNotContain(notChecked, n => n.Contains("stored fields", StringComparison.Ordinal));
+        Assert.DoesNotContain(notChecked, n => n.Contains("published content", StringComparison.Ordinal));
+        Assert.DoesNotContain(notChecked, n => n.Contains("changesets", StringComparison.Ordinal));
+
+        await host.ExecuteAsync(new Operations.ResetContent());
+        var again = await host.ApplyAsync(Document(plan));
+        Assert.True(again.Published);
+        var page = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/post", TestContext.Current.CancellationToken))!;
+        Assert.Equal("Post", (string?)page["entry"]!["fields"]!["heading"]);
+    }
+
+    [Fact]
+    public async Task Empty_check_reports_a_stored_entry_the_plan_does_not_make_in_every_place()
+    {
+        await using var host = await StartAsync();
+        var storedId = EntryId("stored");
+        await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "author",
+            ["id"] = storedId,
+            ["fields"] = new JsonObject { ["name"] = "Stored" },
+        });
+
+        foreach (var byKey in new[] { true, false })
+        {
+            JsonNode Target() => byKey ? new JsonObject { ["$key"] = "stored" } : JsonValue.Create(storedId);
+            JsonNode FieldRef() => byKey ? new JsonObject { ["$key"] = "stored" } : new JsonObject { ["id"] = storedId };
+            JsonObject MakePlan(params JsonObject[] steps) => new()
+            {
+                ["version"] = 1,
+                ["namespace"] = Seed.ToString(),
+                ["publish"] = false,
+                ["steps"] = new JsonArray([.. steps.Select(s => (JsonNode)s)]),
+            };
+            JsonObject LandingFields(string slug) => new()
+            {
+                ["slug"] = slug,
+                ["heading"] = "Page",
+                ["publishedOn"] = "2027-03-01",
+            };
+            var cases = new List<(string Name, Func<JsonObject> Plan, string Path, string Code, string Reason, bool Prefix)>
+            {
+                ("set", () => MakePlan(new JsonObject { ["set"] = Target().DeepClone(), ["fields"] = new JsonObject { ["bio"] = "x" } }), "/steps/0/set", "not_found", "entry", false),
+                ("move", () => MakePlan(new JsonObject { ["move"] = Target().DeepClone() }), "/steps/0/move", "not_found", "entry", false),
+                ("delete", () => MakePlan(new JsonObject { ["delete"] = Target().DeepClone() }), "/steps/0/delete", "not_found", "entry", false),
+                ("unpublish", () => MakePlan(new JsonObject { ["unpublish"] = Target().DeepClone() }), "/steps/0/unpublish", "not_found", "entry", false),
+                ("parent", () => MakePlan(new JsonObject
+                {
+                    ["create"] = "landingPage", ["key"] = "child", ["site"] = "main", ["parent"] = Target().DeepClone(), ["fields"] = LandingFields("child"),
+                }), "/steps/0/parent", "not_found", "entry", false),
+                ("after", () => MakePlan(new JsonObject
+                {
+                    ["create"] = "landingPage", ["key"] = "child", ["site"] = "main", ["after"] = Target().DeepClone(), ["fields"] = LandingFields("child"),
+                }), "/steps/0/after", "not_found", "entry", false),
+                ("before", () => MakePlan(new JsonObject
+                {
+                    ["create"] = "landingPage", ["key"] = "child", ["site"] = "main", ["before"] = Target().DeepClone(), ["fields"] = LandingFields("child"),
+                }), "/steps/0/before", "not_found", "entry", false),
+                ("field", () => MakePlan(
+                    new JsonObject { ["create"] = "landingPage", ["key"] = "home", ["site"] = "main", ["fields"] = LandingFields("home") },
+                    new JsonObject
+                    {
+                        ["create"] = "article", ["key"] = "post", ["site"] = "main", ["parent"] = new JsonObject { ["$key"] = "home" }, ["locale"] = "en",
+                        ["fields"] = new JsonObject
+                        {
+                            ["slug"] = "post", ["heading"] = "Post", ["publishedOn"] = "2027-03-01", ["author"] = FieldRef().DeepClone(),
+                        },
+                    }), "/steps/1/fields/author", "validation", "fieldInvalid", true),
+                ("a Markdown link", () =>
+                {
+                    var fields = LandingFields("home");
+                    fields["body"] = new JsonObject { ["$markdown"] = byKey ? "[link](aronia:$stored)" : $"[link](aronia:{storedId})" };
+                    return MakePlan(new JsonObject { ["create"] = "landingPage", ["key"] = "home", ["site"] = "main", ["fields"] = fields });
+                }, "/steps/0/fields/body", "validation", "fieldInvalid", true),
+                ("mode update", () =>
+                {
+                    var step = new JsonObject { ["create"] = "author", ["mode"] = "update", ["fields"] = new JsonObject { ["name"] = "New" } };
+                    if (byKey)
+                    {
+                        step["key"] = "stored";
+                    }
+                    else
+                    {
+                        step["id"] = storedId;
+                    }
+                    return MakePlan(step);
+                }, "/steps/0/create", "not_found", "entry", false),
+            };
+            foreach (var c in cases)
+            {
+                var result = await CheckEmptyAsync(host, c.Plan());
+                Assert.False((bool)result["valid"]!, $"{c.Name} ({byKey}): {result.ToJsonString()}");
+                Assert.Contains(result["problems"]!.AsArray(), p =>
+                {
+                    var path = (string?)p!["path"] ?? "";
+                    return (c.Prefix ? path.StartsWith(c.Path, StringComparison.Ordinal) : path == c.Path)
+                        && (string?)p["code"] == c.Code && (string?)p["reason"] == c.Reason;
+                });
+                Assert.Empty(result["unresolvedKeys"]!.AsArray());
+                Assert.Equal(0, (int)result["unresolvedKeyCount"]!);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Empty_check_reports_unknown_targets_that_applying_never_looks_up()
+    {
+        await using var host = await StartAsync();
+        foreach (var byKey in new[] { true, false })
+        {
+            JsonNode target = byKey ? new JsonObject { ["$key"] = "missing" } : JsonValue.Create(Guid.NewGuid().ToString());
+            var set = PlanJson(false, $$"""{ "set": {{target.ToJsonString()}} }""");
+            var setResult = await CheckEmptyAsync(host, set);
+            Assert.False((bool)setResult["valid"]!);
+            Assert.Contains(setResult["problems"]!.AsArray(), p => (string?)p!["path"] == "/steps/0/set" && (string?)p["code"] == "not_found" && (string?)p["reason"] == "entry");
+            Assert.Empty(setResult["unresolvedKeys"]!.AsArray());
+        }
+        var repeated = PlanJson(false,
+            """{ "create": "landingPage", "key": "page", "site": "main", "fields": { "slug": "page", "heading": "Page", "publishedOn": "2027-03-01" } }""",
+            """{ "create": "landingPage", "key": "page", "site": "main", "parent": { "$key": "missing" }, "fields": { "slug": "page", "heading": "Page", "publishedOn": "2027-03-01" } }""");
+        // The normal check doesn't look at the parent of an entry that already exists, but an empty check must.
+        Assert.True((bool)(await CheckAsync(host, repeated))["valid"]!);
+        var repeatedResult = await CheckEmptyAsync(host, repeated);
+        Assert.False((bool)repeatedResult["valid"]!);
+        Assert.Contains(repeatedResult["problems"]!.AsArray(), p => (int?)p!["step"] == 1 && (string?)p["path"] == "/steps/1/parent" && (string?)p["reason"] == "entry");
+        Assert.Empty(repeatedResult["unresolvedKeys"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task Empty_check_allows_create_on_a_stored_id_and_another_type_under_the_same_key()
+    {
+        await using var host = await StartAsync();
+        var storedId = EntryId("stored");
+        await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "author",
+            ["id"] = storedId,
+            ["fields"] = new JsonObject { ["name"] = "Stored" },
+        });
+        var createOnStoredId = JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "steps": [
+              { "create": "author", "id": "{{storedId}}", "mode": "create", "fields": { "name": "New" } }
+            ] }
+            """)!;
+        Assert.False((bool)(await CheckAsync(host, createOnStoredId))["valid"]!);
+        Assert.True((bool)(await CheckEmptyAsync(host, createOnStoredId))["valid"]!);
+
+        var sameKey = EntryId("same");
+        await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "tag",
+            ["id"] = sameKey,
+            ["fields"] = new JsonObject { ["label"] = "Tag" },
+        });
+        var otherType = JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "steps": [
+              { "create": "author", "key": "same", "fields": { "name": "Same" } }
+            ] }
+            """)!;
+        Assert.False((bool)(await CheckAsync(host, otherType))["valid"]!);
+        Assert.True((bool)(await CheckEmptyAsync(host, otherType))["valid"]!);
+    }
+
+    [Fact]
+    public async Task Empty_check_reports_a_parent_given_by_path_as_no_route()
+    {
+        await using var host = await StartAsync();
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var fresh = JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "steps": [
+              { "create": "landingPage", "key": "child", "site": "main", "parent": { "path": "/home" },
+                "fields": { "slug": "child", "heading": "Child", "publishedOn": "2027-03-01" } }
+            ] }
+            """)!;
+        var freshResult = await CheckEmptyAsync(host, fresh);
+        Assert.False((bool)freshResult["valid"]!);
+        Assert.Contains(freshResult["problems"]!.AsArray(), p => (string?)p!["path"] == "/steps/0/parent" && (string?)p["code"] == "not_found" && (string?)p["reason"] == "route");
+
+        var move = new JsonObject
+        {
+            ["version"] = 1,
+            ["namespace"] = Seed.ToString(),
+            ["steps"] = new JsonArray(
+                new JsonObject
+                {
+                    ["create"] = "landingPage", ["key"] = "page", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["slug"] = "page", ["heading"] = "Page", ["publishedOn"] = "2027-03-01" },
+                },
+                new JsonObject { ["move"] = new JsonObject { ["$key"] = "page" }, ["parent"] = new JsonObject { ["path"] = "/home" } }),
+        };
+        var moveResult = await CheckEmptyAsync(host, move);
+        Assert.False((bool)moveResult["valid"]!);
+        Assert.Contains(moveResult["problems"]!.AsArray(), p => (int?)p!["step"] == 1 && (string?)p["path"] == "/steps/1/parent" && (string?)p["code"] == "not_found" && (string?)p["reason"] == "route");
+    }
+
+    [Fact]
+    public async Task Empty_check_ignores_a_named_changesets_state_and_visibility()
+    {
+        await using var host = await StartAsync();
+        var published = await ApplySetupAsync(host, true, """{ "create": "author", "key": "pub", "fields": { "name": "Pub" } }""");
+        var drafting = await OpenChangesetAsync(host, "drafting", "author", """{ "name": "Draft" }""");
+        foreach (var changeset in new[] { published, drafting })
+        {
+            var plan = PlanIn(changeset, false, """{ "create": "author", "key": "seed", "fields": { "name": "Seed" } }""");
+            var result = await CheckEmptyAsync(host, plan);
+            Assert.True((bool)result["valid"]!, result.ToJsonString());
+            Assert.DoesNotContain(result["problems"]!.AsArray(), p => (string?)p!["reason"] == "changeset");
+        }
+
+        await using var restricted = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddIdentity(),
+            configuration: new Dictionary<string, string?>
+            {
+                ["Aronia:Access:Roles:mainReader:0"] = "content.read",
+                ["Aronia:Access:Grants:main-reader@example.com:Roles:0"] = "mainReader",
+                ["Aronia:Access:Grants:main-reader@example.com:Site"] = "main",
+            });
+        var docsAuthor = await Entries.CreateAndPublishAsync(restricted, Entries.Author("Docs"));
+        var hidden = await ApplySetupAsync(restricted, false, $$"""
+            { "create": "article", "key": "hidden-page", "site": "docs",
+              "fields": { "slug": "hidden-page", "heading": "Hidden", "publishedOn": "2027-03-01", "author": { "id": "{{docsAuthor}}" } } }
+            """);
+        var token = await restricted.Services.IssueUserTokenAsync("main-reader@example.com", "Main reader", ["admin"], TestContext.Current.CancellationToken);
+        var hiddenPlan = PlanIn(hidden, false, """{ "create": "author", "key": "seed", "fields": { "name": "Seed" } }""");
+        var normal = await CheckAsync(restricted, hiddenPlan, token);
+        Assert.Contains(normal["problems"]!.AsArray(), p => (string?)p!["path"] == "/changeset/id" && (string?)p["reason"] == "changeset");
+        var empty = await CheckEmptyAsync(restricted, hiddenPlan, token);
+        Assert.True((bool)empty["valid"]!, empty.ToJsonString());
+    }
+
+    [Fact]
+    public async Task Empty_check_keeps_a_set_before_a_create_and_repeated_steps_valid()
+    {
+        await using var host = await StartAsync();
+        var plan = JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "steps": [
+              { "set": { "$key": "a" }, "fields": { "bio": "Early bio" } },
+              { "create": "author", "key": "a", "fields": { "name": "A" } },
+              { "create": "author", "key": "b", "fields": { "name": "B" } },
+              { "set": { "$key": "b" }, "fields": { "bio": "Later bio" } }
+            ] }
+            """)!;
+        var result = await CheckEmptyAsync(host, plan);
+        Assert.True((bool)result["valid"]!, result.ToJsonString());
+        Assert.Equal(0, (int)result["problemCount"]!);
+        var apply = await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = plan.DeepClone() });
+        Assert.Equal(HttpStatusCode.OK, apply.Status);
     }
 }

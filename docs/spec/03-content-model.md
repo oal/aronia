@@ -724,16 +724,17 @@ relations.
   abandoned.
   Scheduling or publishing a changeset with no changes is allowed, with a `nothingToPublish` warning in the result
   (`{ changeset, warnings }` for a schedule; the publish result's `warnings`).
-- **Updating what is scheduled.** `changesets.updateScheduled` takes the shared drafts' changes into a scheduled
-  changeset and keeps its time, in one transaction. Where both changed a field, the shared draft's value wins, and the
-  changeset's old draft is kept as a checkpoint. A field put back to its published value stays changed in the changeset. An unresolved conflict in either draft refuses the update. It takes in the parts the changeset has drafts
-  of, or those `locales` names. A differing part it leaves out gives a warning, because the changeset publishes without
-  that change. A part the changeset unpublishes is skipped with a warning, and refused when the caller asked for it.
-  The actor becomes the scheduler, so they need the rights scheduling asks to the whole changeset, and confirm it the
-  same way. A later scheduled changeset blocks the update only if the new content breaks it. Where approval is required, it is validated at its time, leaves the schedule
-  (refused if that breaks a later changeset) and goes to `in_review` with the time kept as `wantedPublishAt`. The
-  worker never publishes at a wanted time. Edits and approvals keep it; scheduling, publishing, unscheduling or
-  abandoning clears it.
+- **Updating what is scheduled.** `changesets.updateScheduled` takes shared drafts' changes into a scheduled
+  changeset, keeping its time, in one transaction. Where both changed a field, the shared draft's value wins, and the
+  changeset's old draft is kept as a checkpoint. A matched list merges by item key: shared changes apply,
+  changeset-only items keep their texts, and a value both changed takes the shared one and is replaced. A field put
+  back to its published value stays changed in the changeset. An unresolved conflict in either draft refuses. It takes
+  the parts the changeset drafts, or `locales` names. A differing part left out warns, since the changeset publishes without
+  it; an unpublished part is skipped with a warning, refused when asked for. The actor becomes the scheduler, needing
+  scheduling's rights and confirmation for all of it. A later scheduled changeset blocks it only if the new content
+  breaks it. With approval required, it validates at its time, leaves the schedule (refused if a later one breaks)
+  and goes to `in_review` with `wantedPublishAt`. The worker never publishes at a wanted time; edits and approvals
+  keep it, scheduling, publishing, unscheduling or abandoning clears it.
 - **Scheduled changesets.** `publishAt` must be in the future. Scheduling validates the changeset against the state
   every valid changeset due before it produces, following the timeline above, and refuses with its own problem if that
   fails. A publishUntil change it holds must end after `publishAt` (`usage`/`badInput`). "One timeline" above has the rule for
@@ -1129,12 +1130,13 @@ value doesn't declare the same.
 
 - An asset is an entry whose content type derives from a built-in asset type (`Image`, `Video`, `Audio`, `File`).
   Projects can derive their own (`ProductImage : Image` with extra fields).
-- An asset version references one **blob**, which is content-addressed (SHA-256) and immutable. Replacing the file
-  creates a new version with a new blob. The old blob stays while any version references it.
-- Typical split: the blob, focal point and dimensions are invariant; alt text and caption are localized.
+- An asset version references one **blob**, content-addressed (SHA-256) and immutable: replacing the file makes a new
+  version and blob, and the old blob stays while any version references it.
+- Typical split: the blob, focal point, dimensions and decorative mark are invariant; alt text and caption are
+  localized. A decorative picture has no text alternative: the publish reminder skips it and front ends render
+  `alt=""`.
 - Assets are drafted and published like everything else. An uploaded image isn't public until it is published.
-- Asset types (built-in `Image`, `Video`, `Audio`, `File`, or a project's `[Asset("…")]` type) are
-  entries with editorial fields and an invariant `blob` field that names an uploaded blob by its SHA-256, with
+- An asset type's editorial fields surround an invariant `blob` field naming an uploaded blob by its SHA-256, with
   the file name its URL uses and a focal point; dimensions and media type come from the blob. A project's asset type
   declares the same `[Invariant] public AssetBlob? Blob { get; init; }` (ARN0011 otherwise). An unpublished asset's file
   isn't served.

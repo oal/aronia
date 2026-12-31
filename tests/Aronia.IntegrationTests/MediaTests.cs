@@ -160,6 +160,7 @@ public sealed class MediaTests : IDisposable
         Assert.Equal(1200, (int)stub["width"]!);
         Assert.Equal(800, (int)stub["height"]!);
         Assert.Equal("A lake at dawn", (string?)stub["alt"]);
+        Assert.False((bool)stub["decorative"]!);
         Assert.Equal(0.25, (double)stub["focalPoint"]!["x"]!);
         Assert.Equal($"{url}&preset=card", (string?)stub["presets"]!["card"]);
         // The asset read whole carries its file's URL in its blob value.
@@ -575,7 +576,7 @@ public sealed class MediaTests : IDisposable
                 ... on Article {
                   heading
                   related { __typename id ... on Page { slug } ... on Article { heading } }
-                  author { name portrait { __typename ... on IImage { url width alt } ... on Image { height } } }
+                  author { name portrait { __typename ... on IImage { url width alt decorative } ... on Image { height } } }
                 }
               }
             }
@@ -591,6 +592,7 @@ public sealed class MediaTests : IDisposable
         Assert.Equal(1200, (int)portrait["width"]!);
         Assert.Equal(800, (int)portrait["height"]!);
         Assert.Equal("A lake at dawn", (string?)portrait["alt"]);
+        Assert.False((bool)portrait["decorative"]!);
 
         // The same as REST's select, and the same cache tags.
         var rest = (await host.Query.GetJson($"entries/{article}?site=docs&select=heading,related{{slug,heading}},author{{name,portrait}}")).Expect(HttpStatusCode.OK).Json;

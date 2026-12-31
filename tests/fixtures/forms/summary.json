@@ -1,0 +1,59 @@
+{
+  "note": "An error summary item: the input's label and the problem's message. A label that already ends in '.', '?', '!', ':' or '…' keeps its punctuation and the space, with no colon; an empty label leaves only the message.",
+  "cases": [
+    {
+      "name": "an ordinary label",
+      "label": "Email",
+      "message": "Enter a valid email address.",
+      "text": "Email: Enter a valid email address."
+    },
+    {
+      "name": "a question",
+      "label": "What is it about?",
+      "message": "This field is required.",
+      "text": "What is it about? This field is required."
+    },
+    {
+      "name": "a full stop",
+      "label": "Terms.",
+      "message": "You must tick this box.",
+      "text": "Terms. You must tick this box."
+    },
+    {
+      "name": "an exclamation mark",
+      "label": "Really!",
+      "message": "This field is required.",
+      "text": "Really! This field is required."
+    },
+    {
+      "name": "a colon",
+      "label": "Note:",
+      "message": "This field is required.",
+      "text": "Note: This field is required."
+    },
+    {
+      "name": "an ellipsis",
+      "label": "And so on…",
+      "message": "This field is required.",
+      "text": "And so on… This field is required."
+    },
+    {
+      "name": "trailing spaces before punctuation",
+      "label": "What is it about?  ",
+      "message": "This field is required.",
+      "text": "What is it about? This field is required."
+    },
+    {
+      "name": "an empty label",
+      "label": "",
+      "message": "No input is here for this one.",
+      "text": "No input is here for this one."
+    },
+    {
+      "name": "a blank label",
+      "label": "  ",
+      "message": "No input is here for this one.",
+      "text": "No input is here for this one."
+    }
+  ]
+}

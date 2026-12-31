@@ -19,7 +19,7 @@ import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel } from "../../model/form.js";
 import { notLiveIn, withoutTextIn } from "../../model/notLive.js";
 import { changesetTitle } from "../../model/review.js";
-import { PublishProblems, useEntryTitles, useFormModel } from "./PublishProblems.js";
+import { LanguageAddedNotice, PublishProblems, useEntryTitles, useFormModel, type AddedLanguage } from "./PublishProblems.js";
 
 type View = AuthoringResult<"changesets.get">;
 type Result = AuthoringResult<"changesets.publish">;
@@ -51,6 +51,7 @@ export function PublishChangesetDialog({
   const { leave } = useWorkingIn();
   const [step, setStep] = useState<Step>({ kind: "checking" });
   const [error, setError] = useState<unknown>(null);
+  const [addedLanguages, setAddedLanguages] = useState<readonly AddedLanguage[]>([]);
   const [requested, setRequested] = useState(false);
   const [rechecked, setRechecked] = useState(false);
 
@@ -75,6 +76,7 @@ export function PublishChangesetDialog({
     setError(null);
     setRequested(false);
     setRechecked(false);
+    setAddedLanguages([]);
     check(() => live);
     return () => {
       live = false;
@@ -136,6 +138,9 @@ export function PublishChangesetDialog({
                 {view ? t("publish.changeset.title", { title: changesetTitle(view, i18n) }) : t("publish.changeset.titlePlain")}
               </Heading>
               <div className="dialog-body">
+                {addedLanguages.map((added) => (
+                  <LanguageAddedNotice key={`${added.target}-${added.locale}`} added={added} />
+                ))}
                 {step.kind === "checking" ? <Loading label={t("publish.checking")} /> : null}
                 {rechecked && step.kind === "ready" ? (
                   <Notice tone="info" role="status" testId="publish-rechecked">
@@ -185,7 +190,14 @@ export function PublishChangesetDialog({
                     {view?.review?.approvers ? <p data-testid="approvers">{approversText(view.review.approvers, i18n)}</p> : null}
                   </Notice>
                 ) : null}
-                {step.kind === "refused" && !approval ? <PublishProblems error={step.error} changeset={changeset} onFixDone={() => check(() => true)} /> : null}
+                {step.kind === "refused" && !approval ? (
+                  <PublishProblems
+                    error={step.error}
+                    changeset={changeset}
+                    onLanguageAdded={(added) => setAddedLanguages((now) => (now.some((a) => a.target === added.target && a.locale === added.locale) ? now : [...now, added]))}
+                    onFixDone={() => check(() => true)}
+                  />
+                ) : null}
                 {error ? <ProblemNotice error={error} /> : null}
               </div>
               {notLive.items.length > 0 ? (

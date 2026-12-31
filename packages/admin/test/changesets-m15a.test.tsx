@@ -264,6 +264,37 @@ describe("a request under review", () => {
     expect(await screen.findByText("Published.")).toBeTruthy();
   });
 
+  it("rechecks after adding a missing language to a target and keeps the notice", async () => {
+    let added = false;
+    const missing = problem(422, "validation", "targetLanguageMissing", "The entry can't be published", "Add the language to the referenced entry with entries.addLocale.", {
+      fix: { operation: "entries.addLocale", input: { entry: E2, locale: "nb" } },
+      errors: [{ pointer: "/fields/form", code: "targetLanguageMissing", message: "no nb", entry: E1, locale: "nb", target: E2 }],
+    });
+    const fake = host("open", (call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: [...operations, "entries.addLocale"] }) };
+      if (path === `${BASE}/entries/${E1}`) return { status: 200, body: { id: E1, type: "article", locale: "en", sys: { site: "main", title: "Planning a spring garden", locales: ["en", "nb"] }, fields: {} } };
+      if (path === `${BASE}/entries/${E2}`) return { status: 200, body: { id: E2, type: "article", locale: "en", sys: { site: "main", title: "Bulbs for autumn", locales: ["en"] }, fields: {} } };
+      if (path === `${BASE}/entries/${E2}/locales` && call.method === "POST") {
+        added = true;
+        return { status: 201, body: { entry: { id: E2, type: "article", locale: "en", sys: { site: "main", title: "Bulbs for autumn", locales: ["en", "nb"] }, fields: {} } } };
+      }
+      if (path === `${BASE}/changesets/${CS}/publish`) {
+        if (!added) return missing;
+        return { status: 200, headers: isDry(call) ? { "aronia-confirm-token": "tok-publish" } : {}, body: { changeset: view("open", { conflicts: 0 }), dryRun: isDry(call), warnings: [], entries: [] } };
+      }
+      return undefined;
+    });
+    renderAt(`/admin/changesets/${CS}`, fake);
+    await act("manage-publish");
+    const dialog = await screen.findByTestId("publish-changeset");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Add Norwegian Bokmål to Bulbs for autumn" }));
+    const notice = await within(dialog).findByTestId(`language-added-${E2}-nb`);
+    await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/publish` && isDry(c)).length).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(within(dialog).queryByText("Bulbs for autumn has no text in Norwegian Bokmål yet.")).toBeNull());
+    expect(within(dialog).getByTestId(`language-added-${E2}-nb`)).toBe(notice);
+  });
+
   it("says it is published, with the way to the page, however long the published changeset takes to read", async () => {
     let published = false;
     const fake = host("open", async (call) => {
@@ -338,6 +369,41 @@ describe("a request under review", () => {
     const real = fake.calls.find((c) => pathOf(c) === `${BASE}/changesets/${CS}/schedule` && !isDry(c))!;
     expect(real.body).toEqual({ publishAt: "2026-12-08T14:00:00.000Z", contentHash: "sha256:one" });
     expect(real.confirmToken).toBe("tok-schedule");
+  });
+
+  it("says when a date can't be read, and keeps Schedule off", async () => {
+    const fake = host("open");
+    renderAt(`/admin/changesets/${CS}`, fake);
+    await act("manage-schedule");
+    const dialog = await screen.findByTestId("schedule-dialog");
+    const date = within(dialog).getByTestId<HTMLInputElement>("schedule-date");
+    // 31 April: the browser keeps the text and gives the page an empty value.
+    fireEvent.change(date, { target: { value: "" } });
+    Object.defineProperty(date, "validity", { configurable: true, value: { badInput: true } });
+    fireEvent.input(date);
+    fireEvent.keyUp(date);
+    expect(within(dialog).queryByTestId("schedule-date-unreadable")).toBeNull();
+    fireEvent.blur(date);
+    expect(within(dialog).getByTestId("schedule-date-unreadable").textContent).toBe("Enter a date that exists, with day, month and year.");
+    expect(date.getAttribute("aria-invalid")).toBe("true");
+    expect((within(dialog).getByTestId("schedule-confirm") as HTMLButtonElement).disabled).toBe(true);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("says when a date can't be read in Norwegian too", async () => {
+    const fake = host("open");
+    renderAt(`/admin/changesets/${CS}`, fake, { browserLanguages: ["nb-NO"] });
+    await act("manage-schedule");
+    const dialog = await screen.findByTestId("schedule-dialog");
+    const date = within(dialog).getByTestId<HTMLInputElement>("schedule-date");
+    fireEvent.change(date, { target: { value: "" } });
+    Object.defineProperty(date, "validity", { configurable: true, value: { badInput: true } });
+    fireEvent.input(date);
+    fireEvent.keyUp(date);
+    fireEvent.blur(date);
+    expect(within(dialog).getByTestId("schedule-date-unreadable").textContent).toBe("Skriv en dato som finnes, med dag, måned og år.");
+    expect((within(dialog).getByTestId("schedule-confirm") as HTMLButtonElement).disabled).toBe(true);
+    expect(await axeViolations()).toEqual([]);
   });
 
   it("warns when the scheduler's right to publish won't count by then, and says so when it failed for that", async () => {

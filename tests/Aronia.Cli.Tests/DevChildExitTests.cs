@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -27,9 +28,11 @@ public sealed class DevChildExitTests
         try
         {
             await WaitForReadyAsync(fake, 1, dev, log, stop.Token);
+            AssertShellAlive(fake, 1);
             await File.WriteAllTextAsync(Path.Combine(cli.Directory, "Model", "aronia.schema.json"), Manifest("shop"), TestContext.Current.CancellationToken);
             await WaitForReadyAsync(fake, 2, dev, log, stop.Token);
             // The new host dies on its own: aronia dev reports it, not waits forever.
+            AssertShellAlive(fake, 2);
             KillHost(fake, 2);
             var finished = await Task.WhenAny(dev, Task.Delay(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken));
             if (finished != dev)
@@ -40,6 +43,7 @@ public sealed class DevChildExitTests
             }
             Assert.NotEqual(0, await dev);
             Assert.Contains("processFailed", log(), StringComparison.Ordinal);
+            AssertShellsEnded(fake);
         }
         finally
         {
@@ -61,9 +65,11 @@ public sealed class DevChildExitTests
         try
         {
             await WaitForReadyAsync(fake, 1, dev, log, stop.Token);
+            AssertShellAlive(fake, 1);
             await stop.CancelAsync();
             Assert.Equal(0, await dev.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
             Assert.DoesNotContain("processFailed", log(), StringComparison.Ordinal);
+            AssertShellsEnded(fake);
         }
         finally
         {
@@ -85,13 +91,16 @@ public sealed class DevChildExitTests
         try
         {
             await WaitForReadyAsync(fake, 1, dev, log, stop.Token);
+            AssertShellAlive(fake, 1);
             await File.WriteAllTextAsync(Path.Combine(cli.Directory, "Model", "aronia.schema.json"), Manifest("shop"), TestContext.Current.CancellationToken);
             await WaitForReadyAsync(fake, 2, dev, log, stop.Token);
             await Task.Delay(300, TestContext.Current.CancellationToken);
             Assert.False(dev.IsCompleted, $"aronia dev stopped at a deliberate restart:\n{log()}");
+            AssertShellAlive(fake, 2);
             await stop.CancelAsync();
             Assert.Equal(0, await dev.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
             Assert.DoesNotContain("processFailed", log(), StringComparison.Ordinal);
+            AssertShellsEnded(fake);
         }
         finally
         {
@@ -113,6 +122,7 @@ public sealed class DevChildExitTests
         try
         {
             await WaitForReadyAsync(fake, 1, dev, log, stop.Token);
+            AssertShellAlive(fake, 1);
             var manifest = Path.Combine(cli.Directory, "Model", "aronia.schema.json");
             await File.WriteAllTextAsync(manifest, Manifest("shop"), TestContext.Current.CancellationToken);
             await WaitForStartedAsync(fake, 2, dev, log, stop.Token);
@@ -121,9 +131,11 @@ public sealed class DevChildExitTests
             await WaitForReadyAsync(fake, 3, dev, log, stop.Token);
             await Task.Delay(300, TestContext.Current.CancellationToken);
             Assert.False(dev.IsCompleted, $"aronia dev stopped at two quick restarts:\n{log()}");
+            AssertShellAlive(fake, 3);
             await stop.CancelAsync();
             Assert.Equal(0, await dev.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
             Assert.DoesNotContain("processFailed", log(), StringComparison.Ordinal);
+            AssertShellsEnded(fake);
         }
         finally
         {
@@ -138,6 +150,7 @@ public sealed class DevChildExitTests
 
         public void Dispose()
         {
+            KillShells(Dir);
             Environment.SetEnvironmentVariable("PATH", oldPath);
             Environment.SetEnvironmentVariable("DOTNET_HOST_PATH", oldDotnetHostPath);
         }
@@ -172,11 +185,11 @@ public sealed class DevChildExitTests
             try { generation = Number(fs.readFileSync(state + '/next-generation', 'utf8')) + 1; } catch {}
             fs.writeFileSync(state + '/next-generation', String(generation));
             fs.writeFileSync(`${state}/host-${generation}.pid`, String(process.pid));
-            if (generation === 1) {
-              // A descendant that ignores SIGTERM holds the first host's process group during the stop grace, so the
-              // main loop is between the old host and the new one when it wakes.
-              spawn('/bin/sh', ['-c', 'trap "" TERM; while :; do sleep 1; done'], { stdio: 'ignore' });
-            }
+            // A descendant that ignores SIGTERM holds the host's process group during the stop grace, so the main loop
+            // is between the old host and the new one when it wakes. The loop ends on its own as a second safety, and
+            // the pid lets the test kill it if an assertion fails before aronia dev's cleanup does.
+            const shell = spawn('/bin/sh', ['-c', 'trap "" TERM; i=0; while [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done'], { stdio: 'ignore' });
+            fs.writeFileSync(`${state}/shell-${generation}.pid`, String(shell.pid));
             process.on('SIGTERM', () => process.exit(0));
             const token = process.env.Aronia__Authoring__DevelopmentToken;
             const server = http.createServer((request, response) => {
@@ -195,7 +208,17 @@ public sealed class DevChildExitTests
             File.SetUnixFileMode(fakeDotnet, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
         Environment.SetEnvironmentVariable("PATH", Path.Combine(cli.Directory, "bin") + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
-        Environment.SetEnvironmentVariable("DOTNET_HOST_PATH", fakeDotnet);
+        // The CLI's hidden group wrapper starts through DOTNET_HOST_PATH when it isn't itself dotnet. Run it as the
+        // CLI's apphost, not the dotnet muxer: the muxer resolves the inner `dotnet` to itself instead of the PATH, so
+        // the fake dotnet below would never be used for `dotnet watch run`.
+        var apphost = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "aronia.exe" : "aronia");
+        var wrapper = cli.Write("bin/aronia-wrapper",
+            $"#!/bin/sh\n# InOwnGroup passes the assembly before __dev-group; the apphost already loads it.\nshift\nexec '{apphost}' \"$@\"\n");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(wrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        Environment.SetEnvironmentVariable("DOTNET_HOST_PATH", wrapper);
         return state;
     }
 
@@ -220,6 +243,66 @@ public sealed class DevChildExitTests
         var pid = int.Parse(File.ReadAllText(Path.Combine(fake.Dir, $"host-{generation}.pid")).Trim());
         using var process = Process.GetProcessById(pid);
         process.Kill();
+    }
+
+    private static void AssertShellAlive(FakeProject fake, int generation)
+    {
+        var file = Path.Combine(fake.Dir, $"shell-{generation}.pid");
+        Assert.True(File.Exists(file), $"Host {generation} didn't write its shell's pid to {file}.");
+        var pid = int.Parse(File.ReadAllText(file).Trim());
+        Assert.True(IsAlive(pid), $"The shell {pid} started by host {generation} is not running before the stop.");
+    }
+
+    private static void AssertShellsEnded(FakeProject fake)
+    {
+        var files = Directory.GetFiles(fake.Dir, "shell-*.pid");
+        Assert.NotEmpty(files);
+        foreach (var file in files)
+        {
+            var pid = int.Parse(File.ReadAllText(file).Trim());
+            Assert.False(IsAlive(pid), $"The shell {pid} started by {Path.GetFileNameWithoutExtension(file)} is still running.");
+        }
+    }
+
+    private static void KillShells(string state)
+    {
+        if (!Directory.Exists(state))
+        {
+            return;
+        }
+        foreach (var file in Directory.EnumerateFiles(state, "shell-*.pid"))
+        {
+            if (!int.TryParse(File.ReadAllText(file).Trim(), out var pid))
+            {
+                continue;
+            }
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    process.WaitForExit(5000);
+                }
+            }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or Win32Exception)
+            {
+                // It ended on its own.
+            }
+        }
+    }
+
+    private static bool IsAlive(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 
     private static async Task WaitForStartedAsync(FakeProject fake, int generation, Task<int> dev, Func<string> log, CancellationToken ct)

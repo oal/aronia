@@ -28,6 +28,8 @@ export interface Call {
   confirmToken: string | null;
   /** The request outlives the page that makes it. */
   keepalive?: true;
+  /** The Range header, when the call sent one (a media element or a ranged read). */
+  range?: string | null;
 }
 
 /**
@@ -39,9 +41,15 @@ export type TurnStep = { event: string; data: Json; /** The event's own id, whic
 /**
  * A response: its status, JSON body and any extra headers (a dry run's `aronia-confirm-token`); or an assistant turn's
  * event stream (`events`), sent as server-sent events step by step. A stream stops when the request is aborted. Or a
- * file served beside the page (`file`, its address): its bytes are fetched when asked for.
+ * file served beside the page (`file`, its address): its bytes are fetched when asked for. Or raw bytes (`bytes`), as
+ * a media file is served.
  */
-export type Answer = { status: number; body: Json; headers?: { [name: string]: string } } | { status: 200; events: readonly TurnStep[]; body?: never } | { status: 200; file: string; body?: never } | undefined;
+export type Answer =
+  | { status: number; body: Json; headers?: { [name: string]: string } }
+  | { status: number; bytes: Uint8Array; headers?: { [name: string]: string }; body?: never }
+  | { status: 200; events: readonly TurnStep[]; body?: never }
+  | { status: 200; file: string; body?: never }
+  | undefined;
 
 /** `entries.find`'s and `entries.search`'s `q` in the easy cases: every word somewhere in the text, in any order. */
 export const hasWords = (text: string | null | undefined, q: string): boolean => {
@@ -133,6 +141,7 @@ export function fakeHost(answers: Handler, { user = OLA, signedIn }: SignedIn = 
       idempotencyKey: new Headers(init?.headers).get("idempotency-key"),
       file: init?.body instanceof FormData ? ((init.body.get("file") as File | null)?.name ?? null) : null,
       confirmToken: new Headers(init?.headers).get("aronia-confirm-token"),
+      range: new Headers(init?.headers).get("range"),
       ...(init?.keepalive ? { keepalive: true as const } : {}),
     };
     calls.push(call);
@@ -151,6 +160,7 @@ export function fakeHost(answers: Handler, { user = OLA, signedIn }: SignedIn = 
     const answer = (await handle(call)) ?? defaults(call);
     if (answer && "events" in answer) return stream(answer.events, init?.signal ?? null);
     if (answer && "file" in answer) return fetch(answer.file, { signal: init?.signal ?? null });
+    if (answer && "bytes" in answer) return new Response(answer.bytes as unknown as BodyInit, { status: answer.status, ...(answer.headers ? { headers: answer.headers } : {}) });
     return answer ? json(answer.status, withAddresses(answer.body), answer.headers) : json(404, { code: "not_found", title: "Not found", status: 404, reason: "operation" });
   };
   const env: SessionEnvironment = {

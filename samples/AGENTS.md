@@ -43,6 +43,8 @@ pnpm --filter example-web dev                    # Vite dev server (port 3000, o
 cd samples/web && ARONIA_URL=http://localhost:5180 pnpm start   # the production build, served with srvx on :3000
 ```
 
+The contact page's form posts to `/__aronia/form`, which sends it on to the CMS with `ARONIA_FORMS_TOKEN`, a service token with the scope `forms:submit` (made with `aronia op tokens.create name="Website forms" kind=service 'scopes=["forms:submit"]' 'roles=["viewer"]' --json`). Without it a send answers 503 and asks the visitor to try again; the page itself still draws.
+
 It renders whatever is published. Seed the sample content from `samples/`:
 `dotnet run --project ../src/Aronia.Cli -- login` then `dotnet run --project ../src/Aronia.Cli -- seed` (pages, articles,
 authors, tags, the site settings, the `main` and `footer` menus and redirects; applying it again changes nothing). The

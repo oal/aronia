@@ -188,4 +188,53 @@ public sealed class PlanCheckCommandTests
         Assert.Contains("required", text.Out, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task The_sample_seed_passes_the_empty_check()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        var run = await cli.RunAsync("apply", Repo.PathOf("samples", "seed", "plan.yaml"), "--check", "--empty", "--json");
+        var data = run.Data;
+        Assert.True(run.Exit == 0, $"exit {run.Exit}: {(data is null ? run.Problem.ToJsonString() : data.ToJsonString())[..Math.Min(2000, (data is null ? run.Problem.ToJsonString() : data.ToJsonString()).Length)]}");
+        Assert.True((bool)data!["valid"]!);
+        Assert.Equal(0, (int)data["problemCount"]!);
+        Assert.Empty(data["unresolvedKeys"]!.AsArray());
+        var notChecked = data["notChecked"]!.AsArray().Select(n => (string)n!).ToList();
+        Assert.Contains(notChecked, n => n.Contains("between the plan's own entries", StringComparison.Ordinal));
+        Assert.DoesNotContain(notChecked, n => n.Contains("stored fields", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Empty_check_passes_after_a_seed_entry_was_deleted_while_the_normal_check_fails()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        (await cli.RunAsync("seed")).Ok();
+        var deleted = Aronia.Plans.DeterministicId.Create(Guid.Parse("3d7c1f0e-5b2a-4c8d-9e6f-a1b2c3d4e5f6"), "autumn-layering");
+        await host.ExecuteAsync(new Operations.Entries.DeleteEntry { Entry = new Aronia.Content.EntryRef(deleted) });
+        var plan = Repo.PathOf("samples", "seed", "plan.yaml");
+        var normal = await cli.RunAsync("apply", plan, "--check", "--json");
+        Assert.Equal(5, normal.Exit);
+        Assert.False((bool)normal.Data!["valid"]!);
+        var empty = await cli.RunAsync("apply", plan, "--check", "--empty", "--json");
+        Assert.True(empty.Exit == 0, $"exit {empty.Exit}: {(empty.Data is null ? empty.Problem.ToJsonString() : empty.Data.ToJsonString())[..Math.Min(2000, (empty.Data is null ? empty.Problem.ToJsonString() : empty.Data.ToJsonString()).Length)]}");
+        Assert.True((bool)empty.Data!["valid"]!);
+        Assert.Equal(0, (int)empty.Data["problemCount"]!);
+    }
+
+    [Fact]
+    public async Task Empty_without_check_is_a_usage_error()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        cli.Requests.Clear();
+        var run = await cli.RunAsync("apply", Repo.PathOf("samples", "seed", "plan.yaml"), "--empty", "--json");
+        Assert.NotEqual(0, run.Exit);
+        Assert.Contains("--empty needs --check", (string?)run.Problem["message"], StringComparison.Ordinal);
+        Assert.DoesNotContain(cli.Requests, r => r.Contains("plans/check", StringComparison.Ordinal));
+    }
+
 }

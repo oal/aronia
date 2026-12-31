@@ -247,8 +247,8 @@ Then the loop is:
   again and repairs what drifted. A failed first seed that wrote some entries leaves the database nonempty, so later
   starts skip it with that message, which names `aronia seed` as the way to apply the plan after fixing it.
   `aronia seed` applies the seed plan through `plans.apply` (a second apply reports every step `unchanged` and
-  publishes nothing). `aronia reset` reads the seed and checks it with `plans.check` first, so a missing or invalid
-  seed deletes nothing (one too large to check is a warning; `--no-seed` skips the seed). It then runs `system.reset`,
+  publishes nothing). `aronia reset` reads the seed and checks it with `plans.check` (`empty: true`) first, so a missing or invalid
+  one deletes nothing (one too large to check is a warning; `--no-seed` skips it). It then runs `system.reset`,
   which deletes all content and keeps the schema, sites, users and tokens, and applies the seed again. The domain core
   refuses it outside `development` and `test`. `test` is allowed so a deployed demo or QA host can start over. The dry
   run counts with a plain read (the entry count and the event log's last position and size, which a confirm token

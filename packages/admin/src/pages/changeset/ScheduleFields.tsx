@@ -2,7 +2,8 @@
 // the instant they name in that zone and in the browser's. A changeset's Schedule… and the entry's publish dialog share it.
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 import type { Lapse } from "../../editor/publish/sharedMove.js";
-import { Notice } from "../../components/ui.js";
+import { InputError, Notice } from "../../components/ui.js";
+import { useUnreadable } from "../../components/unreadable.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { browserZone, formatInZone, timeZones, wallClockInputs, weekdayOf, zonedInstant, zoneLabel } from "./zones.js";
 
@@ -59,7 +60,9 @@ export function ScheduleFields({ when, id = "schedule", hasZone = true }: { when
   const { t } = i18n;
   const { own, zone, date, time, instant } = when;
   const zones = useMemo(() => timeZones(own), [own]);
-  const ids = { date: useId(), day: useId(), time: useId(), zone: useId() };
+  const ids = { date: useId(), day: useId(), dateError: useId(), time: useId(), timeError: useId(), zone: useId() };
+  const dateUnreadable = useUnreadable(date);
+  const timeUnreadable = useUnreadable(time);
   // Each zone by its place and its offset on the chosen day (the IANA name stays the value), sorted by place.
   const at = instant ? instant.getTime() : Date.now();
   const day = Math.floor(at / 86_400_000);
@@ -76,17 +79,53 @@ export function ScheduleFields({ when, id = "schedule", hasZone = true }: { when
             {t("schedule.date")}
           </label>
           <div className="schedule-date">
-            <input id={ids.date} className="input" type="date" value={date} onChange={(e) => when.setDate(e.target.value)} required aria-describedby={ids.day} data-testid={`${id}-date`} />
+            <input
+              id={ids.date}
+              className="input"
+              type="date"
+              value={date}
+              onChange={(e) => when.setDate(e.target.value)}
+              required
+              aria-invalid={dateUnreadable.bad || undefined}
+              aria-describedby={dateUnreadable.bad ? `${ids.day} ${ids.dateError}` : ids.day}
+              data-testid={`${id}-date`}
+              {...dateUnreadable.on}
+            />
             <span id={ids.day} className="schedule-weekday" data-testid={`${id}-weekday`}>
               {weekday}
             </span>
           </div>
+          {dateUnreadable.bad ? (
+            <InputError id={ids.dateError} testId={`${id}-date-unreadable`}>
+              {t("date.unreadable")}
+            </InputError>
+          ) : dateUnreadable.held ? (
+            <InputError held>{t("date.unreadable")}</InputError>
+          ) : null}
         </div>
         <div className="field">
           <label className="field-label" htmlFor={ids.time}>
             {t("schedule.time")}
           </label>
-          <input id={ids.time} className="input" type="time" value={time} onChange={(e) => when.setTime(e.target.value)} required data-testid={`${id}-time`} />
+          <input
+            id={ids.time}
+            className="input"
+            type="time"
+            value={time}
+            onChange={(e) => when.setTime(e.target.value)}
+            required
+            aria-invalid={timeUnreadable.bad || undefined}
+            aria-describedby={timeUnreadable.bad ? ids.timeError : undefined}
+            data-testid={`${id}-time`}
+            {...timeUnreadable.on}
+          />
+          {timeUnreadable.bad ? (
+            <InputError id={ids.timeError} testId={`${id}-time-unreadable`}>
+              {t("time.unreadable")}
+            </InputError>
+          ) : timeUnreadable.held ? (
+            <InputError held>{t("time.unreadable")}</InputError>
+          ) : null}
         </div>
         {!hasZone ? null : <div className="field schedule-zone">
           <label className="field-label" htmlFor={ids.zone}>

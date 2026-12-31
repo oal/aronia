@@ -30,7 +30,7 @@ const targets: Json[] = [
   { key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
   { key: "article", kind: "entry", name: "Article", label: "Article", localized: true, titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", required: true, localized: true }] },
   { key: "landingPage", kind: "page", name: "Landing page", label: "Landing page", localized: true, titleField: "title", route: { pattern: "{parent}/{slug}", tree: true }, fields: [{ key: "title", kind: "text", label: "Title", required: true, localized: true }] },
-  { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt text" }, { key: "file", kind: "blob" }] },
+  { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt text" }, { key: "decorative", kind: "boolean", label: "Decorative" }, { key: "file", kind: "blob" }] },
 ];
 
 /**
@@ -112,6 +112,22 @@ export const File = story({
 });
 
 const scratch: Scratch = { fields: [{ key: "speaker", kind: "ref", targets: ["author", "article"], label: "Speaker", nullable: true }], values: {}, types: targets };
+
+const formTarget: Json = {
+  key: "form",
+  kind: "entry",
+  name: "Form",
+  label: "Form",
+  localized: true,
+  titleField: "title",
+  allowedSites: ["main"],
+  fields: [
+    { key: "title", kind: "text", label: "Title", required: true, localized: true },
+    { key: "submitText", kind: "text", label: "Send button text", required: true, localized: true },
+    { key: "successMessage", kind: "text", label: "Message after sending", nullable: true, localized: true },
+  ],
+};
+const formScratch: Scratch = { fields: [], values: {}, types: [formTarget, ...targets] };
 
 function PickerOpen({ assets }: { assets?: boolean }) {
   const [open, setOpen] = useState(true);
@@ -221,6 +237,57 @@ export const CreateNewForm: Story = {
         {({ session, type }) => (
           <div className="dialog picker story-dialog" role="dialog" aria-label="Create new">
             <CreatedForm changeset={null} entry={{ id: SAMPLE_ID, type: type.key, locale: null, sys: session.sys, fields: session.values } as Entry} type={type} onDone={() => undefined} />
+          </div>
+        )}
+      </ScratchForm>
+    </StoryRouter>
+  ),
+  parameters: { fakeHost: formHost(scratch) },
+};
+
+/** Create new from a [RequiresTargetLanguage] reference: the dialog names every language the new entry gets. */
+export const CreateNewWithTargetLanguages: Story = {
+  args: Reference.args!,
+  render: () => (
+    <StoryRouter path="/entries/sample">
+      <ScratchForm scratch={formScratch}>
+        {({ model }) => (
+          <div className="dialog picker story-dialog" role="dialog" aria-label="Create new">
+            <CreateStep types={[model.types.get("form")!]} reference={{ site: "main", required: false }} languages={["en", "nb"]} onCreated={() => undefined} onBack={() => undefined} />
+          </div>
+        )}
+      </ScratchForm>
+    </StoryRouter>
+  ),
+  parameters: { fakeHost: formHost(formScratch) },
+};
+
+/** Create new on its own: the site's languages, with its default chosen from the start. */
+export const CreateNewWithLanguages: Story = {
+  args: Reference.args!,
+  render: () => (
+    <StoryRouter path="/entries/sample">
+      <ScratchForm scratch={formScratch}>
+        {({ model }) => (
+          <div className="dialog picker story-dialog" role="dialog" aria-label="Create new">
+            <CreateStep types={[model.types.get("form")!]} scope={{ model, site: "main", changeset: null, locale: "en" }} onCreated={() => undefined} onBack={() => undefined} />
+          </div>
+        )}
+      </ScratchForm>
+    </StoryRouter>
+  ),
+  parameters: { fakeHost: formHost(formScratch) },
+};
+
+/** The created entry's form says which languages couldn't be added; it still opens and is picked. */
+export const CreateNewFormMissingLanguages: Story = {
+  args: Reference.args!,
+  render: () => (
+    <StoryRouter path="/entries/sample">
+      <ScratchForm scratch={scratch}>
+        {({ session, type }) => (
+          <div className="dialog picker story-dialog" role="dialog" aria-label="Create new">
+            <CreatedForm changeset={null} missingLanguages={["nb"]} entry={{ id: SAMPLE_ID, type: type.key, locale: null, sys: session.sys, fields: session.values } as Entry} type={type} onDone={() => undefined} />
           </div>
         )}
       </ScratchForm>

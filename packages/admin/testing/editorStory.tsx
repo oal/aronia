@@ -38,8 +38,10 @@ export interface Scratch {
   types?: Json[];
   objects?: Json[];
   enums?: Json[];
-  /** The type has variants (the form is the `en` one). */
+  /** The type has variants (the form is the `en` one unless `locale` says otherwise). */
   localized?: boolean;
+  /** The locale the form is open in (default `en`). */
+  locale?: string;
   /** Overrides of the entry's sys (its markers in `conflicts`, its status). */
   sys?: { [key: string]: Json };
   /** Problems a check found, by top field. */
@@ -73,7 +75,7 @@ function scratchEntry(scratch: Scratch): Entry {
   const entry: Json = {
     id: SAMPLE_ID,
     type: "sample",
-    locale: scratch.localized ? "en" : null,
+    locale: scratch.localized ? (scratch.locale ?? "en") : null,
     sys: {
       site: "main",
       version: null,
@@ -101,7 +103,7 @@ export function ScratchForm({ scratch, children }: { scratch: Scratch; children?
   const { api } = useApp();
   const model = useMemo(() => readForm(manifestOfScratch(scratch) as Parameters<typeof readForm>[0], i18n.lang), [scratch, i18n.lang]);
   const type = model.types.get("sample")!;
-  const target: EditorTarget = useMemo(() => ({ entry: SAMPLE_ID, locale: scratch.localized ? "en" : null, changeset: scratch.changeset ?? null }), [scratch]);
+  const target: EditorTarget = useMemo(() => ({ entry: SAMPLE_ID, locale: scratch.localized ? (scratch.locale ?? "en") : null, changeset: scratch.changeset ?? null }), [scratch]);
   const [session] = useState(() => new EditorSession(api, target, scratchEntry(scratch), sessionOptions(model, type)));
   const [saving] = useState(() => new FormSaving(api, { session, model, type }));
   useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);

@@ -232,6 +232,33 @@ it("says the form could not be sent after 400, 404 or 413", async () => {
   }
 });
 
+it("leaves out the colon in the summary when a label ends in punctuation", async () => {
+  vi.stubGlobal("fetch", async () =>
+    new Response(JSON.stringify({ status: "problems", problems: { question: "Choose one of the options." } }), { status: 422 }));
+  const question = `<div class="aronia-form-field" data-aronia-input="question" data-aronia-label="What is it about?" data-aronia-error-id="question-0-error">
+      <label for="question-0">What is it about?</label>
+      <input type="text" id="question-0" name="answers[question]" />
+    </div>`;
+  const form = addForm("0", question);
+  await load();
+  await submit(form);
+  expect([...form.querySelectorAll(".aronia-form-errors li")].map((li) => li.textContent)).toEqual([
+    "What is it about? Choose one of the options.",
+  ]);
+});
+
+it("follows only a same-site successPage and shows the message for any other", async () => {
+  const assigned: string[] = [];
+  vi.stubGlobal("location", { assign: (url: string) => assigned.push(url) });
+  vi.stubGlobal("fetch", async () =>
+    new Response(JSON.stringify({ status: "sent", successMessage: "Thanks.", successPage: "https://evil.example.net/thanks" }), { status: 200 }));
+  const form = addForm("0");
+  await load();
+  await submit(form);
+  expect(assigned).toEqual([]);
+  expect(document.querySelector(".aronia-form-sent")?.textContent).toBe("Thanks.");
+});
+
 it("a choice group's fieldset carries the help and error text, not each radio", async () => {
   vi.stubGlobal("fetch", async () =>
     new Response(JSON.stringify({ status: "problems", problems: { topic: "Choose one of the options." } }), { status: 422 }));

@@ -4480,6 +4480,7 @@ export interface EntriesPublishInput {
   locales?: string[] | null;
   invariant?: boolean | null;
   publishUntil?: string | null;
+  publishUntilLocales?: string[] | null;
   with?: string[] | null;
 }
 
@@ -6237,6 +6238,8 @@ export interface EntriesUpdateResult {
 export interface EntriesValidateInput {
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   entry: string;
+  locales?: string[] | null;
+  invariant?: boolean | null;
   with?: string[] | null;
 }
 
@@ -7262,6 +7265,7 @@ export interface PlansCheckInput {
     })[];
     publish?: boolean;
   };
+  empty?: boolean | null;
 }
 
 export interface PlansCheckResult {
@@ -8760,6 +8764,15 @@ export interface UploadsGetResult {
   createdAt: string;
 }
 
+export interface UploadsLinkInput {
+  sha256: string;
+}
+
+export interface UploadsLinkResult {
+  url: string;
+  expiresAt: string;
+}
+
 export interface UsersDeleteInput {
   user: string;
 }
@@ -9550,7 +9563,7 @@ export interface AuthoringOperations {
   "passkeys.register": { input: PasskeysRegisterInput; result: PasskeysRegisterResult };
   /** Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. Starting content declared on a type is not applied by plan steps: only entries.create applies it. A dry run is the real run, rolled back. */
   "plans.apply": { input: PlansApplyInput; result: PlansApplyResult };
-  /** Check a plan without applying it: types, fields and properties the model doesn't have; value shapes, patterns, limits and required fields (told apart from errors applying refuses); components, rich text and Markdown; keys and placement; and references, all at once, with a step and field path. Writes nothing, takes no locks, and has no transaction or low dry-run limit (up to Aronia:Plans:CheckStepLimit, default 50,000 steps). Says what it did not check: routes, uniqueness, permissions, stored fields left alone, blobs and changesets. */
+  /** Check a plan without applying it: types, fields and properties the model doesn't have; value shapes, patterns, limits and required fields (told apart from errors applying refuses); components, rich text and Markdown; keys and placement; and references, all at once, with a step and field path. Writes nothing, takes no locks, and has no transaction or low dry-run limit (up to Aronia:Plans:CheckStepLimit, default 50,000 steps). Says what it did not check: routes, uniqueness, permissions, stored fields left alone, blobs and changesets. With empty true it ignores stored content, as after a reset, so every key and id must come from the plan itself. */
   "plans.check": { input: PlansCheckInput; result: PlansCheckResult };
   /** Say that the caller no longer has an entry open in an editing form. Someone else's presence is left alone (left: false). */
   "presence.leave": { input: PresenceLeaveInput; result: PresenceLeaveResult };
@@ -9630,6 +9643,8 @@ export interface AuthoringOperations {
   "uploads.file": { input: UploadsFileInput; result: Blob };
   /** Read an uploaded blob by its SHA-256 (lowercase hex), or by the SHA-256 of the file as it was uploaded when the stored bytes differ (an image's location stripped): whether the file is here already, so a client uploads only what is missing. The result names the stored blob's sha256. */
   "uploads.get": { input: UploadsGetInput; result: UploadsGetResult };
+  /** A signed, short-lived URL for an uploaded blob's file, by its SHA-256 (lowercase hex): works without a bearer token until the end of the hour after the one it was made in, for that blob only, and the content endpoint takes range requests, so a media element can play and seek it. Use it instead of uploads.file wherever a video or audio element loads the file. */
+  "uploads.link": { input: UploadsLinkInput; result: UploadsLinkResult };
   /** Delete a user: their grants, passkeys, password, identity provider links, tokens, connections and sessions go, and their events keep a pseudonymous id instead of theirs, without their name or email. It can't be undone (agents confirm it with their dry run's token; the CLI asks first). You need every permission the user has, and the last user who has signed in and holds roles.manage through stored roles can't be deleted when no configuration grant gives it to someone who isn't disabled. Roles granted in configuration stay there. */
   "users.delete": { input: UsersDeleteInput; result: UsersDeleteResult };
   /** Disable a user: they sign in nowhere, and their tokens (and the tokens made with them), connections and sessions are revoked at once. Their passkeys and roles stay, for users.enable. You need every permission the user has (so users.manage alone can't disable an administrator), and you can't disable the last who can give roles back (a user who has signed in and holds roles.manage through stored roles, or one a configuration grant gives it to). */
@@ -9799,6 +9814,7 @@ export const AUTHORING_ROUTES = {
   "uploads.create": { method: "POST", path: "uploads", params: [], status: 201, dryRun: true, file: false, stream: false },
   "uploads.file": { method: "GET", path: "uploads/{sha256}/file", params: ["sha256"], status: 200, dryRun: false, file: true, stream: false },
   "uploads.get": { method: "GET", path: "uploads/{sha256}", params: ["sha256"], status: 200, dryRun: false, file: false, stream: false },
+  "uploads.link": { method: "GET", path: "uploads/{sha256}/link", params: ["sha256"], status: 200, dryRun: false, file: false, stream: false },
   "users.delete": { method: "POST", path: "users/{user}/delete", params: ["user"], status: 200, dryRun: true, file: false, stream: false },
   "users.disable": { method: "POST", path: "users/{user}/disable", params: ["user"], status: 200, dryRun: true, file: false, stream: false },
   "users.enable": { method: "POST", path: "users/{user}/enable", params: ["user"], status: 200, dryRun: true, file: false, stream: false },

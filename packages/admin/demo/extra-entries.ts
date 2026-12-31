@@ -5,6 +5,7 @@ import type { JsonValue } from "@aronia-cms/client";
 import { canonical } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
 import { leaseAnswer } from "../testing/live.js";
+import { fixtureMediaDataUrl, fixturePlayableType, fixtureWav, fixtureWebm, mediaAnswer } from "../testing/fixtures.js";
 import type { Answer, Call, Json } from "../testing/fakeHost.js";
 import type { Actor, Fields } from "./content.js";
 import { photos } from "./photos.js";
@@ -75,6 +76,11 @@ function mediaTypeOf(name: string): string {
   if (lower.endsWith(".png")) return "image/png";
   if (lower.endsWith(".webp")) return "image/webp";
   if (lower.endsWith(".svg")) return "image/svg+xml";
+  if (lower.endsWith(".webm")) return "video/webm";
+  if (lower.endsWith(".mp4")) return "video/mp4";
+  if (lower.endsWith(".wav")) return "audio/wav";
+  if (lower.endsWith(".mp3")) return "audio/mpeg";
+  if (lower.endsWith(".avi")) return "video/x-msvideo";
   return "image/jpeg";
 }
 
@@ -114,7 +120,7 @@ export interface ExtraEntries {
   /** Its entries in a changeset. */
   heldIn: (changeset: string) => HeldEntry[];
   /** Moves an entry's shared draft into a changeset (changesets.addEntry with move). */
-  moveInto: (id: string, changeset: string) => void;
+  moveInto: (id: string, changeset: string, parts?: readonly string[]) => void;
   publishIn: (changeset: string) => void;
   /** Takes what a changeset has of an entry out of it, into the shared draft when `keep` (changesets.removeEntry). */
   removeFrom: (id: string, changeset: string, keep: boolean) => void;
@@ -346,6 +352,24 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
       if (info.mediaType === "application/pdf") return ok("<html><body>Demonstration PDF</body></html>" as Json, { "content-type": "text/html" });
       return { status: 200, file: journalPictures[sha] ?? photos.lake };
     }
+    const uploadLink = new RegExp(`^${BASE}/uploads/([^/]+)/link$`).exec(path);
+    if (uploadLink && call.method === "GET") {
+      const sha = decodeURIComponent(uploadLink[1] ?? "");
+      const info = blobs.get(sha) ?? uploads.get(sha);
+      if (!info) return refused(404, "not_found", "blob", "No file has that fingerprint.");
+      const playable = fixturePlayableType(info.mediaType);
+      const media = playable === null ? null : fixtureMediaDataUrl(playable);
+      return ok({ url: media ?? `${BASE}/uploads/${sha}/content?access=4102444800~demo`, expiresAt: "2100-01-01T00:00:00Z" });
+    }
+    const uploadContent = new RegExp(`^${BASE}/uploads/([^/]+)/content$`).exec(path);
+    if (uploadContent && call.method === "GET") {
+      const sha = decodeURIComponent(uploadContent[1] ?? "");
+      const info = blobs.get(sha) ?? uploads.get(sha);
+      if (!info) return refused(404, "not_found", "blob", "No file has that fingerprint.");
+      if (info.mediaType.startsWith("audio/")) return mediaAnswer(fixtureWav(), "audio/wav", call.range, info.name);
+      if (info.mediaType.startsWith("video/")) return mediaAnswer(fixtureWebm(), "video/webm", call.range, info.name);
+      return refused(404, "not_found", "blob", "No media file has that fingerprint.");
+    }
     const uploadGet = new RegExp(`^${BASE}/uploads/([^/]+)$`).exec(path);
     if (uploadGet && call.method === "GET") {
       const sha = decodeURIComponent(uploadGet[1] ?? "");
@@ -437,7 +461,16 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
       return ok({ entry: dry ? { ...view, fields: copy(next) } : view, draft: { revision: entry.revision.get(keyOf(layer, locale)) ?? 2, changedFields: fieldChanges(publishedOf(entry, locale), next).map((c) => c.path), conflicts: [] }, warnings: [] });
     }
     if (rest === "/validate") return { status: 200, body: { valid: true, problem: null, problems: [], problemCount: 0 } };
-    if (rest === "/publish" && call.method === "POST") return publish(entry, layer, locale, dry);
+    if (rest === "/publish" && call.method === "POST") {
+      const named = Array.isArray(body["locales"]) && entry.localized ? (body["locales"] as string[]) : [locale];
+      const going = named.filter((at) => fieldChanges(publishedOf(entry, at), fieldsOf(entry, layer, at) ?? {}).length > 0);
+      const answers = (going.length > 0 ? going : [named[0] ?? locale]).map((at) => publish(entry, layer, at, dry));
+      const first = answers[0]!;
+      if (first.status !== 200 || !("body" in first)) return first;
+      const parts = going.map((at) => ({ locale: at, version: `v-${entry.id}`, number: 2 }));
+      const changes = answers.flatMap((one) => (one && "body" in one ? ((one.body as Row)["changes"] as Json[]) : []));
+      return { ...first, body: { ...(first.body as Row), changes, unchanged: going.length === 0, published: going.length === 0 ? null : { version: `v-${entry.id}`, number: 2, routes: [], parts, locales: going } } as unknown as Json };
+    }
     if (rest === "/discard" || rest === "/drafts/discard") {
       const changes = fieldChanges(fieldsOf(entry, layer, locale), publishedOf(entry, locale));
       if (dry) return ok({ entry: viewOf(entry, layer, locale), target: { kind: layer === "shared" ? "shared" : "changeset" }, discarded: [{ locale }], changes }, { "aronia-confirm-token": "ct_discard" });
@@ -454,7 +487,7 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
     if (rest === "/drafts") {
       const items = localesOf(entry).flatMap((locale) => {
         const draft = entry.fields.get(keyOf("shared", locale));
-        return draft === undefined ? [] : [{ changeset: null, locale, revision: entry.revision.get(keyOf("shared", locale)) ?? 2, changedFields: fieldChanges(publishedOf(entry, locale), draft).map((c) => c.path), conflicts: 0 }];
+        return draft === undefined ? [] : [{ changeset: null, locale, revision: entry.revision.get(keyOf("shared", locale)) ?? 2, changedFields: fieldChanges(publishedOf(entry, locale), draft).map((c) => c.path), conflicts: 0, updatedBy: entry.by, updatedAt: entry.updatedAt }];
       });
       return ok({ entry: entry.id, items, changes: [] } as unknown as Json);
     }
@@ -521,10 +554,11 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
         });
         return parts.length === 0 ? [] : [{ id: entry.id, type: entry.type, title: titleOf(entry, parts[0]!.fields), created: entry.published.size === 0, parts }];
       }),
-    moveInto: (id, changeset) => {
+    moveInto: (id, changeset, parts) => {
       const entry = entries.get(id);
       if (!entry) return;
       for (const locale of localesOf(entry)) {
+        if (parts !== undefined && !parts.includes(locale ?? "invariant")) continue;
         const from = keyOf("shared", locale);
         const draft = entry.fields.get(from);
         if (draft === undefined || fieldChanges(publishedOf(entry, locale), draft).length === 0) continue;

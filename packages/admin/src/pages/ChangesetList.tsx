@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button as AriaButton } from "react-aria-components";
 import type { AuthoringInput, AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useAdminClient, useApp, useSite, useWorkingIn } from "../app.js";
@@ -58,6 +58,8 @@ export function listInput(filters: ChangesetFilters, site: string | null = null)
 }
 
 const PAGE_SIZE = 50;
+/** How many more pages the list reads by itself when the requests read so far hold nothing. */
+const BY_ITSELF = 3;
 
 /** Every changeset the actor can see, most recently updated first, filtered by whose, state and kind. */
 export function ChangesetList({ filters }: { filters: ChangesetFilters }) {
@@ -90,6 +92,18 @@ export function ChangesetList({ filters }: { filters: ChangesetFilters }) {
   const states: Option<string>[] = [{ id: "any", label: t("changesets.anyState") }, ...CHANGESET_STATES.map((s) => ({ id: s, label: stateLabel(s) }))];
   const kinds: Option<string>[] = [{ id: "any", label: t("changesets.anyKind") }, ...CHANGESET_KINDS.map((k) => ({ id: k, label: kindLabel(k) }))];
   const items = query.data?.pages.flatMap((p) => p.items) ?? [];
+  // A page can be empty and still have a next (changesets.list looks at no more than 200 changesets at a time): read
+  // a few more by itself, then show the empty state with Show more.
+  const inputKey = JSON.stringify(input);
+  const [autoReads, setAutoReads] = useState<{ input: string; count: number }>({ input: inputKey, count: 0 });
+  const autoReadsHere = autoReads.input === inputKey ? autoReads.count : 0;
+  const emptyWithMore = query.data !== undefined && items.length === 0 && query.hasNextPage && !query.isError;
+  const autoReading = emptyWithMore && autoReadsHere < BY_ITSELF;
+  useEffect(() => {
+    if (!autoReading || query.isFetchingNextPage) return;
+    setAutoReads({ input: inputKey, count: autoReadsHere + 1 });
+    void query.fetchNextPage();
+  }, [autoReading, query.isFetchingNextPage, query.fetchNextPage, inputKey, autoReadsHere]);
   const active = [filters.show, filters.show === "review" ? undefined : filters.state, filters.kind].filter((f) => f !== undefined).length;
   const filtered = filters.show !== undefined || filters.state !== undefined || filters.kind !== undefined;
   const { setChangeset } = useWorkingIn();
@@ -160,9 +174,23 @@ export function ChangesetList({ filters }: { filters: ChangesetFilters }) {
       ) : query.isError ? (
         <ProblemNotice error={query.error} />
       ) : items.length === 0 ? (
-        <div className="card">
-          <EmptyState icon="changesets" title={filtered ? t("changesets.emptyFiltered") : t("changesets.empty")} />
-        </div>
+        autoReading ? (
+          <Loading label={t("common.loading")} />
+        ) : (
+          <div className="card">
+            <EmptyState
+              icon="changesets"
+              title={emptyWithMore ? t("changesets.emptySoFar") : filtered ? t("changesets.emptyFiltered") : t("changesets.empty")}
+              actions={
+                emptyWithMore ? (
+                  <Button onPress={() => void query.fetchNextPage()} isPending={query.isFetchingNextPage}>
+                    {query.isFetchingNextPage ? t("common.loading") : t("changesets.more")}
+                  </Button>
+                ) : undefined
+              }
+            />
+          </div>
+        )
       ) : (
         <>
           <ChangesetTable items={items} />

@@ -32,6 +32,7 @@ public sealed partial class RemoteMcpTests
         Assert.Equal("text/html", page.Content.Headers.ContentType!.MediaType);
         var csp = page.Headers.GetValues("Content-Security-Policy").Single();
         Assert.Contains("script-src 'self'", csp, StringComparison.Ordinal);
+        Assert.Contains("; media-src 'self'; connect-src 'self';", csp, StringComparison.Ordinal);
         Assert.Contains("frame-ancestors 'none'", csp, StringComparison.Ordinal);
         // M13-B: the preview pane frames the site's preview origin, and nothing else.
         Assert.EndsWith("; frame-src https://www.example.com", csp, StringComparison.Ordinal);
@@ -168,8 +169,8 @@ public sealed partial class RemoteMcpTests
         {
             var csp = page.Headers.GetValues("Content-Security-Policy").Single();
             Assert.DoesNotContain("frame-src", csp, StringComparison.Ordinal);
-            // No origin either: images from the admin's own origin and data: URLs only.
-            Assert.Contains("img-src 'self' data:; connect-src", csp, StringComparison.Ordinal);
+            // No origin either: images from the admin's own origin and data: URLs only, media from its own origin only.
+            Assert.Contains("img-src 'self' data:; media-src 'self'; connect-src 'self';", csp, StringComparison.Ordinal);
         }
         using var request = new HttpRequestMessage(HttpMethod.Post, "/auth/session/token");
         request.Headers.Add("Origin", setup.Host.Address!.GetLeftPart(UriPartial.Authority));
@@ -202,8 +203,8 @@ public sealed partial class RemoteMcpTests
         using var page = await http.GetAsync("/admin/", Ct);
         var csp = page.Headers.GetValues("Content-Security-Policy").Single();
         Assert.EndsWith("; frame-src https://vorschau.xn--bcher-kva.example.com:8443", csp, StringComparison.Ordinal);
-        // The site's origin, where its favicon is (its mark), the same way.
-        Assert.Contains("img-src 'self' data: https://bibliothek.xn--bcher-kva.example.com;", csp, StringComparison.Ordinal);
+        // The site's origin, where its favicon is (its mark), the same way; media stays on the admin's own origin.
+        Assert.Contains("img-src 'self' data: https://bibliothek.xn--bcher-kva.example.com; media-src 'self';", csp, StringComparison.Ordinal);
         var created = (await setup.Host.Authoring.PostJson("preview-tokens", new System.Text.Json.Nodes.JsonObject { ["site"] = "main", ["shared"] = true })).Expect(HttpStatusCode.Created).Json;
         var session = (await setup.Host.Query.GetJson("preview", PreviewTests.With((string)created["secret"]!))).Expect(HttpStatusCode.OK);
         Assert.Equal("https://xn--bcher-kva.example.com", (string?)session.Json["adminOrigin"]);

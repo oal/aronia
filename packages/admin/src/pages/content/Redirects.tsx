@@ -104,9 +104,9 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
   const verdict = useVerdict();
 
   const [adding, setAdding] = useState<{ from: string; locale: string | null } | null>(null);
-  const [made, setMade] = useState<{ id: string; from: string; warnings: readonly string[] } | null>(null);
+  const [made, setMade] = useState<{ id: string; from: string; at: Languages; warnings: readonly string[] } | null>(null);
   const [acting, setActing] = useState<{ action: EntryAction; id: string; from: string } | null>(null);
-  const [publishing, setPublishing] = useState<{ id: string; from: string } | null>(null);
+  const [publishing, setPublishing] = useState<{ id: string; from: string; at: Languages } | null>(null);
   const toast = useReleasedToast();
   const newButton = useRef<HTMLButtonElement>(null);
   const mayCreate = mayRun(access.data, "entries.create") && mayCreateType(access.data, site, type);
@@ -126,10 +126,10 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
     if (wasAdding.current && adding === null) newButton.current?.focus();
     wasAdding.current = adding !== null;
   }, [adding]);
-  const publishButton = (id: string, from: string, rights: RedirectItem["rights"]): ReactNode => {
+  const publishButton = (id: string, from: string, at: Languages, rights: RedirectItem["rights"]): ReactNode => {
     const action = publishes(rights);
     return action ? (
-      <Button size="sm" onPress={() => setPublishing({ id, from })} aria-label={t(action === "entry" ? "redirects.publishNamed" : "redirects.reviewNamed", { from })}>
+      <Button size="sm" onPress={() => setPublishing({ id, from, at })} aria-label={t(action === "entry" ? "redirects.publishNamed" : "redirects.reviewNamed", { from })}>
         {t(action === "entry" ? "redirects.publish" : "publish.request.open")}
       </Button>
     ) : null;
@@ -185,7 +185,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
             redirect.entry ? (
               <>
                 {open(redirect.entry.id, redirect.from ?? "", t("content.tree.open"), "redirect-open")}
-                {publishButton(redirect.entry.id, redirect.from ?? "", redirect.rights)}
+                {publishButton(redirect.entry.id, redirect.from ?? "", languagesOf(redirect.entry), redirect.rights)}
               </>
             ) : null
           }
@@ -202,7 +202,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
           {/* The lookup above offers the same where it found this one waiting. */}
           {asked !== null && check.data?.steps.some((s) => s.waiting?.entry?.id === made.id) ? null : (
             <div className="redirect-actions">
-              {publishButton(made.id, made.from, undefined)}
+              {publishButton(made.id, made.from, made.at, undefined)}
               {open(made.id, made.from, t("content.tree.open"), "redirect-open")}
             </div>
           )}
@@ -220,7 +220,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
             locale={adding.locale}
             onCancel={closeForm}
             onCreated={(result, from) => {
-              setMade({ id: result.entry.id, from, warnings: (result.warnings ?? []).map((w) => w.message) });
+              setMade({ id: result.entry.id, from, at: { locales: result.entry.sys.locales ?? [], locale: result.entry.locale }, warnings: (result.warnings ?? []).map((w) => w.message) });
               closeForm();
             }}
           />
@@ -285,7 +285,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
                       ) : (
                         <span className="redirect-actions">
                           {sharedOnly(entry, changeset) && changeset && mayRun(access.data, "changesets.addEntry") ? <AddToChangesetButton entry={entry.id} changeset={changeset} title={from} /> : null}
-                          {entry.status === "published" ? null : publishButton(entry.id, from, item.rights)}
+                          {entry.status === "published" ? null : publishButton(entry.id, from, languagesOf(entry), item.rights)}
                           {mayRun(access.data, "entries.delete") && rights.invariant.includes("content.delete") ? (
                             <Button size="sm" variant="quiet" icon="trash" aria-label={t("redirects.deleteNamed", { from })} onPress={() => setActing({ action: "delete", id: entry.id, from })} />
                           ) : null}
@@ -328,6 +328,8 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
           type={type}
           title={publishing.from}
           site={site}
+          locales={type.localized ? publishing.at.locales : []}
+          language={type.localized ? publishing.at.locale : null}
           onReleased={(released) => {
             setMade(null);
             toast.say(released);
@@ -338,6 +340,13 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
     </div>
   );
 }
+
+/** The languages a redirect's entry has, and the one its row is in. */
+interface Languages {
+  locales: readonly string[];
+  locale: string | null;
+}
+const languagesOf = ({ locales, locale }: NonNullable<RedirectItem["entry"]>): Languages => ({ locales, locale });
 
 /** What a redirect leads to: the page's title and its address, or the address somebody wrote. */
 function Destination({ item }: { item: RedirectItem }) {

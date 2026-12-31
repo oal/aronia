@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { releaseLeaseOnExit } from "../api.js";
 import { useApp } from "../app.js";
-import { Button } from "../components/ui.js";
+import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { typeLabel, type TypeDef } from "../model/form.js";
 import { titleOf } from "../model/title.js";
@@ -22,8 +22,23 @@ import { sessionOptions, useFormValue } from "./useFormValue.js";
  * message, and the same leave check before anything closes it (navigating away, switching where edits go). Done
  * writes what is left and picks it; while something isn't saved, Done stays and the notice says what.
  */
-export function CreatedForm({ entry, type, changeset, onDone }: { entry: Entry; type: TypeDef; /** Where it was made. */ changeset: string | null; onDone: (picked: Picked) => void }) {
-  const { t } = useI18n();
+export function CreatedForm({
+  entry,
+  type,
+  changeset,
+  missingLanguages = [],
+  onDone,
+}: {
+  entry: Entry;
+  type: TypeDef;
+  /** Where it was made. */
+  changeset: string | null;
+  /** Languages that couldn't be added after the entry was made; it exists without them. */
+  missingLanguages?: readonly string[] | undefined;
+  onDone: (picked: Picked) => void;
+}) {
+  const i18n = useI18n();
+  const { t } = i18n;
   const { api, session: auth } = useApp();
   const parent = useForm();
   const model = parent.model;
@@ -46,12 +61,24 @@ export function CreatedForm({ entry, type, changeset, onDone }: { entry: Entry; 
       setBusy(false);
       return;
     }
-    onDone({ id: entry.id, type: type.key, title: titleOf(type, session.values) ?? session.sys.title, status: session.sys.status, url: session.sys.address ?? null });
-  }, [session, saving, type, entry.id, onDone]);
+    onDone({
+      id: entry.id,
+      type: type.key,
+      title: titleOf(type, session.values) ?? session.sys.title,
+      status: session.sys.status,
+      url: session.sys.address ?? null,
+      ...(missingLanguages.length > 0 ? { missingLanguages } : {}),
+    });
+  }, [session, saving, type, entry.id, missingLanguages, onDone]);
   return (
     <FormContext.Provider value={ctx}>
       <div className="create-form" data-testid="create-form">
         <p className="muted">{t("picker.create.created", { type: typeLabel(model, type.key) })}</p>
+        {missingLanguages.length > 0 ? (
+          <Notice tone="warning" role="alert" testId="create-missing-languages">
+            <p>{t("picker.create.missingLanguages", { languages: i18n.list(missingLanguages.map((l) => i18n.languageName(l, true))) })}</p>
+          </Notice>
+        ) : null}
         <LeaseNotice lease={lease} form={{ session, model, type }} onTakeOver={() => void takeOver().then(() => session.reread())} testId="create-lease" />
         {saysWhatWaits(lease, session) ? null : <UnsavedNotice session={session} model={model} type={type} />}
         <div className="create-form-fields" tabIndex={0} role="region" aria-label={t("picker.create.fields", { type: typeLabel(model, type.key) })}>

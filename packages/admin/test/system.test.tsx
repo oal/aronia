@@ -427,6 +427,26 @@ describe("the event log", () => {
     await waitFor(() => expect(router.state.location.search).toEqual({}));
   });
 
+  it("says when the From date can't be read, and clears it once a day is chosen", async () => {
+    const host = fakeHost(systemHost());
+    renderAt("/system/events", host);
+    await screen.findByTestId("event-list");
+    const input = screen.getByLabelText<HTMLInputElement>("From");
+    Object.defineProperty(input, "validity", { configurable: true, value: { badInput: true } });
+    fireEvent.input(input);
+    fireEvent.keyUp(input);
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.blur(input);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe("Enter a date that exists, with day, month and year.");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-describedby")).toBe(alert.id);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.change(input, { target: { value: "2026-12-05" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+  });
+
   it("says a time within the day from a link, and keeps it when another filter is set", async () => {
     const since = new Date(2026, 11, 5, 14, 30).toISOString();
     const { router } = renderAt(`/system/events?since=${encodeURIComponent(since)}`, fakeHost(systemHost({ empty: true })));

@@ -766,6 +766,24 @@ export class EditBuffer {
     return this.withTyped(applyChanges(under, held.map((h) => h.change), this.shape));
   }
 
+  /** Whether a change was made before what is undone, and stays where `was` still holds it. */
+  private earlier(c: Change, was: JsonObject, before: ReadonlySet<string>): boolean {
+    if (!before.has(pathOf(c))) return false;
+    const value = getAt(was, pathOf(c), this.shape);
+    if (c.kind !== "op") return sameAt(value, c.value, locate(this.server, c.path, this.shape).field?.kind);
+    if (c.op.op === "remove") return value === undefined;
+    const anchor = c.op.after ?? c.op.before;
+    return c.op.op === "insert" && sameAt(value, c.op.value, locate(this.server, c.op.path, this.shape).field?.kind)
+      && (anchor === undefined || getAt(was, itemPath(c.op.path, anchor), this.shape) !== undefined);
+  }
+
+  /** Whether Undo at these paths has an unsent change of the person's to drop, beyond what was unsaved before it opened. */
+  takesBack(paths: readonly string[], was: JsonObject, before: ReadonlySet<string>): boolean {
+    const at = (path: string) => paths.some((p) => isWithin(path, p));
+    // A move changes the list's order, not a value: a move made after the field opened is what Undo writes.
+    return this.pending.some((c) => !c.back && !(c.kind === "op" && c.op.op === "move") && at(pathOf(c)) && !this.earlier(c, was, before));
+  }
+
   /**
    * Undo, at or inside these paths: what isn't saved goes (unsent, refused, in conflict), and these writes go out. Values
    * on their way that `was` doesn't hold are taken back too: should they not land, nothing is asked about them. `before`:
@@ -773,27 +791,24 @@ export class EditBuffer {
    */
   undo(paths: readonly string[], was: JsonObject, before: ReadonlySet<string>, writes: () => readonly Write[]): readonly Write[] {
     const at = (path: string) => paths.some((p) => isWithin(path, p));
-    const earlier = (c: Change): boolean => {
-      if (!before.has(pathOf(c))) return false;
-      const value = getAt(was, pathOf(c), this.shape);
-      if (c.kind !== "op") return sameAt(value, c.value, locate(this.server, c.path, this.shape).field?.kind);
-      if (c.op.op === "remove") return value === undefined;
-      const anchor = c.op.after ?? c.op.before;
-      return c.op.op === "insert" && sameAt(value, c.op.value, locate(this.server, c.op.path, this.shape).field?.kind)
-        && (anchor === undefined || getAt(was, itemPath(c.op.path, anchor), this.shape) !== undefined);
-    };
+    const earlier = (c: Change): boolean => this.earlier(c, was, before);
     const all = this.local();
     this.pending = normalise(this.pending.filter((c) => !at(pathOf(c)) || earlier(c)), this.sentView(), this.shape);
     this.held = this.held.filter((h) => !at(pathOf(h.change)));
     this.keepOrder(all);
     for (const path of [...this.conflicts.keys()]) if (at(path)) this.conflicts.delete(path);
+    let took = false;
     if (this.inflight) {
       const taken = this.inflight.changes.filter((c) => at(pathOf(c)) && !earlier(c));
-      this.undone = { sent: new Set([...(this.undone?.sent ?? []), ...taken]), paths: [...(this.undone?.paths ?? []), ...paths], shown: {} };
+      // Only a change of the batch taken back belongs to what Undo showed: typing elsewhere stays out of it.
+      if (taken.length > 0) {
+        this.undone = { sent: new Set([...(this.undone?.sent ?? []), ...taken]), paths: [...(this.undone?.paths ?? []), ...paths], shown: {} };
+        took = true;
+      }
     }
     const written = writes();
     for (const write of written) this.write(write, true);
-    if (this.undone) this.undone = { ...this.undone, shown: this.withoutRefused() };
+    if (took && this.undone) this.undone = { ...this.undone, shown: this.withoutRefused() };
     return written;
   }
 

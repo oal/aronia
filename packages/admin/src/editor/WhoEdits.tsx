@@ -11,8 +11,8 @@ import type { Sys } from "./session.js";
 
 type Held = NonNullable<Sys["leases"]>[number];
 
-/** `layers`: where the edits that count are, a changeset's id or null for the shared draft. */
-export function WhoEdits({ entries, layers }: { entries: readonly { readonly id: string; readonly title: string }[]; layers: readonly (string | null)[] }) {
+/** `locales`: the languages it is about, where it isn't all of them; `layers`: where the edits that count are, a changeset's id or null for the shared draft. */
+export function WhoEdits({ entries, layers }: { entries: readonly { readonly id: string; readonly title: string; readonly locales?: readonly string[] }[]; layers: readonly (string | null)[] }) {
   const { t, lang, languageName } = useI18n();
   const { api } = useApp();
   const isMe = useIsMe();
@@ -37,10 +37,10 @@ export function WhoEdits({ entries, layers }: { entries: readonly { readonly id:
     const def = type === null ? undefined : model?.types.get(type)?.fields.find((f) => f.key === field);
     return model && type !== null && def ? fieldLabel(model, { type }, def, builtInLabel(t)) : field;
   };
-  return entries.map(({ id, title }, i) => {
+  return entries.map(({ id, title, locales }, i) => {
     const read = reads[i]!;
     if (read.isPending) return null;
-    const held = (read.data?.leases ?? []).filter((l: Held) => layers.includes(l.layer ?? null) && !isMe(l.actor));
+    const held = (read.data?.leases ?? []).filter((l: Held) => layers.includes(l.layer ?? null) && (locales === undefined || l.locale === null || locales.includes(l.locale)) && !isMe(l.actor));
     // They stopped meanwhile, or it can't be read: the core said that somebody is.
     if (held.length === 0) return <p key={id}>{t("lease.now", { name: t("lease.someone"), title })}</p>;
     return held.map((l) => {

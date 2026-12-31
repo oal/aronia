@@ -9,6 +9,7 @@ import { mayRun, useAccess, useApp } from "../app.js";
 import { useI18n } from "../i18n/i18n.js";
 import { fieldLabel, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../model/form.js";
 import { rightsFor, writes } from "../model/rights.js";
+import { CheckboxField } from "../components/ui.js";
 import { FormContext, useForm } from "./context.js";
 import { FieldProblems } from "./FieldProblems.js";
 import { ConflictBox, RefusedBox } from "./Form.js";
@@ -19,6 +20,9 @@ import { LEASED, type Entry, type EditorTarget } from "./session.js";
 
 /** The field of a picture's type that its text is in, as the core gives it to pages (`alt`). */
 const ALT = "alt";
+
+/** The field of a picture's type that marks it as only decoration. */
+const DECORATIVE = "decorative";
 
 /** The text field beside a picture's that is this use's own text for it: `alt`, `altText`, `heroAlt` or `heroAltText`. */
 export function ownTextFor(model: FormModel, owner: FieldOwner, picture: FieldDef): FieldDef | null {
@@ -32,10 +36,11 @@ export function ownTextFor(model: FormModel, owner: FieldOwner, picture: FieldDe
 export function PictureText({ picture, path, owner, field, readOnly }: { picture: Entry; path: string; owner: FieldOwner; field: FieldDef; readOnly: boolean }) {
   const type = useForm().model.types.get(picture.type);
   const def = type?.fields.find((f) => f.key === ALT && f.kind === "text");
-  return type && def ? <PictureTextField picture={picture} path={path} owner={owner} field={field} type={type} def={def} readOnly={readOnly} /> : null;
+  const decorativeDef = type?.fields.find((f) => f.key === DECORATIVE && f.kind === "boolean") ?? null;
+  return type && def ? <PictureTextField picture={picture} path={path} owner={owner} field={field} type={type} def={def} decorativeDef={decorativeDef} readOnly={readOnly} /> : null;
 }
 
-function PictureTextField({ picture, path, owner, field, type, def, readOnly }: { picture: Entry; path: string; owner: FieldOwner; field: FieldDef; type: TypeDef; def: FieldDef; readOnly: boolean }) {
+function PictureTextField({ picture, path, owner, field, type, def, decorativeDef, readOnly }: { picture: Entry; path: string; owner: FieldOwner; field: FieldDef; type: TypeDef; def: FieldDef; decorativeDef: FieldDef | null; readOnly: boolean }) {
   const i18n = useI18n();
   const { t } = i18n;
   const ctx = useForm();
@@ -103,6 +108,9 @@ function PictureTextField({ picture, path, owner, field, type, def, readOnly }: 
   const text = typeof value === "string" ? value : "";
   const held = session.heldAt(ALT).filter((h) => !claimed || h.refusal.reason !== LEASED);
   const problems = session.placedWarnings.filter((p) => p.path === ALT).map((p) => p.warning);
+  const decorative = session.valueAt(DECORATIVE) === true;
+  const decorativeHeld = session.heldAt(DECORATIVE);
+  const decorativeProblems = session.placedWarnings.filter((p) => p.path === DECORATIVE).map((p) => p.warning);
   const mine = ownTextFor(ctx.model, owner, field);
   const { count, more } = uses.data ?? { count: 0, more: false };
   const says = [
@@ -148,6 +156,25 @@ function PictureTextField({ picture, path, owner, field, type, def, readOnly }: 
         }}
         onBlur={() => void session.flush()}
       />
+      {decorativeDef ? (
+        <>
+          <CheckboxField
+            isSelected={decorative}
+            isDisabled={locked && session.goesOn === null}
+            describedBy={decorativeProblems.length > 0 ? `${id}-decorative-hint ${id}-decorative-problems` : `${id}-decorative-hint`}
+            onChange={(checked) => {
+              enter();
+              session.set(DECORATIVE, checked);
+              void session.flush();
+            }}
+          >
+            {t("picture.decorative")}
+          </CheckboxField>
+          <p id={`${id}-decorative-hint`} className="field-description">
+            {t("picture.decorative.hint")}
+          </p>
+        </>
+      ) : null}
       <p id={`${id}-says`} className="field-description">
         {says}
       </p>
@@ -155,9 +182,12 @@ function PictureTextField({ picture, path, owner, field, type, def, readOnly }: 
         {state}
       </p>
       <FieldProblems id={problems.length > 0 ? `${id}-problems` : undefined} problems={problems} />
+      <FieldProblems id={decorativeProblems.length > 0 ? `${id}-decorative-problems` : undefined} problems={decorativeProblems} />
       <FormContext.Provider value={inside}>
         {held.length > 0 ? <RefusedBox id={`${id}-refused`} path={ALT} held={held} /> : null}
+        {decorativeHeld.length > 0 ? <RefusedBox id={`${id}-decorative-refused`} path={DECORATIVE} held={decorativeHeld} /> : null}
         {session.conflictAt(ALT) ? <ConflictBox path={ALT} field={def} /> : null}
+        {decorativeDef && session.conflictAt(DECORATIVE) ? <ConflictBox path={DECORATIVE} field={decorativeDef} /> : null}
       </FormContext.Provider>
     </div>
   );

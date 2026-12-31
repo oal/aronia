@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AroniaError, toProblem } from "@aronia-cms/client";
 import { endRefusal, failedTakedown, refusesEnd } from "../src/model/endTime.js";
 import { formatHere } from "../src/pages/changeset/zones.js";
-import { CS, HERE, CHILD, LATE, EARLY, urlOf, pathOf, isDry, operations, ola, host, sent, enabled, press, day, iso, open, tickEnd, details, below, type Fake } from "./endTimeHost.js";
+import { CS, HERE, CHILD, LATE, EARLY, urlOf, pathOf, isDry, operations, ola, host, sent, enabled, press, day, iso, open, tickEnd, details, below, manifest, type Fake } from "./endTimeHost.js";
 import { axeViolations, problem, renderAt, sizeWindow, type Json } from "./harness.js";
 
 beforeEach(() => sizeWindow());
@@ -89,7 +89,41 @@ describe("an end time beside Publish", () => {
     await waitFor(() => expect(fake.changeset.state).toBe("published"));
     expect(sent(fake, `/entries/${HERE}/publish-until`)).toEqual([{ publishUntil: iso("2031-05-01"), locales: ["nb"], changeset: CS }]);
     expect(sent(fake, `/entries/${HERE}/publish`)).toEqual([]);
+    // Asked before anything moved, and only what is ticked moves.
+    expect(sent(fake, `/entries/${HERE}/publish`, true)).toContainEqual({ with: [], locales: ["en"], publishUntil: iso("2031-05-01"), publishUntilLocales: ["nb"] });
+    expect(sent(fake, `/changesets/${CS}/entries`)).toEqual([{ entry: HERE, parts: ["en"], move: true, baseRevision: 3 }]);
     expect((await screen.findByTestId("toast")).textContent).toContain("published");
+  });
+
+  it("for some languages of a matched list, names the unticked one that goes along before anything moves", async () => {
+    const matched = JSON.parse(JSON.stringify(manifest)) as { types: { fields: Json[] }[] };
+    matched.types[0]!.fields.push({ key: "items", kind: "components", label: "Items", localized: true, matched: true, components: [] });
+    const draft = (locale: string, revision: number): Json => ({ changeset: null, locale, revision, changedFields: ["summary"], conflicts: 0, updatedBy: ola, updatedAt: "2026-11-29T09:00:00Z" });
+    const fake = host({
+      locales: ["en", "nb"],
+      drafts: [draft("en", 3), draft("nb", 5)],
+      first: (call) => (pathOf(call) === "/schema" ? { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: matched as unknown as Json } } : undefined),
+    });
+    await open(fake);
+    tickEnd();
+    day("end", "2031-05-01");
+    fireEvent.click(within(screen.getByTestId("end-languages")).getByRole("checkbox", { name: "English" }));
+    await press("publish-confirm");
+    expect((await screen.findByTestId("publish-request-languages")).textContent).toContain("Norwegian Bokmål");
+    expect(sent(fake, `/changesets/${CS}/entries`)).toEqual([]);
+    await press("publish-request-anyway");
+    await waitFor(() => expect(sent(fake, `/changesets/${CS}/entries`)).toEqual([{ entry: HERE, parts: ["en", "nb"], move: true, baseRevision: 5 }]));
+  });
+
+  it("for the whole entry says so beside the languages that are published", async () => {
+    const fake = host({ locales: ["en", "nb"] });
+    await open(fake);
+    tickEnd();
+    day("end", "2031-05-01");
+    const input = { with: [], locales: ["en"], publishUntil: iso("2031-05-01"), publishUntilLocales: [] };
+    await waitFor(() => expect(sent(fake, `/entries/${HERE}/publish`, true).at(-1)).toEqual(input));
+    await press("publish-confirm");
+    await waitFor(() => expect(sent(fake, `/entries/${HERE}/publish`)).toEqual([input]));
   });
 
   it("needs a language where there are several", async () => {
@@ -179,6 +213,81 @@ describe("an end time once it is live", () => {
     fireEvent.click(within(note).getByTestId("end-failed-change"));
     // The time that has passed isn't offered again.
     await enabled("end-confirm");
+  });
+});
+
+describe("what a date field can't read", () => {
+  it("says so in the publish dialog's Schedule step, for both dates and times", async () => {
+    await open(host());
+    await press("publish-schedule");
+    tickEnd();
+    const cases: readonly (readonly [string, string, string])[] = [
+      ["schedule-date", "schedule-date-unreadable", "Enter a date that exists, with day, month and year."],
+      ["schedule-time", "schedule-time-unreadable", "Enter a time with hours and minutes."],
+      ["end-date", "end-date-unreadable", "Enter a date that exists, with day, month and year."],
+      ["end-time", "end-time-unreadable", "Enter a time with hours and minutes."],
+    ];
+    for (const [testId, messageId, message] of cases) {
+      const input = screen.getByTestId<HTMLInputElement>(testId);
+      fireEvent.change(input, { target: { value: "" } });
+      Object.defineProperty(input, "validity", { configurable: true, value: { badInput: true } });
+      fireEvent.input(input);
+      fireEvent.keyUp(input);
+      expect(screen.queryByTestId(messageId)).toBeNull();
+      fireEvent.blur(input);
+      const said = screen.getByTestId(messageId);
+      expect(said.textContent).toBe(message);
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      expect(input.getAttribute("aria-describedby")!.split(" ")).toContain(said.id);
+    }
+    expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe("an end time in an approved request", () => {
+  const openDetails = async () => {
+    const drawer = await screen.findByTestId("editor-drawer-toggle").catch(() => null);
+    if (screen.queryByRole("tab", { name: "Details" }) === null && drawer) fireEvent.click(drawer);
+    fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
+  };
+  const inChangeset = (state: string, sys: { [key: string]: Json } = {}) => host({ status: "published", sys, made: { title: "Spring campaign", state } });
+
+  it.each([
+    ["set", {}, "end-set"],
+    ["change", { publishUntilEntry: LATE }, "end-change"],
+    ["cancel", { publishUntilEntry: LATE }, "end-cancel"],
+  ] as const)("says in the %s dialog that an approved request needs approval again", async (_action, sys, button) => {
+    const fake = inChangeset("approved", sys);
+    renderAt(`/admin/entries/${HERE}?locale=en&mode=edit&changeset=${CS}`, fake);
+    await openDetails();
+    await waitFor(() => expect(screen.getByTestId("working-in").textContent).toContain("Spring campaign"));
+    await press(button);
+    const notice = await screen.findByTestId("end-drops-approval");
+    expect(notice.textContent).toBe("The request is approved. With this change it has to be approved again.");
+    expect(notice.getAttribute("role")).toBe("status");
+    expect(screen.getByTestId("end-dialog").textContent).toContain("The change goes into the request you work in, and counts when that is published.");
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it.each(["open", "in_review"])("says nothing about approval in a %s request", async (state) => {
+    const fake = inChangeset(state);
+    renderAt(`/admin/entries/${HERE}?locale=en&mode=edit&changeset=${CS}`, fake);
+    await openDetails();
+    await waitFor(() => expect(screen.getByTestId("working-in").textContent).toContain("Spring campaign"));
+    await press("end-set");
+    await screen.findByText("The change goes into the request you work in, and counts when that is published.");
+    expect(screen.queryByTestId("end-drops-approval")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("says nothing about approval in the shared draft", async () => {
+    const fake = host({ status: "published" });
+    renderAt(`/admin/entries/${HERE}?locale=en&mode=edit`, fake);
+    await openDetails();
+    await press("end-set");
+    await screen.findByTestId("end-dialog");
+    expect(screen.queryByTestId("end-drops-approval")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
   });
 });
 

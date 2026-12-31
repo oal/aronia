@@ -44,6 +44,14 @@ export const OneSiteChosen: Story = { parameters: { fakeHost: libraryHost({ twoS
 /** Waiting for my review: the state filter follows (in review only). */
 export const WaitingForMyReview: Story = { args: { filters: { show: "review" } } };
 
+const behindMany: Handler = (call) =>
+  call.path.startsWith("/api/authoring/v1/changesets?")
+    ? { status: 200, body: { items: [], next: "more" } }
+    : libraryHost()(call);
+
+/** Waiting for my review with nothing in the latest pages: the list reads a few by itself, then offers Show more. */
+export const NothingAmongTheLatest: Story = { args: { filters: { show: "review" } }, parameters: { fakeHost: behindMany } };
+
 /** Filtered to nothing: the empty state says so, and Clear filters shows. */
 export const FilteredToNothing: Story = { args: { filters: { state: "failed" } }, parameters: { fakeHost: libraryHost({ empty: true }) } };
 

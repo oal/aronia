@@ -864,8 +864,9 @@ an unknown id: `not_found`/`changeset` with the same detail and hint, from every
 version overlay, and a plan whose `changeset.id` names it (`plans.check` reports it at `/changeset/id`, and applying
 answers the same refusal as `changesets.get`). A plan's steps that name entries the changeset holds find them only
 where the actor reads their sites, as other reads do. `changesets.list` leaves such a changeset out in SQL before
-its limit and cursor paging, so a page is full unless it is the last; `site`, `state`, `awaitingMyReview` and the
-`site` filter all follow the same rule. Leases on entries in changesets the reader doesn't see are left out of
+its limit and cursor paging, so they leave no hole in a page (but with `awaitingMyReview` one call looks at no more
+than 200 changesets, so a page may be short or empty: [06 API](06-api.md#the-operation-catalog)); `site`, `state`,
+`awaitingMyReview` and the `site` filter all follow the same rule. Leases on entries in changesets the reader doesn't see are left out of
 entries' answers, and a refusal that would break a scheduled changeset the actor doesn't see keeps the failure's code
 and reason and when it is due, without its title, id, entries or fix. An entry's history leaves out checkpoints and
 events of a changeset the actor doesn't see, in SQL before the limit and cursor, so a checkpoint's changeset and note
@@ -1592,9 +1593,10 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   host's pages get session-bound tokens instead, ADR 0025). The posts that do read the session (the session token, the
   step-up page's, sign-out) check `Sec-Fetch-Site`/`Origin`, and those that change it carry a CSRF value derived from it.
 - The review UI (`/admin`, M8-C) has the auth pages' hardening: `Content-Security-Policy: default-src 'none';
-  script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self';
+  script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; font-src 'self';
   form-action 'self'; frame-ancestors 'none'; base-uri 'none'` (no inline script or style: the host's settings reach the
   page in a meta tag; the diff shows an image's reference, never loads it from another origin (M9-A)), `X-Frame-Options: DENY`, `nosniff`, no referrer,
+  `media-src 'self'` lets the player load video and audio only from the admin's origin, never a site's or `Aronia:Media:BaseUrl`. `uploads.link` signs its address for one blob until the end of the next hour; signing out doesn't end one already given.
   `Cross-Origin-Opener-Policy: same-origin`; its index page is `no-store`, its hashed files (`/admin/static/…`, since M14-B;
   `/admin/assets` is the media library) are cached for a year as immutable, its scripts and styles sent
   with Brotli to browsers that accept it (as the scripts `Aronia.Razor` serves are), and a missing file is a 404, never the index page. Since M13-B, when a site has a preview address
@@ -1720,13 +1722,11 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
   write `operation.refused`: the policy's, and the rules' in handlers (a grant's limit, four-eyes, a missing step-up; every `refused` problem), a run's chunks included,
   with the operation, the reason, and the entry and changeset the call names. They are limited so nobody can fill the log
   (`RefusalLimit`, per process): the same refusal once a minute, and 30 a minute for an actor; the `aronia.operation.executions` metric counts every one.
-  A call without a valid token is no refusal of an operation, and writes nothing. Connections write `authorization.created` and `authorization.revoked`, and an
-  OAuth client's writes carry it as the actor's client. An event's actor is the user, the client and the assistant's mark: the IP address, the token, the
-  session and the connection aren't recorded. `user.invited`,
+  A call without a valid token writes nothing. Connections write `authorization.created` and `authorization.revoked`, and an
+  OAuth client's writes carry it as the actor's client. An event's actor is the user, client and assistant's mark; IP address, token, session and connection aren't recorded. `user.invited`,
   `user.joined` (an invitation accepted), `user.provisioned` (just in time), `user.rolesChanged` (assigned or from a
-  provider), `user.disabled`, `user.enabled`, `user.recovered` and `user.deleted` (M11-A2 adds `user.preferencesChanged`, M15-B `user.invitationRevoked`, and
-  handed links `user.invited`'s `delivery` and `user.recoveryLinkMade`); a sign-in itself writes no event. M8-B1 adds
-  `client.registered`, `client.secretRotated` and `client.deleted` (never a secret).
+  provider), `user.disabled`, `user.enabled`, `user.recovered` and `user.deleted` (`user.preferencesChanged`, `user.invitationRevoked`, `user.recoveryLinkMade`, and `user.invited`'s `delivery`); a
+  sign-in writes no event. Also `client.registered`, `client.secretRotated` and `client.deleted` (never a secret).
 - **One entry's events** (`entries.events`, `GET /entries/{id}/events`, newest first, paged, which the admin's history
   uses): anyone who may read content (`content:read`, and the entry) sees its content events, the types `entry.*`,
   `changeset.*` and `draft.*` (`draft.leaseTakenOver`): they name nothing more than the entry and its changesets
@@ -1734,9 +1734,7 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
   are left out before paging ([Changesets and sites](#changesets-and-sites)). Everything else the log records with the
   entry's id (an `operation.refused`, say) is the audit trail: it needs `audit.read`, except an actor's own events,
   which it always sees. Each event's actor carries its display name.
-- **The live stream** (`live.stream`) follows the rules of `entries.events`: content events of the sites and changesets the actor
-  sees. Other types need `audit.read` and the `admin` scope. It carries no content. It checks the actor again every 30 seconds
-  while it is open, so a revoked token ends it.
+- **The live stream** (`live.stream`) follows the rules of `entries.events`, carries no content and checks the actor again every 30 seconds.
 - **The whole log** (`events.list`, `GET /events`, `aronia events`, the admin's System › Events) needs `audit.read`
   and the `admin` scope; `events.types` needs the `admin` scope and labels every type (its names, labels and retention
   classes are documentation). Filters combine with AND: `type` (an exact name, `prefix.*` or `*`), `actor` (an id or

@@ -235,6 +235,60 @@
       "contentType": "application/json",
       "body": "{\"form\":\"0195f0e0-0000-7000-8000-000000000001\",\"locale\":\"en\",\"page\":\"/contact\\u0000\",\"answers\":{\"name\":\"Ada\"}}",
       "expectedStatus": 400
+    },
+    {
+      "name": "JSON with answer keys that are Object.prototype members",
+      "mode": "site",
+      "contentType": "application/json",
+      "body": "{\"form\":\"0195f0e0-0000-7000-8000-000000000001\",\"locale\":\"en\",\"page\":\"/contact\",\"answers\":{\"__proto__\":\"proto\",\"constructor\":\"ctor\",\"toString\":\"string\"}}",
+      "expected": {
+        "id": null,
+        "form": "0195f0e0-0000-7000-8000-000000000001",
+        "site": null,
+        "locale": "en",
+        "page": "/contact",
+        "instance": "0",
+        "answers": {
+          "__proto__": [
+            "proto"
+          ],
+          "constructor": [
+            "ctor"
+          ],
+          "toString": [
+            "string"
+          ]
+        },
+        "hidden": null,
+        "previewToken": null
+      }
+    },
+    {
+      "name": "A plain form post with answer keys that are Object.prototype members",
+      "mode": "site",
+      "contentType": "application/x-www-form-urlencoded",
+      "body": "form=0195f0e0-0000-7000-8000-000000000001&locale=en&page=%2Fcontact&answers%5B__proto__%5D=proto&answers%5Bconstructor%5D=ctor&answers%5BtoString%5D=string",
+      "expected": {
+        "id": null,
+        "form": "0195f0e0-0000-7000-8000-000000000001",
+        "site": null,
+        "locale": "en",
+        "page": "/contact",
+        "instance": "0",
+        "answers": {
+          "__proto__": [
+            "proto"
+          ],
+          "constructor": [
+            "ctor"
+          ],
+          "toString": [
+            "string"
+          ]
+        },
+        "hidden": null,
+        "previewToken": null
+      }
     }
   ]
 }

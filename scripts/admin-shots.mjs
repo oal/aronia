@@ -844,6 +844,84 @@ function channel(value) {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
 
+/** A 16-bit mono PCM WAV of `seconds` of a 440 Hz tone, sniffed as audio/wav. */
+function wavBytes(seconds, sampleRate = 8000) {
+  const samples = seconds * sampleRate;
+  const dataSize = samples * 2;
+  const bytes = Buffer.alloc(44 + dataSize);
+  bytes.write("RIFF", 0, "ascii");
+  bytes.writeUInt32LE(36 + dataSize, 4);
+  bytes.write("WAVE", 8, "ascii");
+  bytes.write("fmt ", 12, "ascii");
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(sampleRate, 24);
+  bytes.writeUInt32LE(sampleRate * 2, 28);
+  bytes.writeUInt16LE(2, 32);
+  bytes.writeUInt16LE(16, 34);
+  bytes.write("data", 36, "ascii");
+  bytes.writeUInt32LE(dataSize, 40);
+  for (let i = 0; i < samples; i++) bytes.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 8000), 44 + i * 2);
+  return bytes;
+}
+
+/** An AVI header and a little data: sniffed as video/x-msvideo, which no browser plays. */
+function aviBytes(length = 4096) {
+  const bytes = Buffer.alloc(length);
+  bytes.write("RIFF", 0, "ascii");
+  bytes.writeUInt32LE(length - 8, 4);
+  bytes.write("AVI ", 8, "ascii");
+  for (let i = 12; i < length; i++) bytes[i] = i % 251;
+  return bytes;
+}
+
+/** Records about a second of moving colour on a canvas as WebM, in the page (Chromium plays WebM, not H.264). */
+async function recordWebm(page) {
+  const base64 = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 180;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("no 2d canvas context");
+    let frame = 0;
+    const draw = () => {
+      context.fillStyle = `hsl(${(frame * 6) % 360} 70% 45%)`;
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.fillStyle = "#ffffff";
+      context.fillRect(20 + (frame % 160), 60, 60, 60);
+      frame++;
+    };
+    draw();
+    const timer = setInterval(draw, 33);
+    const stream = canvas.captureStream(30);
+    const mimeType = ["video/webm;codecs=vp8", "video/webm;codecs=vp9", "video/webm"].find((type) => MediaRecorder.isTypeSupported(type));
+    if (!mimeType) {
+      clearInterval(timer);
+      throw new Error("MediaRecorder has no WebM type");
+    }
+    const recorder = new MediaRecorder(stream, { mimeType });
+    const chunks = [];
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0) chunks.push(event.data);
+    };
+    const stopped = new Promise((resolve) => {
+      recorder.onstop = resolve;
+    });
+    recorder.start();
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    recorder.stop();
+    await stopped;
+    clearInterval(timer);
+    const bytes = new Uint8Array(await new Blob(chunks, { type: "video/webm" }).arrayBuffer());
+    let binary = "";
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) binary += String.fromCharCode(...bytes.subarray(i, i + step));
+    return btoa(binary);
+  });
+  return Buffer.from(base64, "base64");
+}
+
 /** An orchard at dusk, roughly: a sky gradient, hills and a few trees (for the lead image and the upload). */
 function orchard(width, height, hue = 0) {
   return png(width, height, (x, y) => {
@@ -4047,9 +4125,9 @@ function noisePng(width, height) {
 /**
  * M14-B: the media library (a grid with thumbnails in both languages and themes, an unpublished image among them, files
  * dropped on the page with their progress and the core's refusal of one), an asset's form (the focal point moved with
- * the keyboard and saved, where used), the asset picker's thumbnails, global search (Ctrl-K, a search, a pasted path
- * opening the page), a delete that hides unpublished pages under it, and phone width; axe and CSP on each, screenshots
- * in `out`. Returns the paths written.
+ * the keyboard and saved, the video and audio players with seeking and an unplayable format, where used), the asset
+ * picker's thumbnails, global search (Ctrl-K, a search, a pasted path opening the page), a delete that hides
+ * unpublished pages under it, and phone width; axe and CSP on each, screenshots in `out`. Returns the paths written.
  */
 export async function m14bFlow({ browser, host, storageState, out, dev, work, article }) {
   mkdirSync(out, { recursive: true });
@@ -4276,6 +4354,112 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await used.getByRole("link", { name: articleTitle }).click();
   await f.page.waitForURL(new RegExp(`/admin/entries/${article}`), { timeout: 15_000 });
   ok("where used lists the article that uses the image, by the field's label, and opens it");
+
+  // 4b. Video and audio players (issue #1094): a generated WAV of several minutes plays through a signed, ranged
+  // address without a bearer token; a WebM made in the page shows its video; an AVI says the browser can't play it.
+  const wav = await upload(host, olaToken, "garden-notes.wav", wavBytes(180), "audio/wav");
+  const audioId = (await asOla("POST", "entries", { type: "audio", locale: "en", target: "shared", fields: { blob: { sha256: wav.sha256, name: "garden-notes.wav" }, title: "Garden notes" } })).entry.id;
+  const playerPage = await open();
+  const ranged = [];
+  const badMedia = [];
+  playerPage.page.on("response", (response) => {
+    const request = response.request();
+    if (!request.url().includes(`/uploads/${wav.sha256}/content`)) return;
+    const range = request.headers()["range"] ?? null;
+    if (range) ranged.push({ range, status: response.status(), contentRange: response.headers()["content-range"] ?? null });
+    if (response.status() >= 400) badMedia.push(`${response.status()} ${request.url()}`);
+  });
+  await playerPage.page.goto(`${host}/admin/entries/${audioId}?locale=en&mode=edit`);
+  const audioElement = playerPage.page.locator('[data-testid="media-player-audio"]');
+  await audioElement.waitFor({ timeout: 20_000 }).catch(() => fail("the audio asset's form has no audio player"));
+  await playerPage.page.waitForFunction(() => {
+    const el = document.querySelector('[data-testid="media-player-audio"]');
+    return el instanceof HTMLMediaElement && Number.isFinite(el.duration) && el.duration > 0;
+  }, null, { timeout: 20_000 }).catch(() => fail("the audio player didn't load its metadata"));
+  const opened = await audioElement.evaluate((el) => ({ paused: el.paused, time: el.currentTime, duration: el.duration }));
+  if (!opened.paused || opened.time !== 0) fail(`the audio player started by itself: ${JSON.stringify(opened)}`);
+  if (opened.duration < 60) fail(`the audio duration is ${opened.duration}s, not several minutes`);
+  await check(playerPage.page, playerPage.errors, "audio player (en, light, desktop)");
+  await shoot(playerPage.page, "audio-player-en-light-desktop");
+  // Seeking near the end goes through a Range request answered 206 from the signed address; then it plays from there.
+  ranged.length = 0;
+  const seeked = await audioElement.evaluate(async (el) => {
+    const target = Math.max(0, el.duration - 5);
+    el.currentTime = target;
+    await new Promise((resolve) => {
+      const done = () => {
+        el.removeEventListener("seeked", done);
+        resolve();
+      };
+      el.addEventListener("seeked", done);
+      setTimeout(resolve, 5000);
+    });
+    return { currentTime: el.currentTime, target };
+  });
+  if (Math.abs(seeked.currentTime - seeked.target) > 2) fail(`seeking near the end landed at ${seeked.currentTime}s, not ${seeked.target}s`);
+  await until("seeking didn't send a Range request answered 206", async () => ranged.some((r) => r.status === 206 && r.contentRange?.startsWith("bytes ") === true));
+  await audioElement.evaluate(async (el) => {
+    el.muted = true;
+    await el.play();
+  }).catch((error) => fail(`the audio didn't play: ${error}`));
+  await playerPage.page.waitForFunction((target) => {
+    const el = document.querySelector('[data-testid="media-player-audio"]');
+    return el instanceof HTMLMediaElement && !el.paused && el.currentTime > target + 0.1;
+  }, seeked.target, { timeout: 10_000 }).catch(() => fail("the audio player didn't start playing"));
+  await audioElement.evaluate((el) => el.pause());
+  if (badMedia.length > 0) fail(`the media address answered with errors: ${badMedia.join(", ")}`);
+  await check(playerPage.page, playerPage.errors, "audio player after seeking (en, light, desktop)");
+  ok("the audio player opened paused, sought near the end with a ranged 206 from its signed address, and played");
+  await playerPage.context.close();
+
+  // Norwegian, dark, at phone width: the audio player.
+  const audioNb = await open({ lang: "nb", theme: "dark", device: "phone" });
+  await audioNb.page.goto(`${host}/admin/entries/${audioId}?locale=en&mode=edit`);
+  await audioNb.page.locator('[data-testid="media-player-audio"]').waitFor({ timeout: 20_000 }).catch(() => fail("the audio player is missing in Norwegian"));
+  await check(audioNb.page, audioNb.errors, "audio player (nb, dark, phone)");
+  await shoot(audioNb.page, "audio-player-nb-dark-phone");
+  await audioNb.context.close();
+
+  // A short WebM recorded in the page: the video element shows its first frame and plays.
+  const webm = await recordWebm(f.page);
+  const videoBlob = await upload(host, olaToken, "reading-room-tour.webm", webm, "video/webm");
+  const videoId = (await asOla("POST", "entries", { type: "video", locale: "en", target: "shared", fields: { blob: { sha256: videoBlob.sha256, name: "reading-room-tour.webm" }, title: "Reading room tour" } })).entry.id;
+  const videoPage = await open();
+  await videoPage.page.goto(`${host}/admin/entries/${videoId}?locale=en&mode=edit`);
+  const videoElement = videoPage.page.locator('[data-testid="media-player-video"]');
+  await videoElement.waitFor({ timeout: 20_000 }).catch(() => fail("the video asset's form has no video player"));
+  await videoPage.page.waitForFunction(() => {
+    const el = document.querySelector('[data-testid="media-player-video"]');
+    return el instanceof HTMLVideoElement && el.readyState >= 1 && el.videoWidth > 0;
+  }, null, { timeout: 20_000 }).catch(() => fail("the video player didn't load a picture"));
+  const videoOpened = await videoElement.evaluate((el) => ({ paused: el.paused, time: el.currentTime, width: el.videoWidth }));
+  if (!videoOpened.paused || videoOpened.time !== 0) fail(`the video player started by itself: ${JSON.stringify(videoOpened)}`);
+  await videoElement.evaluate(async (el) => {
+    el.muted = true;
+    await el.play();
+  }).catch((error) => fail(`the video didn't play: ${error}`));
+  await videoPage.page.waitForFunction(() => {
+    const el = document.querySelector('[data-testid="media-player-video"]');
+    return el instanceof HTMLVideoElement && !el.paused && el.currentTime > 0.1;
+  }, null, { timeout: 10_000 }).catch(() => fail("the video player didn't start playing"));
+  await videoElement.evaluate((el) => el.pause());
+  await check(videoPage.page, videoPage.errors, "video player (en, light, desktop)");
+  await shoot(videoPage.page, "video-player-en-light-desktop");
+  ok("the video player showed the first frame, opened paused and played");
+  await videoPage.context.close();
+
+  // An AVI header: a browser can't play it, so the message and the download show.
+  const avi = await upload(host, olaToken, "archive-clip.avi", aviBytes(), "video/x-msvideo");
+  const aviId = (await asOla("POST", "entries", { type: "video", locale: "en", target: "shared", fields: { blob: { sha256: avi.sha256, name: "archive-clip.avi" }, title: "Archive clip" } })).entry.id;
+  const unsupportedPage = await open();
+  await unsupportedPage.page.goto(`${host}/admin/entries/${aviId}?locale=en&mode=edit`);
+  await unsupportedPage.page.getByText("This browser can't play this file. Download it to check it.").waitFor({ timeout: 20_000 })
+    .catch(() => fail("an unplayable AVI didn't say the browser can't play it"));
+  if (await unsupportedPage.page.getByRole("button", { name: "Download" }).count() === 0) fail("an unplayable file offers no Download");
+  await check(unsupportedPage.page, unsupportedPage.errors, "unplayable video (en, light, desktop)");
+  await shoot(unsupportedPage.page, "unsupported-video-en-light-desktop");
+  ok("the AVI said the browser can't play it and offered the download");
+  await unsupportedPage.context.close();
 
   // 5. The asset picker: thumbnails, an upload button, no Create new.
   await formReady(f.page);
@@ -9790,6 +9974,176 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   await c.context.close();
   ok("an input added in English came to the Norwegian form with the English label as a hint, and both were published");
 
+  // ---- Creating a form from a page in two languages, writing its texts and publishing both ----
+  const treeRoot = (await asDev("GET", "sites/main/tree?limit=1")).items[0]?.id;
+  if (!treeRoot) fail("the main site has no front page to put a page under");
+  const homeNow = await asDev("GET", `entries/${treeRoot}`);
+  if (!(homeNow.sys?.locales ?? []).includes("nb")) {
+    await asDev("POST", `entries/${treeRoot}/locales`, { locale: "nb", target: "shared", fields: { slug: "hjem", heading: "Velkommen" } });
+    await asDev("POST", `entries/${treeRoot}/publish`, { locales: ["nb"] });
+  }
+  const fromPage = (
+    await asDev("POST", "entries", {
+      type: "landingPage",
+      site,
+      parent: treeRoot,
+      locale: "en",
+      target: "shared",
+      fields: { slug: "from-a-page", heading: "Write to us" },
+    })
+  ).entry.id;
+  await asDev("POST", `entries/${fromPage}/locales`, {
+    locale: "nb",
+    target: "shared",
+    fields: { slug: "skriv-til-oss", heading: "Skriv til oss" },
+  });
+  const fromPageEditor = await openAsOla({ device: "desktop" });
+  await fromPageEditor.page.goto(`${host}/admin/entries/${fromPage}?locale=en&mode=edit`);
+  const formField = fromPageEditor.page.locator('[data-path="form"]');
+  await formField.waitFor({ timeout: 15_000 });
+  await formField.getByRole("button", { name: /Choose/ }).click();
+  const fromPagePicker = fromPageEditor.page.getByTestId("entry-picker");
+  await fromPagePicker.getByRole("button", { name: "Create new…" }).click();
+  const fromPageStep = fromPagePicker.getByTestId("create-step");
+  const namedLanguages = (await fromPageStep.getByTestId("create-languages").textContent()) ?? "";
+  if (!namedLanguages.includes("English") || !namedLanguages.includes("Norwegian Bokmål")) {
+    fail(`the create dialog doesn't name the new form's languages: ${namedLanguages}`);
+  }
+  await fromPageStep.getByRole("textbox", { name: "Title" }).fill("Contact us");
+  await check(fromPageEditor.page, fromPageEditor.errors, "creating a form from a page (en, light, desktop)", { strict: true });
+  await shoot(fromPageEditor.page, "form-from-page-create-en-light-desktop");
+  await fromPageStep.getByRole("button", { name: "Create" }).click();
+  const fromPageForm = fromPagePicker.getByTestId("create-form");
+  await fromPageForm.locator('[data-path="title"] input').waitFor({ timeout: 15_000 });
+  await fromPageForm.locator('[data-path="submitText"] input').fill("Send");
+  await fromPageForm.locator('[data-path="successMessage"] input').fill("Thank you. We will reply soon.");
+  await fromPageForm.getByRole("button", { name: "Add a component" }).click();
+  await fromPageEditor.page.getByRole("menuitem", { name: "Short text" }).click();
+  const fromPageInput = fromPageForm.locator('[data-path="inputs"] .item-card').last();
+  await fromPageInput.locator('[data-path$=".label"] input').waitFor({ timeout: 10_000 });
+  await fromPageInput.locator('[data-path$=".label"] input').fill("Your question");
+  await fromPageInput.locator('[data-path$=".label"] input').press("Tab");
+  await fromPageForm.getByRole("button", { name: "Done" }).click();
+  await fromPagePicker.waitFor({ state: "detached", timeout: 15_000 });
+  let fromPageFormId = null;
+  await until("the page didn't save its new form", async () => {
+    const read = await asDev("GET", `entries/${fromPage}?locale=en`);
+    fromPageFormId = read.fields?.form?.id ?? null;
+    return typeof fromPageFormId === "string";
+  });
+  await until("the form doesn't have both languages with the same question and an empty Norwegian text", async () => {
+    const [en, nb] = await Promise.all([asDev("GET", `entries/${fromPageFormId}?locale=en`), asDev("GET", `entries/${fromPageFormId}?locale=nb`)]);
+    const enInput = en.fields?.inputs?.[0];
+    const nbInput = nb.fields?.inputs?.[0];
+    return en.sys?.locales?.includes("nb") && enInput?.fields?.label === "Your question" && nbInput?.key === enInput.key && !nbInput?.fields?.label;
+  });
+  ok("creating a form from a two-language page gave it English and Norwegian, with the same question and an empty Norwegian text");
+
+  await fromPageEditor.page.goto(`${host}/admin/entries/${fromPageFormId}?locale=nb&mode=edit`);
+  const nbTitle = fromPageEditor.page.locator('[data-path="title"] input');
+  await nbTitle.waitFor({ timeout: 15_000 });
+  await nbTitle.fill("Kontakt oss");
+  await fromPageEditor.page.locator('[data-path="submitText"] input').fill("Send inn");
+  await fromPageEditor.page.locator('[data-path="successMessage"] input').fill("Takk. Vi svarer snart.");
+  const nbQuestion = fromPageEditor.page.locator('[data-path="inputs"] .item-card').first().locator('[data-path$=".label"] input');
+  await nbQuestion.waitFor({ timeout: 10_000 });
+  await nbQuestion.fill("Spørsmålet ditt");
+  await nbQuestion.press("Tab");
+  await until("the Norwegian texts weren't saved or changed the English ones", async () => {
+    const [en, nb] = await Promise.all([asDev("GET", `entries/${fromPageFormId}?locale=en`), asDev("GET", `entries/${fromPageFormId}?locale=nb`)]);
+    return (
+      nb.fields?.title === "Kontakt oss" &&
+      nb.fields?.submitText === "Send inn" &&
+      nb.fields?.successMessage === "Takk. Vi svarer snart." &&
+      nb.fields?.inputs?.[0]?.fields?.label === "Spørsmålet ditt" &&
+      en.fields?.inputs?.[0]?.fields?.label === "Your question"
+    );
+  });
+  await check(fromPageEditor.page, fromPageEditor.errors, "the form created from a page, in Norwegian (en, light, desktop)", { strict: true });
+  await shoot(fromPageEditor.page, "form-from-page-norwegian-en-light-desktop");
+  await asDev("POST", `entries/${fromPageFormId}/publish`, { locales: ["en", "nb"] });
+  await asDev("PATCH", `entries/${fromPage}`, { locale: "nb", target: "shared", set: { form: fromPageFormId } });
+  await asDev("POST", `entries/${fromPage}/publish`, {});
+  for (const locale of ["en", "nb"]) {
+    const live = await (await fetch(`${host}/api/query/v1/entries/${fromPage}?site=main&locale=${locale}`)).json();
+    if (live.fields?.form?.id !== fromPageFormId) fail(`the published page in ${locale} doesn't show the new form: ${JSON.stringify(live)}`);
+  }
+  await fromPageEditor.context.close();
+  ok("the form created from a page was written in both languages and published, and the page is live in both with it");
+
+  // ---- A publish refused for a missing language: add it from the refusal, keep the dialog open, and publish again ----
+  const addMissingLanguage = async ({ lang, title, slug }) => {
+    const missingForm = (
+      await asDev("POST", "entries", {
+        type: "form",
+        site,
+        locale: "en",
+        target: "shared",
+        fields: {
+          title,
+          submitText: "Send",
+          successMessage: "Thank you.",
+          inputs: [{ key: "name", type: "formShortTextInput", fields: { label: "Your name", name: "name" } }],
+        },
+      })
+    ).entry.id;
+    await asDev("POST", `entries/${missingForm}/publish`, { locales: ["en"] });
+    const blockedPage = (
+      await asDev("POST", "entries", {
+        type: "landingPage",
+        site,
+        parent: treeRoot,
+        locale: "en",
+        target: "shared",
+        fields: { slug, heading: `Ask a question (${lang})`, form: missingForm },
+      })
+    ).entry.id;
+    await asDev("POST", `entries/${blockedPage}/locales`, {
+      locale: "nb",
+      target: "shared",
+      fields: { slug: `${slug}-nb`, heading: "Still et spørsmål", form: missingForm },
+    });
+    const opened = await openAsOla({ device: "desktop", lang });
+    await opened.page.goto(`${host}/admin/entries/${blockedPage}?locale=en&mode=edit`);
+    await opened.page.getByTestId("editor-publish").click({ timeout: 20_000 });
+    const dialog = opened.page.getByTestId("publish-entry");
+    const addLanguage = dialog.getByTestId(`add-language-${missingForm}-nb`);
+    await addLanguage.waitFor({ timeout: 15_000 }).catch(async () => fail(`the refusal has no button to add Norwegian: ${await dialog.innerText().catch(() => "")}`));
+    await check(opened.page, opened.errors, `a publish refused for a missing form language (${lang}, light, desktop)`, { strict: true });
+    if (lang === "en") await shoot(opened.page, "form-missing-language-refusal-en-light-desktop");
+    await addLanguage.click();
+    const addedNotice = dialog.getByTestId(`language-added-${missingForm}-nb`);
+    await addedNotice.waitFor({ timeout: 15_000 });
+    // The dialog rechecks itself: the missing-language refusal goes, the added notice stays, and publish is available without closing it.
+    await until("the refusal is still shown after adding the form's language", async () => (await dialog.locator('[data-code="targetLanguageMissing"]').count()) === 0);
+    await dialog.getByTestId("publish-confirm").and(opened.page.locator(":enabled")).waitFor({ timeout: 15_000 }).catch(async () => fail(`the page still can't be published after adding the form's language: ${await dialog.innerText().catch(() => "")}`));
+    const openInLanguage = addedNotice.getByRole("button");
+    await openInLanguage.waitFor({ timeout: 10_000 });
+    if (!((await openInLanguage.textContent()) ?? "").includes(title)) fail(`the offer to open the form doesn't name it: ${await openInLanguage.textContent()}`);
+    await check(opened.page, opened.errors, `the publish dialog right after adding the form's language (${lang}, light, desktop)`, { strict: true });
+    await shoot(opened.page, `form-missing-language-added-${lang}-light-desktop`);
+    return { opened, dialog, missingForm, blockedPage, openInLanguage };
+  };
+
+  const enMissing = await addMissingLanguage({ lang: "en", title: "Question form", slug: "ask-a-question" });
+  await enMissing.dialog.getByTestId("publish-confirm").click();
+  await enMissing.opened.page.getByTestId("toast").waitFor({ timeout: 15_000 });
+  await until("the page with the form isn't live in both languages", async () => {
+    for (const locale of ["en", "nb"]) {
+      const response = await fetch(`${host}/api/query/v1/entries/${enMissing.blockedPage}?site=main&locale=${locale}`);
+      if (!response.ok) return false;
+      const live = await response.json();
+      if (!live.fields?.heading) return false;
+    }
+    return true;
+  });
+  await enMissing.opened.context.close();
+  ok("a refused publish offered Add Norwegian to the form, rechecked without closing the dialog, kept the added notice, and let the page publish");
+
+  const nbMissing = await addMissingLanguage({ lang: "nb", title: "Spørsmålsskjema", slug: "still-et-sporsmal-ny" });
+  await nbMissing.opened.context.close();
+  ok("the same refusal and the notice after adding the language are shown in Norwegian");
+
   ok(`Forms works on a desktop and a phone; ${written.length} screenshots in ${out}`);
   return written;
 }
@@ -11479,7 +11833,14 @@ export async function endTimesFlow({ browser, host, storageState, out, dev }) {
   const dialog = page.getByTestId("publish-entry");
   await dialog.getByTestId("publish-schedule").click({ timeout: 20_000 });
   if ((await dialog.getByTestId("end-date").count()) !== 0) fail("an end time is asked for before anyone wants one");
+  // 31 April: the browser keeps the text and gives the page an empty value, so the field has to say what to enter.
+  const badDate = dialog.getByTestId("schedule-date");
+  await badDate.fill("");
+  await badDate.pressSequentially("04312031");
+  await badDate.blur();
+  await seen(dialog.getByTestId("schedule-date-unreadable"), "nothing says why 31 April isn't a date");
   await pick(dialog, "schedule", "2030-12-02", "09:00");
+  if ((await dialog.getByTestId("schedule-date-unreadable").count()) !== 0) fail("the unreadable date's message stays after a date is picked");
   await dialog.getByTestId("end-fields").getByText("Take it off the site at a set time").click();
   await pick(dialog, "end", "2030-12-01", "17:00");
   await seen(dialog.getByTestId("end-problem").filter({ hasText: "before it goes live" }), "nothing says that the page would be taken off before it goes live");

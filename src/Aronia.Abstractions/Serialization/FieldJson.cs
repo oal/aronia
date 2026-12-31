@@ -390,6 +390,7 @@ public static class FieldJson
         Width = (int?)asset["width"],
         Height = (int?)asset["height"],
         Alt = (string?)asset["alt"],
+        Decorative = asset["decorative"] is JsonValue decorative && decorative.TryGetValue<bool>(out var isDecorative) && isDecorative,
         FocalPoint = asset["focalPoint"] is JsonObject p ? new FocalPoint((double?)p["x"] ?? 0.5, (double?)p["y"] ?? 0.5) : null,
         Placeholder = (string?)asset["placeholder"],
     };

@@ -5,8 +5,10 @@
 // (entries.get), which asking for approval takes, and what would stop the request (entries.validate); and for an entry that needs another which isn't live, whether ticking that
 // one would do, which a second dry run with it answers. The same goes for what an entry refers to and won't be live, which the core
 // only warns about: a picture the person uploaded goes along unless they leave it out, and anything else is named.
+// An entry with several languages has each of them asked about by itself first, so the person can choose among those that are
+// ready. What goes out is then named (`locales`), in the dry run and the publish alike.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AroniaError, isAroniaError, type ProblemError } from "@aronia-cms/client";
+import { AroniaError, isAroniaError, toProblem, type ProblemError } from "@aronia-cms/client";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, type Access } from "../../app.js";
 import { notLiveIn, withoutTextIn, type NotLive } from "../../model/notLive.js";
@@ -14,23 +16,59 @@ import { refusesEnd } from "../../model/endTime.js";
 import { endTimes, type EndTimed } from "../../model/publishUntil.js";
 import { mayChangeSomewhere, rightsFor, writes } from "../../model/rights.js";
 import { captureDryRun } from "../../confirmation.js";
+import type { Sys } from "../session.js";
 import { fewAtATime, mayPass } from "./sharedMove.js";
 
 export type PublishResult = AuthoringResult<"entries.publish">;
 export interface PublishInput {
   entry: string;
   with: string[];
-  /** The languages of the entry to publish; left out when all of its pending ones go. */
+  /** The languages of the entry to publish; none (`[]`) for its shared fields alone, left out when all of its pending ones go. */
   locales?: string[];
-  /** When the whole of `entry` is taken off the site again. */
+  /** When `entry` is taken off the site again. */
   publishUntil?: string;
+  /** What that time is for, where `locales` are named: none (`[]`) for the whole entry. */
+  publishUntilLocales?: string[];
 }
 
-/** What a language's own dry run said: ready, whether it has something to publish, or the core's refusal. */
+/** What a language's own dry run said: ready, whether it has something of its own to publish, or the core's refusal; and what the entry's reads say of it. */
 export interface LanguageCheck {
   ready: boolean;
   pending: boolean;
   error: AroniaError | null;
+  /** Whether it is on the site now, and whether it ever was; null where it can't be read. */
+  live: boolean | null;
+  everLive: boolean | null;
+  /** Whether two people's changes to it are waiting for a choice. */
+  conflicts: boolean;
+  /** Who wrote its draft last, and when. */
+  edited: { by: Drafts[number]["updatedBy"]; at: string } | null;
+  /** The edit leases on its shared draft, the person's own among them. */
+  leases: NonNullable<Sys["leases"]>;
+}
+
+export interface Moves {
+  /** The parts to name; null for all of them. */
+  parts: readonly string[] | null;
+  /** The languages among them; null where the drafts couldn't be read, and the core brings the others along. */
+  locales: readonly string[] | null;
+  /** The newest revision of the shared draft in those parts. */
+  revision: number | null;
+  /** The languages that go though nobody ticked them and that aren't ready, each with what is wrong. */
+  unready: ReadonlyMap<string, AroniaError | null>;
+}
+
+/** The languages of the first entry, and what of them goes out. */
+export interface Languages {
+  checks: ReadonlyMap<string, LanguageCheck>;
+  /** The ticked ones that can go. */
+  chosen: readonly string[];
+  /** The fields all languages share have changes, which go along; null where that couldn't be read. */
+  shared: boolean | null;
+  /** What moves into a changeset, where a matched list's languages go together, whichever are ticked. */
+  move: Moves;
+  /** The shared draft's revision in each language that has one. */
+  revisions: ReadonlyMap<string, number>;
 }
 
 /** How the person can bring about an entry that another needs. */
@@ -108,10 +146,10 @@ export type Answer =
       token: string | null;
       /** A refusal that isn't about one of the entries (a scheduled changeset they would break, say). */
       refused: unknown;
-      /** The shared drafts' revisions, where they are known. */
+      /** The shared drafts' revisions, where they are known: of the parts that go, for an entry whose languages are chosen. */
       revisions: ReadonlyMap<string, number | null>;
-      /** Each language of the first entry, when languages were chosen: what its own dry run said. */
-      languages?: ReadonlyMap<string, LanguageCheck>;
+      /** The first entry's languages, where they are chosen. */
+      languages?: Languages;
     }
   /** No answer, or one that says to try later: it says nothing about the entries. */
   | { kind: "failed"; error: unknown }
@@ -143,6 +181,8 @@ export interface Change {
 /** The entries whose part of an answer isn't what an earlier one said, or whose shared draft was written since. */
 export function changedSince(before: Answer, now: Answer): Change[] {
   if (before.kind !== "answered" || now.kind !== "answered") return [];
+  // A ticked language that can't go any more, or can now.
+  if (JSON.stringify(before.input.locales) !== JSON.stringify(now.input.locales)) return [{ entry: now.input.entry, addresses: null }];
   return [...now.parts].flatMap(([entry, part]): Change[] => {
     const was = before.parts.get(entry);
     if (was === undefined) return [];
@@ -154,6 +194,20 @@ export function changedSince(before: Answer, now: Answer): Change[] {
   });
 }
 
+/** Whether what moves into a changeset isn't what was shown, in a language nobody ticked too. */
+export function movedSince(before: Answer, now: Answer): boolean {
+  const shownOf = (answer: Answer) => (answer.kind === "answered" && answer.languages !== undefined ? JSON.stringify([answer.languages.move.parts, answer.languages.move.revision, [...answer.languages.move.unready.keys()]]) : null);
+  return shownOf(before) !== shownOf(now);
+}
+
+/** Whether all that was written since is in languages that stay as drafts: what goes out is what was shown. */
+export function onlyOthersChanged(before: Answer, now: Answer): boolean {
+  if (before.kind !== "answered" || now.kind !== "answered" || now.token === null || changedSince(before, now).length > 0) return false;
+  const [was, is] = [before.languages, now.languages];
+  if (was === undefined || is === undefined) return false;
+  return [...new Set([...was.revisions.keys(), ...is.revisions.keys()])].some((locale) => !is.chosen.includes(locale) && was.revisions.get(locale) !== is.revisions.get(locale));
+}
+
 type Drafts = AuthoringResult<"drafts.list">["items"];
 
 const isNeed = (e: ProblemError) => (e.code === "requiredRefNotLive" || e.code === "parentNotLive") && e.target !== undefined;
@@ -161,20 +215,48 @@ const isNeed = (e: ProblemError) => (e.code === "requiredRefNotLive" || e.code =
 const onlyFields = (error: AroniaError) => error.reason === "requiredMissing" || error.reason === "fieldInvalid";
 const isRight = (e: ProblemError) => e.code === "approvalRequired" || e.code === "missingPermission";
 
+interface Validated {
+  errors: ProblemError[];
+  notLive: NotLive[];
+  withoutText: NotLive[];
+}
+/** What a validation of the first entry asks about: none means every pending part, as the core chooses by default. */
+interface ValidationScope {
+  locales?: readonly string[];
+  invariant?: boolean;
+}
+/** A language's own dry run, with what only the choice among them needs. */
+interface Checked extends LanguageCheck {
+  /** It may be written, not published. */
+  denied: boolean;
+  /** Whether the fields all languages share go along; null where the answer doesn't say. */
+  shared: boolean | null;
+  /** What it needs that isn't live. The dry run of what is ticked names that, but not for a language that only goes along. */
+  needs: AroniaError | null;
+}
 type Tried = { result: PublishResult; token: string | null; error: null } | { result: null; token: null; error: AroniaError };
 interface Head {
   type: string;
   mayWrite: boolean;
+  sys: Sys;
+}
+
+/** An entry's languages, to choose among. */
+export interface LanguageChoice {
+  all: readonly string[];
+  /** The one the person has open. */
+  open: string | null;
+  ticked: readonly string[];
+  /** They enter a changeset together, whichever are named (a matched list). */
+  together: boolean;
 }
 
 /** What is asked about: the entries the person ticked, and the media they left out that would go with them. */
 export interface Question {
   entries: readonly string[];
   leftOut: ReadonlySet<string>;
-  /** The first entry's languages, when each is asked about by itself (a matched list's publish). */
-  languages?: readonly string[];
-  /** The languages chosen to publish; left out: every one the dry runs find ready. */
-  locales?: readonly string[];
+  /** The first entry's languages, where it has several. */
+  languages?: LanguageChoice;
   /** When the first of the entries is taken off the site again, all of it. */
   until?: string | null;
 }
@@ -194,7 +276,8 @@ class Asker {
   /** The dry run that asked whether what is missing would do, which is the answer when all of it goes along. */
   #probe: { entries: string; locales: string; tried: Tried } | null = null;
   readonly #read = new Map<string, Promise<Drafts | null>>();
-  readonly #languageChecks = new Map<string, Promise<LanguageCheck>>();
+  readonly #languageChecks = new Map<string, Promise<Checked>>();
+  readonly #validated = new Map<string, Promise<Validated>>();
 
   constructor(api: AuthoringClient, access: Access | undefined, isMedia: (type: string) => boolean, used: Used) {
     this.#used = used;
@@ -204,10 +287,10 @@ class Asker {
   }
 
   /** Asks about these entries and the media that goes along with them, which may need more of it. */
-  async ask({ entries, leftOut, languages, locales, until = null }: Question): Promise<Answer> {
+  async ask({ entries, leftOut, languages, until = null }: Question): Promise<Answer> {
     const brought = new Map<string, { target: string; type: string | null; by: string[] }>();
     for (;;) {
-      const answer = await this.#askAbout([...entries, ...brought.keys()], { languages, locales, until });
+      const answer = await this.#askAbout([...entries, ...brought.keys()], languages, until);
       if (answer.kind !== "answered") return answer;
       const known = brought.size;
       for (const [entry, part] of answer.parts) {
@@ -223,73 +306,100 @@ class Asker {
   }
 
   /** A language's own dry run: ready unless the core refuses it for its content or rights. Approval is the publish flow's to ask. */
-  #checkLanguage(entry: string, locale: string, withEntries: readonly string[]): Promise<LanguageCheck> {
+  #checkLanguage(entry: string, locale: string, withEntries: readonly string[], drafts: Drafts | null): Promise<Checked> {
     const key = `${entry}|${withEntries.join(",")}|${locale}`;
     const known = this.#languageChecks.get(key);
     if (known !== undefined) return known;
-    const check = (async (): Promise<LanguageCheck> => {
-      try {
-        const { result } = await captureDryRun((options) =>
-          this.#api.call("entries.publish", { entry, locales: [locale], ...(withEntries.length > 0 ? { with: [...withEntries] } : {}) }, options),
-        );
-        return { ready: true, pending: result.published !== null || result.unchanged !== true, error: null };
-      } catch (error) {
-        if (mayPass(error) || !isAroniaError(error)) throw error;
-        // A scheduled changeset in the way is no fault of the language: the dry run of what is chosen says so.
-        if (error.reason === "approvalRequired" || error.reason === "approvalStale" || error.reason === "breaksScheduled") return { ready: true, pending: true, error: null };
-        const about = error.fieldErrors.filter((e) => e.entry === undefined || e.entry === entry);
-        const others = error.fieldErrors.filter((e) => e.entry !== undefined && e.entry !== entry);
-        // Another entry's problem goes to its own row; a language refused only for what it needs still goes in the dry run.
-        if (about.length === 0 && others.length > 0) return { ready: true, pending: true, error: null };
-        if (about.length > 0 ? about.every(isNeed) : error.reason === "requiredRefNotLive" || error.reason === "parentNotLive") return { ready: true, pending: true, error: null };
-        return { ready: false, pending: true, error };
+    const check = (async (): Promise<Checked> => {
+      const head = await this.#head(entry, locale);
+      const draft = drafts === null ? undefined : sharedOf(drafts).find((d) => d.locale === locale);
+      const live = head === null ? null : head.sys.status !== "unpublished";
+      const about = {
+        live,
+        everLive: head === null ? null : live === true || (head.sys.firstPublishedAt ?? null) !== null,
+        conflicts: (draft?.conflicts ?? 0) > 0,
+        edited: draft === undefined ? null : { by: draft.updatedBy, at: draft.updatedAt },
+        leases: (head?.sys.leases ?? []).filter((l) => l.locale === locale && (l.layer ?? null) === null),
+        denied: false,
+        shared: null,
+        needs: null,
+      };
+      // What has no draft, or one that changes nothing on the site, has nothing of its own to publish.
+      if (drafts !== null && (draft === undefined || (draft.changedFields.length === 0 && live !== false))) return { ...about, ready: true, pending: false, error: null };
+      const input = { entry, locales: [locale], ...(withEntries.length > 0 ? { with: [...withEntries] } : {}) };
+      const ready = { ...about, ready: true, pending: true, error: null };
+      const { result, error } = await this.#try(input);
+      if (result !== null) {
+        const parts = result.published?.parts ?? null;
+        return { ...ready, pending: parts === null ? result.unchanged !== true : parts.some((p) => p.locale === locale), shared: parts?.some((p) => p.locale === null) === true };
       }
+      // A scheduled changeset in the way is no fault of the language: the dry run of what is chosen says so.
+      if (error.reason === "breaksScheduled") return ready;
+      const own = error.fieldErrors.filter((e) => e.entry === undefined || e.entry === entry);
+      // Another entry's problem goes to its own row.
+      if (own.length === 0 && error.fieldErrors.length > 0) return ready;
+      const reasons = own.length > 0 ? own : [{ pointer: "/entry", code: error.reason ?? "", message: error.title }];
+      // A language refused only for what it needs still goes in the dry run, which names that.
+      if (reasons.every(isNeed) || (own.length === 0 && (error.reason === "requiredRefNotLive" || error.reason === "parentNotLive"))) return { ...ready, needs: error };
+      const waits = error.reason === "approvalStale" || reasons.every((e) => isRight(e) || isNeed(e));
+      const denied = reasons.some((e) => e.code === "missingPermission");
+      if (!waits || (denied && head?.mayWrite !== true)) return { ...ready, ready: false, error };
+      // Refused before the core looked at the writing, which is asked about by itself, in this language only.
+      const found = (await this.#validate(entry, { locales: [locale] })).errors.filter((e) => !isRight(e) && isIn(e, [locale]));
+      const refusal = (errors: readonly ProblemError[]) => (errors.length === 0 ? null : new AroniaError(toProblem(422, { title: error.title, code: "validation", reason: errors[0]!.code, detail: errors[0]!.message, errors: errors.map((e) => ({ ...e })) })));
+      const problems = refusal(found.filter((e) => !isNeed(e)));
+      if (problems !== null) return { ...ready, ready: false, error: problems };
+      return { ...ready, denied, error: denied ? error : null, needs: refusal([...own, ...found].filter((e) => isNeed(e) && !withEntries.includes(e.target!))) };
     })();
     this.#languageChecks.set(key, check);
     return check;
   }
 
-  async #askAbout(entries: readonly string[], choice: { languages?: readonly string[] | undefined; locales?: readonly string[] | undefined; until?: string | null | undefined }): Promise<Answer> {
+  /** What can go out of an entry with several languages, and what does; `locales` null: nothing can. */
+  async #chooseLanguages(entry: string, { all, open, ticked, together }: LanguageChoice, withEntries: readonly string[], drafts: Drafts | null): Promise<{ languages: Languages; locales: readonly string[] | null }> {
+    const asked = await fewAtATime(all, async (locale) => [locale, await this.#checkLanguage(entry, locale, withEntries, drafts)] as const);
+    // Where some languages may be published, those that need somebody's approval for lack of the right are left out. Where none may, all can be asked for.
+    const mayPublishSome = asked.some(([, c]) => c.ready && c.pending && !c.denied);
+    const checks = new Map(asked.map(([locale, { denied, shared: _, needs: __, ...check }]) => [locale, denied && mayPublishSome ? { ...check, ready: false } : { ...check, error: check.ready ? null : check.error }] as const));
+    const pending = [...checks.values()].some((c) => c.pending);
+    const isLive = [...checks.values()].some((c) => c.live === true);
+    const wasLive = [...checks.values()].some((c) => c.everLive === true);
+    const common = drafts === null ? undefined : sharedOf(drafts).find((d) => d.locale === null);
+    // Refused, a dry run says nothing of them, and the drafts may not be readable: then it isn't known.
+    const known = asked.flatMap(([, c]) => (c.shared === null ? [] : [c.shared]));
+    const shared = drafts === null ? (known.length === 0 ? null : known.includes(true)) : common !== undefined && (common.changedFields.length > 0 || !isLive);
+    const chosen = all.filter((locale) => ticked.includes(locale) && checks.get(locale)?.ready === true && checks.get(locale)?.pending === true);
+    const opened = open !== null && all.includes(open) ? open : null;
+    const isUnchanged = opened !== null && checks.get(opened)?.pending === false;
+    // The shared fields go with any language, also one without changes; alone, where they are on the site or were.
+    const locales = chosen.length > 0 ? chosen : shared && wasLive ? (isUnchanged ? [opened] : []) : !pending && !shared ? [opened ?? all[0]!] : null;
+    const invariant = shared === false ? [] : ["invariant"];
+    // A matched list's languages with changes enter together, so each is named: the core compares the revision with the named parts alone.
+    const hasDraft = (locale: string) => sharedOf(drafts ?? []).some((d) => d.locale === locale && (d.changedFields.length > 0 || (chosen.length === 0 && checks.get(locale)?.live === false)));
+    const along = !together ? chosen : drafts === null ? null : all.filter((locale) => chosen.includes(locale) || hasDraft(locale));
+    const moved = together && chosen.length === 0 ? null : [...(along ?? chosen), ...invariant];
+    const unready = new Map(!together ? [] : asked.flatMap(([locale, c]) => (chosen.includes(locale) || (along !== null && !along.includes(locale)) || (c.ready && c.needs === null) ? [] : [[locale, c.ready ? c.needs : c.error] as const])));
+    const move: Moves = { parts: moved, locales: along, revision: revisionOf(drafts, moved), unready };
+    const revisions = new Map(sharedOf(drafts ?? []).flatMap((d) => (d.locale === null ? [] : [[d.locale, d.revision] as const])));
+    return { languages: { checks, chosen, shared, move, revisions }, locales };
+  }
+
+  async #askAbout(entries: readonly string[], choice: LanguageChoice | undefined, until: string | null): Promise<Answer> {
     try {
       // Before the dry run: an edit saved between them makes the revision too old, never too new.
       const drafts = new Map(await fewAtATime(entries, async (e) => [e, await this.#drafts(e)] as const));
-      const revisions = new Map([...drafts].map(([e, items]) => [e, revisionOf(items)]));
-      const until = choice.until ?? null;
-      let input: PublishInput = inputOf(entries, until);
-      let languages: Map<string, LanguageCheck> | undefined;
-      if (choice.languages !== undefined && choice.languages.length > 1) {
-        const first = entries[0]!;
-        const withEntries = entries.slice(1);
-        const checked = await fewAtATime(choice.languages, async (locale) => [locale, await this.#checkLanguage(first, locale, withEntries)] as const);
-        languages = new Map(checked);
-        const ready = choice.languages.filter((locale) => languages!.get(locale)?.ready === true && languages!.get(locale)?.pending === true);
-        const chosen = choice.locales === undefined ? ready : choice.locales.filter((locale) => languages!.get(locale)?.ready === true && languages!.get(locale)?.pending === true);
-        if (chosen.length === 0) {
-          // Nothing to send as locales: never send an empty list. Keep the entry as something to take along
-          // (when any language has changes) so asking for approval or scheduling can still move it whole.
-          const anyPending = [...languages.values()].some((check) => check.pending);
-          const parts = new Map<string, Part>(
-            entries.map((entry, i) => [
-              entry,
-              {
-                publishes: null,
-                nothing: i === 0 ? !anyPending : false,
-                approval: false,
-                problems: [],
-                refusal: null,
-                needs: [],
-                lacks: [],
-                away: [],
-                gone: false,
-              },
-            ]),
-          );
-          return { kind: "answered", input, parts, brought: [], withoutText: [], token: null, refused: null, revisions, languages };
-        }
-        input = { ...input, locales: [...chosen] };
+      const first = entries[0]!;
+      const picked = choice !== undefined && choice.all.length > 1 ? await this.#chooseLanguages(first, choice, entries.slice(1), drafts.get(first) ?? null) : undefined;
+      const languages = picked?.languages;
+      const revisions = new Map([...drafts].map(([e, items]) => [e, revisionOf(items, e === first && languages !== undefined ? [...languages.chosen, "invariant"] : null)]));
+      const input = inputOf(entries, until, picked?.locales ?? undefined);
+      if (picked !== undefined && picked.locales === null) {
+        // No language to send. The entry is still something to take along: a matched list's goes into a changeset whole.
+        const parts = new Map<string, Part>(entries.map((entry) => [entry, { publishes: null, nothing: false, approval: false, problems: [], refusal: null, needs: [], lacks: [], away: [], gone: false }]));
+        return { kind: "answered", input, parts, brought: [], withoutText: [], token: null, refused: null, revisions, languages: picked.languages };
       }
       const kept = languages === undefined ? {} : { languages };
-      const probeKey = `${(input.locales ?? []).join(",")}|${until ?? ""}`;
+      const probeKey = probeOf(input);
       const known = this.#probe?.entries === entries.join() && this.#probe.locales === probeKey ? this.#probe.tried : null;
       this.#probe = null;
       const { result, token, error } = known ?? (await this.#try(input));
@@ -317,19 +427,26 @@ class Asker {
       // stop the request once the entries have moved into its changeset.
       const isRefused = (entry: string) => (whole || errors.some((e) => e.entry === entry && isRight(e))) && !errors.some((e) => e.entry === entry && !isRight(e));
       const asked = entries.filter(isRefused);
-      const looked = await fewAtATime(asked, (e) => this.#validate(e));
+      // What of the first entry goes: the chosen languages and its invariant part, unless that is known to have no changes. All of a
+      // matched list's pending parts do, which is what the core looks at when none are named.
+      const scopeOf = (entry: string): ValidationScope =>
+        languages === undefined || entry !== first || choice?.together === true ? {} : { locales: languages.chosen, invariant: languages.shared !== false };
+      const looked = await fewAtATime(asked, (e) => this.#validate(e, scopeOf(e)));
+      // A language that stays a draft stops nothing, nor does one that only goes along: what is wrong in it is said beside its name.
+      const isOf = (among: readonly string[] | null | undefined, locales: readonly string[], entry: string | undefined) => !among || entry !== first || locales.length === 0 || locales.some((l) => among.includes(l));
+      const goes = (locales: readonly string[], entry: string | undefined) => isOf(languages?.move.locales, locales, entry);
       // A picture that goes along is judged as the site has it then, which one entry's own validation can't say.
-      const described = asked.length > 0 && entries.length > 1 ? await this.#withoutText(entries) : looked.flatMap((l) => l.withoutText);
+      const described = asked.length > 0 && entries.length > 1 ? await this.#withoutText(entries, scopeOf(first)) : looked.flatMap((l) => l.withoutText).filter((r) => goes(r.locales, r.entry));
       // What is ticked goes along.
-      const found = looked.flatMap((l) => l.errors).filter((e) => !isNeed(e) || !entries.includes(e.target!));
-      const unseen = looked.flatMap((l) => l.notLive).filter((r) => !entries.includes(r.target) && !refs.some((known) => known.entry === r.entry && known.target === r.target));
+      const found = looked.flatMap((l) => l.errors).filter((e) => (!isNeed(e) || !entries.includes(e.target!)) && isOf(languages?.chosen, e.locale ? [e.locale] : [], e.entry));
+      const unseen = looked.flatMap((l) => l.notLive).filter((r) => goes(r.locales, r.entry) && !entries.includes(r.target) && !refs.some((known) => known.entry === r.entry && known.target === r.target));
       const { needs, lacks } = await this.#missing(entries, [...errors, ...found].filter(isNeed), [...refs, ...unseen], edited, input);
       const parts = new Map(
         await fewAtATime(entries, async (entry): Promise<[string, Part]> => {
           const own: ProblemError[] = [...(whole ? [{ pointer: "/entry", code: error.reason!, message: error.detail ?? error.title, entry }] : errors), ...found].filter((e) => e.entry === entry);
           if (own.some((e) => e.code === "entry")) return [entry, { publishes: null, nothing: false, approval: false, problems: [], refusal: null, needs: [], lacks: [], away: [], gone: true }];
           const denied = own.some((e) => e.code === "missingPermission");
-          const mayAsk = denied && (await this.#mayWrite(entry));
+          const mayAsk = denied && (entry === first && languages !== undefined && languages.chosen.length > 0 ? (await Promise.all(languages.chosen.map((l) => this.#head(entry, l)))).every((h) => h?.mayWrite === true) : await this.#mayWrite(entry));
           const items = drafts.get(entry);
           const isEmpty = items !== null && items !== undefined && sharedOf(items).length === 0;
           // The core reads a page that was never live and whose draft moved away as empty fields, which doesn't say where it went.
@@ -357,7 +474,7 @@ class Asker {
     }
   }
 
-  async #try(input: PublishInput): Promise<Tried> {
+  async #try(input: Omit<PublishInput, "with"> & { with?: string[] }): Promise<Tried> {
     try {
       return { ...(await captureDryRun((options) => this.#api.call("entries.publish", input, options))), error: null };
     } catch (error) {
@@ -367,23 +484,30 @@ class Asker {
   }
 
   /** What would stop an entry whoever publishes it, and what it refers to that isn't live (entries.validate). */
-  async #validate(entry: string): Promise<{ errors: ProblemError[]; notLive: NotLive[]; withoutText: NotLive[] }> {
-    if (!mayRun(this.#access, "entries.validate")) return { errors: [], notLive: [], withoutText: [] };
-    try {
-      const answer = await this.#api.call("entries.validate", { entry });
-      return { errors: problemsFound(answer, entry).map((e) => ({ ...e, entry })), notLive: notLiveIn(answer.warnings).items.filter((r) => r.entry === entry), withoutText: withoutTextIn(answer.warnings).items.filter((r) => r.entry === entry) };
-    } catch (error) {
-      if (mayPass(error)) throw error;
-      return { errors: [], notLive: [], withoutText: [] };
-    }
+  #validate(entry: string, scope: ValidationScope = {}): Promise<Validated> {
+    const key = `${entry}|${JSON.stringify([scope.locales ?? null, scope.invariant ?? null])}`;
+    const known = this.#validated.get(key);
+    if (known !== undefined) return known;
+    const read = (async (): Promise<Validated> => {
+      if (!mayRun(this.#access, "entries.validate")) return { errors: [], notLive: [], withoutText: [] };
+      try {
+        const answer = await this.#api.call("entries.validate", validationInput(entry, scope));
+        return { errors: problemsFound(answer, entry).map((e) => ({ ...e, entry })), notLive: notLiveIn(answer.warnings).items.filter((r) => r.entry === entry), withoutText: withoutTextIn(answer.warnings).items.filter((r) => r.entry === entry) };
+      } catch (error) {
+        if (mayPass(error)) throw error;
+        return { errors: [], notLive: [], withoutText: [] };
+      }
+    })();
+    this.#validated.set(key, read);
+    return read;
   }
 
   /** The pictures without a description where all of these go live together (entries.validate, `with` the others). */
-  async #withoutText(entries: readonly string[]): Promise<NotLive[]> {
+  async #withoutText(entries: readonly string[], scope: ValidationScope = {}): Promise<NotLive[]> {
     if (!mayRun(this.#access, "entries.validate")) return [];
     try {
       const { entry, with: others } = inputOf(entries, null);
-      return withoutTextIn((await this.#api.call("entries.validate", { entry, with: others })).warnings).items.filter((r) => entries.includes(r.entry));
+      return withoutTextIn((await this.#api.call("entries.validate", { ...validationInput(entry, scope), with: others })).warnings).items.filter((r) => entries.includes(r.entry));
     } catch (error) {
       if (mayPass(error)) throw error;
       return [];
@@ -407,20 +531,21 @@ class Asker {
     return read;
   }
 
-  /** What an entry is, or null when it can't be read. */
-  #head(entry: string): Promise<Head | null> {
-    const known = this.#heads.get(entry);
+  /** What an entry is, in a language where one is named, or null when it can't be read. */
+  #head(entry: string, locale: string | null = null): Promise<Head | null> {
+    const key = locale === null ? entry : `${entry}|${locale}`;
+    const known = this.#heads.get(key);
     if (known !== undefined) return known;
     const read = (async () => {
       try {
-        const { type, sys } = await this.#api.call("entries.get", { entry });
-        return { type, mayWrite: mayChangeSomewhere(this.#access, sys.site, type) && writes(rightsFor(this.#access, sys.site, type, sys.rights)) };
+        const { type, sys } = await this.#api.call("entries.get", { entry, ...(locale === null ? {} : { locale }) });
+        return { type, sys, mayWrite: mayChangeSomewhere(this.#access, sys.site, type) && writes(rightsFor(this.#access, sys.site, type, sys.rights)) };
       } catch (error) {
         if (mayPass(error)) throw error;
         return null;
       }
     })();
-    this.#heads.set(entry, read);
+    this.#heads.set(key, read);
     return read;
   }
 
@@ -463,11 +588,8 @@ class Asker {
     let probed: readonly ProblemError[] = [];
     let absent = notLive;
     if (extra.length > 0) {
-      const tried = await this.#try({
-        ...inputOf([...entries, ...extra], input.publishUntil ?? null),
-        ...(input.locales === undefined ? {} : { locales: [...input.locales] }),
-      });
-      this.#probe = { entries: [...entries, ...extra].join(), locales: `${(input.locales ?? []).join(",")}|${input.publishUntil ?? ""}`, tried };
+      const tried = await this.#try(inputOf([...entries, ...extra], input.publishUntil ?? null, input.locales));
+      this.#probe = { entries: [...entries, ...extra].join(), locales: probeOf(input), tried };
       probed = tried.error?.fieldErrors ?? [];
       absent = notLiveIn(tried.result === null ? tried.error.extensions?.["warnings"] : tried.result.warnings).items;
     }
@@ -522,7 +644,26 @@ export function problemsFound({ valid, problem, problems }: Pick<AuthoringResult
   });
 }
 
-const inputOf = (entries: readonly string[], until: string | null): PublishInput => ({ entry: entries[0]!, with: entries.slice(1), ...(until === null ? {} : { publishUntil: until }) });
+/** `until` is the whole entry's time, which has to be said where languages are named: the core takes it as theirs otherwise. */
+const inputOf = (entries: readonly string[], until: string | null, locales?: readonly string[]): PublishInput => ({
+  entry: entries[0]!,
+  with: entries.slice(1),
+  ...(locales === undefined ? {} : { locales: [...locales] }),
+  ...(until === null ? {} : { publishUntil: until, ...(locales === undefined ? {} : { publishUntilLocales: [] }) }),
+});
+
+/** What a dry run asked beside its entries. */
+const probeOf = ({ locales, publishUntil }: PublishInput) => JSON.stringify([locales ?? null, publishUntil ?? null]);
+
+/** What an entries.validate call asks about: the first entry's chosen languages and invariant part, or all pending parts. */
+const validationInput = (entry: string, scope: ValidationScope): { entry: string; locales?: string[]; invariant?: boolean } => ({
+  entry,
+  ...(scope.locales === undefined ? {} : { locales: [...scope.locales] }),
+  ...(scope.invariant === undefined ? {} : { invariant: scope.invariant }),
+});
+
+/** Whether a problem is one of these languages', or of the fields they share. */
+const isIn = (e: ProblemError, locales: readonly string[]) => !e.locale || locales.includes(e.locale);
 
 /** The changesets that hold an entry's edits, when the shared draft holds none (what `hasDraftChanges` says of an entry). */
 function awayIn(items: Drafts): { id: string; title: string }[] {
@@ -532,8 +673,9 @@ function awayIn(items: Drafts): { id: string; title: string }[] {
 
 const sharedOf = (items: Drafts) => items.filter((d) => d.changeset === null);
 
-function revisionOf(items: Drafts | null): number | null {
-  const shared = sharedOf(items ?? []);
+/** The newest revision of the shared draft, or of the named parts of it. */
+function revisionOf(items: Drafts | null, parts: readonly string[] | null = null): number | null {
+  const shared = sharedOf(items ?? []).filter((d) => parts === null || parts.includes(d.locale ?? "invariant"));
   return shared.length === 0 ? null : Math.max(...shared.map((d) => d.revision));
 }
 
@@ -543,8 +685,8 @@ function partsOf(input: PublishInput, result: PublishResult): Map<string, Part> 
 }
 
 /** Reads an entry's newest shared-draft revision again (null: not known). */
-export async function revisionNow(api: AuthoringClient, entry: string): Promise<number | null> {
-  return revisionOf((await api.call("drafts.list", { entry })).items);
+export async function revisionNow(api: AuthoringClient, entry: string, parts: readonly string[] | null = null): Promise<number | null> {
+  return revisionOf((await api.call("drafts.list", { entry })).items, parts);
 }
 
 export interface Checks {
@@ -553,6 +695,8 @@ export interface Checks {
   checking: boolean;
   /** Asks about what is ticked: one question at a time, and the newest set once an answer is here. */
   ask: (question: Question) => void;
+  /** The same, with everything read anew: something it was judged by was written. */
+  askAnew: (question: Question) => void;
   /** Reads everything anew, and answers with what the entries are now. */
   again: (question: Question) => Promise<Answer>;
   unsaved: () => void;
@@ -598,6 +742,13 @@ export function useChecks(api: AuthoringClient, access: Access | undefined, befo
     },
     [pump],
   );
+  const askAnew = useCallback(
+    (question: Question) => {
+      asker.current = null;
+      ask(question);
+    },
+    [ask],
+  );
   // Who the person is came after the first answer: asked again, since what goes along depends on it.
   const me = access?.actor.id ?? null;
   useEffect(() => {
@@ -620,5 +771,5 @@ export function useChecks(api: AuthoringClient, access: Access | undefined, befo
     setState({ answer: null, checking: false });
   }, []);
   useEffect(() => clear, [clear]);
-  return { ...state, ask, again, unsaved, clear };
+  return { ...state, ask, askAnew, again, unsaved, clear };
 }

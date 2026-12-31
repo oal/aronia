@@ -1620,10 +1620,11 @@ internal static class PlanExecutor
     /// <summary>The asset type of each repeated file, in bulk, for the conflict warning.</summary>
     /// <remarks>
     /// The entry's type when it exists in the plan's changeset or published, else the type its first value names, else
-    /// the uploaded blob's kind. A file whose type can't be known is left out.
+    /// the uploaded blob's kind. A file whose type can't be known is left out. With <c>stored</c> false it reads no
+    /// entry heads (a plan checked as if the database were empty); blobs are still read.
     /// </remarks>
     internal static async ValueTask<IReadOnlyDictionary<string, ContentTypeSchema>> ResolveAssetTypesAsync(
-        OperationContext ctx, PlanNames names, AssetIndex index, Guid? layer, CancellationToken ct)
+        OperationContext ctx, PlanNames names, AssetIndex index, Guid? layer, CancellationToken ct, bool stored = true)
     {
         var types = new Dictionary<string, ContentTypeSchema>(StringComparer.Ordinal);
         if (!index.Repeated.Any())
@@ -1638,7 +1639,7 @@ internal static class PlanExecutor
                 ids[id] = sha;
             }
         }
-        var heads = ids.Count == 0
+        var heads = !stored || ids.Count == 0
             ? new Dictionary<Guid, EntryHead>()
             : await ctx.Content.GetEntryHeadsAsync([.. ids.Keys], ct).ConfigureAwait(false);
         var blobs = new List<string>();

@@ -312,7 +312,7 @@ assets never use the document, and a region of the page can't be edited in place
 | `text` | An input; a textarea with `[MultiLine]`, or when the value already holds a line break (an input would drop it); `[Format]` (`email`, `url`, `color`, …) picks the input type |
 | `number`, `decimal` | A number input (`decimal` keeps its string) |
 | `boolean` | A toggle |
-| `date`, `time`, `instant` | Native date and time inputs; instants in the browser's time zone, stored in UTC |
+| `date`, `time`, `instant` | Native date and time inputs; instants in the browser's time zone, stored in UTC. An unreadable value is said at the field |
 | `slug` | Generated from the title until it is edited by hand or the entry is published; an invalid slug stays unsaved, with the reason |
 | `richText` | The rich-text editor ([Rich text](#rich-text)) |
 | `link` | Internal (the entry picker) or external (a URL, checked for a safe scheme) |
@@ -326,20 +326,19 @@ assets never use the document, and a region of the page can't be edited in place
 | `json` | A code textarea that checks the JSON parses |
 | `blob` | An upload (asset types; [Assets](#assets)) |
 
-- **Every editor is registered by key in one registry**, which the form looks up for each field: the format first, then the kind. A kind
-  without an editor shows as read-only JSON. A module's own field type will get its editor the same way ([04](04-schema.md#field-types)).
+- **Every editor is registered by key in one registry**, looked up per field by format then kind; without one, a kind shows as read-only JSON. A module's own field type will get its editor the same way ([04](04-schema.md#field-types)).
 - **Placeholders** ([04](04-schema.md#editor-and-query-metadata)) show in empty inputs and in rich text's empty first paragraph.
 - **Insert anywhere.** A new item in a list can go above or below any other, from the item's menu. The insert point between two items is for the
   pointer only, so a list gains no tab stop per gap.
-- **A value that can't be sent yet** (half a number, JSON that doesn't parse, an unsafe link) stays in the field, marked, and is sent once it is
-  valid.
+- **A value that can't be sent yet** (a half number, invalid JSON, an unsafe link) stays marked in the field and is sent once valid.
 - **The slug follows the title at every key press**, by a copy of the core's rule. Shared cases hold the two together.
 - **A text that is emptied** is stored as `null` when the field is nullable, else as an empty text.
 - **References** show the title in the form's layer, so an entry that isn't published has its draft's title.
 
-**The entry picker** searches entries of the allowed types in the current layer and shows title, type, status and locale. **Create new…** makes
-an entry of a type the field takes: the title and slug first, and the parent for a page, then the entry's own form in the same dialog. Once the entry exists, the dialog closes only by **Done**. It is written where
-the form's edits go, and is picked by **Done**. A create that is tried again after a lost answer doesn't make a second entry.
+**The entry picker** searches entries of the allowed types in the current layer, with title, type, status and locale. **Create new…** makes
+an entry of a type the field takes: title and slug first (and a page's parent), then its own form in the same dialog. Once it exists, only **Done** closes and picks it; it is written where
+the form's edits go. A create retried after a lost answer makes no second entry.
+A `[RequiresTargetLanguage]` reference gives the new entry the open entry's languages, the edited one first, the others empty, and the dialog names them. One that fails is named, and the entry still picked. Made on its own, its languages are chosen where the site has several, from its default.
 
 ### Rich text
 
@@ -364,7 +363,7 @@ An attribute that a node was stored without is left out again while it holds its
 
 **The tools** of the text with the caret stand in one strip right over the bar, wherever on the stage the text is.
 
-- **The strip's room is always there** in Edit and Translate, for a type with rich text that the person may write, so nothing moves as the caret comes and goes. Without a caret in a text it says how to
+- **The strip's room is always there** in Edit and Translate, for a type with rich text the person may write, so nothing moves as the caret comes and goes. Without a caret it says how to
   begin. On a phone it is there only with the tools.
 - **A field in a popover beside its region** has its tools in the strip too. **The drawer, a dialog and a phone's field drawer keep them in the field**, since they cover the strip or stand apart from it.
 - **Undo** is always in sight, at the end.
@@ -396,7 +395,7 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 
 ### Locales and translation mode
 
-- **The language menu** lists the site's locales, each with its variant's status in the form's layer. A missing one offers **Add {language}…**
+- **The language menu** lists the site's locales, each with its status in the layer. A missing one offers **Add {language}…**
   (`entries.addLocale`), empty or copied from another locale. The locale is in the address.
 - **A matched list** ([03](03-content-model.md#components)): an empty field hints another language's text. Removal asks first when another language has text there or can't be read. The menu marks missing texts. A language-limited grant edits texts only.
 - **A type has languages when any of its fields is localized**, as the core decides which types have variants. The manifest's
@@ -407,22 +406,22 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 
 ### Saving
 
-- **Autosave.** A change is written a second after typing stops, and at once when the person leaves the field, goes elsewhere or hides
-  the tab. While they go on typing, the first words go after half a second and then a write every five. Each write has the paths that
-  changed, the revision the form last saw and an idempotency key. One that didn't arrive is tried again every 30 seconds in a
-  visible tab, and when the connection is back. Leaving with something unsaved asks.
-- **Concurrent changes.** Every unsent change remembers the value it was based on. When the form takes a newer draft, the change is kept
-  if its place still holds that value, dropped if it already holds the new one, and is otherwise a conflict. In rich text, changes to different blocks join.
+- **Autosave.** A change is written a second after typing stops, at once on leaving the field, navigating or hiding
+  the tab. While typing goes on, the first words go after half a second, then every five. Each write has its changed paths, the last revision seen
+  and an idempotency key. One that didn't arrive is tried again every 30 seconds in a visible tab, and on reconnect.
+  Leaving with something unsaved asks.
+- **Concurrent changes.** Each unsent change remembers its base value. When the form takes a newer draft, the change is kept
+  if its place still holds that value, dropped if it already holds the new one, else it is a conflict. In rich text, changes to different blocks join.
   Nobody's save is overwritten unseen.
 - **A value is compared by what it refers to**, so publishing a referenced entry is no conflict.
-- **A refused change is held.** The draft is read again first, and if it has moved the change is rebased as after a conflict. Otherwise the changes the refusal names
-  are held in their fields with the core's reason, and the rest is sent. One that names none (a blocking lease, say) holds them all. Each can be
+- **A refused change is held.** The draft is read again first; if it moved, the change is rebased as after a conflict. Otherwise the changes the refusal names
+  are held with the core's reason, and the rest is sent. One that names none (a blocking lease, say) holds them all; each can be
   tried again, changed or discarded.
-- **A changeset that closes under a writer** (published, scheduled, discarded, sent, or the entry taken out): what isn't saved goes on in the shared draft, in the same form,
-  and a notice says so. The browser keeps it till then. Once published, the form goes there by itself and says the entry is live, with a link.
+- **A changeset that closes under a writer** (published, scheduled, discarded, sent, or the entry taken out): what isn't saved goes on in the shared draft, in the same form;
+  a notice says so. The browser keeps it till then. Once published, it goes there by itself and says the entry is live, with a link.
 - **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note.
 - **Undo** is the field's own while it has the focus. Anything larger is History.
-- **Discard** removes the current layer's draft (`drafts.discard`), for one language or all, after a dry run. The history keeps it.
+- **Discard** removes the current layer's draft (`drafts.discard`), for one language or all, after a dry run; history keeps it.
 - **A write of another kind** (a restore, say) waits for what was typed, and takes what is typed meanwhile
   with it. When the draft moves (scheduled, say), the form takes no text until the next one is there.
 
@@ -466,37 +465,37 @@ problems show on their fields as they come back.
 
 ### Publishing
 
-- **From the shared draft**, Publish… opens a dialog about the entry it was opened from, which is ticked. The person's other unpublished edits and then
-  others', with their names, are listed under it, unticked. The list has the site's own edits and those of entries that belong to no site, but no entry
-  whose shared draft moved into a changeset. One dry run of `entries.publish` for everything ticked says what each
-  would publish or its problems, each linked to its field.
-- **A ticked entry with a problem stops the publish** until the person unticks it. The
-  other rows say nothing meanwhile, since a refused dry run doesn't tell.
-- **A matched list publishes ready languages**: ready ones are ticked, the others named with the core's reason. Another tab showing a changed language reads it again and reloads its page once no edit is open or unsaved.
+- **From the shared draft**, Publish… opens a dialog about the open entry, which is ticked. The person's other unpublished edits, then
+  others' with their names, are listed under it, unticked: the site's own and those without a site, but none whose shared draft moved into a changeset. One dry run of `entries.publish` for everything ticked says what each would publish, or its problems, linked.
+- **A ticked entry with a problem stops the publish** until it is unticked.
+- **The person chooses the languages.** Only the open one is ticked. Each says who edited it, or why it can't go. A lease only warns.
+  Shared fields go with any language, and alone when only they changed.
+- **A matched list's languages enter a changeset together.** The dialog names them, with what is missing in any that isn't ready. A save in any of them since the check stops the move.
+- **Another tab showing a changed language** reads it again, and reloads its page once nothing is open or unsaved.
 - **What is ticked goes live together or not at all** ([06](06-api.md#publishing-entries-together)).
-- **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says it solves this, else the row says why not.
-- **A picture or file that a ticked entry needs, and that isn't live, is ticked with it** and stands under it. It follows when the entry is unticked.
-  So does a published picture described anew in the open form, also when the entry has no edits of its own.
-  Any other entry it refers to is named, to tick, or with what to do.
+- **An entry that needs another one live** names it. **Tick both** is offered when a second dry run says it solves this, else the row says why.
+- **A picture or file a ticked entry needs is ticked with it when not live.** It follows when unticked.
+  So does a published picture described anew there. Any other entry it refers to is named, with what to do.
 - **What will be missing on the site is said above the buttons**: each reference that won't be live. A changeset's review and
-  publish dialog and Check for problems say the same, and name pictures without a description.
-- **Right before anything goes out**, what is typed is saved, or it stops. If an entry changed since the
-  dry run, nothing goes out, and the dialog shows it as it is now.
-- **Schedule…** and **Ask for approval…** are in the same dialog. They move what is ticked into a changeset of its own, named after the entry, then
-  schedule it or ask for its review, with the names of who can approve it. Others' edit leases are shown first, and so is what would stop it (`entries.validate`), also to those who may not publish.
-- **A step that fails keeps what was made.** The dialog says where it stopped and what is in the changeset, and **Try again** goes on. An empty one is abandoned.
-- **Where the policy needs approval** for direct publishes, asking for it is the dialog's main action and the bar's button says so.
-- **Afterwards** a message says what went live, or which changeset it waits in. What went live has a link to its page on the site, as the entry's "…" menu has
-  while it is live.
-- **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
-- **When it is taken off the site** ([03](03-content-model.md#publish-until)) is chosen in the same dialog, beside when it goes live, and is off by default. It is for the whole entry or for
-  chosen languages. Before the first publish both times are one scheduled changeset. The words say that the page is taken off the site, not deleted.
-  - Details say the end time, with **Change…** and **Cancel the end time…**. Where that needs approval, it goes into a changeset as publishing does, and they say so.
-  - A review says it as a change of its own, which can be taken out. A list says it in the row.
+  publish dialog and Check for problems do too, and name pictures without a description unless marked decorative.
+- **Right before anything goes out**, what is typed is saved, or it stops. If something ticked changed since the
+  dry run, it stops and shows it as it is now. A change in a language that stays a draft doesn't stop it.
+- **Schedule…** and **Ask for approval…** move what is ticked, by language, into a changeset named after the entry, then
+  schedule it or ask for its review, naming who can approve it. Others' leases and what would stop it are shown first.
+  Shared fields that can't be read go along, and the dialog says so.
+- **A step that fails keeps what was made**, says where it stopped, and **Try again** goes on. An empty changeset is abandoned.
+- **Where the policy needs approval**, asking for it is the main action, in the dialog and the bar.
+- **Afterwards** a message says what went live, or which changeset it waits in. It names the languages when some stay drafts, and links to the live page.
+- **In a changeset**, [the changeset](#changesets) publishes.
+- **When it is taken off the site** ([03](03-content-model.md#publish-until)) is chosen beside when it goes live, off by default, for the whole entry or
+  chosen languages. Before the first publish, one scheduled changeset has both times.
+  - Details say the end time, with **Change…** and **Cancel the end time…**. Where that needs approval, it goes into a changeset, and they say so. An approved changeset needs approval again.
+  - A review has it as a change of its own, which can be taken out. A list has it in the row.
   - A refusal names what is in the way, with links, and what to do.
   - One that failed at its time is first in Today for those who may end it, and over the bar: why, and that it is tried again.
-- **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for confirmation
+- **Unpublish, Delete, Restore and Duplicate** run their dry run first. Any operation that asks for confirmation
   (`confirmationRequired`) shows what its dry run showed and confirms with its token.
+- **A missing target language** has a button per target and language. It adds the language in that layer, or in the shared draft when the target is only there, and offers to open it. Without the right (`sys.rights`), or the language on its site, it says why instead.
 
 ### Visibility (M20)
 
@@ -554,7 +553,7 @@ An **edit lease** ([03](03-content-model.md#the-shared-draft-the-everyday-flow))
 ### Live updates
 
 - Open screens read again when something they show has changed. A browser has one stream, which its tabs share.
-- Without the stream the screens read again every 30 seconds, and nothing else is different.
+- Without it screens read again every 30 seconds, and nothing else is different.
 - `Aronia:Live:Enabled` turns presence and the stream off. Field claims stay.
 
 ## Preview
@@ -712,18 +711,18 @@ left. What an address does, what may be made and what may be published are the c
 
 The library is **Media** (Filer) wherever a person reads its name, at `/admin/assets`.
 
-- **The library** is a grid or a list of asset entries on the stage, newest edit first. Its search and filters are in the panel and the address, as in every [list](#lists). Unpublished files have thumbnails too (`uploads.file`).
-- **Upload** by choosing files or dropping them in, several at once (`uploads.create`, then an asset entry for each file where the tab's edits go). The type is the first whose
-  `assetKind` matches the file. A refusal shows on its file with the core's reason; the rest go on. An upload can be
-  cancelled, and then no asset is made. Leaving meanwhile asks first.
-- **An asset type with `[AllowedIn]` needs a site**, by the rule for [new entries](#the-admin-follows-the-chosen-site). The library asks once for all the files that could go to the same sites.
-  In a field, the waiting file is dropped if the field's value changes meanwhile, so an answer never replaces what the person didn't see.
-- **An asset opens** with its file large on the stage, an image with its **focal point picker**, by pointer or keys. Its fields are in the drawer, open beside the file; on a phone the file comes first.
-- **Where used** lists the entries that use it (`entries.whereUsed`), in the form's layer.
-- **The picker** in a field is the library over the editor, which stays as it was. A press chooses an asset, and **Use picture** in its bar, a double press or Enter puts it in the field. A single file uploaded there is
-  used at once, unless another is chosen. Nothing is written after Cancel, Escape or Back, which close it. The picture's `alt` is written beside it there, with how many places it goes to,
-  and is part of the form's saving. A use's own text field comes first.
-- **A chosen asset or entry that was deleted** is said to be, in its field, with choosing another as the way on. The core answers one the person can't read alike, so the field says "deleted" only when the entry's events do.
+- **The library** is a grid or list of asset entries on the stage, newest edit first. Its search and filters are in the address, as every [list](#lists). Unpublished files have thumbnails (`uploads.file`).
+- **Upload** files or drop them in, several at once (`uploads.create`, then an asset entry for each file where the tab's edits go). The type is the first whose
+  `assetKind` matches. A refusal shows on its file with its reason; the rest go on. A cancelled upload makes no
+  asset. Leaving meanwhile asks first.
+- **An asset type with `[AllowedIn]` needs a site**, by the rule for [new entries](#the-admin-follows-the-chosen-site). The library asks once for all files that could go to the same sites.
+  A waiting file in a field is dropped if the field changes, so an answer never replaces what wasn't seen.
+- **An asset opens** with its file large: an image with its **focal point picker**; video or audio with the browser's player, nothing starting by itself, and **Download** if it can't. Its fields are beside it; on a phone the file comes first.
+- **Where used** lists the entries using it (`entries.whereUsed`), in the form's layer.
+- **The picker** in a field is the library over the editor, which stays as it was. A press chooses an asset; **Use picture** in its bar, a double press or Enter puts it in the field. A file uploaded there is
+  used at once, unless another is chosen. Nothing is written after Cancel, Escape or Back. The picture's `alt` and decorative mark are written beside it, with how many places it goes to,
+  and save with the form. A decorative one needs no description, is skipped by the reminder and renders `alt=""`. A use's own text field comes first.
+- **A chosen asset or entry that was deleted** is said to be, in its field, with another to choose instead. One the person can't read looks the same, so the field says "deleted" only when the entry's events do.
 - **An asset without a title goes by its file's name** everywhere.
 
 ## Changesets
@@ -962,8 +961,8 @@ first of them. A page opened by hand without its permission says so. The forms s
 Only with the [forms package](10-platform.md#forms).
 
 - **The list** (`/admin/forms`) has one row per form: title, site when several, state, the unhandled count standing out, the total muted and spam only when nonzero. Deleted says Deleted only. A row opens the inbox; Edit form is its second action. Forms with unhandled items come first.
-- **The inbox** (`/admin/forms/{form}`) lists a form's submissions across languages, newest first: the first summary answer in bold with the short time at right; the rest muted on one line, cut with an ellipsis. An unhandled one has a dot; a handled one has normal weight and says who handled it. Language shows only with several, deletion time only when three days away or less, and no answers says "No text". The whole row opens it; its only action is the handle icon, and Delete is in it. It opens on `handled: false`; a filter shows handled ones or all.
-- **The opened submission** heads with its first answer and short time, then previous, next, handle or unhandle, not spam and delete, every answer with its label, and small facts: state, received, language, deletion and who handled it. Handling with the unhandled filter opens the next one and offers **Undo**. Deleting runs the dry run, says how many and sends its confirm token. A colleague's change says so.
+- **The inbox** (`/admin/forms/{form}`) lists a form's submissions across languages, newest first: the first summary answer in bold with the short time at right; the rest muted on one line. An unhandled one has a dot; a handled one has normal weight and says who handled it. Language shows only with several, deletion time only within three days, and no answers says "No text". The whole row opens it; its only action is the handle icon, and Delete is in the opened submission. It opens on `handled: false`; a filter shows handled or all.
+- **The opened submission** heads with its first answer and short time, then previous, next, handle or unhandle, not spam and delete, every answer with its label, and small facts: state, received, language, deletion and who handled it. Handling with the unhandled filter opens the next one and offers **Undo**. Deleting runs its dry run, says how many and sends its confirm token. A colleague's change says so.
 - **A failed email** has a quiet mark on its row with screen-reader text, and a notice in the opened one with a sentence for each reason (`noEmailSender`, `sendFailed`, `sendTimedOut`), what to do, and that the submission is safe.
 - **Spam** has **Not spam**, which sends its email and event then.
 - **Recipients** are read and changed here (`forms.getRecipients`, `forms.setRecipients`), never in the form's editor. An empty list says nobody gets an email. With recipients and `emailSender` false, a notice says nobody gets an email until the host is set up to send.
@@ -978,9 +977,8 @@ operations.
 
 - **The section** (`/admin/statistics`) follows the site switcher (under All sites the person picks one first) and opens
   on **To do**: findings, each with a count, why it matters and an action, in three groups (people can't find it; AI may
-  be out of date; popular, not updated in a year). A finding can be dismissed for everyone on the site; it returns
-  when its count doubles or after 90 days. The other tabs are **Pages**, **Searches**, **Missing pages** and
-  **Sources**, for the last 7, 28 or 90 days.
+  be out of date; popular, not updated in a year). A finding can be dismissed for everyone on the site; it returns when its count doubles
+  or after 90 days. The other tabs are **Pages**, **Searches**, **Missing pages** and **Sources**, for 7, 28 or 90 days.
 - **People and AI never share a chart or a total.** People are violet, AI grey, and both are named in words. The numbers are called searches, views and
   fetches, and nothing claims more than they show: "hasn't fetched it since it changed", not "has an old copy".
 - **Elsewhere**: Today shows the first four findings, under All sites from each site in turn; the editor's Details tab
@@ -989,7 +987,7 @@ operations.
 - **Actions** use what is there: Create a page is the Content section's create step with the title filled in, Create redirect an ordinary `redirect` entry in the
   layer the person works in, whose `from` is the address as a URL has it (addresses are counted decoded, so a `%`, `?` or `#` in one is encoded).
 - **A redirect's form** is the model's own: status takes 410 (gone) with no target, and labels and help come from the
-  model (the built-in `Redirect` type's are English, translated in a site's `Labels.nb.resx` when it has one).
+  model (the built-in `Redirect` type's are English, translated in a site's `Labels.nb.resx`).
 - **With a limited grant** a person sees the numbers of the entries they reach, and neither the tabs nor the findings about the whole site.
 - **A change** is a percentage, "No change", "New" where there was nothing or almost nothing before, or "Too early to compare" where the days before weren't all
   counted.
@@ -997,7 +995,7 @@ operations.
   match another analytics tool's, with a link to how they are counted ([getaronia.com](https://getaronia.com/docs/topics/statistics)).
 - **It holds no rule.** Which findings there are, their minimums and order, what a bot is and who sees what come from the core. Strangers type the terms and addresses: they show as text.
 
-The filters, period and sorting are in the panel, and with the opened page in the address. To do is always about the last 28 days, so it has none.
+The panel holds filters, period and sorting; the address has them and the opened page. To do is the last 28 days.
 
 ## Permissions in the admin
 
@@ -1048,7 +1046,7 @@ and approval decisions still come from dry runs.
 ### The admin's own text
 
 - Every string the admin shows is in both languages. Plurals, dates, times, numbers and lists follow the UI language.
-- **The admin says request (forespørsel) for a changeset and draft (utkast) for the shared draft**: new writers understood neither.
+- **The admin says request (forespørsel) for a changeset and draft (utkast) for the shared draft.**
 - The host's own pages (sign-in, invitations, recovery, step-up, consent) and its emails come in the same languages,
   from .NET resources.
 

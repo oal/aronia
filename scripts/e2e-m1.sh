@@ -179,6 +179,11 @@ ok "aronia seed applied samples/seed/plan.yaml in one changeset and published it
 aronia seed --env "$CMS" --json >"$WORK/reseed.json" || { cat "$WORK/reseed.json" >&2; fail "aronia seed failed the second time"; }
 [[ "$(json '$.data.steps.every(s => s.outcome === "unchanged")' <"$WORK/reseed.json")" == "true" ]] || fail "applying the seed again changed something"
 ok "applying the seed again changes nothing (idempotent)"
+aronia op tokens.create name="Website forms" kind=service 'scopes=["forms:submit"]' 'roles=["viewer"]' --env "$CMS" --json >"$WORK/forms-token.json" \
+  || { cat "$WORK/forms-token.json" >&2; fail "making the forms token failed"; }
+FORMS_TOKEN="$(json '$.data.secret' <"$WORK/forms-token.json")"
+[[ "$FORMS_TOKEN" == ars_* ]] || fail "the forms token isn't a service token"
+ok "made a service token with the forms:submit scope for the front end's /__aronia/form"
 # The seed's ids are UUIDv5(namespace, key).
 SEED_NS="$(sed -n 's/^namespace: *//p' samples/seed/plan.yaml)"
 uuid5() {
@@ -270,7 +275,7 @@ step "Building and starting the TanStack Start front end at $WEB"
 prebuilt || pnpm --filter example-web build >"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the front end didn't build"; }
 (
   cd samples/web
-  NODE_ENV=production ARONIA_URL="$CMS" exec node node_modules/srvx/bin/srvx.mjs serve --prod --entry ./dist/server/server.js \
+  NODE_ENV=production ARONIA_URL="$CMS" ARONIA_FORMS_TOKEN="$FORMS_TOKEN" exec node node_modules/srvx/bin/srvx.mjs serve --prod --entry ./dist/server/server.js \
     --static ../client --port "$WEB_PORT" --host 127.0.0.1
 ) >"$WORK/web.log" 2>&1 &
 WEB_PID=$!
@@ -286,7 +291,7 @@ PROD_SECRET="whsec_$(node -e 'console.log(require("crypto").randomBytes(32).toSt
 STATS_TOKEN="$(json '$.data.secret' <"$WORK/stats-token.json")"
 (
   cd samples/web
-  NODE_ENV=production ARONIA_URL="$PROD" ARONIA_STATISTICS_TOKEN="$STATS_TOKEN" ARONIA_REVALIDATE_SECRET="$PROD_SECRET" exec node node_modules/srvx/bin/srvx.mjs serve --prod --entry ./dist/server/server.js \
+  NODE_ENV=production ARONIA_URL="$PROD" ARONIA_FORMS_TOKEN="$FORMS_TOKEN" ARONIA_STATISTICS_TOKEN="$STATS_TOKEN" ARONIA_REVALIDATE_SECRET="$PROD_SECRET" exec node node_modules/srvx/bin/srvx.mjs serve --prod --entry ./dist/server/server.js \
     --static ../client --port "$PROD_WEB_PORT" --host 127.0.0.1
 ) >"$WORK/prod-web.log" 2>&1 &
 PROD_WEB_PID=$!
@@ -666,7 +671,7 @@ CACHE_WEB="http://127.0.0.1:$CACHE_PORT"
 FRONT_SECRET="whsec_$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64"))')"
 (
   cd samples/web
-  ARONIA_URL="$CMS" ARONIA_REVALIDATE_SECRET="$FRONT_SECRET" exec node node_modules/srvx/bin/srvx.mjs serve --prod \
+  NODE_ENV=production ARONIA_URL="$CMS" ARONIA_FORMS_TOKEN="$FORMS_TOKEN" ARONIA_REVALIDATE_SECRET="$FRONT_SECRET" exec node node_modules/srvx/bin/srvx.mjs serve --prod \
     --entry ./dist/server/server.js --static ../client --port "$CACHE_PORT" --host 127.0.0.1
 ) >"$WORK/web-cache.log" 2>&1 &
 CACHE_PID=$!
@@ -690,6 +695,25 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 expect_contains "$WORK/cache3.html" "<h1>Journal, revalidated</h1>" "publishing the page purges it by its loadPage tag (the first server function's), though a later one set its own"
+
+step "Forms: the sample's contact form on the TanStack Start site (issue 830)"
+mkdir -p "$WORK/shots"
+FORMS_PREVIEW="$(api POST /preview-tokens '{"site":"main","shared":true}' | json '$.secret')"
+E2E_WEB="$CACHE_WEB" E2E_SHOTS="$WORK/shots" E2E_PLAYWRIGHT="$PLAYWRIGHT" E2E_PREVIEW_TOKEN="$FORMS_PREVIEW" \
+  node scripts/m1-forms-e2e.mjs forms || fail "the contact form failed on the TanStack Start site"
+count_submissions() { "$CONTAINER_CLI" exec "$CONTAINER" psql -U postgres -d aronia_e2e -tAc "SELECT count(*) FROM aronia.forms_submissions"; }
+BEFORE_PREVIEW="$(count_submissions)"
+E2E_WEB="$CACHE_WEB" E2E_SHOTS="$WORK/shots" E2E_PLAYWRIGHT="$PLAYWRIGHT" E2E_PREVIEW_TOKEN="$FORMS_PREVIEW" \
+  node scripts/m1-forms-e2e.mjs preview || fail "the contact form failed in preview"
+AFTER_PREVIEW="$(count_submissions)"
+[[ "$BEFORE_PREVIEW" == "$AFTER_PREVIEW" ]] || fail "a preview send stored a submission ($BEFORE_PREVIEW -> $AFTER_PREVIEW)"
+[[ "$AFTER_PREVIEW" -gt "0" ]] || fail "the contact form stored no submission"
+ok "a send in preview stored nothing; normal sends stored submissions ($AFTER_PREVIEW in all)"
+kill "$CMS_PID" 2>/dev/null; wait "$CMS_PID" 2>/dev/null; CMS_PID=""
+E2E_WEB="$CACHE_WEB" E2E_SHOTS="$WORK/shots" E2E_PLAYWRIGHT="$PLAYWRIGHT" \
+  node scripts/m1-forms-e2e.mjs forms-down || fail "the contact form failed with the CMS stopped"
+if grep -qF "Offline Ada" "$WORK/web-cache.log" "$WORK/cms.log"; then fail "an answer reached the site's or CMS's log"; fi
+ok "with the CMS stopped no answer went into the site's or CMS's log"
 
 step "A change to the C# type flows through to the TS types"
 TRACKED_BEFORE="$(git status --porcelain -- samples)"
@@ -728,4 +752,4 @@ ok "the front end's sources typecheck against the changed types, and article.fie
 [[ "$(git status --porcelain -- samples)" == "$TRACKED_BEFORE" ]] || fail "the model-change step changed files under samples/"
 ok "no tracked file changed"
 
-step "End to end (M1, M2-A, M2-D, M3, M4-A, M4-B, M5, M6-A, G-A and M9): passed"
+step "End to end (M1, M2-A, M2-D, M3, M4-A, M4-B, M5, M6-A, M9 and forms): passed"

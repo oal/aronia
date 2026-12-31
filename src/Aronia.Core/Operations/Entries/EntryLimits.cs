@@ -267,7 +267,8 @@ internal static class EntryLimits
 
     /// <summary>Whether a publish changes nothing its actor is asked about: an entry with nothing to publish, or whose routes alone are computed again.</summary>
     internal static bool Unasked(EntryPlan plan) =>
-        plan.IsEmpty || (plan.Reroute && plan.Publish.Count == 0 && plan.Unpublish.Count == 0 && plan.Lifecycle is null && !plan.Create && plan.Move is null);
+        plan.IsEmpty || (plan.Reroute && plan.Publish.Count == 0 && plan.Unpublish.Count == 0 && plan.Lifecycle is null && !plan.Create && plan.Move is null
+            && plan.PublishUntilChanges.Count == 0);
 
     /// <summary>
     /// Reads the chains <see cref="PublishPlacesAsync"/> and <see cref="RequireWideningAsync"/> follow for all of these entries at once. One it doesn't foresee is
@@ -326,7 +327,8 @@ internal static class EntryLimits
             {
                 continue;
             }
-            var locales = plan.Publish.Concat(plan.Unpublish).Select(p => p.IsInvariant ? null : p.Locale).ToList();
+            var locales = plan.Publish.Concat(plan.Unpublish).Select(p => p.IsInvariant ? null : p.Locale)
+                .Concat(plan.PublishUntilChanges.Keys.Select(LocaleOf)).ToList();
             if (plan.Lifecycle is not null || plan.Create || plan.Move is not null || plan.Changes.Count > 0 || locales.Count == 0)
             {
                 locales.Add(null);

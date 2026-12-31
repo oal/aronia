@@ -618,6 +618,20 @@ public sealed record GetUpload : IOperation<BlobView>
     public required string Sha256 { get; init; }
 }
 
+[Operation("uploads.link", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "A signed, short-lived URL for an uploaded blob's file, by its SHA-256 (lowercase hex): works without a bearer token until the end of the hour after the one it was made in, for that blob only, and the content endpoint takes range requests, so a media element can play and seek it. Use it instead of uploads.file wherever a video or audio element loads the file.")]
+[HttpEndpoint("GET", "uploads/{sha256}/link")]
+[OperationExample("A signed link to play a file", """{ "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" }""")]
+[OperationReasons(NotFoundReason.Blob, UsageReason.NotSupported)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record GetUploadLink : IOperation<UploadLink>
+{
+    public required string Sha256 { get; init; }
+}
+
+/// <summary>uploads.link's result: the signed address (relative to the host) and when it stops working.</summary>
+public sealed record UploadLink(string Url, DateTimeOffset ExpiresAt);
+
 [Operation("uploads.file", Effect = Effect.Read, Scope = Scopes.ContentRead,
     Summary = "An uploaded blob's file, or a transform of an image within the unsigned policy (a preset, or a width bucket with avif, webp or jpeg; GET /media/policy), by its SHA-256: what the admin shows for an asset that isn't published. The response is the file itself (nosniff, sandboxed, an attachment for active types), never JSON.")]
 [HttpEndpoint("GET", "uploads/{sha256}/file")]
@@ -696,6 +710,32 @@ internal sealed class GetUploadHandler(BlobUploads uploads) : IOperationHandler<
                && !await uploads.IsLostAsync(blob, ct).ConfigureAwait(false)
             ? BlobView.From(blob)
             : throw Fail.NotFound(NotFoundReason.Blob, $"No uploaded file has the SHA-256 {op.Sha256}.", "Upload it (POST /uploads, aronia upload).");
+    }
+}
+
+/// <summary>
+/// uploads.link: a signed URL for a blob's content, made by AssetServer's key, for the end of the next hour. It never
+/// checks the caller's access to an entry: the blob is all it names, as uploads.file does.
+/// </summary>
+internal sealed class GetUploadLinkHandler(AssetServer server, BlobUploads uploads) : IOperationHandler<GetUploadLink, UploadLink>
+{
+    /// <summary>The Authoring API's base path, where the host maps the signed content endpoint.</summary>
+    private const string AuthoringPath = "/api/authoring/v1";
+
+    public async ValueTask<UploadLink> Handle(GetUploadLink op, OperationContext ctx, CancellationToken ct)
+    {
+        if (!uploads.Enabled)
+        {
+            throw BlobUploads.NoStore();
+        }
+        var sha = op.Sha256.ToLowerInvariant();
+        if (sha.Length != 64 || !sha.All(char.IsAsciiHexDigit) || await ctx.Platform.GetBlobAsync(sha, ct).ConfigureAwait(false) is null)
+        {
+            throw Fail.NotFound(NotFoundReason.Blob, $"No uploaded file has the SHA-256 {op.Sha256}.", "Upload it (POST /uploads, aronia upload).");
+        }
+        var expires = RestrictedAssets.ExpiryFor(ctx.Now);
+        var access = UploadLinks.Sign(await server.UploadLinkKeyAsync(ct).ConfigureAwait(false), sha, expires);
+        return new UploadLink($"{AuthoringPath}/uploads/{sha}/content?{UploadLinks.Parameter}={access}", expires);
     }
 }
 

@@ -541,6 +541,7 @@ const looseField: FieldDef = {
   localized: false,
   matched: false,
   matchedInvariant: false,
+  requiresTargetLanguage: false,
   default: null,
   constraints: {},
   builtIn: false,

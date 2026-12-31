@@ -369,6 +369,47 @@ describe("Today", () => {
     await waitFor(() => expect(document.activeElement?.textContent).toContain("Review 6"));
   });
 
+  it("reads past an empty first page of waiting reviews to the number on the tab", async () => {
+    const base = libraryHost();
+    const review = (n: number): Json => ({ ...item(`r${n}`, { title: `Review ${n}`, state: "in_review", owner: { ...people.nora }, updatedAt: ago(n), reviewRequestedAt: ago(n) }), sites: ["main"] }) as unknown as Json;
+    const fake = fakeHost((call) => {
+      const path = url(call).pathname;
+      const q = url(call).searchParams;
+      if (path === `${BASE}/changesets` && q.get("awaitingMyReview")) {
+        return q.get("after")
+          ? { status: 200, body: { items: [review(1)], next: null } }
+          : { status: 200, body: { items: [], next: "p1" } };
+      }
+      if (path === `${BASE}/changesets/r1`) {
+        return { status: 200, body: { ...(review(1) as { [key: string]: Json }), entries: [], review: { requested: { by: people.nora, at: ago(1), contentHash: "h", comment: null }, rejected: null, approvals: [] } } };
+      }
+      return base(call);
+    });
+    renderAt("/admin/changesets", fake);
+    const tab = await screen.findByRole("tab", { name: /^Today/ });
+    await waitFor(() => expect(tab.textContent).toBe("Today1 1 waiting for you"));
+    expect(of(fake.calls, "/changesets").filter((q) => q["awaitingMyReview"] === "true")).toHaveLength(2);
+  });
+
+  it("stops reading waiting pages after three extra ones", async () => {
+    const base = libraryHost();
+    const fake = fakeHost((call) => {
+      const path = url(call).pathname;
+      const q = url(call).searchParams;
+      if (path === `${BASE}/changesets` && q.get("awaitingMyReview")) {
+        return { status: 200, body: { items: [], next: "more" } };
+      }
+      return base(call);
+    });
+    renderAt("/admin/changesets", fake);
+    const tab = await screen.findByRole("tab", { name: /^Today/ });
+    const reads = () => of(fake.calls, "/changesets").filter((q) => q["awaitingMyReview"] === "true");
+    await waitFor(() => expect(reads()).toHaveLength(4));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(reads()).toHaveLength(4);
+    expect(tab.textContent).toBe("Today");
+  });
+
   it("opens an edit in the language it is in, and says of a page only what is known", async () => {
     const base = libraryHost();
     const entry = (id: string, title: string, en: string, nb: string): Json => ({ id, type: "landingPage", locale: "en", title, status: en, statuses: [{ locale: "en", status: en }, { locale: "nb", status: nb }], site: "main", url: null, locales: ["en", "nb"], parent: ids.home, updatedAt: ago(5), hasDraftChanges: true });

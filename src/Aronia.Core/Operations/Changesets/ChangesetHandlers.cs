@@ -144,6 +144,12 @@ internal sealed class GetChangesetHandler : IOperationHandler<GetChangeset, Chan
 
 internal sealed class ListChangesetsHandler(IOperationPolicy policy, OperationCatalog catalog) : IOperationHandler<ListChangesets, ChangesetList>
 {
+    /// <summary>
+    /// The most changesets one call with <c>awaitingMyReview</c> looks at: the largest page, so any limit can still be
+    /// filled. A page with fewer rows, or none, may still have a <c>next</c>.
+    /// </summary>
+    internal const int MostLookedAt = 200;
+
     public async ValueTask<ChangesetList> Handle(ListChangesets op, OperationContext ctx, CancellationToken ct)
     {
         // Waiting for my review: in review, not written to by me (in the query), and I may approve (the approve gate's rules).
@@ -182,12 +188,22 @@ internal sealed class ListChangesetsHandler(IOperationPolicy policy, OperationCa
             : null;
         var rows = new List<ChangesetRow>();
         var after = op.After is { } position ? ListPosition.Parse(position) : null;
+        // With awaitingMyReview, one call looks at no more than MostLookedAt changesets, however few the actor covers: a
+        // page may then be short or empty and still have a next.
+        var left = awaiting ? MostLookedAt : int.MaxValue;
+        ChangesetRow? lastLooked = null;
         // For approved and in_review the stored state isn't the whole answer (an approval may have stopped counting), so the
         // rows are read page by page, newest first, until the page holds `limit` that show the asked-for state; each page's
         // states take a few queries (ShownStatesAsync), not a view per row.
         while (rows.Count < limit)
         {
-            var page = await ctx.Content.ListChangesetsAsync(states, op.Kind, review ? Math.Max(limit, 50) : limit, ct, after, filter).ConfigureAwait(false);
+            var ask = awaiting ? Math.Min(Math.Max(limit, 50), left) : review ? Math.Max(limit, 50) : limit;
+            var page = await ctx.Content.ListChangesetsAsync(states, op.Kind, ask, ct, after, filter).ConfigureAwait(false);
+            if (page.Count > 0)
+            {
+                lastLooked = page[^1];
+                left -= page.Count;
+            }
             var shown = await ChangesetReviews.ShownStatesAsync(ctx, page, ct).ConfigureAwait(false);
             var others = awaiting ? await ChangesetReviews.NotCoveredAsync(ctx, [.. page.Where(r => shown[r.Id] == op.State)], ct).ConfigureAwait(false) : null;
             foreach (var row in page)
@@ -197,7 +213,7 @@ internal sealed class ListChangesetsHandler(IOperationPolicy policy, OperationCa
                     rows.Add(row with { State = shown[row.Id] });
                 }
             }
-            if (!review || page.Count < Math.Max(limit, 50))
+            if (!review || page.Count < ask || (awaiting && left <= 0))
             {
                 break;
             }
@@ -209,12 +225,15 @@ internal sealed class ListChangesetsHandler(IOperationPolicy policy, OperationCa
         var requests = await ctx.Content.GetLastReviewRequestsAsync(ids, ct).ConfigureAwait(false);
         var sites = (await ctx.Content.GetChangesetSitesAsync(ids, ct).ConfigureAwait(false)).ToLookup(s => s.Changeset, s => s.Site);
         var names = await ActorNames.LoadAsync(ctx, rows.Select(r => r.Owner.Id).Concat(authors.SelectMany(a => a).Select(a => a.Id)), ct).ConfigureAwait(false);
+        var next = rows.Count == limit ? ListPosition.Format(Key(rows[^1]), rows[^1].Id)
+            : awaiting && left <= 0 && lastLooked is not null ? ListPosition.Format(Key(lastLooked), lastLooked.Id)
+            : null;
         return new ChangesetList([.. rows.Select(r => ChangesetViews.Summary(r, names) with
         {
             ReviewRequestedAt = requests.TryGetValue(r.Id, out var at) ? at : null,
             Authors = [.. authors[r.Id].Select(a => ChangesetAuthorView.From(a, names))],
             Sites = [.. sites[r.Id]],
-        })], rows.Count == limit ? ListPosition.Format(Key(rows[^1]), rows[^1].Id) : null);
+        })], next);
     }
 }
 

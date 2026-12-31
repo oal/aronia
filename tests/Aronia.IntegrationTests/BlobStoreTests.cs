@@ -378,6 +378,17 @@ public sealed class CloudBlobStoreHostTests
             Assert.Equal(jpeg.AsSpan(100, 100).ToArray(), await range.Content.ReadAsByteArrayAsync(Ct));
         }
 
+        // The signed upload link serves the ranged read from the same store, with no bearer token.
+        var link = (await host.Authoring.GetJson($"uploads/{sha}/link")).Expect(HttpStatusCode.OK).Json;
+        using (var request = new HttpRequestMessage(HttpMethod.Get, (string)link["url"]!))
+        {
+            request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(100, 199);
+            using var range = await host.Query.SendAsync(request, Ct);
+            Assert.Equal(HttpStatusCode.PartialContent, range.StatusCode);
+            Assert.Equal(jpeg.AsSpan(100, 100).ToArray(), await range.Content.ReadAsByteArrayAsync(Ct));
+            Assert.Equal($"bytes 100-199/{jpeg.Length}", range.Content.Headers.ContentRange!.ToString());
+        }
+
         // A transform renders from the store (copied out to a staging file), is cached in it, and the second request hits the cache.
         var url = $"/api/query/v1/assets/{asset}/lake.jpg?v={sha[..12]}&w=640&fmt=webp";
         using (var rendered = await host.Query.GetAsync(url, Ct))

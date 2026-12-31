@@ -11,11 +11,11 @@ import type { JsonValue } from "@aronia-cms/client";
 import { mayRun, useAccess, useAccessIn, useApp, useSite } from "../app.js";
 import { describeAdding } from "../api.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
-import { Button, Notice, SelectField, TextInputField } from "../components/ui.js";
+import { Button, CheckboxField, Notice, SelectField, TextInputField } from "../components/ui.js";
 import { useNewLayer, type NewLayer } from "../components/WorkingIn.js";
 import { useI18n } from "../i18n/i18n.js";
 import { creationTarget, type CreationPlace, type CreationSite, type ReferenceScope } from "../model/create.js";
-import { allowedIn, fieldLabel, parentTypesFor, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
+import { allowedIn, fieldLabel, parentTypesFor, typeLabel, type FieldDef, type FormModel, type TypeDef } from "../model/form.js";
 import { changesetTitle } from "../model/review.js";
 import { createPlace, mayCreate as mayCreateIn } from "../model/rights.js";
 import { siteLabelOf } from "../model/site.js";
@@ -233,10 +233,12 @@ export function CreateStep({
   title: given = "",
   from = "typeList",
   reference,
+  languages,
+  onBusy,
 }: {
   types: readonly TypeDef[];
-  /** `changeset`: where it was made. */
-  onCreated: (entry: Entry, type: TypeDef, changeset: string | null) => void;
+  /** `changeset`: where it was made, and the languages that couldn't be added after it. */
+  onCreated: (entry: Entry, type: TypeDef, changeset: string | null, missingLanguages: readonly string[]) => void;
   onBack: () => void;
   /** Where to create when no form is open. */
   scope?: CreateScope | undefined;
@@ -250,6 +252,10 @@ export function CreateStep({
   from?: "typeList" | "palette" | undefined;
   /** Where a reference field that opened this sits: its entry's site and the reference's requiredness. */
   reference?: ReferenceScope | undefined;
+  /** For a [RequiresTargetLanguage] reference: the languages the new entry gets, the edited one first. */
+  languages?: readonly string[] | undefined;
+  /** Told when creating starts and when it has an answer, so a dialog can stay open meanwhile. */
+  onBusy?: ((busy: boolean) => void) | undefined;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -269,8 +275,10 @@ export function CreateStep({
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   /** The entry made, once entries.create answered (a failed read after it doesn't make another). */
-  const [made, setMade] = useState<{ id: string; locale: string | null; type: TypeDef; changeset: string | null } | null>(null);
+  const [made, setMade] = useState<{ id: string; locale: string | null; type: TypeDef; changeset: string | null; missingLanguages: readonly string[] } | null>(null);
   const attempt = useRef<{ key: string; input: string } | null>(null);
+  /** Languages chosen when creating on its own; null until the person changes the defaults. */
+  const [chosenLanguages, setChosenLanguages] = useState<readonly string[] | null>(null);
   // Where it goes depends on the page it goes under, in a changeset that was sent. It is read as the dialog shows, for its
   // words, and again as the entry is made: what was only then found out is said before anything is made.
   const newLayer = useNewLayer();
@@ -304,8 +312,38 @@ export function CreateStep({
   const where = type ? createPlace(access.data, entrySite, type) : null;
   const only = where === null || where.anywhere ? null : where.under;
   const rootAllowed = type ? type.tree && type.parentTypes === null && only === null : false;
+  // A field marked [RequiresTargetLanguage] gives the new entry every language of the entry it sits on. One made on its
+  // own lets the person choose among its site's languages only when the site has several and a marked field can refer
+  // to its type; every other type is created as it was before.
+  const markedTargets = useMemo(() => {
+    const keys = new Set<string>();
+    const collect = (fields: readonly FieldDef[]) => {
+      for (const field of fields) if (field.requiresTargetLanguage) for (const key of field.targets) keys.add(key);
+    };
+    for (const entryType of model.types.values()) collect(entryType.fields);
+    for (const object of model.objects.values()) collect(object.fields);
+    return keys;
+  }, [model]);
+  const siteLocales = useMemo(() => {
+    const here = sites.find((s) => s.id === entrySite) ?? sites.find((s) => s.id === form.site);
+    const initial = locale ?? form.locale;
+    return here && here.locales.length > 0 ? here.locales : initial ? [initial] : [];
+  }, [sites, entrySite, form.site, locale, form.locale]);
+  const ownLanguages = scope !== undefined && type?.localized === true && siteLocales.length > 1 && markedTargets.has(type.key);
+  const siteNow = sites.find((s) => s.id === entrySite) ?? sites.find((s) => s.id === form.site);
+  // An entry without languages of its own is live in all of its site's, so its target needs them all.
+  const wanted = languages?.length === 0 ? [...siteLocales].sort((a, b) => Number(b === siteNow?.defaultLocale) - Number(a === siteNow?.defaultLocale)) : languages;
+  // A site that is chosen here may have other languages than the open entry.
+  const onSite = wanted?.filter((l) => !siteNow || siteLocales.includes(l));
+  const fixedLanguages = !type?.localized ? undefined : onSite?.length === 0 && locale !== null ? [locale] : onSite;
+  const defaultLanguage = locale ?? (siteNow ? siteLocales.find((l) => l === siteNow.defaultLocale) : undefined) ?? siteLocales[0] ?? null;
+  const pickedLanguages = ownLanguages ? (chosenLanguages ?? (defaultLanguage ? [defaultLanguage] : [])).filter((l) => siteLocales.includes(l)) : (fixedLanguages ?? []);
+  const choosesLanguages = ownLanguages || fixedLanguages !== undefined;
+  const primaryLocale = type?.localized ? (locale !== null && pickedLanguages.includes(locale) ? locale : (pickedLanguages[0] ?? locale)) : locale;
+  const needsLanguage = choosesLanguages && type?.localized === true && pickedLanguages.length === 0;
   useEffect(() => {
     setPickedSite(null);
+    setChosenLanguages(null);
     setError(null);
   }, [typeKey]);
   useEffect(() => {
@@ -323,6 +361,7 @@ export function CreateStep({
 
   const create = async () => {
     setBusy(true);
+    onBusy?.(true);
     setError(null);
     try {
       let created = made;
@@ -331,6 +370,7 @@ export function CreateStep({
         setInto({ ...layer, under });
         if (layer.joins !== null && joins === null) {
           setBusy(false);
+          onBusy?.(false);
           return;
         }
         const { changeset } = layer;
@@ -341,23 +381,34 @@ export function CreateStep({
           type: type.key,
           ...(entrySite ? { site: entrySite } : {}),
           ...(type.tree && parent && parent.id !== ROOT ? { parent: parent.id } : {}),
-          ...(locale ? { locale } : {}),
+          ...(primaryLocale ? { locale: primaryLocale } : {}),
           ...(changeset ? { changeset } : { target: "shared" }),
           fields,
         };
         const signature = JSON.stringify(input);
         if (attempt.current?.input !== signature) attempt.current = { key: crypto.randomUUID(), input: signature };
         const answer = await api.call("entries.create", input, { idempotencyKey: attempt.current.key });
-        created = { id: answer.entry.id, locale: answer.entry.locale, type, changeset };
+        const missingLanguages: string[] = [];
+        for (const language of pickedLanguages) {
+          if (language === primaryLocale) continue;
+          try {
+            await api.call("entries.addLocale", { entry: answer.entry.id, locale: language, ...(changeset ? { changeset } : { target: "shared" }) });
+          } catch {
+            missingLanguages.push(language);
+          }
+        }
+        created = { id: answer.entry.id, locale: answer.entry.locale, type, changeset, missingLanguages };
         setMade(created);
         noteCreated(created.id);
       }
       // The form reads the entry as the editor would (its draft in the layer, with leases and conflicts).
       const entry = await api.call("entries.get", { entry: created.id, locale: created.locale, changeset: created.changeset });
-      onCreated(entry, created.type, created.changeset);
+      onBusy?.(false);
+      onCreated(entry, created.type, created.changeset, created.missingLanguages);
     } catch (err) {
       setError(err);
       setBusy(false);
+      onBusy?.(false);
     }
   };
 
@@ -367,7 +418,7 @@ export function CreateStep({
       data-testid="create-step"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!busy && (locked || (!needsParent && !slugInvalid))) void create();
+        if (!busy && (locked || (!needsParent && !slugInvalid && !needsLanguage))) void create();
       }}
     >
       <fieldset className="create-fields" disabled={locked}>
@@ -382,10 +433,38 @@ export function CreateStep({
             value={entrySite}
             onChange={(value) => {
               setPickedSite(value);
+              setChosenLanguages(null);
               setError(null);
             }}
             options={target.possibleSites.map((id) => ({ id, label: siteLabelOf(sites, id, i18n.lang) }))}
           />
+        ) : null}
+        {fixedLanguages !== undefined && fixedLanguages.length > 0 ? (
+          <p className="field-hint" data-testid="create-languages">
+            {t("picker.create.getsLanguages", { languages: i18n.list(fixedLanguages.map((l) => i18n.languageName(l, true))) })}
+          </p>
+        ) : null}
+        {ownLanguages && siteLocales.length > 0 ? (
+          <fieldset className="create-languages" data-testid="create-languages">
+            <legend className="field-label">{t("picker.create.languages")}</legend>
+            {siteLocales.map((l) => (
+              <CheckboxField
+                key={l}
+                isSelected={pickedLanguages.includes(l)}
+                onChange={(on) => {
+                  setChosenLanguages(on ? [...pickedLanguages.filter((x) => x !== l), l] : pickedLanguages.filter((x) => x !== l));
+                  setError(null);
+                }}
+              >
+                {i18n.languageName(l)}
+              </CheckboxField>
+            ))}
+            {needsLanguage ? (
+              <p className="field-local-error" role="alert">
+                {t("picker.create.chooseLanguage")}
+              </p>
+            ) : null}
+          </fieldset>
         ) : null}
         {titleDef ? <TextInputField autoFocus label={fieldLabel(model, { type: type.key }, titleDef)} value={title} onChange={setTitle} /> : null}
         {slugDef ? (
@@ -409,8 +488,8 @@ export function CreateStep({
       {locked ? <p className="muted">{t("picker.create.made")}</p> : null}
       {error ? <ProblemNotice problem={describeAdding(error, i18n)} /> : null}
       <div className="dialog-actions">
-        {locked ? null : <Button onPress={onBack}>{t("picker.create.back")}</Button>}
-        <Button type="submit" variant="primary" isDisabled={busy || (!locked && (needsParent || slugInvalid))}>
+        {locked ? null : <Button onPress={onBack} isDisabled={busy}>{t("picker.create.back")}</Button>}
+        <Button type="submit" variant="primary" isDisabled={busy || (!locked && (needsParent || slugInvalid || needsLanguage))}>
           {locked ? t("picker.create.openMade") : t("picker.create.confirm")}
         </Button>
       </div>

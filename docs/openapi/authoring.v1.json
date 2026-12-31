@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:702ab1f1ae2c244fc4cc4c47f3ce478f2db729552abeefcc8d6500e1dee71efc"
+    "x-aronia-catalog-hash": "sha256:75a31f0ad382b559d79f7532dea17385f6677d4a93ba216b614ac5ef47256382"
   },
   "servers": [
     {
@@ -9836,7 +9836,7 @@
     "/plans/check": {
       "post": {
         "operationId": "plans.check",
-        "summary": "Check a plan without applying it: types, fields and properties the model doesn't have; value shapes, patterns, limits and required fields (told apart from errors applying refuses); components, rich text and Markdown; keys and placement; and references, all at once, with a step and field path. Writes nothing, takes no locks, and has no transaction or low dry-run limit (up to Aronia:Plans:CheckStepLimit, default 50,000 steps). Says what it did not check: routes, uniqueness, permissions, stored fields left alone, blobs and changesets.",
+        "summary": "Check a plan without applying it: types, fields and properties the model doesn't have; value shapes, patterns, limits and required fields (told apart from errors applying refuses); components, rich text and Markdown; keys and placement; and references, all at once, with a step and field path. Writes nothing, takes no locks, and has no transaction or low dry-run limit (up to Aronia:Plans:CheckStepLimit, default 50,000 steps). Says what it did not check: routes, uniqueness, permissions, stored fields left alone, blobs and changesets. With empty true it ignores stored content, as after a reset, so every key and id must come from the plan itself.",
         "tags": [
           "plans"
         ],
@@ -9869,6 +9869,29 @@
                       ],
                       "publish": false
                     }
+                  }
+                },
+                "example2": {
+                  "summary": "Check a plan as if the database were empty",
+                  "value": {
+                    "plan": {
+                      "version": 1,
+                      "namespace": "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c",
+                      "changeset": {
+                        "title": "Seed"
+                      },
+                      "steps": [
+                        {
+                          "create": "author",
+                          "key": "kari",
+                          "fields": {
+                            "name": "Kari Nordmann"
+                          }
+                        }
+                      ],
+                      "publish": false
+                    },
+                    "empty": true
                   }
                 }
               }
@@ -13675,6 +13698,69 @@
               "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
               "w": 320,
               "fmt": "webp"
+            }
+          }
+        ]
+      }
+    },
+    "/uploads/{sha256}/link": {
+      "get": {
+        "operationId": "uploads.link",
+        "summary": "A signed, short-lived URL for an uploaded blob's file, by its SHA-256 (lowercase hex): works without a bearer token until the end of the hour after the one it was made in, for that blob only, and the content endpoint takes range requests, so a media element can play and seek it. Use it instead of uploads.file wherever a video or audio element loads the file.",
+        "tags": [
+          "uploads"
+        ],
+        "parameters": [
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadsLinkResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:read",
+        "x-aronia-permissions": [
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [
+          "not_found/blob",
+          "usage/notSupported"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "A signed link to play a file",
+            "value": {
+              "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
             }
           }
         ]
@@ -38254,6 +38340,15 @@
             ],
             "format": "date-time"
           },
+          "publishUntilLocales": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
           "with": {
             "type": [
               "array",
@@ -39218,6 +39313,15 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "publishUntilLocales": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           },
           "with": {
             "type": [
@@ -47225,6 +47329,21 @@
             ],
             "x-aronia-reason": "badRef"
           },
+          "locales": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "invariant": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "with": {
             "type": [
               "array",
@@ -47577,6 +47696,21 @@
       "EntriesValidateBody": {
         "type": "object",
         "properties": {
+          "locales": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "invariant": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "with": {
             "type": [
               "array",
@@ -52166,6 +52300,12 @@
               }
             },
             "additionalProperties": false
+          },
+          "empty": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -59538,6 +59678,34 @@
           "duration",
           "name",
           "createdAt"
+        ]
+      },
+      "UploadsLinkInput": {
+        "type": "object",
+        "properties": {
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "UploadsLinkResult": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "url",
+          "expiresAt"
         ]
       },
       "UsersDeleteInput": {

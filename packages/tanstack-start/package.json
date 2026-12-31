@@ -28,6 +28,7 @@
   },
   "dependencies": {
     "@aronia-cms/client": "workspace:*",
+    "@aronia-cms/forms": "workspace:*",
     "@aronia-cms/preview": "workspace:*",
     "@aronia-cms/react": "workspace:*",
     "@aronia-cms/richtext": "workspace:*"

@@ -25,10 +25,10 @@ public sealed class PictureWithoutTextTests : IDisposable
     private Task<AroniaTestHost> StartAsync() =>
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(_blobs).UseNetVips());
 
-    private static async Task<string> PictureAsync(AroniaTestHost host, string? alt)
+    private static async Task<string> PictureAsync(AroniaTestHost host, string? alt, bool decorative = false)
     {
         var sha = (string)(await MediaTests.UploadAsync(host, MediaTests.Jpeg(64, 48), "Ridge.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
-        return await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "image", ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["alt"] = alt } });
+        return await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "image", ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["alt"] = alt, ["decorative"] = decorative } });
     }
 
     private static List<(string? Entry, string? Path, string? Target, string Locales)> Without(JsonNode answer) =>
@@ -92,6 +92,44 @@ public sealed class PictureWithoutTextTests : IDisposable
         (await host.Authoring.PatchJson($"entries/{article}?locale=en", new JsonObject { ["set"] = new JsonObject { ["heading"] = "A longer walk" } })).Expect(HttpStatusCode.OK);
         Assert.Empty(Without(await PostAsync(host, $"entries/{article}/publish?dryRun=true")));
         Assert.Empty(Without(await PostAsync(host, $"entries/{article}/validate")));
+    }
+
+    [Fact]
+    public async Task A_picture_marked_decorative_needs_no_description()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var decorative = await PictureAsync(host, null, decorative: true);
+        var article = await Entries.CreateAsync(host, Entries.Article("walk", "Walk", author, parent: root, extra: new JsonObject { ["hero"] = decorative }));
+
+        // A live decorative picture (read from storage) and one that goes along with the page alike.
+        Assert.Empty(Without(await PostAsync(host, $"entries/{article}/publish?dryRun=true")));
+        Assert.Empty(Without(await PostAsync(host, $"entries/{article}/validate")));
+        Assert.Empty(Without(await PostAsync(host, $"entries/{article}/publish?dryRun=true", new JsonObject { ["with"] = new JsonArray(decorative) })));
+
+        // The same picture not marked decorative still gets the reminder.
+        (await host.Authoring.PatchJson($"entries/{decorative}", new JsonObject { ["set"] = new JsonObject { ["decorative"] = false } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{decorative}/publish")).Expect(HttpStatusCode.OK);
+        List<(string?, string?, string?, string)> expected = [(article, "/fields/hero", decorative, "en")];
+        Assert.Equal(expected, Without(await PostAsync(host, $"entries/{article}/publish?dryRun=true")));
+
+        // Marking it decorative again stops it.
+        (await host.Authoring.PatchJson($"entries/{decorative}", new JsonObject { ["set"] = new JsonObject { ["decorative"] = true } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{decorative}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Empty(Without(await PostAsync(host, $"entries/{article}/publish?dryRun=true")));
+    }
+
+    [Fact]
+    public async Task A_new_decorative_picture_that_goes_along_needs_no_description()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var sha = (string)(await MediaTests.UploadAsync(host, MediaTests.Jpeg(64, 48), "Ridge.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
+        var picture = await Entries.CreateAsync(host, new JsonObject { ["type"] = "image", ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["decorative"] = true } });
+        var article = await Entries.CreateAsync(host, Entries.Article("walk", "Walk", author, parent: root, extra: new JsonObject { ["hero"] = picture }));
+
+        Assert.Empty(Without(await PostAsync(host, $"entries/{article}/validate", new JsonObject { ["with"] = new JsonArray(picture) })));
+        Assert.Empty(Without(await PostAsync(host, $"entries/{article}/publish?dryRun=true", new JsonObject { ["with"] = new JsonArray(picture) })));
     }
 
     [Fact]

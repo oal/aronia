@@ -44,10 +44,11 @@
 #      cookies); screenshots in artifacts/admin-shots/m14-a/. E2E_ONLY=m14a (passed through) skips the earlier tours.
 #  10. Since M14-B (m14bFlow): the media library (thumbnails of published and unpublished images, a focal point crop,
 #      search by alt text, the list), two files dropped on it with the upload throttled (progress shown, one refused by
-#      the core with its reason), the focal point moved by keyboard and saved, where used, the asset picker's thumbnails,
-#      Ctrl-K search and a pasted path opening its page, a delete warning for unpublished pages under a section and the
-#      deleted list's count, phone width; axe and CSP on each, screenshots in artifacts/admin-shots/m14-b/.
-#      E2E_ONLY=m14b skips the other milestones' flows.
+#      the core with its reason), the focal point moved by keyboard and saved, the video and audio players (a WAV
+#      sought near the end with a ranged 206, a WebM recorded in the page, an unplayable AVI saying so), where used, the
+#      asset picker's thumbnails, Ctrl-K search and a pasted path opening its page, a delete warning for unpublished
+#      pages under a section and the deleted list's count, phone width; axe and CSP on each, screenshots in
+#      artifacts/admin-shots/m14-b/. E2E_ONLY=m14b skips the other milestones' flows.
 #  11. Since M15-A (m15aFlow): a changeset created from the list and worked in, an entry added with the picker from the
 #      shared view and another removed, scheduled at 09:00 in New York (shown in the browser's Oslo time too) and
 #      unscheduled, published after a dry run with its confirm token; an agent's changeset reviewed, worked in and edited,

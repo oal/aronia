@@ -293,6 +293,7 @@ function MatchedPublishPage() {
         type={model.types.get("checklist")!}
         title="Packing list"
         locales={["en", "nb"]}
+        language="en"
         onReleased={() => undefined}
       />
     </StoryRouter>

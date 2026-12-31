@@ -184,7 +184,7 @@ internal sealed partial class AdminJsonContext : JsonSerializerContext;
 /// <summary>
 /// <c>/admin</c>: hashed files under <c>/admin/static/</c> (cached for a year, immutable), and the index page for every
 /// other path under <c>/admin/</c> (the router's pages; never cached), with the auth pages' hardening: a CSP allowing only
-/// this origin's scripts, styles and connections (no inline script: the host's settings go in a meta tag), images from
+/// this origin's scripts, styles, connections and media (no inline script: the host's settings go in a meta tag), images from
 /// the sites' origins besides its own (each site's favicon, its mark), frames from the sites' preview origins only (the
 /// preview pane; none when no site has a preview), <c>frame-ancestors 'none'</c>, <c>nosniff</c> and no referrer.
 /// </summary>
@@ -194,7 +194,9 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
 
     private const string PolicyToImages = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:";
 
-    private const string PolicyAfterImages = "; connect-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+    // Video and audio come only from the admin's own origin: the signed uploads.link address is always relative and on it,
+    // even when Aronia:Media:BaseUrl puts public asset URLs on another origin (09: web hardening).
+    private const string PolicyAfterImages = "; media-src 'self'; connect-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
     /// <summary>The page's Content-Security-Policy (docs/spec/09-security.md#web-hardening-on-by-default), without sites' origins.</summary>
     public const string ContentSecurityPolicy = PolicyToImages + PolicyAfterImages;
