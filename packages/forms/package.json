@@ -1,7 +1,7 @@
 {
   "name": "@aronia-cms/forms",
   "version": "0.1.0",
-  "description": "Aronia forms, framework-free: the posted body, the same-origin rule, the answers, the sent cookie and the visitor messages, with a React entry for drawing a form that posts to /__aronia/form.",
+  "description": "Aronia forms, framework-free: the posted body, the same-origin rule, the answers, the sent cookie and the visitor messages, with React and Astro entries for drawing a form that posts to /__aronia/form.",
   "license": "MPL-2.0",
   "repository": {
     "type": "git",
@@ -18,10 +18,16 @@
     "./react": {
       "types": "./dist/react.d.ts",
       "default": "./dist/react.js"
-    }
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./astro": "./components/Form.astro"
   },
   "files": [
-    "dist"
+    "dist",
+    "components"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

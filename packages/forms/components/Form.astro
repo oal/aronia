@@ -1,0 +1,150 @@
+---
+// The form of a FormEntry (docs/spec/14-forms.md#accessibility-and-appearance): unstyled and accessible markup for
+// every built-in input, posting to /__aronia/form. The framework-free half of @aronia-cms/forms builds its context.
+// A form that isn't live draws nothing; `components` replaces one input's markup and `form` replaces the whole form.
+import {
+  createFormContext,
+  isLiveForm,
+  summaryItemText,
+  type FormContext as FormDataContext,
+  type FormEntry,
+  type FormField,
+  type FormMessages,
+  type FormMessagesInput,
+  type FormOptions,
+  type FormState,
+} from "../dist/index.js";
+import { formStateOf, takeFormInstance } from "../dist/server.js";
+import FormFieldView from "./FormField.astro";
+
+type InputComponent = (props: { field: FormField; context: FormDataContext }) => unknown;
+type WholeFormComponent = (props: { context: FormDataContext }) => unknown;
+
+interface Props {
+  /**
+   * The form entry, or a reference stub or null. A form that isn't live (a stub without fields, a draft, null) draws
+   * nothing.
+   */
+  value?: FormEntry | null;
+  /** The language of the form and the visitor's messages. Default: the form entry's locale. */
+  locale?: string;
+  /** The form's page, the path a plain post goes back to. Default `/`. */
+  page?: string;
+  /**
+   * Which copy of the form on the page. When left out, the copies of one form are numbered in the order they are drawn
+   * on an on-demand page (`0`, `1`, ...); give `instance` when the page is built statically.
+   */
+  instance?: string | number | null;
+  /** Whether the form is drawn in a preview: it says so and sending checks everything, storing nothing. */
+  preview?: boolean;
+  /**
+   * Kept answers, problems, notice or sent message. Left out, the form reads it from the request's post or its
+   * sent cookie and query parameter (the page after a 303).
+   */
+  state?: FormState | null;
+  /** Extra messages by locale, or a function giving the messages for a locale. */
+  messages?: FormMessagesInput | ((locale: string) => FormMessages);
+  /** The address a form posts to. Default `/__aronia/form`. */
+  endpoint?: string;
+  /** An extra class on the wrapper around the form. */
+  class?: string;
+  /** Replaces the markup of one input, by its type: `{ formEmailInput: MyEmailInput }`. */
+  components?: Readonly<Record<string, InputComponent | null | undefined>>;
+  /**
+   * Replaces the whole form: an Astro component that gets `context` (ids, names, hidden fields, honeypot,
+   * answers, problems and state). The shared script still sends it when it has `data-aronia-form`.
+   */
+  form?: WholeFormComponent | null;
+}
+
+const props = Astro.props;
+const value = props.value ?? null;
+const live = isLiveForm(value);
+// Taken synchronously before anything awaits, so copies of one form keep the order they are drawn in.
+const givenInstance = props.instance;
+const instance = givenInstance !== undefined && givenInstance !== null
+  ? givenInstance
+  : (live ? takeFormInstance(value.id) : null) ?? 0;
+const state = props.state !== undefined
+  ? props.state
+  : live && typeof Astro.request?.url === "string"
+    ? formStateOf(Astro.request, value.id, instance)
+    : null;
+const formOptions: FormOptions = {
+  ...(props.locale !== undefined ? { locale: props.locale } : {}),
+  ...(props.page !== undefined ? { page: props.page } : {}),
+  instance,
+  ...(props.preview !== undefined ? { preview: props.preview } : {}),
+  state,
+  ...(props.messages !== undefined ? { messages: props.messages } : {}),
+  ...(props.endpoint !== undefined ? { endpoint: props.endpoint } : {}),
+};
+const context = live ? createFormContext(value, formOptions) : null;
+const wrapperClass = context === null ? "" : ["aronia-form", props.class].filter((part): part is string => typeof part === "string" && part.length > 0).join(" ");
+const CustomForm = props.form ?? null;
+const components = props.components ?? {};
+---
+
+{context !== null && (
+  <div class={wrapperClass}>
+    {context.preview && (
+      <p class="aronia-form-preview" role="note">
+        {context.previewText}
+      </p>
+    )}
+    {CustomForm !== null ? (
+      <CustomForm context={context} />
+    ) : context.sent ? (
+      <p class="aronia-form-sent" role="status" tabindex="-1" autofocus>
+        {context.sentMessage}
+      </p>
+    ) : (
+      <form
+        method="post"
+        action={context.formAttributes.action}
+        class={context.formAttributes.className}
+        novalidate
+        data-aronia-form=""
+        data-aronia-endpoint={context.formAttributes["data-aronia-endpoint"]}
+        data-aronia-try-again={context.formAttributes["data-aronia-try-again"]}
+        data-aronia-cannot-send={context.formAttributes["data-aronia-cannot-send"]}
+        data-aronia-summary={context.formAttributes["data-aronia-summary"]}
+        data-aronia-summary-id={context.formAttributes["data-aronia-summary-id"]}
+      >
+        {context.hiddenFields.map((hidden) => (
+          <input type="hidden" name={hidden.name} value={hidden.value} />
+        ))}
+        <div class="aronia-form-protection" hidden aria-hidden="true">
+          <input type="text" name="hidden" tabindex="-1" autocomplete="off" aria-hidden="true" />
+        </div>
+        {context.notice && (
+          <p class="aronia-form-notice" role="alert" tabindex="-1" autofocus>
+            {context.tryAgainText}
+          </p>
+        )}
+        {context.problems.length > 0 && (
+          <div id={context.summaryId} class="aronia-form-errors" role="alert" tabindex="-1" autofocus>
+            <p>{context.errorSummaryText}</p>
+            <ul>
+              {context.problems.map((problem) => (
+                <li>
+                  <a href={`#${problem.inputId}`}>{summaryItemText(problem.label, problem.message)}</a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {context.fields.map((field) => (
+          <FormFieldView field={field} context={context} components={components} />
+        ))}
+        <button type="submit">{context.submitText}</button>
+      </form>
+    )}
+    <script>
+      import { atPostedPage } from "../dist/astro.js";
+      import { enhanceForms } from "../dist/send.js";
+      atPostedPage();
+      enhanceForms();
+    </script>
+  </div>
+)}

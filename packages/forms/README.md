@@ -1,7 +1,7 @@
 # @aronia-cms/forms
 
 Forms for [Aronia](https://github.com/oal/aronia), an open-source CMS for people and agents on .NET: the
-framework-free contract of `POST /__aronia/form` and the unstyled, accessible React components that draw a form.
+framework-free contract of `POST /__aronia/form`, the unstyled, accessible React components that draw a form, and the Astro components that draw it on Astro.
 The rules are in [docs/spec/14-forms.md](https://github.com/oal/aronia/blob/main/docs/spec/14-forms.md).
 
 ```sh
@@ -24,6 +24,10 @@ npm install @aronia-cms/forms
   from the function the site gives, and the visitor groups, waits at most 10 seconds, and answers JSON for a fetch or
   a `303` or the posted page again for a plain form post.
 - `enhanceForms`: the script that sends a `form[data-aronia-form]` in place as JSON.
+
+## Server request scope (`@aronia-cms/forms/server`)
+
+For server-rendered front ends (Astro): `withFormRequestScope(post, run)` runs a page in a fresh scope holding the post a plain post draws again (or `null`) and the copy numbers of its forms; `currentFormPost()`, `currentFormRequestScope()`, `takeFormInstance(formId)`, `formStateOf(request, formId, instance)` and `bypassesPageCacheForForm(request)` read them.
 
 ## React (`@aronia-cms/forms/react`)
 
@@ -59,6 +63,20 @@ export function Contact({ form, locale, page, preview, state }) {
   `aronia-form-notice`, `aronia-form-sent`, `aronia-form-preview` and `aronia-form-protection`.
 - Without JavaScript the form posts normally. With it, the shared script sends it in place and shows the message,
   the errors or the try-again notice without loading the page again.
+
+## Astro (`@aronia-cms/forms/astro`)
+
+```astro
+---
+import Form from "@aronia-cms/forms/astro";
+---
+<Form value={form} locale="en" page="/contact" preview={false} />
+```
+
+- `value` is the form entry read whole. A stub, a draft or `null` draws nothing.
+- `state` is what the page shows after a post; left out, `<Form>` reads it from the request's form request scope or the sent cookie and the `aronia_form` query parameter. `components={{ formEmailInput: MyEmailInput }}` replaces one input type's markup (the component gets `field` and `context`); `form` replaces the whole form with an Astro component that gets `context`. `messages` adds languages or changes texts, and `class` adds a class to the wrapper.
+- On an on-demand page, copies of one form are numbered in the order they are drawn (`0`, `1`, ...). Give `instance` explicitly on a statically built page.
+- The component's external module calls `enhanceForms()` and puts the posted page's address back after a plain post's 422, 429 or 503 page. The script is bundled by Astro, not inline.
 
 ## TanStack Start
 
